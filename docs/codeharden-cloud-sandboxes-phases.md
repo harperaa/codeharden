@@ -81,7 +81,7 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 **Scope.**
 - Idle stop, wake on send or open, run-cap extension and rollover (§5.3), per-backend caps with queued starts, the orphan sweep (§10.1), all on an injected clock.
 - `harden.stats` runner command (cgroup and `/proc`: CPU, memory, disk), polled only while someone looks; a fork file in `apps/runner/src/harden/` registered by one call site.
-- `<home>/harden-sandboxes.db` with `ComputeUsageEntry` rows; `HARDEN_SANDBOX_PRICES` (dated, with sources); the Usage page's Compute column; budgets and factory limits add compute (one call site each); per-backend monthly spending caps (stored; enforced once the owner decides question 3, default off).
+- `<home>/harden-sandboxes.db` with `ComputeUsageEntry` rows; `HARDEN_SANDBOX_PRICES` (dated, with sources); the Usage page's Compute column; budgets and factory limits add compute (one call site each); per-backend monthly spending caps (default $20, design §14 question 3): at the cap no new sandbox starts and idle ones stop; a per-session hourly cost warning.
 - The session timeline notes stops, wakes and rollovers.
 
 **Out of scope.** Docker lifecycle (upstream's Phase 7); real providers.
@@ -93,7 +93,7 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 - [ ] Ledger rows for a finished run equal the scripted usage × the price table; reports show them as estimated; a budget alert fires on compute alone.
 - [ ] Runs at 23:50 and 00:05 (`CODEDEN_TEST_CLOCK`) book usage to the right day.
 
-**Size.** About 2,000–3,000 lines. **Depends on:** C3. **Needs the owner:** nothing (spending-cap enforcement waits for question 3).
+**Size.** About 2,000–3,000 lines. **Depends on:** C3. **Needs the owner:** nothing (question 3 decided: a $20 monthly cap per backend, enforced in this phase).
 
 ## C5. Dev preview in sandboxes
 
@@ -181,7 +181,7 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 - [ ] Switching key delivery back to "over the link" removes the rules.
 - [ ] Manual: a real clone and push, and a real CLI turn with an injected key (the owner's account).
 
-**Size.** About 1,000–1,800 lines. **Depends on:** C7. **Needs the owner:** question 2.
+**Size.** About 1,000–1,800 lines. **Depends on:** C7. **Needs the owner:** nothing more (question 2 decided).
 
 ## C9. Public preview URLs
 
@@ -195,7 +195,7 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 - [ ] Gate tests: no token → 401; the one-time `?t=` sets an HttpOnly cookie; a stopped preview's token stops working.
 - [ ] The setting can't be turned on from a remote device or by an agent tool.
 
-**Size.** About 800–1,500 lines. **Depends on:** C5, C7. **Needs the owner:** question 4.
+**Size.** About 800–1,500 lines. **Depends on:** C5, C7. **Needs the owner:** nothing more (question 4 decided).
 
 ## C10. Continue a running session elsewhere
 
@@ -209,7 +209,7 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 - [ ] Fake provider, local → fake sandbox and back: branch pushed, new session starts on the branch with the brief, old session read-only.
 - [ ] Uncommitted work is never dropped silently.
 
-**Size.** About 1,000–1,800 lines. **Depends on:** C3. **Needs the owner:** question 5.
+**Size.** About 1,000–1,800 lines. **Depends on:** C3. **Needs the owner:** nothing more (question 5 decided).
 
 ## C11. Cloudflare backend
 
@@ -226,7 +226,7 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 - [ ] The Worker's secret is in no log, event or Worker response.
 - [ ] Manual check with the owner's account.
 
-**Size.** About 2,500–3,500 lines. **Depends on:** C7 (shares the layer and its tests). **Needs the owner:** question 6, a Cloudflare account on Workers Paid, and a deploy.
+**Size.** About 2,500–3,500 lines. **Depends on:** C7 (shares the layer and its tests). **Needs the owner:** a Cloudflare account on Workers Paid, and a deploy (question 6 decided: option B if Access passes WebSockets, else A).
 
 ## Later, not planned yet
 

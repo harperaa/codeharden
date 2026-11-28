@@ -1,6 +1,6 @@
 # Cloud sandbox runners (Vercel first): design and plan
 
-> Status: **proposed 2026-11-28**, from a design spike. Fork-only (CodeHarden, branch `harden`). It builds on upstream's [remote-runners.md](remote-runners.md) and changes none of it. Items marked **Needs the owner's decision** stay unbuilt until the owner decides; every other choice is a default the owner can override. Provider facts are marked **[docs]** (read in the official docs on 2026-11-28), **[types]** (read in the published SDK type definitions) or **[not verified]**. Versions and links are in §16.
+> Status: **proposed 2026-11-28**, from a design spike; **the owner decided every question in §14 on 2026-11-28**. Fork-only (CodeHarden, branch `harden`). It builds on upstream's [remote-runners.md](remote-runners.md) and changes none of it. Items marked **Needs the owner's decision** stay unbuilt until the owner decides; every other choice is a default the owner can override. Provider facts are marked **[docs]** (read in the official docs on 2026-11-28), **[types]** (read in the published SDK type definitions) or **[not verified]**. Versions and links are in §16.
 
 The owner's request: run sessions in **Vercel Sandbox** first and **Cloudflare** second, behind one layer that takes more providers later. All configuration goes on a new **Settings › Sandboxes** page. A dropdown at the bottom of the chat chooses where the work runs. Nothing that works today is lost, and what the providers offer (metrics, cost, logs, snapshots, preview URLs, network policy) shows up in CodeHarden.
 
@@ -509,18 +509,18 @@ Legend: ✓ works as today · ≈ works differently (how) · ✗ not possible (w
 
 `apps/server/scripts/harden-vercel-check.ts` (not in CI), run by the owner with their own token, against a throwaway project: prepare the snapshot; start a Fake session in a sandbox; measure the link's round trip and throughput (1,000 small frames, one 4 MiB `fs.read`); check `logs()` is live; run a terminal and the browser; stop and resume (journal and clone kept, runner restarted, session resumed); a forced run cap; Delete with and without unpushed work; the sweep; then grep the sandbox's env, the snapshot's files, the runner log and CodeHarden's logs and events for the token and the keys. With the owner's agreement, a second pass checks credential injection with a real CLI (does it trust the per-sandbox CA). It records the results in this document: round trip, plan detection, which managed image, whether list results return injected header values.
 
-## 14. Open questions for the owner (with recommendations)
+## 14. The owner's decisions (2026-11-28)
 
 1. **API keys or subscription logins for Claude and Codex in cloud sandboxes?** **Decided by the owner (2026-11-28) for Claude:** the subscription token (`CLAUDE_CODE_OAUTH_TOKEN`) is the default when one is available, the API key the alternative, and the default when there is none (§9.2 says how "available" is found). Codex stays on API keys: no copied subscription logins until upstream's broker exists (rotating refresh tokens break copies). DESIGN §21's risk on subscription terms applies.
-2. **Credential injection at Vercel's proxy?** Recommendation: **yes, for API keys once §13 confirms the CLIs trust the CA, and for the brokered GitHub token from the start** (git uses the system CA store, and the rule lives only for one operation); it keeps both out of the agent's reach, at the price of handing them to Vercel's sandbox policy. Until then, delivery over the link.
-3. **Spending caps.** Recommendation: a **monthly cap per backend (default $20, Vercel Pro's included credit)** and a per-session hourly warning; at the cap no new sandboxes start and idle ones stop. Hobby needs none (it pauses itself).
-4. **Public preview URLs.** Recommendation: **allow opt-in per preview, this computer only, behind the token gate**; off by default; never for factory or automation sessions.
-5. **Switching a running session** (§8.3). Recommendation: **"next session" by default, plus the handoff**; no true move.
-6. **Cloudflare's Worker** (§6). Recommendation: see there.
-7. **Offer upstream** three general pieces this plan otherwise builds as fork-only workarounds (§11)? They are: `SandboxService` driving several backends (with `SandboxRef` as a union), so the fork needs no wrapper around it; a per-session "where it runs" field on the start request, so the picker uses upstream's field instead of a fork one; and env-only provider credential delivery (`runner.credentials`), so upstream's Docker and the fork's cloud backends share one mechanism. Each is something upstream's own phases 5–7 need anyway. If upstream merges them, later syncs bring them in and the fork deletes its duplicate instead of resolving conflicts against upstream's version. Recommendation: **yes**, as three small pull requests to `leonvanzyl/codeden`, prepared on branches by the fork and sent only with the owner's approval (outward-facing). If upstream declines one, the fork keeps its seam for it and nothing in this plan changes.
-8. **Vercel plan.** Recommendation: **Pro for real use**; Hobby works for a trial with 45-minute runs.
-9. **Outbound network by default** (§9.3). Recommendation: **restricted** (GitHub, package registries, provider APIs, added hosts), "Open internet" per project. It costs agents' general web access in sandboxes, a visible loss against a local session, in exchange for keeping a private repository from being sent anywhere.
-10. **A GitHub App for narrower tokens and signed commits** (§9.5)? Recommendation: **later, on request**: it means creating and installing an app and holding its private key, and option A with injection already keeps the token out of the sandbox.
+2. **Credential injection at Vercel's proxy?** **Decided by the owner (2026-11-28), as recommended:** **yes, for API keys once §13 confirms the CLIs trust the CA, and for the brokered GitHub token from the start** (git uses the system CA store, and the rule lives only for one operation); it keeps both out of the agent's reach, at the price of handing them to Vercel's sandbox policy. Until then, delivery over the link.
+3. **Spending caps.** **Decided by the owner (2026-11-28), as recommended:** a **monthly cap per backend (default $20, Vercel Pro's included credit)** and a per-session hourly warning; at the cap no new sandboxes start and idle ones stop. Hobby needs none (it pauses itself).
+4. **Public preview URLs.** **Decided by the owner (2026-11-28), as recommended:** **allow opt-in per preview, this computer only, behind the token gate**; off by default; never for factory or automation sessions.
+5. **Switching a running session** (§8.3). **Decided by the owner (2026-11-28), as recommended:** **"next session" by default, plus the handoff**; no true move.
+6. **Cloudflare's Worker** (§6). **Decided by the owner (2026-11-28), as recommended:** B if §13 shows Cloudflare Access passes WebSockets, else A (§6.2).
+7. **Offer upstream** three general pieces this plan otherwise builds as fork-only workarounds (§11)? They are: `SandboxService` driving several backends (with `SandboxRef` as a union), so the fork needs no wrapper around it; a per-session "where it runs" field on the start request, so the picker uses upstream's field instead of a fork one; and env-only provider credential delivery (`runner.credentials`), so upstream's Docker and the fork's cloud backends share one mechanism. Each is something upstream's own phases 5–7 need anyway. If upstream merges them, later syncs bring them in and the fork deletes its duplicate instead of resolving conflicts against upstream's version. **Decided by the owner (2026-11-28), as recommended:** **yes**, as three small pull requests to `leonvanzyl/codeden`, prepared on branches by the fork and sent only with the owner's approval (outward-facing). If upstream declines one, the fork keeps its seam for it and nothing in this plan changes.
+8. **Vercel plan.** **Decided by the owner (2026-11-28), as recommended:** **Pro for real use**; Hobby works for a trial with 45-minute runs.
+9. **Outbound network by default** (§9.3). **Decided by the owner (2026-11-28), as recommended:** **restricted** (GitHub, package registries, provider APIs, added hosts), "Open internet" per project. It costs agents' general web access in sandboxes, a visible loss against a local session, in exchange for keeping a private repository from being sent anywhere.
+10. **A GitHub App for narrower tokens and signed commits** (§9.5)? **Decided by the owner (2026-11-28), as recommended:** **later, on request**: it means creating and installing an app and holding its private key, and option A with injection already keeps the token out of the sandbox.
 
 ## 15. Phased plan
 
@@ -531,14 +531,14 @@ Each phase is one pull request into `harden`, well under 5,000 changed lines, wr
 | C1 | Neutral layer, contracts, wrapper, scripted fake backend | this plan | nothing |
 | C2 | Settings › Sandboxes | C1 | nothing |
 | C3 | "Runs on" picker | C2 | nothing |
-| C4 | Lifecycle, live stats, compute ledger | C3 | nothing (cap enforcement: question 3) |
+| C4 | Lifecycle, live stats, compute ledger | C3 | nothing (question 3 decided) |
 | C5 | Dev preview in sandboxes | C1 (C4) | nothing |
 | C6 | Provider credentials, branch-only pushes, install scripts | C2 | nothing more (question 1 decided) |
 | C7 | Vercel Sandbox backend, restricted egress | C4, C6 | a Vercel account and token for the manual check |
-| C8 | GitHub token and API keys injected at Vercel's proxy | C7 | question 2 |
-| C9 | Public preview URLs | C5, C7 | question 4 |
-| C10 | Continue a running session elsewhere | C3 | question 5 |
-| C11 | Cloudflare backend | C7 | question 6, a Workers Paid account, a deploy |
+| C8 | GitHub token and API keys injected at Vercel's proxy | C7 | nothing more (question 2 decided) |
+| C9 | Public preview URLs | C5, C7 | nothing more (question 4 decided) |
+| C10 | Continue a running session elsewhere | C3 | nothing more (question 5 decided) |
+| C11 | Cloudflare backend | C7 | a Workers Paid account and a deploy (question 6 decided) |
 
 ## 16. Sources
 
