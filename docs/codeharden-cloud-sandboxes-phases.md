@@ -1,6 +1,6 @@
 # Cloud sandbox runners: phased plan
 
-> Status: **in progress**. **Built: C1.** The phases of [codeharden-cloud-sandboxes.md](codeharden-cloud-sandboxes.md) (the design; section numbers below are its own), written as issue drafts. The owner asked for the whole feature to be reviewed working in one place, so the phases are built in order on one integration branch, `feature/cloud-sandboxes`, with one pull request into `harden` that stays a draft until the owner's review; each phase is its own commits there, well under 5,000 changed lines. C1–C5 need no account and no owner decision; everything testable runs in `pnpm test` with the Fake provider and the scripted fake driver, no network and no real timers.
+> Status: **in progress**. **Built: C1, C2.** The phases of [codeharden-cloud-sandboxes.md](codeharden-cloud-sandboxes.md) (the design; section numbers below are its own), written as issue drafts. The owner asked for the whole feature to be reviewed working in one place, so the phases are built in order on one integration branch, `feature/cloud-sandboxes`, with one pull request into `harden` that stays a draft until the owner's review; each phase is its own commits there, well under 5,000 changed lines. C1–C5 need no account and no owner decision; everything testable runs in `pnpm test` with the Fake provider and the scripted fake driver, no network and no real timers.
 
 Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drift.test.mjs` for each upstream file it touches; adds a changelog fragment (`changes/<issue>-<slug>.md`) when users see it; keeps tokens and keys out of logs, events and the journal with a test that greps them; updates the design's status line and adds "Built in" notes to it.
 
@@ -51,12 +51,23 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 **Out of scope.** The picker; lifecycle enforcement (fields are stored and shown; C4 enforces them); real providers.
 
 **Acceptance criteria.**
-- [ ] Mock-client stories for each backend state (off, not set up, signed out, available, failed test) and an empty, a busy and an orphaned sandbox list.
-- [ ] A remote device sees the page but can't change credentials or turn a backend on (403), and can stop a sandbox.
-- [ ] A test reads the settings file, the settings API's responses and the logs after setting a credential: no value anywhere.
-- [ ] Delete of a sandbox with unpushed work offers "Delete anyway" with upstream's message.
+- [x] Mock-client stories for each backend state (off, not set up, signed out, available, failed test) and an empty, a busy and an orphaned sandbox list.
+- [x] A remote device sees the page but can't change credentials or turn a backend on (403), and can stop a sandbox.
+- [x] A test reads the settings file, the settings API's responses and the logs after setting a credential: no value anywhere.
+- [x] Delete of a sandbox with unpushed work offers "Delete anyway" with upstream's message.
 
 **Size.** About 1,500–2,500 lines. **Depends on:** C1. **Needs the owner:** nothing.
+
+**Built in C2** (on `feature/cloud-sandboxes`, PR #67). Tests: `packages/contracts/test/harden-sandboxes-settings.test.ts`, `apps/server/test/harden-sandboxes-settings.test.ts` and `-live.test.ts`, `apps/web/test/harden-sandboxes.test.tsx` (the stories). Where it differs from the scope above:
+- **More is this computer only.** Besides credentials and turning a backend on, opening a backend's or a project's network, adding a host to the list and turning a project's install scripts on are refused to another device (`apps/server/src/harden/sandboxes/access.ts`); another device can make each of them stricter and change everything else (region, size, caps, idle stop, the default place). Public preview URLs aren't on the page yet: C9 adds the switch.
+- **Upstream's `/api/secrets` refuses the fork's keys.** `SecretKey` spreads `HARDEN_SANDBOX_SECRET_KEYS`, so without a guard upstream's generic routes (which any signed-in device may call) could set them. Two lines in `routes/system.ts` refuse and hide them; only `/api/harden/sandboxes/settings/credentials/:key` sets and removes them. So far the list has only the fake backend's test token; C7 adds `harden.vercel.*`.
+- **No `untested` state.** A backend that is on and set up is checked once before its state is first shown; the result and its time are kept in memory (`readiness.ts`) until a test, a credential or its settings change. `CloudBackendStatusCode` gains `turned_off`. An off or not-set-up backend is refused for new sessions without asking its provider.
+- **The driver interface grew.** `label`, `description`, `credentials` (the fields the page shows), `defaultEnabled` (off for anything that bills an account), and a `CloudDriverEnv` given at construction (`secret(key)`, the only way a value is read). The fake driver is on by default, and a test can make it require a token (`fakeSandboxCloud.acceptToken`) to reach "not set up" and "signed out".
+- **Region and size already apply** to new sandboxes (`CloudExecutionBackend.placement`); the run cap, concurrency and idle stop are stored and shown only (C4).
+- **Per-project overrides are on the Sandboxes page** ("Per project"), not the project page, so no upstream call site in `project.tsx`.
+- **Delete of a sandbox no session can speak for** (no runner record, or its session is gone) is kept unless forced, with upstream's `keptOutcome` / `deletedMessage` wording; one whose session is archived goes through upstream's release as archive does. Stop and Delete only act on a name the backend itself lists as this install's.
+- **Stop doesn't wake.** After Stop the hub's client keeps retrying the link; the next session start or a server restart resumes it. Waking on send is C4.
+- **Call sites:** `settings.tsx` (one entry), `routes/api.ts`, `routes/system.ts`, `contracts/src/api.ts`, `server.ts` (`hardenSecrets`), and the web client (`client.ts`, `http-client.ts`, `mock/index.ts`), each a `CALL_SITES` entry.
 
 ## C3. The "Runs on" picker
 
