@@ -11,6 +11,7 @@ import {
 } from "@codeden/contracts";
 import type { HardenSandboxesApi } from "../harden-sandboxes-api";
 import { mockComputeReport, mockSandboxStats, mockSpend, withSpendingCap } from "./harden-compute";
+import { addMockSandboxNotes } from "./harden-notes";
 import {
   MOCK_PLACE_DOCKER,
   MOCK_PLACE_HERE,
@@ -113,7 +114,10 @@ const UNPUSHED: UnpushedWork = {
   stashes: 0,
 };
 
-export function mockHardenSandboxesApi(): HardenSandboxesApi {
+export function mockHardenSandboxesApi(
+  world?: Parameters<typeof addMockSandboxNotes>[0],
+): HardenSandboxesApi {
+  if (world) addMockSandboxNotes(world);
   let info = mockSandboxBackendInfo();
   let defaultBackend: HardenSandboxesSettingsView["defaultBackend"] = "local";
   let projects: HardenSandboxesSettingsView["projects"] = [

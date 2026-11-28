@@ -488,7 +488,7 @@ const CALL_SITES = [
   ["apps/web/src/routes/settings.tsx", "the Sandboxes page in the app's settings (its code loads on demand)", /^ {2}hardenSandboxesSection,$/m],
   ["apps/web/src/lib/api/client.ts", "the web client has the Sandboxes page's calls", holds("readonly hardenSandboxes: HardenSandboxesApi;")],
   ["apps/web/src/lib/api/http-client.ts", "the web client's Sandboxes page calls", holds("hardenSandboxes: httpHardenSandboxesApi(http),")],
-  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Sandboxes page", holds("hardenSandboxes: mockHardenSandboxesApi(),")],
+  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Sandboxes page (and the sandbox notes of its sandboxed session)", holds("hardenSandboxes: mockHardenSandboxesApi(world),")],
   ["packages/contracts/test/execution.test.ts", "upstream's pin of the project backends names the fork's too", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
   ["packages/contracts/test/runners.test.ts", "upstream's pin of the runner backends names the fork's too", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
   // --- the "Runs on" picker (docs/codeharden-cloud-sandboxes.md §8); apps/server/test/harden-sandboxes-placement.test.ts and apps/web/test/harden-runs-on.test.tsx run them

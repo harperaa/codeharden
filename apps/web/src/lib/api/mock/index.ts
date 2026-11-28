@@ -100,7 +100,7 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
   const client: CodeDenClient = {
     kind: "mock",
     secureFoundation: mockSecureFoundationApi(),
-    hardenSandboxes: mockHardenSandboxesApi(),
+    hardenSandboxes: mockHardenSandboxesApi(world),
     devPreview: mockDevPreviewApi({
       projectOf: (sessionId) =>
         world.snapshot.sessions.find((s) => s.id === sessionId)?.projectId ?? null,
