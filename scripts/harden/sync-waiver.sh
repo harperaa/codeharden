@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# The two steps of the "Waive sync cooldown" workflow (.github/workflows/sync-waiver.yml;
-# docs/codeharden-sync-cooldown.md). A waiver lets one upstream commit ship before its 48
-# hours are over. It is the repository owner's decision alone: the workflow's second job runs
-# in the GitHub environment `sync-waiver`, which GitHub starts only after a required reviewer
-# approved it. The record of a waiver is that approved, successful run itself, which
+# The two steps of the "Waive sync quarantine" workflow (.github/workflows/sync-waiver.yml;
+# docs/codeharden-sync-cooldown.md). A waiver lets one sync be merged and released although the
+# rule does not hold for it, typically because its upstream commit has not been on upstream's
+# branch for 48 hours yet. It is the repository owner's decision alone: the workflow's second
+# job runs in the GitHub environment `sync-waiver`, which GitHub starts only after a required
+# reviewer approved it. The record of a waiver is that approved, successful run itself, which
 # scripts/harden/sync-cooldown.sh reads back from GitHub; this script writes nothing anywhere.
 #
 #   sync-waiver.sh check --upstream <sha> --commit <sha> [--pull-request <number>] [--upstream-ref <ref>] [--target-ref <ref>]
@@ -30,7 +31,7 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mode="${1:-}"
 case "$mode" in
   check | confirm) shift ;;
-  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 upstream=""
 number=""
@@ -120,7 +121,7 @@ if [ "$mode" = "check" ]; then
   fi
   problems=$(gate_problems)
   if [ -n "$problems" ]; then
-    stop "The environment \"${WAIVER_ENVIRONMENT}\" is not a gate: $(printf '%s\n' "$problems" | awk 'NR > 1 { printf "; " } { printf "%s", $0 }'). Nothing is recorded. Under Settings > Environments > ${WAIVER_ENVIRONMENT}: required reviewers, \"Selected branches and tags\" with one rule (the branch ${HARDEN_BRANCH}), and \"Allow administrators to bypass configured protection rules\" off (${COOLDOWN_DOCS})."
+    stop "The environment \"${WAIVER_ENVIRONMENT}\" is not a gate: $(printf '%s\n' "$problems" | awk 'NR > 1 { printf "; " } { printf "%s", $0 }'). Nothing is recorded. Under Settings > Environments > ${WAIVER_ENVIRONMENT}: required reviewers, \"Selected branches and tags\" with one rule (the branch ${HARDEN_BRANCH}), and \"Allow administrators to bypass configured protection rules\" off (${SYNC_DOCS})."
   fi
 
   if [ -z "$upstream_ref" ]; then
@@ -140,43 +141,58 @@ if [ "$mode" = "check" ]; then
     fi
     [ "$PR_HEAD" = "$commit" ] || stop "Pull request #${number}'s head is ${PR_HEAD}, not ${commit}. A waiver is for the head as it is now: check what changed, then enter the new one."
     fetch_head
-    brings=$(git merge-base "$PR_HEAD" "$upstream_ref" 2> /dev/null) || brings=""
+    # Every upstream commit the head brings; the first names them, as the rule names them.
+    bases=$(cd_upstream_of "$PR_HEAD" "$upstream_ref") || bases=""
+    brings="${bases%%$'\n'*}"
     if [ "$brings" != "$upstream" ]; then
       stop "Pull request #${number} brings upstream up to ${brings:-nothing}, not to ${upstream}. A waiver is for exactly the upstream commit a pull request brings."
     fi
-    # What it is waived from, in the rule's own words.
-    cd_evaluate "$upstream" || stop "The cooldown of pull request #${number} couldn't be evaluated: $(cd_problem_text)."
-    if [ "$CD_STATE" = "satisfied" ]; then
-      stop "Pull request #${number} has waited out its cooldown (approved $(cd_time "$CD_APPROVED_AT")). There is nothing to waive."
+    # What it is waived from, in the rule's own words. A quarantine that GitHub's record can't
+    # tell is no yes, so it is one of the things the owner may waive; anything else the rule
+    # could not read stops here.
+    CD_UPSTREAM="$upstream"
+    if ! cd_evaluate "$upstream" "$bases" && [ -z "$CD_UNTOLD" ]; then
+      stop "The rule for pull request #${number} couldn't be evaluated: $(cd_problem_text)."
     fi
+    case "$CD_STATE" in
+      satisfied)
+        stop "Pull request #${number} meets the rule already (approved $(cd_time "$CD_APPROVED_AT"), upstream out of quarantine). There is nothing to waive." ;;
+      quarantined | rewritten | unknown | waived) ;;
+      *)
+        cd_describe
+        stop "A waiver replaces only the quarantine's answer, and pull request #${number} does not meet the rest of the rule (${CD_STATE}): ${CD_DETAIL}" ;;
+    esac
   else
     # Upstream commits that arrived without a pull request: the commit that brought them in.
     if ! git merge-base --is-ancestor "$commit" "$target_ref" 2> /dev/null; then
       stop "${commit} is not a commit of ${HARDEN_BRANCH}. Without a pull request, a waiver names the commit of ${HARDEN_BRANCH} that brought the upstream commit in; a release that is refused prints it."
     fi
-    brings=$(git merge-base "$commit" "$upstream_ref" 2> /dev/null) || brings=""
+    bases=$(cd_upstream_of "$commit" "$upstream_ref") || bases=""
+    brings="${bases%%$'\n'*}"
     if [ "$brings" != "$upstream" ]; then
       stop "The commit ${commit} brings upstream up to ${brings:-nothing}, not to ${upstream}."
     fi
   fi
 
-  summary "### Waive the ${COOLDOWN_HOURS}-hour sync cooldown"
+  summary "### Waive the ${QUARANTINE_HOURS}-hour quarantine for one sync"
   summary ""
-  summary "Approving this run lets **${what}** ship before its ${COOLDOWN_HOURS} hours are over."
+  summary "Approving this run lets **${what}** be merged and released although the sync rule does not hold for it: its upstream commit need not have been on upstream's branch for ${QUARANTINE_HOURS} hours."
   summary ""
   if [ -n "$number" ]; then
     summary "- Pull request #${number} (\`${PR_HEAD_REF}\`). The waiver is for that head only: after a push to the branch it no longer applies."
-    if [ "$CD_STATE" != "waived" ]; then
+    if [ "$CD_STATE" = "waived" ]; then
+      summary "- It is already waived (${CD_WAIVER_URL})."
+    elif [ "$CD_STATE" = "unknown" ]; then
+      summary "- Without the waiver: the quarantine could not be evaluated: ${CD_UNTOLD}."
+    else
       cd_describe
       summary "- Without the waiver: ${CD_DETAIL}"
-    else
-      summary "- It is already waived (${CD_WAIVER_URL})."
     fi
   else
     summary "- No pull request: the waiver is for the upstream commits that the commit \`${commit:0:8}\` brought into \`${HARDEN_BRANCH}\`, and for nothing else."
   fi
   summary "- Only an approval by ${may} counts."
-  summary "- Its other conditions stay: the sync workflow still merges only a pull request that is labelled \`${APPROVED_LABEL}\`, not on hold, limited to upstream code and green."
+  summary "- It is not the owner's decision to merge: a sync is still merged only on the owner's yes in CodeHarden, and scripts/harden/sync-merge.sh still requires it to be labelled \`${APPROVED_LABEL}\`, not on hold, limited to upstream code and green."
   summary "- The record is this run and its review history, which GitHub keeps for its retention period (90 days at most). A release that ships the commit writes the waiver into its changelog entry."
   exit 0
 fi
@@ -186,7 +202,7 @@ fi
 approved=$(cd_gh api "repos/${CD_REPO}/actions/runs/${GITHUB_RUN_ID}/approvals" --jq \
   ".[] | select(.state == \"approved\" and any(.environments[]; .name == \"${WAIVER_ENVIRONMENT}\")) | .user.login") \
   || stop "This run's review history couldn't be read: $(cd_problem_text). Nothing is recorded."
-[ -n "$approved" ] || stop "GitHub has no record of a reviewer approving this run for the environment \"${WAIVER_ENVIRONMENT}\", so it is not a waiver. Check the environment's required reviewers (${COOLDOWN_DOCS})."
+[ -n "$approved" ] || stop "GitHub has no record of a reviewer approving this run for the environment \"${WAIVER_ENVIRONMENT}\", so it is not a waiver. Check the environment's required reviewers (${SYNC_DOCS})."
 by=$(cd_may_waive "$approved") || stop "This run was approved by $(printf '%s' "$approved" | tr '\n' ' '), and only ${may} may waive, so it is not a waiver."
 if [ -n "$number" ]; then
   cd_read_pull_request "$number" || stop "Pull request #${number} couldn't be read: $(cd_problem_text). Nothing is recorded."
@@ -194,9 +210,9 @@ if [ -n "$number" ]; then
     stop "Pull request #${number}'s head moved while this run waited (${commit} is now ${PR_HEAD}). Nothing is recorded: start the workflow again for the new head."
   fi
 fi
-summary "### Sync cooldown waived by the owner"
+summary "### Sync quarantine waived by the owner"
 summary ""
-summary "Approved by **${by}**: ${what} may ship before its ${COOLDOWN_HOURS} hours are over."
+summary "Approved by **${by}**: ${what} may be merged and released without its ${QUARANTINE_HOURS} hours on upstream's branch."
 summary ""
 summary "- The pull request's status \"${STATUS_CONTEXT}\" turns green within minutes, and \`scripts/harden/release.sh\` lets the release through and says that it was waived."
 summary "- This run is the record. Don't delete it before the release is cut."

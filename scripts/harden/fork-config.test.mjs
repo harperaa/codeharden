@@ -165,19 +165,19 @@ describe("the fork's configuration", () => {
   it("keeps the workflow's safety properties", () => {
     // Repository variables and job outputs reach scripts through env only.
     const scripts = workflow.split(/\n\s+run: \|\n/).slice(1);
-    expect(scripts.length).toBeGreaterThan(3);
+    // The configuration, the mirror and the check: no job merges or releases.
+    expect(scripts.length).toBe(3);
     for (const script of scripts) {
       const body = script.split(/\n {2}\S|\n {6}- name:/)[0];
       expect(body).not.toContain("${{");
     }
     expect(workflow).not.toMatch(/^\s+(?:- )?uses:/m);
     expect(workflow).not.toMatch(/push[^\n]*(--force|\s-f\s)/);
-    for (const job of ["mirror", "merge"]) {
+    for (const job of ["mirror", "check"]) {
       expect(workflow).toMatch(
         new RegExp(`\\n  ${job}:\\n    name: [^\\n]+\\n    needs: config\\n`),
       );
     }
-    expect(workflow).toContain("needs.config.result == 'success'");
     expect(workflow).toMatch(/^ {2}PROTECTED_PATHS: scripts\/harden\/(?: \S+)*$/m);
   });
 });

@@ -60,6 +60,8 @@ export function github() {
         base = "harden",
         repo = REPO,
         mergeCommit = null,
+        mergeable = true,
+        mergeableState = "clean",
       },
     ) {
       const pr = {
@@ -67,6 +69,8 @@ export function github() {
         state: merged ? "closed" : "open",
         merged_at: merged,
         merge_commit_sha: mergeCommit,
+        mergeable,
+        mergeable_state: mergeableState,
         head: { sha: head, ref, repo: { full_name: repo } },
         base: { ref: base },
         labels: labels.map((name) => ({ name })),
@@ -98,8 +102,9 @@ export function github() {
     },
     /**
      * A branch as the quarantine asks about it: where it is now (`tip`, by default where the
-     * newest update left it) and its updates `[time, after, type = "push", before]`, newest
-     * first. An update starts where the one below it ended unless `before` says otherwise.
+     * newest update left it) and its updates `[time, after, type = "push", before, ref]`,
+     * newest first. An update starts where the one below it ended unless `before` says
+     * otherwise, and is of this branch unless `ref` says otherwise.
      */
     branch(name, rows, tip = rows[0]?.[1]) {
       const file = name.replaceAll("/", "__");
@@ -110,15 +115,23 @@ export function github() {
         });
       put(
         `activity/${file}.json`,
-        rows.map(([timestamp, after, activity_type = "push", before], i) => ({
+        rows.map(([timestamp, after, activity_type = "push", before, ref], i) => ({
           timestamp,
           after,
           activity_type,
           before: before ?? rows[i + 1]?.[1] ?? "0".repeat(40),
-          ref: `refs/heads/${name}`,
+          ref: ref ?? `refs/heads/${name}`,
         })),
       );
     },
+    /** The check runs of a commit: `[name, status, conclusion]`. */
+    checkRuns(sha, runs) {
+      put(`check-runs/${sha}.json`, {
+        check_runs: runs.map(([name, status, conclusion]) => ({ name, status, conclusion })),
+      });
+    },
+    /** The merges asked for with `gh pr merge`, as their command lines. */
+    merges: () => read("merges").split("\n").filter(Boolean),
     /** The pull requests GitHub ties to a commit of the default branch. */
     pullsOfCommit(sha, pulls) {
       put(`commit-pulls/${sha}.json`, pulls);
@@ -152,7 +165,7 @@ export function github() {
         html_url: `https://github.example/runs/${id}`,
         display_title:
           title ??
-          `Waive sync cooldown: upstream ${upstream}, pull request ${pullRequest}, commit ${commit}`,
+          `Waive sync quarantine: upstream ${upstream}, pull request ${pullRequest}, commit ${commit}`,
       });
       put("waiver-runs.json", { total_count: runs.length, workflow_runs: runs });
       put(

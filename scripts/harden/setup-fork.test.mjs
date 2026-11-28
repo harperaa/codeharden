@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { at, github } from "./test-support/cooldown.mjs";
 import { repository, sh, stubTools } from "./test-support/scratch.mjs";
 
 const SETUP = fileURLToPath(new URL("./setup-fork.sh", import.meta.url));
@@ -24,22 +25,35 @@ function world(settings = {}) {
   clone.git("fetch", "--quiet", "origin");
   clone.git("reset", "--quiet", "--hard", "origin/harden");
   // Upstream moved on after the fork was made.
-  upstream.commit("later.txt", "fix: later upstream work");
+  const later = upstream.commit("later.txt", "fix: later upstream work");
+  // It serves a commit by its id, as GitHub does.
+  upstream.git("config", "uploadpack.allowReachableSHA1InWant", "true");
   const tools = stubTools({
     actions_enabled: "false",
     "workflow-upstream-sync-merge.yml": "disabled_fork",
     "workflow-release.yml": "active",
     ...settings,
   });
+  // GitHub's record of upstream's harden: `publish` puts a commit on it at a time, newest last.
+  const record = github();
+  const rows = [];
+  const publish = (sha, when) => {
+    rows.unshift([when, sha]);
+    record.branch("harden", rows);
+  };
+  publish(later, at(20));
   const run = (args = [], env = {}) =>
     sh(clone.dir, "bash", [SETUP, "--repo", "example/example-harden", ...args], {
       ...tools.env,
       SETUP_FORK_UPSTREAM_URL: upstream.dir,
       SETUP_FORK_REPO_URL: fork.dir,
+      GH_RECORD_GH: join(record.env.PATH.split(":")[0], "gh"),
+      GH_RECORD_STATE: record.env.GH_STATE,
+      SYNC_COOLDOWN_NOW: at(25, "12:00"),
       ...env,
     });
   const refs = (repo) => repo.git("for-each-ref", "--format=%(refname) %(objectname)");
-  return { upstream, fork, clone, tools, run, refs };
+  return { upstream, fork, clone, tools, run, refs, publish, record };
 }
 
 const lines = (out, word) => out.split("\n").filter((line) => line.trimStart().startsWith(word));
@@ -82,7 +96,9 @@ describe("setup-fork.sh", () => {
     expect(lines(second.out, "changed")).toEqual([]);
     expect(second.out).toContain("Done: 0 changed, 12 already set, 0 not done.");
     expect(w.refs(w.fork)).toBe(forkRefs);
-    expect(w.tools.ghCalls().filter((call) => /--method|variable set/.test(call))).toEqual([]);
+    expect(w.tools.ghCalls().filter((call) => /--method (?!GET)|variable set/.test(call))).toEqual(
+      [],
+    );
     expect(w.tools.gitCalls().filter((call) => /^(.* )?push /.test(call))).toEqual([]);
   });
 
@@ -100,7 +116,9 @@ describe("setup-fork.sh", () => {
     expect(w.tools.variable("PACKAGE_NAME")).toBe("");
     expect(w.tools.read("actions_enabled").trim()).toBe("false");
     expect(w.tools.read("workflow-release.yml").trim()).toBe("active");
-    expect(w.tools.ghCalls().filter((call) => /--method|variable set/.test(call))).toEqual([]);
+    expect(w.tools.ghCalls().filter((call) => /--method (?!GET)|variable set/.test(call))).toEqual(
+      [],
+    );
     expect(
       w.tools.gitCalls().filter((call) => /(^| )(push|fetch|commit|branch|update-ref) /.test(call)),
     ).toEqual([]);
@@ -111,12 +129,15 @@ describe("setup-fork.sh", () => {
     w.run(["--package", "example-harden"]);
     w.upstream.commit("more.txt", "fix: more upstream work");
     w.run();
+    // gh's read of upstream's record passes its query fields with `-f`, which there is not a
+    // force: those GETs are left out of the `-f` check, and nothing else.
+    const reads = (call) => /^api --method GET repos\/[^ ]+\/activity /.test(call);
     const calls = [...w.tools.gitCalls(), ...w.tools.ghCalls()];
     expect(calls.some((call) => / push /.test(` ${call}`))).toBe(true);
     for (const call of calls) {
       const args = call.split(" ");
       expect(args, call).not.toContain("--force");
-      expect(args, call).not.toContain("-f");
+      if (!reads(call)) expect(args, call).not.toContain("-f");
       expect(args, call).not.toContain("--delete");
       expect(args, call).not.toContain("DELETE");
       expect(
@@ -130,6 +151,7 @@ describe("setup-fork.sh", () => {
     const w = world();
     w.run(["--package", "example-harden"]);
     const tip = w.upstream.commit("more.txt", "fix: more upstream work");
+    w.publish(tip, at(21));
     const behind = w.run();
     expect(behind.code).toBe(0);
     expect(lines(behind.out, "changed")).toHaveLength(1);
@@ -141,12 +163,47 @@ describe("setup-fork.sh", () => {
     w.clone.git("checkout", "--quiet", "-b", "strayed", "FETCH_HEAD");
     const stray = w.clone.commit("stray.txt", "feat: committed to the mirror");
     w.clone.git("push", "--quiet", "origin", "strayed:mirror");
-    w.upstream.commit("again.txt", "fix: upstream again");
+    w.publish(w.upstream.commit("again.txt", "fix: upstream again"), at(22));
     const diverged = w.run();
     expect(diverged.code).toBe(1);
     expect(diverged.out).toContain("have diverged, so it can't be fast-forwarded. Left alone.");
     expect(diverged.out).toContain("Not done, for you to look at:");
     expect(w.fork.git("rev-parse", "mirror")).toBe(stray);
+  });
+
+  it("takes upstream only up to its newest commit out of quarantine, fetched by its id", () => {
+    const w = world();
+    const eligible = w.upstream.git("rev-parse", "harden");
+    // A commit pushed upstream six hours ago is still in quarantine.
+    const young = w.upstream.commit("young.txt", "feat: still in quarantine");
+    w.publish(young, at(25, "06:00"));
+    const result = w.run(["--package", "example-harden"]);
+    expect(result.code).toBe(0);
+    expect(w.fork.git("rev-parse", "mirror")).toBe(eligible);
+    expect(result.out).toContain("the newest commit out of quarantine");
+    // Not fetched into the clone, not pushed to the fork, and upstream's branch never fetched.
+    expect(sh(w.clone.dir, "git", ["cat-file", "-e", `${young}^{commit}`]).code).not.toBe(0);
+    expect(sh(w.fork.dir, "git", ["cat-file", "-e", `${young}^{commit}`]).code).not.toBe(0);
+    const fetches = w.tools.gitCalls().filter((call) => /(^| )fetch /.test(call));
+    expect(
+      fetches.filter(
+        (call) => /refs\/heads\/harden|upstream/.test(call) && !call.includes(eligible),
+      ),
+    ).toEqual([]);
+  });
+
+  it("leaves the branches alone when GitHub's record can't say what is out of quarantine", () => {
+    const w = world();
+    w.record.fail("activity");
+    const result = w.run(["--package", "example-harden"]);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain(
+      "couldn't tell which commit of harden (harperaa/codeharden) has been out of quarantine for 48 hours",
+    );
+    expect(
+      sh(w.fork.dir, "git", ["rev-parse", "--verify", "--quiet", "refs/heads/mirror"]).code,
+    ).not.toBe(0);
+    expect(w.tools.gitCalls().filter((call) => /(^| )push /.test(call))).toEqual([]);
   });
 
   it("says which permission a refused step needs, and carries on with the rest", () => {
@@ -196,6 +253,8 @@ describe("setup-fork.sh", () => {
       "workflow-upstream-sync-merge.yml": "active",
       "workflow-release.yml": "disabled_manually",
     });
+    // Here upstream's branch is `main`, already the mirror's commit.
+    w.record.branch("main", [[at(20), w.upstream.git("rev-parse", "main")]]);
     const result = w.run(["--repo", "harperaa/codeharden", "--dry-run"]);
     expect(result.code).toBe(0);
     expect(result.out).toContain("hardened fork of leonvanzyl/codeden (main)");
@@ -225,7 +284,9 @@ describe("setup-fork.sh", () => {
     expect(w.run(["--package", "x", "--upstream", "example/example-harden"]).err).toContain(
       "is example/example-harden itself",
     );
-    expect(w.tools.ghCalls().filter((call) => /--method|variable set/.test(call))).toEqual([]);
+    expect(w.tools.ghCalls().filter((call) => /--method (?!GET)|variable set/.test(call))).toEqual(
+      [],
+    );
     expect(w.fork.git("for-each-ref", "--format=%(refname)")).toBe(
       "refs/heads/harden\nrefs/heads/main",
     );
