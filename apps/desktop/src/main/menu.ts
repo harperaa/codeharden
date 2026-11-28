@@ -111,7 +111,7 @@ export function appMenuTemplate(
       { label: `${HARDEN_PRODUCT_NAME} Documentation`, click: actions.openDocs },
       { label: "Show Logs", click: actions.openLogs },
       { label: "Export Diagnostics", click: actions.exportDiagnostics },
-      { label: "Retry Loading CodeDen", click: actions.retryLoading },
+      { label: `Retry Loading ${HARDEN_PRODUCT_NAME}`, click: actions.retryLoading },
       ...(mac ? [] : [{ type: "separator" } as const, updates]),
     ],
   });

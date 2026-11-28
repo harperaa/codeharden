@@ -1,7 +1,7 @@
-// The web app's name in its static files: the page title in `index.html` and the name an
-// installed web app gets from `manifest.webmanifest`. Both files hold CodeHarden's name as
-// written, so they are valid as they are (tests, a file opened by hand); a build, and the Vite
-// dev server, put the product name of this build's channel in its place
+// The web app's name in its static files: the page title and the start-up text in `index.html`,
+// and the name an installed web app gets from `manifest.webmanifest`. Both files hold
+// CodeHarden's name as written, so they are valid as they are (tests, a file opened by hand); a
+// build, and the Vite dev server, put the product name of this build's channel in its place
 // (`readHardenChannel().productName`, the same value the bundle gets as `HARDEN_PRODUCT_NAME`),
 // so a fork configured with its own name gets it here too. The tab title the running app sets
 // comes from `HARDEN_PRODUCT_NAME` (`apps/web/src/lib/attention/title.ts`).
@@ -34,8 +34,13 @@ const ICON_LINK = /(<link\s+rel="(icon|apple-touch-icon)"[^>]*?\shref=")([^"]*)(
 
 const TITLE = /(<title>)[^<]*(<\/title>)/;
 const APPLE_TITLE = /(<meta\s+name="apple-mobile-web-app-title"\s+content=")[^"]*(")/;
+/** The text shown when the app's script doesn't start; it names the product as written. */
+const STARTUP_FALLBACK = /<main id="startup-fallback">[\s\S]*?<\/main>/;
 
-/** `html` with the page title and the home-screen title set to `name`; throws when one is gone. */
+/**
+ * `html` with the page title and the home-screen title set to `name`, and the product's name in
+ * the start-up text too (when the page has that text); throws when a title is gone.
+ */
 export function titledHtml(html, name) {
   for (const [pattern, what] of [
     [TITLE, "<title>"],
@@ -48,7 +53,7 @@ export function titledHtml(html, name) {
     }
     html = html.replace(pattern, (_all, before, after) => `${before}${name}${after}`);
   }
-  return html;
+  return html.replace(STARTUP_FALLBACK, (text) => text.replaceAll("CodeHarden", () => name));
 }
 
 /**

@@ -1,3 +1,4 @@
+import { HARDEN_PRODUCT_NAME } from "@codeden/contracts";
 import { dialog } from "electron";
 import { afterEach, expect, it, vi } from "vitest";
 import { type Connection, connect } from "../src/main/connection";
@@ -66,7 +67,7 @@ it.each([
 
     const help = instance["menu"]().find((item) => item.role === "help")?.submenu;
     const retry = Array.isArray(help)
-      ? help.find((item) => item.label === "Retry Loading CodeDen")
+      ? help.find((item) => item.label === `Retry Loading ${HARDEN_PRODUCT_NAME}`)
       : undefined;
     if (!retry?.click) throw new Error("Retry menu item missing");
     Reflect.apply(retry.click, undefined, []);

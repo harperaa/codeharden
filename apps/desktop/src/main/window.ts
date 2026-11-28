@@ -1,4 +1,5 @@
 import { writeFileSync } from "node:fs";
+import { HARDEN_PRODUCT_NAME } from "@codeden/contracts";
 import { BrowserWindow, nativeTheme, type Rectangle, screen, shell } from "electron";
 import { applyContentSecurityPolicy } from "./content-security";
 import { hardenWindowTitle } from "./harden-display";
@@ -106,9 +107,9 @@ export class MainWindow {
   async showRecovery(): Promise<void> {
     if (this.quitting || this.window.isDestroyed()) return;
     const menuHint = process.platform === "darwin" ? "" : "Press Alt to show the menu bar. ";
-    const page = `<!doctype html><meta charset="utf-8"><title>CodeDen</title>
-      <h1>CodeDen could not load</h1>
-      <p>${menuHint}In the Help menu, choose Retry Loading CodeDen or Export Diagnostics.</p>`;
+    const page = `<!doctype html><meta charset="utf-8"><title>${HARDEN_PRODUCT_NAME}</title>
+      <h1>${HARDEN_PRODUCT_NAME} could not load</h1>
+      <p>${menuHint}In the Help menu, choose Retry Loading ${HARDEN_PRODUCT_NAME} or Export Diagnostics.</p>`;
     try {
       await this.window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
     } catch {

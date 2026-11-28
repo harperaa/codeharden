@@ -1,3 +1,4 @@
+import { HARDEN_PRODUCT_NAME } from "@codeden/contracts";
 import { render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AppErrorBoundary } from "@/components/common/app-error-boundary";
@@ -14,7 +15,9 @@ it("shows a reload action instead of a blank page when the app throws", () => {
         <BrokenApp />
       </AppErrorBoundary>,
     );
-    expect(screen.getByRole("alert").textContent).toContain("CodeDen could not load");
+    expect(screen.getByRole("alert").textContent).toContain(
+      `${HARDEN_PRODUCT_NAME} could not load`,
+    );
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     expect(screen.queryByText("private start error")).toBeNull();
   } finally {
