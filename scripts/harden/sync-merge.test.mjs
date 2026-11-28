@@ -330,6 +330,104 @@ describe("the owner's decision on a sync pull request", () => {
     });
   });
 
+  describe("checks still running on the head, as right after the label is added", () => {
+    /** A sync whose "Sync quarantine" job, started by the label, is still running. */
+    const running = () => {
+      const sync = syncPullRequest();
+      sync.gh.checkRuns(sync.head, [
+        ["Build, test and install", "completed", "success"],
+        ["Evaluate", "in_progress", null],
+      ]);
+      return sync;
+    };
+    const finished = (sync, conclusion = "success") =>
+      sync.gh.checkRuns(sync.head, [
+        ["Build, test and install", "completed", "success"],
+        ["Evaluate", "completed", conclusion],
+      ]);
+
+    it("waits for them, and merges once they passed", () => {
+      const sync = running();
+      sync.gh.afterSleep(2, () => finished(sync));
+      const result = sync.run(["merge", "7", "--head", sync.head]);
+      expect(result.code).toBe(0);
+      expect(result.state).toBe("merged");
+      expect(sync.gh.sleeps()).toEqual([15, 15]);
+      expect(sync.gh.merges()).toEqual([
+        `pr merge 7 --repo ${REPO} --merge --match-head-commit ${sync.head}`,
+      ]);
+    });
+
+    it("refuses, and merges nothing, when one of them then fails", () => {
+      const sync = running();
+      sync.gh.afterSleep(1, () => finished(sync, "failure"));
+      const result = refused(sync);
+      expect(result.short).toContain("not every check has passed: completed failure Evaluate;");
+      expect(sync.gh.sleeps()).toEqual([15]);
+    });
+
+    it("answers not-ready, naming them, when they are still running at the limit", () => {
+      const sync = running();
+      const result = refused(sync);
+      expect(result.state).toBe("not-ready");
+      expect(result.short).toContain("checks are still running: Evaluate;");
+      expect(result.detail).toContain("Still so after waiting 5 minutes");
+      // Five minutes of pauses, and none of them real.
+      expect(sync.gh.sleeps().reduce((a, b) => a + b, 0)).toBe(300);
+    });
+
+    it("refuses when the head moves during the wait", () => {
+      const sync = running();
+      sync.gh.afterSleep(1, () => {
+        sync.gh.pull(7, { head: "c".repeat(40), ref: SYNC, labels: ["sync-approved"] });
+        finished(sync);
+      });
+      const result = refused(sync);
+      expect(result.short).toContain("something was pushed");
+    });
+
+    it("refuses when sync-hold is added during the wait, read again after it", () => {
+      const sync = running();
+      sync.gh.afterSleep(1, () => {
+        sync.gh.pull(7, { head: sync.head, ref: SYNC, labels: ["sync-approved", "sync-hold"] });
+        finished(sync);
+      });
+      const result = refused(sync);
+      expect(result.short).toContain("has the label sync-hold");
+    });
+
+    it("refuses a check that failed from the start at once, without waiting", () => {
+      const sync = running();
+      sync.gh.checkRuns(sync.head, [
+        ["Build, test and install", "completed", "failure"],
+        ["Evaluate", "in_progress", null],
+      ]);
+      const result = refused(sync);
+      expect(result.short).toContain(
+        "not every check has passed: completed failure Build, test and install;",
+      );
+      expect(sync.gh.sleeps()).toEqual([]);
+    });
+
+    it("waits for GitHub to work out mergeability, within the same wait", () => {
+      const sync = syncPullRequest();
+      sync.gh.pull(7, {
+        head: sync.head,
+        ref: SYNC,
+        labels: ["sync-approved"],
+        mergeable: null,
+        mergeableState: "unknown",
+      });
+      sync.gh.afterSleep(1, () =>
+        sync.gh.pull(7, { head: sync.head, ref: SYNC, labels: ["sync-approved"] }),
+      );
+      const result = sync.run(["check", "7", "--head", sync.head]);
+      expect(result.code).toBe(0);
+      expect(result.state).toBe("ready");
+      expect(sync.gh.sleeps()).toEqual([15]);
+    });
+  });
+
   it("checks every open sync pull request for the daily workflow, and merges none", () => {
     const sync = syncPullRequest();
     const result = sync.run(["check-all"]);

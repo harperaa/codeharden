@@ -296,6 +296,9 @@ describe("the shipped upstream-sync review definitions", () => {
     expect(stepSeven).toContain("`git worktree add --detach <scratch folder> origin/WORKING`");
     expect(stepSeven).toContain("`scripts/harden/sync-merge.sh merge <number> --head <head>`");
     expect(stepSeven).toContain("never with `--admin`");
+    expect(stepSeven).toContain(
+      "The script waits by itself, up to five minutes, for the checks the label started on that head",
+    );
     expect(stepSeven).toContain("Go by its `state` line alone: `merged` is the only success.");
     expect(stepSeven).toContain("Cut no release");
     // The first review never asks for the merge.
