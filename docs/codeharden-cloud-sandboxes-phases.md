@@ -220,6 +220,8 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 
 **Acceptance criteria.**
 - [ ] Unit tests against a fake Worker: link, a Durable Object restart (re-link), stop with snapshot, an unplanned restart restored from the last backup with the loss reported.
+- [ ] Restore never rewinds a journal the server acknowledged: with the server at sequence 150 and a backup taken at 100, the restored runner reports a new journal id, the session is re-routed to it before any event, and its first events are stored (none dropped as repeats); a planned stop's snapshot resumes the same journal with no gap.
+- [ ] Backups contain no runner state folder (a test lists the archive).
 - [ ] The Worker's secret is in no log, event or Worker response.
 - [ ] Manual check with the owner's account.
 

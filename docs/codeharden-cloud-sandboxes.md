@@ -132,7 +132,7 @@ export interface CloudSandboxDriver {
 }
 ```
 
-`CloudExecutionBackend implements ExecutionBackend` (upstream's interface, unchanged) maps it: `provision` = `create` + `start` of `codeden-runner --home <home> --backend <id> --no-builtin` (plus `--fake` when the server has the Fake provider); `openLink` = `{ kind: "exec", start: () => driver.exec(name, ["codeden", "runner-link", "--home", home]) }`; `state`/`start`/`stop`/`remove`/`list` map one to one. `LinkProcess` is synchronous (`ExecLinkConfig.start`), so a cloud `exec` returns PassThrough streams at once and connects behind them; a link that fails to open ends with `onExit(null)` and the client retries as for a dropped `docker exec`.
+`CloudExecutionBackend implements ExecutionBackend` (upstream's interface, unchanged) maps it: `provision` = `create` + `start` of `codeden-runner --home <home> --backend <id>` (the built-in providers load, so the real agent CLIs in the image are used; `--fake --no-builtin` only in development and tests, where the Fake provider is the only one); `openLink` = `{ kind: "exec", start: () => driver.exec(name, ["codeden", "runner-link", "--home", home]) }`; `state`/`start`/`stop`/`remove`/`list` map one to one. `LinkProcess` is synchronous (`ExecLinkConfig.start`), so a cloud `exec` returns PassThrough streams at once and connects behind them; a link that fails to open ends with `onExit(null)` and the client retries as for a dropped `docker exec`.
 
 **The fake driver.** `drivers/fake.ts`, loaded only when the server has the Fake provider on (development and tests). Its "sandbox" is an in-process runner with its own home, as upstream's `remote-mcp.test.ts` uses; its capabilities are set by the test (a lifetime cap, `stopKeeps`, usage after the run, two public ports, an allow-list). It lets phases C1–C4 build and test everything with no account.
 
@@ -180,7 +180,7 @@ export interface CloudSandboxDriver {
 ### 5.2 How a session runs
 
 1. **Place.** The wrapper checks the backend's status, the cap (§10.3) and the provider credential (§9); it makes a runner record (`backend: "vercel-sandbox"`) and calls `create` with: `name: ch-<install-short>-<record>`, `source` the version's snapshot, `persistent: true`, `resources.vcpus`, `region`, the run timeout, the network policy, `keepLastSnapshots: { count: 1 }`, and tags (5 at most **[types]**): `codeharden.install`, `codeharden.record`, `codeharden.session`, `codeharden.project`, `codeharden.version`. No `env` and no `source: git` (both would store a credential at Vercel).
-2. **Start the runner.** `start(name, ["codeden-runner", "--home", "/vercel/sandbox/.codeharden", "--backend", "vercel-sandbox", "--no-builtin"])`, detached. The user's git name and email go into the sandbox's git config, as in Docker.
+2. **Start the runner.** `start(name, ["codeden-runner", "--home", "/vercel/sandbox/.codeharden", "--backend", "vercel-sandbox"])`, detached, with the built-in providers on (upstream's Docker backend passes `--no-builtin` because no credentials reach containers yet; C6 is what makes them usable here). The user's git name and email go into the sandbox's git config, as in Docker.
 3. **Link and handshake.** As in upstream's `SandboxService.connect`: the hub gets a client over `openLink`, waits for `welcome` and the MCP proxy, and the session's `runnerId` is set. The runner is untrusted (remote-runners §8).
 4. **Workspace.** `workspace.prepare` with `strategy: "clone"` and the brokered GitHub credential, unchanged.
 5. **Turns, files, terminals, the browser, MCP**: all over the link, unchanged.
@@ -246,7 +246,11 @@ The link itself works: `exec` gives a full-duplex channel. What it needs is an e
 
 ### 6.3 What differs from Vercel, and whether it blocks
 
-- **Ephemeral disk.** A stop or a host restart loses the clone, the journal and provider transcripts unless they were saved. The driver snapshots the container before every planned stop (`stopKeeps: "nothing"`, `snapshots: true`) and backs the clone and the runner home up to R2 at each checkpoint (`DirectoryBackup`); a run starts from the latest of them. **Work since the last backup is lost on an unplanned host restart**, and the session says so. With the branch pushed (handoff, PR) nothing committed is lost.
+- **Ephemeral disk.** A stop or a host restart loses the clone, the journal and provider transcripts unless they were saved.
+  - **Planned stop:** the runner is stopped first (the server holds its acks until then), then the container is snapshotted, so the snapshot holds the journal exactly as far as the server has seen it; the run that resumes from it continues the same journal (`stopKeeps: "nothing"`, `snapshots: true`).
+  - **Checkpoint backups** (`DirectoryBackup` to R2) hold the clone and the provider transcripts, **never the runner's own state folder** (journal, sequence counter, lock).
+  - **Unplanned host restart:** the run starts from the newest snapshot or backup. Wherever the restore could rewind the journal (it is older than the server's last acknowledged sequence for that runner, or it came from a backup), the runner is started on a **fresh state folder**: it reports a new journal id, which the driver records on the runner record and on the session's `runnerId` before the session is routed to it (upstream §8's rule for backends that assign ids). The server never sees a rewound sequence under an id it already acknowledged, so no new event is dropped as a repeat.
+  - **Work since the last backup is lost** in that case, and the session says so. With the branch pushed (handoff, PR) nothing committed is lost.
 - **No guaranteed runtime** and **beta** scheduling and snapshots.
 - **Not a blocker**: the whole-runner design fits, at the price of the Worker (§6.2), Workers Paid and the weaker continuity above. The capabilities say so, and the picker shows "Disk is not kept when the sandbox stops; CodeHarden saves it at checkpoints".
 
