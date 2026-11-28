@@ -135,6 +135,12 @@ describe("the shipped upstream-sync review definitions", () => {
       "`scripts/harden/sync-merge.sh merge <number> --head <head> --owner-reviewed <head>`",
     );
     expect(second).toContain("You dismiss no code-scanning alert or review");
+    // A push after the yes: only a fresh yes for the new head, and the label taken off and put
+    // back, records a new approval.
+    expect(second).toContain(
+      "Only after a fresh yes for the new head: if `sync-approved` is still on, take it off and put it back on (`gh pr edit <number> --remove-label sync-approved`, then `gh pr edit <number> --add-label sync-approved`), because adding a label that is already there records no new approval",
+    );
+    expect(second).not.toContain("manual merge");
     // The first review never merges; the second only in its last step, on the owner's yes.
     expect(first).toContain(
       "Never merge a pull request, never dispatch or enable a workflow, never cut a release, never run `npm publish` or `npm login`, never touch repository settings, variables or secrets.",

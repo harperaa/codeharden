@@ -50,7 +50,8 @@ name: Upstream sync merge
 #      on upstream main and whose second parent is on harden.
 #   4. Its changes against harden touch none of PROTECTED_PATHS (this fork's own release
 #      scripts and quarantine workflows, what builds the desktop installers, and the three files
-#      a release writes). Such a sync is the owner's to merge themself.
+#      a release writes). Such a sync, or one whose head is not one plain merge, is merged only
+#      on the owner's yes for its head, with sync-merge.sh --owner-reviewed.
 #   5. Every check on the head commit has finished and passed (at least one), and GitHub
 #      reports the pull request as mergeable.
 #

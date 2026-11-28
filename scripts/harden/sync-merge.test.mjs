@@ -147,6 +147,20 @@ describe("the owner's decision on a sync pull request", () => {
     expect(result.state).toBe("unknown");
   });
 
+  it("can't tell, and merges nothing, when the tip it fetched is not the tip GitHub reports", () => {
+    const sync = syncPullRequest();
+    // GitHub's record says upstream's branch is somewhere else than what was fetched.
+    sync.gh.branch("up", [[at(21), "9".repeat(40)]]);
+    for (const mode of ["check", "merge"]) {
+      const result = sync.run([mode, "7", "--head", sync.head]);
+      expect(result.code).toBe(2);
+      expect(result.state).toBe("unknown");
+      expect(result.short).toBe("Nothing was merged: the pull request could not be looked at.");
+      expect(result.detail).toContain(`but GitHub reports its tip at ${"9".repeat(40)}`);
+    }
+    expect(sync.gh.merges()).toEqual([]);
+  });
+
   it("refuses a sync that changes a protected path: that one is the owner's to merge themself", () => {
     const sync = syncPullRequest({ protectedFile: true });
     const result = refused(sync);
