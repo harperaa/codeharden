@@ -260,6 +260,26 @@ describe("the quarantine: which upstream commit may be synced", () => {
       expect(unknown(latest())).toContain("does not fit together");
     }
     {
+      // An update of another branch, updates that are not newest first, and a row with a
+      // field more than the record has: none of them is read as a yes.
+      const { gh, old, base, latest } = setup();
+      gh.branch(BRANCH, [
+        [at(21), old, "push", undefined, "refs/heads/other"],
+        [at(20), base],
+      ]);
+      expect(unknown(latest())).toContain("a shape this script does not know");
+      gh.branch(BRANCH, [
+        [at(20), old],
+        [at(21), base],
+      ]);
+      expect(unknown(latest())).toContain("did not come back newest first");
+      gh.branch(BRANCH, [
+        [at(21), old, "push", undefined, `refs/heads/${BRANCH} extra`],
+        [at(20), base],
+      ]);
+      expect(unknown(latest())).toContain("a shape this script does not know");
+    }
+    {
       // A time that can't be read.
       const { gh, old, base, latest } = setup();
       gh.branch(BRANCH, [
@@ -342,6 +362,29 @@ describe("the quarantine: which upstream commit may be synced", () => {
         `^api --paginate --method GET repos/${UPSTREAM}/activity -f ref=refs/heads/${BRANCH} -f direction=desc -f per_page=100 -f time_period=week --jq `,
       ),
     );
+  });
+
+  it("reads a month back when the week does not reach an update old enough, as GitHub's periods allow", () => {
+    const { repo, gh, base, latest } = quarantine();
+    const old = repo.upstreamCommit();
+    const newest = Date.parse(at(25, "11:00"));
+    // 120 updates in the last two days, and before them nothing for ten days.
+    const busy = Array.from({ length: 120 }, (_, i) => [
+      new Date(newest - i * 60_000).toISOString().replace(".000Z", "Z"),
+      (1000 + i).toString(16).padStart(40, "0"),
+    ]);
+    gh.branch(BRANCH, [...busy, [at(13), old], [at(10), base]]);
+    const result = latest();
+    expect(result.state).toBe("eligible");
+    expect(result.commit).toBe(old);
+    const periods = gh
+      .calls()
+      .map((call) => /time_period=([a-z]+)/.exec(call)?.[1])
+      .filter(Boolean);
+    expect(periods).toEqual(["week", "month"]);
+    // With nothing old enough in a year either, it can't be told.
+    gh.branch(BRANCH, busy);
+    expect(latest().state).toBe("unknown");
   });
 
   it("takes nothing of upstream's: no transfer, no checkout, nothing run", () => {

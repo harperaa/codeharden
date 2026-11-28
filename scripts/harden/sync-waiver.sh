@@ -141,7 +141,9 @@ if [ "$mode" = "check" ]; then
     fi
     [ "$PR_HEAD" = "$commit" ] || stop "Pull request #${number}'s head is ${PR_HEAD}, not ${commit}. A waiver is for the head as it is now: check what changed, then enter the new one."
     fetch_head
-    brings=$(git merge-base "$PR_HEAD" "$upstream_ref" 2> /dev/null) || brings=""
+    # Every upstream commit the head brings; the first names them, as the rule names them.
+    bases=$(cd_upstream_of "$PR_HEAD" "$upstream_ref") || bases=""
+    brings="${bases%%$'\n'*}"
     if [ "$brings" != "$upstream" ]; then
       stop "Pull request #${number} brings upstream up to ${brings:-nothing}, not to ${upstream}. A waiver is for exactly the upstream commit a pull request brings."
     fi
@@ -149,7 +151,7 @@ if [ "$mode" = "check" ]; then
     # tell is no yes, so it is one of the things the owner may waive; anything else the rule
     # could not read stops here.
     CD_UPSTREAM="$upstream"
-    if ! cd_evaluate "$upstream" && [ -z "$CD_UNTOLD" ]; then
+    if ! cd_evaluate "$upstream" "$bases" && [ -z "$CD_UNTOLD" ]; then
       stop "The rule for pull request #${number} couldn't be evaluated: $(cd_problem_text)."
     fi
     if [ "$CD_STATE" = "satisfied" ]; then
@@ -160,7 +162,8 @@ if [ "$mode" = "check" ]; then
     if ! git merge-base --is-ancestor "$commit" "$target_ref" 2> /dev/null; then
       stop "${commit} is not a commit of ${HARDEN_BRANCH}. Without a pull request, a waiver names the commit of ${HARDEN_BRANCH} that brought the upstream commit in; a release that is refused prints it."
     fi
-    brings=$(git merge-base "$commit" "$upstream_ref" 2> /dev/null) || brings=""
+    bases=$(cd_upstream_of "$commit" "$upstream_ref") || bases=""
+    brings="${bases%%$'\n'*}"
     if [ "$brings" != "$upstream" ]; then
       stop "The commit ${commit} brings upstream up to ${brings:-nothing}, not to ${upstream}."
     fi

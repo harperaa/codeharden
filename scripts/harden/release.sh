@@ -93,14 +93,32 @@ if [ "$(head -n 1 "$CHANGELOG_FILE")" != "$CHANGELOG_TITLE" ]; then
 fi
 
 # Upstream's branch, as it is now. What "upstream" is, is not the caller's to say: a ref the
-# caller names must be exactly where the configured upstream's branch is. Its commits are
-# fetched as data, to compare ancestry, and nothing of them is checked out or run. It has to
-# be the tip, newest commits included: an upstream commit that was merged while it was still
-# in quarantine is told from this fork's own commits only by being in upstream's history.
+# caller names must be exactly where the configured upstream's branch is. It has to be the tip,
+# newest commits included: an upstream commit that was merged while it was still in quarantine
+# is told from this fork's own commits only by being in upstream's history.
+#
+# Upstream's newest commits are not taken into this checkout. They are fetched, as data, into a
+# scratch repository in a temporary folder that borrows this checkout's objects
+# (objects/info/alternates), so only what this checkout lacks is downloaded; this checkout reads
+# them from there for the ancestry checks (GIT_ALTERNATE_OBJECT_DIRECTORIES), nothing of them
+# is checked out or run, and the folder is deleted when the script ends, however it ends. A
+# pull request's head that the check has to fetch goes there too. No ref and no object of
+# them is left in this repository.
+scratch=$(mktemp -d)
+new_changelog=""
+cleanup() {
+  rm -rf "$scratch"
+  [ -z "$new_changelog" ] || rm -f "$new_changelog"
+}
+trap cleanup EXIT
+git init --quiet --bare "$scratch/upstream.git" || die "couldn't make a scratch repository in $scratch"
+objects_here="$(cd "$(git rev-parse --git-common-dir)" && pwd)/objects"
+printf '%s\n' "$objects_here" > "$scratch/upstream.git/objects/info/alternates"
 if [ -z "$upstream_ref" ]; then
-  upstream_ref="refs/sync/upstream"
-  git fetch --quiet --no-tags "$UPSTREAM_URL" "+refs/heads/${UPSTREAM_BRANCH}:${upstream_ref}" \
+  git --git-dir="$scratch/upstream.git" fetch --quiet --no-tags "$UPSTREAM_URL" "+refs/heads/${UPSTREAM_BRANCH}:refs/sync/upstream" \
     || die "couldn't fetch ${UPSTREAM_BRANCH} from $UPSTREAM_URL"
+  upstream_ref=$(git --git-dir="$scratch/upstream.git" rev-parse --verify --quiet "refs/sync/upstream^{commit}") \
+    || die "the fetch of ${UPSTREAM_BRANCH} from $UPSTREAM_URL left no commit"
 else
   upstream_tip=$(git ls-remote "$UPSTREAM_URL" "refs/heads/${UPSTREAM_BRANCH}" 2> /dev/null | cut -f 1) || upstream_tip=""
   [ -n "$upstream_tip" ] || die "couldn't read ${UPSTREAM_BRANCH} from $UPSTREAM_URL, so $upstream_ref can't be checked against it"
@@ -108,6 +126,8 @@ else
     die "$upstream_ref is not where ${UPSTREAM_BRANCH} of $UPSTREAM_URL is now ($upstream_tip)"
   fi
 fi
+# Until the release commit is written (below), this checkout also reads the scratch's objects.
+export GIT_ALTERNATE_OBJECT_DIRECTORIES="$scratch/upstream.git/objects"
 git cat-file -e "${upstream_ref}^{commit}" 2> /dev/null || die "$upstream_ref is not a commit here"
 
 # The last release: the newest release tag whose commit is on this branch's own line. The
@@ -153,8 +173,16 @@ fi
 if [ "$(tr -d '[:space:]' < "$BASE_FILE")" != "$prev_base" ]; then
   die "$BASE_FILE was changed since the last release (${last_tag} wrote ${prev_base}). It is written by a release only; put it back: git checkout ${last_tag} -- ${BASE_FILE}"
 fi
-# The newest upstream commit this branch contains.
-new_base=$(git merge-base HEAD "$upstream_ref") || die "this branch shares no history with upstream"
+# The newest upstream commit this branch contains. Every merge base counts, not only the one
+# git would name: a branch that merged an upstream side branch on its own has two or more, and
+# then no single upstream commit is what it contains. That can't be released until an upstream
+# commit that contains them all is brought in (the next ordinary sync does it).
+new_bases=$(git merge-base --all HEAD "$upstream_ref" | sort) || die "this branch shares no history with upstream"
+[ -n "$new_bases" ] || die "this branch shares no history with upstream"
+if [[ "$new_bases" == *$'\n'* ]]; then
+  die "this branch contains upstream commits that no single upstream commit contains ($(printf '%s\n' "$new_bases" | cut -c 1-8 | tr '\n' ' ')), so it can't be told which upstream commit it contains: an upstream side branch was merged on its own. Bring in an upstream commit that contains them all, through a sync pull request, then release."
+fi
+new_base="$new_bases"
 if ! git merge-base --is-ancestor "$prev_base" "$new_base"; then
   die "the last release's upstream base ($prev_base) is not an ancestor of the upstream commit this branch now contains ($new_base)"
 fi
@@ -185,7 +213,7 @@ notes_file=$(mktemp)
 rule_text=$(SYNC_COOLDOWN_REPO="${FORK_REPO:-${GITHUB_REPOSITORY:-}}" UPSTREAM_REPO="$UPSTREAM_REPO" \
   UPSTREAM_BRANCH="$UPSTREAM_BRANCH" bash "${script_dir}/sync-cooldown-release.sh" \
   --since "$prev_release" --prev-base "$prev_base" --new-base "$new_base" --upstream-ref "$upstream_ref" \
-  --branch "$TARGET_BRANCH" --remote "$fetch_remote" --notes "$notes_file") || rule_code=$?
+  --branch "$TARGET_BRANCH" --remote "$fetch_remote" --notes "$notes_file" --scratch "$scratch/upstream.git") || rule_code=$?
 if [ "$rule_code" = 0 ]; then rule_notes=$(cat "$notes_file"); fi
 rm -f "$notes_file"
 # Why the release is refused, when it is. Anything but a clear yes refuses.
@@ -238,8 +266,10 @@ if [ "$dry_run" = 1 ]; then
   exit 0
 fi
 
+# From here on this checkout writes (the release commit and tag): only its own objects, so
+# nothing that exists only in the scratch repository is ever taken for present here.
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES
 new_changelog=$(mktemp)
-trap 'rm -f "$new_changelog"' EXIT
 {
   printf '%s\n\n' "$CHANGELOG_TITLE"
   entry

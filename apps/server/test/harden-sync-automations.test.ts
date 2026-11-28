@@ -240,7 +240,7 @@ describe("the shipped upstream-sync review definitions", () => {
   it("say that the second review's approval is the last gate before the merge", () => {
     const second = prompt(SECOND);
     expect(second).toContain(
-      `This label is the approval and the last gate: there is no wait after it. The merge job merges the pull request at its next scheduled run, usually the same day, when its upstream commit is out of quarantine and nothing was pushed since; the owner can stop it only by adding \`${HARDEN_SYNC_LABELS.hold}\` before that run. So approve only when every condition above holds, and when one is in doubt choose \`${HARDEN_SYNC_LABELS.needsReview}\`.`,
+      `This label is the approval and the last gate: there is no wait after it. The merge job merges the pull request at its next scheduled run (13:00 UTC, which comes before the reviews, so usually the next day), when its upstream commit is out of quarantine and nothing was pushed since; the owner can stop it only by adding \`${HARDEN_SYNC_LABELS.hold}\` before that run. So approve only when every condition above holds, and when one is in doubt choose \`${HARDEN_SYNC_LABELS.needsReview}\`.`,
     );
     expect(second).toContain(
       "for an approved sync it reaches them before the merge only if they read it before the merge job's next run, so put everything they would want to stop it for at the top",

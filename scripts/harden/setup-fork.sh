@@ -278,7 +278,7 @@ if labels=$(gh api --paginate "repos/${repo}/labels?per_page=100" --jq '.[].name
       manual "create the label $1 (gh: $(why))"
     fi
   }
-  label sync-approved 0e8a16 "Sync pull request reviewed: merges 48 hours after this label"
+  label sync-approved 0e8a16 "Sync pull request reviewed: merges at the next daily run, once out of quarantine"
   label sync-needs-review d93f0b "Sync pull request that a person must review and merge"
   label sync-hold fbca04 "Sync pull request that must not merge yet"
 else

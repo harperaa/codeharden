@@ -147,6 +147,64 @@ describe("the rule, for an open pull request", () => {
     expect(result.upstream).toBe(upstream);
   });
 
+  it("judges every upstream commit a head brings: an upstream side branch merged into the working branch", () => {
+    // The working branch already has U2, out of quarantine. Upstream then merged an old side
+    // branch, F, an hour before; the sync head is F with the working branch merged into it, so
+    // it has two merge bases with upstream, U2 and F, and git names only one of them.
+    const repo = fork();
+    const gh = github();
+    const base = repo.git("rev-parse", "up");
+    const u2 = repo.upstreamCommit();
+    repo.git("merge", "--quiet", "--no-ff", "up", "-m", "Merge upstream U2");
+    repo.git("checkout", "--quiet", "-b", "side", base);
+    const f = repo.commit("side.txt", "feat: an old side branch of upstream");
+    repo.git("checkout", "--quiet", "up");
+    repo.git("merge", "--quiet", "--no-ff", "side", "-m", "Merge the side branch");
+    const merged = repo.git("rev-parse", "up");
+    repo.git("checkout", "--quiet", "-b", SYNC, f);
+    repo.git("merge", "--quiet", "--no-ff", "harden", "-m", "Merge harden into upstream F");
+    const head = repo.git("rev-parse", "HEAD");
+    repo.git("checkout", "--quiet", "harden");
+    expect(repo.git("merge-base", "--all", head, "up").split("\n").sort()).toEqual([f, u2].sort());
+
+    gh.labelEvents(7, [[APPROVED, "labeled", "sync-approved"]]);
+    gh.branch(UPSTREAM_BRANCH, [
+      [at(24, "09:00"), merged],
+      [at(21), u2],
+      [at(19), base, "branch_creation"],
+    ]);
+    const env = { ...gh.env, UPSTREAM_REPO: UPSTREAM, UPSTREAM_BRANCH, FORK_CONFIG_NO_GH: "1" };
+    const ask = (ref, now) => {
+      gh.pull(7, { head, ref, labels: ["sync-approved"] });
+      gh.pushes(ref, [[at(23, "14:50"), head, "branch_creation"]]);
+      const result = repo.run(
+        "sync-cooldown.sh",
+        [
+          "pull-request",
+          "7",
+          "--upstream-ref",
+          "up",
+          "--target-ref",
+          "harden",
+          "--branch",
+          "harden",
+        ],
+        { ...env, SYNC_COOLDOWN_NOW: now },
+      );
+      return { ...result, ...verdict(result.out) };
+    };
+    const early = ask(SYNC, at(24, "10:00"));
+    expect(early.code).toBe(1);
+    expect(early.state).toBe("quarantined");
+    expect(early.short).toBe(
+      `Upstream ${f.slice(0, 8)} in quarantine until 2026-11-26 09:00 UTC (approved 2026-11-23 14:55 UTC). Not a CI check.`,
+    );
+    // The same head on a branch with another name is a sync too: F is not in the working branch.
+    expect(ask("codeden/side", at(24, "10:00")).state).toBe("quarantined");
+    // Once F is out of quarantine as well, it holds.
+    expect(ask(SYNC, at(26, "09:00")).state).toBe("satisfied");
+  });
+
   it("does not hold when upstream's history was rewritten inside the quarantine", () => {
     const { ask, record, upstream, base } = approvedSync();
     record([

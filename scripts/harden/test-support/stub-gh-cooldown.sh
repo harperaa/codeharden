@@ -58,7 +58,18 @@ case "$method $rest" in
   "GET activity")
     ref=$(field ref)
     branch="${ref#refs/heads/}"
-    body=$(answer "activity/${branch//\//__}.json" '[]') ;;
+    body=$(answer "activity/${branch//\//__}.json" '[]')
+    # `time_period`: only the activity of the past day, week, month, quarter or year, counted
+    # back from the test's clock (SYNC_COOLDOWN_NOW) when it has one.
+    period=$(field time_period)
+    if [ -n "$period" ]; then
+      case "$period" in
+        day) days=1 ;; week) days=7 ;; month) days=30 ;; quarter) days=90 ;; year) days=365 ;;
+        *) echo "stub gh: unknown time_period $period" >&2; exit 2 ;;
+      esac
+      now=$(jq -rn --arg t "${SYNC_COOLDOWN_NOW:-}" 'if $t == "" then now | floor else ($t | fromdateiso8601) end')
+      body=$(jq -c --argjson from "$((now - days * 86400))" '[.[] | select((.timestamp | fromdateiso8601) >= $from)]' <<< "$body")
+    fi ;;
   "GET git/ref/heads/"*)
     branch="${rest#git/ref/heads/}"
     body=$(answer "refs/${branch//\//__}.json") ;;

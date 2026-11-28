@@ -4,7 +4,11 @@
 # approved, not on hold, nothing pushed since the approval, and its upstream commit had been
 # on upstream's branch for QUARANTINE_HOURS by then)?
 #
-#   sync-cooldown-release.sh --since <commit> --prev-base <sha> --new-base <sha> --upstream-ref <ref> --branch <name> [--remote <name>] [--notes <file>]
+#   sync-cooldown-release.sh --since <commit> --prev-base <sha> --new-base <sha> --upstream-ref <ref> --branch <name> [--remote <name>] [--notes <file>] [--scratch <git dir>]
+#
+# --scratch is a bare repository that this checkout reads objects from
+# (GIT_ALTERNATE_OBJECT_DIRECTORIES, which release.sh sets): a pull request's head that has to
+# be fetched goes there, not into the checkout.
 #
 # `since` is the last release's commit, `prev-base` the upstream commit that release
 # contained, `new-base` the one HEAD contains now. Upstream is UPSTREAM_REPO and
@@ -35,7 +39,8 @@
 # What it can't see: upstream code copied in by hand (a cherry-pick, a patch) in a commit or
 # pull request that has no upstream ancestry and is not a `sync/...` branch.
 #
-# release.sh calls it for every release. It changes nothing but that fetch.
+# release.sh calls it for every release. It changes nothing but that fetch, which goes into the
+# scratch repository when one is given.
 set -euo pipefail
 
 # shellcheck source=scripts/harden/sync-cooldown.sh
@@ -44,19 +49,23 @@ set -euo pipefail
 # Where new upstream commits arrived on the branch's own line, newest first: `landing <commit>`
 # for a commit of this side that contains upstream commits its first parent lacks, and
 # `direct <commit>` for an upstream commit on the line itself. Every upstream commit after $1
-# arrived on exactly one of these steps, so none is left unaccounted for.
+# arrived on exactly one of these steps, so none is left unaccounted for. The upstream commits a
+# commit contains are those in the history of any of its merge bases with upstream (all of
+# them, cd_upstream_of: a merge of an upstream side branch has more than one).
 cr_arrivals() {
-  local prev="$1" upstream_ref="$2" commit base parent_base
+  local prev="$1" upstream_ref="$2" commit bases
   while read -r commit; do
     if git merge-base --is-ancestor "$commit" "$upstream_ref" 2> /dev/null; then
       # From here down the line is upstream's own.
       git merge-base --is-ancestor "$commit" "$prev" 2> /dev/null || echo "direct ${commit}"
       break
     fi
-    base=$(git merge-base "$commit" "$upstream_ref" 2> /dev/null) || break
-    if git merge-base --is-ancestor "$base" "$prev" 2> /dev/null; then break; fi
-    parent_base=$(git merge-base "${commit}^1" "$upstream_ref" 2> /dev/null) || parent_base=""
-    [ "$parent_base" = "$base" ] || echo "landing ${commit}"
+    bases=$(cd_upstream_of "$commit" "$upstream_ref") || break
+    # Nothing in this commit is newer than the last release: nothing older on the line is.
+    if cd_all_in "$bases" "$prev"; then break; fi
+    if ! git rev-parse --verify --quiet "${commit}^1" > /dev/null || ! cd_all_in "$bases" "${commit}^1"; then
+      echo "landing ${commit}"
+    fi
   done < <(git rev-list --first-parent HEAD)
 }
 
@@ -108,10 +117,11 @@ cr_why() {
     not-approved)
       echo "it did not have the label ${APPROVED_LABEL} when it was merged" ;;
     quarantined)
+      local late="${CD_LATE:-$1}"
       if [ -n "$out" ]; then
-        echo "its upstream commit ${1:0:8} had been on upstream's branch for less than ${h} hours when it was merged; it came out of quarantine ${out}"
+        echo "its upstream commit ${late:0:8} had been on upstream's branch for less than ${h} hours when it was merged; it came out of quarantine ${out}"
       else
-        echo "its upstream commit ${1:0:8} was not out of quarantine when it was merged: it was neither the newest commit that had been on upstream's branch for ${h} hours (${CD_NEWEST:0:8}) nor in its history"
+        echo "its upstream commit ${late:0:8} was not out of quarantine when it was merged: it was neither the newest commit that had been on upstream's branch for ${h} hours (${CD_NEWEST:0:8}) nor in its history"
       fi ;;
     rewritten)
       echo "upstream's branch was rewritten ${CD_REWRITE}, less than ${h} hours before it was merged, so its upstream commit can't be shown to have been public that long" ;;
@@ -157,8 +167,8 @@ cr_record() {
 }
 
 cr_main() {
-  local since="" prev="" new="" upstream_ref="" remote="" notes=""
-  local kind commit upstream number head ref what judged=" " newest
+  local since="" prev="" new="" upstream_ref="" remote="" notes="" scratch=""
+  local kind commit upstream bases number head ref what judged=" " newest
   passed="" waivers="" refused=""
   CD_BRANCH=""
   while [ $# -gt 0 ]; do
@@ -170,6 +180,7 @@ cr_main() {
       --branch) CD_BRANCH="${2:-}"; shift ;;
       --remote) remote="${2:-}"; shift ;;
       --notes) notes="${2:-}"; shift ;;
+      --scratch) scratch="${2:-}"; shift ;;
       *) echo "sync-cooldown-release: unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -194,13 +205,18 @@ cr_main() {
   # 1. Upstream commits that arrived with their history, oldest first.
   cr_arrivals "$prev" "$upstream_ref" > "$CD_TMP/arrivals"
   newest=$(head -n 1 "$CD_TMP/arrivals" | cut -d ' ' -f 2)
-  if [ "$prev" != "$new" ] && { [ -z "$newest" ] || [ "$(git merge-base "$newest" "$upstream_ref")" != "$new" ]; }; then
+  if [ "$prev" != "$new" ] && { [ -z "$newest" ] || [ "$(cd_upstream_of "$newest" "$upstream_ref" || true)" != "$new" ]; }; then
     echo "The upstream commits in this release (${prev:0:8}..${new:0:8}) can't all be traced to a step on ${CD_BRANCH}'s own line."
     exit 2
   fi
   while read -r kind commit; do
     [ -n "$commit" ] || continue
-    upstream=$(git merge-base "$commit" "$upstream_ref")
+    # Every upstream commit the step brings is judged; the first of them names it.
+    if ! bases=$(cd_upstream_of "$commit" "$upstream_ref"); then
+      echo "The upstream commits that ${commit:0:8} brought in can't be named."
+      exit 2
+    fi
+    upstream="${bases%%$'\n'*}"
     number=""
     if [ "$kind" = "landing" ]; then
       number=$(awk -v c="$commit" '$1 == c || $3 == c { print $2; exit }' "$CD_TMP/pulls")
@@ -213,7 +229,7 @@ cr_main() {
       cr_record "$what" "$upstream" "" "$commit"
       continue
     fi
-    if ! cd_read_pull_request "$number" || ! cd_evaluate "$upstream"; then
+    if ! cd_read_pull_request "$number" || ! cd_evaluate "$upstream" "$bases"; then
       echo "It could not be told whether pull request #${number}, which brought upstream ${upstream:0:8} in, met the rule when it was merged: $(cd_problem_text)."
       exit 2
     fi
@@ -229,20 +245,27 @@ cr_main() {
     case "$judged" in *" ${number} "*) continue ;; esac
     judged="${judged}${number} "
     if ! git cat-file -e "${head}^{commit}" 2> /dev/null && [ -n "$remote" ]; then
-      git fetch --quiet --no-tags "$remote" "refs/pull/${number}/head" 2> /dev/null || true
+      # Into the scratch repository when there is one (release.sh makes it and lets this
+      # checkout read it): a sync's head carries upstream commits, which are not kept here.
+      if [ -n "$scratch" ]; then
+        git --git-dir="$scratch" fetch --quiet --no-tags "$(git remote get-url "$remote")" "refs/pull/${number}/head" 2> /dev/null || true
+      else
+        git fetch --quiet --no-tags "$remote" "refs/pull/${number}/head" 2> /dev/null || true
+      fi
     fi
     if ! git cat-file -e "${head}^{commit}" 2> /dev/null; then
       echo "The head commit of pull request #${number} (${head}), merged since the last release, is not here and could not be fetched, so it can't be told whether it carried upstream commits."
       exit 2
     fi
     if git merge-base --is-ancestor "$head" HEAD 2> /dev/null; then continue; fi
-    upstream=$(git merge-base "$head" "$upstream_ref" 2> /dev/null) || upstream=""
+    bases=$(cd_upstream_of "$head" "$upstream_ref") || bases=""
+    upstream="${bases%%$'\n'*}"
     case "$ref" in
       "${SYNC_HEAD_PREFIX}"*) ;;
       *)
-        if [ -z "$upstream" ] || git merge-base --is-ancestor "$upstream" "${commit}^1" 2> /dev/null; then continue; fi ;;
+        if [ -z "$bases" ] || cd_all_in "$bases" "${commit}^1"; then continue; fi ;;
     esac
-    if ! cd_read_pull_request "$number" || ! cd_evaluate "$upstream"; then
+    if ! cd_read_pull_request "$number" || ! cd_evaluate "$upstream" "$bases"; then
       echo "It could not be told whether pull request #${number}, which was merged without its history, met the rule when it was merged: $(cd_problem_text)."
       exit 2
     fi

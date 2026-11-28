@@ -1,7 +1,7 @@
 // release.sh and publish.sh in a scratch git repository: nothing here touches this checkout,
 // a remote, GitHub or npm. `gh` is a stub (test-support/cooldown.mjs).
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -305,10 +305,50 @@ describe("release.sh and where the last release was", () => {
     const unreachable = run(["--upstream-ref", "up"], { UPSTREAM_URL: join(repo.dir, "nowhere") });
     expect(unreachable.code).toBe(1);
     expect(unreachable.err).toContain("so up can't be checked against it");
-    // With none named it is fetched, and the merge is asked about.
+    // With none named it is fetched, and the merge is asked about; no ref of it is left here.
     const fetched = run([]);
     expect(fetched.err).toContain("which is not the merge of a pull request into harden");
-    expect(repo.git("rev-parse", "refs/sync/upstream")).toBe(upstream);
+    expect(
+      sh(repo.dir, "git", ["rev-parse", "--verify", "--quiet", "refs/sync/upstream"]).code,
+    ).not.toBe(0);
+  });
+
+  it("takes upstream's newest commits into a scratch repository, never into this checkout, and leaves nothing behind", () => {
+    const repo = scratch();
+    repo.commit("own.txt", "feat: our own change");
+    // Upstream, a repository of its own, with a commit this checkout has never seen.
+    const upstreamDir = mkdtempSync(join(tmpdir(), "codeharden-release-upstream-"));
+    sh(upstreamDir, "git", ["clone", "--quiet", "--branch", "up", repo.dir, "."]);
+    writeFileSync(join(upstreamDir, "young.txt"), "young\n");
+    sh(upstreamDir, "git", ["add", "young.txt"]);
+    sh(upstreamDir, "git", ["commit", "--quiet", "-m", "feat: upstream, still in quarantine"]);
+    const young = sh(upstreamDir, "git", ["rev-parse", "HEAD"]).out;
+    expect(sh(repo.dir, "git", ["cat-file", "-e", `${young}^{commit}`]).code).not.toBe(0);
+    const tmp = mkdtempSync(join(tmpdir(), "codeharden-release-tmp-"));
+    const run = (env = {}) =>
+      sh(repo.dir, "bash", [RELEASE], {
+        RELEASE_NOW: NOW,
+        ...repo.gh.env,
+        GITHUB_REPOSITORY: REPO,
+        UPSTREAM_URL: upstreamDir,
+        UPSTREAM_BRANCH: "up",
+        TMPDIR: tmp,
+        ...env,
+      });
+    const nothingLeft = () => {
+      expect(sh(repo.dir, "git", ["cat-file", "-e", `${young}^{commit}`]).code).not.toBe(0);
+      expect(sh(repo.dir, "git", ["for-each-ref", "refs/sync/"]).out).toBe("");
+      expect(readdirSync(tmp)).toEqual([]);
+    };
+    // A release that is refused (GitHub can't be asked) cleans up too.
+    const refused = run({ GITHUB_REPOSITORY: "" });
+    expect(refused.code).toBe(1);
+    nothingLeft();
+    const released = run();
+    expect(released.err).toBe("");
+    expect(released.code).toBe(0);
+    expect(repo.read("CODEHARDEN-CHANGELOG.md")).toContain("- feat: our own change");
+    nothingLeft();
   });
 });
 
@@ -411,6 +451,83 @@ describe("release.sh and the quarantine", () => {
     expect(result.err).toContain("it came out of quarantine 2026-11-23 13:00 UTC");
     untouched();
     expect(merged({ arrived: at(21, "13:00") }).release().code).toBe(0);
+  });
+
+  it("judges every upstream commit a merge brought: an upstream side branch merged in early is refused", () => {
+    // #7 brought U2 properly. Upstream then merged an old side branch, F; #8, F with the
+    // working branch merged into it, was merged an hour after F arrived on upstream's branch.
+    const repo = fork();
+    const gh = github();
+    const base = repo.git("rev-parse", "up");
+    const u2 = repo.upstreamCommit();
+    const sync7 = repo.syncBranch("sync/2026-11-21");
+    const merge7 = repo.merge("sync/2026-11-21", 7);
+    repo.git("checkout", "--quiet", "-b", "side", base);
+    const f = repo.commit("side.txt", "feat: an old side branch of upstream");
+    repo.git("checkout", "--quiet", "up");
+    repo.git("merge", "--quiet", "--no-ff", "side", "-m", "Merge the side branch");
+    const joined = repo.git("rev-parse", "up");
+    repo.git("checkout", "--quiet", "-b", SYNC, f);
+    repo.git("merge", "--quiet", "--no-ff", "harden", "-m", "Merge harden into upstream F");
+    const head8 = repo.git("rev-parse", "HEAD");
+    repo.git("checkout", "--quiet", "harden");
+    const merge8 = repo.merge(SYNC, 8);
+    expect(repo.git("merge-base", "--all", "HEAD", "up").split("\n").sort()).toEqual(
+      [f, u2].sort(),
+    );
+    upstreamRecord(gh, base, [
+      [at(24, "09:00"), joined],
+      [at(21), u2],
+    ]);
+    const pr7 = gh.pull(7, {
+      head: sync7,
+      ref: "sync/2026-11-21",
+      merged: at(23, "13:00"),
+      mergeCommit: merge7,
+    });
+    gh.labelEvents(7, [[at(22), "labeled", "sync-approved"]]);
+    gh.pushes("sync/2026-11-21", [[at(21, "12:00"), sync7, "branch_creation"]]);
+    const pr8 = gh.pull(8, {
+      head: head8,
+      ref: SYNC,
+      merged: at(24, "10:00"),
+      mergeCommit: merge8,
+    });
+    gh.labelEvents(8, [[at(24, "09:30"), "labeled", "sync-approved"]]);
+    gh.pushes(SYNC, [[at(24, "09:20"), head8, "branch_creation"]]);
+    gh.closedPulls([pr8, pr7]);
+    const release = releaser(repo, gh);
+
+    // Now the branch holds upstream commits that no single upstream commit contains.
+    const split = release();
+    expect(split.code).toBe(1);
+    expect(split.err).toContain(
+      "this branch contains upstream commits that no single upstream commit contains",
+    );
+
+    // A later, proper sync brings the upstream commit that contains them both: #8 is still
+    // judged at its own merge, and refused.
+    repo.git("checkout", "--quiet", "-b", "sync/2026-11-26", "up");
+    repo.git("merge", "--quiet", "--no-ff", "harden", "-m", "Merge harden into upstream");
+    const head9 = repo.git("rev-parse", "HEAD");
+    repo.git("checkout", "--quiet", "harden");
+    const merge9 = repo.merge("sync/2026-11-26", 9);
+    const pr9 = gh.pull(9, {
+      head: head9,
+      ref: "sync/2026-11-26",
+      merged: at(26, "13:00"),
+      mergeCommit: merge9,
+    });
+    gh.labelEvents(9, [[at(26, "11:00"), "labeled", "sync-approved"]]);
+    gh.pushes("sync/2026-11-26", [[at(26, "10:00"), head9, "branch_creation"]]);
+    gh.closedPulls([pr9, pr8, pr7]);
+    const refused = release();
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain(
+      `came in through pull request #8 (${SYNC}), merged 2026-11-24 10:00 UTC: its upstream commit ${f.slice(0, 8)} had been on upstream's branch for less than 48 hours when it was merged; it came out of quarantine 2026-11-26 09:00 UTC.`,
+    );
+    expect(refused.err).not.toContain("pull request #9 (");
+    expect(refused.err).not.toContain("pull request #7 (");
   });
 
   it("refuses a sync merged while upstream's history had been rewritten in the 48 hours before", () => {
@@ -957,6 +1074,8 @@ describe("release.sh and syncs merged without their history", () => {
     expect(result.err).toContain(
       `without its history (squashed or rebased), carries upstream up to ${upstream.slice(0, 8)}`,
     );
+    // The head was fetched into the scratch repository, and is not kept in the clone.
+    expect(sh(clone, "git", ["cat-file", "-e", `${head}^{commit}`]).code).not.toBe(0);
   });
 });
 

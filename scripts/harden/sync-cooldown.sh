@@ -257,13 +257,35 @@ cd_find_waiver() {
   return 1
 }
 
-# Condition 4: was upstream commit $1 out of quarantine at CD_AT? $2 = now for an open pull
-# request. Returns 0 when it was, 1 when not (CD_STATE says `quarantined` or `rewritten`, and
-# CD_OUT_AT when it comes out), 2 when it can't be told. Sets CD_NEWEST and CD_NEWEST_AT, the
+# The upstream commits that commit $1 brings, against the ref $2 that holds upstream's branch:
+# every merge base of the two, one per line, sorted, so that the first is always the same one
+# (it names them: the waiver's title, the status). Not only the one `git merge-base` would
+# pick: a head that merges an upstream side branch into the working branch has two or more,
+# and each of them is upstream code the pull request brings. Returns 1 when they share no
+# history.
+cd_upstream_of() {
+  local bases
+  bases=$(git merge-base --all "$1" "$2" 2> /dev/null | sort) || return 1
+  [ -n "$bases" ] || return 1
+  printf '%s\n' "$bases"
+}
+
+# Whether ref $2 contains every commit of the list $1 (one per line).
+cd_all_in() {
+  local commit
+  for commit in $1; do
+    git merge-base --is-ancestor "$commit" "$2" 2> /dev/null || return 1
+  done
+}
+
+# Condition 4: was every upstream commit of the list $1 (one per line: cd_upstream_of) out of
+# quarantine at CD_AT? $2 = now for an open pull request. Returns 0 when each was, 1 when one
+# was not (CD_STATE says `quarantined` or `rewritten`, CD_LATE which commit, CD_OUT_AT when it
+# comes out), 2 when it can't be told for one of them. Sets CD_NEWEST and CD_NEWEST_AT, the
 # newest commit out of quarantine at CD_AT and when it arrived.
 cd_quarantine() {
-  local code=0
-  CD_NEWEST="" CD_NEWEST_AT="" CD_OUT_AT="" CD_REWRITE=""
+  local code commit untold=0
+  CD_NEWEST="" CD_NEWEST_AT="" CD_OUT_AT="" CD_REWRITE="" CD_LATE=""
   if [ -z "$1" ]; then
     cd_problem "the head of pull request #${PR_NUMBER} shares no history with upstream's branch here, so the upstream commit it brings can't be named"
     return 2
@@ -276,24 +298,32 @@ cd_quarantine() {
     return 1
   fi
   CD_NEWEST="$UQ_NEWEST" CD_NEWEST_AT="$UQ_PUSHED_AT"
-  uq_holds "$1" || code=$?
-  [ "$code" != 0 ] || return 0
-  [ "$code" != 2 ] || return 2
-  CD_STATE="quarantined"
-  uq_comes_out "$1"
-  CD_OUT_AT="$UQ_OUT_AT"
-  return 1
+  for commit in $1; do
+    code=0
+    uq_holds "$commit" || code=$?
+    if [ "$code" = 1 ]; then
+      CD_STATE="quarantined" CD_LATE="$commit"
+      uq_comes_out "$commit"
+      CD_OUT_AT="$UQ_OUT_AT"
+      return 1
+    fi
+    [ "$code" = 0 ] || untold=1
+  done
+  # uq_holds wrote why the one it could not answer for can't be told.
+  [ "$untold" = 0 ] || return 2
 }
 
-# The rule. Needs PR_* (cd_read_pull_request) and CD_BRANCH; $1 is the upstream commit the pull
-# request brings (empty when unknown: then it can't be told, and no waiver can match). Sets
-# CD_STATE and the facts the sentences use: CD_AT, CD_APPROVED_AT, CD_PUSH_AT, CD_OUT_AT,
-# CD_NEWEST, CD_WAIVER_*. Returns 2 when it can't be told and the owner has not waived it;
-# CD_UNTOLD then says why the quarantine could not be (empty when something else failed).
+# The rule. Needs PR_* (cd_read_pull_request) and CD_BRANCH; $1 is the upstream commit that
+# names what the pull request brings (empty when unknown: then it can't be told, and no waiver
+# can match), $2 every upstream commit it brings (cd_upstream_of; default: $1 alone), each of
+# which must be out of quarantine. Sets CD_STATE and the facts the sentences use: CD_AT,
+# CD_APPROVED_AT, CD_PUSH_AT, CD_OUT_AT, CD_LATE, CD_NEWEST, CD_WAIVER_*. Returns 2 when it
+# can't be told and the owner has not waived it; CD_UNTOLD then says why the quarantine could
+# not be (empty when something else failed).
 cd_evaluate() {
-  local upstream="$1" merged=0 foreign=0 settled=0 code=0 live="now"
+  local upstream="$1" bases="${2:-$1}" merged=0 foreign=0 settled=0 code=0 live="now"
   CD_STATE="" CD_PUSH_AT="" CD_PUSH_SHA="" CD_WAIVER_AT="" CD_WAIVER_BY="" CD_WAIVER_URL=""
-  CD_OUT_AT="" CD_NEWEST="" CD_NEWEST_AT="" CD_REWRITE="" CD_UNTOLD=""
+  CD_OUT_AT="" CD_NEWEST="" CD_NEWEST_AT="" CD_REWRITE="" CD_UNTOLD="" CD_LATE=""
   if [ "$PR_MERGED_AT" != "-" ]; then
     merged=1 live=""
     if ! CD_AT=$(cd_epoch "$PR_MERGED_AT"); then
@@ -330,7 +360,7 @@ cd_evaluate() {
     CD_STATE="head-moved"
   else
     # Approved, not on hold, nothing pushed since: the upstream commit's quarantine decides.
-    cd_quarantine "$upstream" "$live" || code=$?
+    cd_quarantine "$bases" "$live" || code=$?
     if [ "$code" = 0 ]; then
       CD_STATE="satisfied"
     elif [ "$code" = 2 ]; then
@@ -376,12 +406,13 @@ cd_describe() {
       CD_SHORT="Quarantine waived by the owner (approved by ${CD_WAIVER_BY}, ${waived})."
       CD_DETAIL="The ${h}-hour quarantine was waived by the owner for upstream ${u:0:8} at this head: ${CD_WAIVER_BY} approved the run that started ${waived} (${CD_WAIVER_URL})." ;;
     quarantined)
+      local late="${CD_LATE:-$u}"
       if [ -n "$out" ]; then
-        CD_SHORT="Upstream ${u:0:8} in quarantine until ${out} (approved ${approved}). ${hint}"
-        CD_DETAIL="Upstream ${u} has been on upstream's branch for less than ${h} hours. It comes out of quarantine ${out}; this turns green by itself within the hour after that, unless something is pushed or ${HOLD_LABEL} is added."
+        CD_SHORT="Upstream ${late:0:8} in quarantine until ${out} (approved ${approved}). ${hint}"
+        CD_DETAIL="Upstream ${late}, which this pull request brings, has been on upstream's branch for less than ${h} hours. It comes out of quarantine ${out}; this turns green by itself within the hour after that, unless something is pushed or ${HOLD_LABEL} is added."
       else
-        CD_SHORT="Upstream ${u:0:8} is not out of quarantine (approved ${approved}). ${hint}"
-        CD_DETAIL="Upstream ${u} is neither the newest commit that has been on upstream's branch for ${h} hours (${CD_NEWEST:0:8}) nor in its history, and no update of the branch in the last ${h} hours could be shown to have brought it. It is newer than the quarantine allows, or it is not upstream's."
+        CD_SHORT="Upstream ${late:0:8} is not out of quarantine (approved ${approved}). ${hint}"
+        CD_DETAIL="Upstream ${late}, which this pull request brings, is neither the newest commit that has been on upstream's branch for ${h} hours (${CD_NEWEST:0:8}) nor in its history, and no update of the branch in the last ${h} hours could be shown to have brought it. It is newer than the quarantine allows, or it is not upstream's."
       fi ;;
     rewritten)
       CD_SHORT="Upstream's history was rewritten: nothing is out of quarantine before ${out}. ${hint}"
@@ -411,7 +442,7 @@ cd_describe() {
 # hold upstream ($1) and that branch ($2). $4, when given, is the head the caller saw.
 cd_pull_request() {
   local upstream_ref="$1" target_ref="$2" expected="${4:-}"
-  CD_BRANCH="$3" CD_UPSTREAM="" CD_AT="" CD_APPROVED_AT="" CD_OUT_AT="" CD_PUSH_AT="" CD_WAIVER_AT="" CD_NEWEST_AT=""
+  CD_BRANCH="$3" CD_UPSTREAM="" CD_BASES="" CD_LATE="" CD_AT="" CD_APPROVED_AT="" CD_OUT_AT="" CD_PUSH_AT="" CD_WAIVER_AT="" CD_NEWEST_AT=""
   if [ "$PR_BASE" != "$CD_BRANCH" ]; then
     CD_STATE="not-a-sync"
     return 0
@@ -424,17 +455,19 @@ cd_pull_request() {
     cd_problem "the head commit of pull request #${PR_NUMBER} (${PR_HEAD}) is not in this clone"
     return 2
   fi
-  # A sync by its branch name, or by what it carries: upstream commits the branch lacks.
-  CD_UPSTREAM=$(git merge-base "$PR_HEAD" "$upstream_ref" 2> /dev/null) || CD_UPSTREAM=""
+  # A sync by its branch name, or by what it carries: upstream commits the branch lacks. Every
+  # merge base counts (cd_upstream_of), not only the one git would name.
+  CD_BASES=$(cd_upstream_of "$PR_HEAD" "$upstream_ref") || CD_BASES=""
+  CD_UPSTREAM="${CD_BASES%%$'\n'*}"
   case "$PR_HEAD_REF" in
     "${SYNC_HEAD_PREFIX}"*) ;;
     *)
-      if [ -z "$CD_UPSTREAM" ] || git merge-base --is-ancestor "$CD_UPSTREAM" "$target_ref" 2> /dev/null; then
+      if [ -z "$CD_BASES" ] || cd_all_in "$CD_BASES" "$target_ref"; then
         CD_STATE="not-a-sync"
         return 0
       fi ;;
   esac
-  cd_evaluate "$CD_UPSTREAM"
+  cd_evaluate "$CD_UPSTREAM" "$CD_BASES"
 }
 
 cd_print_verdict() {

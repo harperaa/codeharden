@@ -89,7 +89,7 @@ describe("a waiver request, before anyone is asked", () => {
     );
     expect(summary).toContain("The waiver is for that head only");
     expect(summary).toContain(
-      `Without the waiver: Upstream ${upstream} has been on upstream's branch for less than 48 hours. It comes out of quarantine 2026-11-25 10:00 UTC`,
+      `Without the waiver: Upstream ${upstream}, which this pull request brings, has been on upstream's branch for less than 48 hours. It comes out of quarantine 2026-11-25 10:00 UTC`,
     );
     expect(summary).toContain("Only an approval by the repository's owner (example) counts.");
     expect(result.out).toContain("### Waive the 48-hour quarantine for one sync");

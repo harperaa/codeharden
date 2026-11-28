@@ -1,6 +1,6 @@
 # The 48-hour quarantine of upstream changes
 
-CodeHarden takes upstream's changes every day, and none of them is processed until it has been public on upstream's branch for 48 hours. Before that nothing of it is fetched, installed, built, tested, merged or released. After that it is synced, reviewed twice, and merged and released as soon as the second review approves it. There is one wait, and it comes first: the time in which a bad upstream change can still be noticed and taken back, by upstream or by the people who use it, before anything of it runs here.
+CodeHarden takes upstream's changes every day, and none of them is processed until it has been public on upstream's branch for 48 hours. Before that nothing of it is installed, built, tested, merged or released, no review reads it, and it is not fetched into your clone or onto this repository's branches. The one exception is git data on GitHub's runners, never checked out or run: to tell which upstream commits a pull request brings, the automation's jobs fetch upstream's branch into a scratch repository that is thrown away with the run, and `release.sh` does the same in a temporary folder it deletes ([below](#where-upstreams-newest-commits-are-read-as-data)). After the 48 hours a change is synced, reviewed twice, and merged and released at the first daily run after the second review approves it. There is one wait, and it comes first: the time in which a bad upstream change can still be noticed and taken back, by upstream or by the people who use it, before anything of it runs here.
 
 This page says how that wait is decided, where it is enforced by code, what you see on a pull request, what a release refuses, and the one way around it. (Until this change there were two waits: this quarantine, and a second 48 hours after the approval, called the cooldown. The second one is gone; the file keeps its old name so links to it keep working.)
 
@@ -17,7 +17,7 @@ This page says how that wait is decided, where it is enforced by code, what you 
 
 So an upstream change reaches a release at least 48 hours after it was pushed, and in practice after about three days. The reviews run at 09:00, 11:00 and 15:00 in New York (14:00, 16:00 and 20:00 UTC in winter), after that day's 13:00 UTC merge run, so an approved sync is merged the next day. Pushed Monday 10:00 UTC, the commit is out of quarantine Wednesday 10:00 UTC, synced by the first review Wednesday at 14:00 UTC, approved by the second at 16:00 UTC, and merged and released Thursday 13:00 UTC: 75 hours. A commit that comes out of quarantine just after the first review has started waits for the next day's review, up to about 95 hours in all. Before this change the same commit waited another 48 hours after its approval, about five days in all.
 
-**The approval is the last gate.** Nothing waits after it: the sync workflow merges an approved sync on its next run when the rest of its conditions hold. The owner can stop that by adding `sync-hold` before the run; the second review's report says what it approved and when it will merge.
+**The approval is the last gate.** Nothing waits after it. After the second review applies `sync-approved`, the merge happens at the next 13:00 UTC run of the sync workflow, when the rest of its conditions hold, unless `sync-hold` is added before then. **Nothing checks who applied `sync-approved`**: any sign-in that may label the pull request approves it, the owner's included, and so every agent session that acts with the owner's sign-in. The second review's report says what it approved and when it will merge.
 
 ## The rule
 
@@ -100,7 +100,20 @@ Nothing else reads the mirror branch. The merge job, the hourly report, the waiv
 
 So what is guaranteed is this: **the release script refuses a release in which an upstream change was merged without its approval, or before its upstream commit had been on upstream's branch for 48 hours, unless the owner waived it.** A sync that touches a protected path or a workflow file has to be merged by hand, and a merge by hand has no check of its own. That is the case the release check exists for.
 
-**Where upstream's newest commits are still read as data.** To know which upstream commit a pull request brings, the merge job, the hourly report, the waiver's check and `release.sh` fetch upstream's branch, tip included, and compare ancestry. Nothing of it is checked out or run. The first three do it in a scratch repository on GitHub's runner; `release.sh` does it in the checkout it runs in, your own when you release by hand. It has to be the tip: an upstream commit that was merged while it was still in quarantine is told from the fork's own commits only by being in upstream's history, and with only the commit out of quarantine the release would take it for the fork's own and let it through.
+### Where upstream's newest commits are read as data
+
+To know which upstream commits a pull request brings, four things fetch upstream's branch, tip included, and compare ancestry. Nothing of it is checked out, installed or run:
+
+| What | Where the commits go | How long |
+|---|---|---|
+| The merge job, the hourly "Sync quarantine report", the waiver's check | a bare scratch repository on GitHub's runner | the job |
+| `scripts/harden/release.sh` (the sync workflow's release job, or you) | a bare scratch repository in a temporary folder that borrows the checkout's objects (`objects/info/alternates`, so only what the checkout lacks is downloaded); the checkout reads it for the checks (`GIT_ALTERNATE_OBJECT_DIRECTORIES`) and writes nothing of it | deleted when the script ends, whether it released, refused or failed |
+
+So no ref and no object of upstream's newest commits is left in your clone, which its worktrees share. The head of a squashed sync that the release check has to fetch goes into the same temporary repository. The reviews fetch only the commit the helper names, and the mirror only that commit, by its id.
+
+It has to be the tip: an upstream commit that was merged while it was still in quarantine is told from the fork's own commits only by being in upstream's history, and with only the commit out of quarantine the release would take it for the fork's own and let it through. And every merge base counts, not only the one git names: a head that merges an old upstream side branch into the working branch has two (the working branch's upstream commit and the side branch), and the rule requires each of them to be out of quarantine. A working branch whose upstream commits no single upstream commit contains (such a side branch merged on its own) is not released at all until a sync brings an upstream commit that contains them all.
+
+**A `refs/sync/upstream` from earlier releases.** Before this change `release.sh` fetched upstream's branch into the checkout it ran in, as `refs/sync/upstream`. If your clone has that ref (`git for-each-ref refs/sync/`), it points at upstream as it was at your last release by hand, and its objects stay in your clone while it exists. Nothing uses it any more; delete it yourself if you like (`git update-ref -d refs/sync/upstream`; git removes the unreferenced objects later, at its next garbage collection). The scripts don't delete refs in your clone.
 
 ## What a pull request shows
 
@@ -161,7 +174,7 @@ Only the repository owner waives, and only one upstream commit at one head. A wa
 4. The job "Record the waiver" waits. Press **Review deployments**, tick `sync-waiver`, approve.
 5. Within minutes the pull request's status reads "Quarantine waived by the owner". The sync workflow may merge it on its next run if its other conditions hold (labelled `sync-approved`, not on hold, upstream code only, checks green), and `release.sh` lets the release through.
 
-**What a waiver covers, and for how long.** Exactly the upstream commit, the pull request and the commit its run names. After a push to the pull request's branch the head is another commit, and that one is not waived. The same upstream commit arriving another way, through another pull request or another merge, is not waived either. It counts for as long as GitHub keeps the run: the repository's retention period, 90 days at most. A waiver is needed from the approval until the release that ships the commit, usually the same day; a waiver whose run is gone is asked for again.
+**What a waiver covers, and for how long.** Exactly the upstream commit, the pull request and the commit its run names. After a push to the pull request's branch the head is another commit, and that one is not waived. The same upstream commit arriving another way, through another pull request or another merge, is not waived either. It counts for as long as GitHub keeps the run: the repository's retention period, 90 days at most. A waiver is needed from the approval until the release that ships the commit, usually a day or two; a waiver whose run is gone is asked for again.
 
 **Who may waive.** The repository's owner. An approval by any other reviewer of the environment does not count. A repository that an organization owns has no such person, so it names the logins in the repository variable `SYNC_WAIVER_APPROVERS` (space separated); with the variable set, that list is the whole of it.
 
