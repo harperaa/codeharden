@@ -98,7 +98,17 @@ export class SandboxesPageSettings {
    */
   async save(request: SetHardenSandboxesSettings, remote: boolean) {
     const { config } = this;
-    const next = droppedProjects(config.store.get().projects, request);
+    const stored = config.store.get().projects;
+    // The page lists the projects that aren't archived: an archived project's overrides are kept
+    // as they are (they apply again if it comes back), never read as dropped.
+    const shown = new Set(this.deps.projects().map((p) => p.id));
+    const hidden = Object.fromEntries(
+      Object.entries(stored).filter(([id]) => !shown.has(id) && !(id in request.projects)),
+    );
+    const next = droppedProjects(stored, {
+      ...request,
+      projects: { ...hidden, ...request.projects },
+    });
     const choices = await this.choices();
     if (!choices.some((c) => c.backend === next.defaultBackend)) {
       throw badRequest(`New sessions can't run on ${next.defaultBackend} here`, "unknown_backend");
@@ -118,10 +128,8 @@ export class SandboxesPageSettings {
         throw badRequest(`${driver.label} has no size ${settings.sizeId}`, "unknown_size");
       }
     }
-    const projects = new Set(this.deps.projects().map((p) => p.id));
-    const stored = config.store.get().projects;
     for (const projectId of Object.keys(request.projects)) {
-      if (!projects.has(projectId) && !(projectId in stored)) {
+      if (!shown.has(projectId) && !(projectId in stored)) {
         throw notFound(`No project ${projectId}`, "project_not_found");
       }
     }

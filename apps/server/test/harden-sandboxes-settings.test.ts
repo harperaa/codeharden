@@ -132,6 +132,29 @@ describe("the page's settings", () => {
     expect(() => readFileSync(settingsFile())).toThrow();
   });
 
+  it("keep an archived project's overrides when the page saves without it, here and from another device", async () => {
+    await env.call(
+      "PUT",
+      "/settings",
+      await request(
+        {},
+        { projects: { [env.projectId]: { network: "open", installScripts: "on" } } },
+      ),
+    );
+    env.server.services.projects.archive(env.projectId);
+    expect((await view()).projects).toEqual([]);
+
+    // An unrelated change, here and from another device (which may not loosen anything).
+    expect(
+      (await env.call("PUT", "/settings", await request({ idleStopMinutes: 20 }))).status,
+    ).toBe(200);
+    const phone = await env.call("PUT", "/settings", await request({ idleStopMinutes: 25 }), PHONE);
+    expect(phone.status).toBe(200);
+    expect(JSON.parse(readFileSync(settingsFile(), "utf8")).projects).toEqual({
+      [env.projectId]: { network: "open", installScripts: "on" },
+    });
+  });
+
   it("refuse a project that doesn't exist and a default that can't run here", async () => {
     const project = await env.call(
       "PUT",
