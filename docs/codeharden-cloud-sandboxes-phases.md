@@ -1,0 +1,241 @@
+# Cloud sandbox runners: phased plan
+
+> Status: **proposed 2026-11-28**. The phases of [codeharden-cloud-sandboxes.md](codeharden-cloud-sandboxes.md) (the design; section numbers below are its own), written as issue drafts for the PM to file. Each is one pull request into `harden`, well under 5,000 changed lines. C1–C5 need no account and no owner decision; everything testable runs in `pnpm test` with the Fake provider and the scripted fake driver, no network and no real timers.
+
+Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drift.test.mjs` for each upstream file it touches; adds a changelog fragment (`changes/<issue>-<slug>.md`) when users see it; keeps tokens and keys out of logs, events and the journal with a test that greps them; updates the design's status line and adds "Built in" notes to it.
+
+## C1. The neutral layer and a scripted cloud backend
+
+**Title:** `feat(server): provider-neutral cloud sandbox layer with a scripted fake backend`
+
+**Why.** Every later phase needs the contracts, the driver interface and a backend that runs without an account.
+
+**Scope.**
+- Contracts (§3): `HARDEN_SANDBOX_BACKEND_IDS`, `CloudCapabilities`, `CloudBackendStatus`, `CloudSandboxSummary`, `CloudSandboxSpec`, `HardenSandboxRef`; round-trip tests.
+- Call sites: the fork ids spread into `ProjectExecutionBackend` and `RunnerBackendId`; `SandboxRef` as a union; `services/container.ts` wraps `SandboxService` with `hardenSandboxes(...)`.
+- `apps/server/src/harden/sandboxes/`: `CloudSandboxDriver`, `CloudExecutionBackend`, the registry, the wrapper (placement, reattach, release with upstream's unpushed-work check, `recordFor`), and `drivers/fake.ts` (in-process runner, its own home, capabilities set by tests), loaded only with the Fake provider.
+- The runner accepts `--backend` values from the widened enum.
+
+**Out of scope.** UI, settings file, lifecycle timers, real providers, credentials.
+
+**Acceptance criteria.**
+- [ ] A project set to the fake backend starts a Fake session in a fake sandbox: clone from a local bare repo, a turn, files, a checkpoint diff, an MCP call, `create_pull_request` to a test remote, all through the link.
+- [ ] Server restart: the session re-links to the same fake sandbox and resumes by `seq`.
+- [ ] Archive keeps a sandbox with unpushed work and removes a clean one (upstream's outcomes and messages).
+- [ ] Local and Docker sessions behave exactly as before (upstream's suites pass unchanged).
+- [ ] Nothing branches on a backend id where a capability exists (a test lists the fork's `=== "vercel-sandbox"` comparisons: none outside drivers).
+
+**Size.** About 1,800–2,500 lines. **Depends on:** the design. **Needs the owner:** nothing.
+
+## C2. Settings › Sandboxes
+
+**Title:** `feat: Settings › Sandboxes page for Docker and cloud backends`
+
+**Why.** The owner wants all configuration in one page.
+
+**Scope.**
+- `<home>/harden-sandboxes.json` (`CloudBackendSettings`: on/off, region, size, run cap, concurrency cap, idle timeout, network mode (restricted or open) and extra hosts, default backend, snapshot ids), read and written only by the server; per-project overrides for the network mode and install scripts. Extra hosts are validated as plain hostnames, at most 64; a backend whose capability is `networkPolicy: "none"` shows "Not available".
+- Keychain keys for backend credentials (`SecretKey` widened by a fork list); set, replace and remove; values never returned.
+- Routes `/api/harden/sandboxes/{settings,status,test,sandboxes,sandboxes/:name/{stop,delete}}`; credentials, on/off and public URLs only from this computer.
+- The page (lazy) with Docker (upstream's detect, its fixed limits shown) and the fake backend; the live sandboxes table with Open, Stop and Delete… (Delete uses the archive rule).
+- One `CALL_SITES` line in `settings.tsx`.
+
+**Out of scope.** The picker; lifecycle enforcement (fields are stored and shown; C4 enforces them); real providers.
+
+**Acceptance criteria.**
+- [ ] Mock-client stories for each backend state (off, not set up, signed out, available, failed test) and an empty, a busy and an orphaned sandbox list.
+- [ ] A remote device sees the page but can't change credentials or turn a backend on (403), and can stop a sandbox.
+- [ ] A test reads the settings file, the settings API's responses and the logs after setting a credential: no value anywhere.
+- [ ] Delete of a sandbox with unpushed work offers "Delete anyway" with upstream's message.
+
+**Size.** About 1,500–2,500 lines. **Depends on:** C1. **Needs the owner:** nothing.
+
+## C3. The "Runs on" picker
+
+**Title:** `feat(web): choose where a session runs from the composer`
+
+**Why.** The owner's dropdown at the bottom of the chat.
+
+**Scope.**
+- `GET /api/harden/sandboxes/placements?projectId=` (`HardenPlacement[]` with reasons and an hourly estimate); `hardenPlacement` on the new-session request, validated by the wrapper.
+- `runs-on-picker.tsx` in the composer footer (one line in `session-options.tsx`): new-session draft, running session (shows where, time left, cost so far; switching sets the project default for next sessions, §8.2 option A), orchestrator and PM chats (locked, with the reason).
+- The session header chip (backend, region, run time left).
+- The notice about personal agent settings not coming along.
+
+**Out of scope.** The handoff (C10), lifecycle (C4).
+
+**Acceptance criteria.**
+- [ ] Choosing the fake backend for one session of a `local` project runs that session there; the next session runs locally.
+- [ ] Every unavailable reason in §8.1 renders, disabled, with its fix link (mock stories).
+- [ ] Orchestrator and PM chats can't choose another place; the API refuses one too.
+- [ ] Mobile layout: the picker fits the composer on a phone-width viewport (story).
+
+**Size.** About 1,200–2,000 lines. **Depends on:** C2. **Needs the owner:** nothing.
+
+## C4. Lifecycle, live stats and the compute ledger
+
+**Title:** `feat(server): idle stop, wake, caps, sweep, run caps and compute cost for cloud sandboxes`
+
+**Why.** Cloud sandboxes cost money while they run and stop at the provider's caps.
+
+**Scope.**
+- Idle stop, wake on send or open, run-cap extension and rollover (§5.3), per-backend caps with queued starts, the orphan sweep (§10.1), all on an injected clock.
+- `harden.stats` runner command (cgroup and `/proc`: CPU, memory, disk), polled only while someone looks; a fork file in `apps/runner/src/harden/` registered by one call site.
+- `<home>/harden-sandboxes.db` with `ComputeUsageEntry` rows; `HARDEN_SANDBOX_PRICES` (dated, with sources); the Usage page's Compute column; budgets and factory limits add compute (one call site each); per-backend monthly spending caps (stored; enforced once the owner decides question 3, default off).
+- The session timeline notes stops, wakes and rollovers.
+
+**Out of scope.** Docker lifecycle (upstream's Phase 7); real providers.
+
+**Acceptance criteria.**
+- [ ] With the fake driver and the test clock: idle → stop after N minutes; a message wakes it and the session resumes; a run cap rolls over after the turn; a turn running at the cap is resumed with "you were interrupted".
+- [ ] The cap queues the fifth start and starts it when one stops.
+- [ ] The sweep stops only this install's labelled sandboxes without a live session and never deletes one.
+- [ ] Ledger rows for a finished run equal the scripted usage × the price table; reports show them as estimated; a budget alert fires on compute alone.
+- [ ] Runs at 23:50 and 00:05 (`CODEDEN_TEST_CLOCK`) book usage to the right day.
+
+**Size.** About 2,000–3,000 lines. **Depends on:** C3. **Needs the owner:** nothing (spending-cap enforcement waits for question 3).
+
+## C5. Dev preview in sandboxes
+
+**Title:** `feat: dev previews for sessions that run in a sandbox`
+
+**Why.** Today a session without a local worktree can't have a dev preview (upstream's eligibility rule), so Docker and cloud sessions lose it.
+
+**Scope.**
+- Runner commands `harden.preview.start/stop/status` (a fork file), started only through `starter.ts` with the command from `<home>/dev-preview.json`; the same process-family rules as `process-table.ts`.
+- The browser panel opens it on the sandbox's `localhost`; the Dev Servers page lists it with its backend; stop is the owning switch's off path.
+- Idle detection counts a running preview as activity.
+
+**Out of scope.** Public URLs (C9).
+
+**Acceptance criteria.**
+- [ ] With the fake backend, a confirmed project's preview starts in the sandbox, shows in the panel and on the Dev Servers page, and stops from both.
+- [ ] No command is ever read from the repository or accepted from a request or a tool (the existing dev-preview tests extended to the runner path).
+- [ ] Works for Docker sessions too.
+
+**Size.** About 1,200–2,000 lines. **Depends on:** C1 (C4 for idle). **Needs the owner:** nothing.
+
+## C6. Provider credentials, git rules and install scripts in sandboxes
+
+**Title:** `feat: provider credentials, branch-only pushes and install-script control for sandboxed sessions`
+
+**Why.** Without credentials only credential-free providers (the Fake) run in sandboxes (upstream's 4b); and once real agents run there, the push path and package installs need the rules of §9.5 and §9.6.
+
+**Scope.**
+- Keychain entries per provider for sandboxes (§9.2 table); the Sandboxes page's "Provider sign-in for sandboxes" with a test (a throwaway sandbox runs `<cli> --version` and its auth status, no model call; on the fake backend a scripted check).
+- `harden.credentials` runner command (memory only, never journaled or logged), merged into each provider process's env by the runner; `claude setup-token` in a CodeHarden terminal.
+- The wrapper's availability rule per provider; Docker uses it too, replacing upstream's `credentialFree` refusal through the wrapper.
+- The push rule (§9.5): a check in front of upstream's broker (one call site in `services/git-broker.ts`) that allows a sandbox runner's push only for the session's own branch, never the default branch or `main`/`master`, no force, tags, deletes or refspecs, to the literal GitHub URL, refused when the clone's git config has a `url.*` rewrite.
+- The default branch's protection and whether a ruleset requires signed commits, read once per project and shown on the project and the Sandboxes page.
+- Install scripts (§9.6): the runner's settings step before setup, the per-project switch, the setup failure hint.
+
+**Out of scope.** File logins and the broker (upstream's `agent-execution.md`); proxy injection (C8); GitHub App tokens and signed commits (Later).
+
+**Acceptance criteria.**
+- [ ] A test provider that reads its key from env starts in a fake sandbox only after a key is set; without one the picker shows the reason.
+- [ ] The key is in no event, journal, log, settings file, command argument or sandbox env at creation (test greps).
+- [ ] A new link after a restart re-sends credentials before any session starts.
+- [ ] Push-rule table tests: the session's branch passes; the default branch, `MAIN`, a `+` refspec, a tag, a delete, another branch and a clone with an `insteadOf` rewrite are refused with a reason; home-runner pushes are unchanged.
+- [ ] An unprotected default branch shows the warning (scripted GitHub client).
+- [ ] With install scripts off, a fixture package's `postinstall` doesn't run and `npm run` scripts do; the settings step run twice leaves each file with one line.
+
+**Size.** About 2,000–2,800 lines. **Depends on:** C2. **Needs the owner:** question 1 for the default shown first; buildable either way.
+
+## C7. The Vercel Sandbox backend
+
+**Title:** `feat: Vercel Sandbox execution backend`
+
+**Why.** The owner's first cloud provider.
+
+**Scope.**
+- `drivers/vercel/` over `@vercel/sandbox` 5.x, installed on demand into `<home>/deps` and pinned.
+- Test connection; the snapshot preparation (§5.4: digest-keyed, one kept per region, refreshed expiry, `safe.directory`) with progress; create, resume, stop, remove (with snapshots), list by tag; the link (§4: batched `writeStdin`, `logs()`, kill-before-relink); `extendTimeout` and rollover; usage after each run into the ledger; region and size settings.
+- The restricted network policy by default (§9.3), applied at create, with extra hosts and the per-project "Open internet"; the agent's one-line notice.
+- Capabilities from §5.1; the price table's Vercel rows.
+- `apps/server/scripts/harden-vercel-check.ts`, the manual check (§13), which also checks that an unlisted host is refused.
+
+**Out of scope.** Injection (C8), public URLs (C9).
+
+**Acceptance criteria.**
+- [ ] Unit tests against a fake SDK client: create, link, a dropped link re-opened (old command killed), stdin batching and resend by offset, stop and resume (runner restarted, session resumed), a run cap, remove with snapshots, the sweep, a 429.
+- [ ] The token is in no argument, env, snapshot file list, log or event (tests over the fake client's recorded calls).
+- [ ] The owner runs the manual check; its results (round trip, live `logs()`, plan detection, image choice) are recorded in the design (§13).
+
+**Size.** About 2,500–3,500 lines. **Depends on:** C4, C6. **Needs the owner:** a Vercel account, team and project, and an access token for the manual check (Hobby is enough to try).
+
+## C8. Credentials injected at Vercel's proxy
+
+**Title:** `feat: GitHub token and API keys injected at Vercel's proxy, never entering the sandbox`
+
+**Why.** Take what Vercel offers: credentials an agent in the sandbox can't read.
+
+**Scope.**
+- The brokered GitHub token per operation (§9.5): a placeholder rule matched on the exact `authorization` header for GitHub's git hosts, laid over the base policy, removed in a `finally` with retries, operations serialised per sandbox; the runner's helper hands git the placeholder.
+- Key delivery "At Vercel's proxy" (§9.2): placeholders in the sandbox, `transform` rules per provider host, the CA trust each CLI needs (`NODE_USE_SYSTEM_CA=1` or the CLI's own setting), per provider and only where §13 showed it works.
+- Live policy changes (`allow-list-live`): an edited host list applies to running sandboxes.
+- The runner log view on the Sandboxes page.
+
+**Acceptance criteria.**
+- [ ] Unit tests against the fake SDK client: the policy for a clone and a push carries the placeholder rule only for the operation's duration; a failed removal is retried and then reported; two operations on one sandbox never overlap; placeholders, never the token or keys, reach the runner.
+- [ ] Switching key delivery back to "over the link" removes the rules.
+- [ ] Manual: a real clone and push, and a real CLI turn with an injected key (the owner's account).
+
+**Size.** About 1,000–1,800 lines. **Depends on:** C7. **Needs the owner:** question 2.
+
+## C9. Public preview URLs
+
+**Title:** `feat: opt-in public preview URLs with a token gate`
+
+**Why.** Opening a sandbox's dev server in the user's own browser or phone.
+
+**Scope.** The runner's token gate in front of the preview port; `openPort`/`closePort` per driver (Vercel `update({ ports })`); the URL shown once with copy; revoked on stop; this computer only; never for factory or automation sessions; off by default.
+
+**Acceptance criteria.**
+- [ ] Gate tests: no token → 401; the one-time `?t=` sets an HttpOnly cookie; a stopped preview's token stops working.
+- [ ] The setting can't be turned on from a remote device or by an agent tool.
+
+**Size.** About 800–1,500 lines. **Depends on:** C5, C7. **Needs the owner:** question 4.
+
+## C10. Continue a running session elsewhere
+
+**Title:** `feat: hand a running session over to another place it can run`
+
+**Why.** §8.3 option B.
+
+**Scope.** The dialog; the `wip:` commit (after asking) and the brokered push; a new session on the target with the brief; the old one read-only, its sandbox released by the archive rule; works between any two places, local included.
+
+**Acceptance criteria.**
+- [ ] Fake provider, local → fake sandbox and back: branch pushed, new session starts on the branch with the brief, old session read-only.
+- [ ] Uncommitted work is never dropped silently.
+
+**Size.** About 1,000–1,800 lines. **Depends on:** C3. **Needs the owner:** question 5.
+
+## C11. Cloudflare backend
+
+**Title:** `feat: Cloudflare Containers execution backend`
+
+**Why.** The owner's second provider.
+
+**Scope.** The Worker and Durable Object template (`scripts/harden/cloudflare-worker/`) per the option chosen in §6.2, with deploy steps (the user runs `wrangler`); the driver (`drivers/cloudflare/`): link over the Worker's WebSocket, start with the runner as entrypoint and `enableInternet`, snapshot before planned stops, R2 backups at checkpoints, GraphQL metrics, the instance list for the sweep; capabilities from §6.1; injection through `interceptOutboundHttps` if question 2 allows it.
+
+**Acceptance criteria.**
+- [ ] Unit tests against a fake Worker: link, a Durable Object restart (re-link), stop with snapshot, an unplanned restart restored from the last backup with the loss reported.
+- [ ] The Worker's secret is in no log, event or Worker response.
+- [ ] Manual check with the owner's account.
+
+**Size.** About 2,500–3,500 lines. **Depends on:** C7 (shares the layer and its tests). **Needs the owner:** question 6, a Cloudflare account on Workers Paid, and a deploy.
+
+## Later, not planned yet
+
+- Forking a session in a cloud sandbox (`Sandbox.fork` with a reset journal, so the new runner reports a new id; Cloudflare from a snapshot).
+- User-level agent config in sandboxes, by adopting upstream's provider-home module when it lands.
+- More drivers on the same layer (Upstash Box when upstream builds it, others on request).
+- Agent processes as a separate Linux user in the sandbox (`createUser` on Vercel).
+- Warm sandboxes per project.
+- GitHub App installation tokens narrowed per operation, and signed commits through the Git Data API (§9.5, question 10).
+- An OpenTelemetry export of sessions, if the owner wants traces somewhere other than this computer (§10.2).
+
+## Offers to upstream (outside this list)
+
+Three small pull requests, each prepared on a branch and sent only with the owner's approval: a multi-backend `SandboxService` with `SandboxRef` as a union; the per-session placement field; env-only `runner.credentials`. Each one upstream merges lets the fork delete a wrapper or a duplicate on a later sync.
+
