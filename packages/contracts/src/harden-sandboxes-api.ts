@@ -75,15 +75,14 @@ export type SetHardenSandboxCredential = z.infer<typeof SetHardenSandboxCredenti
  * Where a cloud backend stands, as the page's badge shows it:
  * - `off`: turned off on this page;
  * - `not_set_up`: a credential it needs isn't set;
- * - `untested`: on and set up, not checked yet;
  * - `available`: the last check reached it and it can be used;
  * - `signed_out`: the last check found its credentials refused;
  * - `failed`: the last check failed for another reason (`status.reason` says which).
+ * A backend that is on and set up is checked before its state is first shown.
  */
 export const HardenSandboxBackendState = z.enum([
   "off",
   "not_set_up",
-  "untested",
   "available",
   "signed_out",
   "failed",

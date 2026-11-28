@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  type CloudCapabilities,
   CloudBackendSettings,
   CloudBackendStatus,
+  type CloudCapabilities,
   DeleteHardenSandbox,
   defaultCloudBackendSettings,
   defaultHardenSandboxesSettings,
@@ -119,14 +119,12 @@ describe("the settings file", () => {
 });
 
 describe("extra hosts", () => {
-  it.each([
-    "registry.example.com",
-    "a.b",
-    "my-mirror.internal.example",
-    "x1.example.co.uk",
-  ])("accepts the plain hostname %s", (host) => {
-    expect(isPlainHostname(host)).toBe(true);
-  });
+  it.each(["registry.example.com", "a.b", "my-mirror.internal.example", "x1.example.co.uk"])(
+    "accepts the plain hostname %s",
+    (host) => {
+      expect(isPlainHostname(host)).toBe(true);
+    },
+  );
 
   it.each([
     "localhost",
@@ -210,7 +208,9 @@ describe("the API's answers", () => {
           snapshots: [],
         },
       ],
-      projects: [{ projectId: "p1", name: "widgets", settings: { network: null, installScripts: "on" } }],
+      projects: [
+        { projectId: "p1", name: "widgets", settings: { network: null, installScripts: "on" } },
+      ],
     };
     expect(HardenSandboxesSettingsView.parse(JSON.parse(JSON.stringify(view)))).toEqual(view);
 
@@ -266,7 +266,9 @@ describe("the API's answers", () => {
     expect(HardenLiveSandboxes.parse(JSON.parse(JSON.stringify(list)))).toEqual(list);
     expect(HardenLiveSandbox.safeParse({ ...sandbox, backend: "local" }).success).toBe(false);
 
-    expect(StopHardenSandbox.parse({ backend: "fake-sandbox" })).toEqual({ backend: "fake-sandbox" });
+    expect(StopHardenSandbox.parse({ backend: "fake-sandbox" })).toEqual({
+      backend: "fake-sandbox",
+    });
     expect(DeleteHardenSandbox.parse({ backend: "docker" })).toEqual({
       backend: "docker",
       force: false,

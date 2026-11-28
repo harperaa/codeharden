@@ -51,7 +51,8 @@ export type SandboxNetworkMode = z.infer<typeof SandboxNetworkMode>;
 export const HARDEN_SANDBOX_EXTRA_HOSTS_MAX = 64;
 
 /** Labels of letters, digits and inner hyphens, at least two of them, 253 characters at most. */
-const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const HOSTNAME =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** Whether `host` is a plain hostname: no scheme, port, path, wildcard or IP address. */
 export function isPlainHostname(host: string): boolean {
