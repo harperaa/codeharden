@@ -9,6 +9,7 @@ import {
   HardenSandboxProjectSettings,
 } from "./harden-sandboxes-settings";
 import { CloudBackendStatus } from "./harden-sandboxes-status";
+import { HardenBackendSpend, HardenLedgerStatus } from "./harden-sandboxes-usage";
 import { WorktreeCleanupOutcome } from "./orchestration-api";
 
 /**
@@ -96,6 +97,10 @@ export const HardenSandboxBackendStatus = z.object({
   status: CloudBackendStatus,
   /** When the backend was last checked (`driver.test`); null when it wasn't yet. */
   testedAt: Timestamp.nullable(),
+  /** This month's spending against its cap (absent from a server before phase C4). */
+  spend: HardenBackendSpend.optional(),
+  /** Its sandboxes running now, and how many may run at once. */
+  running: z.int().nonnegative().optional(),
 });
 export type HardenSandboxBackendStatus = z.infer<typeof HardenSandboxBackendStatus>;
 
@@ -113,6 +118,8 @@ export type HardenDockerStatus = z.infer<typeof HardenDockerStatus>;
 export const HardenSandboxesStatus = z.object({
   docker: HardenDockerStatus,
   backends: z.array(HardenSandboxBackendStatus),
+  /** Whether the compute ledger can be read (absent from a server before phase C4). */
+  ledger: HardenLedgerStatus.optional(),
 });
 export type HardenSandboxesStatus = z.infer<typeof HardenSandboxesStatus>;
 
@@ -143,9 +150,17 @@ export const HardenLiveSandbox = z.object({
   createdAt: Timestamp.nullable(),
   /** When the provider ends its current run; null without a cap or when it isn't running. */
   runExpiresAt: Timestamp.nullable(),
+  /** What it cost so far: the compute ledger's rows for it, else the provider's figure. */
   costUsd: z.number().nonnegative().nullable(),
   costSource: z.enum(["estimated", "reported"]).nullable(),
   version: z.string().nullable(),
+  /** When its current run started; null when it isn't running. */
+  runStartedAt: Timestamp.nullable().default(null),
+  /** Its runs' wall time and active CPU so far, from the compute ledger; null when unknown. */
+  wallMs: z.int().nonnegative().nullable().default(null),
+  activeCpuMs: z.int().nonnegative().nullable().default(null),
+  /** Why the lifecycle stopped it last (idle, the spending cap, a run cap); null otherwise. */
+  stoppedBecause: z.string().nullable().default(null),
 });
 export type HardenLiveSandbox = z.infer<typeof HardenLiveSandbox>;
 

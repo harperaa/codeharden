@@ -17,13 +17,17 @@ import { CloudBackendStatusCode } from "./harden-sandboxes-status";
  * - `needs_credentials`: the session's provider has no sign-in that reaches a sandbox there;
  * - `role_locked`: the orchestrator and PMs run on this computer only;
  * - `cap_reached`: as many of the backend's sandboxes run as its cap allows; the place can still
- *   be chosen, and the start waits for one to stop.
+ *   be chosen, and the start waits for one to stop;
+ * - `spending_cap`: the backend's monthly spending cap is reached, or its spending can't be
+ *   counted (the compute ledger can't be read, or the backend has no price): no new sandbox
+ *   starts there until the next month, a higher cap or a readable ledger.
  */
 export const HardenPlacementCode = z.enum([
   ...CloudBackendStatusCode.options,
   "needs_credentials",
   "role_locked",
   "cap_reached",
+  "spending_cap",
 ]);
 export type HardenPlacementCode = z.infer<typeof HardenPlacementCode>;
 

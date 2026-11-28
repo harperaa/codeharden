@@ -69,6 +69,7 @@ describe("the settings file", () => {
           },
         ],
       },
+      ledgerCreatedAt: "2026-11-28T09:00:00.000Z",
     };
     expect(HardenSandboxesSettings.parse(JSON.parse(JSON.stringify(file)))).toEqual(file);
     expect(HardenSandboxesSettings.parse(defaultHardenSandboxesSettings())).toEqual({
@@ -76,6 +77,7 @@ describe("the settings file", () => {
       backends: {},
       projects: {},
       snapshots: {},
+      ledgerCreatedAt: null,
     });
   });
 
@@ -89,6 +91,8 @@ describe("the settings file", () => {
       idleStopMinutes: 15,
       network: "restricted",
       extraHosts: [],
+      monthlyCapUsd: 20,
+      hourlyWarnUsd: 0.5,
     });
   });
 
@@ -261,6 +265,10 @@ describe("the API's answers", () => {
       costUsd: null,
       costSource: null,
       version: null,
+      runStartedAt: null,
+      wallMs: null,
+      activeCpuMs: null,
+      stoppedBecause: null,
     };
     const list = { remote: false, sandboxes: [sandbox], problems: [] };
     expect(HardenLiveSandboxes.parse(JSON.parse(JSON.stringify(list)))).toEqual(list);

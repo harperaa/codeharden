@@ -89,9 +89,15 @@ export const SandboxExtraHosts = z
     }
   });
 
+/** The monthly spending cap a backend starts with, in US dollars (design §14, question 3). */
+export const HARDEN_DEFAULT_MONTHLY_CAP_USD = 20;
+
+/** The per-session hourly cost a backend warns at before anyone set one, in US dollars. */
+export const HARDEN_DEFAULT_HOURLY_WARN_USD = 0.5;
+
 /**
- * One cloud backend's settings. Changes apply to sandboxes made after them. The lifecycle
- * figures (run cap, concurrency, idle stop) are stored and shown here; phase C4 enforces them.
+ * One cloud backend's settings. Region and size apply to sandboxes made after a change; the
+ * lifecycle (run cap, concurrency, idle stop) and the spending cap apply at once.
  */
 export const CloudBackendSettings = z.object({
   /** Offered for new sessions. Turning a backend on is this computer only. */
@@ -117,6 +123,17 @@ export const CloudBackendSettings = z.object({
   network: SandboxNetworkMode,
   /** Hosts added to the restricted list. This computer only. */
   extraHosts: SandboxExtraHosts,
+  /**
+   * The most its sandboxes may cost in a calendar month (the usage settings' timezone), in US
+   * dollars; null for no cap. At the cap no new sandbox starts and idle ones stop; a running
+   * turn finishes. Raising it or turning it off is this computer only.
+   */
+  monthlyCapUsd: z.number().positive().max(100_000).nullable().default(HARDEN_DEFAULT_MONTHLY_CAP_USD),
+  /**
+   * A session's timeline is warned once a run costs this much an hour or more; null for no
+   * warning. Raising it or turning it off is this computer only.
+   */
+  hourlyWarnUsd: z.number().positive().max(10_000).nullable().default(HARDEN_DEFAULT_HOURLY_WARN_USD),
 });
 export type CloudBackendSettings = z.infer<typeof CloudBackendSettings>;
 
@@ -131,6 +148,8 @@ export function defaultCloudBackendSettings(enabled = false): CloudBackendSettin
     idleStopMinutes: 15,
     network: "restricted",
     extraHosts: [],
+    monthlyCapUsd: HARDEN_DEFAULT_MONTHLY_CAP_USD,
+    hourlyWarnUsd: HARDEN_DEFAULT_HOURLY_WARN_USD,
   };
 }
 
@@ -187,10 +206,21 @@ export type SetHardenSandboxesSettings = z.infer<typeof SetHardenSandboxesSettin
 /** `<home>/harden-sandboxes.json`: what the page sets, and the snapshots the server prepared. */
 export const HardenSandboxesSettings = SetHardenSandboxesSettings.extend({
   snapshots: z.partialRecord(CloudBackendId, z.array(CloudRunnerSnapshot)),
+  /**
+   * When the compute ledger (`<home>/harden-sandboxes.db`) was first made, written by the server
+   * only. A ledger file that is gone after this is set is `missing`, never a fresh zero.
+   */
+  ledgerCreatedAt: Timestamp.nullable().default(null),
 });
 export type HardenSandboxesSettings = z.infer<typeof HardenSandboxesSettings>;
 
 /** The settings before anyone changed them: sessions run on this computer. */
 export function defaultHardenSandboxesSettings(): HardenSandboxesSettings {
-  return { defaultBackend: "local", backends: {}, projects: {}, snapshots: {} };
+  return {
+    defaultBackend: "local",
+    backends: {},
+    projects: {},
+    snapshots: {},
+    ledgerCreatedAt: null,
+  };
 }
