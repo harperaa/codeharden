@@ -3,20 +3,16 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  type CloudBackendId,
   type CloudBackendStatus,
   type CloudCapabilities,
   type CloudCredentialField,
   CloudSandboxSpec,
-  type CloudSandboxState,
   type CloudSandboxSummary,
-  type CloudUsage,
   CODEDEN_VERSION,
-  type HardenSandboxSecretKey,
   NO_CLOUD_USAGE,
   RunnerBackendId,
 } from "@codeden/contracts";
-import { type RunningRunner, startRunner } from "@codeden/runner";
+import { startRunner } from "@codeden/runner";
 import type { LinkProcess } from "../../../runner/transport-exec";
 import { SANDBOX_LABELS, SANDBOX_RUNNER } from "../backend";
 import {
@@ -26,6 +22,14 @@ import {
   NO_DRIVER_ENV,
 } from "../driver";
 import type { CloudDriverOptions } from "../registry";
+import {
+  FAKE_AVAILABLE as AVAILABLE,
+  FAKE_SANDBOX_BACKEND,
+  FAKE_SANDBOX_TOKEN,
+  type FakeSandbox,
+  type FakeSandboxCloud,
+  fakeSandboxCloud,
+} from "./fake-cloud";
 import { deadLink, inProcessLink } from "./fake-link";
 
 /**
@@ -33,159 +37,19 @@ import { deadLink, inProcessLink } from "./fake-link";
  * each "sandbox" is a runner started in this process with a home of its own, reached through
  * `codeden runner-link`'s code over in-memory pipes. It needs no account and no network, so
  * every later phase can build and test the cloud path with it. Loaded only when the server has
- * the Fake provider on (`registry.ts`); its capabilities are whatever a test sets.
+ * the Fake provider on (`registry.ts`); its capabilities are whatever a test sets. The scripted
+ * "account" it drives is in `fake-cloud.ts`.
  */
 
-/** This driver's backend id: only `drivers/` names a backend. */
-export const FAKE_SANDBOX_BACKEND: CloudBackendId = "fake-sandbox";
-
-/** What the fake backend can do until a test says otherwise. */
-export const DEFAULT_FAKE_CAPABILITIES: CloudCapabilities = {
-  stdioLink: true,
-  maxRunMs: null,
-  extendRun: false,
-  stopKeeps: "disk",
-  snapshots: false,
-  fork: false,
-  usage: { activeCpu: "none", memory: "none", network: "none", cost: "none" },
-  processLogs: false,
-  publicPorts: { max: 0, providerAuth: false },
-  networkPolicy: "none",
-  credentialInjection: false,
-  regions: [{ id: "local", label: "This process" }],
-  sizes: [
-    { id: "small", vcpus: 2, memoryMb: 4096, label: "2 vCPU, 4 GB" },
-    { id: "large", vcpus: 8, memoryMb: 16384, label: "8 vCPU, 16 GB" },
-  ],
-  arch: process.arch === "arm64" ? "arm64" : "x64",
-};
-
-const AVAILABLE: CloudBackendStatus = {
-  backend: FAKE_SANDBOX_BACKEND,
-  available: true,
-  code: "ok",
-  version: null,
-  reason: null,
-  fix: null,
-};
-
-/** The fake backend's one credential, a test token: a test decides whether it is needed. */
-export const FAKE_SANDBOX_TOKEN: HardenSandboxSecretKey = "harden.fake-sandbox.token";
-
-/** One fake sandbox: its disk is `home`, its one process the runner. */
-export interface FakeSandbox {
-  name: string;
-  /** The folder that stands in for the sandbox's disk; the runner's home. */
-  home: string;
-  spec: CloudSandboxSpec;
-  state: CloudSandboxState;
-  runner: RunningRunner | null;
-  /** Links open now. */
-  links: Set<LinkProcess>;
-  createdAt: string;
-  runStartedAt: string | null;
-  /** How long the current run may last, when the backend has a cap; `extend` raises it. */
-  runTimeoutMs: number | null;
-  /** Finished runs, oldest first (kept in memory only: a new process starts with none). */
-  runs: CloudRunReport[];
-}
-
-/** What the scripted provider reports for a finished run of `wallMs`. */
-export type FakeRunUsage = (run: { name: string; wallMs: number }) => {
-  usage: CloudUsage;
-  costUsd: number | null;
-};
-
-/** By default the fake provider reports the wall time and nothing else. */
-const WALL_ONLY: FakeRunUsage = ({ wallMs }) => ({
-  usage: { ...NO_CLOUD_USAGE, wallMs },
-  costUsd: null,
-});
-
-/**
- * The fake provider's "account": the sandboxes this process knows and their runners, shared by
- * every server in it. What outlives the process is on disk: each sandbox's home and its
- * manifest (`<root>/<name>.json`), from which a driver in the next process finds it again,
- * stopped. Tests script it.
- */
-export class FakeSandboxCloud {
-  capabilities: CloudCapabilities = DEFAULT_FAKE_CAPABILITIES;
-  status: CloudBackendStatus = AVAILABLE;
-  /** Thrown by `create` when set. */
-  failCreate: Error | null = null;
-  /**
-   * The test token this "account" accepts; null when it needs none. When set, the backend asks
-   * for one (not set up without it), and a check with another value is refused (signed out).
-   */
-  acceptToken: string | null = null;
-  /**
-   * What the "Runs on" picker shows an hour costs here; null (the default) for the price
-   * table's estimate.
-   */
-  hourlyUsd: number | null = null;
-  /** The provider's clock: when runs start and end. Tests move it. */
-  now: () => number = () => Date.now();
-  /** What a finished run reports (tests script the usage the ledger books). */
-  runUsage: FakeRunUsage = WALL_ONLY;
-  readonly sandboxes = new Map<string, FakeSandbox>();
-  /** Every driver call, as `<method> <name>`. */
-  calls: string[] = [];
-
-  /**
-   * The sandbox stops as if its provider stopped it (`reason` `timeout` at a run cap): its
-   * links and its runner end, and the run is reported with its usage.
-   */
-  async halt(name: string, reason = "stopped"): Promise<void> {
-    const box = this.sandboxes.get(name);
-    if (!box) return;
-    for (const link of box.links) link.kill();
-    box.links.clear();
-    const runner = box.runner;
-    box.runner = null;
-    if (box.runStartedAt) {
-      const endedAt = new Date(this.now()).toISOString();
-      const wallMs = Math.max(0, Date.parse(endedAt) - Date.parse(box.runStartedAt));
-      const reported = this.runUsage({ name, wallMs });
-      box.runs.push({
-        startedAt: box.runStartedAt,
-        endedAt,
-        usage: reported.usage,
-        costUsd: reported.costUsd,
-        stopReason: reason,
-      });
-    }
-    box.state = "stopped";
-    box.runStartedAt = null;
-    await runner?.close();
-  }
-
-  /**
-   * What the end of this process does to the fake provider: every runner and link ends and
-   * nothing in memory remains, while the sandboxes' disks (their homes and manifests) stay.
-   * The next driver finds them there, stopped, as a provider would after a host restart.
-   */
-  async loseProcess(): Promise<void> {
-    for (const name of [...this.sandboxes.keys()]) await this.halt(name);
-    this.sandboxes.clear();
-  }
-
-  /** Stop every sandbox's runner and forget them all (tests' cleanup). */
-  async reset(): Promise<void> {
-    for (const name of [...this.sandboxes.keys()]) await this.halt(name);
-    this.sandboxes.clear();
-    this.calls = [];
-    this.capabilities = DEFAULT_FAKE_CAPABILITIES;
-    this.status = AVAILABLE;
-    this.failCreate = null;
-    this.acceptToken = null;
-    this.hourlyUsd = null;
-    this.now = () => Date.now();
-    this.runUsage = WALL_ONLY;
-  }
-}
-
-/** The one fake account in this process. */
-export const fakeSandboxCloud = new FakeSandboxCloud();
+export {
+  DEFAULT_FAKE_CAPABILITIES,
+  FAKE_SANDBOX_BACKEND,
+  FAKE_SANDBOX_TOKEN,
+  type FakeRunUsage,
+  type FakeSandbox,
+  FakeSandboxCloud,
+  fakeSandboxCloud,
+} from "./fake-cloud";
 
 /** The fake driver over `fakeSandboxCloud`; its sandboxes' disks are folders under `root`. */
 export class FakeSandboxDriver implements CloudSandboxDriver {

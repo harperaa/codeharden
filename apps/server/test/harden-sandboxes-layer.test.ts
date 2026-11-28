@@ -54,7 +54,7 @@ describe("the neutral layer", () => {
     }
     expect(found).toEqual([]);
     // The scan finds an id where one is: the fake driver names its own.
-    expect(inDrivers).toContain("sandboxes/drivers/fake.ts: fake-sandbox");
+    expect(inDrivers).toContain("sandboxes/drivers/fake-cloud.ts: fake-sandbox");
   });
 
   it("starts the runner with the built-in adapters except under the Fake provider", () => {
