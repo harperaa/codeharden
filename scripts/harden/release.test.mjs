@@ -68,10 +68,12 @@ function scratch() {
 }
 
 /**
- * Our own change, then an upstream change merged in by sync pull request #7, which had been
- * approved for two days when it was merged.
+ * Our own change, then an upstream change merged in by sync pull request #7, approved the
+ * day before. Its upstream commit had been on upstream's branch for two days when it was
+ * merged.
  */
 function withChanges(repo) {
+  const base = repo.git("rev-parse", "up");
   repo.commit("own.txt", "feat: our own change");
   repo.git("checkout", "--quiet", "up");
   repo.commit("upstream-2.txt", "fix: upstream two");
@@ -86,9 +88,14 @@ function withChanges(repo) {
     merged: at(23, "13:00"),
     mergeCommit,
   });
-  repo.gh.labelEvents(7, [[at(21, "12:00"), "labeled", "sync-approved"]]);
+  repo.gh.labelEvents(7, [[at(22, "12:00"), "labeled", "sync-approved"]]);
   repo.gh.pushes("sync/2026-11-21", [[at(21, "11:00"), upstream, "branch_creation"]]);
   repo.gh.closedPulls([pr]);
+  // Upstream's branch (`up` here), as GitHub recorded its updates.
+  repo.gh.branch("up", [
+    [at(21, "10:00"), upstream],
+    [at(19), base, "branch_creation"],
+  ]);
   return upstream;
 }
 
@@ -135,7 +142,7 @@ describe("release.sh", () => {
     expect(repo.git("status", "--porcelain")).toBe("");
     expect(result.out).toContain("Not pushed.");
     expect(result.out).toContain(
-      `Sync cooldown: upstream ${short} came in through pull request #7 (sync/2026-11-21), merged 2026-11-23 13:00 UTC, 49 hours after sync-approved was applied (2026-11-21 12:00 UTC).`,
+      `Sync quarantine: upstream ${short} came in through pull request #7 (sync/2026-11-21), merged 2026-11-23 13:00 UTC: out of quarantine when it was merged, sync-approved applied 2026-11-22 12:00 UTC, nothing pushed since.`,
     );
   });
 
@@ -146,7 +153,7 @@ describe("release.sh", () => {
     expect(own.err).toBe("");
     expect(own.code).toBe(0);
     expect(own.out).toContain(
-      "Sync cooldown: no upstream commits arrived since the last release (0 merged pull requests looked at).",
+      "Sync quarantine: no upstream commits arrived since the last release (0 merged pull requests looked at).",
     );
     const first = repo.read("CODEHARDEN-CHANGELOG.md");
     expect(first).toContain(
@@ -322,14 +329,32 @@ function releaser(repo, gh, branch = "harden") {
 }
 
 /**
- * A fork whose sync pull request #7 was merged on the 23rd at 13:00. By default it had been
- * approved for 49 hours by then; `approved` moves the label, `events` and `pushes` replace
- * its history.
+ * Upstream's branch (`up` here) as GitHub recorded its updates: `rows` newest first, as
+ * `[time, commit, type]`, on top of the commit the fork started from.
  */
-function merged({ branch = "harden", approved = at(21, "12:00"), events, pushes } = {}) {
+function upstreamRecord(gh, base, rows) {
+  gh.branch("up", [...rows, [at(19), base, "branch_creation"]]);
+}
+
+/**
+ * A fork whose sync pull request #7 was merged on the 23rd at 13:00. By default it had been
+ * approved two days before, and its upstream commit had arrived on upstream's branch on the
+ * 21st at 10:00, 51 hours before the merge: the old rule (48 hours after the approval) and the
+ * new one (48 hours on upstream's branch) both held. `approved` moves the label, `arrived`
+ * the upstream commit's arrival, `events` and `pushes` replace the pull request's history.
+ */
+function merged({
+  branch = "harden",
+  approved = at(21, "12:00"),
+  arrived = at(21, "10:00"),
+  events,
+  pushes,
+} = {}) {
   const repo = fork(branch);
   const gh = github();
+  const base = repo.git("rev-parse", "up");
   const upstream = repo.upstreamCommit();
+  upstreamRecord(gh, base, [[arrived, upstream]]);
   const head = repo.syncBranch(SYNC);
   const mergeCommit = repo.merge(SYNC, 7);
   const pr = gh.pull(7, { head, ref: SYNC, merged: at(23, "13:00"), mergeCommit, base: branch });
@@ -347,6 +372,7 @@ function merged({ branch = "harden", approved = at(21, "12:00"), events, pushes 
   return {
     repo,
     gh,
+    base,
     upstream,
     head,
     mergeCommit,
@@ -357,40 +383,77 @@ function merged({ branch = "harden", approved = at(21, "12:00"), events, pushes 
   };
 }
 
-describe("release.sh and the cooldown", () => {
-  it("refuses a release whose sync was merged before its 48 hours were over, and says how the owner waives it", () => {
-    const { release, upstream, head, untouched } = merged({ approved: at(23, "10:00") });
+describe("release.sh and the quarantine", () => {
+  it("refuses a release whose sync was merged before its upstream commit had been public for 48 hours, and says how the owner waives it", () => {
+    const { release, upstream, head, untouched } = merged({ arrived: at(22, "12:00") });
     const result = release();
     expect(result.code).toBe(1);
     expect(result.out).toBe("");
     expect(result.err).toContain(
-      "release: refused. This release would ship upstream changes that had not waited out the 48-hour cooldown when they were merged:",
+      "release: refused. This release would ship upstream changes that were merged against the sync rule (approved, not on hold, nothing pushed since the approval, upstream out of its 48-hour quarantine):",
     );
     expect(result.err).toContain(
-      `upstream ${upstream.slice(0, 8)} came in through pull request #7 (${SYNC}), merged 2026-11-23 13:00 UTC: it was merged 3 hours after sync-approved was applied (2026-11-23 10:00 UTC); it would have been allowed from 2026-11-25 10:00 UTC.`,
+      `upstream ${upstream.slice(0, 8)} came in through pull request #7 (${SYNC}), merged 2026-11-23 13:00 UTC: its upstream commit ${upstream.slice(0, 8)} had been on upstream's branch for less than 48 hours when it was merged; it came out of quarantine 2026-11-24 12:00 UTC.`,
     );
     expect(result.err).toContain(`To waive: upstream ${upstream}, pull request 7, commit ${head}.`);
     expect(result.err).toContain(
-      'Only the repository owner can let it through: Actions > "Waive sync cooldown" > Run workflow on harden',
+      'Only the repository owner can let it through: Actions > "Waive sync quarantine" > Run workflow on harden',
     );
     expect(result.err).toContain("release: nothing was changed");
     untouched();
   });
 
+  it("judges the moment of the merge, not of the release: a merge one second early stays refused", () => {
+    const { release, untouched } = merged({ arrived: "2026-11-21T13:00:01Z" });
+    // The release runs days later (the real clock), when the commit is long out of quarantine.
+    const result = release();
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("it came out of quarantine 2026-11-23 13:00 UTC");
+    untouched();
+    expect(merged({ arrived: at(21, "13:00") }).release().code).toBe(0);
+  });
+
+  it("refuses a sync merged while upstream's history had been rewritten in the 48 hours before", () => {
+    const { release, gh, repo, upstream } = merged();
+    const base = repo.git("rev-parse", "up~1");
+    upstreamRecord(gh, base, [
+      [at(23, "12:00"), upstream],
+      [at(22, "20:00"), "f".repeat(40), "force_push", upstream],
+      [at(21, "10:00"), upstream],
+    ]);
+    const result = release();
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(
+      `upstream's branch was rewritten 2026-11-22 20:00 UTC (force_push: ${upstream} became ${"f".repeat(40)}), less than 48 hours before it was merged`,
+    );
+  });
+
   it("gives the same verdict on a dry run, after showing what the release would be", () => {
-    const { release, untouched } = merged({ approved: at(23, "10:00") });
+    const { release, untouched } = merged({ arrived: at(22, "12:00") });
     const result = release(["--dry-run"]);
     expect(result.code).toBe(1);
     expect(result.out).toContain("Dry run: nothing is written");
     expect(result.out).toContain("- fix: upstream two");
     expect(result.out).toContain("A real run would stop here:");
-    expect(result.out).toContain("it would have been allowed from 2026-11-25 10:00 UTC");
+    expect(result.out).toContain("it came out of quarantine 2026-11-24 12:00 UTC");
     untouched();
   });
 
-  it("releases a sync that had waited, and says so on a dry run too", () => {
+  it("releases a sync merged minutes after its approval: there is no wait after the approval", () => {
+    const { release, upstream } = merged({ approved: at(23, "12:55") });
+    const result = release();
+    expect(result.err).toBe("");
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(
+      `Sync quarantine: upstream ${upstream.slice(0, 8)} came in through pull request #7 (${SYNC}), merged 2026-11-23 13:00 UTC: out of quarantine when it was merged, sync-approved applied 2026-11-23 12:55 UTC, nothing pushed since.`,
+    );
+  });
+
+  it("releases a sync that met the rule, and says so on a dry run too", () => {
+    // Also a sync that was merged under the old rule (48 hours after its approval): its
+    // upstream commit had been on upstream's branch for longer than that.
     const { release, read, upstream } = merged();
-    const line = `Sync cooldown: upstream ${upstream.slice(0, 8)} came in through pull request #7 (${SYNC}), merged 2026-11-23 13:00 UTC, 49 hours after sync-approved was applied (2026-11-21 12:00 UTC).`;
+    const line = `Sync quarantine: upstream ${upstream.slice(0, 8)} came in through pull request #7 (${SYNC}), merged 2026-11-23 13:00 UTC: out of quarantine when it was merged, sync-approved applied 2026-11-21 12:00 UTC, nothing pushed since.`;
     const dry = release(["--dry-run"]);
     expect(dry.code).toBe(0);
     expect(dry.out).toContain(line);
@@ -403,16 +466,16 @@ describe("release.sh and the cooldown", () => {
   });
 
   it("releases a sync the owner waived, and keeps the waiver in the changelog entry", () => {
-    const { release, read, gh, upstream, head } = merged({ approved: at(23, "10:00") });
+    const { release, read, gh, upstream, head } = merged({ arrived: at(22, "12:00") });
     const id = gh.waiverRun({ upstream, pullRequest: 7, commit: head, started: at(23, "12:00") });
     const result = release();
     expect(result.err).toBe("");
     expect(result.code).toBe(0);
     expect(result.out).toContain(
-      `Sync cooldown waived by the owner: upstream ${upstream.slice(0, 8)} came in through pull request #7 (${SYNC}), merged 2026-11-23 13:00 UTC; example approved the waiver run that started 2026-11-23 12:00 UTC (https://github.example/runs/${id}).`,
+      `Sync quarantine waived by the owner: upstream ${upstream.slice(0, 8)} came in through pull request #7 (${SYNC}), merged 2026-11-23 13:00 UTC; example approved the waiver run that started 2026-11-23 12:00 UTC (https://github.example/runs/${id}).`,
     );
     expect(read("CODEHARDEN-CHANGELOG.md")).toContain(
-      `## 2026.1123.0905 — 2026-11-23 09:05\n\nSync cooldown waived by the owner for upstream ${upstream.slice(0, 8)} (approved by example, 2026-11-23 12:00 UTC).\n\n### upstream (leonvanzyl/codeden)\n- fix: upstream two\n\n### codeharden\n`,
+      `## 2026.1123.0905 — 2026-11-23 09:05\n\nSync quarantine waived by the owner for upstream ${upstream.slice(0, 8)} (approved by example, 2026-11-23 12:00 UTC).\n\n### upstream (leonvanzyl/codeden)\n- fix: upstream two\n\n### codeharden\n`,
     );
   });
 
@@ -458,9 +521,7 @@ describe("release.sh and the cooldown", () => {
   it("refuses a sync that was never approved, was on hold, or was pushed after its approval", () => {
     const never = merged({ events: [] }).release();
     expect(never.code).toBe(1);
-    expect(never.err).toContain(
-      "it did not have the label sync-approved when it was merged, so there is no time from which it would have been allowed",
-    );
+    expect(never.err).toContain("it did not have the label sync-approved when it was merged.");
 
     // Approved only after it was merged: the label's time is what counts, not that it is there.
     const late = merged({ approved: at(23, "13:30") }).release();
@@ -474,9 +535,7 @@ describe("release.sh and the cooldown", () => {
       ],
     }).release();
     expect(held.code).toBe(1);
-    expect(held.err).toContain(
-      "it had the label sync-hold when it was merged; without the hold it would have been allowed from 2026-11-23 12:00 UTC",
-    );
+    expect(held.err).toContain("it had the label sync-hold when it was merged.");
 
     const pushed = merged({
       pushes: (head) => [
@@ -543,7 +602,7 @@ describe("release.sh and the cooldown", () => {
     gh.waiverRun({ upstream, commit: landing, started: at(23, "21:00") });
     const waived = release();
     expect(waived.code).toBe(0);
-    expect(waived.out).toContain("Sync cooldown waived by the owner");
+    expect(waived.out).toContain("Sync quarantine waived by the owner");
   });
 
   it("accounts for every landing: a second one merged by hand is not covered by the first sync", () => {
@@ -566,10 +625,10 @@ describe("release.sh and the cooldown", () => {
     const released = release();
     expect(released.code).toBe(0);
     expect(released.out).toContain(
-      `Sync cooldown: upstream ${upstream.slice(0, 8)} came in through pull request #7`,
+      `Sync quarantine: upstream ${upstream.slice(0, 8)} came in through pull request #7`,
     );
     expect(released.out).toContain(
-      `Sync cooldown waived by the owner: upstream ${second.slice(0, 8)} came in through the commit`,
+      `Sync quarantine waived by the owner: upstream ${second.slice(0, 8)} came in through the commit`,
     );
   });
 
@@ -590,6 +649,7 @@ describe("release.sh and the cooldown", () => {
     gh.labelEvents(7, [[at(21, "12:00"), "labeled", "sync-approved"]]);
     gh.pushes(SYNC, [[at(21, "11:00"), later, "branch_creation"]]);
     gh.closedPulls([pr]);
+    gh.branch("up", [[at(21, "10:00"), later]]);
     const release = releaser(repo, gh);
     const refused = release();
     expect(refused.code).toBe(1);
@@ -606,10 +666,10 @@ describe("release.sh and the cooldown", () => {
     expect(released.err).toBe("");
     expect(released.code).toBe(0);
     expect(released.out).toContain(
-      `Sync cooldown waived by the owner: upstream ${forwarded.slice(0, 8)} is on harden's own line`,
+      `Sync quarantine waived by the owner: upstream ${forwarded.slice(0, 8)} is on harden's own line`,
     );
     expect(released.out).toContain(
-      `Sync cooldown: upstream ${later.slice(0, 8)} came in through pull request #7`,
+      `Sync quarantine: upstream ${later.slice(0, 8)} came in through pull request #7`,
     );
   });
 
@@ -651,8 +711,13 @@ describe("release.sh and the cooldown", () => {
   });
 
   it("judges each sync of a release by itself", () => {
-    const { repo, gh, release, upstream, pr: first } = merged();
+    const { repo, gh, release, upstream, base, pr: first } = merged();
     const second = repo.upstreamCommit("upstream-3.txt", "feat: upstream three");
+    // The second upstream commit arrived 17 hours before its sync was merged.
+    upstreamRecord(gh, base, [
+      [at(23, "20:00"), second],
+      [at(21, "10:00"), upstream],
+    ]);
     const head = repo.syncBranch("sync/2026-11-24");
     const mergeCommit = repo.merge("sync/2026-11-24", 9);
     const pr = gh.pull(9, { head, ref: "sync/2026-11-24", merged: at(24, "13:00"), mergeCommit });
@@ -667,10 +732,10 @@ describe("release.sh and the cooldown", () => {
     const released = release();
     expect(released.code).toBe(0);
     expect(released.out).toContain(
-      `Sync cooldown: upstream ${upstream.slice(0, 8)} came in through pull request #7`,
+      `Sync quarantine: upstream ${upstream.slice(0, 8)} came in through pull request #7`,
     );
     expect(released.out).toContain(
-      `Sync cooldown waived by the owner: upstream ${second.slice(0, 8)} came in through pull request #9`,
+      `Sync quarantine waived by the owner: upstream ${second.slice(0, 8)} came in through pull request #9`,
     );
   });
 
@@ -679,7 +744,7 @@ describe("release.sh and the cooldown", () => {
     const missing = noGh.release([], { PATH: pathWithoutGh() });
     expect(missing.code).toBe(1);
     expect(missing.err).toContain(
-      "release: refused. It could not be decided whether what was merged since the last release waited out its cooldown, and no release is cut without that answer.",
+      "release: refused. It could not be decided whether what was merged since the last release met the sync rule, and no release is cut without that answer.",
     );
     expect(missing.err).toContain("the GitHub CLI (gh) is not on PATH");
     expect(missing.err).toContain("release: nothing was changed");
@@ -706,7 +771,13 @@ describe("release.sh and the cooldown", () => {
   });
 
   it("refuses when a call to GitHub fails, whichever it is, or when there is no repository to ask", () => {
-    for (const pattern of ["GET repos/[^ ]+/pulls$", "pulls/7", "timeline", "activity"]) {
+    for (const pattern of [
+      "GET repos/[^ ]+/pulls$",
+      "pulls/7",
+      "timeline",
+      "activity",
+      "git/ref",
+    ]) {
       const down = merged();
       down.gh.fail(pattern);
       const result = down.release();
@@ -733,7 +804,7 @@ describe("release.sh and the cooldown", () => {
     const released = fine.release();
     expect(released.err).toBe("");
     expect(released.code).toBe(0);
-    const early = merged({ branch: "trunk", approved: at(23, "10:00") });
+    const early = merged({ branch: "trunk", arrived: at(22, "12:00") });
     const refused = early.release();
     expect(refused.code).toBe(1);
     expect(refused.err).toContain("Run workflow on trunk");
@@ -748,10 +819,12 @@ describe("release.sh and syncs merged without their history", () => {
    * A fork whose pull request #7 (a sync branch by default) was squashed onto the branch on
    * the 23rd at 13:00: one new commit, and no upstream commit in the branch's history.
    */
-  function squashed({ approved = at(21, "12:00"), ref = SYNC } = {}) {
+  function squashed({ approved = at(21, "12:00"), arrived = at(21, "10:00"), ref = SYNC } = {}) {
     const repo = fork();
     const gh = github();
+    const base = repo.git("rev-parse", "up");
     const upstream = repo.upstreamCommit();
+    upstreamRecord(gh, base, [[arrived, upstream]]);
     const head = repo.syncBranch(ref);
     repo.git("merge", "--quiet", "--squash", ref);
     repo.git("commit", "--quiet", "-m", "sync: upstream (#7)");
@@ -764,7 +837,7 @@ describe("release.sh and syncs merged without their history", () => {
   }
 
   it("asks about a squashed sync, though the upstream base did not move", () => {
-    const { release, repo, upstream, head } = squashed({ approved: at(23, "10:00") });
+    const { release, repo, upstream, head } = squashed({ arrived: at(22, "12:00") });
     // To git, upstream never arrived.
     expect(repo.git("merge-base", "HEAD", "up")).toBe(
       repo.git("show", "v2026.1122.2006:state/upstream-base"),
@@ -772,7 +845,7 @@ describe("release.sh and syncs merged without their history", () => {
     const result = release();
     expect(result.code).toBe(1);
     expect(result.err).toContain(
-      `pull request #7 (${SYNC}), merged 2026-11-23 13:00 UTC without its history (squashed or rebased), carries upstream up to ${upstream.slice(0, 8)}: it was merged 3 hours after sync-approved was applied (2026-11-23 10:00 UTC); it would have been allowed from 2026-11-25 10:00 UTC.`,
+      `pull request #7 (${SYNC}), merged 2026-11-23 13:00 UTC without its history (squashed or rebased), carries upstream up to ${upstream.slice(0, 8)}: its upstream commit ${upstream.slice(0, 8)} had been on upstream's branch for less than 48 hours when it was merged; it came out of quarantine 2026-11-24 12:00 UTC.`,
     );
     expect(result.err).toContain(`To waive: upstream ${upstream}, pull request 7, commit ${head}.`);
   });
@@ -782,7 +855,7 @@ describe("release.sh and syncs merged without their history", () => {
     const fine = waited.release();
     expect(fine.err).toBe("");
     expect(fine.code).toBe(0);
-    expect(fine.out).toContain("Sync cooldown: pull request #7");
+    expect(fine.out).toContain("Sync quarantine: pull request #7");
 
     const early = squashed({ approved: null });
     expect(early.release().code).toBe(1);
@@ -794,7 +867,7 @@ describe("release.sh and syncs merged without their history", () => {
     });
     const waived = early.release();
     expect(waived.code).toBe(0);
-    expect(waived.out).toContain("Sync cooldown waived by the owner: pull request #7");
+    expect(waived.out).toContain("Sync quarantine waived by the owner: pull request #7");
   });
 
   it("asks about any squashed branch that carried upstream commits, whatever it was called", () => {
@@ -811,7 +884,8 @@ describe("release.sh and syncs merged without their history", () => {
     // history like everything after the sync, was squashed.
     const repo = fork();
     const gh = github();
-    repo.upstreamCommit();
+    const base = repo.git("rev-parse", "up");
+    upstreamRecord(gh, base, [[at(21, "10:00"), repo.upstreamCommit()]]);
     const syncHead = repo.syncBranch(SYNC);
     const syncMerge = repo.merge(SYNC, 7);
     const sync = gh.pull(7, {
@@ -855,7 +929,7 @@ describe("release.sh and syncs merged without their history", () => {
   });
 
   it("fetches a squashed pull request's head from the remote, in a clone that has only the branch", () => {
-    const { repo, gh, head, upstream } = squashed({ approved: at(23, "10:00") });
+    const { repo, gh, head, upstream } = squashed({ arrived: at(22, "12:00") });
     const remote = mkdtempSync(join(tmpdir(), "codeharden-release-remote-"));
     sh(remote, "git", ["init", "--quiet", "--bare"]);
     repo.git("remote", "add", "origin", remote);

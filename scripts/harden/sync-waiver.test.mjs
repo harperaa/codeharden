@@ -1,4 +1,4 @@
-// The "Waive sync cooldown" workflow: its two steps (sync-waiver.sh) in a scratch repository
+// The "Waive sync quarantine" workflow: its two steps (sync-waiver.sh) in a scratch repository
 // against a stub `gh`, and the rules the workflow file states, read from the file as written.
 // The workflow can't be run before it is merged; nothing here touches GitHub.
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -40,15 +40,24 @@ const GATE = {
 };
 const ONLY = (branch) => [{ name: branch, type: "branch" }];
 
-/** A fork with an open sync pull request #7, approved an hour ago, and the gate in place. */
+/**
+ * A fork with an open sync pull request #7, approved an hour ago, whose upstream commit
+ * arrived on upstream's branch (`main`) on the 23rd at 10:00, so it is in quarantine until the
+ * 25th at 10:00; and the gate in place.
+ */
 function request({ branch = "harden" } = {}) {
   const repo = fork(branch);
   const gh = github();
+  const base = repo.git("rev-parse", "up");
   const upstream = repo.upstreamCommit();
   const head = repo.syncBranch(SYNC);
   gh.pull(7, { head, ref: SYNC, labels: ["sync-approved"], base: branch });
   gh.labelEvents(7, [[at(24, "09:00"), "labeled", "sync-approved"]]);
   gh.pushes(SYNC, [[at(24, "08:00"), head, "branch_creation"]]);
+  gh.branch("main", [
+    [at(23, "10:00"), upstream],
+    [at(19), base, "branch_creation"],
+  ]);
   gh.environment(GATE, ONLY(branch));
   const files = mkdtempSync(join(tmpdir(), "codeharden-waiver-test-"));
   writeFileSync(join(files, "summary"), "");
@@ -76,14 +85,30 @@ describe("a waiver request, before anyone is asked", () => {
     expect(result.code).toBe(0);
     const summary = read("summary");
     expect(summary).toContain(
-      `lets **upstream commit ${upstream}, brought by pull request #7 at its head ${head}** ship before its 48 hours are over`,
+      `lets **upstream commit ${upstream}, brought by pull request #7 at its head ${head}** be merged and released although the sync rule does not hold for it: its upstream commit need not have been on upstream's branch for 48 hours.`,
     );
     expect(summary).toContain("The waiver is for that head only");
     expect(summary).toContain(
-      "Without the waiver: sync-approved was applied 2026-11-24 09:00 UTC. The 48 hours end 2026-11-26 09:00 UTC",
+      `Without the waiver: Upstream ${upstream} has been on upstream's branch for less than 48 hours. It comes out of quarantine 2026-11-25 10:00 UTC`,
     );
     expect(summary).toContain("Only an approval by the repository's owner (example) counts.");
-    expect(result.out).toContain("### Waive the 48-hour sync cooldown");
+    expect(result.out).toContain("### Waive the 48-hour quarantine for one sync");
+  });
+
+  it("passes when GitHub's record can't tell the quarantine: that is the owner's to waive too", () => {
+    const { check, gh, read } = request();
+    gh.fail("repos/leonvanzyl/codeden/activity");
+    const result = check();
+    expect(result.err).toBe("");
+    expect(result.code).toBe(0);
+    expect(read("summary")).toContain(
+      "Without the waiver: the quarantine could not be evaluated: GitHub did not answer",
+    );
+    // Anything else the rule can't read still stops it.
+    gh.fail("timeline");
+    const stopped = check();
+    expect(stopped.code).toBe(1);
+    expect(stopped.out).toContain("The rule for pull request #7 couldn't be evaluated");
   });
 
   it("is for the pull request's head as it is now, and for no other commit", () => {
@@ -250,7 +275,7 @@ describe("a waiver request, before anyone is asked", () => {
     );
   });
 
-  it("refuses a pull request into another branch, a closed one, and one that has already waited", () => {
+  it("refuses a pull request into another branch, a closed one, and one that already meets the rule", () => {
     const elsewhere = request();
     elsewhere.gh.pull(7, { head: elsewhere.head, ref: SYNC, base: "release-1" });
     expect(elsewhere.check().out).toContain("Pull request #7 is into release-1, not into harden.");
@@ -267,7 +292,7 @@ describe("a waiver request, before anyone is asked", () => {
     const result = waited.check(undefined, { SYNC_COOLDOWN_NOW: at(27) });
     expect(result.code).toBe(1);
     expect(result.out).toContain(
-      "Pull request #7 has waited out its cooldown (approved 2026-11-24 09:00 UTC). There is nothing to waive.",
+      "Pull request #7 meets the rule already (approved 2026-11-24 09:00 UTC, upstream out of quarantine). There is nothing to waive.",
     );
 
     const unreadable = request();
@@ -304,9 +329,9 @@ describe("a waiver, after the approval", () => {
     const result = confirm();
     expect(result.err).toBe("");
     expect(result.code).toBe(0);
-    expect(read("summary")).toContain("### Sync cooldown waived by the owner");
+    expect(read("summary")).toContain("### Sync quarantine waived by the owner");
     expect(read("summary")).toContain(
-      `Approved by **example**: upstream commit ${upstream}, brought by pull request #7 at its head ${head} may ship`,
+      `Approved by **example**: upstream commit ${upstream}, brought by pull request #7 at its head ${head} may be merged and released`,
     );
   });
 
@@ -368,7 +393,7 @@ describe("a waiver, after the approval", () => {
     );
     expect(result.code).toBe(0);
     expect(result.out).toContain(
-      `Approved by **example**: upstream commit ${all.upstream}, brought by the commit ${landing} may ship`,
+      `Approved by **example**: upstream commit ${all.upstream}, brought by the commit ${landing} may be merged and released`,
     );
   });
 });
@@ -428,7 +453,7 @@ describe("the waiver workflow file", () => {
   it("titles its run with exactly the text the rule looks for", () => {
     const title = /^run-name: "(.*)"$/m.exec(workflow)?.[1];
     expect(title).toBe(
-      `Waive sync cooldown: upstream ${UPSTREAM_INPUT}, pull request ${PULL_REQUEST_INPUT}, commit ${COMMIT_INPUT}`,
+      `Waive sync quarantine: upstream ${UPSTREAM_INPUT}, pull request ${PULL_REQUEST_INPUT}, commit ${COMMIT_INPUT}`,
     );
     const upstream = "a".repeat(40);
     const commit = "b".repeat(40);
@@ -449,7 +474,7 @@ describe("the waiver workflow file", () => {
     expect(fill("7")).toBe(wanted("7"));
     expect(fill("")).toBe(wanted(""));
     expect(fill("")).toBe(
-      `Waive sync cooldown: upstream ${upstream}, pull request none, commit ${commit}`,
+      `Waive sync quarantine: upstream ${upstream}, pull request none, commit ${commit}`,
     );
     // The rule finds the runs by this file's name and tells them by this workflow's name.
     expect(/^name: (.*)$/m.exec(workflow)?.[1]).toBe(constant("WAIVER_WORKFLOW_NAME"));
@@ -466,6 +491,7 @@ describe("the waiver workflow file", () => {
     expect(names).toEqual([
       "fork-config.sh",
       "sync-cooldown.sh",
+      "upstream-quarantine.sh",
       "sync-cooldown-report.sh",
       "sync-waiver.sh",
     ]);

@@ -43,11 +43,16 @@ function quarantine() {
   };
 }
 
-/** The helper's own lines, without its comments. */
-const code = readFileSync(script("upstream-eligible.sh"), "utf8")
-  .split("\n")
-  .filter((line) => !/^\s*#/.test(line))
-  .join("\n");
+/** A script's own lines, without its comments. */
+const lines = (name) =>
+  readFileSync(script(name), "utf8")
+    .split("\n")
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n");
+/** The helper's own lines, and those of the quarantine's functions, which it runs. */
+const helper = lines("upstream-eligible.sh");
+const module = lines("upstream-quarantine.sh");
+const code = `${helper}\n${module}`;
 
 describe("the quarantine: which upstream commit may be synced", () => {
   it("says there is nothing new when the working branch has upstream's tip", () => {
@@ -347,28 +352,80 @@ describe("the quarantine: which upstream commit may be synced", () => {
     expect(
       code.match(/\b(curl|wget|ssh|scp|tar|unzip|npm|pnpm|npx|node|corepack|eval|source)\b/g),
     ).toBeNull();
-    // The only code it loads is the cooldown's and the fork's configuration, beside it.
-    const loaded = (code.match(/^\s*\. .*$/gm) ?? []).map(
+    // The only code it loads is the rule's and the fork's configuration, beside it; the rule
+    // loads the quarantine's functions, and those load nothing.
+    const loaded = (helper.match(/^\s*\. .*$/gm) ?? []).map(
       (line) => /^\. "\$\{script_dir\}\/([a-z-]+\.sh)"$/.exec(line)?.[1],
     );
     expect(loaded).toEqual(["sync-cooldown.sh", "fork-config.sh"]);
+    expect(lines("sync-cooldown.sh")).toContain('pwd)/upstream-quarantine.sh"');
+    expect(module.match(/^\s*\. /gm)).toBeNull();
     // GitHub is asked through one function, about two endpoints of the configured upstream.
     expect(code.match(/\bgh\b/g)).toBeNull();
-    const asked = (code.match(/cd_gh api [^\n]*/g) ?? []).map((call) =>
+    expect(helper.match(/cd_gh api/g)).toBeNull();
+    const asked = (module.match(/cd_gh api [^\n]*/g) ?? []).map((call) =>
       /"repos\/\$\{UPSTREAM_REPO\}\/([^"]+)"/.exec(call)?.[1]?.replace(/\$\{([A-Z_]+)\}/, "<$1>"),
     );
     expect(asked).toEqual(["git/ref/heads/<UPSTREAM_BRANCH>", "activity", "activity"]);
   });
 
-  it("has its hours beside the cooldown's, under a name of its own", () => {
+  it("has the one number of hours, written once in the rule's file", () => {
     const constant = (name) =>
-      sh(process.cwd(), "bash", ["-c", `. "${script("sync-cooldown.sh")}"; printf '%s' "$${name}"`])
-        .out;
+      sh(process.cwd(), "bash", [
+        "-c",
+        `. "${script("sync-cooldown.sh")}"; printf '%s' "\${${name}-unset}"`,
+      ]).out;
     expect(constant("QUARANTINE_HOURS")).toBe("48");
-    expect(constant("COOLDOWN_HOURS")).toBe("48");
-    // The helper writes no number of hours itself, and reads no clock but the cooldown's.
-    expect(code).toContain("QUARANTINE_HOURS * 3600");
+    // The second wait is gone, and no name of it is left.
+    expect(constant("COOLDOWN_HOURS")).toBe("unset");
+    for (const name of [
+      "sync-cooldown.sh",
+      "sync-cooldown-release.sh",
+      "sync-cooldown-report.sh",
+      "sync-waiver.sh",
+      "sync-mirror.sh",
+      "release.sh",
+      "upstream-eligible.sh",
+      "upstream-quarantine.sh",
+    ]) {
+      expect(readFileSync(script(name), "utf8")).not.toMatch(/COOLDOWN_HOURS/);
+    }
+    expect(
+      readFileSync(script("sync-cooldown.sh"), "utf8").match(/^QUARANTINE_HOURS=/gm),
+    ).toHaveLength(1);
+    // The helper writes no number of hours itself, and reads no clock but the rule's.
+    expect(module).toContain("QUARANTINE_HOURS * 3600");
     expect(code.match(/\b48\b|\$\(date\b|\bdate [-+]|_NOW\b/g)).toBeNull();
     expect(code.match(/\bcd_now\b/g)).toHaveLength(1);
+  });
+
+  it("never computes a wait of zero: a missing or malformed number of hours is unknown", () => {
+    const { repo, gh, base, latest } = quarantine();
+    const old = repo.upstreamCommit();
+    gh.branch(BRANCH, [
+      [at(21), old],
+      [at(20), base],
+    ]);
+    expect(latest().state).toBe("eligible");
+    // The functions themselves, with the number taken away or broken after the rule set it.
+    const source = `. "${script("sync-cooldown.sh")}"`;
+    for (const value of [
+      "unset QUARANTINE_HOURS",
+      "QUARANTINE_HOURS=",
+      "QUARANTINE_HOURS=0",
+      "QUARANTINE_HOURS=x",
+    ]) {
+      const result = sh(
+        repo.dir,
+        "bash",
+        [
+          "-c",
+          `${source}; cd_init; ${value}; UPSTREAM_REPO=${UPSTREAM} UPSTREAM_BRANCH=${BRANCH}; uq_at "$(cd_now)" now || echo "code=$?"; cd_problem_text`,
+        ],
+        { ...gh.env, SYNC_COOLDOWN_NOW: NOW },
+      );
+      expect(result.out).toContain("code=2");
+      expect(result.out).toContain("is not a whole number of hours");
+    }
   });
 });

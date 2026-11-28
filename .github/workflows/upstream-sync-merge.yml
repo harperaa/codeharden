@@ -1,10 +1,13 @@
 name: Upstream sync merge
 
-# CodeHarden's delayed merge of upstream changes. The rules:
+# CodeHarden's merge of upstream changes, after their one wait: an upstream commit is processed
+# only once it has been on upstream's branch for 48 hours (the quarantine,
+# docs/codeharden-sync-cooldown.md). The rules:
 #
 # Branches
-#   main    a pure mirror of upstream main (leonvanzyl/codeden). Nobody commits to it; this
-#           workflow only ever fast-forwards it.
+#   main    a pure mirror of upstream main (leonvanzyl/codeden) as it was 48 hours ago: the
+#           newest commit out of quarantine. Nobody commits to it; this workflow only ever
+#           fast-forwards it.
 #   harden  CodeHarden: upstream plus this fork's own changes. Upstream arrives by merge
 #           commits, never by rebase or force-push.
 #
@@ -24,30 +27,35 @@ name: Upstream sync merge
 #
 # Job "config": reads and checks those variables, and hands the values to the other jobs.
 #
-# Job "mirror": fast-forwards this repository's main to upstream main. If main has commits
-# upstream doesn't have, the job fails and changes nothing.
+# Job "mirror": fast-forwards this repository's main to the newest commit of upstream main
+# that is out of quarantine, fetched by its id, and no further (scripts/harden/sync-mirror.sh
+# asks scripts/harden/upstream-eligible.sh). If main has commits that commit doesn't have, the
+# job fails and changes nothing; a main that is already ahead of it stays where it is.
 #
 # Job "merge": looks at every open pull request into harden whose head branch starts with
 # `sync/`, and merges it with a merge commit only if ALL of these hold:
 #   1. The head branch lives in this repository (not in someone else's fork).
 #   2. It has the label `sync-approved`, and neither `sync-needs-review` nor `sync-hold`.
-#   3. `sync-approved` was last applied at least 48 hours ago. The time comes from the pull
-#      request's timeline (its `labeled` events), not from when the pull request was opened.
-#   4. The head branch has not been pushed to since that label was applied: the approval
-#      covers the commit that was reviewed, not a later one. Re-apply the label to restart
-#      the 48 hours.
-#      3 and 4 are the cooldown. This file does not decide them: it asks
-#      scripts/harden/sync-cooldown.sh, the one rule that the pull request's "Sync cooldown"
+#   3. The upstream commit it brings has been on upstream main for at least 48 hours, by
+#      GitHub's record of when the branch was updated (never by the dates written in a
+#      commit). An upstream history rewritten inside those 48 hours, or a record GitHub
+#      can't give, is a no.
+#   4. The head branch has not been pushed to since that label was last applied (the pull
+#      request's timeline, its `labeled` events): the approval covers the commit that was
+#      reviewed, not a later one. Re-apply the label to approve again.
+#      There is no wait after the approval: an approved sync that meets the rest is merged on
+#      the next run. 3 and 4 are not decided here: this file asks
+#      scripts/harden/sync-cooldown.sh, the one rule that the pull request's "Sync quarantine"
 #      status and scripts/harden/release.sh ask too, and merges only on the answer
-#      "satisfied" or "waived". Waived means the owner let this upstream commit through
-#      early, with the "Waive sync cooldown" workflow (sync-waiver.yml), whose run a required
+#      "satisfied" or "waived". Waived means the owner let this sync through without the
+#      rule, with the "Waive sync quarantine" workflow (sync-waiver.yml), whose run a required
 #      reviewer approved; every other condition in this list still applies to a waived one.
 #   5. The head commit is on upstream main, or it is a two-parent merge whose first parent is
 #      on upstream main and whose second parent is on harden. So a sync pull request can only
 #      bring upstream code plus the reviewer's conflict-resolution merge; a label alone can't
 #      get an arbitrary branch merged.
 #   6. Its changes against harden touch none of the paths in PROTECTED_PATHS (this fork's own
-#      release scripts and cooldown workflows, what builds the desktop installers, and the
+#      release scripts and quarantine workflows, what builds the desktop installers, and the
 #      three files a release writes). One that does gets the label `sync-needs-review` and is
 #      left for a manual merge.
 #   7. Every check on the head commit has finished and passed (at least one check must
@@ -65,36 +73,40 @@ name: Upstream sync merge
 # The commit is tagged `v<version>`. If that tag already exists the job fails; it never
 # overwrites a tag. A run that merges nothing makes no release. The app's own version number
 # (apps/cli, apps/desktop, SOURCE_VERSION) stays upstream's and is never touched.
-# The release script asks the cooldown rule again, about everything that was merged since
-# the last release: a sync that was merged by hand before its 48 hours were over, with a
-# merge commit, squashed or rebased, is not released, by this job or by anyone running the
-# script, until the owner waives it. The job then fails and says so.
+# The release script asks the rule again, about everything that was merged since the last
+# release, at the moment it was merged: a sync that was merged by hand without its approval or
+# while its upstream commit was still in quarantine, with a merge commit, squashed or
+# rebased, is not released, by this job or by anyone running the script, until the owner
+# waives it. The job then fails and says so.
 #
-# The cooldown on every path (docs/codeharden-sync-cooldown.md)
-#   - On the pull request: the commit status "Sync cooldown", written by the "Sync cooldown
-#     report" workflow (sync-cooldown.yml) every hour and when a label changes, and by the
-#     merge job for the pull requests it looks at.
+# The quarantine on every path (docs/codeharden-sync-cooldown.md)
+#   - Before a sync exists: the two review automations ask scripts/harden/upstream-eligible.sh
+#     and fetch nothing of upstream's that it has not named.
+#   - The mirror: job "mirror" moves main only to the newest commit out of quarantine.
+#   - On the pull request: the commit status "Sync quarantine", written by the "Sync
+#     quarantine report" workflow (sync-cooldown.yml) every hour and when a label changes,
+#     and by the merge job for the pull requests it looks at.
 #   - Here: conditions 3 and 4.
 #   - At the release: scripts/harden/release.sh refuses to ship upstream commits whose pull
-#     request had not waited when it was merged.
+#     request did not meet the rule when it was merged.
 #   - Around it: only the owner's waiver.
 #
 # Security of this workflow
 #   - Permissions are the minimum: contents: write (push main, merge, push the release
 #     commit and tag), pull-requests: write (merge), checks: read (read the check results),
 #     actions: read (read the waiver runs and who approved them), statuses: write (the merge
-#     job, to show its cooldown answer on the pull request). The release job reads pull
+#     job, to show the rule's answer on the pull request). The release job reads pull
 #     requests and waiver runs and writes contents only. Nothing else.
 #   - It uses no actions at all, only `git`, `gh` and `jq` from the runner image, so there is
 #     nothing to pin. If an action is ever added here, pin it by full commit SHA.
-#   - It never checks out or runs code from a pull request. Commits are fetched into a bare
-#     repository as data, only to compare ancestry. The release job checks out eight files
-#     of harden and nothing else: VERSION, the changelog, state/upstream-base,
-#     scripts/harden/release.sh, the configuration it sources (fork-config.sh) and the
-#     cooldown scripts (COOLDOWN_SCRIPTS), of which it runs sync-cooldown-release.sh and
-#     sync-cooldown.sh. The merge job takes the same scripts out of harden's commit without a
-#     checkout. Those scripts, from harden itself, are the only things run from the
-#     repository; they are the same ones a maintainer runs by hand.
+#   - It never checks out or runs code from a pull request or from upstream. Commits are
+#     fetched into a bare repository as data, only to compare ancestry. The release job checks
+#     out nine files of harden and nothing else: VERSION, the changelog, state/upstream-base,
+#     scripts/harden/release.sh, the configuration it sources (fork-config.sh) and the rule's
+#     scripts (SYNC_RULE_SCRIPTS), of which it runs sync-cooldown-release.sh, sync-cooldown.sh
+#     and upstream-quarantine.sh. The merge job and the mirror job take the scripts they run
+#     out of harden's commit without a checkout. Those scripts, from harden itself, are the
+#     only things run from the repository; they are the same ones a maintainer runs by hand.
 #   - It authenticates with the run's own GITHUB_TOKEN. No personal tokens, no secrets.
 #   - Values from pull requests (branch names, labels) reach the scripts as data through `jq`
 #     and environment variables, never through `${{ }}` in a script. The same goes for the
@@ -130,9 +142,11 @@ env:
   BASE_FILE: state/upstream-base
   RELEASE_SCRIPT: scripts/harden/release.sh
   FORK_CONFIG_SCRIPT: scripts/harden/fork-config.sh
-  # The cooldown rule and what asks it (space separated). The number of hours and the label
-  # that starts them are written in the first one, and nowhere in this file.
-  COOLDOWN_SCRIPTS: scripts/harden/sync-cooldown.sh scripts/harden/sync-cooldown-report.sh scripts/harden/sync-cooldown-release.sh
+  # The rule and what asks it (space separated). The number of hours and the labels are
+  # written in the first one, and nowhere in this file.
+  SYNC_RULE_SCRIPTS: scripts/harden/sync-cooldown.sh scripts/harden/upstream-quarantine.sh scripts/harden/sync-cooldown-report.sh scripts/harden/sync-cooldown-release.sh
+  # What the job "mirror" runs besides the rule's scripts.
+  MIRROR_SCRIPTS: scripts/harden/upstream-eligible.sh scripts/harden/sync-mirror.sh
   # Paths a sync pull request may not change and still merge by itself (space separated).
   # The last three are what a release writes: where the last release was and which upstream
   # commit it contained are read from them, so a sync never changes them by itself. (The
@@ -237,7 +251,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   mirror:
-    name: Mirror upstream main
+    name: Mirror upstream main, 48 hours behind
     needs: config
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -247,46 +261,51 @@ jobs:
       UPSTREAM_REPO: ${{ needs.config.outputs.upstream_repo }}
       UPSTREAM_BRANCH: ${{ needs.config.outputs.upstream_branch }}
       MIRROR_BRANCH: ${{ needs.config.outputs.mirror_branch }}
+      # For the scripts (scripts/harden/fork-config.sh): the same values, already checked by
+      # the job "config", and no lookup of repository variables.
+      HARDEN_BRANCH: ${{ needs.config.outputs.target_branch }}
+      FORK_CONFIG_NO_GH: "1"
     steps:
-      - name: Fast-forward main to upstream main
+      - name: Fast-forward main to the newest upstream commit out of quarantine
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           fork_url="https://github.com/${GITHUB_REPOSITORY}"
-          UPSTREAM_URL="https://github.com/${UPSTREAM_REPO}"
           git init --quiet --bare "$RUNNER_TEMP/mirror.git"
           cd "$RUNNER_TEMP/mirror.git"
-          git fetch --quiet --no-tags "$UPSTREAM_URL" "refs/heads/${UPSTREAM_BRANCH}:refs/sync/upstream"
+          # Nothing of upstream's is fetched here: sync-mirror.sh fetches exactly the commit the
+          # quarantine names, by its id.
+          git fetch --quiet --no-tags "$fork_url" "refs/heads/${HARDEN_BRANCH}:refs/sync/target"
           git fetch --quiet --no-tags "$fork_url" "refs/heads/${MIRROR_BRANCH}:refs/sync/mirror"
-          upstream=$(git rev-parse refs/sync/upstream)
-          mirror=$(git rev-parse refs/sync/mirror)
-          echo "upstream ${UPSTREAM_BRANCH}: $upstream"
-          echo "this repository's ${MIRROR_BRANCH}: $mirror"
-          if [ "$upstream" = "$mirror" ]; then
-            echo "::notice::${MIRROR_BRANCH} is already at upstream ($upstream)."
-            exit 0
-          fi
-          if ! git merge-base --is-ancestor "$mirror" "$upstream"; then
-            echo "::error::${MIRROR_BRANCH} can't be fast-forwarded: it has commits that upstream ${UPSTREAM_BRANCH} doesn't have ($mirror is not an ancestor of $upstream). ${MIRROR_BRANCH} must stay a pure mirror; nothing was changed. Move those commits to another branch and reset ${MIRROR_BRANCH} by hand."
-            exit 1
-          fi
-          # A plain push, never forced: git itself refuses anything that isn't a fast-forward.
+          # The quarantine, from the working branch itself: the scripts a maintainer runs.
+          mkdir -p "$RUNNER_TEMP/harden"
+          for script in $FORK_CONFIG_SCRIPT $SYNC_RULE_SCRIPTS $MIRROR_SCRIPTS; do
+            if ! git show "refs/sync/target:${script}" > "$RUNNER_TEMP/harden/${script##*/}"; then
+              echo "::error::${HARDEN_BRANCH} has no ${script}; the mirror is not moved without the quarantine."; exit 1
+            fi
+          done
+          # The credential is sent to this repository only, and lives in this clone's config
+          # only while the step runs. Upstream needs none and gets none.
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
-          if ! git -c "http.extraheader=AUTHORIZATION: basic $auth" \
-            push "$fork_url" "refs/sync/upstream:refs/heads/${MIRROR_BRANCH}" 2> "$RUNNER_TEMP/push.log"; then
-            cat "$RUNNER_TEMP/push.log"
-            if grep -qi "workflow" "$RUNNER_TEMP/push.log"; then
-              echo "::error::The push was refused because upstream changed a file in .github/workflows, which GITHUB_TOKEN may not do. Fast-forward ${MIRROR_BRANCH} by hand: git fetch $UPSTREAM_URL ${UPSTREAM_BRANCH} && git push $fork_url FETCH_HEAD:refs/heads/${MIRROR_BRANCH}"
-            else
-              echo "::error::Pushing ${MIRROR_BRANCH} failed. If the message above is a permission error, check Settings > Actions > General > Workflow permissions (the workflow asks for contents: write itself) and any branch protection or ruleset on ${MIRROR_BRANCH}."
-            fi
+          trap 'git config --unset-all "http.${fork_url}.extraheader" || true' EXIT
+          git config "http.${fork_url}.extraheader" "AUTHORIZATION: basic $auth"
+          code=0
+          verdict=$(bash "$RUNNER_TEMP/harden/sync-mirror.sh" --mirror-ref refs/sync/mirror --push "$fork_url") || code=$?
+          echo "$verdict"
+          state=$(sed -n 's/^state: //p' <<< "$verdict")
+          short=$(sed -n 's/^short: //p' <<< "$verdict")
+          detail=$(sed -n 's/^detail: //p' <<< "$verdict")
+          if [ "$code" = 0 ]; then
+            echo "::notice::${short}"
+          elif [ "$code" = 1 ] && [ "$state" = "rewritten" ]; then
+            echo "::warning::${short} ${detail}"
+          else
+            echo "::error::${short} ${detail}"
             exit 1
           fi
-          cat "$RUNNER_TEMP/push.log"
-          echo "::notice::Fast-forwarded ${MIRROR_BRANCH} from $mirror to $upstream."
 
   merge:
     name: Merge approved sync pull requests
@@ -297,15 +316,15 @@ jobs:
       contents: write
       pull-requests: write
       checks: read
-      # The cooldown: the waiver runs and who approved them (read), and the answer shown on
-      # the pull request as the commit status "Sync cooldown" (write).
+      # The rule: the waiver runs and who approved them (read), and the answer shown on
+      # the pull request as the commit status "Sync quarantine" (write).
       actions: read
       statuses: write
     env:
       UPSTREAM_REPO: ${{ needs.config.outputs.upstream_repo }}
       UPSTREAM_BRANCH: ${{ needs.config.outputs.upstream_branch }}
       TARGET_BRANCH: ${{ needs.config.outputs.target_branch }}
-      # For the cooldown scripts (scripts/harden/fork-config.sh): the same values, already
+      # For the rule's scripts (scripts/harden/fork-config.sh): the same values, already
       # checked by the job "config", and no lookup of repository variables.
       HARDEN_BRANCH: ${{ needs.config.outputs.target_branch }}
       FORK_CONFIG_NO_GH: "1"
@@ -314,7 +333,7 @@ jobs:
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
     steps:
-      - name: Merge sync pull requests approved at least 48 hours ago
+      - name: Merge approved sync pull requests whose upstream commit is out of quarantine
         id: merge
         shell: bash
         env:
@@ -357,11 +376,11 @@ jobs:
           git remote add origin "$fork_url"
           git fetch --quiet --no-tags "$UPSTREAM_URL" "refs/heads/${UPSTREAM_BRANCH}:refs/sync/upstream"
           git fetch --quiet --no-tags "$fork_url" "refs/heads/${TARGET_BRANCH}:refs/sync/target"
-          # The cooldown rule, from the target branch itself: the scripts a maintainer runs.
+          # The rule, from the target branch itself: the scripts a maintainer runs.
           mkdir -p "$RUNNER_TEMP/harden"
-          for script in $FORK_CONFIG_SCRIPT $COOLDOWN_SCRIPTS; do
+          for script in $FORK_CONFIG_SCRIPT $SYNC_RULE_SCRIPTS; do
             if ! git show "refs/sync/target:${script}" > "$RUNNER_TEMP/harden/${script##*/}"; then
-              echo "::error::${TARGET_BRANCH} has no ${script}; nothing is merged without the cooldown rule."; exit 1
+              echo "::error::${TARGET_BRANCH} has no ${script}; nothing is merged without the sync rule."; exit 1
             fi
           done
 
@@ -394,26 +413,27 @@ jobs:
               skip "it has the label ${blocked}."; continue
             fi
 
-            # Its head commit, as data: the cooldown rule and condition 5 compare ancestry.
+            # Its head commit, as data: the rule and condition 5 compare ancestry.
             if ! git fetch --quiet --no-tags "$fork_url" "$head_sha" 2> /dev/null; then
               skip "its head commit couldn't be fetched."; failed=1; continue
             fi
 
-            # 3 and 4. The cooldown: approved at least 48 hours ago with no push since, or
-            # waived by the owner. The rule answers; the same call writes the answer on the
-            # pull request as the status "Sync cooldown". Anything but a clear yes is a no.
+            # 3 and 4. The rule: its upstream commit out of quarantine, approved with no push
+            # since, or waived by the owner. The rule answers; the same call writes the answer
+            # on the pull request as the status "Sync quarantine". Anything but a clear yes is
+            # a no.
             code=0
             verdict=$(bash "$RUNNER_TEMP/harden/sync-cooldown-report.sh" pull-request "$number" --head "$head_sha" \
               --upstream-ref refs/sync/upstream --target-ref refs/sync/target) || code=$?
-            cooldown_state=$(sed -n 's/^state: //p' <<< "$verdict")
-            cooldown=$(sed -n 's/^detail: //p' <<< "$verdict")
+            rule_state=$(sed -n 's/^state: //p' <<< "$verdict")
+            rule=$(sed -n 's/^detail: //p' <<< "$verdict")
             if [ "$code" = 1 ]; then
-              skip "its cooldown is not over (${cooldown_state}). ${cooldown}"; continue
+              skip "it may not be merged yet (${rule_state}). ${rule}"; continue
             fi
-            if [ "$code" != 0 ] || { [ "$cooldown_state" != "satisfied" ] && [ "$cooldown_state" != "waived" ]; }; then
-              skip "its cooldown couldn't be evaluated. ${cooldown}"; failed=1; continue
+            if [ "$code" != 0 ] || { [ "$rule_state" != "satisfied" ] && [ "$rule_state" != "waived" ]; }; then
+              skip "the rule couldn't be evaluated for it. ${rule}"; failed=1; continue
             fi
-            echo "  cooldown ${cooldown_state}: ${cooldown}"
+            echo "  rule ${rule_state}: ${rule}"
 
             # 5. Upstream code only (plus a merge with the target branch).
             if git merge-base --is-ancestor "$head_sha" refs/sync/upstream; then
@@ -463,7 +483,7 @@ jobs:
               mergeable=$(jq -r '.mergeable' <<< "$detail")
               state=$(jq -r '.mergeable_state' <<< "$detail")
               current_sha=$(jq -r '.head.sha' <<< "$detail")
-              # "unstable" is a status on the head that is not green; the cooldown's own
+              # "unstable" is a status on the head that is not green; the rule's own
               # status may have been written a moment ago, so that one is asked again too.
               [ "$mergeable" != "null" ] && [ "$state" != "unstable" ] && break
               sleep 10
@@ -475,10 +495,10 @@ jobs:
               skip "GitHub doesn't report it as mergeable (mergeable: ${mergeable}, state: ${state})."; continue
             fi
 
-            echo "  MERGE #$number: cooldown ${cooldown_state}, checks passed, mergeable."
+            echo "  MERGE #$number: rule ${rule_state}, checks passed, mergeable."
             if gh pr merge "$number" --repo "$repo" --merge --match-head-commit "$head_sha" 2> "$RUNNER_TEMP/merge.log"; then
               merged=$((merged + 1))
-              echo "::notice::Merged sync pull request #$number (${head_ref} @ ${head_sha}) into ${TARGET_BRANCH}; cooldown ${cooldown_state}."
+              echo "::notice::Merged sync pull request #$number (${head_ref} @ ${head_sha}) into ${TARGET_BRANCH}; rule ${rule_state}."
             else
               cat "$RUNNER_TEMP/merge.log"
               failed=1
@@ -503,7 +523,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-      # The release script asks the cooldown rule about the pull request that brought the
+      # The release script asks the rule about the pull request that brought the
       # upstream commits in (its labels' times, its head branch's pushes) and about waivers.
       pull-requests: read
       actions: read
@@ -526,13 +546,13 @@ jobs:
           git remote add origin "$fork_url"
           git fetch --quiet --no-tags origin "refs/heads/${TARGET_BRANCH}:refs/remotes/origin/${TARGET_BRANCH}"
           # Only the three release files, the release script and the scripts it runs or
-          # sources (the configuration and the cooldown rule) reach the working tree. The
+          # sources (the configuration and the rule) reach the working tree. The
           # scripts are the ones a maintainer runs by hand after merging our own changes.
           paths=("/VERSION" "/${CHANGELOG_FILE}" "/${BASE_FILE}")
-          for script in $RELEASE_SCRIPT $FORK_CONFIG_SCRIPT $COOLDOWN_SCRIPTS; do paths+=("/${script}"); done
+          for script in $RELEASE_SCRIPT $FORK_CONFIG_SCRIPT $SYNC_RULE_SCRIPTS; do paths+=("/${script}"); done
           git sparse-checkout set --no-cone "${paths[@]}"
           git checkout --quiet -B "$TARGET_BRANCH" "refs/remotes/origin/${TARGET_BRANCH}"
-          for script in $RELEASE_SCRIPT $FORK_CONFIG_SCRIPT $COOLDOWN_SCRIPTS; do
+          for script in $RELEASE_SCRIPT $FORK_CONFIG_SCRIPT $SYNC_RULE_SCRIPTS; do
             if [ ! -f "$script" ]; then
               echo "::error::${TARGET_BRANCH} has no ${script}; can't make a release."; exit 1
             fi
@@ -549,8 +569,9 @@ jobs:
           git config "http.${fork_url}.extraheader" "AUTHORIZATION: basic $auth"
           # Writes VERSION, the changelog entry and the upstream base, commits, tags and pushes
           # both in one atomic push, never forced. It fails if the tag already exists, and
-          # when a sync in this release was merged before its cooldown was over and the
-          # owner has not waived it: then nothing is written and the job says which sync.
+          # when a sync in this release was merged against the rule (not approved, or its
+          # upstream commit still in quarantine) and the owner has not waived it: then nothing
+          # is written and the job says which sync.
           # The script fetches upstream's branch itself, and finds the last release from the
           # release tags of this repository.
           bash "$RELEASE_SCRIPT" --push

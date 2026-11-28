@@ -152,7 +152,7 @@ export function github() {
         html_url: `https://github.example/runs/${id}`,
         display_title:
           title ??
-          `Waive sync cooldown: upstream ${upstream}, pull request ${pullRequest}, commit ${commit}`,
+          `Waive sync quarantine: upstream ${upstream}, pull request ${pullRequest}, commit ${commit}`,
       });
       put("waiver-runs.json", { total_count: runs.length, workflow_runs: runs });
       put(

@@ -39,7 +39,7 @@ Take them from the repository, never from memory: source `scripts/harden/fork-co
 - If `node`, `pnpm` or `gh` aren't on your PATH, find where they are installed and put only those programs on PATH: make a scratch folder with symlinks to only `node`, `pnpm` and `gh` (and `npm`, `npx`, `corepack` if needed) and put that first on PATH. Never put a whole version-manager folder on PATH, or any other folder that also holds other programs.
 - Work only in your own worktree and scratch folders. If git config looks wrong (a `core.bare` setting, a `Test` identity, stray `codeden/fake-*` branches), change nothing and report it.
 - **Don't run the whole test suite on this machine.** CI runs it on the sync pull request; you run the fast checks and the fork's own tests (step 4) and read CI's result (step 6).
-- The "Sync cooldown" status on a sync pull request is a clock, not a CI check. It is expected to be unfinished (pending, or failing after a push) until 48 hours after `sync-approved` was applied. Never count it as a failed or unfinished check, never wait for it, and never try to turn it green; every other check on the head commit must still have finished and passed.
+- The "Sync quarantine" status on a sync pull request is not a CI check. A sync pull request has none before it is approved; after the approval it shows where the sync stands (ready to merge, on hold, pushed after the approval, or an upstream commit still in quarantine). Never count it as a failed or unfinished check, never wait for it, and never try to turn it green; every other check on the head commit must still have finished and passed.
 
 ## Step 1: is any upstream commit out of quarantine?
 

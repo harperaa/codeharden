@@ -1,5 +1,7 @@
-// The cooldown rule (sync-cooldown.sh) and the status it shows (sync-cooldown-report.sh), in a
-// scratch repository against a stub `gh`: no network, and the clock is the test's.
+// The rule (sync-cooldown.sh) and the status it shows (sync-cooldown-report.sh), in a scratch
+// repository against a stub `gh`: no network, and the clock is the test's. The one wait is the
+// quarantine: a sync may be merged once it is approved and its upstream commit has been on
+// upstream's branch for 48 hours, by GitHub's record of the branch.
 import { describe, expect, it } from "vitest";
 import {
   at,
@@ -14,36 +16,55 @@ import { sh } from "./test-support/scratch.mjs";
 
 const SYNC = "sync/2026-11-23";
 const APPROVED = at(23, "14:55");
+const UPSTREAM = "example/upstream";
+const UPSTREAM_BRANCH = "main";
+/** A call about upstream's record of its branch, as the stub sees it. */
+const UPSTREAM_RECORD = `repos/${UPSTREAM}/activity`;
 
-/** A fork with an open sync pull request #7, approved on the 23rd at 14:55 and not touched since. */
-function approvedSync({ branch = "harden" } = {}) {
+/**
+ * A fork with an open sync pull request #7, approved on the 23rd at 14:55 and not touched
+ * since. Its upstream commit arrived on upstream's branch at `arrived` (by default the 21st,
+ * so it is out of quarantine from the 23rd at 12:00, before the approval).
+ */
+function approvedSync({ branch = "harden", arrived = at(21) } = {}) {
   const repo = fork(branch);
   const gh = github();
+  const base = repo.git("rev-parse", "up");
   const upstream = repo.upstreamCommit();
   const head = repo.syncBranch(SYNC);
   gh.pull(7, { head, ref: SYNC, labels: ["sync-approved"], base: branch });
   gh.labelEvents(7, [[APPROVED, "labeled", "sync-approved"]]);
   gh.pushes(SYNC, [[at(23, "14:50"), head, "branch_creation"]]);
-  const ask = (now, env = {}) => {
+  /** Upstream's record: by default `upstream` arrived at `arrived`, after `base`. */
+  const record = (rows = [[arrived, upstream]]) =>
+    gh.branch(UPSTREAM_BRANCH, [...rows, [at(19), base, "branch_creation"]]);
+  record();
+  const env = {
+    ...gh.env,
+    UPSTREAM_REPO: UPSTREAM,
+    UPSTREAM_BRANCH,
+    FORK_CONFIG_NO_GH: "1",
+  };
+  const ask = (now, extra = {}) => {
     const result = repo.run(
       "sync-cooldown.sh",
       ["pull-request", "7", "--upstream-ref", "up", "--target-ref", branch, "--branch", branch],
-      { ...gh.env, SYNC_COOLDOWN_NOW: now, ...env },
+      { ...env, SYNC_COOLDOWN_NOW: now, ...extra },
     );
     return { ...result, ...verdict(result.out) };
   };
-  const report = (now, args = ["pull-request", "7"], env = {}) => {
+  const report = (now, args = ["pull-request", "7"], extra = {}) => {
     const result = repo.run(
       "sync-cooldown-report.sh",
       [...args, "--upstream-ref", "up", "--target-ref", branch],
-      { ...gh.env, SYNC_COOLDOWN_NOW: now, HARDEN_BRANCH: branch, ...env },
+      { ...env, SYNC_COOLDOWN_NOW: now, HARDEN_BRANCH: branch, ...extra },
     );
     return { ...result, ...verdict(result.out) };
   };
-  return { repo, gh, upstream, head, ask, report };
+  return { repo, gh, base, upstream, head, ask, report, record, env };
 }
 
-describe("the cooldown's clock", () => {
+describe("the rule's clock", () => {
   const source = `. "${script("sync-cooldown.sh")}"`;
   const epoch = (text) =>
     sh(process.cwd(), "bash", ["-c", `${source}; cd_epoch "$1"`, "bash", text]);
@@ -83,33 +104,66 @@ describe("the cooldown's clock", () => {
   });
 });
 
-describe("the cooldown rule, for an open pull request", () => {
-  it("waits while the approval is younger than 48 hours, and says when it will be green", () => {
+describe("the rule, for an open pull request", () => {
+  it("holds at once when it is approved and its upstream commit is out of quarantine: no wait after the approval", () => {
     const { ask, upstream, head } = approvedSync();
-    const result = ask(at(24, "10:00"));
-    expect(result.code).toBe(1);
-    expect(result.state).toBe("waiting");
-    expect(result.status).toBe("pending");
-    expect(result.short).toBe(
-      "Cooling down until 2026-11-25 14:55 UTC (approved 2026-11-23 14:55 UTC). Expected. Not a CI check.",
-    );
-    expect(result.ready).toBe("2026-11-25T14:55:00Z");
-    expect(result.upstream).toBe(upstream);
-    expect(result.head).toBe(head);
-    // One second short of 48 hours is still short.
-    expect(ask("2026-11-25T14:54:59Z").state).toBe("waiting");
-  });
-
-  it("is over once 48 hours have passed with nothing pushed", () => {
-    const { ask } = approvedSync();
-    const result = ask(at(25, "14:55"));
+    // Five minutes after the approval.
+    const result = ask(at(23, "15:00"));
     expect(result.code).toBe(0);
     expect(result.state).toBe("satisfied");
     expect(result.status).toBe("success");
     expect(result.short).toBe(
-      "Cooldown over: approved 2026-11-23 14:55 UTC, 48 hours passed, nothing pushed since.",
+      `Ready: upstream ${upstream.slice(0, 8)} out of quarantine, approved 2026-11-23 14:55 UTC, nothing pushed since.`,
     );
+    expect(result.detail).toContain("The sync workflow may merge it on its next run.");
     expect(result.ready).toBe("");
+    expect(result.upstream).toBe(upstream);
+    expect(result.head).toBe(head);
+  });
+
+  it("does not hold while the upstream commit is in quarantine, even with sync-approved, and says until when", () => {
+    const { ask, upstream } = approvedSync({ arrived: at(23, "10:00") });
+    const result = ask(at(24, "10:00"));
+    expect(result.code).toBe(1);
+    expect(result.state).toBe("quarantined");
+    expect(result.status).toBe("pending");
+    expect(result.short).toBe(
+      `Upstream ${upstream.slice(0, 8)} in quarantine until 2026-11-25 10:00 UTC (approved 2026-11-23 14:55 UTC). Not a CI check.`,
+    );
+    expect(result.ready).toBe("2026-11-25T10:00:00Z");
+    // One second short of 48 hours on upstream's branch is still short.
+    expect(ask("2026-11-25T09:59:59Z").state).toBe("quarantined");
+    expect(ask(at(25, "10:00")).state).toBe("satisfied");
+  });
+
+  it("goes by when the commit arrived on upstream's branch, also for a commit that came in the middle of a push", () => {
+    const { repo, ask, record, upstream } = approvedSync();
+    // One push brought the sync's upstream commit and a newer one; only its tip is on record.
+    const newer = repo.upstreamCommit("upstream-3.txt", "feat: upstream three");
+    record([[at(23, "18:00"), newer]]);
+    const result = ask(at(24, "10:00"));
+    expect(result.state).toBe("quarantined");
+    expect(result.ready).toBe("2026-11-25T18:00:00Z");
+    expect(result.upstream).toBe(upstream);
+  });
+
+  it("does not hold when upstream's history was rewritten inside the quarantine", () => {
+    const { ask, record, upstream, base } = approvedSync();
+    record([
+      [at(24, "08:00"), "a".repeat(40)],
+      [at(23, "20:00"), "f".repeat(40), "force_push", upstream],
+      [at(21), upstream],
+    ]);
+    void base;
+    const result = ask(at(24, "10:00"));
+    expect(result.code).toBe(1);
+    expect(result.state).toBe("rewritten");
+    expect(result.status).toBe("pending");
+    expect(result.short).toBe(
+      "Upstream's history was rewritten: nothing is out of quarantine before 2026-11-25 20:00 UTC. Not a CI check.",
+    );
+    expect(result.detail).toContain(`force_push: ${upstream} became ${"f".repeat(40)}`);
+    expect(result.detail).toContain("Tell the owner.");
   });
 
   it("fails when the head branch was pushed after the approval, however long ago that was", () => {
@@ -145,19 +199,16 @@ describe("the cooldown rule, for an open pull request", () => {
     expect(ask(at(28)).state).toBe("satisfied");
   });
 
-  it("starts again when the label is re-applied, from the newest time it was applied", () => {
+  it("holds again once the label is re-applied after a push, from the newest time it was applied", () => {
     const { ask, gh, head } = approvedSync();
     gh.pushes(SYNC, [[at(24, "09:00"), head]]);
+    expect(ask(at(24, "09:20")).state).toBe("head-moved");
     gh.labelEvents(7, [
       [APPROVED, "labeled", "sync-approved"],
       [at(24, "09:30"), "unlabeled", "sync-approved"],
       [at(24, "09:31"), "labeled", "sync-approved"],
     ]);
-    // 48 hours after the first approval, 5 hours after the second: not yet.
-    const early = ask(at(25, "15:00"));
-    expect(early.state).toBe("waiting");
-    expect(early.ready).toBe("2026-11-26T09:31:00Z");
-    expect(ask(at(26, "09:31")).state).toBe("satisfied");
+    expect(ask(at(24, "09:32")).state).toBe("satisfied");
   });
 
   it("is not approved without the label, or once it was taken off again", () => {
@@ -171,14 +222,14 @@ describe("the cooldown rule, for an open pull request", () => {
     expect(removed.code).toBe(1);
     expect(removed.state).toBe("not-approved");
     expect(removed.short).toBe(
-      "Not approved yet: the 48 hours start when sync-approved is applied. Not a CI check.",
+      "Not approved yet: sync-approved is the last gate before the merge. Not a CI check.",
     );
     // The timeline alone is not enough for an open pull request: the label must be on it now.
     gh.labelEvents(7, [[APPROVED, "labeled", "sync-approved"]]);
     expect(ask(at(28)).state).toBe("not-approved");
   });
 
-  it("stays pending on hold, the hours still running, and is green without it", () => {
+  it("stays pending on hold, and holds once the hold is taken off", () => {
     const { ask, gh, head } = approvedSync();
     gh.pull(7, { head, ref: SYNC, labels: ["sync-approved", "sync-hold"] });
     gh.labelEvents(7, [
@@ -189,9 +240,7 @@ describe("the cooldown rule, for an open pull request", () => {
     expect(held.code).toBe(1);
     expect(held.state).toBe("held");
     expect(held.status).toBe("pending");
-    expect(held.short).toBe(
-      "On hold (label sync-hold). The 48 hours since the approval ended 2026-11-25 14:55 UTC. Not a CI check.",
-    );
+    expect(held.short).toBe("On hold (label sync-hold). Not a CI check.");
     gh.pull(7, { head, ref: SYNC, labels: ["sync-approved"] });
     gh.labelEvents(7, [
       [APPROVED, "labeled", "sync-approved"],
@@ -201,14 +250,21 @@ describe("the cooldown rule, for an open pull request", () => {
     expect(ask(at(28)).state).toBe("satisfied");
   });
 
-  it("does not look at sync-needs-review: a person merges that one, once it is green", () => {
+  it("asks upstream's record only once the labels and pushes allow a merge", () => {
     const { ask, gh, head } = approvedSync();
+    gh.pull(7, { head, ref: SYNC, labels: ["sync-approved", "sync-hold"] });
+    expect(ask(at(24)).state).toBe("held");
+    expect(gh.calls().filter((call) => call.includes(`repos/${UPSTREAM}/`))).toEqual([]);
+  });
+
+  it("does not look at sync-needs-review: a person merges that one, once it is green", () => {
+    const { ask, gh, head } = approvedSync({ arrived: at(23, "10:00") });
     gh.pull(7, { head, ref: SYNC, labels: ["sync-approved", "sync-needs-review"] });
     gh.labelEvents(7, [
       [APPROVED, "labeled", "sync-approved"],
       [at(24), "labeled", "sync-needs-review"],
     ]);
-    expect(ask(at(24, "10:00")).state).toBe("waiting");
+    expect(ask(at(24, "10:00")).state).toBe("quarantined");
     expect(ask(at(26)).state).toBe("satisfied");
   });
 
@@ -229,48 +285,33 @@ describe("the cooldown rule, for an open pull request", () => {
   });
 
   it("leaves a pull request that brings no upstream commits alone, and asks GitHub nothing more", () => {
-    const repo = fork();
-    const gh = github();
-    repo.upstreamCommit();
-    repo.git("checkout", "--quiet", "-b", "feature/x");
+    const { repo, gh, env } = approvedSync();
+    repo.git("checkout", "--quiet", "-b", "feature/x", "harden");
     const head = repo.commit("feature.txt", "feat: ours");
     repo.git("checkout", "--quiet", "harden");
     gh.pull(8, { head, ref: "feature/x" });
-    const result = repo.run(
-      "sync-cooldown.sh",
-      ["pull-request", "8", "--upstream-ref", "up", "--target-ref", "harden", "--branch", "harden"],
-      gh.env,
-    );
+    const args = [
+      "pull-request",
+      "8",
+      "--upstream-ref",
+      "up",
+      "--target-ref",
+      "harden",
+      "--branch",
+      "harden",
+    ];
+    const result = repo.run("sync-cooldown.sh", args, env);
     expect(result.code).toBe(0);
     expect(verdict(result.out).state).toBe("not-a-sync");
     expect(gh.calls()).toHaveLength(1);
     // Nor one into another branch.
     gh.pull(8, { head, ref: "sync/elsewhere", base: "release-1" });
-    expect(
-      verdict(
-        repo.run(
-          "sync-cooldown.sh",
-          [
-            "pull-request",
-            "8",
-            "--upstream-ref",
-            "up",
-            "--target-ref",
-            "harden",
-            "--branch",
-            "harden",
-          ],
-          gh.env,
-        ).out,
-      ).state,
-    ).toBe("not-a-sync");
+    expect(verdict(repo.run("sync-cooldown.sh", args, env).out).state).toBe("not-a-sync");
   });
 
   it("applies to any branch that carries new upstream commits, whatever its name", () => {
-    const repo = fork();
-    const gh = github();
-    const upstream = repo.upstreamCommit();
-    repo.git("checkout", "--quiet", "-b", "codeden/bring-upstream");
+    const { repo, gh, env, upstream } = approvedSync();
+    repo.git("checkout", "--quiet", "-b", "codeden/bring-upstream", "harden");
     repo.git("merge", "--quiet", "--no-ff", "up", "-m", "Merge upstream");
     const head = repo.git("rev-parse", "HEAD");
     repo.git("checkout", "--quiet", "harden");
@@ -279,21 +320,27 @@ describe("the cooldown rule, for an open pull request", () => {
     const result = repo.run(
       "sync-cooldown.sh",
       ["pull-request", "9", "--upstream-ref", "up", "--target-ref", "harden", "--branch", "harden"],
-      { ...gh.env, SYNC_COOLDOWN_NOW: at(28) },
+      { ...env, SYNC_COOLDOWN_NOW: at(28) },
     );
     expect(result.code).toBe(1);
     expect(verdict(result.out)).toMatchObject({ state: "not-approved", upstream });
   });
 
   it("works in a fork whose working branch has another name", () => {
-    const { ask } = approvedSync({ branch: "trunk" });
-    expect(ask(at(24)).state).toBe("waiting");
+    const { ask } = approvedSync({ branch: "trunk", arrived: at(23, "10:00") });
+    expect(ask(at(24)).state).toBe("quarantined");
     expect(ask(at(26)).state).toBe("satisfied");
   });
 
   it("keeps every status line within the 140 characters GitHub shows", () => {
-    const { ask, gh, head } = approvedSync();
+    const { ask, gh, head, record, upstream } = approvedSync({ arrived: at(23, "10:00") });
     const lines = [ask(at(24)).short, ask(at(26)).short];
+    record([
+      [at(24, "08:00"), "a".repeat(40)],
+      [at(23, "20:00"), "f".repeat(40), "force_push", upstream],
+      [at(21), upstream],
+    ]);
+    lines.push(ask(at(24, "10:00")).short);
     gh.pull(7, { head, ref: `${SYNC}-${"long-branch-name-".repeat(6)}`, labels: ["sync-hold"] });
     lines.push(ask(at(26)).short);
     for (const line of lines) {
@@ -303,9 +350,42 @@ describe("the cooldown rule, for an open pull request", () => {
   });
 });
 
-describe("the cooldown rule, when GitHub can't be asked", () => {
+describe("the rule, for a merged pull request: the moment of the merge counts", () => {
+  /** #7 merged on the 26th at 13:00; asked on the 28th. */
+  const mergedSync = (arrived) => {
+    const sync = approvedSync({ arrived });
+    sync.gh.pull(7, { head: sync.head, ref: SYNC, labels: [], merged: at(26, "13:00") });
+    return sync;
+  };
+
+  it("holds when the upstream commit had been on upstream's branch for 48 hours by the merge", () => {
+    const { ask } = mergedSync(at(24, "13:00"));
+    const result = ask(at(28));
+    expect(result.code).toBe(0);
+    expect(result.state).toBe("satisfied");
+  });
+
+  it("does not hold when it was merged earlier than that, however long ago the merge is now", () => {
+    const { ask } = mergedSync("2026-11-24T13:00:01Z");
+    const result = ask(at(28));
+    expect(result.code).toBe(1);
+    expect(result.state).toBe("quarantined");
+    expect(result.ready).toBe("2026-11-26T13:00:01Z");
+  });
+
+  it("ignores what upstream did after the merge, a forced push included", () => {
+    const { ask, record, upstream } = mergedSync(at(24));
+    record([
+      [at(27), "f".repeat(40), "force_push", upstream],
+      [at(24), upstream],
+    ]);
+    expect(ask(at(28)).state).toBe("satisfied");
+  });
+});
+
+describe("the rule, when GitHub can't be asked", () => {
   it("is not a yes when a call fails", () => {
-    for (const pattern of ["pulls/7", "timeline", "activity"]) {
+    for (const pattern of ["pulls/7", "timeline", `GET repos/${REPO}/activity`]) {
       const { ask, gh } = approvedSync();
       gh.fail(pattern);
       const result = ask(at(28));
@@ -314,6 +394,52 @@ describe("the cooldown rule, when GitHub can't be asked", () => {
       expect(result.status).toBe("error");
       expect(result.detail).toContain("GitHub did not answer");
     }
+  });
+
+  it("is not a yes when upstream's record can't be had, does not reach back 48 hours or does not fit together", () => {
+    const unknown = (result) => {
+      expect(result.code).toBe(2);
+      expect(result.state).toBe("unknown");
+      expect(result.short).toBe("The sync rule could not be evaluated; see the run.");
+      return result.detail;
+    };
+    for (const pattern of [UPSTREAM_RECORD, `repos/${UPSTREAM}/git/ref`]) {
+      const { ask, gh } = approvedSync();
+      gh.fail(pattern);
+      expect(unknown(ask(at(24)))).toContain("GitHub did not answer");
+    }
+    {
+      const { ask, gh, upstream } = approvedSync();
+      gh.branch(UPSTREAM_BRANCH, [[at(23, "20:00"), upstream]]);
+      expect(unknown(ask(at(24)))).toContain("has no update that is 48 hours old or older");
+    }
+    {
+      const { ask, gh, upstream, base } = approvedSync();
+      gh.branch(
+        UPSTREAM_BRANCH,
+        [
+          [at(21), upstream],
+          [at(19), base],
+        ],
+        "9".repeat(40),
+      );
+      expect(unknown(ask(at(24)))).toContain("is not at the branch's tip");
+    }
+    {
+      const { ask, record, upstream } = approvedSync();
+      record([
+        [at(23, "20:00"), "b".repeat(40), "push", "c".repeat(40)],
+        [at(21), upstream],
+      ]);
+      expect(unknown(ask(at(24)))).toContain("does not fit together");
+    }
+  });
+
+  it("is not a yes without the fork's upstream", () => {
+    const { ask } = approvedSync();
+    const result = ask(at(24), { UPSTREAM_REPO: "not a repository" });
+    expect(result.code).not.toBe(0);
+    expect(result.state).not.toBe("satisfied");
   });
 
   it("is not a yes without gh, without a repository to ask, or without the head commit", () => {
@@ -334,7 +460,7 @@ describe("the cooldown rule, when GitHub can't be asked", () => {
   });
 
   it("is not a yes when the head is not the one the caller saw", () => {
-    const { repo, gh } = approvedSync();
+    const { repo, env } = approvedSync();
     const result = repo.run(
       "sync-cooldown.sh",
       [
@@ -349,7 +475,7 @@ describe("the cooldown rule, when GitHub can't be asked", () => {
         "--head",
         "d".repeat(40),
       ],
-      { ...gh.env, SYNC_COOLDOWN_NOW: at(28) },
+      { ...env, SYNC_COOLDOWN_NOW: at(28) },
     );
     expect(result.code).toBe(2);
     expect(verdict(result.out).detail).toContain("head changed while it was being looked at");
@@ -357,21 +483,24 @@ describe("the cooldown rule, when GitHub can't be asked", () => {
 });
 
 describe("the owner's waiver", () => {
+  /** A sync whose upstream commit is still in quarantine on the 24th at 10:00. */
+  const young = () => approvedSync({ arrived: at(23, "10:00") });
+
   it("makes the pull request green at once, and says who waived it", () => {
-    const { ask, gh, upstream, head } = approvedSync();
+    const { ask, gh, upstream, head } = young();
     const id = gh.waiverRun({ upstream, pullRequest: 7, commit: head, started: at(24, "09:00") });
     const result = ask(at(24, "10:00"));
     expect(result.code).toBe(0);
     expect(result.state).toBe("waived");
     expect(result.status).toBe("success");
     expect(result.short).toBe(
-      "Cooldown waived by the owner (approved by example, 2026-11-24 09:00 UTC).",
+      "Quarantine waived by the owner (approved by example, 2026-11-24 09:00 UTC).",
     );
     expect(result.url).toBe(`https://github.example/runs/${id}`);
   });
 
   it("covers a pull request that is not approved or is on hold: it is the owner's decision", () => {
-    const { ask, gh, upstream, head } = approvedSync();
+    const { ask, gh, upstream, head } = young();
     gh.pull(7, { head, ref: SYNC, labels: ["sync-hold"] });
     gh.labelEvents(7, [[at(23), "labeled", "sync-hold"]]);
     expect(ask(at(24, "10:00")).state).toBe("held");
@@ -379,8 +508,18 @@ describe("the owner's waiver", () => {
     expect(ask(at(24, "10:00")).state).toBe("waived");
   });
 
+  it("covers a quarantine GitHub's record can't tell", () => {
+    const { ask, gh, upstream, head } = young();
+    gh.fail(UPSTREAM_RECORD);
+    expect(ask(at(24, "10:00")).state).toBe("unknown");
+    gh.waiverRun({ upstream, pullRequest: 7, commit: head, started: at(24, "09:00") });
+    const result = ask(at(24, "10:00"));
+    expect(result.code).toBe(0);
+    expect(result.state).toBe("waived");
+  });
+
   it("is for one head: after a push the new head is not waived, whatever GitHub's push record says", () => {
-    const { ask, gh, repo, upstream, head } = approvedSync();
+    const { ask, gh, repo, upstream, head } = young();
     gh.waiverRun({ upstream, pullRequest: 7, commit: head, started: at(24, "09:00") });
     expect(ask(at(24, "10:00")).state).toBe("waived");
     // Something more is pushed to the sync branch.
@@ -401,7 +540,7 @@ describe("the owner's waiver", () => {
 
   /** The state with one run of the waiver workflow that differs from a waiver as `run` says. */
   const withRun = (run, env) => {
-    const { ask, gh, upstream, head } = approvedSync();
+    const { ask, gh, upstream, head } = young();
     gh.waiverRun({
       upstream,
       pullRequest: 7,
@@ -413,50 +552,56 @@ describe("the owner's waiver", () => {
   };
 
   it("counts only a run that was approved in the waiver environment, that succeeded, on the working branch", () => {
-    expect(withRun(() => ({ approvedBy: null }))).toBe("waiting");
-    expect(withRun(() => ({ approval: "rejected" }))).toBe("waiting");
-    expect(withRun(() => ({ environment: "release" }))).toBe("waiting");
-    expect(withRun(() => ({ conclusion: "failure" }))).toBe("waiting");
-    expect(withRun(() => ({ branch: "somewhere-else" }))).toBe("waiting");
+    expect(withRun(() => ({ approvedBy: null }))).toBe("quarantined");
+    expect(withRun(() => ({ approval: "rejected" }))).toBe("quarantined");
+    expect(withRun(() => ({ environment: "release" }))).toBe("quarantined");
+    expect(withRun(() => ({ conclusion: "failure" }))).toBe("quarantined");
+    expect(withRun(() => ({ branch: "somewhere-else" }))).toBe("quarantined");
   });
 
   it("counts only an approval by the repository's owner, or by a login the repository names", () => {
-    expect(withRun(() => ({ approvedBy: "someone-else" }))).toBe("waiting");
+    expect(withRun(() => ({ approvedBy: "someone-else" }))).toBe("quarantined");
     const named = { SYNC_WAIVER_APPROVERS: "A-Maintainer someone-else" };
     expect(withRun(() => ({ approvedBy: "someone-else" }), named)).toBe("waived");
     expect(withRun(() => ({ approvedBy: "a-maintainer" }), named)).toBe("waived");
     // With the variable set, the list is the whole of it.
-    expect(withRun(() => ({ approvedBy: "example" }), named)).toBe("waiting");
+    expect(withRun(() => ({ approvedBy: "example" }), named)).toBe("quarantined");
     expect(withRun(() => ({ approvedBy: "Example" }))).toBe("waived");
   });
 
   it("counts only a run whose title is exactly this upstream commit, pull request and head", () => {
     const not = withRun;
-    expect(not(() => ({ upstream: "e".repeat(40) }))).toBe("waiting");
-    expect(not(() => ({ pullRequest: 8 }))).toBe("waiting");
-    expect(not(() => ({ pullRequest: "none" }))).toBe("waiting");
-    expect(not(() => ({ commit: "f".repeat(40) }))).toBe("waiting");
+    expect(not(() => ({ upstream: "e".repeat(40) }))).toBe("quarantined");
+    expect(not(() => ({ pullRequest: 8 }))).toBe("quarantined");
+    expect(not(() => ({ pullRequest: "none" }))).toBe("quarantined");
+    expect(not(() => ({ commit: "f".repeat(40) }))).toBe("quarantined");
     // A title that only contains the right words is not the waiver's title.
     expect(
       not((upstream, head) => ({
-        title: `Waive sync cooldown: upstream ${upstream}, pull request 7, commit ${head}, commit ${"f".repeat(40)}`,
+        title: `Waive sync quarantine: upstream ${upstream}, pull request 7, commit ${head}, commit ${"f".repeat(40)}`,
       })),
-    ).toBe("waiting");
+    ).toBe("quarantined");
     expect(
       not((upstream, head) => ({
-        title: `waive sync cooldown: upstream ${upstream}, pull request 7, commit ${head}`,
+        title: `waive sync quarantine: upstream ${upstream}, pull request 7, commit ${head}`,
       })),
-    ).toBe("waiting");
+    ).toBe("quarantined");
+    // The old workflow's title is not this workflow's.
+    expect(
+      not((upstream, head) => ({
+        title: `Waive sync cooldown: upstream ${upstream}, pull request 7, commit ${head}`,
+      })),
+    ).toBe("quarantined");
     expect(not(() => ({}))).toBe("waived");
   });
 
   it("is no waiver when the waiver runs can't be read", () => {
-    const { ask, gh, upstream, head } = approvedSync();
+    const { ask, gh, upstream, head } = young();
     gh.waiverRun({ upstream, pullRequest: 7, commit: head, started: at(24, "09:00") });
     gh.fail("approvals");
-    expect(ask(at(24, "10:00")).state).toBe("waiting");
+    expect(ask(at(24, "10:00")).state).toBe("quarantined");
     gh.fail("actions/workflows");
-    expect(ask(at(24, "10:00")).state).toBe("waiting");
+    expect(ask(at(24, "10:00")).state).toBe("quarantined");
   });
 });
 
@@ -465,8 +610,7 @@ describe("GitHub's lists, read to the end", () => {
     const { ask, gh } = approvedSync();
     // A sync of 250 commits: the label events are on the third page of the timeline.
     gh.labelEvents(7, [[APPROVED, "labeled", "sync-approved"]], 250);
-    expect(ask(at(24)).state).toBe("waiting");
-    expect(ask(at(26)).state).toBe("satisfied");
+    expect(ask(at(24)).state).toBe("satisfied");
   });
 
   it("finds a merged pull request's last push behind more than a page of later ones", () => {
@@ -483,8 +627,23 @@ describe("GitHub's lists, read to the end", () => {
     expect(result.state).toBe("satisfied");
   });
 
+  it("reads upstream's record further back for a busy branch, a period at a time", () => {
+    const { ask, record, upstream } = approvedSync();
+    const newest = Date.parse(at(24, "09:00"));
+    const busy = Array.from({ length: 120 }, (_, i) => [
+      new Date(newest - i * 60_000).toISOString().replace(".000Z", "Z"),
+      (1000 + i).toString(16).padStart(40, "0"),
+    ]);
+    // The busy updates join up with each other and with the sync's upstream commit.
+    record([
+      ...busy.map(([time, after], i) => [time, after, "push", busy[i + 1]?.[1] ?? upstream]),
+      [at(21), upstream],
+    ]);
+    expect(ask(at(24, "10:00")).state).toBe("satisfied");
+  });
+
   it("finds a waiver behind more than a page of other runs, and asks for every page", () => {
-    const { ask, gh, upstream, head } = approvedSync();
+    const { ask, gh, upstream, head } = approvedSync({ arrived: at(23, "10:00") });
     gh.waiverRun({ upstream, pullRequest: 7, commit: head, started: at(24, "09:00") });
     for (let i = 0; i < 120; i++) {
       gh.waiverRun({
@@ -496,33 +655,36 @@ describe("GitHub's lists, read to the end", () => {
     }
     expect(ask(at(24, "10:00")).state).toBe("waived");
     const calls = gh.calls();
-    for (const path of ["/activity", "/actions/workflows/sync-waiver.yml/runs", "/timeline"]) {
+    for (const path of [
+      `repos/${REPO}/activity`,
+      "/actions/workflows/sync-waiver.yml/runs",
+      "/timeline",
+    ]) {
       expect(calls.find((call) => call.includes(path))).toContain("--paginate");
     }
   });
 });
 
 describe("the status on the pull request", () => {
-  it("is written once, and again only when it changes", () => {
-    const { report, gh, head } = approvedSync();
+  it("is called Sync quarantine, is written once, and again only when it changes", () => {
+    const { report, gh, head, upstream } = approvedSync({ arrived: at(23, "10:00") });
     const first = report(at(24, "10:00"));
     expect(first.code).toBe(1);
-    expect(first.state).toBe("waiting");
+    expect(first.state).toBe("quarantined");
     expect(gh.posted()).toEqual([
       {
         sha: head,
         state: "pending",
-        context: "Sync cooldown",
-        description:
-          "Cooling down until 2026-11-25 14:55 UTC (approved 2026-11-23 14:55 UTC). Expected. Not a CI check.",
+        context: "Sync quarantine",
+        description: `Upstream ${upstream.slice(0, 8)} in quarantine until 2026-11-25 10:00 UTC (approved 2026-11-23 14:55 UTC). Not a CI check.`,
         target_url: "",
       },
     ]);
     // An hour later it says the same: nothing is written.
-    expect(report(at(24, "11:00")).state).toBe("waiting");
+    expect(report(at(24, "11:00")).state).toBe("quarantined");
     expect(gh.posted()).toHaveLength(1);
-    // It turns green by itself once the hours are over.
-    const green = report(at(25, "15:43"), ["pull-request", "7"], {
+    // It turns green by itself once the upstream commit is out of quarantine.
+    const green = report(at(25, "10:43"), ["pull-request", "7"], {
       SYNC_COOLDOWN_RUN_URL: "https://github.example/run/1",
     });
     expect(green.code).toBe(0);
@@ -531,6 +693,18 @@ describe("the status on the pull request", () => {
       state: "success",
       target_url: "https://github.example/run/1",
     });
+  });
+
+  it("is green as soon as an approved sync's upstream commit is out of quarantine", () => {
+    const { report, gh, upstream } = approvedSync();
+    expect(report(at(23, "15:00")).code).toBe(0);
+    expect(gh.posted()).toMatchObject([
+      {
+        state: "success",
+        context: "Sync quarantine",
+        description: `Ready: upstream ${upstream.slice(0, 8)} out of quarantine, approved 2026-11-23 14:55 UTC, nothing pushed since.`,
+      },
+    ]);
   });
 
   it("gives a sync branch no status before it is approved, so the review that approves it sees none", () => {
@@ -559,13 +733,13 @@ describe("the status on the pull request", () => {
       [at(24, "11:00"), "unlabeled", "sync-approved"],
       [at(24, "11:01"), "labeled", "sync-approved"],
     ]);
-    expect(report(at(24, "11:05")).state).toBe("waiting");
+    expect(report(at(24, "11:05")).state).toBe("satisfied");
     expect(gh.posted()).toHaveLength(1);
-    expect(gh.posted()[0].description).toContain("Cooling down until 2026-11-26 11:01 UTC");
+    expect(gh.posted()[0].description).toContain("approved 2026-11-24 11:01 UTC");
   });
 
   it("keeps a head that has the status told the truth", () => {
-    const { report, gh, head } = approvedSync();
+    const { report, gh, head, upstream } = approvedSync();
     report(at(24, "10:00"));
     // A hold.
     gh.pull(7, { head, ref: SYNC, labels: ["sync-approved", "sync-hold"] });
@@ -575,25 +749,20 @@ describe("the status on the pull request", () => {
     report(at(24, "12:00"));
     expect(gh.posted().map((status) => [status.state, status.description])).toEqual([
       [
-        "pending",
-        "Cooling down until 2026-11-25 14:55 UTC (approved 2026-11-23 14:55 UTC). Expected. Not a CI check.",
+        "success",
+        `Ready: upstream ${upstream.slice(0, 8)} out of quarantine, approved 2026-11-23 14:55 UTC, nothing pushed since.`,
       ],
+      ["pending", "On hold (label sync-hold). Not a CI check."],
       [
         "pending",
-        "On hold (label sync-hold). The 48 hours since the approval end 2026-11-25 14:55 UTC. Not a CI check.",
-      ],
-      [
-        "pending",
-        "Not approved yet: the 48 hours start when sync-approved is applied. Not a CI check.",
+        "Not approved yet: sync-approved is the last gate before the merge. Not a CI check.",
       ],
     ]);
   });
 
   it("tells any other branch that carries upstream commits at once", () => {
-    const repo = fork();
-    const gh = github();
-    repo.upstreamCommit();
-    repo.git("checkout", "--quiet", "-b", "codeden/bring-upstream");
+    const { repo, gh, env } = approvedSync();
+    repo.git("checkout", "--quiet", "-b", "codeden/bring-upstream", "harden");
     repo.git("merge", "--quiet", "--no-ff", "up", "-m", "Merge upstream");
     const head = repo.git("rev-parse", "HEAD");
     repo.git("checkout", "--quiet", "harden");
@@ -602,7 +771,7 @@ describe("the status on the pull request", () => {
     const result = repo.run(
       "sync-cooldown-report.sh",
       ["pull-request", "9", "--upstream-ref", "up", "--target-ref", "harden"],
-      { ...gh.env, SYNC_COOLDOWN_NOW: at(24) },
+      { ...env, SYNC_COOLDOWN_NOW: at(24) },
     );
     expect(result.code).toBe(1);
     expect(gh.posted()).toMatchObject([
@@ -610,26 +779,26 @@ describe("the status on the pull request", () => {
         sha: head,
         state: "pending",
         description:
-          "Not approved yet: the 48 hours start when sync-approved is applied. Not a CI check.",
+          "Not approved yet: sync-approved is the last gate before the merge. Not a CI check.",
       },
     ]);
   });
 
   it("links a waived one to the approved run", () => {
-    const { report, gh, upstream, head } = approvedSync();
+    const { report, gh, upstream, head } = approvedSync({ arrived: at(23, "10:00") });
     const id = gh.waiverRun({ upstream, pullRequest: 7, commit: head, started: at(24, "09:00") });
     report(at(24, "10:00"), ["pull-request", "7"], {
       SYNC_COOLDOWN_RUN_URL: "https://github.example/run/1",
     });
     expect(gh.posted()[0]).toMatchObject({
       state: "success",
-      description: "Cooldown waived by the owner (approved by example, 2026-11-24 09:00 UTC).",
+      description: "Quarantine waived by the owner (approved by example, 2026-11-24 09:00 UTC).",
       target_url: `https://github.example/runs/${id}`,
     });
   });
 
   it("goes over every open pull request, and writes none on one that brings no upstream commits", () => {
-    const { report, gh, repo, head } = approvedSync();
+    const { report, gh, repo, head } = approvedSync({ arrived: at(23, "10:00") });
     repo.git("checkout", "--quiet", "-b", "feature/x", "harden");
     const feature = repo.commit("feature.txt", "feat: ours");
     repo.git("checkout", "--quiet", "harden");
@@ -637,7 +806,7 @@ describe("the status on the pull request", () => {
     gh.openPulls([{ number: 7 }, { number: 8 }]);
     const result = report(at(24, "10:00"), ["all"]);
     expect(result.code).toBe(0);
-    expect(result.out).toContain(`#7 ${SYNC} @ ${head}: waiting (pending).`);
+    expect(result.out).toContain(`#7 ${SYNC} @ ${head}: quarantined (pending).`);
     expect(result.out).not.toContain("#8");
     expect(gh.posted().map((status) => status.sha)).toEqual([head]);
   });
@@ -657,7 +826,7 @@ describe("the status on the pull request", () => {
     const result = report(at(24, "10:00"), ["all"]);
     expect(result.code).toBe(0);
     expect(result.out).toContain(
-      "::warning::The cooldown of pull request #6 could not be evaluated",
+      "::warning::The sync rule for pull request #6 could not be evaluated",
     );
     expect(gh.posted().map((status) => status.sha)).toEqual([head]);
 
@@ -666,7 +835,7 @@ describe("the status on the pull request", () => {
     second.gh.fail("POST repos/[^ ]+/statuses/");
     const unwritten = second.report(at(24, "10:00"), ["all"]);
     expect(unwritten.code).toBe(0);
-    expect(unwritten.out).toContain('::warning::A "Sync cooldown" status could not be written');
+    expect(unwritten.out).toContain('::warning::A "Sync quarantine" status could not be written');
   });
 
   it("fails the hourly run when the pull requests can't be listed: then the workflow is broken", () => {
@@ -689,11 +858,18 @@ describe("the status on the pull request", () => {
     const unknown = report(at(26));
     expect(unknown.code).toBe(2);
     expect(unknown.state).toBe("unknown");
+    gh.fail(UPSTREAM_RECORD);
+    const untold = report(at(26));
+    expect(untold.code).toBe(2);
+    expect(untold.state).toBe("unknown");
   });
 
-  it("asks the repository it runs for", () => {
+  it("asks the repository it runs for about pull requests, and the configured upstream about its branch", () => {
     const { report, gh } = approvedSync();
     report(at(24));
-    expect(gh.calls().every((call) => call.includes(`repos/${REPO}/`))).toBe(true);
+    for (const call of gh.calls()) {
+      expect(call.includes(`repos/${REPO}/`) || call.includes(`repos/${UPSTREAM}/`)).toBe(true);
+    }
+    expect(gh.calls().filter((call) => call.includes(`repos/${UPSTREAM}/`))).toHaveLength(2);
   });
 });

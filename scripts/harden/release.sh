@@ -25,14 +25,16 @@
 # branch's own line, and the upstream base is the one that release's commit wrote. The script
 # refuses when VERSION or state/upstream-base have been changed since.
 #
-# The cooldown. Upstream changes ship only after they were approved and then waited 48 hours
+# The quarantine. Upstream changes ship only when they were approved and their upstream
+# commit had been on upstream's branch for 48 hours when they were merged
 # (scripts/harden/sync-cooldown.sh has the rule). Before every release the script asks GitHub
 # (with `gh`) about what was merged since the last one: the pull request behind each step on
 # which upstream commits arrived, at the moment it was merged, and every pull request that was
-# squashed or rebased. It refuses when one had not waited, when upstream commits arrived
+# squashed or rebased, and GitHub's record of upstream's branch for when each upstream commit
+# arrived there. It refuses when one did not meet the rule, when upstream commits arrived
 # without a pull request, or when GitHub can't be asked. The only way around is the owner's
-# waiver (the "Waive sync cooldown" workflow); the release then says so, in its output and in
-# the changelog entry. `--dry-run` gives the same verdict and the same exit status.
+# waiver (the "Waive sync quarantine" workflow); the release then says so, in its output and
+# in the changelog entry. `--dry-run` gives the same verdict and the same exit status.
 set -euo pipefail
 
 REMOTE="${RELEASE_REMOTE:-origin}"
@@ -52,7 +54,7 @@ while [ $# -gt 0 ]; do
     # A ref that already holds upstream's branch, instead of fetching it. It is checked
     # against the upstream itself, so it saves the fetch and nothing else.
     --upstream-ref) upstream_ref="${2:-}"; shift ;;
-    -h | --help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "release: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -91,7 +93,10 @@ if [ "$(head -n 1 "$CHANGELOG_FILE")" != "$CHANGELOG_TITLE" ]; then
 fi
 
 # Upstream's branch, as it is now. What "upstream" is, is not the caller's to say: a ref the
-# caller names must be exactly where the configured upstream's branch is.
+# caller names must be exactly where the configured upstream's branch is. Its commits are
+# fetched as data, to compare ancestry, and nothing of them is checked out or run. It has to
+# be the tip, newest commits included: an upstream commit that was merged while it was still
+# in quarantine is told from this fork's own commits only by being in upstream's history.
 if [ -z "$upstream_ref" ]; then
   upstream_ref="refs/sync/upstream"
   git fetch --quiet --no-tags "$UPSTREAM_URL" "+refs/heads/${UPSTREAM_BRANCH}:${upstream_ref}" \
@@ -172,27 +177,29 @@ elif [ "$push" = 1 ]; then
   die "there is no remote named ${REMOTE} to push to"
 fi
 
-# The cooldown of what was merged since the last release.
-cooldown_code=0
-cooldown_notes=""
+# The rule, for what was merged since the last release. The quarantine asks about the upstream
+# this fork follows, as resolved above.
+rule_code=0
+rule_notes=""
 notes_file=$(mktemp)
-cooldown_text=$(SYNC_COOLDOWN_REPO="${FORK_REPO:-${GITHUB_REPOSITORY:-}}" bash "${script_dir}/sync-cooldown-release.sh" \
+rule_text=$(SYNC_COOLDOWN_REPO="${FORK_REPO:-${GITHUB_REPOSITORY:-}}" UPSTREAM_REPO="$UPSTREAM_REPO" \
+  UPSTREAM_BRANCH="$UPSTREAM_BRANCH" bash "${script_dir}/sync-cooldown-release.sh" \
   --since "$prev_release" --prev-base "$prev_base" --new-base "$new_base" --upstream-ref "$upstream_ref" \
-  --branch "$TARGET_BRANCH" --remote "$fetch_remote" --notes "$notes_file") || cooldown_code=$?
-if [ "$cooldown_code" = 0 ]; then cooldown_notes=$(cat "$notes_file"); fi
+  --branch "$TARGET_BRANCH" --remote "$fetch_remote" --notes "$notes_file") || rule_code=$?
+if [ "$rule_code" = 0 ]; then rule_notes=$(cat "$notes_file"); fi
 rm -f "$notes_file"
 # Why the release is refused, when it is. Anything but a clear yes refuses.
-cooldown_refusal() {
-  if [ "$cooldown_code" = 1 ]; then
-    printf 'release: refused. %s\n' "$cooldown_text"
+rule_refusal() {
+  if [ "$rule_code" = 1 ]; then
+    printf 'release: refused. %s\n' "$rule_text"
   else
-    printf 'release: refused. It could not be decided whether what was merged since the last release waited out its cooldown, and no release is cut without that answer.\n'
-    [ -z "$cooldown_text" ] || printf '%s\n' "$cooldown_text"
+    printf 'release: refused. It could not be decided whether what was merged since the last release met the sync rule, and no release is cut without that answer.\n'
+    [ -z "$rule_text" ] || printf '%s\n' "$rule_text"
     printf 'It needs the GitHub CLI on PATH, signed in (gh auth status), and a network.\n'
   fi
 }
-if [ "$cooldown_code" != 0 ] && [ "$dry_run" = 0 ]; then
-  cooldown_refusal >&2
+if [ "$rule_code" != 0 ] && [ "$dry_run" = 0 ]; then
+  rule_refusal >&2
   die "nothing was changed"
 fi
 
@@ -202,8 +209,8 @@ short=$(git rev-parse --short=8 "$new_base")
 
 entry() {
   printf '## %s — %s %s\n\n' "$version" "$day" "$time"
-  # A waived cooldown stays on record with the release that shipped it.
-  if [ -n "$cooldown_notes" ]; then printf '%s\n\n' "$cooldown_notes"; fi
+  # A waived quarantine stays on record with the release that shipped it.
+  if [ -n "$rule_notes" ]; then printf '%s\n\n' "$rule_notes"; fi
   if [ -z "$upstream_lines" ] && [ -z "$own_lines" ]; then
     printf -- '- rebuild only (upstream base or dependency refresh)\n\n'
   fi
@@ -222,12 +229,12 @@ if [ "$dry_run" = 1 ]; then
   echo "New entry in ${CHANGELOG_FILE}:"
   echo
   entry
-  if [ "$cooldown_code" != 0 ]; then
+  if [ "$rule_code" != 0 ]; then
     echo "A real run would stop here:"
-    cooldown_refusal
+    rule_refusal
     exit 1
   fi
-  [ -z "$cooldown_text" ] || printf '%s\n' "$cooldown_text"
+  [ -z "$rule_text" ] || printf '%s\n' "$rule_text"
   exit 0
 fi
 
@@ -246,7 +253,7 @@ git add VERSION "$CHANGELOG_FILE" "$BASE_FILE"
 git commit --quiet -m "release: ${version} (upstream ${short})"
 git tag -a "$tag" -m "CodeHarden ${version} (upstream ${short})"
 echo "Released CodeHarden ${version} (${tag}), upstream base ${short}."
-[ -z "$cooldown_text" ] || printf '%s\n' "$cooldown_text"
+[ -z "$rule_text" ] || printf '%s\n' "$rule_text"
 
 if [ "$push" = 1 ]; then
   # One atomic push, never forced: both the commit and the tag land, or neither.

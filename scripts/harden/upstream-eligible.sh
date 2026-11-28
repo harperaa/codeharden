@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
 # The quarantine of upstream commits: which upstream commit may be synced now?
-# (docs/codeharden-sync-cooldown.md, "The quarantine: 48 hours before a sync").
+# (docs/codeharden-sync-cooldown.md, "Which upstream commit may be synced").
 #
 # No upstream commit is fetched, installed, built or tested before it has been on upstream's
-# branch for QUARANTINE_HOURS (scripts/harden/sync-cooldown.sh has the number, beside the
-# cooldown's). This file is the only place that decides it, and it decides it without taking
-# any upstream code. It asks GitHub two things about upstream's branch, both metadata, and
-# compares commit ids with what this clone already has:
-#   - where the branch is now:         GET /repos/<upstream>/git/ref/heads/<branch>
-#   - when each update of it happened: GET /repos/<upstream>/activity?ref=refs/heads/<branch>
-# It downloads no file of upstream's, starts no transfer of git objects and runs nothing.
+# branch for QUARANTINE_HOURS (scripts/harden/sync-cooldown.sh has the number). That is the one
+# wait for upstream changes: once a commit is out of quarantine it is synced, reviewed twice
+# and, when the second review approves it, merged at the sync workflow's next run. The rule is
+# in scripts/harden/upstream-quarantine.sh, which the merge job, the status on the pull
+# request and release.sh ask too; this script is how a person or a review asks it about
+# syncing, and it decides that without taking any upstream code. It asks GitHub two things
+# about upstream's branch, both metadata (where the branch is now, and when each update of it
+# happened), and compares commit ids with what this clone already has. It downloads no file of
+# upstream's, starts no transfer of git objects and runs nothing.
 #
-# How old a commit is. Not its author or committer date: whoever makes a commit writes those,
-# so a backdated commit would pass. What counts is when GitHub recorded the update of
-# upstream's branch that brought the commit there (the activity's `timestamp`). The newest
-# update that is QUARANTINE_HOURS old or older left the branch at one commit; that commit and
-# everything in its history have been public on the branch at least that long. It is the
-# newest commit out of quarantine, whether or not it is still the tip: a sync takes upstream
-# up to it and leaves the newer commits for a later day.
+# How old a commit is. Not its author or committer date, which whoever makes the commit
+# writes, but when GitHub recorded the update of upstream's branch that brought the commit
+# there. The newest update that is QUARANTINE_HOURS old or older left the branch at one commit;
+# that commit and everything in its history have been public on the branch at least that long.
+# It is the newest commit out of quarantine, whether or not it is still the tip: a sync takes
+# upstream up to it and leaves the newer commits for a later day.
 #
 # When the answer is not a yes:
 #   - Anything but an ordinary push inside the quarantine (a forced push, the branch deleted
@@ -59,8 +60,8 @@
 # inside a full clone (not a shallow one) and changes nothing. Which upstream and which
 # branch: the fork's configuration (scripts/harden/fork-config.sh). Needs `git` and `gh`,
 # signed in. Plain bash, also on macOS's bash 3.2. The clock is the machine's;
-# SYNC_COOLDOWN_NOW replaces it in tests, as it does for the cooldown. No option and no
-# variable shortens the wait.
+# SYNC_COOLDOWN_NOW replaces it in tests, as it does for the rule. No option and no variable
+# shortens the wait.
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -73,7 +74,7 @@ target_ref=""
 case "$mode" in
   latest) shift ;;
   check) asked="${2:-}"; shift 2 || true ;;
-  *) sed -n '2,63p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -143,58 +144,10 @@ ue_contained() {
   git cat-file -e "$1^{commit}" 2> /dev/null && git merge-base --is-ancestor "$1" "$target_ref" 2> /dev/null
 }
 
-ue_ordinary() {
-  case "$1" in push | pr_merge | merge_queue_merge) return 0 ;; *) return 1 ;; esac
-}
-
-# Where upstream's branch is now: sets UE_TIP.
-ue_read_tip() {
-  local out ref="" type="" sha=""
-  out=$(cd_gh api "repos/${UPSTREAM_REPO}/git/ref/heads/${UPSTREAM_BRANCH}" --jq '"\(.ref) \(.object.type) \(.object.sha)"') || return 2
-  read -r ref type sha <<< "$out" || true
-  if [ "$ref" != "refs/heads/${UPSTREAM_BRANCH}" ] || [ "$type" != "commit" ] || ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-    cd_problem "the branch ${UPSTREAM_BRANCH} of ${UPSTREAM_REPO} came back from GitHub in a shape this script does not know"
-    return 2
-  fi
-  UE_TIP="$sha"
-}
-
-# The updates of upstream's branch as GitHub recorded them, newest first, into UE_AT (seconds),
-# UE_TYPE, UE_BEFORE and UE_AFTER; UE_N is how many. $1 = page: the newest hundred. $1 = week:
-# every one of the past seven days, for a branch with more than a hundred inside the quarantine.
-# Each field is checked before it is used: what GitHub returns is data.
-UE_ROW='.[] | "\(.timestamp) \(.activity_type) \(.before) \(.after) \(.ref)"'
-ue_read_rows() {
-  local rows when type before after ref extra s last=""
-  if [ "$1" = "week" ]; then
-    rows=$(cd_gh api --paginate --method GET "repos/${UPSTREAM_REPO}/activity" -f "ref=refs/heads/${UPSTREAM_BRANCH}" \
-      -f direction=desc -f per_page=100 -f time_period=week --jq "$UE_ROW") || return 2
-  else
-    rows=$(cd_gh api --method GET "repos/${UPSTREAM_REPO}/activity" -f "ref=refs/heads/${UPSTREAM_BRANCH}" \
-      -f direction=desc -f per_page=100 --jq "$UE_ROW") || return 2
-  fi
-  UE_N=0
-  UE_AT=() UE_TYPE=() UE_BEFORE=() UE_AFTER=()
-  while read -r when type before after ref extra; do
-    [ -n "$when" ] || continue
-    if ! s=$(cd_epoch "$when") || ! [[ "$type" =~ ^[a-z_]+$ && "$before" =~ ^[0-9a-f]{40}$ && "$after" =~ ^[0-9a-f]{40}$ ]] \
-      || [ "$ref" != "refs/heads/${UPSTREAM_BRANCH}" ] || [ -n "$extra" ]; then
-      cd_problem "an update of ${UPSTREAM_BRANCH} (${UPSTREAM_REPO}) came back from GitHub in a shape this script does not know"
-      return 2
-    fi
-    if [ -n "$last" ] && [ "$s" -gt "$last" ]; then
-      cd_problem "GitHub's record of ${UPSTREAM_BRANCH} (${UPSTREAM_REPO}) did not come back newest first"
-      return 2
-    fi
-    last="$s"
-    UE_AT[UE_N]="$s" UE_TYPE[UE_N]="$type" UE_BEFORE[UE_N]="$before" UE_AFTER[UE_N]="$after"
-    UE_N=$((UE_N + 1))
-  done <<< "$rows"
-}
-
-# The rule. Sets UE_STATE and the facts the sentences use.
+# The rule (scripts/harden/upstream-quarantine.sh), now. Sets UE_STATE and the facts the
+# sentences use.
 ue_evaluate() {
-  local now cutoff scope i=0 k broken="" span=$((QUARANTINE_HOURS * 3600))
+  local now i k code=0
   if [ -z "$UPSTREAM_REPO" ] || [ -z "$UPSTREAM_BRANCH" ] || [ -z "$HARDEN_BRANCH" ]; then
     cd_problem "the fork's configuration could not be read (UPSTREAM_REPO, UPSTREAM_BRANCH, HARDEN_BRANCH; see the message above)"
     return 2
@@ -215,56 +168,28 @@ ue_evaluate() {
     cd_problem "the clock can't be read"
     return 2
   fi
-  cutoff=$((now - span))
-  ue_read_tip || return 2
+  UQ_TIP=""
+  uq_read_tip || return 2
+  UE_TIP="$UQ_TIP"
   if [ "$mode" = "latest" ] && ue_contained "$UE_TIP"; then
     UE_STATE="up-to-date"
     return 0
   fi
 
-  for scope in page week; do
-    ue_read_rows "$scope" || return 2
-    if [ "$UE_N" = 0 ]; then
-      cd_problem "GitHub has no record of an update of ${UPSTREAM_BRANCH} (${UPSTREAM_REPO})"
-      return 2
-    fi
-    if [ "${UE_AFTER[0]}" != "$UE_TIP" ]; then
-      cd_problem "GitHub's record of ${UPSTREAM_BRANCH} (${UPSTREAM_REPO}) is not at the branch's tip (the tip is ${UE_TIP}, the newest update on record ends at ${UE_AFTER[0]}); ask again in a few minutes"
-      return 2
-    fi
-    # The updates inside the quarantine, newest first; i ends at the newest one outside it.
-    i=0 broken="" UE_REWRITE=""
-    while [ "$i" -lt "$UE_N" ] && [ "${UE_AT[$i]}" -gt "$cutoff" ]; do
-      if ! ue_ordinary "${UE_TYPE[$i]}" && [ -z "$UE_REWRITE" ]; then UE_REWRITE="$i"; fi
-      # Each update starts where the one before it ended, or one is missing from the record.
-      k=$((i + 1))
-      if [ "$k" -lt "$UE_N" ] && [ "${UE_BEFORE[$i]}" != "${UE_AFTER[$k]}" ] && [ -z "$broken" ]; then broken="$i"; fi
-      i="$k"
-    done
-    if [ -n "$UE_REWRITE" ]; then
-      UE_STATE="rewritten"
-      UE_NEXT_AT=$((UE_AT[UE_REWRITE] + span))
-      return 0
-    fi
-    if [ "$i" -lt "$UE_N" ]; then break; fi
-    # A full page that is all inside the quarantine: a very busy branch. Ask for the week.
-    if [ "$scope" = "page" ] && [ "$UE_N" -ge 100 ]; then continue; fi
-    cd_problem "GitHub's record of ${UPSTREAM_BRANCH} (${UPSTREAM_REPO}) has no update that is ${QUARANTINE_HOURS} hours old or older, so no commit can be shown to have been there that long"
-    return 2
-  done
-  if [ -n "$broken" ]; then
-    cd_problem "GitHub's record of ${UPSTREAM_BRANCH} (${UPSTREAM_REPO}) does not fit together: the update of $(cd_time "${UE_AT[$broken]}") does not start where the one before it ended"
-    return 2
+  uq_at "$now" now || return 2
+  UE_NEXT_AT="$UQ_NEXT_AT"
+  if [ "$UQ_STATE" = "rewritten" ]; then
+    UE_STATE="rewritten" UE_REWRITE="$UQ_REWRITE"
+    return 0
   fi
-
-  UE_NEWEST="${UE_AFTER[$i]}" UE_PUSHED_AT="${UE_AT[$i]}" UE_WAITING="$i"
-  if [ "$i" -gt 0 ]; then UE_NEXT_AT=$((UE_AT[i - 1] + span)); fi
+  i="$UQ_OLD"
+  UE_NEWEST="$UQ_NEWEST" UE_PUSHED_AT="$UQ_PUSHED_AT" UE_WAITING="$UQ_WAITING"
   # A rewrite that is itself out of quarantine, since what the working branch has: allowed,
   # and still said.
   k="$i"
-  while [ "$k" -lt "$UE_N" ] && ! ue_contained "${UE_AFTER[$k]}"; do
-    if ! ue_ordinary "${UE_TYPE[$k]}"; then
-      UE_FINDING="The history of ${UPSTREAM_BRANCH} (${UPSTREAM_REPO}) was rewritten $(cd_time "${UE_AT[$k]}") (${UE_TYPE[$k]}: ${UE_BEFORE[$k]} became ${UE_AFTER[$k]}). That is ${QUARANTINE_HOURS} hours ago or more, so the quarantine allows what came of it, but the working branch may hold commits that are no longer upstream's. Tell the owner."
+  while [ "$k" -lt "$UQ_N" ] && ! ue_contained "${UQ_AFTER[$k]}"; do
+    if ! uq_ordinary "${UQ_TYPE[$k]}"; then
+      UE_FINDING="The history of ${UPSTREAM_BRANCH} (${UPSTREAM_REPO}) was rewritten $(cd_time "${UQ_AT[$k]}") (${UQ_TYPE[$k]}: ${UQ_BEFORE[$k]} became ${UQ_AFTER[$k]}). That is ${QUARANTINE_HOURS} hours ago or more, so the quarantine allows what came of it, but the working branch may hold commits that are no longer upstream's. Tell the owner."
       break
     fi
     k=$((k + 1))
@@ -278,20 +203,15 @@ ue_evaluate() {
     fi
     return 0
   fi
-  if [ "$asked" = "$UE_NEWEST" ]; then
+  uq_holds "$asked" || code=$?
+  if [ "$code" = 0 ]; then
     UE_STATE="eligible" UE_COMMIT="$asked"
-  elif ! git cat-file -e "${UE_NEWEST}^{commit}" 2> /dev/null; then
-    cd_problem "the newest commit out of quarantine (${UE_NEWEST}) is not in this clone, so its history can't be read. Take exactly that commit by its id from upstream (it is out of quarantine, nothing newer is) and ask again"
+  elif [ "$code" = 2 ]; then
     return 2
-  elif git cat-file -e "${asked}^{commit}" 2> /dev/null && git merge-base --is-ancestor "$asked" "$UE_NEWEST" 2> /dev/null; then
-    UE_STATE="eligible" UE_COMMIT="$asked"
   else
     UE_STATE="not-eligible"
-    k=0
-    while [ "$k" -lt "$i" ]; do
-      if [ "${UE_AFTER[$k]}" = "$asked" ]; then UE_ASKED_AT=$((UE_AT[k] + span)); fi
-      k=$((k + 1))
-    done
+    uq_comes_out "$asked"
+    UE_ASKED_AT="$UQ_OUT_AT"
   fi
 }
 
@@ -322,8 +242,8 @@ ue_describe() {
       UE_DETAIL="${where} is at ${UE_TIP}, which the working branch (${target_ref}) already contains." ;;
     rewritten)
       r="$UE_REWRITE"
-      UE_SHORT="Upstream's history was rewritten inside the quarantine ($(cd_time "${UE_AT[$r]}"), ${UE_TYPE[$r]}): nothing is eligible before ${next}."
-      UE_FINDING="The history of ${where} was rewritten $(cd_time "${UE_AT[$r]}") (${UE_TYPE[$r]}: ${UE_BEFORE[$r]} became ${UE_AFTER[$r]}), inside the ${h}-hour quarantine. Tell the owner, and take nothing from upstream."
+      UE_SHORT="Upstream's history was rewritten inside the quarantine ($(cd_time "${UQ_AT[$r]}"), ${UQ_TYPE[$r]}): nothing is eligible before ${next}."
+      UE_FINDING="The history of ${where} was rewritten $(cd_time "${UQ_AT[$r]}") (${UQ_TYPE[$r]}: ${UQ_BEFORE[$r]} became ${UQ_AFTER[$r]}), inside the ${h}-hour quarantine. Tell the owner, and take nothing from upstream."
       UE_DETAIL="An update of ${where} inside the last ${h} hours was not an ordinary push, so no commit can be shown to have stayed on the branch that long. Nothing is eligible before ${next}, ${h} hours after it." ;;
     not-eligible)
       if [ -n "$UE_ASKED_AT" ]; then

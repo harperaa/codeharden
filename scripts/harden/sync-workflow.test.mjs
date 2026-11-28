@@ -138,38 +138,76 @@ describe("the sync workflow and the cooldown", () => {
     const after = merge.slice(asked, merge.indexOf("# 5. Upstream code only"));
     expect(after).toContain('if [ "$code" = 1 ]; then');
     expect(after).toContain(
-      'if [ "$code" != 0 ] || { [ "$cooldown_state" != "satisfied" ] && [ "$cooldown_state" != "waived" ]; }; then',
+      'if [ "$code" != 0 ] || { [ "$rule_state" != "satisfied" ] && [ "$rule_state" != "waived" ]; }; then',
     );
     expect(after.match(/continue/g)).toHaveLength(2);
     // The scripts are the working branch's own, never a pull request's.
     expect(merge).toContain(
       `git show "refs/sync/target:${SCRIPT}" > "$RUNNER_TEMP/harden/${D}{script##*/}"`,
     );
-    expect(merge).toContain("nothing is merged without the cooldown rule");
+    expect(merge).toContain("nothing is merged without the sync rule");
   });
 
   it("keeps the hours and the labels in one place", () => {
     // The workflow has no number of hours of its own, and no second reading of the timeline.
     expect(workflow).not.toContain("DELAY_HOURS");
-    expect(runBlocks(workflow)).not.toMatch(/timeline|labeled_at|date -u -d/);
-    expect(constant("COOLDOWN_HOURS")).toBe("48");
+    expect(workflow).not.toContain("COOLDOWN_HOURS");
+    expect(runBlocks(workflow)).not.toMatch(/timeline|labeled_at|date -u -d|activity/);
+    expect(constant("QUARANTINE_HOURS")).toBe("48");
+    expect(constant("COOLDOWN_HOURS")).toBe("");
     expect(env("APPROVED_LABEL")).toBe(constant("APPROVED_LABEL"));
     expect(env("BLOCKING_LABELS").split(" ")).toContain(constant("HOLD_LABEL"));
     expect(env("HEAD_PREFIX")).toBe(constant("SYNC_HEAD_PREFIX"));
-    const scripts = env("COOLDOWN_SCRIPTS").split(" ");
+    const scripts = env("SYNC_RULE_SCRIPTS").split(" ");
     expect(scripts).toEqual([
       "scripts/harden/sync-cooldown.sh",
+      "scripts/harden/upstream-quarantine.sh",
       "scripts/harden/sync-cooldown-report.sh",
       "scripts/harden/sync-cooldown-release.sh",
     ]);
-    for (const file of scripts)
+    const mirror = env("MIRROR_SCRIPTS").split(" ");
+    expect(mirror).toEqual([
+      "scripts/harden/upstream-eligible.sh",
+      "scripts/harden/sync-mirror.sh",
+    ]);
+    for (const file of [...scripts, ...mirror])
       expect(existsSync(new URL(`../../${file}`, import.meta.url))).toBe(true);
+  });
+
+  it("moves the mirror only as far as the quarantine allows, by the working branch's own script", () => {
+    const mirror = all.mirror;
+    // Nothing of upstream's is fetched by the job itself: no upstream URL, no upstream branch.
+    expect(mirror).not.toMatch(/UPSTREAM_URL|refs\/heads\/\$\{UPSTREAM_BRANCH\}/);
+    const fetches = mirror.match(/git fetch [^\n]*/g) ?? [];
+    expect(fetches).toEqual([
+      `git fetch --quiet --no-tags "$fork_url" "refs/heads/${D}{HARDEN_BRANCH}:refs/sync/target"`,
+      `git fetch --quiet --no-tags "$fork_url" "refs/heads/${D}{MIRROR_BRANCH}:refs/sync/mirror"`,
+    ]);
+    // The scripts come from the working branch, and the push is the script's, never forced.
+    expect(mirror).toContain(
+      "for script in $FORK_CONFIG_SCRIPT $SYNC_RULE_SCRIPTS $MIRROR_SCRIPTS; do",
+    );
+    expect(mirror).toContain(
+      `git show "refs/sync/target:${SCRIPT}" > "$RUNNER_TEMP/harden/${D}{script##*/}"`,
+    );
+    expect(mirror).toContain(
+      'bash "$RUNNER_TEMP/harden/sync-mirror.sh" --mirror-ref refs/sync/mirror --push "$fork_url"',
+    );
+    expect(mirror).not.toMatch(/git (-c [^\n]* )?push|--force|\+refs/);
+    // The token goes to this repository's URL only.
+    expect(mirror).toContain(
+      `git config "http.${D}{fork_url}.extraheader" "AUTHORIZATION: basic $auth"`,
+    );
+    expect(mirror).toContain(expression("HARDEN_BRANCH", "needs.config.outputs.target_branch"));
+    // Only a clear answer passes; a rewrite is a warning, anything else fails the job.
+    expect(mirror).toContain('if [ "$code" = 0 ]; then');
+    expect(mirror).toContain('elif [ "$code" = 1 ] && [ "$state" = "rewritten" ]; then');
   });
 
   it("releases with the release script and the rule it asks, from the working branch", () => {
     const release = all.release;
     expect(release).toContain(
-      `for script in $RELEASE_SCRIPT $FORK_CONFIG_SCRIPT $COOLDOWN_SCRIPTS; do paths+=("/${SCRIPT}"); done`,
+      `for script in $RELEASE_SCRIPT $FORK_CONFIG_SCRIPT $SYNC_RULE_SCRIPTS; do paths+=("/${SCRIPT}"); done`,
     );
     // The script fetches upstream and finds the last release itself: nothing is handed to it.
     expect(release).toMatch(/^ +bash "\$RELEASE_SCRIPT" --push$/m);
@@ -239,7 +277,7 @@ describe("the cooldown report workflow", () => {
     expect(on).toMatch(/pull_request_target:\n {4}types: \[labeled, unlabeled\]/);
     expect(on).toMatch(/schedule:\n {4}- cron: "\d+ \* \* \* \*"/);
     expect(on).toMatch(
-      /workflow_run:\n {4}workflows: \["Waive sync cooldown"\]\n {4}types: \[completed\]/,
+      /workflow_run:\n {4}workflows: \["Waive sync quarantine"\]\n {4}types: \[completed\]/,
     );
     expect(on).toContain("workflow_dispatch:");
     // `pull_request` would run a pull request's own copy of this file.
@@ -264,7 +302,7 @@ describe("the cooldown report workflow", () => {
 
   it("names its job differently from the status, so a green job is never read as the cooldown", () => {
     const context = constant("STATUS_CONTEXT");
-    expect(context).toBe("Sync cooldown");
+    expect(context).toBe("Sync quarantine");
     const names = [...report.matchAll(/^ {4}name: (.+)$/gm)].map((m) => m[1]);
     expect(names).toEqual(["Evaluate"]);
     expect(/^name: (.+)$/m.exec(report)?.[1]).not.toBe(context);

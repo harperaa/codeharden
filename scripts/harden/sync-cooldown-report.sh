@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Shows the cooldown on pull requests: asks the rule (scripts/harden/sync-cooldown.sh) about a
-# pull request into the working branch and writes the answer on its head commit as the commit
-# status "Sync cooldown". Only a pull request that brings upstream commits gets one; any other
-# is left alone.
+# Shows where a sync stands on its pull request: asks the rule (scripts/harden/sync-cooldown.sh)
+# about a pull request into the working branch and writes the answer on its head commit as the
+# commit status "Sync quarantine". Only a pull request that brings upstream commits gets one;
+# any other is left alone.
 #
-# A `sync/...` pull request gets its first status when its clock is running: once it is
-# approved ("Cooling down until ..."), over, or waived. Before that it has none. The review
-# that has to approve it reads the head's checks, and a status that can't be green before
-# the approval must not be among them. A head that already has the status keeps being told
-# the truth (on hold, pushed after the approval, the label taken off). Any other branch that
-# carries upstream commits gets the status at once: nobody reviews that one as a sync.
+# A `sync/...` pull request gets its first status when it is approved ("Ready: ...", or, for
+# an upstream commit that is somehow still in quarantine, "in quarantine until ...") or
+# waived. Before that it has none. The review that has to approve it reads the head's checks,
+# and a status that can't be green before the approval must not be among them. A head that
+# already has the status keeps being told the truth (on hold, pushed after the approval, the
+# label taken off). Any other branch that carries upstream commits gets the status at once:
+# nobody reviews that one as a sync.
 #
 #   sync-cooldown-report.sh all [--upstream-ref <ref>] [--target-ref <ref>]
 #       every open pull request into the working branch. A pull request that can't be
@@ -18,22 +19,24 @@
 #       upstream can't be fetched, which is the workflow itself being broken.
 #   sync-cooldown-report.sh pull-request <number> [--head <sha>] [--upstream-ref <ref>] [--target-ref <ref>]
 #       one pull request. Prints the verdict's lines and exits like sync-cooldown.sh does:
-#       0 the cooldown is over, waived or does not apply, 1 it is not, 2 it could not be told.
+#       0 the rule holds, was waived or does not apply, 1 it does not, 2 it could not be told.
 #       A status that could not be written is a warning here: the verdict is what counts.
 #
-# The "Sync cooldown report" workflow runs it every hour and when a label changes, which is
-# how a pull request turns green by itself once its hours are over; the sync workflow's merge
-# job runs it for each pull request it is about to merge, so what it merges and what the pull
-# request shows come from the same answer.
+# The "Sync quarantine report" workflow runs it every hour and when a label changes, which is
+# how a pull request turns green by itself once its upstream commit is out of quarantine; the
+# sync workflow's merge job runs it for each pull request it is about to merge, so what it
+# merges and what the pull request shows come from the same answer.
 #
 # A status is written only when it differs from the newest one (GitHub keeps at most 1000 per
 # commit and name). The status never decides anything here: the rule is asked again each time.
 #
 # It runs inside a git repository whose `origin` is this repository on GitHub and that has the
 # working branch as `refs/sync/target` (the workflows make a bare one). Without --upstream-ref
-# it fetches upstream's branch itself (the fork's configuration, scripts/harden/fork-config.sh).
-# Pull requests' head commits are fetched as data, for ancestry; nothing of theirs is checked
-# out or run. Needs `gh` with a token that may write commit statuses.
+# it fetches upstream's branch itself (the fork's configuration, scripts/harden/fork-config.sh),
+# as data: the upstream commit a pull request brings is the newest commit of upstream's
+# history in its head, newer ones included, and the quarantine is then asked about it. Pull
+# requests' head commits are fetched as data, for ancestry; nothing of theirs or of
+# upstream's is checked out or run. Needs `gh` with a token that may write commit statuses.
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -48,7 +51,7 @@ target_ref="refs/sync/target"
 case "$mode" in
   all) shift ;;
   pull-request) number="${2:-}"; shift 2 || true ;;
-  *) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -117,10 +120,10 @@ report_one() {
   # The status links to the run that wrote it; a waived one to the approved waiver run.
   url="${CD_WAIVER_URL:-}"
   if [ "$CD_STATE" != "waived" ] || [ -z "$url" ]; then url="${SYNC_COOLDOWN_RUN_URL:-}"; fi
-  # A sync branch's first status waits for its clock (see the top of this file).
+  # A sync branch's first status waits for its approval (see the top of this file).
   case "$PR_HEAD_REF" in
     "${SYNC_HEAD_PREFIX}"*)
-      case "$CD_STATE" in waiting | satisfied | waived) ;; *) only="update" ;; esac ;;
+      case "$CD_STATE" in satisfied | waived | quarantined | rewritten) ;; *) only="update" ;; esac ;;
   esac
   if ! report_status "$PR_HEAD" "$CD_STATUS" "$CD_SHORT" "$url" "$only"; then
     # The verdict stands; only showing it failed.
@@ -157,7 +160,7 @@ for pr in $open; do
     fi
   else
     count=$((count + 1))
-    echo "::warning::The cooldown of pull request #${pr} could not be evaluated: $(cd_problem_text). It is looked at again on the next run."
+    echo "::warning::The sync rule for pull request #${pr} could not be evaluated: $(cd_problem_text). It is looked at again on the next run."
     summary "- #${pr}: could not be evaluated: $(cd_problem_text)"
   fi
 done

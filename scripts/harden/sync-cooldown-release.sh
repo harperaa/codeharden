@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# The cooldown, asked for a release: did every upstream change this release would ship wait
-# out its cooldown before it was merged (scripts/harden/sync-cooldown.sh has the rule)?
+# The rule, asked for a release: was every upstream change this release would ship merged
+# under the rule, at the moment it was merged (scripts/harden/sync-cooldown.sh has the rule:
+# approved, not on hold, nothing pushed since the approval, and its upstream commit had been
+# on upstream's branch for QUARANTINE_HOURS by then)?
 #
 #   sync-cooldown-release.sh --since <commit> --prev-base <sha> --new-base <sha> --upstream-ref <ref> --branch <name> [--remote <name>] [--notes <file>]
 #
 # `since` is the last release's commit, `prev-base` the upstream commit that release
-# contained, `new-base` the one HEAD contains now. It looks at the branch's own line (first
-# parents from HEAD) since that release, in two ways, because upstream code can arrive with
-# its history or without it:
+# contained, `new-base` the one HEAD contains now. Upstream is UPSTREAM_REPO and
+# UPSTREAM_BRANCH, as release.sh resolved them from the fork's configuration: the quarantine
+# asks GitHub's record of that branch when each upstream commit arrived there. It looks at the
+# branch's own line (first parents from HEAD) since that release, in two ways, because
+# upstream code can arrive with its history or without it:
 #
 #   1. With its history. Every step of the line on which upstream commits arrived is
 #      accounted for. A commit of this side that contains upstream commits its first parent
@@ -20,12 +24,13 @@
 #      upstream commits the branch lacked, is asked about in the same way. Its head commit is
 #      fetched from the remote when it is not here.
 #
-#   exit 0  each had waited, or the owner waived it. Prints one line for each; a waived one
-#           is also written to the notes file, for the release's changelog entry.
-#   exit 1  at least one had not. Prints which, from when it would have been allowed and what
-#           to enter in the waiver.
-#   exit 2  it could not be decided: GitHub could not be asked, or a pull request's head
-#           could not be had. That is not a yes: the caller refuses the release.
+#   exit 0  each met the rule when it was merged, or the owner waived it. Prints one line for
+#           each; a waived one is also written to the notes file, for the release's changelog
+#           entry.
+#   exit 1  at least one did not. Prints which, why, and what to enter in the waiver.
+#   exit 2  it could not be decided: GitHub could not be asked (about the pull request or about
+#           upstream's branch), or a pull request's head could not be had. That is not a yes:
+#           the caller refuses the release.
 #
 # What it can't see: upstream code copied in by hand (a cherry-pick, a patch) in a commit or
 # pull request that has no upstream ancestry and is not a `sync/...` branch.
@@ -92,31 +97,33 @@ cr_keep() {
     (($1 in known) ? "in" : "out") == want'
 }
 
-# Why a merged pull request had not waited when it was merged, and from when it would have.
+# Why a merged pull request did not meet the rule when it was merged ($1: its upstream commit).
 cr_why() {
-  local h="$COOLDOWN_HOURS" approved="" ready="" pushed="" after="after"
+  local h="$QUARANTINE_HOURS" approved="" out="" pushed="" after="after"
   [ -z "$CD_APPROVED_AT" ] || approved=$(cd_time "$CD_APPROVED_AT")
-  [ -z "$CD_READY_AT" ] || ready=$(cd_time "$CD_READY_AT")
+  [ -z "$CD_OUT_AT" ] || out=$(cd_time "$CD_OUT_AT")
   [ -z "$CD_PUSH_AT" ] || pushed=$(cd_time "$CD_PUSH_AT")
   if [ "$CD_PUSH_AT" = "$CD_APPROVED_AT" ]; then after="in the same second as"; fi
   case "$CD_STATE" in
     not-approved)
-      echo "it did not have the label ${APPROVED_LABEL} when it was merged, so there is no time from which it would have been allowed" ;;
-    waiting)
-      echo "it was merged $(cd_hours $((CD_AT - CD_APPROVED_AT))) after ${APPROVED_LABEL} was applied (${approved}); it would have been allowed from ${ready}" ;;
-    held)
-      if [ -n "$ready" ]; then
-        echo "it had the label ${HOLD_LABEL} when it was merged; without the hold it would have been allowed from ${ready}"
+      echo "it did not have the label ${APPROVED_LABEL} when it was merged" ;;
+    quarantined)
+      if [ -n "$out" ]; then
+        echo "its upstream commit ${1:0:8} had been on upstream's branch for less than ${h} hours when it was merged; it came out of quarantine ${out}"
       else
-        echo "it had the label ${HOLD_LABEL} and not the label ${APPROVED_LABEL} when it was merged, so there is no time from which it would have been allowed"
+        echo "its upstream commit ${1:0:8} was not out of quarantine when it was merged: it was neither the newest commit that had been on upstream's branch for ${h} hours (${CD_NEWEST:0:8}) nor in its history"
       fi ;;
+    rewritten)
+      echo "upstream's branch was rewritten ${CD_REWRITE}, less than ${h} hours before it was merged, so its upstream commit can't be shown to have been public that long" ;;
+    held)
+      echo "it had the label ${HOLD_LABEL} when it was merged" ;;
     head-moved)
-      echo "its head branch was pushed ${pushed}, ${after} ${APPROVED_LABEL} was applied (${approved}), so the approval did not cover what was merged; it would have been allowed ${h} hours after the label was applied again" ;;
+      echo "its head branch was pushed ${pushed}, ${after} ${APPROVED_LABEL} was applied (${approved}), so the approval did not cover what was merged" ;;
     unsettled)
       echo "GitHub's record of the pushes to its head branch does not end at the commit that was merged, so it can't be shown that nothing was pushed after the approval" ;;
     foreign)
       echo "its head branch was in another repository (${PR_HEAD_REPO}), whose pushes can't be read" ;;
-    *) echo "the cooldown rule did not hold (${CD_STATE})" ;;
+    *) echo "the rule did not hold (${CD_STATE})" ;;
   esac
 }
 
@@ -131,19 +138,19 @@ cr_record() {
   fi
   case "$CD_STATE" in
     satisfied)
-      passed="${passed}Sync cooldown: ${what}, $(cd_hours $((CD_AT - CD_APPROVED_AT))) after ${APPROVED_LABEL} was applied ($(cd_time "$CD_APPROVED_AT")).
+      passed="${passed}Sync quarantine: ${what}: out of quarantine when it was merged, ${APPROVED_LABEL} applied $(cd_time "$CD_APPROVED_AT"), nothing pushed since.
 " ;;
     waived)
-      passed="${passed}Sync cooldown waived by the owner: ${what}; ${CD_WAIVER_BY} approved the waiver run that started $(cd_time "$CD_WAIVER_AT") (${CD_WAIVER_URL}).
+      passed="${passed}Sync quarantine waived by the owner: ${what}; ${CD_WAIVER_BY} approved the waiver run that started $(cd_time "$CD_WAIVER_AT") (${CD_WAIVER_URL}).
 "
-      waivers="${waivers}Sync cooldown waived by the owner for upstream ${upstream:0:8} (approved by ${CD_WAIVER_BY}, $(cd_time "$CD_WAIVER_AT")).
+      waivers="${waivers}Sync quarantine waived by the owner for upstream ${upstream:0:8} (approved by ${CD_WAIVER_BY}, $(cd_time "$CD_WAIVER_AT")).
 " ;;
     no-pull-request)
-      refused="${refused}  - ${what}: nothing was approved, so there is no time from which it would have been allowed.
+      refused="${refused}  - ${what}: nothing was approved.
     To waive: upstream ${upstream}, no pull request, commit ${commit}.
 " ;;
     *)
-      refused="${refused}  - ${what}: $(cr_why).
+      refused="${refused}  - ${what}: $(cr_why "$upstream").
     To waive: upstream ${upstream}, pull request ${number}, commit ${commit}.
 " ;;
   esac
@@ -169,6 +176,10 @@ cr_main() {
   done
   if ! [[ "$since" =~ ^[0-9a-f]{40}$ && "$prev" =~ ^[0-9a-f]{40}$ && "$new" =~ ^[0-9a-f]{40}$ && "$CD_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [ -z "$upstream_ref" ]; then
     echo "sync-cooldown-release: needs --since, --prev-base, --new-base (full commit ids), --upstream-ref and --branch" >&2
+    exit 2
+  fi
+  if ! uq_valid_repo "${UPSTREAM_REPO:-}" || ! uq_valid_branch "${UPSTREAM_BRANCH:-}"; then
+    echo "The upstream to ask about the quarantine is not known: UPSTREAM_REPO and UPSTREAM_BRANCH come from release.sh, which resolves the fork's configuration."
     exit 2
   fi
   cd_init
@@ -203,7 +214,7 @@ cr_main() {
       continue
     fi
     if ! cd_read_pull_request "$number" || ! cd_evaluate "$upstream"; then
-      echo "GitHub could not be asked about pull request #${number}, which brought upstream ${upstream:0:8} in: $(cd_problem_text)."
+      echo "It could not be told whether pull request #${number}, which brought upstream ${upstream:0:8} in, met the rule when it was merged: $(cd_problem_text)."
       exit 2
     fi
     judged="${judged}${number} "
@@ -232,7 +243,7 @@ cr_main() {
         if [ -z "$upstream" ] || git merge-base --is-ancestor "$upstream" "${commit}^1" 2> /dev/null; then continue; fi ;;
     esac
     if ! cd_read_pull_request "$number" || ! cd_evaluate "$upstream"; then
-      echo "GitHub could not be asked about pull request #${number}, which was merged without its history: $(cd_problem_text)."
+      echo "It could not be told whether pull request #${number}, which was merged without its history, met the rule when it was merged: $(cd_problem_text)."
       exit 2
     fi
     cr_record "pull request #${PR_NUMBER} (${PR_HEAD_REF}), merged $(cd_time "$CD_AT") without its history (squashed or rebased), carries upstream up to ${upstream:0:8}" \
@@ -240,13 +251,13 @@ cr_main() {
   done < <(awk '{ line[NR] = $0 } END { for (i = NR; i > 0; i--) print line[i] }' "$CD_TMP/pulls")
 
   if [ -n "$refused" ]; then
-    printf 'This release would ship upstream changes that had not waited out the %s-hour cooldown when they were merged:\n%s' "$COOLDOWN_HOURS" "$refused"
+    printf 'This release would ship upstream changes that were merged against the sync rule (approved, not on hold, nothing pushed since the approval, upstream out of its %s-hour quarantine):\n%s' "$QUARANTINE_HOURS" "$refused"
     printf 'Only the repository owner can let it through: Actions > "%s" > Run workflow on %s, with the three values above. The run waits for the owner'"'"'s approval in the environment %s; when it has finished, run the release again. Nobody else waives it, and there is no other way around it (%s).\n' \
-      "$WAIVER_WORKFLOW_NAME" "$CD_BRANCH" "$WAIVER_ENVIRONMENT" "$COOLDOWN_DOCS"
+      "$WAIVER_WORKFLOW_NAME" "$CD_BRANCH" "$WAIVER_ENVIRONMENT" "$SYNC_DOCS"
     exit 1
   fi
   if [ -z "$passed" ]; then
-    passed="Sync cooldown: no upstream commits arrived since the last release ($(wc -l < "$CD_TMP/pulls" | tr -d ' ') merged pull requests looked at).
+    passed="Sync quarantine: no upstream commits arrived since the last release ($(wc -l < "$CD_TMP/pulls" | tr -d ' ') merged pull requests looked at).
 "
   fi
   printf '%s' "$passed"

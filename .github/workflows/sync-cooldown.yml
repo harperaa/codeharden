@@ -1,24 +1,27 @@
-name: Sync cooldown report
+name: Sync quarantine report
 
-# Shows the 48-hour cooldown of upstream changes on the pull requests it applies to
-# (docs/codeharden-sync-cooldown.md).
+# Shows where a sync of upstream changes stands, on the pull requests the 48-hour quarantine
+# applies to (docs/codeharden-sync-cooldown.md).
 #
-# This fork's own workflow. Upstream code reaches users only after it was approved and then
-# waited 48 hours. For every open pull request into the working branch that brings upstream
-# commits (a `sync/...` branch, or any other branch that carries upstream commits the working
-# branch lacks) this workflow writes the commit status "Sync cooldown" on the head commit:
-#   pending  approved and waiting; the text says until when ("Cooling down until 2026-01-07
-#            14:55 UTC (approved 2026-01-05 14:55 UTC). Expected. Not a CI check."), or on hold
+# This fork's own workflow. An upstream commit is processed only once it has been on
+# upstream's branch for 48 hours; the second review's approval is then the last gate before
+# the sync workflow merges it, on its next run. For every open pull request into the working
+# branch that brings upstream commits (a `sync/...` branch, or any other branch that carries
+# upstream commits the working branch lacks) this workflow writes the commit status "Sync
+# quarantine" on the head commit:
+#   success  approved, nothing pushed since, and its upstream commit out of quarantine
+#            ("Ready: ..."), or "waived by the owner"
+#   pending  on hold, not approved, or an upstream commit still in quarantine (the text says
+#            until when); always ending "Not a CI check."
 #   failure  something was pushed after the approval: review again and re-apply the label
-#   success  the 48 hours are over and nothing was pushed since, or "waived by the owner"
 # A pull request that brings no upstream commits gets no status and is not touched.
 #
 # A `sync/...` pull request gets its first status when it is approved, not before. The second
 # review approves a sync only when every check on its head has finished and passed; a status
 # that can't be green before the approval would keep that review from ever approving. Once a
 # head has the status it is kept true (on hold, pushed after the approval, label taken off).
-# The status is a clock, not a CI check: nobody waits for it or tries to turn it green
-# (AGENTS.md, "The sync cooldown").
+# The status is not a CI check: nobody waits for it or tries to turn it green (AGENTS.md, "The
+# sync quarantine").
 #
 # It decides nothing itself. The rule is scripts/harden/sync-cooldown.sh, the same one the
 # sync workflow's merge job asks before it merges and scripts/harden/release.sh asks before it
@@ -27,10 +30,11 @@ name: Sync cooldown report
 # the rule again, from GitHub's own records, and never read the status.
 #
 # When it runs
-#   - every hour: this is how a pull request turns green by itself once its hours are over;
+#   - every hour: this is how a pull request turns green by itself once its upstream commit is
+#     out of quarantine;
 #   - when a label is added to or removed from a pull request: the approval, a hold;
-#   - when a "Waive sync cooldown" run has finished;
-#   - by hand (Actions > Sync cooldown report > Run workflow).
+#   - when a "Waive sync quarantine" run has finished;
+#   - by hand (Actions > Sync quarantine report > Run workflow).
 # A new head commit has no status until the next of these: a moved head never inherits green.
 #
 # Security of this workflow
@@ -57,7 +61,7 @@ on:
   schedule:
     - cron: "43 * * * *"
   workflow_run:
-    workflows: ["Waive sync cooldown"]
+    workflows: ["Waive sync quarantine"]
     types: [completed]
   workflow_dispatch:
 
@@ -115,7 +119,7 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
           git fetch --quiet --no-tags origin "refs/heads/${branch}:refs/sync/target"
           mkdir -p "$RUNNER_TEMP/harden"
-          for script in fork-config.sh sync-cooldown.sh sync-cooldown-report.sh sync-waiver.sh; do
+          for script in fork-config.sh sync-cooldown.sh upstream-quarantine.sh sync-cooldown-report.sh sync-waiver.sh; do
             git show "refs/sync/target:scripts/harden/${script}" > "$RUNNER_TEMP/harden/${script}"
           done
           # harden-scripts:end
@@ -132,5 +136,5 @@ jobs:
           code=0
           bash "$RUNNER_TEMP/harden/sync-cooldown-report.sh" pull-request "$PR_NUMBER" || code=$?
           if [ "$code" != 0 ] && [ "$code" != 1 ]; then
-            echo "::warning::The cooldown of pull request #${PR_NUMBER} couldn't be evaluated on this event; the hourly run looks at it again."
+            echo "::warning::The rule for pull request #${PR_NUMBER} couldn't be evaluated on this event; the hourly run looks at it again."
           fi

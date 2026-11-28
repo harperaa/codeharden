@@ -1,17 +1,21 @@
-name: Waive sync cooldown
+name: Waive sync quarantine
 # The run's title is the waiver's text: scripts/harden/sync-cooldown.sh finds a waiver by
 # exactly this title (a test keeps the two the same). Don't reword it.
-run-name: "Waive sync cooldown: upstream ${{ inputs.upstream }}, pull request ${{ inputs.pull-request || 'none' }}, commit ${{ inputs.commit }}"
+run-name: "Waive sync quarantine: upstream ${{ inputs.upstream }}, pull request ${{ inputs.pull-request || 'none' }}, commit ${{ inputs.commit }}"
 
-# Lets one upstream commit ship before its 48 hours are over (docs/codeharden-sync-cooldown.md).
+# Lets one sync be merged and released although the rule does not hold for it, typically
+# before its upstream commit has been on upstream's branch for 48 hours
+# (docs/codeharden-sync-cooldown.md).
 #
-# This fork's own workflow, and the only way around the cooldown. Upstream changes are merged
-# 48 hours after they are approved; the sync workflow's merge job, the pull request's "Sync
-# cooldown" status and scripts/harden/release.sh all ask one rule
+# This fork's own workflow, and the only way around the rule in code. An upstream commit is
+# merged and released only once it has been on upstream's branch for 48 hours and the second
+# review approved its sync; the sync workflow's merge job, the pull request's "Sync
+# quarantine" status and scripts/harden/release.sh all ask one rule
 # (scripts/harden/sync-cooldown.sh) and none of them has a switch. When the owner decides
 # that a change can't wait (a security fix, say), they run this workflow. It never starts by
-# itself: a person runs it (Actions > Waive sync cooldown > Run workflow, on the default
-# branch).
+# itself: a person runs it (Actions > Waive sync quarantine > Run workflow, on the default
+# branch). The reviews keep the quarantine too, before a sync exists; the owner tells them
+# in their own sessions, which this workflow does not do.
 #
 #   upstream      the upstream commit to waive, its full id: the newest upstream commit the
 #                 sync brings.
@@ -48,7 +52,7 @@ run-name: "Waive sync cooldown: upstream ${{ inputs.upstream }}, pull request ${
 #          required reviewers, or with none who may waive; open to other branches; or with
 #          the administrators' bypass on), when the upstream commit is not upstream's, or
 #          when the commit is not the pull request's head, does not bring exactly that
-#          upstream commit, or has already waited. Says what approving would waive.
+#          upstream commit, or already meets the rule. Says what approving would waive.
 #   waive  in the environment `sync-waiver`: waits for the approval. Then it checks that
 #          GitHub recorded an approval by someone who may waive and that the pull request's
 #          head is still that commit. When it fails, the run failed, and a failed run is no
@@ -73,7 +77,7 @@ on:
   workflow_dispatch:
     inputs:
       upstream:
-        description: The upstream commit to waive the cooldown for (its full 40-character id)
+        description: The upstream commit to waive the quarantine for (its full 40-character id)
         required: true
         type: string
       pull-request:
@@ -134,7 +138,7 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
           git fetch --quiet --no-tags origin "refs/heads/${branch}:refs/sync/target"
           mkdir -p "$RUNNER_TEMP/harden"
-          for script in fork-config.sh sync-cooldown.sh sync-cooldown-report.sh sync-waiver.sh; do
+          for script in fork-config.sh sync-cooldown.sh upstream-quarantine.sh sync-cooldown-report.sh sync-waiver.sh; do
             git show "refs/sync/target:scripts/harden/${script}" > "$RUNNER_TEMP/harden/${script}"
           done
           # harden-scripts:end
@@ -174,7 +178,7 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
           git fetch --quiet --no-tags origin "refs/heads/${branch}:refs/sync/target"
           mkdir -p "$RUNNER_TEMP/harden"
-          for script in fork-config.sh sync-cooldown.sh sync-cooldown-report.sh sync-waiver.sh; do
+          for script in fork-config.sh sync-cooldown.sh upstream-quarantine.sh sync-cooldown-report.sh sync-waiver.sh; do
             git show "refs/sync/target:scripts/harden/${script}" > "$RUNNER_TEMP/harden/${script}"
           done
           # harden-scripts:end
