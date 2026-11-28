@@ -214,6 +214,7 @@ const ALLOWED = [
   // --- the sandbox image
   ["apps/server/src/execution/docker/args.ts", /^\s*"codeden",$/, WHY.sandbox],
   ["apps/server/src/execution/docker/image.ts", /\{ name: "codeden", version, private: true,/, WHY.sandbox],
+  ["apps/server/src/harden/sandboxes/backend.ts", /^export const SANDBOX_CLI = "codeden";$/, `${WHY.sandbox}. A cloud sandbox's image is made the same way, from this build's bundle (docs/codeharden-cloud-sandboxes.md §5.4)`],
   // --- upstream's manifest and publish step
   ["apps/cli/package.json", /"name": "codeden"|"codeden": "\.\/dist\/cli\.js"|github\.com\/leonvanzyl\/codeden(?:\.git|\/issues)"/, WHY.upstreamPack],
   ["apps/cli/scripts/copy-readme.mjs", /(?:REPO|RAW) = "https:\/\/(?:github\.com|raw\.githubusercontent\.com)\/leonvanzyl\/codeden(?:\/main)?"/, WHY.upstreamPack],
@@ -466,6 +467,14 @@ const CALL_SITES = [
   ["apps/server/src/services/factory/hold.ts", "the project manager releases only a hold it placed itself, and holding an issue a person holds doesn't make the hold its own", holds('if (by === "pm" && labelled && !own) {'), holds('if (by === "pm" && issue.labels.includes(FACTORY_HOLD_LABEL) && !own) {'), holds('const own = held.some((h) => h.issueNumber === issue.number && h.by === "pm");'), holds('const own = loop.holds.some((h) => h.issueNumber === issue.number && h.by === "pm");')],
   ["apps/server/src/mcp/tools/pm/github.ts", "the project manager's triage tool neither puts nor takes the hold label", holds("if (named.some((label) => label.trim().toLowerCase() === FACTORY_HOLD_LABEL)) {")],
   ["apps/server/src/services/updates/installer.ts", "the update install keeps a person's npm settings that only restrict versions and sources (and not `ignore_scripts`, which would leave native modules unbuilt)", holds('"min_release_age",'), holds('"before",'), holds('"allow_git",'), lacks('"ignore_scripts",')],
+  // --- cloud sandboxes (docs/codeharden-cloud-sandboxes.md §2): the fork's backends beside upstream's, one line each; apps/server/test/harden-sandboxes.test.ts runs them
+  ["packages/contracts/src/execution.ts", "projects may run on the fork's cloud backends, and a sandbox's reference is Docker's or the fork's", holds('z.enum(["local", "docker", ...HARDEN_SANDBOX_BACKEND_IDS])'), holds('SandboxRef = z.discriminatedUnion("backend", [DockerSandboxRef, HardenSandboxRef])')],
+  ["packages/contracts/src/runners.ts", "runner records and the runner's `--backend` accept the fork's cloud backends", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
+  ["packages/contracts/src/index.ts", "exports the cloud sandbox contracts", /export \* from "\.\/harden-sandboxes"/, /export \* from "\.\/harden-sandboxes-status"/],
+  ["apps/server/src/db/schema-core.ts", "a project's stored backend is typed as the widened enum (a type only: no migration)", holds(".$type<ProjectExecutionBackend>()")],
+  ["apps/server/src/server.ts", "upstream's SandboxService is built through the fork's wrapper, which adds the cloud backends", holds("const sandboxes = hardenSandboxes({"), holds("hardenHome: paths.home,")],
+  ["packages/contracts/test/execution.test.ts", "upstream's pin of the project backends names the fork's too", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
+  ["packages/contracts/test/runners.test.ts", "upstream's pin of the runner backends names the fork's too", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

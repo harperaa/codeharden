@@ -44,6 +44,8 @@ export * from "./harden-brand";
 export * from "./harden-channel";
 export * from "./harden-defaults";
 export * from "./harden-mark";
+export * from "./harden-sandboxes";
+export * from "./harden-sandboxes-status";
 export * from "./harden-sync-automations";
 export * from "./harden-version";
 export * from "./hook-output";

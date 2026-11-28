@@ -14,7 +14,7 @@ import { type Database, openDatabase } from "./db/client";
 import { EventStore } from "./events/store";
 import type { ExecutionBackend } from "./execution/backend";
 import { DockerBackend } from "./execution/docker/backend";
-import { SandboxService } from "./execution/sandboxes";
+import { hardenSandboxes } from "./harden/sandboxes/wrapper";
 import { writeJsonFile } from "./json-file";
 import { createMcpHandler } from "./mcp/endpoint";
 import { NetworkAccess } from "./network/access";
@@ -225,7 +225,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       : (opts.secrets ?? (await createSecretStore(log)));
   const builtin = opts.builtinProviders ?? process.env.CODEDEN_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
-  const sandboxes = new SandboxService({
+  const sandboxes = hardenSandboxes({
+    hardenHome: paths.home,
     db: database.db,
     hub: runners,
     docker:

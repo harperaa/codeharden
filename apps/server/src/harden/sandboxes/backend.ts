@@ -1,0 +1,186 @@
+import {
+  type BackendStatus,
+  BackendStatusCode,
+  type CloudBackendId,
+  type CloudBackendStatus,
+  type CloudSandboxSummary,
+  CODEDEN_VERSION,
+  HARDEN_APP_SLUG,
+  type HardenSandboxRef,
+  hardenSandboxRefFor,
+  type SandboxRef,
+  type SandboxSize,
+  type SandboxSpec,
+  type SandboxSummary,
+} from "@codeden/contracts";
+import { BackendError, type ExecutionBackend } from "../../execution/backend";
+import type { ExecLinkConfig } from "../../runner/transport-exec";
+import type { CloudSandboxDriver } from "./driver";
+
+/** Labels every cloud sandbox gets, so this install finds its sandboxes again. */
+export const SANDBOX_LABELS = {
+  record: `${HARDEN_APP_SLUG}.record`,
+  session: `${HARDEN_APP_SLUG}.session`,
+  project: `${HARDEN_APP_SLUG}.project`,
+  version: `${HARDEN_APP_SLUG}.version`,
+} as const;
+
+/**
+ * The command names inside a sandbox: the runner bundle's own, as in upstream's Docker image
+ * (`execution/docker/args.ts`). The sandbox's image is made from this build's bundle.
+ */
+export const SANDBOX_CLI = "codeden";
+export const SANDBOX_RUNNER = `${SANDBOX_CLI}-runner`;
+
+/** The smallest size that fits `cpus` and `memoryMb`, else the largest the backend offers. */
+export function sizeFor(sizes: SandboxSize[], cpus: number, memoryMb: number): SandboxSize {
+  const fits = sizes.find((s) => s.vcpus >= cpus && s.memoryMb >= memoryMb);
+  const largest = sizes.at(-1);
+  const size = fits ?? largest;
+  if (!size) throw new BackendError("The backend offers no sandbox size");
+  return size;
+}
+
+/** A cloud status as upstream's `BackendStatus`: a code upstream doesn't know is `detect_failed`. */
+export function asBackendStatus(status: CloudBackendStatus): BackendStatus {
+  const known = BackendStatusCode.safeParse(status.code);
+  return { ...status, code: known.success ? known.data : "detect_failed" };
+}
+
+/** A cloud sandbox's state in upstream's terms (`SandboxState`); null when it is gone. */
+function sandboxState(summary: CloudSandboxSummary | null): SandboxSummary["state"] | null {
+  if (!summary || summary.state === "gone") return null;
+  if (summary.state === "running") return "running";
+  if (summary.state === "stopped" || summary.state === "failed") return "exited";
+  return "other";
+}
+
+/**
+ * Upstream's `ExecutionBackend`, unchanged, over a `CloudSandboxDriver` (design §3): a sandbox
+ * is made with `create`, and the whole runner is started in it with `start`; the link is the
+ * runner-link command run through the driver's `exec`. Generic: nothing here names a provider.
+ */
+export class CloudExecutionBackend implements ExecutionBackend {
+  readonly id: CloudBackendId;
+
+  constructor(
+    readonly driver: CloudSandboxDriver,
+    private readonly opts: { fake: boolean; log?: (message: string) => void },
+  ) {
+    this.id = driver.id;
+  }
+
+  /** The driver's status; a backend without a full-duplex link is never offered. */
+  async cloudStatus(): Promise<CloudBackendStatus> {
+    const status = await this.driver.test();
+    if (status.available && !this.driver.capabilities().stdioLink) {
+      return {
+        ...status,
+        available: false,
+        code: "detect_failed",
+        reason: "This backend can't hold a link open to a sandbox's runner",
+      };
+    }
+    return status;
+  }
+
+  async detect(): Promise<BackendStatus> {
+    return asBackendStatus(await this.cloudStatus());
+  }
+
+  prepare(onProgress?: (line: string) => void): Promise<{ image: string }> {
+    return this.driver.prepare(onProgress ?? (() => undefined));
+  }
+
+  /** The runner's command line in a sandbox: its home there, this backend's id, no real CLIs. */
+  runnerCommand(name: string, fake: boolean): string[] {
+    const home = this.driver.runnerHome(name);
+    return [
+      SANDBOX_RUNNER,
+      "--home",
+      home,
+      "--backend",
+      this.id,
+      "--no-builtin",
+      ...(fake ? ["--fake"] : []),
+    ];
+  }
+
+  async provision(spec: SandboxSpec): Promise<SandboxRef> {
+    const size = sizeFor(this.driver.capabilities().sizes, spec.cpus, spec.memoryMb);
+    const { name } = await this.driver.create({
+      recordId: spec.recordId,
+      sessionId: spec.sessionId,
+      projectId: spec.projectId,
+      image: spec.image,
+      size,
+      region: null,
+      labels: {
+        [SANDBOX_LABELS.record]: spec.recordId,
+        [SANDBOX_LABELS.session]: spec.sessionId,
+        [SANDBOX_LABELS.project]: spec.projectId,
+        [SANDBOX_LABELS.version]: CODEDEN_VERSION,
+      },
+      fake: spec.fake,
+    });
+    try {
+      await this.driver.start(name, this.runnerCommand(name, spec.fake));
+    } catch (error) {
+      await this.driver.remove(name).catch(() => undefined);
+      throw error;
+    }
+    this.opts.log?.(`${this.id}: started ${name} for session ${spec.sessionId}`);
+    return hardenSandboxRefFor(this.id, name);
+  }
+
+  /** The cloud member of a `SandboxRef`; a Docker one is refused (it isn't this backend's). */
+  private ref(ref: SandboxRef): HardenSandboxRef {
+    if (ref.backend !== this.id) {
+      throw new BackendError(`${ref.container} isn't a sandbox of this backend`);
+    }
+    return ref as HardenSandboxRef;
+  }
+
+  openLink(ref: SandboxRef): ExecLinkConfig {
+    const { container: name } = this.ref(ref);
+    const home = this.driver.runnerHome(name);
+    return {
+      kind: "exec",
+      start: () => this.driver.exec(name, [SANDBOX_CLI, "runner-link", "--home", home]),
+    };
+  }
+
+  async state(ref: SandboxRef): Promise<SandboxSummary["state"] | null> {
+    return sandboxState(await this.driver.get(this.ref(ref).container));
+  }
+
+  /** Resume a stopped sandbox, then start its runner again: a resume brings back no process. */
+  async start(ref: SandboxRef): Promise<void> {
+    const { container: name } = this.ref(ref);
+    await this.driver.resume(name);
+    await this.driver.start(name, this.runnerCommand(name, this.opts.fake));
+  }
+
+  async stop(ref: SandboxRef): Promise<void> {
+    await this.driver.stop(this.ref(ref).container);
+  }
+
+  async remove(ref: SandboxRef): Promise<void> {
+    const { container: name } = this.ref(ref);
+    await this.driver.remove(name);
+    this.opts.log?.(`${this.id}: removed ${name}`);
+  }
+
+  async list(): Promise<SandboxSummary[]> {
+    const sandboxes = await this.driver.list();
+    return sandboxes.map((s) => ({
+      container: s.name,
+      volume: hardenSandboxRefFor(this.id, s.name).volume,
+      sessionId: s.sessionId,
+      projectId: s.projectId,
+      recordId: s.recordId,
+      version: s.version,
+      state: sandboxState(s) ?? "other",
+    }));
+  }
+}
