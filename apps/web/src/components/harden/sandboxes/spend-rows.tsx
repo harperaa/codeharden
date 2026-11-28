@@ -1,0 +1,91 @@
+import type { CloudBackendSettings, HardenBackendSpend } from "@codeden/contracts";
+import { NumberField } from "@/components/common/number-field";
+import { SettingRow } from "@/components/settings/settings-ui";
+import { cn } from "@/lib/utils";
+
+const field = { wrapperClassName: "w-24", className: "h-8 text-xs" };
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+/** "$6.42 of $20.00 this month (estimated)", or why it can't be told. */
+export function spendText(spend: HardenBackendSpend): string {
+  if (spend.monthUsd === null) return spend.reason ?? "This month's spending can't be counted";
+  if (spend.capUsd === null) return `${usd(spend.monthUsd)} this month (estimated), no cap`;
+  return `${usd(spend.monthUsd)} of ${usd(spend.capUsd)} this month (estimated)`;
+}
+
+/**
+ * A backend's spending rows on the Sandboxes page (design §14, question 3): the month so far
+ * against the cap, the monthly cap and the per-session hourly warning. Raising either, or
+ * clearing it, is this computer only (the server refuses another device's); lowering is open.
+ */
+export function SpendRows({
+  settings,
+  spend,
+  remote,
+  onChange,
+}: {
+  settings: CloudBackendSettings;
+  spend: HardenBackendSpend | undefined;
+  remote: boolean;
+  onChange: (patch: Partial<CloudBackendSettings>) => void;
+}) {
+  const refused = spend?.state === "reached" || spend?.state === "unknown";
+  const onlyLower = remote ? " From another device it can only be lowered." : "";
+  return (
+    <>
+      <SettingRow
+        label="This month"
+        help={
+          refused ? (
+            <span data-testid="sandbox-spend-reason">{spend?.reason}</span>
+          ) : (
+            "From the compute ledger: usage the provider reports, priced from a dated table."
+          )
+        }
+      >
+        <span
+          data-testid="sandbox-spend"
+          data-state={spend?.state ?? "unknown"}
+          className={cn(
+            "text-xs tabular-nums",
+            refused && "font-medium text-destructive",
+            spend?.state === "warning" && "text-status-waiting",
+          )}
+        >
+          {spend ? spendText(spend) : "Checking…"}
+        </span>
+      </SettingRow>
+      <SettingRow
+        label="Monthly spending cap ($)"
+        help={`At the cap no new sandbox starts and idle ones stop; a running turn finishes. Empty: no cap.${onlyLower}`}
+      >
+        <NumberField
+          {...field}
+          optional
+          decimal
+          min={1}
+          max={100_000}
+          aria-label="Monthly spending cap in dollars"
+          value={settings.monthlyCapUsd}
+          onChange={(monthlyCapUsd) => onChange({ monthlyCapUsd })}
+        />
+      </SettingRow>
+      <SettingRow
+        label="Warn at ($ an hour)"
+        help={`A session's timeline is warned once its sandbox costs this much an hour. Empty: no warning.${onlyLower}`}
+      >
+        <NumberField
+          {...field}
+          optional
+          decimal
+          min={0.01}
+          max={10_000}
+          aria-label="Hourly cost warning in dollars"
+          value={settings.hourlyWarnUsd}
+          onChange={(hourlyWarnUsd) => onChange({ hourlyWarnUsd })}
+        />
+      </SettingRow>
+    </>
+  );
+}

@@ -10,6 +10,7 @@ import {
   type UnpushedWork,
 } from "@codeden/contracts";
 import type { HardenSandboxesApi } from "../harden-sandboxes-api";
+import { mockComputeReport, mockSandboxStats, mockSpend, withSpendingCap } from "./harden-compute";
 import {
   MOCK_PLACE_DOCKER,
   MOCK_PLACE_HERE,
@@ -97,6 +98,10 @@ export function mockLiveSandbox(over: Partial<HardenLiveSandbox> = {}): HardenLi
     costUsd: 0.31,
     costSource: "estimated",
     version: "0.7.12",
+    runStartedAt: ago(125),
+    wallMs: 125 * MINUTE,
+    activeCpuMs: 18 * MINUTE,
+    stoppedBecause: null,
     ...over,
   };
 }
@@ -132,6 +137,10 @@ export function mockHardenSandboxesApi(): HardenSandboxesApi {
       createdAt: ago(26 * 60),
       runExpiresAt: null,
       costUsd: 0.12,
+      runStartedAt: null,
+      wallMs: 24 * MINUTE,
+      activeCpuMs: 3 * MINUTE,
+      stoppedBecause: "Stopped while idle",
     }),
   ];
 
@@ -190,6 +199,8 @@ export function mockHardenSandboxesApi(): HardenSandboxesApi {
         state: off ? "off" : "not_set_up",
         status,
         testedAt: null,
+        spend: mockSpend(info.settings.monthlyCapUsd),
+        running: live.filter((s) => s.state === "running").length,
       };
     }
     if (test || !lastTest) lastTest = { status: check(), at: new Date().toISOString() };
@@ -199,7 +210,14 @@ export function mockHardenSandboxesApi(): HardenSandboxesApi {
       : status.code === "signed_out"
         ? "signed_out"
         : "failed";
-    return { backend: MOCK_SANDBOX_BACKEND, state, status, testedAt: at };
+    return {
+      backend: MOCK_SANDBOX_BACKEND,
+      state,
+      status,
+      testedAt: at,
+      spend: mockSpend(info.settings.monthlyCapUsd),
+      running: live.filter((s) => s.state === "running").length,
+    };
   };
 
   const list = () => ({ remote: false, sandboxes: live, problems: [] });
@@ -208,7 +226,10 @@ export function mockHardenSandboxesApi(): HardenSandboxesApi {
   const places = () => [
     MOCK_PLACE_HERE,
     MOCK_PLACE_DOCKER,
-    mockCloudPlaceFrom(info, backendStatus(false)),
+    withSpendingCap(
+      mockCloudPlaceFrom(info, backendStatus(false)),
+      mockSpend(info.settings.monthlyCapUsd),
+    ),
   ];
   const nextFor = (projectId: string) => {
     const placements = places();
@@ -257,6 +278,7 @@ export function mockHardenSandboxesApi(): HardenSandboxesApi {
         networkPolicy: "none",
       },
       backends: [backendStatus(false)],
+      ledger: { state: "ok", reason: null },
     }),
     test: async () => backendStatus(true),
     sandboxes: async () => list(),
@@ -292,6 +314,13 @@ export function mockHardenSandboxesApi(): HardenSandboxesApi {
       next: nextFor("p-storefront"),
       pageDefault: defaultBackend,
     }),
+    compute: async (query) => mockComputeReport(query),
+    stats: async (sessionId) =>
+      mockSandboxStats(
+        sessionId,
+        live.some((s) => s.sessionId === sessionId && s.state === "running"),
+      ),
+    startNewLedger: async () => ({ state: "ok", reason: null }),
   };
 }
 

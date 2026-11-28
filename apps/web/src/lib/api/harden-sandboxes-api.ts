@@ -1,6 +1,9 @@
 import {
   type CloudBackendId,
   DeleteHardenSandboxResult,
+  type HardenComputeQuery,
+  HardenComputeReport,
+  HardenLedgerStatus,
   type HardenLiveSandbox,
   HardenLiveSandboxes,
   HardenPlacements,
@@ -9,6 +12,7 @@ import {
   HardenSandboxesSettingsView,
   HardenSandboxesStatus,
   type HardenSandboxSecretKey,
+  HardenSandboxStats,
   HardenSessionPlacement,
   type SetHardenSandboxesSettings,
 } from "@codeden/contracts";
@@ -39,6 +43,12 @@ export interface HardenSandboxesApi {
   placements(query: HardenPlacementsQueryInit): Promise<HardenPlacements>;
   /** Where a session runs, and the places its project's next sessions can start (§8.2). */
   sessionPlacement(sessionId: string): Promise<HardenSessionPlacement>;
+  /** What sandboxes cost in a range (the Usage page's compute section, §10.3); estimated. */
+  compute(query: HardenComputeQuery): Promise<HardenComputeReport>;
+  /** A session's sandbox's live CPU, memory and disk; never wakes a stopped one (§10.2). */
+  stats(sessionId: string): Promise<HardenSandboxStats>;
+  /** Set an unreadable or missing compute ledger aside and start a new one. This computer only. */
+  startNewLedger(): Promise<HardenLedgerStatus>;
 }
 
 export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
@@ -71,5 +81,16 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
       http.get(`${base}/sessions/${encodeURIComponent(sessionId)}`, (v) =>
         HardenSessionPlacement.parse(v),
       ),
+    compute: ({ from, to, projectId }) => {
+      const params = new URLSearchParams({ from, to });
+      if (projectId) params.set("projectId", projectId);
+      return http.get(`${base}/compute?${params}`, (v) => HardenComputeReport.parse(v));
+    },
+    stats: (sessionId) =>
+      http.get(`${base}/sessions/${encodeURIComponent(sessionId)}/stats`, (v) =>
+        HardenSandboxStats.parse(v),
+      ),
+    startNewLedger: () =>
+      http.post(`${base}/ledger/start-over`, {}, (v) => HardenLedgerStatus.parse(v)),
   };
 }

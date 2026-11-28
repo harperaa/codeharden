@@ -500,6 +500,17 @@ const CALL_SITES = [
   ["apps/web/src/components/thread/thread-header.tsx", "the session header's chip for a session in a sandbox", holds('<SandboxChip session={session} className="hidden @[40rem]:inline-flex" />')],
   ["apps/web/src/lib/new-session.ts", "a draft's start request carries the place the picker shows", holds("...hardenPlacementRequest(projectId),")],
   ["apps/web/src/components/project/use-start-draft.ts", "a draft that started its session forgets its place, so the next draft starts at the default", holds("resetPlacementDraft(projectId);")],
+  // --- lifecycle, live stats and the compute ledger (docs/codeharden-cloud-sandboxes.md §10); apps/server/test/harden-sandboxes-lifecycle.test.ts, -spend.test.ts and -ledger.test.ts, apps/runner/test/harden-stats.test.ts and apps/web/test/harden-sandboxes-cost.test.tsx run them
+  ["packages/contracts/src/index.ts", "exports the compute ledger's and the live stats' contracts", /export \* from "\.\/harden-sandboxes-usage"/, /export \* from "\.\/harden-sandboxes-stats"/],
+  ["packages/contracts/src/runner/commands.ts", "the runner's `harden.stats` command and its result", holds("...HardenRunnerCommands,"), holds("...HardenRunnerCommandResults,")],
+  ["apps/runner/src/commands.ts", "the runner answers `harden.stats` from its cgroup, /proc and disk", holds('case "harden.stats":'), holds("return readHardenStats(core.home);")],
+  ["apps/server/src/server.ts", "the cloud sandboxes' lifecycle (idle stop, run caps, the sweep, the compute ledger's booking) starts and stops with the server", holds("const hardenLifecycle = startHardenSandboxLifecycle({"), holds("viewers: (sessionId) => browserBridge.viewerCount(sessionId),"), holds("hardenLifecycle.stop();")],
+  ["apps/server/src/services/sessions/session-service.ts", "a start past a backend's concurrency cap waits in `queued`, and a message wakes a stopped sandbox", holds("const queued = queuedBehind.length > 0 || placed.queued;"), holds("await hardenWake(this.deps.sandboxes, id);")],
+  ["apps/server/src/services/sessions/lifecycle.ts", "a queued session that would run in a cloud sandbox starts only under its backend's concurrency cap", holds("if (blockers.length === 0 && hardenMayStart(this.deps.db, session)) {")],
+  ["apps/server/src/realtime/terminals.ts", "a new terminal wakes a stopped sandbox", holds("await hardenWake(this.deps.runners, query.sessionId);")],
+  ["apps/server/src/routes/session-files.ts", "the files panel wakes a stopped sandbox", holds('await hardenWake(s.sandboxes, c.req.param("id"));')],
+  ["apps/server/src/services/usage/usage-service.ts", "budgets and factory limits count sandbox compute with tokens", holds("hardenComputeUsd(this.opts.db, { fromDay: start, projectId: b.projectId });"), holds("usd: t.costUsd + hardenComputeUsd(this.opts.db, { fromDay: day, projectId, sessionIds }),")],
+  ["apps/web/src/routes/reports/index.tsx", "the Usage page's compute section", holds("<HardenComputeSection query={query} />")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

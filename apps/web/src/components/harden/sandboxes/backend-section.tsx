@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
 import { CredentialRow } from "./credential-row";
 import { NetworkRows } from "./network-field";
+import { SpendRows } from "./spend-rows";
 import { SandboxStateBadge } from "./state-badge";
 import { checkedAgo, sandboxStatusKey } from "./use-sandboxes";
 
@@ -181,6 +182,7 @@ export function BackendSection({
             onChange={(idleStopMinutes) => onChange({ idleStopMinutes })}
           />
         </SettingRow>
+        <SpendRows settings={settings} spend={status?.spend} remote={remote} onChange={onChange} />
         <NetworkRows
           policy={capabilities.networkPolicy}
           network={settings.network}

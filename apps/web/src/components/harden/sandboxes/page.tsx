@@ -1,5 +1,6 @@
 import { PanelLoading } from "@/components/common/lazy-component";
 import { BackendSection } from "./backend-section";
+import { LedgerNotice } from "./ledger-notice";
 import { LiveSandboxesSection } from "./live-section";
 import { DefaultPlace, DockerSection, ProjectOverrides } from "./places";
 import { useSandboxSettings, useSandboxStatus, useSaveSandboxSettings } from "./use-sandboxes";
@@ -28,6 +29,7 @@ export function SandboxesPage() {
   if (!view) return <PanelLoading />;
   return (
     <div data-testid="harden-sandboxes">
+      <LedgerNotice ledger={status.data?.ledger} remote={view.remote} />
       <DefaultPlace view={view} onChange={save.setDefault} />
       <DockerSection docker={status.data?.docker} />
       {view.backends.map((info) => (
