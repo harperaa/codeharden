@@ -1,6 +1,6 @@
 # Cloud sandbox runners: phased plan
 
-> Status: **proposed 2026-11-28**. The phases of [codeharden-cloud-sandboxes.md](codeharden-cloud-sandboxes.md) (the design; section numbers below are its own), written as issue drafts for the PM to file. Each is one pull request into `harden`, well under 5,000 changed lines. C1–C5 need no account and no owner decision; everything testable runs in `pnpm test` with the Fake provider and the scripted fake driver, no network and no real timers.
+> Status: **in progress**. **Built: C1.** The phases of [codeharden-cloud-sandboxes.md](codeharden-cloud-sandboxes.md) (the design; section numbers below are its own), written as issue drafts. The owner asked for the whole feature to be reviewed working in one place, so the phases are built in order on one integration branch, `feature/cloud-sandboxes`, with one pull request into `harden` that stays a draft until the owner's review; each phase is its own commits there, well under 5,000 changed lines. C1–C5 need no account and no owner decision; everything testable runs in `pnpm test` with the Fake provider and the scripted fake driver, no network and no real timers.
 
 Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drift.test.mjs` for each upstream file it touches; adds a changelog fragment (`changes/<issue>-<slug>.md`) when users see it; keeps tokens and keys out of logs, events and the journal with a test that greps them; updates the design's status line and adds "Built in" notes to it.
 
@@ -12,20 +12,28 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 
 **Scope.**
 - Contracts (§3): `HARDEN_SANDBOX_BACKEND_IDS`, `CloudCapabilities`, `CloudBackendStatus`, `CloudSandboxSummary`, `CloudSandboxSpec`, `HardenSandboxRef`; round-trip tests.
-- Call sites: the fork ids spread into `ProjectExecutionBackend` and `RunnerBackendId`; `SandboxRef` as a union; `services/container.ts` wraps `SandboxService` with `hardenSandboxes(...)`.
+- Call sites: the fork ids spread into `ProjectExecutionBackend` and `RunnerBackendId`; `SandboxRef` as a union; `services/container.ts` wraps `SandboxService` with `hardenSandboxes(...)` (built in `server.ts`, see below).
 - `apps/server/src/harden/sandboxes/`: `CloudSandboxDriver`, `CloudExecutionBackend`, the registry, the wrapper (placement, reattach, release with upstream's unpushed-work check, `recordFor`), and `drivers/fake.ts` (in-process runner, its own home, capabilities set by tests), loaded only with the Fake provider.
 - The runner accepts `--backend` values from the widened enum.
 
 **Out of scope.** UI, settings file, lifecycle timers, real providers, credentials.
 
 **Acceptance criteria.**
-- [ ] A project set to the fake backend starts a Fake session in a fake sandbox: clone from a local bare repo, a turn, files, a checkpoint diff, an MCP call, `create_pull_request` to a test remote, all through the link.
-- [ ] Server restart: the session re-links to the same fake sandbox and resumes by `seq`.
-- [ ] Archive keeps a sandbox with unpushed work and removes a clean one (upstream's outcomes and messages).
-- [ ] Local and Docker sessions behave exactly as before (upstream's suites pass unchanged).
-- [ ] Nothing branches on a backend id where a capability exists (a test lists the fork's `=== "vercel-sandbox"` comparisons: none outside drivers).
+- [x] A project set to the fake backend starts a Fake session in a fake sandbox: clone from a local bare repo, a turn, files, a checkpoint diff, an MCP call, `create_pull_request` to a test remote, all through the link.
+- [x] Server restart: the session re-links to the same fake sandbox and resumes by `seq`.
+- [x] Archive keeps a sandbox with unpushed work and removes a clean one (upstream's outcomes and messages).
+- [x] Local and Docker sessions behave exactly as before (upstream's suites pass unchanged).
+- [x] Nothing branches on a backend id where a capability exists (a test lists the fork's `=== "vercel-sandbox"` comparisons: none outside drivers).
 
 **Size.** About 1,800–2,500 lines. **Depends on:** the design. **Needs the owner:** nothing.
+
+**Built in C1** (#64, PR #65; about 2,000 lines). All five criteria met. Where it differs from the scope above:
+- The wrapper is `HardenSandboxService extends SandboxService`, built by `hardenSandboxes(...)` in `server.ts`, not in `services/container.ts` (design §2).
+- The fake backend has an id of its own, `fake-sandbox`, so the id list has three entries; only a backend with a registered driver is listed or selectable.
+- `SandboxRef` is the union of `DockerSandboxRef` (upstream's, renamed in place) and `HardenSandboxRef`, which keeps upstream's `container` and `volume` field names.
+- Release reuses upstream's `checkClone`, `keptOutcome` and `deletedMessage` instead of a fork copy, so its messages say "container", as upstream's do.
+- Two upstream contract tests that pin the enums' `.options` exactly now name the fork's ids (each a `CALL_SITES` entry); every other upstream suite is unmodified.
+- The id scan covers all of `apps/server/src/harden/**` outside `drivers/` and asserts it finds the fake driver's own id, so it can't pass vacuously.
 
 ## C2. Settings › Sandboxes
 
