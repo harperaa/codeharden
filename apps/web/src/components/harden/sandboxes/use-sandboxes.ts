@@ -1,0 +1,125 @@
+import type {
+  CloudBackendId,
+  CloudBackendSettings,
+  HardenSandboxesSettingsView,
+  HardenSandboxProjectSettings,
+  SetHardenSandboxesSettings,
+} from "@codeden/contracts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { useClient } from "@/lib/api";
+
+/** The Sandboxes page's queries. */
+export const sandboxesKey = ["harden-sandboxes"] as const;
+export const sandboxSettingsKey = [...sandboxesKey, "settings"] as const;
+export const sandboxStatusKey = [...sandboxesKey, "status"] as const;
+export const liveSandboxesKey = [...sandboxesKey, "live"] as const;
+
+export function useSandboxSettings() {
+  const client = useClient();
+  return useQuery({
+    queryKey: sandboxSettingsKey,
+    queryFn: () => client.hardenSandboxes.settings(),
+  });
+}
+
+export function useSandboxStatus() {
+  const client = useClient();
+  return useQuery({ queryKey: sandboxStatusKey, queryFn: () => client.hardenSandboxes.status() });
+}
+
+export function useLiveSandboxes() {
+  const client = useClient();
+  return useQuery({
+    queryKey: liveSandboxesKey,
+    queryFn: () => client.hardenSandboxes.sandboxes(),
+    refetchInterval: 15_000,
+  });
+}
+
+/** What the page sends to save: every backend's and every project's settings as shown. */
+export function requestOf(view: HardenSandboxesSettingsView): SetHardenSandboxesSettings {
+  return {
+    defaultBackend: view.defaultBackend,
+    backends: Object.fromEntries(view.backends.map((b) => [b.backend, b.settings])),
+    projects: Object.fromEntries(view.projects.map((p) => [p.projectId, p.settings])),
+  };
+}
+
+/**
+ * Saving the settings. The page shows a change at once; the answer replaces it (another device's
+ * refusal puts back what the server has, with the reason). A change to a backend's settings
+ * can change its state, so its status is asked again.
+ */
+export function useSaveSandboxSettings() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (view: HardenSandboxesSettingsView) =>
+      client.hardenSandboxes.saveSettings(requestOf(view)),
+    onSuccess: (view) => {
+      queryClient.setQueryData(sandboxSettingsKey, view);
+      void queryClient.invalidateQueries({ queryKey: sandboxStatusKey });
+    },
+    onError: (e) => {
+      toast.error("Setting not saved", { description: e.message });
+      void queryClient.invalidateQueries({ queryKey: sandboxSettingsKey });
+    },
+  });
+  const apply = (change: (view: HardenSandboxesSettingsView) => HardenSandboxesSettingsView) => {
+    const current = queryClient.getQueryData<HardenSandboxesSettingsView>(sandboxSettingsKey);
+    if (!current) return;
+    const next = change(current);
+    queryClient.setQueryData(sandboxSettingsKey, next);
+    save.mutate(next);
+  };
+  return {
+    pending: save.isPending,
+    setDefault: (backend: HardenSandboxesSettingsView["defaultBackend"]) =>
+      apply((v) => ({ ...v, defaultBackend: backend })),
+    setBackend: (id: CloudBackendId, patch: Partial<CloudBackendSettings>) =>
+      apply((v) => ({
+        ...v,
+        backends: v.backends.map((b) =>
+          b.backend === id ? { ...b, settings: { ...b.settings, ...patch } } : b,
+        ),
+      })),
+    setProject: (projectId: string, patch: Partial<HardenSandboxProjectSettings>) =>
+      apply((v) => ({
+        ...v,
+        projects: v.projects.map((p) =>
+          p.projectId === projectId ? { ...p, settings: { ...p.settings, ...patch } } : p,
+        ),
+      })),
+  };
+}
+
+/** "2 h", "1 d", "20 min": how long ago `since` was. */
+export function age(since: string | null, now = Date.now()): string {
+  if (!since) return "—";
+  return span(now - Date.parse(since));
+}
+
+/** "21 h 40 min": how long until `until`; "—" without one or once it passed. */
+export function timeLeft(until: string | null, now = Date.now()): string {
+  if (!until) return "—";
+  const ms = Date.parse(until) - now;
+  if (ms <= 0) return "—";
+  const minutes = Math.floor(ms / 60_000);
+  const hours = Math.floor(minutes / 60);
+  if (hours === 0) return `${minutes} min`;
+  return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
+}
+
+function span(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h`;
+  return `${Math.floor(hours / 24)} d`;
+}
+
+/** Memory as the page shows it: "4 GB", "512 MB". */
+export function memory(mb: number): string {
+  return mb >= 1024 ? `${Math.round((mb / 1024) * 10) / 10} GB` : `${mb} MB`;
+}

@@ -477,6 +477,10 @@ const CALL_SITES = [
   ["packages/contracts/src/api.ts", "the keychain can keep the cloud backends' credentials", holds("...HARDEN_SANDBOX_SECRET_KEYS,")],
   ["apps/server/src/routes/system.ts", "upstream's secrets routes neither set, remove nor list a cloud backend's credential (only the Sandboxes page's routes, on this computer, do)", holds("if (!key.success || isHardenSandboxSecretKey(key.data)) {"), holds(".filter((key) => !isHardenSandboxSecretKey(key))")],
   ["apps/server/src/routes/api.ts", "the Sandboxes page's routes", holds('.route("/harden/sandboxes", hardenSandboxRoutes(s))')],
+  ["apps/web/src/routes/settings.tsx", "the Sandboxes page in the app's settings (its code loads on demand)", /^ {2}hardenSandboxesSection,$/m],
+  ["apps/web/src/lib/api/client.ts", "the web client has the Sandboxes page's calls", holds("readonly hardenSandboxes: HardenSandboxesApi;")],
+  ["apps/web/src/lib/api/http-client.ts", "the web client's Sandboxes page calls", holds("hardenSandboxes: httpHardenSandboxesApi(http),")],
+  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Sandboxes page", holds("hardenSandboxes: mockHardenSandboxesApi(),")],
   ["packages/contracts/test/execution.test.ts", "upstream's pin of the project backends names the fork's too", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
   ["packages/contracts/test/runners.test.ts", "upstream's pin of the runner backends names the fork's too", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too

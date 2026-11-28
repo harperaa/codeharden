@@ -1,0 +1,265 @@
+import {
+  type CloudBackendStatus,
+  type CloudCapabilities,
+  defaultCloudBackendSettings,
+  type HardenLiveSandbox,
+  type HardenSandboxBackendInfo,
+  type HardenSandboxBackendStatus,
+  type HardenSandboxesSettingsView,
+  type HardenSandboxesStatus,
+  type UnpushedWork,
+} from "@codeden/contracts";
+import type { HardenSandboxesApi } from "../harden-sandboxes-api";
+
+/**
+ * The Sandboxes page in the mock client (`VITE_CODEDEN_MOCK=1` and the page's tests): one
+ * scripted cloud backend that wants a test token, Docker running, and two sandboxes. A token
+ * holding "wrong" is refused (signed out) and one holding "unreachable" fails the check, so
+ * every state the page shows can be reached by hand.
+ */
+
+export const MOCK_SANDBOX_BACKEND = "fake-sandbox" as const;
+
+export const MOCK_SANDBOX_CAPABILITIES: CloudCapabilities = {
+  stdioLink: true,
+  maxRunMs: 24 * 60 * 60_000,
+  extendRun: true,
+  stopKeeps: "disk",
+  snapshots: true,
+  fork: false,
+  usage: { activeCpu: "after-run", memory: "after-run", network: "after-run", cost: "none" },
+  processLogs: true,
+  publicPorts: { max: 2, providerAuth: false },
+  networkPolicy: "allow-list",
+  credentialInjection: false,
+  regions: [
+    { id: "iad1", label: "Washington, D.C." },
+    { id: "fra1", label: "Frankfurt" },
+  ],
+  sizes: [
+    { id: "small", vcpus: 2, memoryMb: 4096, label: "2 vCPU, 4 GB" },
+    { id: "large", vcpus: 8, memoryMb: 16384, label: "8 vCPU, 16 GB" },
+  ],
+  arch: "x64",
+};
+
+/** The scripted backend as the page shows it, before anything was set. */
+export function mockSandboxBackendInfo(
+  over: Partial<HardenSandboxBackendInfo> = {},
+): HardenSandboxBackendInfo {
+  return {
+    backend: MOCK_SANDBOX_BACKEND,
+    label: "Scripted sandboxes",
+    description: "Development only: each sandbox is a runner in the app's own process.",
+    capabilities: MOCK_SANDBOX_CAPABILITIES,
+    credentials: [
+      {
+        key: "harden.fake-sandbox.token",
+        label: "Test token",
+        help: "Any value works; one with “wrong” in it is refused.",
+        required: true,
+        set: false,
+      },
+    ],
+    settings: defaultCloudBackendSettings(true),
+    snapshots: [],
+    ...over,
+  };
+}
+
+const MINUTE = 60_000;
+const ago = (minutes: number) => new Date(Date.now() - minutes * MINUTE).toISOString();
+
+/** One listed sandbox (defaults: a running one with its session). */
+export function mockLiveSandbox(over: Partial<HardenLiveSandbox> = {}): HardenLiveSandbox {
+  return {
+    backend: MOCK_SANDBOX_BACKEND,
+    backendLabel: "Scripted sandboxes",
+    name: "ch-a1b2c3d4-9f0e1d",
+    state: "running",
+    sessionId: "s-login",
+    sessionTitle: "Fix login redirect",
+    projectId: "p-storefront",
+    projectName: "storefront",
+    busy: false,
+    orphan: false,
+    createdAt: ago(125),
+    runExpiresAt: new Date(Date.now() + 21 * 60 * MINUTE).toISOString(),
+    costUsd: 0.31,
+    costSource: "estimated",
+    version: "0.7.12",
+    ...over,
+  };
+}
+
+const UNPUSHED: UnpushedWork = {
+  current: "codeden/csv-export",
+  uncommitted: 2,
+  branches: [],
+  stashes: 0,
+};
+
+export function mockHardenSandboxesApi(): HardenSandboxesApi {
+  let info = mockSandboxBackendInfo();
+  let defaultBackend: HardenSandboxesSettingsView["defaultBackend"] = "local";
+  let projects: HardenSandboxesSettingsView["projects"] = [
+    {
+      projectId: "p-storefront",
+      name: "storefront",
+      settings: { network: null, installScripts: null },
+    },
+  ];
+  let token: string | null = null;
+  let lastTest: { status: CloudBackendStatus; at: string } | null = null;
+  const unpushed = new Map<string, UnpushedWork>([["ch-7e6d5c4b-0a1b2c", UNPUSHED]]);
+  let live: HardenLiveSandbox[] = [
+    mockLiveSandbox({ busy: true }),
+    mockLiveSandbox({
+      name: "ch-7e6d5c4b-0a1b2c",
+      state: "stopped",
+      sessionId: "s-csv",
+      sessionTitle: "Add CSV export",
+      orphan: true,
+      createdAt: ago(26 * 60),
+      runExpiresAt: null,
+      costUsd: 0.12,
+    }),
+  ];
+
+  const view = (): HardenSandboxesSettingsView => ({
+    remote: false,
+    keychain: "keyring",
+    defaultBackend,
+    defaultChoices: [
+      { backend: "local", label: "This computer" },
+      { backend: "docker", label: "Docker" },
+      { backend: MOCK_SANDBOX_BACKEND, label: info.label },
+    ],
+    backends: [
+      { ...info, credentials: info.credentials.map((c) => ({ ...c, set: token !== null })) },
+    ],
+    projects,
+  });
+
+  const check = (): CloudBackendStatus => {
+    const base = { backend: MOCK_SANDBOX_BACKEND, version: "mock", fix: null };
+    if (token?.includes("wrong")) {
+      return {
+        ...base,
+        available: false,
+        code: "signed_out",
+        reason: "The test token was refused",
+        fix: "Replace the test token",
+      };
+    }
+    if (token?.includes("unreachable")) {
+      return {
+        ...base,
+        available: false,
+        code: "detect_failed",
+        reason: "The scripted provider can't be reached",
+      };
+    }
+    return { ...base, available: true, code: "ok", reason: null };
+  };
+
+  const backendStatus = (test: boolean): HardenSandboxBackendStatus => {
+    const off = !info.settings.enabled;
+    if (off || token === null) {
+      const status: CloudBackendStatus = {
+        backend: MOCK_SANDBOX_BACKEND,
+        available: false,
+        code: off ? "turned_off" : "not_configured",
+        version: null,
+        reason: off
+          ? `${info.label} is turned off`
+          : `${info.label} isn't set up: Test token isn't set`,
+        fix: off ? "Turn it on in Settings › Sandboxes" : "Set it in Settings › Sandboxes",
+      };
+      return {
+        backend: MOCK_SANDBOX_BACKEND,
+        state: off ? "off" : "not_set_up",
+        status,
+        testedAt: null,
+      };
+    }
+    if (test || !lastTest) lastTest = { status: check(), at: new Date().toISOString() };
+    const { status, at } = lastTest;
+    const state = status.available
+      ? "available"
+      : status.code === "signed_out"
+        ? "signed_out"
+        : "failed";
+    return { backend: MOCK_SANDBOX_BACKEND, state, status, testedAt: at };
+  };
+
+  const list = () => ({ remote: false, sandboxes: live, problems: [] });
+
+  return {
+    settings: async () => view(),
+    saveSettings: async (next) => {
+      defaultBackend = next.defaultBackend;
+      const settings = next.backends[MOCK_SANDBOX_BACKEND];
+      if (settings) {
+        if (settings.enabled !== info.settings.enabled) lastTest = null;
+        info = { ...info, settings };
+      }
+      projects = projects.map((p) => ({
+        ...p,
+        settings: next.projects[p.projectId] ?? { network: null, installScripts: null },
+      }));
+      return view();
+    },
+    setCredential: async (_key, value) => {
+      token = value;
+      lastTest = null;
+      return view();
+    },
+    removeCredential: async () => {
+      token = null;
+      lastTest = null;
+      return view();
+    },
+    status: async (): Promise<HardenSandboxesStatus> => ({
+      docker: {
+        status: {
+          backend: "docker",
+          available: true,
+          code: "ok",
+          version: "29.6.0",
+          reason: null,
+          fix: null,
+        },
+        limits: { cpus: 2, memoryMb: 4096 },
+        networkPolicy: "none",
+      },
+      backends: [backendStatus(false)],
+    }),
+    test: async () => backendStatus(true),
+    sandboxes: async () => list(),
+    stop: async (_backend, name) => {
+      live = live.map((s) =>
+        s.name === name ? { ...s, state: "stopped", busy: false, runExpiresAt: null } : s,
+      );
+      return list();
+    },
+    remove: async (_backend, name, force) => {
+      const work = unpushed.get(name);
+      if (work && !force) {
+        return {
+          status: "kept_changes",
+          message:
+            "The container's clone has uncommitted changes in 2 files, so the container and its volume were kept",
+          unpushed: work,
+        };
+      }
+      live = live.filter((s) => s.name !== name);
+      unpushed.delete(name);
+      return {
+        status: "removed",
+        message: work ? "Deleted with the container: uncommitted changes in 2 files" : null,
+        ...(work ? { unpushed: work } : {}),
+      };
+    },
+  };
+}

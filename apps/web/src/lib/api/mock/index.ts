@@ -19,6 +19,7 @@ import { startFactoryDemo } from "./factory-demo";
 import { mockFeatureApis } from "./feature-apis";
 import { makeSession } from "./fixtures/helpers";
 import { setupChecks } from "./fixtures/ops";
+import { mockHardenSandboxesApi } from "./harden-sandboxes";
 import { mockInboxBulkApi } from "./inbox-bulk";
 import { type Script, scriptedTurn, uid } from "./live";
 import { mockOrchestration } from "./orchestration";
@@ -99,6 +100,7 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
   const client: CodeDenClient = {
     kind: "mock",
     secureFoundation: mockSecureFoundationApi(),
+    hardenSandboxes: mockHardenSandboxesApi(),
     devPreview: mockDevPreviewApi({
       projectOf: (sessionId) =>
         world.snapshot.sessions.find((s) => s.id === sessionId)?.projectId ?? null,
