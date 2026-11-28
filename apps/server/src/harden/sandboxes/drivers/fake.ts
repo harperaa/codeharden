@@ -10,6 +10,7 @@ import {
   CloudSandboxSpec,
   type CloudSandboxState,
   type CloudSandboxSummary,
+  type CloudUsage,
   CODEDEN_VERSION,
   type HardenSandboxSecretKey,
   NO_CLOUD_USAGE,
@@ -17,8 +18,13 @@ import {
 } from "@codeden/contracts";
 import { type RunningRunner, startRunner } from "@codeden/runner";
 import type { LinkProcess } from "../../../runner/transport-exec";
-import { SANDBOX_RUNNER } from "../backend";
-import { type CloudDriverEnv, type CloudSandboxDriver, NO_DRIVER_ENV } from "../driver";
+import { SANDBOX_LABELS, SANDBOX_RUNNER } from "../backend";
+import {
+  type CloudDriverEnv,
+  type CloudRunReport,
+  type CloudSandboxDriver,
+  NO_DRIVER_ENV,
+} from "../driver";
 import type { CloudDriverOptions } from "../registry";
 import { deadLink, inProcessLink } from "./fake-link";
 
@@ -78,7 +84,23 @@ export interface FakeSandbox {
   links: Set<LinkProcess>;
   createdAt: string;
   runStartedAt: string | null;
+  /** How long the current run may last, when the backend has a cap; `extend` raises it. */
+  runTimeoutMs: number | null;
+  /** Finished runs, oldest first (kept in memory only: a new process starts with none). */
+  runs: CloudRunReport[];
 }
+
+/** What the scripted provider reports for a finished run of `wallMs`. */
+export type FakeRunUsage = (run: { name: string; wallMs: number }) => {
+  usage: CloudUsage;
+  costUsd: number | null;
+};
+
+/** By default the fake provider reports the wall time and nothing else. */
+const WALL_ONLY: FakeRunUsage = ({ wallMs }) => ({
+  usage: { ...NO_CLOUD_USAGE, wallMs },
+  costUsd: null,
+});
 
 /**
  * The fake provider's "account": the sandboxes this process knows and their runners, shared by
@@ -96,20 +118,42 @@ export class FakeSandboxCloud {
    * for one (not set up without it), and a check with another value is refused (signed out).
    */
   acceptToken: string | null = null;
-  /** What the "Runs on" picker shows an hour costs here; null when unknown (the default). */
+  /**
+   * What the "Runs on" picker shows an hour costs here; null (the default) for the price
+   * table's estimate.
+   */
   hourlyUsd: number | null = null;
+  /** The provider's clock: when runs start and end. Tests move it. */
+  now: () => number = () => Date.now();
+  /** What a finished run reports (tests script the usage the ledger books). */
+  runUsage: FakeRunUsage = WALL_ONLY;
   readonly sandboxes = new Map<string, FakeSandbox>();
   /** Every driver call, as `<method> <name>`. */
   calls: string[] = [];
 
-  /** The sandbox stops as if its provider stopped it: its links and its runner end. */
-  async halt(name: string): Promise<void> {
+  /**
+   * The sandbox stops as if its provider stopped it (`reason` `timeout` at a run cap): its
+   * links and its runner end, and the run is reported with its usage.
+   */
+  async halt(name: string, reason = "stopped"): Promise<void> {
     const box = this.sandboxes.get(name);
     if (!box) return;
     for (const link of box.links) link.kill();
     box.links.clear();
     const runner = box.runner;
     box.runner = null;
+    if (box.runStartedAt) {
+      const endedAt = new Date(this.now()).toISOString();
+      const wallMs = Math.max(0, Date.parse(endedAt) - Date.parse(box.runStartedAt));
+      const reported = this.runUsage({ name, wallMs });
+      box.runs.push({
+        startedAt: box.runStartedAt,
+        endedAt,
+        usage: reported.usage,
+        costUsd: reported.costUsd,
+        stopReason: reason,
+      });
+    }
     box.state = "stopped";
     box.runStartedAt = null;
     await runner?.close();
@@ -135,6 +179,8 @@ export class FakeSandboxCloud {
     this.failCreate = null;
     this.acceptToken = null;
     this.hourlyUsd = null;
+    this.now = () => Date.now();
+    this.runUsage = WALL_ONLY;
   }
 }
 
@@ -152,6 +198,8 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
   private readonly log?: (message: string) => void;
   private readonly env: CloudDriverEnv;
   private readonly cloud: FakeSandboxCloud;
+  /** This install's id: a sandbox labelled with another install's is never listed. */
+  private readonly installId: string | null;
 
   constructor(
     private readonly root: string,
@@ -160,6 +208,11 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
     this.log = opts.log;
     this.env = opts.env ?? NO_DRIVER_ENV;
     this.cloud = opts.cloud ?? fakeSandboxCloud;
+    this.installId = opts.installId ?? null;
+  }
+
+  private iso(): string {
+    return new Date(this.cloud.now()).toISOString();
   }
 
   get credentials(): CloudCredentialField[] {
@@ -202,6 +255,8 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
       links: new Set(),
       createdAt: stored.createdAt,
       runStartedAt: null,
+      runTimeoutMs: null,
+      runs: [],
     };
     this.cloud.sandboxes.set(name, box);
     return box;
@@ -247,7 +302,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
     if (this.cloud.failCreate) throw this.cloud.failCreate;
     const home = join(this.root, name);
     mkdirSync(home, { recursive: true });
-    const now = new Date().toISOString();
+    const now = this.iso();
     writeFileSync(this.manifest(name), JSON.stringify({ spec, createdAt: now }));
     this.cloud.sandboxes.set(name, {
       name,
@@ -258,6 +313,8 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
       links: new Set(),
       createdAt: now,
       runStartedAt: now,
+      runTimeoutMs: this.cloud.capabilities.maxRunMs,
+      runs: [],
     });
     return { name };
   }
@@ -265,7 +322,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
   async get(name: string): Promise<CloudSandboxSummary | null> {
     this.cloud.calls.push(`get ${name}`);
     const box = this.load(name);
-    return box ? summary(box, this.cloud.capabilities) : null;
+    return box ? summary(box) : null;
   }
 
   async resume(name: string): Promise<void> {
@@ -273,7 +330,21 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
     const box = this.find(name);
     if (box.state === "running") return;
     box.state = "running";
-    box.runStartedAt = new Date().toISOString();
+    box.runStartedAt = this.iso();
+    box.runTimeoutMs = this.cloud.capabilities.maxRunMs;
+  }
+
+  /** A run's cap grows by `ms`, up to the backend's `maxRunMs`. */
+  async extend(name: string, ms: number): Promise<void> {
+    this.cloud.calls.push(`extend ${name}`);
+    const box = this.find(name);
+    const max = this.cloud.capabilities.maxRunMs;
+    if (box.state !== "running" || box.runTimeoutMs === null || max === null) return;
+    box.runTimeoutMs = Math.min(max, box.runTimeoutMs + ms);
+  }
+
+  async runs(name: string): Promise<CloudRunReport[]> {
+    return [...(this.load(name)?.runs ?? [])];
   }
 
   async stop(name: string): Promise<void> {
@@ -300,7 +371,10 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
       : [];
     return names.flatMap((name) => {
       const box = this.load(name);
-      return box ? [summary(box, this.cloud.capabilities)] : [];
+      const install = box?.spec.labels[SANDBOX_LABELS.install];
+      // Another install's sandbox is never this one's to list, stop or delete.
+      if (!box || (install !== undefined && install !== this.installId)) return [];
+      return [summary(box)];
     });
   }
 
@@ -350,13 +424,16 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
   }
 }
 
-/** A run ends `maxRunMs` after it started, when a test gave the backend a cap. */
-function runEnd(box: FakeSandbox, capabilities: CloudCapabilities): string | null {
-  if (!box.runStartedAt || capabilities.maxRunMs === null) return null;
-  return new Date(Date.parse(box.runStartedAt) + capabilities.maxRunMs).toISOString();
+/**
+ * A run ends `runTimeoutMs` after it started (the backend's `maxRunMs`, or less until `extend`
+ * raises it), when a test gave the backend a cap.
+ */
+function runEnd(box: FakeSandbox): string | null {
+  if (!box.runStartedAt || box.runTimeoutMs === null) return null;
+  return new Date(Date.parse(box.runStartedAt) + box.runTimeoutMs).toISOString();
 }
 
-function summary(box: FakeSandbox, capabilities: CloudCapabilities): CloudSandboxSummary {
+function summary(box: FakeSandbox): CloudSandboxSummary {
   return {
     backend: FAKE_SANDBOX_BACKEND,
     name: box.name,
@@ -369,7 +446,7 @@ function summary(box: FakeSandbox, capabilities: CloudCapabilities): CloudSandbo
     memoryMb: box.spec.size.memoryMb,
     createdAt: box.createdAt,
     runStartedAt: box.runStartedAt,
-    runExpiresAt: box.state === "running" ? runEnd(box, capabilities) : null,
+    runExpiresAt: box.state === "running" ? runEnd(box) : null,
     usage: NO_CLOUD_USAGE,
     costUsd: null,
     costSource: "estimated",

@@ -9,6 +9,7 @@ import {
   type StartSessionRequest,
 } from "@codeden/contracts";
 import { badRequest, ServiceError } from "../../services/errors";
+import { hardenStartQueue } from "./hooks";
 import { type HardenPlacementsView, sizeLabel } from "./placements";
 import type { HardenSandboxService } from "./wrapper";
 
@@ -16,6 +17,8 @@ import type { HardenSandboxService } from "./wrapper";
 export interface HardenStartPlacement {
   /** The project with the chosen backend in place of its own; the same project without a choice. */
   project: Project | null;
+  /** Its backend's sandboxes are at their concurrency cap: the session waits in `queued`. */
+  queued: boolean;
   /** Keep the choice for the new session (its start, a retried start and a restart use it). */
   keep(sessionId: string): void;
 }
@@ -42,10 +45,13 @@ export class HardenSessionPlaces {
    */
   async start(req: StartSessionRequest, project: Project | null): Promise<HardenStartPlacement> {
     const backend = req.hardenPlacement;
-    if (backend === undefined) return { project, keep: NOTHING_TO_KEEP };
+    if (backend === undefined) {
+      const own = req.role === "agent" ? (project?.execution?.backend ?? "local") : "local";
+      return this.capped(req, project, own, NOTHING_TO_KEEP);
+    }
     if (req.role !== "agent" || !project) {
       if (backend !== "local") throw badRequest(HARDEN_PLACEMENT_LOCKED_REASON, "placement_locked");
-      return { project, keep: NOTHING_TO_KEEP };
+      return { project, queued: false, keep: NOTHING_TO_KEEP };
     }
     if (backend !== "local" && backend !== project.execution.backend) {
       const place = await this.view.one(project, backend, { role: req.role });
@@ -65,9 +71,36 @@ export class HardenSessionPlaces {
       backend === project.execution.backend
         ? project
         : { ...project, execution: { ...project.execution, backend } };
+    return this.capped(req, placed, backend, (sessionId) =>
+      this.sandboxes.placements.set(sessionId, backend),
+    );
+  }
+
+  /**
+   * The caps of a start on `backend` (§10.1, §14 question 3): refused with the reason when the
+   * backend's spending cap is reached or its spending can't be counted; queued (upstream's
+   * `queued`) when its sandboxes are at their concurrency cap. Its last step is synchronous, so
+   * the slot it holds is the one this start gets.
+   */
+  private async capped(
+    req: StartSessionRequest,
+    project: Project | null,
+    backend: string,
+    keep: (sessionId: string) => void,
+  ): Promise<HardenStartPlacement> {
+    if (req.role === "agent" && isCloudBackendId(backend)) {
+      const cloud = await this.sandboxes.cloud.backend(backend);
+      const refusal = cloud ? this.sandboxes.caps.refusal(cloud) : null;
+      if (refusal) throw new ServiceError(409, "spending_cap", refusal);
+    }
+    const queue = hardenStartQueue(this.sandboxes, req, backend);
     return {
-      project: placed,
-      keep: (sessionId) => this.sandboxes.placements.set(sessionId, backend),
+      project,
+      queued: queue.queued,
+      keep: (sessionId) => {
+        keep(sessionId);
+        queue.keep(sessionId, this.sandboxes.sessionStatus(sessionId));
+      },
     };
   }
 
@@ -134,6 +167,15 @@ export class HardenSessionPlaces {
       .get(hardenSandboxRefFor(backend, name).container)
       .catch(() => null);
     if (!summary) return placed;
+    let booked: number | null = null;
+    try {
+      const totals = this.sandboxes.ledger.sandboxTotals(backend, name);
+      booked = totals.rows > 0 ? totals.costUsd : null;
+    } catch {
+      // The ledger can't be read: the provider's own figure, if any.
+    }
+    if (booked !== null) summary.costUsd = booked;
+    if (booked !== null && summary.costSource !== "reported") summary.costSource = "estimated";
     return {
       ...placed,
       state: summary.state,

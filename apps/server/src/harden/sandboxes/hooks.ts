@@ -1,0 +1,156 @@
+import {
+  isCloudBackendId,
+  type Project,
+  type Session,
+  type StartSessionRequest,
+} from "@codeden/contracts";
+import type { EventStore } from "../../events/store";
+import type { AppServices } from "../../services/container";
+import { errorMessage } from "../../services/errors";
+import { sourceOf } from "../../services/usage/ledger";
+import { SandboxLifecycle } from "./lifecycle";
+import { SandboxNotes } from "./notes";
+import { HardenSandboxService } from "./wrapper";
+
+/**
+ * The cloud sandboxes' lifecycle, reached from upstream's code through one-line call sites
+ * (`docs/codeharden-cloud-sandboxes.md` §10.1): `server.ts` starts it, a message, a new terminal
+ * and the files panel wake a stopped sandbox (`hardenWake`), and upstream's queue asks whether a
+ * queued session may take a sandbox slot (`hardenMayStart`). A server without the fork's
+ * sandboxes (tests that make services without them) gets no-ops.
+ */
+
+interface Entry {
+  sandboxes: HardenSandboxService;
+  lifecycle: SandboxLifecycle;
+  project: (id: string) => Project | undefined;
+}
+
+/** Each server's lifecycle, by its sandbox service, its runner hub and its database. */
+const ENTRIES = new WeakMap<object, Entry>();
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+export interface StartLifecycleOptions {
+  sandboxes: unknown;
+  services: AppServices;
+  store: EventStore;
+  /** People watching a session's browser panel (`BrowserBridge.viewerCount`). */
+  viewers: (sessionId: string) => number;
+  log?: (message: string) => void;
+}
+
+/**
+ * Start the lifecycle: a tick every minute, the orphan sweep once reattach is done and then
+ * hourly. The timers are unref'd and stopped with the server. One call site in `server.ts`.
+ */
+export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop(): void } {
+  const { sandboxes, services, log } = opts;
+  if (!(sandboxes instanceof HardenSandboxService)) return { stop: () => undefined };
+  sandboxes.ledger.useTimezone(() => services.usage.timezone());
+  const project = (id: string) => {
+    try {
+      return services.projects.get(id);
+    } catch {
+      return undefined;
+    }
+  };
+  const lifecycle = new SandboxLifecycle({
+    sandboxes,
+    session: (id) => services.sessionRepo.find(id)?.session,
+    viewers: opts.viewers,
+    notes: new SandboxNotes({ store: opts.store, repo: services.sessionRepo, log }),
+    drain: () => setImmediate(() => services.lifecycle.drainQueue()),
+    alerts: () => {
+      services.usage.checkAlerts().catch((error: unknown) => {
+        log?.(`sandboxes: budget check: ${errorMessage(error)}`);
+      });
+    },
+    sourceOf: (session) =>
+      sourceOf(
+        session.automationRunId ? "automation" : session.startedBy.kind,
+        (session.projectId && project(session.projectId)?.autonomyMode) || null,
+      ),
+    now: () => Date.now(),
+    log,
+  });
+  const entry: Entry = { sandboxes, lifecycle, project };
+  for (const key of [sandboxes, sandboxes.hub, sandboxes.db]) ENTRIES.set(key, entry);
+  const tick = setInterval(() => void lifecycle.tick(), MINUTE);
+  const sweep = setInterval(() => void lifecycle.sweep(), HOUR);
+  tick.unref?.();
+  sweep.unref?.();
+  let stopped = false;
+  void sandboxes.reattached.then(() => {
+    if (!stopped) void lifecycle.sweep();
+  });
+  return {
+    stop() {
+      stopped = true;
+      clearInterval(tick);
+      clearInterval(sweep);
+    },
+  };
+}
+
+/** The lifecycle of the server that owns `key` (its sandbox service, hub or database). */
+export function hardenLifecycleOf(key: unknown): SandboxLifecycle | undefined {
+  return key && typeof key === "object" ? ENTRIES.get(key)?.lifecycle : undefined;
+}
+
+/**
+ * Wake the session's cloud sandbox when the lifecycle stopped it, before a message, a new
+ * terminal or the files panel reaches it. A no-op for any other session. Throws the reason when
+ * it can't be woken now (the spending or the concurrency cap).
+ */
+export async function hardenWake(key: unknown, sessionId: string | undefined): Promise<void> {
+  if (!sessionId) return;
+  await hardenLifecycleOf(key)?.wake(sessionId);
+}
+
+/**
+ * Upstream's queue (`SessionLifecycle.drainQueue`): whether a queued session whose blockers are
+ * done may start now. A session that would run in a cloud sandbox takes a slot under its
+ * backend's concurrency cap, or stays queued until one stops. Synchronous: the check and the
+ * slot are one step.
+ */
+export function hardenMayStart(db: unknown, session: Session): boolean {
+  const entry = db && typeof db === "object" ? ENTRIES.get(db) : undefined;
+  if (!entry || session.role !== "agent" || !session.projectId) return true;
+  const project = entry.project(session.projectId);
+  const backend =
+    entry.sandboxes.placements.get(session.id) ?? project?.execution?.backend ?? "local";
+  if (!isCloudBackendId(backend)) return true;
+  const settings = entry.sandboxes.config.store.backend(backend, true);
+  return entry.sandboxes.capacity.tryHold(backend, session.id, settings.concurrency);
+}
+
+/**
+ * A start's part in the concurrency cap (`SessionService.start`, through `hardenStartPlacement`):
+ * true when the new session must wait in `queued` because its backend's sandboxes are at their
+ * cap; otherwise a provisional slot is held and `keep` moves it to the session.
+ */
+export function hardenStartQueue(
+  sandboxes: HardenSandboxService,
+  req: Pick<StartSessionRequest, "role">,
+  backend: string,
+): {
+  queued: boolean;
+  keep: (sessionId: string, status: Session["status"] | undefined) => void;
+} {
+  if (req.role !== "agent" || !isCloudBackendId(backend)) {
+    return { queued: false, keep: () => undefined };
+  }
+  const settings = sandboxes.config.store.backend(backend, true);
+  const token = `start-${Math.random().toString(36).slice(2)}`;
+  const held = sandboxes.capacity.tryHold(backend, token, settings.concurrency, true);
+  return {
+    queued: !held,
+    keep: (sessionId, status) => {
+      // A start queued behind other work takes its slot when the queue starts it.
+      if (status === "queued") sandboxes.capacity.release(backend, token);
+      else sandboxes.capacity.keep(backend, token, sessionId);
+    },
+  };
+}

@@ -1,9 +1,12 @@
 import {
   type BackendStatus,
+  type CloudBackendId,
   HARDEN_PLACEMENT_LOCKED_REASON,
   HARDEN_SANDBOX_PERSONAL_SETTINGS_NOTICE,
   type HardenPlacement,
   type HardenPlacements,
+  hardenSandboxPrice,
+  hourlyEstimateUsd,
   type Project,
   type ProjectExecutionBackend,
   type ProviderInfo,
@@ -11,7 +14,7 @@ import {
   type SandboxSize,
 } from "@codeden/contracts";
 import type { CloudExecutionBackend } from "./backend";
-import { CLOUD_NOT_GITHUB } from "./cloud-sandboxes";
+import { CLOUD_NOT_GITHUB, capReachedReason } from "./cloud-sandboxes";
 import type { HardenSandboxService } from "./wrapper";
 
 /**
@@ -188,7 +191,7 @@ export class HardenPlacementsView {
       size,
       capabilities,
       network: capabilities.networkPolicy === "none" ? null : (override ?? settings.network),
-      hourlyUsd: driver.hourlyEstimateUsd?.(size, region) ?? null,
+      hourlyUsd: driver.hourlyEstimateUsd?.(size, region) ?? priceEstimate(backend.id, size),
     };
     // Off, not set up, or its last check failed: fixed on the Sandboxes page.
     const { status } = await this.sandboxes.readiness.view(backend, "if-untested");
@@ -205,6 +208,34 @@ export class HardenPlacementsView {
     if (project && project.kind !== "github") {
       return { ...place, available: false, code: "unsupported_project", reason: CLOUD_NOT_GITHUB };
     }
-    return this.credentials(place, opts);
+    // Its monthly spending cap, or spending that can't be counted: no new sandbox there.
+    const refusal = this.sandboxes.caps.refusal(backend);
+    if (refusal) {
+      return {
+        ...place,
+        available: false,
+        code: "spending_cap",
+        reason: refusal,
+        fix: null,
+        fixPage: "sandboxes",
+      };
+    }
+    const checked = this.credentials(place, opts);
+    if (!checked.available) return checked;
+    // As many run as its concurrency cap allows: it can be chosen, and the start waits.
+    if (this.sandboxes.capacity.count(backend.id) >= settings.concurrency) {
+      return {
+        ...checked,
+        code: "cap_reached",
+        reason: capReachedReason(driver.label, settings.concurrency),
+      };
+    }
+    return checked;
   }
+}
+
+/** The price table's working-hour estimate for a size; null without a price. */
+function priceEstimate(backend: CloudBackendId, size: SandboxSize): number | null {
+  const price = hardenSandboxPrice(backend);
+  return price ? hourlyEstimateUsd(size, price) : null;
 }

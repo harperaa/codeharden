@@ -11,7 +11,7 @@ import {
   type Project,
   type SetHardenSandboxesSettings,
 } from "@codeden/contracts";
-import { badRequest, forbidden, notFound } from "../../services/errors";
+import { badRequest, forbidden, notFound, ServiceError } from "../../services/errors";
 import { droppedProjects, loosenedSettings } from "./access";
 import type { CloudExecutionBackend } from "./backend";
 import type { HardenSandboxService } from "./wrapper";
@@ -201,12 +201,40 @@ export class SandboxesPageSettings {
     const cloud = await sandboxes.cloud.all();
     return {
       docker: { status: docker, limits: sandboxes.dockerLimits, networkPolicy: "none" },
-      backends: await Promise.all(cloud.map((b) => sandboxes.readiness.view(b, "if-untested"))),
+      backends: await Promise.all(cloud.map((b) => this.backendStatus(b, "if-untested"))),
+      ledger: sandboxes.ledger.db.status(),
     };
   }
 
   /** Check one backend now: signed in, reachable; no sandbox is made and nothing is billed. */
   async test(id: CloudBackendId): Promise<HardenSandboxBackendStatus> {
-    return this.deps.sandboxes.readiness.view(await this.backend(id), "now");
+    return this.backendStatus(await this.backend(id), "now");
+  }
+
+  /** A backend's state, with its month's spending and how many of its sandboxes run. */
+  private async backendStatus(
+    backend: CloudExecutionBackend,
+    test: "now" | "if-untested",
+  ): Promise<HardenSandboxBackendStatus> {
+    const { sandboxes } = this.deps;
+    return {
+      ...(await sandboxes.readiness.view(backend, test)),
+      spend: sandboxes.caps.spend(backend),
+      running: sandboxes.capacity.runningCount(backend.id),
+    };
+  }
+
+  /**
+   * Start a new compute ledger when the one there can't be read or is missing: the old file is
+   * set aside (renamed, never deleted). This computer only; refused while the ledger reads.
+   */
+  startNewLedger(remote: boolean): HardenSandboxesStatus["ledger"] {
+    if (remote) throw thisComputerOnly("starting a new compute ledger");
+    const db = this.deps.sandboxes.ledger.db;
+    if (db.status().state === "ok") {
+      throw new ServiceError(409, "ledger_ok", "The compute ledger reads fine: nothing to replace");
+    }
+    db.startOver(new Date());
+    return db.status();
   }
 }

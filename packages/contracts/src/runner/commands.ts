@@ -8,6 +8,7 @@ import {
 import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
+import { HardenRunnerCommandResults, HardenRunnerCommands } from "../harden-sandboxes-stats";
 import { UserInput } from "../input";
 import { CHECK_MAX_TIMEOUT_SEC, ProjectConfigFile } from "../project-config";
 import {
@@ -20,7 +21,6 @@ import {
 import { ProviderHistoryCommandResults, ProviderHistoryCommands } from "../provider-history";
 import { BrowserCommandResults, BrowserCommands } from "./browser";
 import { BrowserFormCommandResults, BrowserFormCommands } from "./browser-forms";
-import { HardenRunnerCommandResults, HardenRunnerCommands } from "../harden-sandboxes-stats";
 import { GitCredential, WorkspaceFsCommandResults, WorkspaceFsCommands } from "./workspace-fs";
 
 /** Terminal (node-pty) id, unique per runner. */

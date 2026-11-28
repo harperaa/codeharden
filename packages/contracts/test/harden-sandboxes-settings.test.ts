@@ -69,7 +69,6 @@ describe("the settings file", () => {
           },
         ],
       },
-      ledgerCreatedAt: "2026-11-28T09:00:00.000Z",
     };
     expect(HardenSandboxesSettings.parse(JSON.parse(JSON.stringify(file)))).toEqual(file);
     expect(HardenSandboxesSettings.parse(defaultHardenSandboxesSettings())).toEqual({
@@ -77,7 +76,6 @@ describe("the settings file", () => {
       backends: {},
       projects: {},
       snapshots: {},
-      ledgerCreatedAt: null,
     });
   });
 

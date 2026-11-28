@@ -128,12 +128,22 @@ export const CloudBackendSettings = z.object({
    * dollars; null for no cap. At the cap no new sandbox starts and idle ones stop; a running
    * turn finishes. Raising it or turning it off is this computer only.
    */
-  monthlyCapUsd: z.number().positive().max(100_000).nullable().default(HARDEN_DEFAULT_MONTHLY_CAP_USD),
+  monthlyCapUsd: z
+    .number()
+    .positive()
+    .max(100_000)
+    .nullable()
+    .default(HARDEN_DEFAULT_MONTHLY_CAP_USD),
   /**
    * A session's timeline is warned once a run costs this much an hour or more; null for no
    * warning. Raising it or turning it off is this computer only.
    */
-  hourlyWarnUsd: z.number().positive().max(10_000).nullable().default(HARDEN_DEFAULT_HOURLY_WARN_USD),
+  hourlyWarnUsd: z
+    .number()
+    .positive()
+    .max(10_000)
+    .nullable()
+    .default(HARDEN_DEFAULT_HOURLY_WARN_USD),
 });
 export type CloudBackendSettings = z.infer<typeof CloudBackendSettings>;
 
@@ -206,21 +216,10 @@ export type SetHardenSandboxesSettings = z.infer<typeof SetHardenSandboxesSettin
 /** `<home>/harden-sandboxes.json`: what the page sets, and the snapshots the server prepared. */
 export const HardenSandboxesSettings = SetHardenSandboxesSettings.extend({
   snapshots: z.partialRecord(CloudBackendId, z.array(CloudRunnerSnapshot)),
-  /**
-   * When the compute ledger (`<home>/harden-sandboxes.db`) was first made, written by the server
-   * only. A ledger file that is gone after this is set is `missing`, never a fresh zero.
-   */
-  ledgerCreatedAt: Timestamp.nullable().default(null),
 });
 export type HardenSandboxesSettings = z.infer<typeof HardenSandboxesSettings>;
 
 /** The settings before anyone changed them: sessions run on this computer. */
 export function defaultHardenSandboxesSettings(): HardenSandboxesSettings {
-  return {
-    defaultBackend: "local",
-    backends: {},
-    projects: {},
-    snapshots: {},
-    ledgerCreatedAt: null,
-  };
+  return { defaultBackend: "local", backends: {}, projects: {}, snapshots: {} };
 }

@@ -9,6 +9,7 @@ import {
   type TerminalServerMessage,
 } from "@codeden/contracts";
 import type { WSContext, WSEvents } from "hono/ws";
+import { hardenWake } from "../harden/sandboxes/hooks";
 import { errorMessage } from "../services/errors";
 import { type RunnerDeps, type RunnerPort, runnerForSession } from "../services/runner-port";
 
@@ -98,6 +99,7 @@ export class TerminalBridge {
         return;
       }
       const ptyId = `pty-${randomUUID()}`;
+      await hardenWake(this.deps.runners, query.sessionId);
       const runner = this.runnerFor(query.sessionId);
       this.runners.set(ptyId, runner);
       this.attach(ptyId, ws);

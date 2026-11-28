@@ -6,6 +6,12 @@ import {
   type SetHardenSandboxesSettings,
 } from "@codeden/contracts";
 
+/** A limit was raised: a higher figure, or none where there was one (null is no limit). */
+function raised(was: number | null, now: number | null): boolean {
+  if (was === null) return false;
+  return now === null || now > was;
+}
+
 /** The settings as they are, which a request is compared with. */
 export interface SettingsBefore {
   backend(id: CloudBackendId): CloudBackendSettings;
@@ -37,6 +43,12 @@ export function loosenedSettings(
     }
     if (settings.extraHosts.some((host) => !was.extraHosts.includes(host))) {
       found.push(`adding hosts to ${label}'s network list`);
+    }
+    if (raised(was.monthlyCapUsd, settings.monthlyCapUsd)) {
+      found.push(`raising ${label}'s monthly spending cap`);
+    }
+    if (raised(was.hourlyWarnUsd, settings.hourlyWarnUsd)) {
+      found.push(`raising ${label}'s hourly cost warning`);
     }
   }
   for (const [projectId, now] of Object.entries(next.projects)) {

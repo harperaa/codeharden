@@ -20,6 +20,8 @@ import type { CloudSandboxDriver } from "./driver";
 
 /** Labels every cloud sandbox gets, so this install finds its sandboxes again. */
 export const SANDBOX_LABELS = {
+  /** This install's id (`<home>/install-id`, as on Docker): the sweep stops only its own. */
+  install: `${HARDEN_APP_SLUG}.install`,
   record: `${HARDEN_APP_SLUG}.record`,
   session: `${HARDEN_APP_SLUG}.session`,
   project: `${HARDEN_APP_SLUG}.project`,
@@ -68,6 +70,8 @@ export class CloudExecutionBackend implements ExecutionBackend {
     readonly driver: CloudSandboxDriver,
     private readonly opts: {
       fake: boolean;
+      /** This install's id, labelled on every sandbox it makes. */
+      installId?: string;
       log?: (message: string) => void;
       /** The backend's settings from the Sandboxes page (region and size of new sandboxes). */
       settings?: () => Pick<CloudBackendSettings, "region" | "sizeId">;
@@ -137,6 +141,7 @@ export class CloudExecutionBackend implements ExecutionBackend {
       size,
       region,
       labels: {
+        ...(this.opts.installId ? { [SANDBOX_LABELS.install]: this.opts.installId } : {}),
         [SANDBOX_LABELS.record]: spec.recordId,
         [SANDBOX_LABELS.session]: spec.sessionId,
         [SANDBOX_LABELS.project]: spec.projectId,

@@ -7,6 +7,7 @@ import {
   HARDEN_SANDBOX_PRICES,
   HardenBackendSpend,
   HardenComputeReport,
+  HardenLedgerMarkerFile,
   HardenPlacementCode,
   HardenSandboxPrice,
   HardenSandboxStats,
@@ -15,7 +16,7 @@ import {
   memoryGbHours,
   RunnerCommand,
   RunnerCommandResults,
-  RunnerStats,
+  type RunnerStats,
 } from "../src";
 
 /** Cloud sandboxes phase C4: the compute ledger, the price table, spending caps and stats. */
@@ -119,6 +120,8 @@ describe("the spending cap", () => {
       bySource: [],
     };
     expect(HardenComputeReport.parse(JSON.parse(JSON.stringify(report)))).toEqual(report);
+    const marker = { version: 1, createdAt: "2026-11-28T09:00:00.000Z" };
+    expect(HardenLedgerMarkerFile.parse(JSON.parse(JSON.stringify(marker)))).toEqual(marker);
   });
 });
 

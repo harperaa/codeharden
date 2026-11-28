@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   type CloudBackendId,
+  type CloudBackendSettings,
   CODEDEN_VERSION,
   hardenSandboxRefFor,
   isCloudBackendId,
@@ -22,8 +23,11 @@ import {
 } from "../../execution/sandboxes";
 import { errorMessage, ServiceError } from "../../services/errors";
 import { asBackendStatus, type CloudExecutionBackend } from "./backend";
+import type { SandboxCapacity } from "./capacity";
+import type { ComputeLedgerDb } from "./ledger-db";
 import type { BackendReadiness } from "./readiness";
 import type { CloudBackends } from "./registry";
+import type { SpendingCaps } from "./spend";
 
 /** Why a project that isn't on GitHub can't run in a cloud sandbox. */
 export const CLOUD_NOT_GITHUB =
@@ -36,6 +40,14 @@ export interface CloudSandboxesDeps {
   backends: Promise<CloudBackends>;
   /** Whether each backend may be used: its settings, credentials and last check. */
   readiness: BackendReadiness;
+  /** The monthly spending caps: no new sandbox starts past one. */
+  caps: SpendingCaps;
+  /** The concurrency caps: a start past one waits. */
+  capacity: SandboxCapacity;
+  /** A backend's settings (its concurrency cap). */
+  settings: (backend: CloudExecutionBackend) => CloudBackendSettings;
+  /** The compute ledger's file: the sandboxes the lifecycle stopped on purpose. */
+  ledgerDb: ComputeLedgerDb;
   fake: boolean;
   limits?: { cpus: number; memoryMb: number };
   connectTimeoutMs?: number;
@@ -61,6 +73,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
 }
 
 const unavailable = (backend: string) => `The ${backend} backend isn't available on this server`;
+
+/** Why a start or a wake can't run now: the backend's concurrency cap. */
+export function capReachedReason(label: string, cap: number): string {
+  return `${cap} ${label} sandbox${cap === 1 ? " runs" : "es run"} already, its cap: a new one starts when one stops (raise the cap in Settings › Sandboxes)`;
+}
 
 /**
  * The fork's cloud sandboxes (`docs/codeharden-cloud-sandboxes.md` §3): what upstream's
@@ -154,6 +171,27 @@ export class CloudSandboxes {
     if (home && !home.capabilities.credentialFree) {
       throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
     }
+    // The spending cap, or spending that can't be counted: no new sandbox (fails closed).
+    const refusal = this.deps.caps.refusal(backend);
+    if (refusal) throw new ServiceError(409, "spending_cap", refusal);
+    // A queued start holds its slot already (`hardenMayStart`); any other takes one now.
+    const cap = this.deps.settings(backend).concurrency;
+    if (!this.deps.capacity.tryHold(id, session.id, cap)) {
+      throw new ServiceError(409, "cap_reached", capReachedReason(backend.driver.label, cap));
+    }
+    try {
+      return await this.make(session, project, backend);
+    } finally {
+      this.deps.capacity.release(id, session.id);
+    }
+  }
+
+  private async make(
+    session: Session,
+    project: Project,
+    backend: CloudExecutionBackend,
+  ): Promise<string> {
+    const id = backend.id;
     const { image } = await backend.prepare((line) => this.deps.log?.(`${id}: ${line}`));
     const limits = this.deps.limits ?? DEFAULT_SANDBOX_LIMITS;
     const recordId = `${session.id.slice(0, 8)}-${randomBytes(3).toString("hex")}`;
@@ -185,6 +223,7 @@ export class CloudSandboxes {
       if (!client.status.providers.some((p) => p.id === session.provider)) {
         throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
       }
+      this.deps.capacity.setRunning(id, ref.container, true);
       return runnerId;
     } catch (error) {
       await this.deps.hub.remove(recordId, { deleted: true }).catch(() => undefined);
@@ -224,8 +263,16 @@ export class CloudSandboxes {
     const records = listRunnerRecords(this.deps.db).filter(
       (r) => isCloudBackendId(r.backend) && r.state !== "deleted" && r.sandboxRef,
     );
+    // Sandboxes the lifecycle stopped on purpose stay stopped: the next message wakes them.
+    let marks: Set<string>;
+    try {
+      marks = new Set(this.deps.ledgerDb.marks().map((m) => `${m.backend}/${m.sandbox}`));
+    } catch {
+      marks = new Set();
+    }
     for (const record of records) {
       if (this.deps.hub.client(record.id)) continue;
+      if (marks.has(`${record.backend}/${record.sandboxRef}`)) continue;
       const id = record.backend as CloudBackendId;
       const backend = await this.backend(id);
       if (!backend) {
@@ -254,6 +301,39 @@ export class CloudSandboxes {
     }
   }
 
+  /** Stop a session's sandbox, keeping its disk, and drop its link so nothing retries it. */
+  async stopRecord(backend: CloudExecutionBackend, record: RunnerRecord): Promise<void> {
+    await this.deps.hub.remove(record.id);
+    await backend.stop(hardenSandboxRefFor(backend.id, record.sandboxRef as string));
+  }
+
+  /**
+   * Link to a session's sandbox again: resume it and start its runner when it had stopped
+   * (`resume`), then replace the hub's client and wait for the handshake. The client resumes the
+   * runner's journal from its ack position; recovery then continues a turn that was cut off.
+   */
+  async relink(
+    backend: CloudExecutionBackend,
+    record: RunnerRecord,
+    opts: { resume: boolean } = { resume: true },
+  ): Promise<void> {
+    const ref = hardenSandboxRefFor(backend.id, record.sandboxRef as string);
+    if (opts.resume) await backend.start(ref);
+    await this.deps.hub.remove(record.id);
+    const client = this.addRunner(backend, record.id, ref, record);
+    const ms = this.deps.connectTimeoutMs ?? 120_000;
+    await withTimeout(
+      client.start(),
+      ms,
+      `The runner in ${ref.container} did not answer within ${Math.round(ms / 1000)} s`,
+    );
+    try {
+      this.deps.ledgerDb.unmark(backend.id, ref.container);
+    } catch {
+      // The ledger can't be read: the mark stays until it can.
+    }
+  }
+
   /**
    * Remove an archived session's cloud sandbox, with upstream's rule (#337): uncommitted
    * changes, unpushed commits and stashes keep it unless `force`, and so does a clone that
@@ -268,6 +348,12 @@ export class CloudSandboxes {
     const backend = await this.backend(id);
     if (!backend) return { status: "failed", message: `${unavailable(id)}, so it can't remove it` };
     const ref = hardenSandboxRefFor(id, record.sandboxRef as string);
+    // A sandbox the lifecycle stopped has no link: link again so its clone can be checked.
+    if (!opts.force && !this.deps.hub.client(record.id)) {
+      await this.relink(backend, record).catch((error: unknown) =>
+        this.deps.log?.(`sandboxes: waking ${ref.container} to check it: ${errorMessage(error)}`),
+      );
+    }
     const check = await checkClone({
       runner: this.deps.hub.forRunnerId(session.runnerId as string),
       docker: backend,

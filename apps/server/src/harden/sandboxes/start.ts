@@ -25,7 +25,9 @@ export function hardenStartPlacement(
       project,
     );
   }
-  if (req.hardenPlacement === undefined) return Promise.resolve({ project, keep: () => undefined });
+  if (req.hardenPlacement === undefined) {
+    return Promise.resolve({ project, queued: false, keep: () => undefined });
+  }
   // A project from before `execution` existed runs on this computer, as upstream reads it.
   const own = req.role === "agent" ? (project?.execution?.backend ?? "local") : "local";
   if (req.hardenPlacement !== own) {
@@ -37,5 +39,5 @@ export function hardenStartPlacement(
       locked ? "placement_locked" : "unknown_backend",
     );
   }
-  return Promise.resolve({ project, keep: () => undefined });
+  return Promise.resolve({ project, queued: false, keep: () => undefined });
 }

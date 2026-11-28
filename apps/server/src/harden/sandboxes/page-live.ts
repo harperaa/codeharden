@@ -17,6 +17,7 @@ import {
 } from "@codeden/contracts";
 import type { ExecutionBackend } from "../../execution/backend";
 import { errorMessage, notFound } from "../../services/errors";
+import { hardenLifecycleOf } from "./hooks";
 import type { HardenSandboxService } from "./wrapper";
 
 /** A sandbox's backend on the page: Docker, or one of the cloud backends. */
@@ -46,6 +47,15 @@ interface Found {
   cloud: CloudSandboxSummary | null;
   version: string | null;
 }
+
+/** Why the lifecycle stopped a sandbox, as the page says it. */
+const STOP_REASONS: Record<string, string> = {
+  idle_stop: "Stopped while idle",
+  spending_stop: "Stopped at the spending cap",
+  run_cap_stopped: "Stopped at its run cap",
+  orphan_stop: "Stopped: no live session",
+  page_stop: "Stopped from this page",
+};
 
 const DOCKER_STATES: Record<SandboxSummary["state"], HardenLiveSandboxState> = {
   running: "running",
@@ -135,6 +145,7 @@ export class SandboxesPageLive {
     const session = sessionId ? this.deps.session(sessionId) : undefined;
     const projectId = session?.projectId ?? record?.projectId ?? found.cloud?.projectId ?? null;
     const live = !!record && !!session && !session.archivedAt;
+    const ledger = this.ledgerOf(found);
     return {
       backend: found.backend,
       backendLabel: found.backendLabel,
@@ -148,10 +159,38 @@ export class SandboxesPageLive {
       orphan: !live,
       createdAt: found.cloud?.createdAt ?? null,
       runExpiresAt: found.cloud?.runExpiresAt ?? null,
-      costUsd: found.cloud?.costUsd ?? null,
-      costSource: found.cloud ? found.cloud.costSource : null,
+      costUsd: ledger?.costUsd ?? found.cloud?.costUsd ?? null,
+      costSource: ledger ? "estimated" : found.cloud ? found.cloud.costSource : null,
       version: found.version,
+      runStartedAt: found.state === "running" ? (found.cloud?.runStartedAt ?? null) : null,
+      wallMs: ledger?.wallMs ?? null,
+      activeCpuMs: ledger?.activeCpuMs ?? null,
+      stoppedBecause: found.state === "stopped" ? this.stoppedBecause(found) : null,
     };
+  }
+
+  /** A cloud sandbox's runs in the compute ledger; null for Docker or when it can't be read. */
+  private ledgerOf(found: Found) {
+    if (!found.cloud || !isCloudBackendId(found.backend)) return null;
+    try {
+      const totals = this.deps.sandboxes.ledger.sandboxTotals(found.backend, found.name);
+      return totals.rows > 0 ? totals : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Why the lifecycle stopped it, in words; null when it didn't. */
+  private stoppedBecause(found: Found): string | null {
+    let reason: string | undefined;
+    try {
+      reason = this.deps.sandboxes.ledger.db
+        .marks()
+        .find((m) => m.backend === found.backend && m.sandbox === found.name)?.reason;
+    } catch {
+      return null;
+    }
+    return reason ? (STOP_REASONS[reason] ?? "Stopped") : null;
   }
 
   async list(remote: boolean): Promise<HardenLiveSandboxes> {
@@ -185,8 +224,19 @@ export class SandboxesPageLive {
 
   /** Stop a sandbox, keeping its disk. Allowed from another device too. */
   async stop(backend: LiveBackend, name: string, remote: boolean): Promise<HardenLiveSandboxes> {
-    const { impl, ref } = await this.find(backend, name);
-    await impl.stop(ref);
+    const { found, impl, ref } = await this.find(backend, name);
+    const lifecycle = hardenLifecycleOf(this.deps.sandboxes);
+    const cloud = isCloudBackendId(backend)
+      ? await this.deps.sandboxes.cloud.backend(backend)
+      : null;
+    if (lifecycle && cloud) {
+      // The lifecycle's stop: its link is dropped and a restart doesn't wake it; a message does.
+      const record = this.recordOf(found);
+      const session = record?.sessionId ? this.deps.session(record.sessionId) : undefined;
+      await lifecycle.stop(cloud, name, record, session, "page_stop");
+    } else {
+      await impl.stop(ref);
+    }
     return this.list(remote);
   }
 

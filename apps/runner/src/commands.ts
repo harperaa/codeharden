@@ -16,9 +16,9 @@ import {
 } from "./git/checkpoints";
 import * as gitOps from "./git/ops";
 import { unpushed } from "./git/unpushed";
+import { readHardenStats } from "./harden/stats";
 import type { Journal } from "./journal";
 import type { McpLinkChannel } from "./mcp/link-upstream";
-import { readHardenStats } from "./harden/stats";
 import { listPorts } from "./ports";
 import type { ProcessSupervisor } from "./process/supervisor";
 import type { TerminalHost } from "./pty/terminal-host";

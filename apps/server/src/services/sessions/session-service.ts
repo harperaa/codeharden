@@ -25,6 +25,7 @@ import type {
   WorkspaceRequest,
 } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
+import { hardenWake } from "../../harden/sandboxes/hooks";
 import { hardenStartPlacement } from "../../harden/sandboxes/start";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
@@ -246,7 +247,7 @@ export class SessionService {
       }
     }
 
-    const queued = queuedBehind.length > 0;
+    const queued = queuedBehind.length > 0 || placed.queued;
     const session = this.buildSession(req, placed.project, { purpose, workKey, scope, queued });
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
@@ -346,6 +347,7 @@ export class SessionService {
     // A newer session holds the role: this one stays archived (§8.1).
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);
     if (NOT_STARTED.has(session.status)) return this.enqueue(id, req.input, from);
+    await hardenWake(this.deps.sandboxes, id);
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
     // So does a session being retired: the message moves on with its queue (`stopKeepingQueue`).
     const delivering = this.delivering.has(id) || this.retiring.has(id);

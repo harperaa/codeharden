@@ -144,7 +144,8 @@ export function computeCostUsd(
  * memory. An upper bound for a working hour; an idle sandbox costs only its memory.
  */
 export function hourlyEstimateUsd(size: SandboxSize, price: HardenSandboxPrice): number {
-  const total = size.vcpus * price.activeCpuHourUsd + (size.memoryMb / 1024) * price.memoryGbHourUsd;
+  const total =
+    size.vcpus * price.activeCpuHourUsd + (size.memoryMb / 1024) * price.memoryGbHourUsd;
   return Math.round(total * 1e4) / 1e4;
 }
 
@@ -155,6 +156,16 @@ export function hourlyEstimateUsd(size: SandboxSize, price: HardenSandboxPrice):
  */
 export const HardenLedgerState = z.enum(["ok", "unreadable", "missing"]);
 export type HardenLedgerState = z.infer<typeof HardenLedgerState>;
+
+/**
+ * `<home>/harden-sandboxes-ledger.json`, written by the server only when it makes the ledger:
+ * a ledger file that is gone after it was made is `missing`, never counted as a fresh zero.
+ */
+export const HardenLedgerMarkerFile = z.object({
+  version: z.literal(1),
+  createdAt: Timestamp,
+});
+export type HardenLedgerMarkerFile = z.infer<typeof HardenLedgerMarkerFile>;
 
 /** The ledger's state, as the Sandboxes page shows it. */
 export const HardenLedgerStatus = z.object({

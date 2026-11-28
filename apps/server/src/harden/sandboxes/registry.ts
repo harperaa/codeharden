@@ -11,6 +11,8 @@ export type CloudBackends = ReadonlyMap<CloudBackendId, CloudExecutionBackend>;
 export interface CloudDriverOptions {
   log?: (message: string) => void;
   env?: CloudDriverEnv;
+  /** This install's id, which labels its sandboxes (`SANDBOX_LABELS.install`). */
+  installId?: string;
 }
 
 /** What the fake driver's module gives the registry. */
@@ -26,6 +28,8 @@ export interface CloudRegistryOptions {
   log?: (message: string) => void;
   /** The drivers' credentials (the keychain). */
   env?: CloudDriverEnv;
+  /** This install's id, which labels its sandboxes. */
+  installId?: string;
   /** A backend's settings from the Sandboxes page. */
   settings?: (driver: CloudSandboxDriver) => CloudBackendSettings;
   /** Loads the fake driver's module (tests count the calls). */
@@ -50,7 +54,11 @@ export async function loadCloudBackends(opts: CloudRegistryOptions): Promise<Clo
       const load = opts.loadFake ?? (() => import("./drivers/fake"));
       const { FakeSandboxDriver } = await load();
       drivers.push(
-        new FakeSandboxDriver(fakeSandboxesRoot(opts.home), { log: opts.log, env: opts.env }),
+        new FakeSandboxDriver(fakeSandboxesRoot(opts.home), {
+          log: opts.log,
+          env: opts.env,
+          installId: opts.installId,
+        }),
       );
     } catch (error) {
       opts.log?.(`sandboxes: the fake backend couldn't be loaded: ${errorMessage(error)}`);
@@ -62,6 +70,7 @@ export async function loadCloudBackends(opts: CloudRegistryOptions): Promise<Clo
       driver.id,
       new CloudExecutionBackend(driver, {
         fake: opts.fake,
+        installId: opts.installId,
         log: opts.log,
         settings: settings ? () => settings(driver) : undefined,
       }),

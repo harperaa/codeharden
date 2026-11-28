@@ -10,10 +10,12 @@ import {
   type Session,
   type WorktreeCleanupOutcome,
 } from "@codeden/contracts";
+import { eq } from "drizzle-orm";
 import { sessions } from "../../db/schema";
 import { findRunnerByRunnerId, listRunnerRecords } from "../../events/runner-projection";
 import type { ExecutionBackend } from "../../execution/backend";
 import { deletedMessage, keptOutcome } from "../../execution/clone-check";
+import { installId } from "../../execution/docker/backend";
 import {
   DEFAULT_SANDBOX_LIMITS,
   type SandboxHub,
@@ -22,12 +24,16 @@ import {
 } from "../../execution/sandboxes";
 import { errorMessage } from "../../services/errors";
 import type { SecretStore } from "../../services/secrets";
+import { SandboxCapacity } from "./capacity";
 import { CloudSandboxes } from "./cloud-sandboxes";
+import { ComputeLedger, registerComputeLedger } from "./compute";
 import { HardenSandboxesConfig } from "./config";
+import { ComputeLedgerDb } from "./ledger-db";
 import { BackendReadiness } from "./readiness";
 import { loadCloudBackends } from "./registry";
 import { HardenSessionPlacements } from "./session-placements";
 import { HardenSandboxesStore } from "./settings-store";
+import { SpendingCaps } from "./spend";
 
 /** What `hardenSandboxes` takes: upstream's deps, the server's home and its keychain. */
 export interface HardenSandboxesDeps extends SandboxServiceDeps {
@@ -43,6 +49,9 @@ interface HardenParts {
   config: HardenSandboxesConfig;
   readiness: BackendReadiness;
   placements: HardenSessionPlacements;
+  ledger: ComputeLedger;
+  caps: SpendingCaps;
+  capacity: SandboxCapacity;
 }
 
 /**
@@ -57,6 +66,12 @@ export class HardenSandboxService extends SandboxService {
   readonly readiness: BackendReadiness;
   /** The place each session chose with the "Runs on" picker (§8). */
   readonly placements: HardenSessionPlacements;
+  /** The compute ledger (`<home>/harden-sandboxes.db`, §10.3). */
+  readonly ledger: ComputeLedger;
+  /** The monthly spending caps (§14, question 3). */
+  readonly caps: SpendingCaps;
+  /** The concurrency caps (§10.1). */
+  readonly capacity: SandboxCapacity;
   /** Upstream's deps, kept here: they are private to its class. */
   private readonly hardenDeps: SandboxServiceDeps;
 
@@ -67,6 +82,14 @@ export class HardenSandboxService extends SandboxService {
     this.config = parts.config;
     this.readiness = parts.readiness;
     this.placements = parts.placements;
+    this.ledger = parts.ledger;
+    this.caps = parts.caps;
+    this.capacity = parts.capacity;
+  }
+
+  /** The server's database (the lifecycle's hooks find this service by it). */
+  get db(): object {
+    return this.hardenDeps.db;
   }
 
   /** The CPU and memory a new sandbox is sized for (upstream's limits). */
@@ -102,6 +125,15 @@ export class HardenSandboxService extends SandboxService {
   /** Every runner record, deleted ones included (the page matches sandboxes to sessions). */
   records(): RunnerRecord[] {
     return listRunnerRecords(this.hardenDeps.db);
+  }
+
+  /** A session's status as stored now; undefined when there is no such session. */
+  sessionStatus(sessionId: string): Session["status"] | undefined {
+    return this.hardenDeps.db
+      .select({ status: sessions.status })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get()?.status as Session["status"] | undefined;
   }
 
   /** The runner record of a journal id, deleted ones included. */
@@ -248,11 +280,25 @@ export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService
   );
   const readiness = new BackendReadiness({ config });
   const placements = new HardenSessionPlacements(hardenHome, deps.log);
+  const ledgerDb = new ComputeLedgerDb({
+    home: hardenHome,
+    log: deps.log,
+  });
+  const ledger = new ComputeLedger({
+    db: ledgerDb,
+    // The machine's, until the lifecycle gives it the usage settings' (`useTimezone`).
+    timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    now: () => Date.now(),
+  });
+  registerComputeLedger(deps.db, ledger);
+  const caps = new SpendingCaps({ ledger, settings: (backend) => config.settings(backend.driver) });
+  const capacity = new SandboxCapacity(() => Date.now());
   const backends = loadCloudBackends({
     fake: deps.fake,
     home: hardenHome,
     log: deps.log,
     env: config.env(),
+    installId: installId(hardenHome),
     settings: (driver) => config.settings(driver),
   });
   const cloud = new CloudSandboxes({
@@ -260,10 +306,22 @@ export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService
     hub: deps.hub,
     backends,
     readiness,
+    caps,
+    capacity,
+    settings: (backend) => config.settings(backend.driver),
+    ledgerDb,
     fake: deps.fake,
     limits: deps.limits,
     connectTimeoutMs: deps.connectTimeoutMs,
     log: deps.log,
   });
-  return new HardenSandboxService(upstream, { cloud, config, readiness, placements });
+  return new HardenSandboxService(upstream, {
+    cloud,
+    config,
+    readiness,
+    placements,
+    ledger,
+    caps,
+    capacity,
+  });
 }

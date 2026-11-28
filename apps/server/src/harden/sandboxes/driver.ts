@@ -5,6 +5,7 @@ import type {
   CloudCredentialField,
   CloudSandboxSpec,
   CloudSandboxSummary,
+  CloudUsage,
   HardenSandboxSecretKey,
   SandboxSize,
 } from "@codeden/contracts";
@@ -17,6 +18,18 @@ import type { LinkProcess } from "../../runner/transport-exec";
 export interface CloudDriverEnv {
   /** A credential's value, or null when it isn't set. */
   secret(key: HardenSandboxSecretKey): Promise<string | null>;
+}
+
+/** One finished run of a sandbox, with what its provider reported for it. */
+export interface CloudRunReport {
+  startedAt: string;
+  endedAt: string;
+  /** The run's usage; a figure the provider doesn't report is null. */
+  usage: CloudUsage;
+  /** Dollars the provider reported for the run; null when it reports none. */
+  costUsd: number | null;
+  /** Why the run ended: `stopped` (asked to), `timeout` (its run cap), `error`; null unknown. */
+  stopReason: string | null;
 }
 
 /** A driver's env before it is given one: no credential is set. */
@@ -71,6 +84,11 @@ export interface CloudSandboxDriver {
   logs?(name: string, commandId: string, signal: AbortSignal): AsyncIterable<string>;
   /** Extend the current run, when `capabilities().extendRun`. */
   extend?(name: string, ms: number): Promise<void>;
+  /**
+   * The sandbox's finished runs, oldest first, with the usage reported for each (the compute
+   * ledger books each once). Absent when the provider reports no usage.
+   */
+  runs?(name: string): Promise<CloudRunReport[]>;
   /**
    * An estimate of an hour of work in a sandbox of `size` in `region`, in US dollars, for the
    * picker; null or absent when the driver can't say. Never asks the provider.

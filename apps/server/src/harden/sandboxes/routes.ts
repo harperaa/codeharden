@@ -15,6 +15,7 @@ import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { ServiceError } from "../../services/errors";
+import { hardenComputeRoutes } from "./compute-routes";
 import { SandboxesPageLive } from "./page-live";
 import { SandboxesPageSettings } from "./page-settings";
 import { hardenPlacementRoutes } from "./placement-routes";
@@ -97,5 +98,6 @@ export function hardenSandboxRoutes(s: AppServices) {
         await page().live.remove(backend, c.req.param("name"), force),
       );
     })
-    .route("/", hardenPlacementRoutes(s));
+    .route("/", hardenPlacementRoutes(s))
+    .route("/", hardenComputeRoutes(s));
 }
