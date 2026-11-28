@@ -18,8 +18,11 @@
 # What it does, each step reported as "already set" or "changed":
 #   - the repository variables UPSTREAM_REPO, UPSTREAM_BRANCH and PACKAGE_NAME (and
 #     HARDEN_BRANCH / MIRROR_BRANCH when they are not the defaults);
-#   - the mirror branch: created at the upstream branch's commit if missing, fast-forwarded
-#     if behind, left alone (and reported) if it has commits of its own;
+#   - the mirror branch: created at the upstream branch's newest commit out of quarantine
+#     (scripts/harden/upstream-eligible.sh newest; it has been on the branch for 48 hours) if
+#     missing, fast-forwarded to it if behind, left alone (and reported) if it is ahead of it or
+#     has commits of its own. Nothing newer is fetched, and when the helper can't tell, the
+#     branches are not touched;
 #   - the working branch, created at the same commit if missing, and made the default branch;
 #   - the labels sync-approved, sync-needs-review and sync-hold;
 #   - Actions enabled, the "Upstream sync merge" workflow enabled, the Release workflow
@@ -27,8 +30,9 @@
 # It creates no environment and touches no secret: the `release` environment that the Desktop
 # installers workflow signs and publishes behind is made by the owner, by hand (it is named
 # under "Left for you").
-# It never forces a push, never deletes or rewrites anything and stores no token: upstream is
-# fetched over HTTPS without credentials, and everything else uses your own sign-in. A step
+# It never forces a push, never deletes or rewrites anything and stores no token: the one
+# upstream commit is fetched over HTTPS without credentials, by its id, and everything else
+# uses your own sign-in. A step
 # your sign-in may not do is reported with what it needs, and the rest still runs. It ends
 # with a summary and what is left for you.
 #
@@ -53,7 +57,7 @@ while [ $# -gt 0 ]; do
     --branch) branch="${2:-}"; shift ;;
     --mirror-branch) mirror="${2:-}"; shift ;;
     --dry-run) dry_run=1 ;;
-    -h | --help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "setup-fork: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -193,20 +197,31 @@ echo
 # --- Branches ------------------------------------------------------------------------------
 
 echo "Branches"
-upstream_sha=$(anonymous_git ls-remote "$upstream_url" "refs/heads/${upstream_branch}" 2> /dev/null | cut -f 1 | head -n 1)
+# Upstream as it was 48 hours ago, and nothing newer: the newest commit out of quarantine, as
+# scripts/harden/upstream-eligible.sh names it from GitHub's record of the branch (metadata
+# only). Only a clear yes with a full id goes on; then exactly that commit is fetched, by its id.
+upstream_sha=""
 have_upstream=0
+eligible_code=0
+eligible_out=$(UPSTREAM_REPO="$upstream" UPSTREAM_BRANCH="$upstream_branch" HARDEN_BRANCH="$branch" FORK_CONFIG_NO_GH=1 \
+  bash "${script_dir}/upstream-eligible.sh" newest 2> "$err_file") || eligible_code=$?
+eligible_state=$(printf '%s\n' "$eligible_out" | sed -n 's/^state: //p')
+eligible_commit=$(printf '%s\n' "$eligible_out" | sed -n 's/^commit: //p')
+if [ "$eligible_code" = 0 ] && [ "$eligible_state" = "eligible" ] && [[ "$eligible_commit" =~ ^[0-9a-f]{40}$ ]]; then
+  upstream_sha="$eligible_commit"
+fi
 if [ -z "$upstream_sha" ]; then
-  manual "couldn't read ${upstream_branch} of ${upstream_url} (is the repository public, and the branch name right?); the branches were not checked"
+  manual "couldn't tell which commit of ${upstream_branch} (${upstream}) has been out of quarantine for 48 hours ($(printf '%s\n' "$eligible_out" | sed -n 's/^short: //p' | cut -c 1-200)); the branches were not checked or changed"
 else
-  # The commits are needed here to compare and to push them; a dry run fetches nothing.
+  # The commit is needed here to compare and to push it; a dry run fetches nothing.
   if git cat-file -e "${upstream_sha}^{commit}" 2> /dev/null; then
     have_upstream=1
   elif [ "$dry_run" = 0 ]; then
-    if anonymous_git fetch --quiet --no-tags "$upstream_url" "refs/heads/${upstream_branch}" 2> "$err_file" \
+    if anonymous_git fetch --quiet --no-tags "$upstream_url" "$upstream_sha" 2> "$err_file" \
       && git cat-file -e "${upstream_sha}^{commit}" 2> /dev/null; then
       have_upstream=1
     else
-      manual "couldn't fetch ${upstream_branch} from ${upstream_url} ($(why))"
+      manual "couldn't fetch the commit ${upstream_sha} from ${upstream_url} ($(why))"
     fi
   fi
 
@@ -226,7 +241,7 @@ else
   mirror_sha=$(remote_sha "$repo_remote" "$mirror")
   short=$(printf '%s' "$upstream_sha" | cut -c 1-8)
   if [ -z "$mirror_sha" ]; then
-    push_branch "$mirror" "mirror branch ${mirror} created at upstream ${upstream_branch} (${short})"
+    push_branch "$mirror" "mirror branch ${mirror} created at upstream ${upstream_branch} (${short}, the newest commit out of quarantine)"
   elif [ "$mirror_sha" = "$upstream_sha" ]; then
     ok "mirror branch ${mirror} is at upstream ${upstream_branch} (${short})"
   else
@@ -235,9 +250,9 @@ else
     fi
     if [ "$have_upstream" = 1 ] && git cat-file -e "${mirror_sha}^{commit}" 2> /dev/null; then
       if git merge-base --is-ancestor "$mirror_sha" "$upstream_sha"; then
-        push_branch "$mirror" "mirror branch ${mirror} fast-forwarded to upstream ${upstream_branch} (${short})"
+        push_branch "$mirror" "mirror branch ${mirror} fast-forwarded to upstream ${upstream_branch} (${short}, the newest commit out of quarantine)"
       elif git merge-base --is-ancestor "$upstream_sha" "$mirror_sha"; then
-        manual "the branch ${mirror} is ahead of upstream ${upstream_branch}: it has commits upstream doesn't have, so it is not a pure mirror. Left alone. Use another --mirror-branch, or move those commits yourself."
+        ok "mirror branch ${mirror} is ahead of upstream ${upstream_branch}'s newest commit out of quarantine (${short}): left as it is, never moved back"
       else
         manual "the branch ${mirror} and upstream ${upstream_branch} have diverged, so it can't be fast-forwarded. Left alone. Use another --mirror-branch, or sort the branch out yourself."
       fi
@@ -251,7 +266,7 @@ else
   if [ -n "$(remote_sha "$repo_remote" "$branch")" ]; then
     ok "working branch ${branch} exists"
   else
-    push_branch "$branch" "working branch ${branch} created at upstream ${upstream_branch} (${short})"
+    push_branch "$branch" "working branch ${branch} created at upstream ${upstream_branch} (${short}, the newest commit out of quarantine)"
   fi
 fi
 
@@ -278,7 +293,7 @@ if labels=$(gh api --paginate "repos/${repo}/labels?per_page=100" --jq '.[].name
       manual "create the label $1 (gh: $(why))"
     fi
   }
-  label sync-approved 0e8a16 "Sync pull request reviewed: merges 48 hours after this label"
+  label sync-approved 0e8a16 "Sync pull request approved by the second review: waits for the owner's decision"
   label sync-needs-review d93f0b "Sync pull request that a person must review and merge"
   label sync-hold fbca04 "Sync pull request that must not merge yet"
 else
@@ -344,15 +359,17 @@ echo "Left for you:"
 [ "$allow_merge" = "true" ] || echo "  - Merge commits are not allowed in ${repo}. Allow them under Settings > General > Pull Requests: sync pull requests merge with a merge commit."
 cat << EOF
   - Sync pull requests: branches named sync/..., opened against ${branch}, each reviewed and
-    then labelled sync-approved (it merges 48 hours later), sync-needs-review or sync-hold.
-    A CodeDen automation can do the daily review, or you review them yourself and set the
-    labels. The README section "Make your own hardened fork" has both.
-  - The 48 hours: the pull request shows them as the status "Sync cooldown", and
-    scripts/harden/release.sh refuses to release a sync that was merged sooner. The only way
-    around is the "Waive sync cooldown" workflow, which waits for an approval in a GitHub
-    environment named sync-waiver that only you can make: Settings > Environments, with
-    required reviewers, the administrators' bypass off, only the branch ${branch}, and no
-    secrets. Without it nothing can be waived. docs/codeharden-sync-cooldown.md has the steps.
+    then labelled sync-approved (it then waits for your decision), sync-needs-review or
+    sync-hold. A CodeDen automation can do the daily review, or you review them yourself and
+    set the labels. The README section "Make your own hardened fork" has both.
+  - The 48 hours: an upstream commit is synced, merged and released only once it has been
+    on upstream's branch that long. The pull request shows it as the status "Sync
+    quarantine", and scripts/harden/release.sh refuses to release a sync that was merged
+    sooner. The only way around is the "Waive sync quarantine" workflow, which waits for an
+    approval in a GitHub environment named sync-waiver that only you can make: Settings >
+    Environments, with required reviewers, the administrators' bypass off, only the branch
+    ${branch}, and no secrets. Without it nothing can be waived.
+    docs/codeharden-sync-cooldown.md has the steps.
   - Optional, once per clone: git config core.hooksPath scripts/harden/hooks runs typecheck
     and lint before each push. The tests run in CI, on pull requests into ${branch}.
   - Releases: scripts/harden/release.sh --dry-run, then --push. npm: scripts/harden/publish.sh,
