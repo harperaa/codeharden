@@ -1,0 +1,151 @@
+import {
+  HARDEN_PLACEMENT_LOCKED_REASON,
+  type HardenSessionPlace,
+  hardenSandboxRefFor,
+  isCloudBackendId,
+  type Project,
+  ProjectExecutionBackend,
+  type Session,
+  type StartSessionRequest,
+} from "@codeden/contracts";
+import { badRequest, ServiceError } from "../../services/errors";
+import { type HardenPlacementsView, sizeLabel } from "./placements";
+import type { HardenSandboxService } from "./wrapper";
+
+/** A start's place: the project as the session sees it, and how to keep the choice once it exists. */
+export interface HardenStartPlacement {
+  /** The project with the chosen backend in place of its own; the same project without a choice. */
+  project: Project | null;
+  /** Keep the choice for the new session (its start, a retried start and a restart use it). */
+  keep(sessionId: string): void;
+}
+
+const NOTHING_TO_KEEP: HardenStartPlacement["keep"] = () => undefined;
+
+/**
+ * Where sessions run, for the picker and for a start (`docs/codeharden-cloud-sandboxes.md` §8):
+ * a start's `hardenPlacement` is checked here on the server, never trusted from the client, and
+ * the session's place is read from its runner record, the place it chose or its project.
+ */
+export class HardenSessionPlaces {
+  constructor(
+    private readonly sandboxes: HardenSandboxService,
+    private readonly view: HardenPlacementsView,
+  ) {}
+
+  /**
+   * Check a start's `hardenPlacement`: anything but this computer is refused for the
+   * orchestrator and PMs; another place must be one this server has and can use now for the
+   * project (on, set up, its last check passed, a GitHub project), as the picker shows it. The
+   * provider's sign-in is then checked by upstream's `assertStartable` against the project as
+   * the session sees it. Without a choice the session follows its project.
+   */
+  async start(req: StartSessionRequest, project: Project | null): Promise<HardenStartPlacement> {
+    const backend = req.hardenPlacement;
+    if (backend === undefined) return { project, keep: NOTHING_TO_KEEP };
+    if (req.role !== "agent" || !project) {
+      if (backend !== "local") throw badRequest(HARDEN_PLACEMENT_LOCKED_REASON, "placement_locked");
+      return { project, keep: NOTHING_TO_KEEP };
+    }
+    if (backend !== "local" && backend !== project.execution.backend) {
+      const place = await this.view.one(project, backend, { role: req.role });
+      if (!place) {
+        throw badRequest(`New sessions can't run on ${backend} here`, "unknown_backend");
+      }
+      if (!place.available) {
+        const reason = [place.reason, place.fix].filter(Boolean).join(". ");
+        throw new ServiceError(
+          400,
+          "backend_unavailable",
+          reason || `${place.label} can't be used now`,
+        );
+      }
+    }
+    const placed =
+      backend === project.execution.backend
+        ? project
+        : { ...project, execution: { ...project.execution, backend } };
+    return {
+      project: placed,
+      keep: (sessionId) => this.sandboxes.placements.set(sessionId, backend),
+    };
+  }
+
+  /** Where the session runs, or will once its start makes its sandbox. */
+  async place(session: Session, project: Project | null): Promise<HardenSessionPlace> {
+    const none = {
+      sessionId: session.id,
+      sandbox: null,
+      state: null,
+      region: null,
+      sizeLabel: null,
+      runStartedAt: null,
+      runExpiresAt: null,
+      costUsd: null,
+      costSource: null,
+    };
+    const record = session.runnerId ? this.sandboxes.runnerRecord(session.runnerId) : undefined;
+    const sandboxed = ProjectExecutionBackend.safeParse(record?.backend);
+    if (
+      record &&
+      !record.home &&
+      sandboxed.success &&
+      sandboxed.data !== "local" &&
+      record.sandboxRef
+    ) {
+      const labelled = await this.labelled(sandboxed.data);
+      if (record.state === "deleted") {
+        return { ...none, ...labelled, sandbox: record.sandboxRef, status: "gone" };
+      }
+      return { ...none, ...labelled, ...(await this.details(sandboxed.data, record.sandboxRef)) };
+    }
+    if (session.runnerId) return { ...none, ...(await this.labelled("local")), status: "placed" };
+    // Not placed yet (or its start failed): where its start will put it.
+    const backend =
+      session.role === "agent" && project
+        ? this.sandboxes.effective(session, project).execution.backend
+        : "local";
+    return { ...none, ...(await this.labelled(backend)), status: "pending" };
+  }
+
+  /** A place's name and kind. */
+  private async labelled(backend: ProjectExecutionBackend) {
+    if (backend === "local")
+      return { backend, label: "This computer", where: "this-computer" as const };
+    if (backend === "docker") return { backend, label: "Docker", where: "container" as const };
+    const cloud = isCloudBackendId(backend)
+      ? await this.sandboxes.cloud.backend(backend)
+      : undefined;
+    return { backend, label: cloud?.driver.label ?? backend, where: "cloud" as const };
+  }
+
+  /** What the backend reports of a placed sandbox: its state, region, size, run and cost. */
+  private async details(backend: ProjectExecutionBackend, name: string) {
+    const placed = { sandbox: name, status: "placed" as const };
+    if (backend === "docker") {
+      const { cpus, memoryMb } = this.sandboxes.dockerLimits;
+      return { ...placed, sizeLabel: sizeLabel(cpus, memoryMb) };
+    }
+    const cloud = isCloudBackendId(backend)
+      ? await this.sandboxes.cloud.backend(backend)
+      : undefined;
+    if (!cloud || !isCloudBackendId(backend)) return placed;
+    const summary = await cloud.driver
+      .get(hardenSandboxRefFor(backend, name).container)
+      .catch(() => null);
+    if (!summary) return placed;
+    return {
+      ...placed,
+      state: summary.state,
+      region: summary.region,
+      sizeLabel:
+        summary.vcpus !== null && summary.memoryMb !== null
+          ? sizeLabel(summary.vcpus, summary.memoryMb)
+          : null,
+      runStartedAt: summary.runStartedAt,
+      runExpiresAt: summary.runExpiresAt,
+      costUsd: summary.costUsd,
+      costSource: summary.costUsd === null ? null : summary.costSource,
+    };
+  }
+}

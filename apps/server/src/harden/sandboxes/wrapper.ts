@@ -10,7 +10,8 @@ import {
   type Session,
   type WorktreeCleanupOutcome,
 } from "@codeden/contracts";
-import { listRunnerRecords } from "../../events/runner-projection";
+import { sessions } from "../../db/schema";
+import { findRunnerByRunnerId, listRunnerRecords } from "../../events/runner-projection";
 import type { ExecutionBackend } from "../../execution/backend";
 import { deletedMessage, keptOutcome } from "../../execution/clone-check";
 import {
@@ -25,6 +26,7 @@ import { CloudSandboxes } from "./cloud-sandboxes";
 import { HardenSandboxesConfig } from "./config";
 import { BackendReadiness } from "./readiness";
 import { loadCloudBackends } from "./registry";
+import { HardenSessionPlacements } from "./session-placements";
 import { HardenSandboxesStore } from "./settings-store";
 
 /** What `hardenSandboxes` takes: upstream's deps, the server's home and its keychain. */
@@ -35,11 +37,12 @@ export interface HardenSandboxesDeps extends SandboxServiceDeps {
   hardenSecrets: SecretStore;
 }
 
-/** What the fork keeps beside upstream's service for the Sandboxes page. */
+/** What the fork keeps beside upstream's service for the Sandboxes page and the picker. */
 interface HardenParts {
   cloud: CloudSandboxes;
   config: HardenSandboxesConfig;
   readiness: BackendReadiness;
+  placements: HardenSessionPlacements;
 }
 
 /**
@@ -52,6 +55,8 @@ export class HardenSandboxService extends SandboxService {
   readonly cloud: CloudSandboxes;
   readonly config: HardenSandboxesConfig;
   readonly readiness: BackendReadiness;
+  /** The place each session chose with the "Runs on" picker (§8). */
+  readonly placements: HardenSessionPlacements;
   /** Upstream's deps, kept here: they are private to its class. */
   private readonly hardenDeps: SandboxServiceDeps;
 
@@ -61,6 +66,22 @@ export class HardenSandboxService extends SandboxService {
     this.cloud = parts.cloud;
     this.config = parts.config;
     this.readiness = parts.readiness;
+    this.placements = parts.placements;
+  }
+
+  /** The CPU and memory a new sandbox is sized for (upstream's limits). */
+  get sandboxLimits(): { cpus: number; memoryMb: number } {
+    return this.hardenDeps.limits ?? DEFAULT_SANDBOX_LIMITS;
+  }
+
+  /**
+   * The project as the session sees it: its backend is the one the session chose with the
+   * picker, when it chose one. Upstream's rules then run unchanged for that place.
+   */
+  effective<P extends Project | null>(session: Pick<Session, "id">, project: P): P {
+    const chosen = this.placements.get(session.id);
+    if (!project || !chosen || chosen === project.execution.backend) return project;
+    return { ...project, execution: { ...project.execution, backend: chosen } };
   }
 
   /** Upstream's Docker backend, when this copy can drive it. */
@@ -83,14 +104,25 @@ export class HardenSandboxService extends SandboxService {
     return listRunnerRecords(this.hardenDeps.db);
   }
 
+  /** The runner record of a journal id, deleted ones included. */
+  runnerRecord(runnerId: string): RunnerRecord | undefined {
+    return findRunnerByRunnerId(this.hardenDeps.db, runnerId);
+  }
+
   /** A line in the server's log (names only: never a credential). */
   note(message: string): void {
     this.hardenDeps.log?.(message);
   }
 
-  /** Upstream's Docker status: its detect, unchanged (cached 30 s unless `refresh`). */
-  async hardenDockerStatus(opts: { refresh?: boolean } = {}): Promise<BackendStatus | undefined> {
-    return (await super.statuses(undefined, opts)).find((s) => s.backend === "docker");
+  /**
+   * Upstream's Docker status: its detect, unchanged (cached 30 s unless `refresh`); for a
+   * project, also whether it may use it (a GitHub project).
+   */
+  async hardenDockerStatus(
+    opts: { refresh?: boolean; project?: Project } = {},
+  ): Promise<BackendStatus | undefined> {
+    const { project, ...rest } = opts;
+    return (await super.statuses(project, rest)).find((s) => s.backend === "docker");
   }
 
   override async statuses(
@@ -128,8 +160,9 @@ export class HardenSandboxService extends SandboxService {
     project: Project | null,
     opts: { fork?: boolean } = {},
   ): boolean {
-    if (this.inCloud(session.role, project)) return !session.runnerId && !opts.fork;
-    return super.wants(session, project, opts);
+    const placed = this.effective(session, project);
+    if (this.inCloud(session.role, placed)) return !session.runnerId && !opts.fork;
+    return super.wants(session, placed, opts);
   }
 
   override place(
@@ -137,12 +170,22 @@ export class HardenSandboxService extends SandboxService {
     project: Project,
     home: Pick<ProviderInfo, "capabilities"> | undefined,
   ): Promise<string> {
-    const backend = project.execution.backend;
-    if (isCloudBackendId(backend)) return this.cloud.place(session, project, home, backend);
-    return super.place(session, project, home);
+    const placed = this.effective(session, project);
+    const backend = placed.execution.backend;
+    if (isCloudBackendId(backend)) return this.cloud.place(session, placed, home, backend);
+    return super.place(session, placed, home);
   }
 
   override reattach(): Promise<void> {
+    // The places of sessions that were deleted since are forgotten.
+    const known = new Set(
+      this.hardenDeps.db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .all()
+        .map((row) => row.id),
+    );
+    this.placements.prune((id) => known.has(id));
     const upstream = super.reattach();
     const cloud = this.cloud
       .reattach()
@@ -204,6 +247,7 @@ export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService
     hardenSecrets,
   );
   const readiness = new BackendReadiness({ config });
+  const placements = new HardenSessionPlacements(hardenHome, deps.log);
   const backends = loadCloudBackends({
     fake: deps.fake,
     home: hardenHome,
@@ -221,5 +265,5 @@ export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService
     connectTimeoutMs: deps.connectTimeoutMs,
     log: deps.log,
   });
-  return new HardenSandboxService(upstream, { cloud, config, readiness });
+  return new HardenSandboxService(upstream, { cloud, config, readiness, placements });
 }

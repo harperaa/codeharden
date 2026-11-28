@@ -25,6 +25,7 @@ import type {
   WorkspaceRequest,
 } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
+import { hardenStartPlacement } from "../../harden/sandboxes/start";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
@@ -206,6 +207,7 @@ export class SessionService {
     if (!project && req.role !== "orchestrator") {
       throw badRequest("projectId is required for this role", "project_required");
     }
+    const placed = await hardenStartPlacement(this.deps.sandboxes, req, project);
     // Refused before the conflict check: a worktree that can't be made is never queued either.
     const workspace = startWorkspace(req.workspace, project);
     const purpose = derivePurpose(req.purpose, req.input?.text);
@@ -245,7 +247,7 @@ export class SessionService {
     }
 
     const queued = queuedBehind.length > 0;
-    const session = this.buildSession(req, project, { purpose, workKey, scope, queued });
+    const session = this.buildSession(req, placed.project, { purpose, workKey, scope, queued });
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
       workspaceFallback: null,
@@ -261,6 +263,7 @@ export class SessionService {
       }),
     };
     repo.create(session, meta);
+    placed.keep(session.id);
     if (queued) {
       return { status: "queued", sessionId: session.id, behind: queuedBehind };
     }

@@ -6,6 +6,7 @@ import type {
   CloudSandboxSpec,
   CloudSandboxSummary,
   HardenSandboxSecretKey,
+  SandboxSize,
 } from "@codeden/contracts";
 import type { LinkProcess } from "../../runner/transport-exec";
 
@@ -70,4 +71,9 @@ export interface CloudSandboxDriver {
   logs?(name: string, commandId: string, signal: AbortSignal): AsyncIterable<string>;
   /** Extend the current run, when `capabilities().extendRun`. */
   extend?(name: string, ms: number): Promise<void>;
+  /**
+   * An estimate of an hour of work in a sandbox of `size` in `region`, in US dollars, for the
+   * picker; null or absent when the driver can't say. Never asks the provider.
+   */
+  hourlyEstimateUsd?(size: SandboxSize, region: string | null): number | null;
 }

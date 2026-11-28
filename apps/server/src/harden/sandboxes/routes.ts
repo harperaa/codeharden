@@ -17,6 +17,7 @@ import type { AppServices } from "../../services/container";
 import { ServiceError } from "../../services/errors";
 import { SandboxesPageLive } from "./page-live";
 import { SandboxesPageSettings } from "./page-settings";
+import { hardenPlacementRoutes } from "./placement-routes";
 import { HardenSandboxService } from "./wrapper";
 
 /** The page's two halves over the server's services; null without the fork's sandboxes. */
@@ -94,5 +95,6 @@ export function hardenSandboxRoutes(s: AppServices) {
       return c.json<DeleteHardenSandboxResult>(
         await page().live.remove(backend, c.req.param("name"), force),
       );
-    });
+    })
+    .route("/", hardenPlacementRoutes(s));
 }

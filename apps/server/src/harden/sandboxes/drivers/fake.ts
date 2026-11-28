@@ -96,6 +96,8 @@ export class FakeSandboxCloud {
    * for one (not set up without it), and a check with another value is refused (signed out).
    */
   acceptToken: string | null = null;
+  /** What the "Runs on" picker shows an hour costs here; null when unknown (the default). */
+  hourlyUsd: number | null = null;
   readonly sandboxes = new Map<string, FakeSandbox>();
   /** Every driver call, as `<method> <name>`. */
   calls: string[] = [];
@@ -132,6 +134,7 @@ export class FakeSandboxCloud {
     this.status = AVAILABLE;
     this.failCreate = null;
     this.acceptToken = null;
+    this.hourlyUsd = null;
   }
 }
 
@@ -214,6 +217,10 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
     return this.cloud.capabilities;
   }
 
+  hourlyEstimateUsd(): number | null {
+    return this.cloud.hourlyUsd;
+  }
+
   async test(): Promise<CloudBackendStatus> {
     this.cloud.calls.push("test");
     const wanted = this.cloud.acceptToken;
@@ -258,7 +265,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
   async get(name: string): Promise<CloudSandboxSummary | null> {
     this.cloud.calls.push(`get ${name}`);
     const box = this.load(name);
-    return box ? summary(box) : null;
+    return box ? summary(box, this.cloud.capabilities) : null;
   }
 
   async resume(name: string): Promise<void> {
@@ -293,7 +300,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
       : [];
     return names.flatMap((name) => {
       const box = this.load(name);
-      return box ? [summary(box)] : [];
+      return box ? [summary(box, this.cloud.capabilities)] : [];
     });
   }
 
@@ -343,7 +350,13 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
   }
 }
 
-function summary(box: FakeSandbox): CloudSandboxSummary {
+/** A run ends `maxRunMs` after it started, when a test gave the backend a cap. */
+function runEnd(box: FakeSandbox, capabilities: CloudCapabilities): string | null {
+  if (!box.runStartedAt || capabilities.maxRunMs === null) return null;
+  return new Date(Date.parse(box.runStartedAt) + capabilities.maxRunMs).toISOString();
+}
+
+function summary(box: FakeSandbox, capabilities: CloudCapabilities): CloudSandboxSummary {
   return {
     backend: FAKE_SANDBOX_BACKEND,
     name: box.name,
@@ -356,7 +369,7 @@ function summary(box: FakeSandbox): CloudSandboxSummary {
     memoryMb: box.spec.size.memoryMb,
     createdAt: box.createdAt,
     runStartedAt: box.runStartedAt,
-    runExpiresAt: null,
+    runExpiresAt: box.state === "running" ? runEnd(box, capabilities) : null,
     usage: NO_CLOUD_USAGE,
     costUsd: null,
     costSource: "estimated",
