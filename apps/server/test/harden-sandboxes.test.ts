@@ -220,15 +220,18 @@ describe("sessions in a project on the fake cloud backend", () => {
     expect(posted?.body).toMatchObject({ title: "docs: notes", head: branch });
   });
 
-  it("re-link to the same sandbox after a server restart, its runner started again", async () => {
+  it("re-link to the same sandbox after the server's process restarts", async () => {
     const id = await startSession("before the restart");
     await waitUntil(() => server.services.sessionRepo.get(id).status === "idle");
     const record = recordOf(id);
     const name = record?.sandboxRef as string;
     await server.close();
 
-    // The sandbox stopped while the server was away: it is resumed and its runner started.
-    await fakeSandboxCloud.halt(name);
+    // The process ends: the sandboxes' runners, links and everything the fake provider held in
+    // memory are gone; only the disks stay. The next server finds the sandbox there, stopped,
+    // resumes it and starts its runner again on the same home.
+    await fakeSandboxCloud.loseProcess();
+    expect(fakeSandboxCloud.sandboxes.size).toBe(0);
     fakeSandboxCloud.calls = [];
     server = await startServer(serverOptions());
     await server.services.sandboxes.reattached;
@@ -250,6 +253,8 @@ describe("sessions in a project on the fake cloud backend", () => {
     expect(server.services.sessionRepo.get(id).runnerId).toBe(record?.runnerId);
     expect(fakeSandboxCloud.calls.some((c) => c.startsWith("create "))).toBe(false);
     expect(fakeSandboxCloud.sandboxes.size).toBe(1);
+    // Resumed from the ack position: the turn before the restart isn't replayed into the log.
+    expect(replies(id).filter((t) => t.includes("before the restart"))).toHaveLength(1);
   });
 
   it("keep a sandbox with unpushed work on archive and remove a clean one", async () => {

@@ -1,15 +1,16 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HARDEN_SANDBOX_BACKEND_IDS } from "@codeden/contracts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { asBackendStatus, CloudExecutionBackend, sizeFor } from "../src/harden/sandboxes/backend";
 import { DEFAULT_FAKE_CAPABILITIES, FakeSandboxDriver } from "../src/harden/sandboxes/drivers/fake";
-import { type FakeDriverModule, loadCloudBackends } from "../src/harden/sandboxes/registry";
+import { loadCloudBackends } from "../src/harden/sandboxes/registry";
 
 /** Cloud sandboxes phase C1 (#64): the registry's gate and the neutral layer's own rules. */
 
-const LAYER = fileURLToPath(new URL("../src/harden/sandboxes/", import.meta.url));
+/** All of the fork's server code (`apps/server/src/harden/**`). */
+const HARDEN = fileURLToPath(new URL("../src/harden/", import.meta.url));
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -19,19 +20,8 @@ function sources(dir: string): string[] {
 }
 
 describe("the cloud backend registry", () => {
-  it("never loads the fake driver without the Fake provider", async () => {
-    const loadFake = vi.fn(
-      async (): Promise<FakeDriverModule> => import("../src/harden/sandboxes/drivers/fake"),
-    );
-    const off = await loadCloudBackends({ fake: false, home: "/nowhere", loadFake });
-    expect(loadFake).not.toHaveBeenCalled();
-    expect([...off.keys()]).toEqual([]);
-
-    const on = await loadCloudBackends({ fake: true, home: "/nowhere", loadFake });
-    expect(loadFake).toHaveBeenCalledTimes(1);
-    expect([...on.keys()]).toEqual(["fake-sandbox"]);
-  });
-
+  // That the fake driver's module isn't imported without the Fake provider is in
+  // harden-sandboxes-gate.test.ts, which never imports it itself.
   it("offers nothing, and says so, when the fake driver fails to load", async () => {
     const logs: string[] = [];
     const backends = await loadCloudBackends({
@@ -48,19 +38,23 @@ describe("the cloud backend registry", () => {
 });
 
 describe("the neutral layer", () => {
-  it("compares no cloud backend id outside drivers/", () => {
+  it("names no cloud backend id anywhere in the fork's server code outside drivers/", () => {
+    const named = (text: string, id: string) =>
+      text.includes(`"${id}"`) || text.includes(`'${id}'`) || text.includes(`\`${id}\``);
     const found: string[] = [];
-    for (const file of sources(LAYER)) {
-      const path = relative(LAYER, file);
-      if (path.startsWith("drivers")) continue;
+    const inDrivers: string[] = [];
+    for (const file of sources(HARDEN)) {
+      const path = relative(HARDEN, file).split(sep).join("/");
       const text = readFileSync(file, "utf8");
       for (const id of HARDEN_SANDBOX_BACKEND_IDS) {
-        if (text.includes(`"${id}"`) || text.includes(`'${id}'`) || text.includes(`\`${id}\``)) {
-          found.push(`${path}: ${id}`);
-        }
+        if (!named(text, id)) continue;
+        if (path.split("/").includes("drivers")) inDrivers.push(`${path}: ${id}`);
+        else found.push(`${path}: ${id}`);
       }
     }
     expect(found).toEqual([]);
+    // The scan finds an id where one is: the fake driver names its own.
+    expect(inDrivers).toContain("sandboxes/drivers/fake.ts: fake-sandbox");
   });
 
   it("starts the runner with the built-in adapters except under the Fake provider", () => {

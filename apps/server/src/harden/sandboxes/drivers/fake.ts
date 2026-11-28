@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -6,7 +6,7 @@ import {
   type CloudBackendId,
   type CloudBackendStatus,
   type CloudCapabilities,
-  type CloudSandboxSpec,
+  CloudSandboxSpec,
   type CloudSandboxState,
   type CloudSandboxSummary,
   CODEDEN_VERSION,
@@ -75,8 +75,10 @@ export interface FakeSandbox {
 }
 
 /**
- * The fake provider's "account": the sandboxes that exist, shared by every server in this
- * process, so a restarted server finds its sandboxes as it would at a provider. Tests script it.
+ * The fake provider's "account": the sandboxes this process knows and their runners, shared by
+ * every server in it. What outlives the process is on disk: each sandbox's home and its
+ * manifest (`<root>/<name>.json`), from which a driver in the next process finds it again,
+ * stopped. Tests script it.
  */
 export class FakeSandboxCloud {
   capabilities: CloudCapabilities = DEFAULT_FAKE_CAPABILITIES;
@@ -98,6 +100,16 @@ export class FakeSandboxCloud {
     box.state = "stopped";
     box.runStartedAt = null;
     await runner?.close();
+  }
+
+  /**
+   * What the end of this process does to the fake provider: every runner and link ends and
+   * nothing in memory remains, while the sandboxes' disks (their homes and manifests) stay.
+   * The next driver finds them there, stopped, as a provider would after a host restart.
+   */
+  async loseProcess(): Promise<void> {
+    for (const name of [...this.sandboxes.keys()]) await this.halt(name);
+    this.sandboxes.clear();
   }
 
   /** Stop every sandbox's runner and forget them all (tests' cleanup). */
@@ -124,8 +136,42 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
     private readonly cloud: FakeSandboxCloud = fakeSandboxCloud,
   ) {}
 
+  /** The manifest that keeps a sandbox known across a process restart, beside its disk. */
+  private manifest(name: string): string {
+    return join(this.root, `${name}.json`);
+  }
+
+  /**
+   * The sandbox, from memory or else from its manifest on disk. One found only on disk is
+   * stopped: its runner was a process of a process that has ended.
+   */
+  private load(name: string): FakeSandbox | undefined {
+    const known = this.cloud.sandboxes.get(name);
+    if (known) return known;
+    let stored: { spec: unknown; createdAt: unknown };
+    try {
+      stored = JSON.parse(readFileSync(this.manifest(name), "utf8"));
+    } catch {
+      return undefined;
+    }
+    const spec = CloudSandboxSpec.safeParse(stored.spec);
+    if (!spec.success || typeof stored.createdAt !== "string") return undefined;
+    const box: FakeSandbox = {
+      name,
+      home: join(this.root, name),
+      spec: spec.data,
+      state: "stopped",
+      runner: null,
+      links: new Set(),
+      createdAt: stored.createdAt,
+      runStartedAt: null,
+    };
+    this.cloud.sandboxes.set(name, box);
+    return box;
+  }
+
   private find(name: string): FakeSandbox {
-    const box = this.cloud.sandboxes.get(name);
+    const box = this.load(name);
     if (!box) throw new Error(`No sandbox named ${name}`);
     return box;
   }
@@ -151,6 +197,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
     const home = join(this.root, name);
     mkdirSync(home, { recursive: true });
     const now = new Date().toISOString();
+    writeFileSync(this.manifest(name), JSON.stringify({ spec, createdAt: now }));
     this.cloud.sandboxes.set(name, {
       name,
       home,
@@ -166,7 +213,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
 
   async get(name: string): Promise<CloudSandboxSummary | null> {
     this.cloud.calls.push(`get ${name}`);
-    const box = this.cloud.sandboxes.get(name);
+    const box = this.load(name);
     return box ? summary(box) : null;
   }
 
@@ -186,17 +233,24 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
 
   async remove(name: string): Promise<void> {
     this.cloud.calls.push(`remove ${name}`);
-    const box = this.cloud.sandboxes.get(name);
+    const box = this.load(name);
     if (!box) return;
     await this.cloud.halt(name);
     this.cloud.sandboxes.delete(name);
     await rm(box.home, { recursive: true, force: true, maxRetries: 3 });
+    await rm(this.manifest(name), { force: true });
   }
 
   async list(): Promise<CloudSandboxSummary[]> {
-    return [...this.cloud.sandboxes.values()]
-      .filter((box) => box.home.startsWith(this.root))
-      .map(summary);
+    const names = existsSync(this.root)
+      ? readdirSync(this.root)
+          .filter((file) => file.endsWith(".json"))
+          .map((file) => file.slice(0, -".json".length))
+      : [];
+    return names.flatMap((name) => {
+      const box = this.load(name);
+      return box ? [summary(box)] : [];
+    });
   }
 
   /** Runs the runner command `CloudExecutionBackend.runnerCommand` makes; nothing else. */
@@ -230,7 +284,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
 
   exec(name: string, cmd: string[]): LinkProcess {
     this.cloud.calls.push(`exec ${name}`);
-    const box = this.cloud.sandboxes.get(name);
+    const box = this.load(name);
     if (box?.state !== "running" || !box.runner) return deadLink();
     const home = cmd[cmd.indexOf("--home") + 1];
     if (cmd[1] !== "runner-link" || home !== box.home) return deadLink();
@@ -241,7 +295,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
   }
 
   runnerHome(name: string): string {
-    return this.cloud.sandboxes.get(name)?.home ?? join(this.root, name);
+    return this.load(name)?.home ?? join(this.root, name);
   }
 }
 
