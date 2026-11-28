@@ -347,7 +347,8 @@ export class SessionService {
     // A newer session holds the role: this one stays archived (§8.1).
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);
     if (NOT_STARTED.has(session.status)) return this.enqueue(id, req.input, from);
-    await hardenWake(this.deps.sandboxes, id);
+    const waking = hardenWake(this.deps.sandboxes, id);
+    if (waking) await waking;
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
     // So does a session being retired: the message moves on with its queue (`stopKeepingQueue`).
     const delivering = this.delivering.has(id) || this.retiring.has(id);

@@ -113,9 +113,12 @@ export function hardenLifecycleOf(key: unknown): SandboxLifecycle | undefined {
  * terminal or the files panel reaches it. A no-op for any other session. Throws the reason when
  * it can't be woken now (the spending or the concurrency cap).
  */
-export async function hardenWake(key: unknown, sessionId: string | undefined): Promise<void> {
-  if (!sessionId) return;
-  await hardenLifecycleOf(key)?.wake(sessionId);
+export function hardenWake(
+  key: unknown,
+  sessionId: string | undefined,
+): Promise<void> | undefined {
+  // Undefined when there is nothing to wake, so a caller awaits nothing and its order holds.
+  return sessionId ? hardenLifecycleOf(key)?.wake(sessionId) : undefined;
 }
 
 /**

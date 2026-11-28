@@ -296,18 +296,18 @@ export class SandboxLifecycle {
    * reaches it. A no-op for a session that isn't in a cloud sandbox or whose sandbox is linked
    * and running. Refused with the reason at the spending cap or the concurrency cap.
    */
-  wake(sessionId: string): Promise<void> {
+  wake(sessionId: string): Promise<void> | undefined {
     const running = this.waking.get(sessionId);
     if (running) return running;
     const session = this.deps.session(sessionId);
     const record = session?.runnerId
       ? this.deps.sandboxes.runnerRecord(session.runnerId)
       : undefined;
-    if (!session || !record?.sandboxRef || record.state === "deleted") return Promise.resolve();
-    if (!isCloudBackendId(record.backend)) return Promise.resolve();
+    if (!session || !record?.sandboxRef || record.state === "deleted") return undefined;
+    if (!isCloudBackendId(record.backend)) return undefined;
     const client = this.deps.sandboxes.hub.client(record.id);
     const known = this.marked(record.backend, record.sandboxRef);
-    if (!known && client?.status.state === "connected") return Promise.resolve();
+    if (!known && client?.status.state === "connected") return undefined;
     const id = record.backend;
     const work = (async () => {
       const backend = await this.cloud.backend(id);
