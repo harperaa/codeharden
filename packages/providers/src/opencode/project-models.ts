@@ -2,6 +2,7 @@ import path from "node:path";
 import type { ModelInfo, ProjectModels } from "@codeden/contracts";
 import { executableFingerprint } from "../freshness";
 import type { ResolvedCommand } from "../util/exec";
+import { hardenUsesProjectConfig } from "./harden-project-config";
 import { readProjectConfig } from "./project-config";
 
 /** Projects whose lists are kept at once; the oldest goes first. */
@@ -46,6 +47,8 @@ export class OpenCodeProjectModels {
     projectDir: string,
     opts: { refresh?: boolean } = {},
   ): Promise<ProjectModels> {
+    // CodeHarden: the usual list, nothing read, for now (`./harden-project-config`).
+    if (!hardenUsesProjectConfig()) return { models: this.deps.global(), warnings: [] };
     const project = readProjectConfig(projectDir);
     const warnings = [...project.warnings];
     if (!project.config || !exe) return { models: this.deps.global(), warnings };
