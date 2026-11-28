@@ -3,10 +3,13 @@ import {
   DeleteHardenSandboxResult,
   type HardenLiveSandbox,
   HardenLiveSandboxes,
+  HardenPlacements,
+  type HardenPlacementsQueryInit,
   HardenSandboxBackendStatus,
   HardenSandboxesSettingsView,
   HardenSandboxesStatus,
   type HardenSandboxSecretKey,
+  HardenSessionPlacement,
   type SetHardenSandboxesSettings,
 } from "@codeden/contracts";
 import type { Fetcher } from "./http";
@@ -32,6 +35,10 @@ export interface HardenSandboxesApi {
     name: string,
     force: boolean,
   ): Promise<DeleteHardenSandboxResult>;
+  /** The "Runs on" picker's places for a new session of a project (§8.1). */
+  placements(query: HardenPlacementsQueryInit): Promise<HardenPlacements>;
+  /** Where a session runs, and the places its project's next sessions can start (§8.2). */
+  sessionPlacement(sessionId: string): Promise<HardenSessionPlacement>;
 }
 
 export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
@@ -53,6 +60,16 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
     remove: (backend, name, force) =>
       http.post(`${sandbox(name)}/delete`, { backend, force }, (v) =>
         DeleteHardenSandboxResult.parse(v),
+      ),
+    placements: ({ projectId, provider, role }) => {
+      const params = new URLSearchParams({ projectId });
+      if (provider) params.set("provider", provider);
+      if (role) params.set("role", role);
+      return http.get(`${base}/placements?${params}`, (v) => HardenPlacements.parse(v));
+    },
+    sessionPlacement: (sessionId) =>
+      http.get(`${base}/sessions/${encodeURIComponent(sessionId)}`, (v) =>
+        HardenSessionPlacement.parse(v),
       ),
   };
 }

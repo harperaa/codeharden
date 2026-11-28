@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { StatusDot } from "@/components/common/status-dot";
+import { SandboxChip } from "@/components/harden/sandboxes/sandbox-chip";
 import { ReadOnlyBadge, RoleBadge } from "@/components/orchestration/role-badge";
 import { useStartFresh } from "@/components/orchestration/start-fresh";
 import { MobileNavButton } from "@/components/shell/mobile-nav";
@@ -183,6 +184,7 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
           <ForkedFromChip origin={session.forkedFrom} className="hidden @[48rem]:inline-flex" />
         )}
         <SessionCostChip sessionId={session.id} className="hidden @[40rem]:inline-flex" />
+        <SandboxChip session={session} className="hidden @[40rem]:inline-flex" />
         {/* Agents show their model and permissions under the message box; the PM and the
             orchestrator have no permission picker there, so their read-only badge stays. */}
         {session.role !== "agent" && <ReadOnlyBadge />}

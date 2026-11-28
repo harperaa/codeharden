@@ -491,6 +491,15 @@ const CALL_SITES = [
   ["apps/web/src/lib/api/mock/index.ts", "the mock client's Sandboxes page", holds("hardenSandboxes: mockHardenSandboxesApi(),")],
   ["packages/contracts/test/execution.test.ts", "upstream's pin of the project backends names the fork's too", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
   ["packages/contracts/test/runners.test.ts", "upstream's pin of the runner backends names the fork's too", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
+  // --- the "Runs on" picker (docs/codeharden-cloud-sandboxes.md §8); apps/server/test/harden-sandboxes-placement.test.ts and apps/web/test/harden-runs-on.test.tsx run them
+  ["packages/contracts/src/index.ts", "exports the picker's contracts", /export \* from "\.\/harden-sandboxes-placement"/, /export \* from "\.\/harden-sandboxes-start"/],
+  ["packages/contracts/src/api.ts", "a session's start may name where it runs (`hardenPlacement`)", holds("...HARDEN_START_SESSION_FIELDS,")],
+  ["apps/server/src/services/sessions/session-service.ts", "a start's `hardenPlacement` is checked on the server, the session is built for the place it chose, and the choice is kept for it", holds("const placed = await hardenStartPlacement(this.deps.sandboxes, req, project);"), holds("const session = this.buildSession(req, placed.project, { purpose, workKey, scope, queued });"), holds("placed.keep(session.id);")],
+  ["apps/web/src/components/composer/draft-options.tsx", "the New session draft's picker of where it runs", holds("<RunsOnDraftPicker projectId={projectId} provider={provider.id} />")],
+  ["apps/web/src/components/composer/session-options.tsx", "a session's picker of where it runs (locked for the orchestrator and PMs)", holds("<RunsOnSessionPicker session={session} />")],
+  ["apps/web/src/components/thread/thread-header.tsx", "the session header's chip for a session in a sandbox", holds('<SandboxChip session={session} className="hidden @[40rem]:inline-flex" />')],
+  ["apps/web/src/lib/new-session.ts", "a draft's start request carries the place the picker shows", holds("...hardenPlacementRequest(projectId),")],
+  ["apps/web/src/components/project/use-start-draft.ts", "a draft that started its session forgets its place, so the next draft starts at the default", holds("resetPlacementDraft(projectId);")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

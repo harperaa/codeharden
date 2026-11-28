@@ -10,6 +10,15 @@ import {
   type UnpushedWork,
 } from "@codeden/contracts";
 import type { HardenSandboxesApi } from "../harden-sandboxes-api";
+import {
+  MOCK_PLACE_DOCKER,
+  MOCK_PLACE_HERE,
+  mockCloudPlaceFrom,
+  mockLockedPlacements,
+  mockPlacements,
+  mockSessionHere,
+  mockSessionPlace,
+} from "./harden-placements";
 
 /**
  * The Sandboxes page in the mock client (`VITE_CODEDEN_MOCK=1` and the page's tests): one
@@ -195,6 +204,20 @@ export function mockHardenSandboxesApi(): HardenSandboxesApi {
 
   const list = () => ({ remote: false, sandboxes: live, problems: [] });
 
+  /** Every place, the scripted backend's as its state on the mock page leaves it. */
+  const places = () => [
+    MOCK_PLACE_HERE,
+    MOCK_PLACE_DOCKER,
+    mockCloudPlaceFrom(info, backendStatus(false)),
+  ];
+  const nextFor = (projectId: string) => {
+    const placements = places();
+    const fallback = placements.some((p) => p.backend === defaultBackend)
+      ? defaultBackend
+      : "local";
+    return mockPlacements(placements, { projectId, defaultBackend: fallback });
+  };
+
   return {
     settings: async () => view(),
     saveSettings: async (next) => {
@@ -261,5 +284,16 @@ export function mockHardenSandboxesApi(): HardenSandboxesApi {
         ...(work ? { unpushed: work } : {}),
       };
     },
+    placements: async ({ projectId, role }) =>
+      role && role !== "agent" ? mockLockedPlacements(places()) : nextFor(projectId),
+    sessionPlacement: async (sessionId) => ({
+      // One mock session runs in the scripted sandbox; the others on this computer.
+      place: sessionId === MOCK_SANDBOXED_SESSION ? mockSessionPlace() : mockSessionHere(sessionId),
+      next: nextFor("p-storefront"),
+      pageDefault: defaultBackend,
+    }),
   };
 }
+
+/** The mock session that runs in the scripted sandbox ("Fix the flaky checkout test"). */
+export const MOCK_SANDBOXED_SESSION = "s-checkout";
