@@ -100,6 +100,11 @@ export function age(since: string | null, now = Date.now()): string {
   return span(now - Date.parse(since));
 }
 
+/** "just now", "5 min ago": when a backend was last checked. */
+export function checkedAgo(at: string, now = Date.now()): string {
+  return now - Date.parse(at) < 60_000 ? "just now" : `${age(at, now)} ago`;
+}
+
 /** "21 h 40 min": how long until `until`; "—" without one or once it passed. */
 export function timeLeft(until: string | null, now = Date.now()): string {
   if (!until) return "—";

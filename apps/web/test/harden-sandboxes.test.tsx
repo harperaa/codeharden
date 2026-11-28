@@ -158,7 +158,7 @@ describe("a backend's state", () => {
       expect(backend().getByTestId("sandbox-state").textContent).toBe("Available· 1.2"),
     );
     expect(backend().queryByTestId("sandbox-reason")).toBeNull();
-    expect(backend().getByText(/^Checked 0 min ago/)).toBeTruthy();
+    expect(backend().getByText(/^Checked just now\./)).toBeTruthy();
     fireEvent.click(backend().getByTestId("sandbox-test"));
     await waitFor(() => expect(test).toHaveBeenCalledWith(MOCK_SANDBOX_BACKEND));
   });

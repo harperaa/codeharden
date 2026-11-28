@@ -13,7 +13,7 @@ import { useClient } from "@/lib/api";
 import { CredentialRow } from "./credential-row";
 import { NetworkRows } from "./network-field";
 import { SandboxStateBadge } from "./state-badge";
-import { age, sandboxStatusKey } from "./use-sandboxes";
+import { checkedAgo, sandboxStatusKey } from "./use-sandboxes";
 
 const field = { wrapperClassName: "w-24", className: "h-8 text-xs" };
 const select =
@@ -63,7 +63,7 @@ export function BackendSection({
                 {[status.status.reason, status.status.fix].filter(Boolean).join(". ")}
               </span>
             ) : status?.testedAt ? (
-              `Checked ${age(status.testedAt)} ago. Testing makes no sandbox and bills nothing.`
+              `Checked ${checkedAgo(status.testedAt)}. Testing makes no sandbox and bills nothing.`
             ) : undefined
           }
         >

@@ -118,13 +118,13 @@ function SandboxRow({ sandbox, onDelete }: { sandbox: HardenLiveSandbox; onDelet
           {sandbox.projectName ? ` · ${sandbox.projectName}` : ""} · {sandbox.name}
         </div>
       </div>
-      <dl className="grid grid-cols-4 gap-x-4 text-2xs">
+      <dl className="grid w-full grid-cols-4 gap-x-4 text-2xs sm:w-80">
         <Figure label="State" value={STATES[sandbox.state]} testId="sandbox-row-state" />
         <Figure label="Age" value={age(sandbox.createdAt)} />
         <Figure label="Run left" value={timeLeft(sandbox.runExpiresAt)} />
         <Figure label="Cost" value={cost} />
       </dl>
-      <div className="flex items-center gap-1.5">
+      <div className="ml-auto flex items-center gap-1.5">
         {sandbox.sessionId ? (
           <Button size="sm" variant="ghost" asChild>
             <Link
