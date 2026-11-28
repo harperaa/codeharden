@@ -3,8 +3,8 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HARDEN_SANDBOX_BACKEND_IDS } from "@codeden/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { asBackendStatus, sizeFor } from "../src/harden/sandboxes/backend";
-import { DEFAULT_FAKE_CAPABILITIES } from "../src/harden/sandboxes/drivers/fake";
+import { asBackendStatus, CloudExecutionBackend, sizeFor } from "../src/harden/sandboxes/backend";
+import { DEFAULT_FAKE_CAPABILITIES, FakeSandboxDriver } from "../src/harden/sandboxes/drivers/fake";
 import { type FakeDriverModule, loadCloudBackends } from "../src/harden/sandboxes/registry";
 
 /** Cloud sandboxes phase C1 (#64): the registry's gate and the neutral layer's own rules. */
@@ -61,6 +61,19 @@ describe("the neutral layer", () => {
       }
     }
     expect(found).toEqual([]);
+  });
+
+  it("starts the runner with the built-in adapters except under the Fake provider", () => {
+    const driver = new FakeSandboxDriver("/root");
+    const backend = new CloudExecutionBackend(driver, { fake: false });
+    expect(backend.runnerCommand("ch-1", false)).toEqual([
+      "codeden-runner",
+      "--home",
+      "/root/ch-1",
+      "--backend",
+      "fake-sandbox",
+    ]);
+    expect(backend.runnerCommand("ch-1", true).slice(-2)).toEqual(["--fake", "--no-builtin"]);
   });
 
   it("picks the smallest size that fits, else the largest", () => {

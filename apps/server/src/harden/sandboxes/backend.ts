@@ -92,7 +92,11 @@ export class CloudExecutionBackend implements ExecutionBackend {
     return this.driver.prepare(onProgress ?? (() => undefined));
   }
 
-  /** The runner's command line in a sandbox: its home there, this backend's id, no real CLIs. */
+  /**
+   * The runner's command line in a sandbox: its home there and this backend's id. Under the
+   * Fake provider it runs the Fake provider only (`--fake --no-builtin`); otherwise it loads the
+   * built-in adapters, which the image carries.
+   */
   runnerCommand(name: string, fake: boolean): string[] {
     const home = this.driver.runnerHome(name);
     return [
@@ -101,8 +105,7 @@ export class CloudExecutionBackend implements ExecutionBackend {
       home,
       "--backend",
       this.id,
-      "--no-builtin",
-      ...(fake ? ["--fake"] : []),
+      ...(fake ? ["--fake", "--no-builtin"] : []),
     ];
   }
 
