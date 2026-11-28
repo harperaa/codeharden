@@ -6,17 +6,20 @@ import {
   type CloudBackendId,
   type CloudBackendStatus,
   type CloudCapabilities,
+  type CloudCredentialField,
   CloudSandboxSpec,
   type CloudSandboxState,
   type CloudSandboxSummary,
   CODEDEN_VERSION,
+  type HardenSandboxSecretKey,
   NO_CLOUD_USAGE,
   RunnerBackendId,
 } from "@codeden/contracts";
 import { type RunningRunner, startRunner } from "@codeden/runner";
 import type { LinkProcess } from "../../../runner/transport-exec";
 import { SANDBOX_RUNNER } from "../backend";
-import type { CloudSandboxDriver } from "../driver";
+import { type CloudDriverEnv, type CloudSandboxDriver, NO_DRIVER_ENV } from "../driver";
+import type { CloudDriverOptions } from "../registry";
 import { deadLink, inProcessLink } from "./fake-link";
 
 /**
@@ -60,6 +63,9 @@ const AVAILABLE: CloudBackendStatus = {
   fix: null,
 };
 
+/** The fake backend's one credential, a test token: a test decides whether it is needed. */
+export const FAKE_SANDBOX_TOKEN: HardenSandboxSecretKey = "harden.fake-sandbox.token";
+
 /** One fake sandbox: its disk is `home`, its one process the runner. */
 export interface FakeSandbox {
   name: string;
@@ -85,6 +91,11 @@ export class FakeSandboxCloud {
   status: CloudBackendStatus = AVAILABLE;
   /** Thrown by `create` when set. */
   failCreate: Error | null = null;
+  /**
+   * The test token this "account" accepts; null when it needs none. When set, the backend asks
+   * for one (not set up without it), and a check with another value is refused (signed out).
+   */
+  acceptToken: string | null = null;
   readonly sandboxes = new Map<string, FakeSandbox>();
   /** Every driver call, as `<method> <name>`. */
   calls: string[] = [];
@@ -120,6 +131,7 @@ export class FakeSandboxCloud {
     this.capabilities = DEFAULT_FAKE_CAPABILITIES;
     this.status = AVAILABLE;
     this.failCreate = null;
+    this.acceptToken = null;
   }
 }
 
@@ -129,12 +141,34 @@ export const fakeSandboxCloud = new FakeSandboxCloud();
 /** The fake driver over `fakeSandboxCloud`; its sandboxes' disks are folders under `root`. */
 export class FakeSandboxDriver implements CloudSandboxDriver {
   readonly id = FAKE_SANDBOX_BACKEND;
+  readonly label = "Scripted sandboxes";
+  readonly description =
+    "Development only: each sandbox is a runner in the app's own process, with the Fake provider.";
+  /** On by default: it costs nothing and exists only with the Fake provider on. */
+  readonly defaultEnabled = true;
+  private readonly log?: (message: string) => void;
+  private readonly env: CloudDriverEnv;
+  private readonly cloud: FakeSandboxCloud;
 
   constructor(
     private readonly root: string,
-    private readonly log?: (message: string) => void,
-    private readonly cloud: FakeSandboxCloud = fakeSandboxCloud,
-  ) {}
+    opts: CloudDriverOptions & { cloud?: FakeSandboxCloud } = {},
+  ) {
+    this.log = opts.log;
+    this.env = opts.env ?? NO_DRIVER_ENV;
+    this.cloud = opts.cloud ?? fakeSandboxCloud;
+  }
+
+  get credentials(): CloudCredentialField[] {
+    return [
+      {
+        key: FAKE_SANDBOX_TOKEN,
+        label: "Test token",
+        help: "Any value: the scripted backend checks it only when a test asks it to.",
+        required: this.cloud.acceptToken !== null,
+      },
+    ];
+  }
 
   /** The manifest that keeps a sandbox known across a process restart, beside its disk. */
   private manifest(name: string): string {
@@ -182,6 +216,16 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
 
   async test(): Promise<CloudBackendStatus> {
     this.cloud.calls.push("test");
+    const wanted = this.cloud.acceptToken;
+    if (wanted !== null && (await this.env.secret(FAKE_SANDBOX_TOKEN)) !== wanted) {
+      return {
+        ...AVAILABLE,
+        available: false,
+        code: "signed_out",
+        reason: "The scripted backend refused the test token",
+        fix: "Replace the test token",
+      };
+    }
     return this.cloud.status;
   }
 

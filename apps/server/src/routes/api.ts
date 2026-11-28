@@ -15,6 +15,7 @@ import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { rowToAutomation } from "../db/rows";
 import { automations, inboxItems, sessions } from "../db/schema";
+import { hardenSandboxRoutes } from "../harden/sandboxes/routes";
 import type { AppServices } from "../services/container";
 import { badRequest } from "../services/errors";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
@@ -85,6 +86,7 @@ export function createApi(ctx: ApiContext) {
       .route("/projects", projectRoutes(s))
       .route("/secure-foundation", secureFoundationRoutes(s))
       .route("/dev-preview", devPreviewRoutes(s))
+      .route("/harden/sandboxes", hardenSandboxRoutes(s))
       .route("/execution", executionRoutes(s))
       .route("/projects", projectGithubRoutes(s))
       .route("/projects", projectFactoryRoutes(s))

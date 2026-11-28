@@ -1,0 +1,204 @@
+import {
+  type CloudBackendId,
+  type CloudBackendSettings,
+  type HardenSandboxBackendInfo,
+  type HardenSandboxBackendStatus,
+  type HardenSandboxesSettingsView,
+  type HardenSandboxesStatus,
+  type HardenSandboxPlaceChoice,
+  type HardenSandboxSecretKey,
+  isHardenSandboxSecretKey,
+  type Project,
+  type SetHardenSandboxesSettings,
+} from "@codeden/contracts";
+import { badRequest, forbidden, notFound } from "../../services/errors";
+import { droppedProjects, loosenedSettings } from "./access";
+import type { CloudExecutionBackend } from "./backend";
+import type { HardenSandboxService } from "./wrapper";
+
+/** The refusal another device gets for what only this computer may change. */
+export function thisComputerOnly(what: string) {
+  return forbidden(
+    `Only the computer running the app can change this: ${what}.`,
+    "this_computer_only",
+  );
+}
+
+export interface SandboxesPageDeps {
+  sandboxes: HardenSandboxService;
+  /** The projects that aren't archived. */
+  projects: () => Project[];
+  log?: (message: string) => void;
+}
+
+/**
+ * Settings › Sandboxes, its settings half (`docs/codeharden-cloud-sandboxes.md` §7): what the
+ * page shows of each backend, saving its settings, the backends' credentials and their checks.
+ * A credential's value is taken in and handed to the keychain, never returned or logged.
+ */
+export class SandboxesPageSettings {
+  constructor(private readonly deps: SandboxesPageDeps) {}
+
+  private get config() {
+    return this.deps.sandboxes.config;
+  }
+
+  private async backend(id: CloudBackendId): Promise<CloudExecutionBackend> {
+    const backend = await this.deps.sandboxes.cloud.backend(id);
+    if (!backend) throw notFound(`This server can't drive ${id}`, "unknown_backend");
+    return backend;
+  }
+
+  /** Where new sessions can run by default: this computer, Docker, and each cloud backend. */
+  private async choices(): Promise<HardenSandboxPlaceChoice[]> {
+    const cloud = await this.deps.sandboxes.cloud.all();
+    return [
+      { backend: "local", label: "This computer" },
+      ...(this.deps.sandboxes.docker ? [{ backend: "docker" as const, label: "Docker" }] : []),
+      ...cloud.map((b) => ({ backend: b.id, label: b.driver.label })),
+    ];
+  }
+
+  async view(remote: boolean): Promise<HardenSandboxesSettingsView> {
+    const { config } = this;
+    const cloud = await this.deps.sandboxes.cloud.all();
+    const backends: HardenSandboxBackendInfo[] = await Promise.all(
+      cloud.map(async ({ id, driver }) => ({
+        backend: id,
+        label: driver.label,
+        description: driver.description,
+        capabilities: driver.capabilities(),
+        credentials: await config.credentials(driver),
+        settings: config.settings(driver),
+        snapshots: config.store.snapshots(id),
+      })),
+    );
+    const stored = config.store.get();
+    const defaultChoices = await this.choices();
+    const known = defaultChoices.some((c) => c.backend === stored.defaultBackend);
+    return {
+      remote,
+      keychain: config.keychain,
+      defaultBackend: known ? stored.defaultBackend : "local",
+      defaultChoices,
+      backends,
+      projects: this.deps.projects().map((p) => ({
+        projectId: p.id,
+        name: p.name,
+        settings: config.store.project(p.id),
+      })),
+    };
+  }
+
+  /**
+   * Save what the page sent. Each backend must be one this server drives, with a region and a
+   * size it offers; each project one that exists. From another device a request may change
+   * anything but what loosens a sandbox (turning a backend on, opening a network, adding a
+   * host, turning install scripts on): that is refused, and nothing is saved.
+   */
+  async save(request: SetHardenSandboxesSettings, remote: boolean) {
+    const { config } = this;
+    const next = droppedProjects(config.store.get().projects, request);
+    const choices = await this.choices();
+    if (!choices.some((c) => c.backend === next.defaultBackend)) {
+      throw badRequest(`New sessions can't run on ${next.defaultBackend} here`, "unknown_backend");
+    }
+    const labels = new Map<CloudBackendId, string>();
+    for (const [id, settings] of Object.entries(next.backends) as [
+      CloudBackendId,
+      CloudBackendSettings,
+    ][]) {
+      const { driver } = await this.backend(id);
+      labels.set(id, driver.label);
+      const { regions, sizes } = driver.capabilities();
+      if (settings.region && !regions.some((r) => r.id === settings.region)) {
+        throw badRequest(`${driver.label} has no region ${settings.region}`, "unknown_region");
+      }
+      if (settings.sizeId && !sizes.some((s) => s.id === settings.sizeId)) {
+        throw badRequest(`${driver.label} has no size ${settings.sizeId}`, "unknown_size");
+      }
+    }
+    const projects = new Set(this.deps.projects().map((p) => p.id));
+    const stored = config.store.get().projects;
+    for (const projectId of Object.keys(request.projects)) {
+      if (!projects.has(projectId) && !(projectId in stored)) {
+        throw notFound(`No project ${projectId}`, "project_not_found");
+      }
+    }
+    if (remote) {
+      // A backend never set has its driver's defaults: compared with what the page shows.
+      const drivers = new Map((await this.deps.sandboxes.cloud.all()).map((b) => [b.id, b]));
+      const before = {
+        backend: (id: CloudBackendId) => {
+          const backend = drivers.get(id);
+          return backend ? config.settings(backend.driver) : config.store.backend(id, false);
+        },
+        project: (id: string) => config.store.project(id),
+      };
+      const loosened = loosenedSettings(before, next, (id) => labels.get(id) ?? id);
+      if (loosened.length > 0) throw thisComputerOnly(loosened.join(", "));
+    }
+    const previous = config.store.get().backends;
+    config.store.save(next);
+    for (const [id, settings] of Object.entries(next.backends) as [CloudBackendId, unknown][]) {
+      if (JSON.stringify(previous[id]) !== JSON.stringify(settings)) {
+        this.deps.sandboxes.readiness.forget(id);
+      }
+    }
+    return this.view(remote);
+  }
+
+  /** The backend whose credential `key` is, or a 404 for a key no backend here asks for. */
+  private async ownerOf(key: string): Promise<{ backend: CloudExecutionBackend; label: string }> {
+    if (isHardenSandboxSecretKey(key)) {
+      for (const backend of await this.deps.sandboxes.cloud.all()) {
+        const field = backend.driver.credentials.find((f) => f.key === key);
+        if (field) return { backend, label: field.label };
+      }
+    }
+    throw notFound("No backend here asks for that credential", "unknown_secret");
+  }
+
+  /** Keep a credential's value in the keychain. This computer only (the route checks it). */
+  async setCredential(key: string, value: string, remote: boolean) {
+    if (remote) throw thisComputerOnly("a backend's credentials");
+    const { backend, label } = await this.ownerOf(key);
+    await this.config.setCredential(key as HardenSandboxSecretKey, value);
+    this.deps.sandboxes.readiness.forget(backend.id);
+    this.deps.log?.(`sandboxes: ${backend.driver.label}: ${label} set`);
+    return this.view(remote);
+  }
+
+  /** Remove a credential from the keychain. This computer only. */
+  async removeCredential(key: string, remote: boolean) {
+    if (remote) throw thisComputerOnly("a backend's credentials");
+    const { backend, label } = await this.ownerOf(key);
+    await this.config.removeCredential(key as HardenSandboxSecretKey);
+    this.deps.sandboxes.readiness.forget(backend.id);
+    this.deps.log?.(`sandboxes: ${backend.driver.label}: ${label} removed`);
+    return this.view(remote);
+  }
+
+  /** Docker's detect and limits, and each cloud backend's state (checked once if never). */
+  async status(): Promise<HardenSandboxesStatus> {
+    const { sandboxes } = this.deps;
+    const docker = (await sandboxes.hardenDockerStatus()) ?? {
+      backend: "docker" as const,
+      available: false,
+      code: "detect_failed" as const,
+      version: null,
+      reason: "Docker sandboxes are not available in this copy",
+      fix: null,
+    };
+    const cloud = await sandboxes.cloud.all();
+    return {
+      docker: { status: docker, limits: sandboxes.dockerLimits, networkPolicy: "none" },
+      backends: await Promise.all(cloud.map((b) => sandboxes.readiness.view(b, "if-untested"))),
+    };
+  }
+
+  /** Check one backend now: signed in, reachable; no sandbox is made and nothing is billed. */
+  async test(id: CloudBackendId): Promise<HardenSandboxBackendStatus> {
+    return this.deps.sandboxes.readiness.view(await this.backend(id), "now");
+  }
+}

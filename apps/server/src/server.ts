@@ -227,6 +227,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   const exec = opts.exec ?? runTool;
   const sandboxes = hardenSandboxes({
     hardenHome: paths.home,
+    hardenSecrets: secrets,
     db: database.db,
     hub: runners,
     docker:

@@ -470,9 +470,13 @@ const CALL_SITES = [
   // --- cloud sandboxes (docs/codeharden-cloud-sandboxes.md §2): the fork's backends beside upstream's, one line each; apps/server/test/harden-sandboxes.test.ts runs them
   ["packages/contracts/src/execution.ts", "projects may run on the fork's cloud backends, and a sandbox's reference is Docker's or the fork's", holds('z.enum(["local", "docker", ...HARDEN_SANDBOX_BACKEND_IDS])'), holds('SandboxRef = z.discriminatedUnion("backend", [DockerSandboxRef, HardenSandboxRef])')],
   ["packages/contracts/src/runners.ts", "runner records and the runner's `--backend` accept the fork's cloud backends", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
-  ["packages/contracts/src/index.ts", "exports the cloud sandbox contracts", /export \* from "\.\/harden-sandboxes"/, /export \* from "\.\/harden-sandboxes-status"/],
+  ["packages/contracts/src/index.ts", "exports the cloud sandbox contracts", /export \* from "\.\/harden-sandboxes"/, /export \* from "\.\/harden-sandboxes-status"/, /export \* from "\.\/harden-sandboxes-settings"/, /export \* from "\.\/harden-sandboxes-api"/],
   ["apps/server/src/db/schema-core.ts", "a project's stored backend is typed as the widened enum (a type only: no migration)", holds(".$type<ProjectExecutionBackend>()")],
-  ["apps/server/src/server.ts", "upstream's SandboxService is built through the fork's wrapper, which adds the cloud backends", holds("const sandboxes = hardenSandboxes({"), holds("hardenHome: paths.home,")],
+  ["apps/server/src/server.ts", "upstream's SandboxService is built through the fork's wrapper, which adds the cloud backends with their settings and the keychain", holds("const sandboxes = hardenSandboxes({"), holds("hardenHome: paths.home,"), holds("hardenSecrets: secrets,")],
+  // --- Settings › Sandboxes (docs/codeharden-cloud-sandboxes.md §7); apps/server/test/harden-sandboxes-settings.test.ts and -live.test.ts run them
+  ["packages/contracts/src/api.ts", "the keychain can keep the cloud backends' credentials", holds("...HARDEN_SANDBOX_SECRET_KEYS,")],
+  ["apps/server/src/routes/system.ts", "upstream's secrets routes neither set, remove nor list a cloud backend's credential (only the Sandboxes page's routes, on this computer, do)", holds("if (!key.success || isHardenSandboxSecretKey(key.data)) {"), holds(".filter((key) => !isHardenSandboxSecretKey(key))")],
+  ["apps/server/src/routes/api.ts", "the Sandboxes page's routes", holds('.route("/harden/sandboxes", hardenSandboxRoutes(s))')],
   ["packages/contracts/test/execution.test.ts", "upstream's pin of the project backends names the fork's too", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
   ["packages/contracts/test/runners.test.ts", "upstream's pin of the runner backends names the fork's too", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too

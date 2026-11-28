@@ -22,6 +22,7 @@ import {
 } from "../../execution/sandboxes";
 import { errorMessage, ServiceError } from "../../services/errors";
 import { asBackendStatus, type CloudExecutionBackend } from "./backend";
+import type { BackendReadiness } from "./readiness";
 import type { CloudBackends } from "./registry";
 
 /** Why a project that isn't on GitHub can't run in a cloud sandbox. */
@@ -33,6 +34,8 @@ export interface CloudSandboxesDeps {
   db: Db;
   hub: SandboxHub;
   backends: Promise<CloudBackends>;
+  /** Whether each backend may be used: its settings, credentials and last check. */
+  readiness: BackendReadiness;
   fake: boolean;
   limits?: { cpus: number; memoryMb: number };
   connectTimeoutMs?: number;
@@ -73,6 +76,11 @@ export class CloudSandboxes {
     return (await this.deps.backends).get(id);
   }
 
+  /** Every backend this server can drive. */
+  async all(): Promise<CloudExecutionBackend[]> {
+    return [...(await this.deps.backends).values()];
+  }
+
   /** Every backend this server can drive and whether it can be used now (for `project`, may). */
   async statuses(project?: Project) {
     const backends = [...(await this.deps.backends).values()];
@@ -92,14 +100,8 @@ export class CloudSandboxes {
         fix: null,
       };
     }
-    const status = await backend.cloudStatus().catch((error: unknown) => ({
-      backend: id,
-      available: false,
-      code: "detect_failed" as const,
-      version: null,
-      reason: `The ${id} backend could not be checked: ${errorMessage(error)}`,
-      fix: null,
-    }));
+    // Off, or missing a credential: refused without asking the provider.
+    const status = await this.deps.readiness.check(backend);
     if (status.available && project && project.kind !== "github") {
       return {
         ...asBackendStatus(status),

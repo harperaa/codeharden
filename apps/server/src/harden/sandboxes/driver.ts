@@ -2,10 +2,24 @@ import type {
   CloudBackendId,
   CloudBackendStatus,
   CloudCapabilities,
+  CloudCredentialField,
   CloudSandboxSpec,
   CloudSandboxSummary,
+  HardenSandboxSecretKey,
 } from "@codeden/contracts";
 import type { LinkProcess } from "../../runner/transport-exec";
+
+/**
+ * What a driver may read of this server: its own credentials, from the keychain. Only the
+ * driver sees a value, only to call its provider; it never logs or returns one.
+ */
+export interface CloudDriverEnv {
+  /** A credential's value, or null when it isn't set. */
+  secret(key: HardenSandboxSecretKey): Promise<string | null>;
+}
+
+/** A driver's env before it is given one: no credential is set. */
+export const NO_DRIVER_ENV: CloudDriverEnv = { secret: async () => null };
 
 /**
  * One cloud provider (`docs/codeharden-cloud-sandboxes.md` §3). Everything provider-specific
@@ -16,6 +30,14 @@ import type { LinkProcess } from "../../runner/transport-exec";
  */
 export interface CloudSandboxDriver {
   readonly id: CloudBackendId;
+  /** Its name on the Sandboxes page, e.g. "Vercel Sandbox". */
+  readonly label: string;
+  /** One line about it under the name; null for none. */
+  readonly description: string | null;
+  /** The credentials it asks for on the Sandboxes page (kept in the keychain). */
+  readonly credentials: readonly CloudCredentialField[];
+  /** Whether it is on before anyone set it: off for every backend that bills an account. */
+  readonly defaultEnabled: boolean;
   /** What this backend can do; the UI and orchestration read these, never `id`. */
   capabilities(): CloudCapabilities;
   /** Signed in, reachable, plan limits. Never calls a model and never creates a sandbox. */

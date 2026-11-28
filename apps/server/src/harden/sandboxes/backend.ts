@@ -2,6 +2,7 @@ import {
   type BackendStatus,
   BackendStatusCode,
   type CloudBackendId,
+  type CloudBackendSettings,
   type CloudBackendStatus,
   type CloudSandboxSummary,
   CODEDEN_VERSION,
@@ -65,9 +66,26 @@ export class CloudExecutionBackend implements ExecutionBackend {
 
   constructor(
     readonly driver: CloudSandboxDriver,
-    private readonly opts: { fake: boolean; log?: (message: string) => void },
+    private readonly opts: {
+      fake: boolean;
+      log?: (message: string) => void;
+      /** The backend's settings from the Sandboxes page (region and size of new sandboxes). */
+      settings?: () => Pick<CloudBackendSettings, "region" | "sizeId">;
+    },
   ) {
     this.id = driver.id;
+  }
+
+  /**
+   * The size and region of a new sandbox: the ones chosen on the Sandboxes page when the
+   * backend still offers them, else the smallest size that fits and the provider's region.
+   */
+  placement(cpus: number, memoryMb: number): { size: SandboxSize; region: string | null } {
+    const { sizes, regions } = this.driver.capabilities();
+    const chosen = this.opts.settings?.();
+    const size = sizes.find((s) => s.id === chosen?.sizeId) ?? sizeFor(sizes, cpus, memoryMb);
+    const region = regions.some((r) => r.id === chosen?.region) ? (chosen?.region ?? null) : null;
+    return { size, region };
   }
 
   /** The driver's status; a backend without a full-duplex link is never offered. */
@@ -110,14 +128,14 @@ export class CloudExecutionBackend implements ExecutionBackend {
   }
 
   async provision(spec: SandboxSpec): Promise<SandboxRef> {
-    const size = sizeFor(this.driver.capabilities().sizes, spec.cpus, spec.memoryMb);
+    const { size, region } = this.placement(spec.cpus, spec.memoryMb);
     const { name } = await this.driver.create({
       recordId: spec.recordId,
       sessionId: spec.sessionId,
       projectId: spec.projectId,
       image: spec.image,
       size,
-      region: null,
+      region,
       labels: {
         [SANDBOX_LABELS.record]: spec.recordId,
         [SANDBOX_LABELS.session]: spec.sessionId,
