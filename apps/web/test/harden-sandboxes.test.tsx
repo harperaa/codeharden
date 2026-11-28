@@ -242,6 +242,35 @@ describe("settings", () => {
       "mirror.example.com",
     ]);
   });
+
+  it("quick changes save one at a time, and an earlier answer never brings back older values", async () => {
+    const answers: ((view: HardenSandboxesSettingsView) => void)[] = [];
+    const saveSettings = vi.fn(
+      (_settings: SetHardenSandboxesSettings) =>
+        new Promise<HardenSandboxesSettingsView>((resolve) => answers.push(resolve)),
+    );
+    page({
+      settings: async () => viewWith(),
+      status: async () => statusWith("available"),
+      saveSettings,
+    });
+    const select = (await screen.findByTestId("sandbox-default")) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "docker" } });
+    fireEvent.change(select, { target: { value: MOCK_SANDBOX_BACKEND } });
+    // The second change waits for the first save.
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
+    expect(saveSettings.mock.calls[0]?.[0].defaultBackend).toBe("docker");
+    expect(select.value).toBe(MOCK_SANDBOX_BACKEND);
+
+    // The first save's answer arrives after the second change: the page keeps the newer value.
+    answers[0]?.(viewWith({}, { defaultBackend: "docker" }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(2));
+    expect(select.value).toBe(MOCK_SANDBOX_BACKEND);
+    expect(saveSettings.mock.calls[1]?.[0].defaultBackend).toBe(MOCK_SANDBOX_BACKEND);
+
+    answers[1]?.(viewWith({}, { defaultBackend: MOCK_SANDBOX_BACKEND }));
+    await waitFor(() => expect(select.value).toBe(MOCK_SANDBOX_BACKEND));
+  });
 });
 
 describe("on another device", () => {

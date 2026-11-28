@@ -5,7 +5,8 @@ import type {
   HardenSandboxProjectSettings,
   SetHardenSandboxesSettings,
 } from "@codeden/contracts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useClient } from "@/lib/api";
 
@@ -47,34 +48,43 @@ export function requestOf(view: HardenSandboxesSettingsView): SetHardenSandboxes
 }
 
 /**
- * Saving the settings. The page shows a change at once; the answer replaces it (another device's
- * refusal puts back what the server has, with the reason). A change to a backend's settings
- * can change its state, so its status is asked again.
+ * Saving the settings. The page shows a change at once, and saves go out one at a time, in the
+ * order they were made, each with every change before it. An answer replaces what the page shows
+ * only when no newer change is waiting (another device's refusal then puts back what the server
+ * has, with the reason), so an earlier save's answer never brings back values a later change
+ * replaced. A change to a backend's settings can change its state, so its status is asked again.
  */
 export function useSaveSandboxSettings() {
   const client = useClient();
   const queryClient = useQueryClient();
-  const save = useMutation({
-    mutationFn: (view: HardenSandboxesSettingsView) =>
-      client.hardenSandboxes.saveSettings(requestOf(view)),
-    onSuccess: (view) => {
-      queryClient.setQueryData(sandboxSettingsKey, view);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const latest = useRef(0);
+  const [waiting, setWaiting] = useState(0);
+  const save = async (next: HardenSandboxesSettingsView, change: number) => {
+    try {
+      const view = await client.hardenSandboxes.saveSettings(requestOf(next));
+      if (change === latest.current) queryClient.setQueryData(sandboxSettingsKey, view);
       void queryClient.invalidateQueries({ queryKey: sandboxStatusKey });
-    },
-    onError: (e) => {
-      toast.error("Setting not saved", { description: e.message });
-      void queryClient.invalidateQueries({ queryKey: sandboxSettingsKey });
-    },
-  });
+    } catch (e) {
+      toast.error("Setting not saved", { description: (e as Error).message });
+      if (change === latest.current) {
+        void queryClient.invalidateQueries({ queryKey: sandboxSettingsKey });
+      }
+    } finally {
+      setWaiting((n) => n - 1);
+    }
+  };
   const apply = (change: (view: HardenSandboxesSettingsView) => HardenSandboxesSettingsView) => {
     const current = queryClient.getQueryData<HardenSandboxesSettingsView>(sandboxSettingsKey);
     if (!current) return;
     const next = change(current);
     queryClient.setQueryData(sandboxSettingsKey, next);
-    save.mutate(next);
+    const number = ++latest.current;
+    setWaiting((n) => n + 1);
+    queue.current = queue.current.then(() => save(next, number));
   };
   return {
-    pending: save.isPending,
+    pending: waiting > 0,
     setDefault: (backend: HardenSandboxesSettingsView["defaultBackend"]) =>
       apply((v) => ({ ...v, defaultBackend: backend })),
     setBackend: (id: CloudBackendId, patch: Partial<CloudBackendSettings>) =>
