@@ -2,7 +2,7 @@
 // in scratch folders and a stub `gh` for GitHub's record of upstream's branch: no network, and
 // the clock is the test's. Upstream is a local repository that serves commits by id, as GitHub
 // does; the fork is a bare repository the script pushes to.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -146,8 +146,8 @@ describe("the mirror branch, 48 hours behind upstream", () => {
   });
 
   it("fetches by commit id only: its git commands name no branch of upstream's", () => {
-    const code = sh(process.cwd(), "cat", [script("sync-mirror.sh")])
-      .out.split("\n")
+    const code = readFileSync(script("sync-mirror.sh"), "utf8")
+      .split("\n")
       .filter((line) => !/^\s*#/.test(line))
       .join("\n");
     // The fetch it runs, and the one it tells a person to run by hand: both by the commit id.

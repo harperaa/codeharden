@@ -31,12 +31,15 @@
 #
 #   upstream-eligible.sh latest [--target-ref <ref>]
 #       the newest upstream commit out of quarantine that the working branch does not contain.
+#   upstream-eligible.sh newest
+#       the newest upstream commit out of quarantine, whatever any branch here has (for setting
+#       a fork's branches up, scripts/harden/setup-fork.sh). Needs no working branch.
 #   upstream-eligible.sh check <commit> [--target-ref <ref>]
 #       whether that commit is out of quarantine: it is the newest such commit, or in its
 #       history. The history is read from this clone, so the newest commit out of quarantine
 #       (the line `newest`) has to be here; taking exactly that commit by its id is allowed.
 #
-# Both print `key: value` lines (state, short, commit, newest, pushed, tip, next, finding,
+# All print `key: value` lines (state, short, commit, newest, pushed, tip, next, finding,
 # detail) and exit 0 on `eligible`, 1 when the answer is no (latest: `none`, `up-to-date`,
 # `rewritten`; check: `not-eligible`, `rewritten`) and 2 on `unknown`. Read the `state` line;
 # a run that prints none is an `unknown`.
@@ -72,9 +75,9 @@ mode="${1:-}"
 asked=""
 target_ref=""
 case "$mode" in
-  latest) shift ;;
+  latest | newest) shift ;;
   check) asked="${2:-}"; shift 2 || true ;;
-  *) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,67p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -160,7 +163,7 @@ ue_evaluate() {
     cd_problem "this clone is shallow, so what the working branch contains can't be read from it"
     return 2
   fi
-  if ! git rev-parse --verify --quiet "${target_ref}^{commit}" > /dev/null; then
+  if [ "$mode" != "newest" ] && ! git rev-parse --verify --quiet "${target_ref}^{commit}" > /dev/null; then
     cd_problem "the working branch is not in this clone as ${target_ref}; update it from origin first"
     return 2
   fi
@@ -184,6 +187,10 @@ ue_evaluate() {
   fi
   i="$UQ_OLD"
   UE_NEWEST="$UQ_NEWEST" UE_PUSHED_AT="$UQ_PUSHED_AT" UE_WAITING="$UQ_WAITING"
+  if [ "$mode" = "newest" ]; then
+    UE_STATE="eligible" UE_COMMIT="$UE_NEWEST"
+    return 0
+  fi
   # A rewrite that is itself out of quarantine, since what the working branch has: allowed,
   # and still said.
   k="$i"
@@ -227,7 +234,7 @@ ue_describe() {
   fi
   case "$UE_STATE" in
     eligible)
-      if [ "$mode" = "latest" ]; then
+      if [ "$mode" != "check" ]; then
         UE_SHORT="Upstream ${UE_COMMIT:0:8} is out of quarantine: on ${UPSTREAM_BRANCH} since ${pushed}.${waiting}"
         UE_DETAIL="GitHub recorded the update that left ${where} at ${UE_COMMIT} ${pushed}, ${h} hours ago or more, and only ordinary pushes since. A sync takes upstream up to this commit: take exactly this commit by its id, and nothing newer.${waiting}"
       else

@@ -7,10 +7,10 @@
 # yes there, for that pull request and that head, by a session that runs this script. A push
 # after the yes is another head, and the yes does not cover it.
 #
-#   sync-merge.sh check <number> --head <sha>
+#   sync-merge.sh check <number> --head <sha> [--owner-reviewed <sha>]
 #       whether the pull request may be merged now. Changes nothing but its "Sync quarantine"
 #       status. The daily sync workflow runs `check-all`.
-#   sync-merge.sh merge <number> --head <sha>
+#   sync-merge.sh merge <number> --head <sha> [--owner-reviewed <sha>]
 #       the same checks, then merges it with a merge commit at exactly that head
 #       (`gh pr merge <number> --merge --match-head-commit <sha>`, never `--admin`). Run it only
 #       on the owner's explicit yes, given in CodeHarden, for this pull request and this head.
@@ -20,15 +20,21 @@
 # What it requires, all of it, and it refuses on anything else:
 #   - a pull request into the working branch from a `sync/...` branch of this repository,
 #     whose head is still <sha>;
-#   - the rule (scripts/harden/sync-cooldown.sh) satisfied or waived for that head: approved,
-#     not on hold, nothing pushed since the approval, and every upstream commit it brings out
-#     of quarantine;
+#   - the label `sync-approved` on it, and no `sync-hold`, read from the pull request itself;
+#   - the rule (scripts/harden/sync-cooldown.sh) satisfied for that head (approved, not on hold,
+#     nothing pushed since the approval, every upstream commit it brings out of quarantine), or
+#     waived, which stands in for the quarantine only;
 #   - the head is upstream code, or one merge whose first parent is upstream's and whose second
 #     is the working branch's;
 #   - it changes none of the protected paths (PROTECTED_PATHS in the working branch's
-#     .github/workflows/upstream-sync-merge.yml): such a sync is the owner's to merge themself;
+#     .github/workflows/upstream-sync-merge.yml);
 #   - every check on the head finished and passed, at least one, and GitHub reports it
 #     mergeable.
+# --owner-reviewed <sha> is for a sync the reviews labelled `sync-needs-review` because its
+# head is not one plain merge, or because it changes protected paths, and that the owner said
+# yes to in CodeHarden all the same, naming this head. It lifts exactly those two refusals, the
+# shape and the protected paths, and only when <sha> is the pull request's head; it says what it
+# lifted. Every other condition stays.
 # It never releases: the release is cut afterwards with scripts/harden/release.sh.
 #
 # Prints `key: value` lines (state, short, detail) and exits 0 when it is ready (check) or was
@@ -49,20 +55,26 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mode="${1:-}"
 number=""
 head=""
+reviewed=""
 case "$mode" in
   check | merge) number="${2:-}"; shift 2 || true ;;
   check-all) shift ;;
-  *) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --head) head="${2:-}"; shift ;;
+    --owner-reviewed) reviewed="${2:-}"; shift ;;
     *) echo "sync-merge: unknown option $1" >&2; exit 2 ;;
   esac
   shift
 done
 if [ "$mode" != "check-all" ] && ! { [[ "$number" =~ ^[1-9][0-9]*$ ]] && [[ "$head" =~ ^[0-9a-f]{40}$ ]]; }; then
   echo "sync-merge: ${mode} needs the pull request's number and --head with its full commit id" >&2
+  exit 2
+fi
+if [ -n "$reviewed" ] && { [ "$mode" = "check-all" ] || ! [[ "$reviewed" =~ ^[0-9a-f]{40}$ ]]; }; then
+  echo "sync-merge: --owner-reviewed takes the full commit id of the head the owner said yes to, for check or merge" >&2
   exit 2
 fi
 
@@ -81,7 +93,7 @@ summary() {
 # The answer for one pull request: SM_STATE, SM_SHORT, SM_DETAIL.
 answer() { SM_STATE="$1" SM_SHORT="$2" SM_DETAIL="${3:-}"; }
 print_answer() {
-  printf 'state: %s\nshort: %s\ndetail: %s\n' "$SM_STATE" "$SM_SHORT" "$SM_DETAIL"
+  printf 'state: %s\nshort: %s\ndetail: %s\nlifted: %s\n' "$SM_STATE" "$SM_SHORT" "$SM_DETAIL" "${lifted:-}"
 }
 
 # The scratch repository: upstream's branch and the working branch, as data. It lives in
@@ -97,6 +109,17 @@ prepare() {
     || { cd_problem "${UPSTREAM_BRANCH} of ${UPSTREAM_REPO} could not be fetched"; return 2; }
   git -C "$scratch" fetch --quiet --no-tags origin "+refs/heads/${HARDEN_BRANCH}:refs/sync/target" 2> /dev/null \
     || { cd_problem "${HARDEN_BRANCH} could not be fetched from origin"; return 2; }
+  # The tip fetched must be the tip GitHub's record reports, or the upstream commits a head
+  # brings and their record would not be the same branch: then it can't be told.
+  local fetched
+  fetched=$(git -C "$scratch" rev-parse --verify --quiet "refs/sync/upstream^{commit}") \
+    || { cd_problem "the fetch of ${UPSTREAM_BRANCH} left no commit"; return 2; }
+  UQ_TIP=""
+  uq_read_tip || return 2
+  if [ "$UQ_TIP" != "$fetched" ]; then
+    cd_problem "${UPSTREAM_BRANCH} of ${UPSTREAM_REPO} was fetched at ${fetched}, but GitHub reports its tip at ${UQ_TIP}; ask again in a few minutes"
+    return 2
+  fi
 }
 
 # The protected paths, from the working branch's own workflow file: the one list.
@@ -109,6 +132,7 @@ protected_paths() {
 evaluate() {
   local pr="$1" expected="$2" code=0 verdict state detail parents paths touched checks bad out
   local mergeable="null" merge_state="" attempt now_head=""
+  lifted=""
   if ! cd_read_pull_request "$pr"; then answer unknown "Pull request #${pr} could not be read." "$(cd_problem_text)"; return 2; fi
   if [ "$PR_BASE" != "$HARDEN_BRANCH" ] || [ "$PR_STATE" != "open" ]; then
     answer not-ready "#${pr} is not an open pull request into ${HARDEN_BRANCH}."; return 1
@@ -124,6 +148,19 @@ evaluate() {
     answer not-ready "#${pr}'s head is ${PR_HEAD:0:8}, not ${expected:0:8}: something was pushed, and a decision about the other head does not cover it." \
       "A decision is for one head. Review the new head and ask again."
     return 1
+  fi
+  if [ -n "$reviewed" ] && [ "$reviewed" != "$PR_HEAD" ]; then
+    answer not-ready "#${pr}: --owner-reviewed names ${reviewed:0:8}, not the head ${PR_HEAD:0:8}." \
+      "The owner's review of a head that is not one plain merge, or that changes protected paths, is for exactly that head."
+    return 1
+  fi
+  # The labels, from the pull request itself, before anything else: approved and not on hold. A
+  # waiver of the quarantine changes neither.
+  if [ "$PR_HAS_HOLD" = "true" ]; then
+    answer not-ready "#${pr} has the label ${HOLD_LABEL}." "It is not merged while the label is on."; return 1
+  fi
+  if [ "$PR_HAS_APPROVED" != "true" ]; then
+    answer not-ready "#${pr} does not have the label ${APPROVED_LABEL}." "It is merged only once ${APPROVED_LABEL} was applied after its last push."; return 1
   fi
   if ! git -C "$scratch" cat-file -e "${PR_HEAD}^{commit}" 2> /dev/null \
     && ! git -C "$scratch" fetch --quiet --no-tags origin "$PR_HEAD" 2> /dev/null; then
@@ -141,12 +178,19 @@ evaluate() {
     answer unknown "#${pr}: the sync rule could not be evaluated." "$detail"; return 2
   fi
 
-  # Upstream code only, plus one merge with the working branch.
+  # Upstream code only, plus one merge with the working branch: unless the owner reviewed this
+  # very head (checked above), and then it is said.
+  lifted=""
   if ! git -C "$scratch" merge-base --is-ancestor "$PR_HEAD" refs/sync/upstream; then
     read -r -a parents <<< "$(git -C "$scratch" rev-list --parents -n 1 "$PR_HEAD" | cut -d ' ' -f 2-)"
     if [ "${#parents[@]}" -ne 2 ] || ! git -C "$scratch" merge-base --is-ancestor "${parents[0]}" refs/sync/upstream \
       || ! git -C "$scratch" merge-base --is-ancestor "${parents[1]}" refs/sync/target; then
-      answer not-ready "#${pr}'s head is neither upstream code nor one merge of upstream with ${HARDEN_BRANCH}."; return 1
+      if [ -z "$reviewed" ]; then
+        answer not-ready "#${pr}'s head is neither upstream code nor one merge of upstream with ${HARDEN_BRANCH}." \
+          "Merged only on the owner's yes for this head, with --owner-reviewed ${PR_HEAD}."
+        return 1
+      fi
+      lifted="the head is not one plain merge of upstream with ${HARDEN_BRANCH}"
     fi
   fi
 
@@ -158,9 +202,12 @@ evaluate() {
     answer unknown "#${pr}'s changes against ${HARDEN_BRANCH} could not be listed."; return 2
   fi
   if [ -n "$touched" ]; then
-    answer not-ready "#${pr} changes protected paths: $(tr '\n' ' ' <<< "$touched")" \
-      "A sync that changes this fork's own scripts, workflows or release files is merged by the owner themself, with a merge commit, never by a session."
-    return 1
+    if [ -z "$reviewed" ]; then
+      answer not-ready "#${pr} changes protected paths: $(tr '\n' ' ' <<< "$touched")" \
+        "Merged only on the owner's yes for this head, with --owner-reviewed ${PR_HEAD}."
+      return 1
+    fi
+    lifted="${lifted:+${lifted}; }it changes protected paths: $(tr '\n' ' ' <<< "$touched" | sed 's/ $//')"
   fi
 
   # Every check finished and passed.
@@ -186,8 +233,14 @@ evaluate() {
   if [ "$mergeable" != "true" ] || { [ "$merge_state" != "clean" ] && [ "$merge_state" != "has_hooks" ]; }; then
     answer not-ready "GitHub doesn't report #${pr} as mergeable (mergeable: ${mergeable}, state: ${merge_state})."; return 1
   fi
-  answer ready "#${pr} at ${expected:0:8} is ready for the owner's decision: the rule ${state}, upstream code only, no protected path, every check passed, mergeable." "$detail"
+  if [ -n "$lifted" ]; then
+    answer ready "#${pr} at ${expected:0:8} is ready, on the owner's review of this head: the rule ${state}, every check passed, mergeable." \
+      "Lifted by --owner-reviewed ${expected}: ${lifted}. ${detail}"
+  else
+    answer ready "#${pr} at ${expected:0:8} is ready for the owner's decision: the rule ${state}, upstream code only, no protected path, every check passed, mergeable." "$detail"
+  fi
 }
+lifted=""
 
 if [ "$mode" = "check-all" ]; then
   if ! prepare; then echo "sync-merge: $(cd_problem_text)" >&2; exit 2; fi
@@ -233,5 +286,5 @@ if ! gh pr merge "$number" --repo "$CD_REPO" --merge --match-head-commit "$head"
   exit 1
 fi
 answer merged "Merged #${number} at ${head:0:8} into ${HARDEN_BRANCH}, with a merge commit." \
-  "Cut the release next with scripts/harden/release.sh, which asks the rule again."
+  "${lifted:+Lifted on the review of this head by the owner: ${lifted}. }Cut the release next with scripts/harden/release.sh, which asks the rule again."
 print_answer

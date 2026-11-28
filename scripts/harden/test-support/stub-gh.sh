@@ -6,6 +6,15 @@ state="${GH_STATE:?}"
 printf '%s\n' "$*" >> "$state/log"
 [ ! -f "$state/fail-all" ] || { echo "gh: not signed in" >&2; exit 4; }
 
+# GitHub's record of upstream's branch, which the quarantine helper reads: answered by the
+# cooldown stub (GH_RECORD_GH, with its state in GH_RECORD_STATE) when the test gave one.
+case "$*" in
+  *"/git/ref/heads/"* | *"/activity "*)
+    if [ -n "${GH_RECORD_GH:-}" ]; then GH_STATE="${GH_RECORD_STATE:?}" exec "$GH_RECORD_GH" "$@"; fi
+    echo "gh: Not Found (HTTP 404)" >&2
+    exit 1 ;;
+esac
+
 if [ "$1" = "variable" ]; then
   name="$3"
   if [ "$2" = "get" ]; then

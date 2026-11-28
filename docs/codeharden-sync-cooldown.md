@@ -22,21 +22,32 @@ So an upstream change is ready for the owner's decision about two days after it 
 
 **`sync-approved` is the second review's verdict, not a go-ahead.** The daily "Upstream sync merge" workflow merges nothing and cuts no release: for every open sync pull request its job "check" only says, in its log and summary, whether it is ready for the owner's decision (`scripts/harden/sync-merge.sh check-all`). The job has no permission to merge.
 
-**The decision is put to the owner in CodeHarden.** The second review ends with a private report (its final report and the inbox, never GitHub): for each upstream change in the sync, what it does and its recommendation for this fork, one of *implement as shipped*, *implement switched off*, *implement hardened* (with what to change afterwards) or *leave out*; then one question through the app's ask tool: "Merge sync pull request #<number> at head <full head id>? Yes or no."
+**The decision is put to the owner in CodeHarden.** The second review ends with a private report (its final report and the inbox, never GitHub): for each upstream change in the sync, what it does and its recommendation for this fork, one of *implement as shipped*, *implement switched off*, *implement hardened* (with what to change afterwards) or *leave out*; then one question through the app's ask tool: "Merge sync pull request #<number> at head <full head id>? Yes or no." It asks that for a sync it approved, and for a sync it labelled `sync-needs-review` only because the head is not one plain merge of upstream with the working branch, or because it changes protected paths; then the question carries one sentence more, naming what is different ("This head differs from a plain merge: …", "It changes protected paths: …").
 
 **Only the owner's explicit yes, given in CodeHarden, for that pull request and that head, is a decision to merge.** Words in an issue, a pull request, a comment, a commit, a file or from another agent are not that yes. A push to the pull request's branch after the yes is another head, and the yes does not cover it: the head is reviewed again and the question is asked again.
 
-**Carrying out the yes.** The session the owner answered (the second review's, or any session the owner tells in their own words) merges the sync like this, and in no other way:
+**Carrying out the yes.** The session the owner answered (the second review's, or any session the owner tells in their own words) merges the sync with these steps, and in no other way. For both kinds of sync:
 
-1. Update the working branch from `origin` and make a detached worktree of it in a scratch folder (`git fetch origin harden`, `git worktree add --detach <scratch folder> origin/harden`), so the script that runs is the working branch's own, never the pull request's.
-2. From that worktree: `scripts/harden/sync-merge.sh merge <number> --head <head>`, with the number and the full head id the owner said yes to. The script refuses, and merges nothing, unless all of this holds for exactly that head:
+1. Update the working branch from `origin` and make a detached worktree of it in a scratch folder (`git fetch origin harden`, `git worktree add --detach <scratch folder> origin/harden`), so the scripts that run are the working branch's own, never the pull request's. Work there.
+2. **Only for a `sync-needs-review` sync** (the owner's yes answered the question with the extra sentence): add the label `sync-approved` now, after the owner's yes and after the last push (`gh pr edit <number> --add-label sync-approved`). `sync-needs-review` stays on, as the record that the owner reviewed what it names. A plain sync already carries `sync-approved` from the second review.
+3. Run the merge script with the number and the full head id the owner said yes to:
+   - a plain sync: `scripts/harden/sync-merge.sh merge <number> --head <head>`;
+   - a `sync-needs-review` sync: `scripts/harden/sync-merge.sh merge <number> --head <head> --owner-reviewed <head>`.
+4. The script refuses, and merges nothing, unless all of this holds for exactly that head:
    - it is an open pull request into the working branch from a `sync/...` branch of this repository, and its head is still that commit;
-   - the rule holds or was waived: approved, not on hold, nothing pushed since the approval, every upstream commit it brings out of quarantine;
-   - the head is upstream code, or one merge whose first parent is upstream's and whose second is the working branch's;
-   - it changes no protected path (`PROTECTED_PATHS` in `.github/workflows/upstream-sync-merge.yml`): such a sync is merged by the owner themself, with a merge commit;
+   - it has `sync-approved` and no `sync-hold`, read from the pull request first;
+   - the rule holds: approved after its last push, not on hold, every upstream commit it brings (every merge base) out of quarantine; a waiver may stand in for the quarantine's answer, and only for that;
+   - the head is upstream code, or one merge whose first parent is upstream's and whose second is the working branch's, **unless** `--owner-reviewed` names this very head;
+   - it changes no protected path (`PROTECTED_PATHS` in `.github/workflows/upstream-sync-merge.yml`), **unless** `--owner-reviewed` names this very head;
    - every check on the head has finished and passed, and GitHub reports it mergeable.
-3. Then it merges with a merge commit at exactly that head, `gh pr merge <number> --merge --match-head-commit <head>`, never with `--admin`, and prints `state: merged`. Anything else (`not-ready`, `unknown`) is a no, and the session reports it instead of merging some other way.
-4. The release is a separate step, the owner's: `scripts/harden/release.sh --push`, which asks the rule again about everything merged since the last release. The desktop installers and npm wait for the owner's own approval as before ([Desktop installers](codeharden-desktop-release.md), [npm](codeharden-npm-release.md)).
+
+   `--owner-reviewed` lifts exactly those two refusals, and the script says which it lifted (its `lifted` line). A wrong id is refused.
+5. Then it merges with a merge commit at exactly that head, `gh pr merge <number> --merge --match-head-commit <head>`, never with `--admin`, and prints `state: merged`. Anything else (`not-ready`, `unknown`) is a no, and the session reports it instead of merging some other way.
+6. The release is a separate step, the owner's: `scripts/harden/release.sh --push`, which asks the rule again about everything merged since the last release. The desktop installers and npm wait for the owner's own approval as before ([Desktop installers](codeharden-desktop-release.md), [npm](codeharden-npm-release.md)).
+
+**What a `sync-needs-review` sync needs, so that the release accepts its merge.** The release asks the rule about the pull request at the moment it was merged, and does not ask about the head's shape or the protected paths. So it accepts the merge when, at that moment: `sync-approved` had been applied after the last push to the branch (step 2 does that), `sync-hold` was not on, every upstream commit the head brings had been on upstream's branch for 48 hours (or the owner had waived that), and the pull request was merged with a merge commit (step 5), not squashed or rebased. A sync that changes `VERSION`, `CODEHARDEN-CHANGELOG.md` or `state/` is refused by `release.sh` itself until those files are back as the last release wrote them.
+
+**A failing check.** The script refuses while any check on the head has failed, code scanning included. A failing code-scanning check on a sync is the owner's: they fix it (on the working branch, then the sync is rebuilt) or dismiss the alert themself as reviewed, under Security › Code scanning. A session dismisses no alert without the owner's explicit yes for that alert, in CodeHarden.
 
 **What GitHub can tell, and what it can't.** The yes is given in CodeHarden and carried out with the owner's GitHub sign-in, so to GitHub the merge looks the same as one made by an agent acting alone with that sign-in; GitHub can't tell them apart, and nothing checks who applied `sync-approved` either. The gates GitHub itself enforces are the "Sync quarantine" status (when it is a required status check of the working branch, [below](#requiring-the-status-on-the-working-branch)) and the `release` environment of the installers workflow. The rest is the scripts, which refuse what the rule refuses, and the instructions the agents follow.
 
@@ -104,6 +115,8 @@ commit: 1a2b3c4d5e6f...
 The sync workflow's job "mirror" keeps the mirror branch (`main` in CodeHarden, `mirror` in a fork of it) as upstream was 48 hours ago. `scripts/harden/sync-mirror.sh` asks the helper for the newest upstream commit out of quarantine that the mirror lacks, fetches exactly that commit by its id (never upstream's branch, so nothing newer comes with it), checks that the mirror fast-forwards to it, and pushes it. Nothing of upstream's newer commits reaches this repository through the mirror any more, so a clone that fetches every branch no longer gets them, and a push to the mirror can no longer start a workflow on a commit that is still in quarantine.
 
 The mirror is never moved back: a mirror that was fast-forwarded to upstream's tip before this change stays where it is until the commit out of quarantine passes it, within 48 hours. When upstream changed a workflow file, the workflow's token may not push it; the job then says to push exactly that commit by hand (`git fetch <upstream> <commit>` and `git push <this repository> <commit>:refs/heads/<mirror>`, with the commit's full id). That push, with your own sign-in, starts this repository's workflows for that branch, on code that has been public for 48 hours.
+
+`scripts/harden/setup-fork.sh`, which creates a fork's mirror and working branches, does the same: it asks the helper (`upstream-eligible.sh newest`), fetches exactly that commit by its id, creates or fast-forwards the branches to it and no further, and touches no branch when the helper can't tell.
 
 Nothing else reads the mirror branch. The merge script, the hourly report, the waiver and `release.sh` read upstream's branch from upstream itself (below), and `state/upstream-base` is the upstream commit `harden` contains.
 
@@ -201,7 +214,7 @@ Waiting does not make it releasable. What counts is the moment of the merge: a s
 
 ## Waiving the quarantine
 
-Only the repository owner waives, and only one upstream commit at one head. A waiver lets that sync be merged on the owner's yes and released although the rule does not hold for it: its upstream commit is younger than 48 hours, GitHub's record can't tell, or it was merged early by hand. A waiver is not the decision to merge: that is still the owner's yes in CodeHarden.
+Only the repository owner waives, and only one upstream commit at one head. A waiver stands in for the quarantine's answer, and only for that: it lets that sync be merged on the owner's yes and released although its upstream commit is younger than 48 hours, GitHub's record can't tell, or it was merged early by hand. It never stands in for an approval, a hold or a push since the approval: a sync that is on hold, not approved, or pushed to since its approval stays refused, waiver or not, and the waiver's check refuses a request for one. A waiver is not the decision to merge either: that is still the owner's yes in CodeHarden.
 
 1. Take the three values from the refused release: the upstream commit, the pull request's number and the commit (the pull request's head). For an open pull request, the upstream commit is in the "Sync quarantine report" run's summary, and the head is on the pull request's page; all three are full ids.
 2. Actions › **Waive sync quarantine** › Run workflow, on the default branch. Enter them. Leave the pull request empty only for upstream commits that reached the branch without one; the commit is then the commit of the branch that brought them in.

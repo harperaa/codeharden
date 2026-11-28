@@ -154,9 +154,14 @@ if [ "$mode" = "check" ]; then
     if ! cd_evaluate "$upstream" "$bases" && [ -z "$CD_UNTOLD" ]; then
       stop "The rule for pull request #${number} couldn't be evaluated: $(cd_problem_text)."
     fi
-    if [ "$CD_STATE" = "satisfied" ]; then
-      stop "Pull request #${number} meets the rule already (approved $(cd_time "$CD_APPROVED_AT"), upstream out of quarantine). There is nothing to waive."
-    fi
+    case "$CD_STATE" in
+      satisfied)
+        stop "Pull request #${number} meets the rule already (approved $(cd_time "$CD_APPROVED_AT"), upstream out of quarantine). There is nothing to waive." ;;
+      quarantined | rewritten | unknown | waived) ;;
+      *)
+        cd_describe
+        stop "A waiver replaces only the quarantine's answer, and pull request #${number} does not meet the rest of the rule (${CD_STATE}): ${CD_DETAIL}" ;;
+    esac
   else
     # Upstream commits that arrived without a pull request: the commit that brought them in.
     if ! git merge-base --is-ancestor "$commit" "$target_ref" 2> /dev/null; then

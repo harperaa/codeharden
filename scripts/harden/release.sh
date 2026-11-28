@@ -119,6 +119,12 @@ if [ -z "$upstream_ref" ]; then
     || die "couldn't fetch ${UPSTREAM_BRANCH} from $UPSTREAM_URL"
   upstream_ref=$(git --git-dir="$scratch/upstream.git" rev-parse --verify --quiet "refs/sync/upstream^{commit}") \
     || die "the fetch of ${UPSTREAM_BRANCH} from $UPSTREAM_URL left no commit"
+  # The tip fetched must be the tip GitHub reports, whose record the quarantine reads: a newer
+  # tip there would hold upstream commits this check could take for the fork's own.
+  api_tip=$(gh api "repos/${UPSTREAM_REPO}/git/ref/heads/${UPSTREAM_BRANCH}" --jq '.object.sha' 2> /dev/null) || api_tip=""
+  if [ "$api_tip" != "$upstream_ref" ]; then
+    die "refused: ${UPSTREAM_BRANCH} was fetched at ${upstream_ref}, but GitHub reports its tip at ${api_tip:-nothing (gh could not be asked)}, so it can't be told which upstream commits this release holds; run it again in a few minutes. Nothing was changed."
+  fi
 else
   upstream_tip=$(git ls-remote "$UPSTREAM_URL" "refs/heads/${UPSTREAM_BRANCH}" 2> /dev/null | cut -f 1) || upstream_tip=""
   [ -n "$upstream_tip" ] || die "couldn't read ${UPSTREAM_BRANCH} from $UPSTREAM_URL, so $upstream_ref can't be checked against it"

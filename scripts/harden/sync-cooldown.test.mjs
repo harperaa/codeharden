@@ -557,13 +557,49 @@ describe("the owner's waiver", () => {
     expect(result.url).toBe(`https://github.example/runs/${id}`);
   });
 
-  it("covers a pull request that is not approved or is on hold: it is the owner's decision", () => {
-    const { ask, gh, upstream, head } = young();
-    gh.pull(7, { head, ref: SYNC, labels: ["sync-hold"] });
-    gh.labelEvents(7, [[at(23), "labeled", "sync-hold"]]);
-    expect(ask(at(24, "10:00")).state).toBe("held");
-    gh.waiverRun({ upstream, pullRequest: 7, commit: head, started: at(24, "09:00") });
-    expect(ask(at(24, "10:00")).state).toBe("waived");
+  it("stands in for the quarantine only: a hold, a missing approval or a push since the approval stay", () => {
+    // On hold.
+    const held = young();
+    held.gh.waiverRun({
+      upstream: held.upstream,
+      pullRequest: 7,
+      commit: held.head,
+      started: at(24, "09:00"),
+    });
+    held.gh.pull(7, { head: held.head, ref: SYNC, labels: ["sync-approved", "sync-hold"] });
+    held.gh.labelEvents(7, [
+      [APPROVED, "labeled", "sync-approved"],
+      [at(24), "labeled", "sync-hold"],
+    ]);
+    expect(held.ask(at(24, "10:00")).state).toBe("held");
+    // Never approved, and approved once but the label taken off.
+    const never = young();
+    never.gh.waiverRun({
+      upstream: never.upstream,
+      pullRequest: 7,
+      commit: never.head,
+      started: at(24, "09:00"),
+    });
+    never.gh.pull(7, { head: never.head, ref: SYNC, labels: [] });
+    never.gh.labelEvents(7, []);
+    expect(never.ask(at(24, "10:00")).state).toBe("not-approved");
+    never.gh.labelEvents(7, [
+      [APPROVED, "labeled", "sync-approved"],
+      [at(24), "unlabeled", "sync-approved"],
+    ]);
+    expect(never.ask(at(24, "10:00")).state).toBe("not-approved");
+    // Pushed after the approval, at the same head the waiver names.
+    const pushed = young();
+    pushed.gh.waiverRun({
+      upstream: pushed.upstream,
+      pullRequest: 7,
+      commit: pushed.head,
+      started: at(24, "09:00"),
+    });
+    pushed.gh.pushes(SYNC, [[at(24, "09:30"), pushed.head]]);
+    const moved = pushed.ask(at(24, "10:00"));
+    expect(moved.state).toBe("head-moved");
+    expect(moved.code).toBe(1);
   });
 
   it("covers a quarantine GitHub's record can't tell", () => {

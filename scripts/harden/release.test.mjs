@@ -306,6 +306,13 @@ describe("release.sh and where the last release was", () => {
     expect(unreachable.code).toBe(1);
     expect(unreachable.err).toContain("so up can't be checked against it");
     // With none named it is fetched, and the merge is asked about; no ref of it is left here.
+    // The tip fetched must be the one GitHub reports.
+    repo.gh.branch("up", [[at(20), older]], "9".repeat(40));
+    expect(run([]).err).toContain(`but GitHub reports its tip at ${"9".repeat(40)}`);
+    repo.gh.branch("up", [
+      [at(21), upstream],
+      [at(20), older],
+    ]);
     const fetched = run([]);
     expect(fetched.err).toContain("which is not the merge of a pull request into harden");
     expect(
@@ -324,6 +331,7 @@ describe("release.sh and where the last release was", () => {
     sh(upstreamDir, "git", ["commit", "--quiet", "-m", "feat: upstream, still in quarantine"]);
     const young = sh(upstreamDir, "git", ["rev-parse", "HEAD"]).out;
     expect(sh(repo.dir, "git", ["cat-file", "-e", `${young}^{commit}`]).code).not.toBe(0);
+    repo.gh.branch("up", [[at(27), young]]);
     const tmp = mkdtempSync(join(tmpdir(), "codeharden-release-tmp-"));
     const run = (env = {}) =>
       sh(repo.dir, "bash", [RELEASE], {
@@ -597,7 +605,7 @@ describe("release.sh and the quarantine", () => {
   });
 
   it("accepts a waiver given after the merge, and none for another commit, another head or by someone who may not", () => {
-    const early = { events: [] };
+    const early = { arrived: at(22, "12:00") };
     const after = merged(early);
     after.gh.waiverRun({
       upstream: after.upstream,
@@ -633,6 +641,37 @@ describe("release.sh and the quarantine", () => {
     });
     expect(stranger.release().code).toBe(1);
     expect(stranger.release([], { SYNC_WAIVER_APPROVERS: "someone-else" }).code).toBe(0);
+  });
+
+  it("lets a waiver stand in for the quarantine only, never for a missing approval, a hold or a push", () => {
+    const waive = (sync) =>
+      sync.gh.waiverRun({
+        upstream: sync.upstream,
+        pullRequest: 7,
+        commit: sync.head,
+        started: at(23, "20:00"),
+      });
+    const never = merged({ events: [] });
+    waive(never);
+    expect(never.release().err).toContain(
+      "it did not have the label sync-approved when it was merged",
+    );
+    const held = merged({
+      events: [
+        [at(21, "12:00"), "labeled", "sync-approved"],
+        [at(22), "labeled", "sync-hold"],
+      ],
+    });
+    waive(held);
+    expect(held.release().err).toContain("it had the label sync-hold when it was merged");
+    const pushed = merged({
+      pushes: (head) => [
+        [at(23, "12:30"), head],
+        [at(21, "11:00"), "a".repeat(40), "branch_creation"],
+      ],
+    });
+    waive(pushed);
+    expect(pushed.release().err).toContain("so the approval did not cover what was merged");
   });
 
   it("refuses a sync that was never approved, was on hold, or was pushed after its approval", () => {
@@ -974,7 +1013,7 @@ describe("release.sh and syncs merged without their history", () => {
     expect(fine.code).toBe(0);
     expect(fine.out).toContain("Sync quarantine: pull request #7");
 
-    const early = squashed({ approved: null });
+    const early = squashed({ arrived: at(22, "12:00") });
     expect(early.release().code).toBe(1);
     early.gh.waiverRun({
       upstream: early.upstream,

@@ -95,6 +95,22 @@ describe("a waiver request, before anyone is asked", () => {
     expect(result.out).toContain("### Waive the 48-hour quarantine for one sync");
   });
 
+  it("refuses a waiver that could not help: the pull request is on hold, not approved, or pushed since", () => {
+    const held = request();
+    held.gh.pull(7, { head: held.head, ref: SYNC, labels: ["sync-approved", "sync-hold"] });
+    const onHold = held.check();
+    expect(onHold.code).toBe(1);
+    expect(onHold.out).toContain(
+      "A waiver replaces only the quarantine's answer, and pull request #7 does not meet the rest of the rule (held)",
+    );
+    const unapproved = request();
+    unapproved.gh.pull(7, { head: unapproved.head, ref: SYNC, labels: [] });
+    expect(unapproved.check().out).toContain("does not meet the rest of the rule (not-approved)");
+    const pushed = request();
+    pushed.gh.pushes(SYNC, [[at(24, "09:30"), pushed.head]]);
+    expect(pushed.check().out).toContain("does not meet the rest of the rule (head-moved)");
+  });
+
   it("passes when GitHub's record can't tell the quarantine: that is the owner's to waive too", () => {
     const { check, gh, read } = request();
     gh.fail("repos/leonvanzyl/codeden/activity");

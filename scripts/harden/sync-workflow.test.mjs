@@ -4,7 +4,7 @@
 // its mirror moves only as far as the quarantine allows, and the report workflow shows the
 // rule without being able to change anything but a status.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { script } from "./test-support/cooldown.mjs";
@@ -91,7 +91,7 @@ describe("the daily sync workflow", () => {
     for (const file of [...scripts, ...mirror, "scripts/harden/sync-merge.sh"])
       expect(existsSync(new URL(`../../${file}`, import.meta.url))).toBe(true);
     // The merge script reads the protected paths from this very line.
-    const merge = spawnSync("cat", [script("sync-merge.sh")], { encoding: "utf8" }).stdout;
+    const merge = readFileSync(script("sync-merge.sh"), "utf8");
     expect(merge).toContain(".github/workflows/upstream-sync-merge.yml");
     expect(merge).toContain("sed -n 's/^  PROTECTED_PATHS: //p'");
   });
@@ -146,7 +146,7 @@ describe("the daily sync workflow", () => {
   });
 
   it("waits up to two minutes, in the merge script, for GitHub to count a status that was just written", () => {
-    const merge = spawnSync("cat", [script("sync-merge.sh")], { encoding: "utf8" }).stdout;
+    const merge = readFileSync(script("sync-merge.sh"), "utf8");
     const attempts = /for attempt in ([0-9 ]+); do/.exec(merge)?.[1].trim().split(" ") ?? [];
     const pause = Number(/sleep (\d+)/.exec(merge)?.[1]);
     expect((attempts.length - 1) * pause).toBe(120);

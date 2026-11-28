@@ -35,7 +35,9 @@
 # `sync-needs-review` is not part of the rule: it says that a person merges the pull request,
 # and they may once the rule holds.
 #
-# Or the owner waived it. A waiver is a successful run of the "Waive sync quarantine" workflow
+# Or the owner waived condition 4, and only that one: a waiver stands in for the quarantine's
+# answer (in quarantine, rewritten, can't be told), never for a hold, a missing approval or a
+# push since the approval. A waiver is a successful run of the "Waive sync quarantine" workflow
 # on the working branch whose job in the environment `sync-waiver` was approved by someone
 # who may waive (GitHub's own record: the run's review history). Who may: the repository's
 # owner, or the logins in SYNC_WAIVER_APPROVERS (the repository variable of that name, for a
@@ -369,10 +371,13 @@ cd_evaluate() {
     fi
   fi
 
-  # The only way around: the owner's waiver for this upstream commit at exactly this head.
-  if [ "$CD_STATE" != "satisfied" ] && [ -n "$upstream" ] && cd_find_waiver "$upstream" "$PR_NUMBER" "$PR_HEAD"; then
-    CD_STATE="waived"
-  fi
+  # The only way around the quarantine: the owner's waiver for this upstream commit at exactly
+  # this head. It replaces the quarantine's answer and nothing else: a hold, a missing approval,
+  # a push since the approval or a head whose pushes can't be read stay what they are.
+  case "$CD_STATE" in
+    quarantined | rewritten | unknown)
+      if [ -n "$upstream" ] && cd_find_waiver "$upstream" "$PR_NUMBER" "$PR_HEAD"; then CD_STATE="waived"; fi ;;
+  esac
   if [ "$CD_STATE" = "unknown" ]; then
     # The waiver's lookup may have written its own problem; the quarantine's is the answer.
     cd_problem "$CD_UNTOLD"
@@ -493,7 +498,7 @@ cd_verdict_code() {
 
 cd_main() {
   local number="" upstream_ref="" target_ref="" branch="" head=""
-  [ "${1:-}" = "pull-request" ] || { sed -n '2,59p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [ "${1:-}" = "pull-request" ] || { sed -n '2,61p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   number="${2:-}"
   shift 2 || true
   while [ $# -gt 0 ]; do

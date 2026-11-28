@@ -20,7 +20,7 @@ const WORKFLOW = readFileSync(
  * on the 23rd at 14:55, whose upstream commit arrived on upstream's branch on `arrived`.
  * `protectedFile` makes the upstream commit add a file under scripts/harden/.
  */
-function syncPullRequest({ arrived = at(21), protectedFile = false } = {}) {
+function syncPullRequest({ arrived = at(21), protectedFile = false, onTop = false } = {}) {
   const repo = fork();
   const gh = github();
   // The working branch has the workflow file the protected paths are read from.
@@ -38,7 +38,16 @@ function syncPullRequest({ arrived = at(21), protectedFile = false } = {}) {
   } else {
     upstream = repo.upstreamCommit();
   }
-  const head = repo.syncBranch(SYNC);
+  let head = repo.syncBranch(SYNC);
+  if (onTop) {
+    // A commit of the fork's on top of the merge: not one plain merge any more.
+    repo.git("checkout", "--quiet", SYNC);
+    head = repo.commit(
+      "fork-switch.txt",
+      "fix(harden): switch an upstream feature off in the fork",
+    );
+    repo.git("checkout", "--quiet", "harden");
+  }
   const remote = mkdtempSync(join(tmpdir(), "codeharden-merge-fork-"));
   sh(remote, "git", ["init", "--quiet", "--bare"]);
   sh(remote, "git", ["config", "uploadpack.allowReachableSHA1InWant", "true"]);
@@ -108,14 +117,20 @@ describe("the owner's decision on a sync pull request", () => {
     expect(result.short).toContain("something was pushed");
   });
 
-  it("refuses when the rule does not hold: on hold, not approved, pushed since the approval", () => {
+  it("refuses on hold or not approved, read from the labels first, and when pushed since the approval", () => {
     const held = syncPullRequest();
     held.gh.pull(7, { head: held.head, ref: SYNC, labels: ["sync-approved", "sync-hold"] });
-    expect(refused(held).short).toContain("the sync rule does not hold (held)");
+    expect(refused(held).short).toContain("has the label sync-hold");
 
     const unapproved = syncPullRequest();
     unapproved.gh.pull(7, { head: unapproved.head, ref: SYNC, labels: [] });
-    expect(refused(unapproved).short).toContain("(not-approved)");
+    expect(refused(unapproved).short).toContain("does not have the label sync-approved");
+
+    // The label is on the pull request, but its timeline has no record of it being applied:
+    // the rule, which goes by the timeline, refuses it.
+    const unrecorded = syncPullRequest();
+    unrecorded.gh.labelEvents(7, []);
+    expect(refused(unrecorded).short).toContain("the sync rule does not hold (not-approved)");
 
     const pushed = syncPullRequest();
     pushed.gh.pushes(SYNC, [[at(24, "09:00"), pushed.head]]);
@@ -182,6 +197,123 @@ describe("the owner's decision on a sync pull request", () => {
       expect(sync.run(args).code).toBe(2);
     }
     expect(sync.gh.calls()).toEqual([]);
+  });
+
+  describe("a waiver of the quarantine", () => {
+    /** A sync still in quarantine, with the owner's waiver for its upstream commit at its head. */
+    const waivedSync = () => {
+      const sync = syncPullRequest({ arrived: at(23, "10:00") });
+      sync.gh.waiverRun({
+        upstream: sync.upstream,
+        pullRequest: 7,
+        commit: sync.head,
+        started: at(24, "09:00"),
+      });
+      return sync;
+    };
+
+    it("merges a waived sync that meets everything else", () => {
+      const sync = waivedSync();
+      const result = sync.run(["merge", "7", "--head", sync.head]);
+      expect(result.code).toBe(0);
+      expect(result.state).toBe("merged");
+      expect(sync.gh.merges()).toHaveLength(1);
+    });
+
+    it("never merges a waived sync on hold, never approved, or whose approval was taken off", () => {
+      const held = waivedSync();
+      held.gh.pull(7, { head: held.head, ref: SYNC, labels: ["sync-approved", "sync-hold"] });
+      expect(refused(held).short).toContain("has the label sync-hold");
+
+      const never = waivedSync();
+      never.gh.pull(7, { head: never.head, ref: SYNC, labels: [] });
+      never.gh.labelEvents(7, []);
+      expect(refused(never).short).toContain("does not have the label sync-approved");
+
+      const removed = waivedSync();
+      removed.gh.pull(7, { head: removed.head, ref: SYNC, labels: [] });
+      removed.gh.labelEvents(7, [
+        [APPROVED, "labeled", "sync-approved"],
+        [at(24), "unlabeled", "sync-approved"],
+      ]);
+      expect(refused(removed).short).toContain("does not have the label sync-approved");
+    });
+
+    it("never merges a waived sync pushed to since its approval, however the labels read", () => {
+      const pushed = waivedSync();
+      pushed.gh.pushes(SYNC, [[at(24, "09:30"), pushed.head]]);
+      expect(refused(pushed).short).toContain("(head-moved)");
+    });
+  });
+
+  describe("a sync the owner reviewed although it is not one plain merge, or changes protected paths", () => {
+    /** Like PR #61: a fork commit on top of the merge, and a change under scripts/harden/. */
+    const reviewed = (options = {}) =>
+      syncPullRequest({ onTop: true, protectedFile: true, ...options });
+    const merge = (sync, sha = sync.head) =>
+      sync.run(["merge", "7", "--head", sync.head, "--owner-reviewed", sha]);
+
+    it("is refused without the owner's review of its head", () => {
+      const sync = reviewed();
+      const result = refused(sync);
+      expect(result.short).toContain(
+        "is neither upstream code nor one merge of upstream with harden",
+      );
+      expect(result.detail).toContain(`--owner-reviewed ${sync.head}`);
+    });
+
+    it("is refused when the review names another commit", () => {
+      const sync = reviewed();
+      const result = merge(sync, "b".repeat(40));
+      expect(result.code).toBe(1);
+      expect(result.short).toContain(
+        `--owner-reviewed names bbbbbbbb, not the head ${sync.head.slice(0, 8)}`,
+      );
+      expect(sync.gh.merges()).toEqual([]);
+    });
+
+    it("is merged with it, and says what was lifted and why", () => {
+      const sync = reviewed();
+      const result = merge(sync);
+      expect(result.err).not.toContain("fatal");
+      expect(result.code).toBe(0);
+      expect(result.state).toBe("merged");
+      expect(result.lifted).toBe(
+        "the head is not one plain merge of upstream with harden; it changes protected paths: scripts/harden/theirs.sh",
+      );
+      expect(result.detail).toContain("Lifted on the review of this head by the owner");
+      expect(sync.gh.merges()).toEqual([
+        `pr merge 7 --repo ${REPO} --merge --match-head-commit ${sync.head}`,
+      ]);
+    });
+
+    it("keeps every other condition: hold, approval, push since approval, quarantine, checks", () => {
+      const refusedWith = (sync, text, code = 1) => {
+        const result = merge(sync);
+        expect(result.code).toBe(code);
+        expect(result.state).not.toBe("merged");
+        expect(result.short).toContain(text);
+        expect(sync.gh.merges()).toEqual([]);
+      };
+      const held = reviewed();
+      held.gh.pull(7, { head: held.head, ref: SYNC, labels: ["sync-approved", "sync-hold"] });
+      refusedWith(held, "has the label sync-hold");
+
+      const unapproved = reviewed();
+      unapproved.gh.pull(7, { head: unapproved.head, ref: SYNC, labels: ["sync-needs-review"] });
+      refusedWith(unapproved, "does not have the label sync-approved");
+
+      const pushed = reviewed();
+      pushed.gh.pushes(SYNC, [[at(24, "09:00"), pushed.head]]);
+      refusedWith(pushed, "(head-moved)");
+
+      const young = reviewed({ arrived: at(23, "10:00") });
+      refusedWith(young, "(quarantined)");
+
+      const failing = reviewed();
+      failing.gh.checkRuns(failing.head, [["CodeQL", "completed", "failure"]]);
+      refusedWith(failing, "not every check has passed");
+    });
   });
 
   it("checks every open sync pull request for the daily workflow, and merges none", () => {
