@@ -123,7 +123,8 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 
 **Scope.**
 - Keychain entries per provider for sandboxes (§9.2 table); the Sandboxes page's "Provider sign-in for sandboxes" with a test (a throwaway sandbox runs `<cli> --version` and its auth status, no model call; on the fake backend a scripted check).
-- `harden.credentials` runner command (memory only, never journaled or logged), merged into each provider process's env by the runner; `claude setup-token` in a CodeHarden terminal.
+- `harden.credentials` runner command (memory only, never journaled or logged), merged into each provider process's env by the runner.
+- Claude's default per the owner's decision (design §9.2): the subscription token when one is available (held in the keychain, found in the server's environment and confirmed by the user, or created from a signed-in subscription with `claude setup-token` in a CodeHarden terminal on the home runner, whose output for that run is captured into the keychain and not kept as scrollback), else an API key; the other choice always offered; the token's expiry reminder.
 - The wrapper's availability rule per provider; Docker uses it too, replacing upstream's `credentialFree` refusal through the wrapper.
 - The push rule (§9.5): a check in front of upstream's broker (one call site in `services/git-broker.ts`) that allows a sandbox runner's push only for the session's own branch, never the default branch or `main`/`master`, no force, tags, deletes or refspecs, to the literal GitHub URL, refused when the clone's git config has a `url.*` rewrite.
 - The default branch's protection and whether a ruleset requires signed commits, read once per project and shown on the project and the Sandboxes page.
@@ -139,7 +140,7 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 - [ ] An unprotected default branch shows the warning (scripted GitHub client).
 - [ ] With install scripts off, a fixture package's `postinstall` doesn't run and `npm run` scripts do; the settings step run twice leaves each file with one line.
 
-**Size.** About 2,000–2,800 lines. **Depends on:** C2. **Needs the owner:** question 1 for the default shown first; buildable either way.
+**Size.** About 2,000–2,800 lines. **Depends on:** C2. **Needs the owner:** nothing more (question 1 decided 2026-11-28).
 
 ## C7. The Vercel Sandbox backend
 

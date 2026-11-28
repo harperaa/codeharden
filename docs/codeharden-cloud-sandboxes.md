@@ -356,10 +356,18 @@ Upstream's 4b waits on `agent-execution.md` (per-session provider homes and a lo
 
 | Provider | Credential for sandboxes | Where it lives |
 |---|---|---|
-| Claude Code | `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`, run in a terminal CodeHarden opens, as for sign-in) | keychain |
+| Claude Code | **Default: the user's subscription token, `CLAUDE_CODE_OAUTH_TOKEN`**, when one is available (below). Alternative, and the default when none is: `ANTHROPIC_API_KEY` | keychain |
 | Codex | `CODEX_API_KEY` / `OPENAI_API_KEY` | keychain |
 | OpenCode | provider keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) | keychain |
 | Cursor, Gemini CLI | `CURSOR_API_KEY`, `GEMINI_API_KEY` | keychain |
+
+**Claude's default (decided by the owner, 2026-11-28): the subscription token if there is one, an API key otherwise.** What "available" means, checked in this order by the Sandboxes page's provider row (C6), first match wins:
+1. **A token CodeHarden already holds** for sandboxes in the keychain (`harden.claude.oauth-token`).
+2. **A `CLAUDE_CODE_OAUTH_TOKEN` in the environment CodeHarden's server started with** (the user set one for their own CLI). The page shows "Found in your environment: use it for sandboxes?", and copies it to the keychain only after a yes, so a later change to the shell profile doesn't silently change what sandboxes use.
+3. **The user's Claude Code is signed in with a subscription** (`claude auth status` on this computer reports a Pro, Max, Team or Enterprise login), but no token exists yet. The page offers **"Create a sandbox token from your subscription"**: it opens a CodeHarden terminal running `claude setup-token`, the user approves once in the browser, and the printed token goes straight into the keychain, never into a transcript or a log. The user's own login is not copied: its refresh token rotates, and a copy that refreshes in a sandbox would sign the user's own CLI out (`agent-execution.md` §5.2). The one-year token is separate and inference-only.
+4. **None of these**: the default is an API key, entered on the page.
+
+The page always offers the other choice, and the token's age is shown with a reminder a month before it expires. Known limits of the token, from `agent-execution.md` §5.1: claude.ai MCP connectors aren't available with it, and plan-usage readings may be missing; the usage ledger then records the session's tokens without a plan figure.
 
 - **Delivery (default): over the link into runner memory** (`harden.credentials`, a runner command whose payload is never journaled or logged), added to each provider process's env by the runner. Never in an image, a snapshot, create-time env, a command's arguments or a log. A provider with no credential for sandboxes is unavailable in the picker, with the reason.
 - **Delivery (opt-in, Vercel): injection at Vercel's proxy.** The sandbox gets a placeholder (`ANTHROPIC_API_KEY=ch-placeholder`), and the network policy has a rule for the provider's API host that sets the real header (`x-api-key` for `api.anthropic.com`, `authorization` for `api.openai.com`). "The secrets never enter the sandbox, so code running inside it cannot exfiltrate them" **[docs]**. The cost: the key is stored in the sandbox's policy at Vercel, readable through the API by anyone with the team token **[not verified]** whether list results return header values or names only; and each CLI must trust the per-sandbox CA **[not verified]**. **Needs the owner's decision** (§14, question 2).
@@ -503,13 +511,13 @@ Legend: ✓ works as today · ≈ works differently (how) · ✗ not possible (w
 
 ## 14. Open questions for the owner (with recommendations)
 
-1. **API keys or subscription logins for Claude and Codex in cloud sandboxes?** Recommendation: **API keys by default; Claude's `setup-token` offered as an alternative**, labelled as the user's own subscription; no Codex subscription copies until upstream's broker exists (rotating refresh tokens break copies). DESIGN §21's risk on subscription terms applies.
+1. **API keys or subscription logins for Claude and Codex in cloud sandboxes?** **Decided by the owner (2026-11-28) for Claude:** the subscription token (`CLAUDE_CODE_OAUTH_TOKEN`) is the default when one is available, the API key the alternative, and the default when there is none (§9.2 says how "available" is found). Codex stays on API keys: no copied subscription logins until upstream's broker exists (rotating refresh tokens break copies). DESIGN §21's risk on subscription terms applies.
 2. **Credential injection at Vercel's proxy?** Recommendation: **yes, for API keys once §13 confirms the CLIs trust the CA, and for the brokered GitHub token from the start** (git uses the system CA store, and the rule lives only for one operation); it keeps both out of the agent's reach, at the price of handing them to Vercel's sandbox policy. Until then, delivery over the link.
 3. **Spending caps.** Recommendation: a **monthly cap per backend (default $20, Vercel Pro's included credit)** and a per-session hourly warning; at the cap no new sandboxes start and idle ones stop. Hobby needs none (it pauses itself).
 4. **Public preview URLs.** Recommendation: **allow opt-in per preview, this computer only, behind the token gate**; off by default; never for factory or automation sessions.
 5. **Switching a running session** (§8.3). Recommendation: **"next session" by default, plus the handoff**; no true move.
 6. **Cloudflare's Worker** (§6). Recommendation: see there.
-7. **Offer upstream** the multi-backend `SandboxService`, the per-session override field and env-only credential delivery (§11)? Recommendation: **yes**, as three small pull requests, prepared by the fork and sent only with the owner's approval (outward-facing).
+7. **Offer upstream** three general pieces this plan otherwise builds as fork-only workarounds (§11)? They are: `SandboxService` driving several backends (with `SandboxRef` as a union), so the fork needs no wrapper around it; a per-session "where it runs" field on the start request, so the picker uses upstream's field instead of a fork one; and env-only provider credential delivery (`runner.credentials`), so upstream's Docker and the fork's cloud backends share one mechanism. Each is something upstream's own phases 5–7 need anyway. If upstream merges them, later syncs bring them in and the fork deletes its duplicate instead of resolving conflicts against upstream's version. Recommendation: **yes**, as three small pull requests to `leonvanzyl/codeden`, prepared on branches by the fork and sent only with the owner's approval (outward-facing). If upstream declines one, the fork keeps its seam for it and nothing in this plan changes.
 8. **Vercel plan.** Recommendation: **Pro for real use**; Hobby works for a trial with 45-minute runs.
 9. **Outbound network by default** (§9.3). Recommendation: **restricted** (GitHub, package registries, provider APIs, added hosts), "Open internet" per project. It costs agents' general web access in sandboxes, a visible loss against a local session, in exchange for keeping a private repository from being sent anywhere.
 10. **A GitHub App for narrower tokens and signed commits** (§9.5)? Recommendation: **later, on request**: it means creating and installing an app and holding its private key, and option A with injection already keeps the token out of the sandbox.
@@ -525,7 +533,7 @@ Each phase is one pull request into `harden`, well under 5,000 changed lines, wr
 | C3 | "Runs on" picker | C2 | nothing |
 | C4 | Lifecycle, live stats, compute ledger | C3 | nothing (cap enforcement: question 3) |
 | C5 | Dev preview in sandboxes | C1 (C4) | nothing |
-| C6 | Provider credentials, branch-only pushes, install scripts | C2 | question 1 for the default |
+| C6 | Provider credentials, branch-only pushes, install scripts | C2 | nothing more (question 1 decided) |
 | C7 | Vercel Sandbox backend, restricted egress | C4, C6 | a Vercel account and token for the manual check |
 | C8 | GitHub token and API keys injected at Vercel's proxy | C7 | question 2 |
 | C9 | Public preview URLs | C5, C7 | question 4 |
