@@ -187,7 +187,7 @@ if [ "$mode" = "check" ]; then
     summary "- No pull request: the waiver is for the upstream commits that the commit \`${commit:0:8}\` brought into \`${HARDEN_BRANCH}\`, and for nothing else."
   fi
   summary "- Only an approval by ${may} counts."
-  summary "- Its other conditions stay: the sync workflow still merges only a pull request that is labelled \`${APPROVED_LABEL}\`, not on hold, limited to upstream code and green."
+  summary "- It is not the owner's decision to merge: a sync is still merged only on the owner's yes in CodeHarden, and scripts/harden/sync-merge.sh still requires it to be labelled \`${APPROVED_LABEL}\`, not on hold, limited to upstream code and green."
   summary "- The record is this run and its review history, which GitHub keeps for its retention period (90 days at most). A release that ships the commit writes the waiver into its changelog entry."
   exit 0
 fi

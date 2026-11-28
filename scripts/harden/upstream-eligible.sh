@@ -5,9 +5,9 @@
 # No upstream commit is fetched, installed, built or tested before it has been on upstream's
 # branch for QUARANTINE_HOURS (scripts/harden/sync-cooldown.sh has the number). That is the one
 # wait for upstream changes: once a commit is out of quarantine it is synced, reviewed twice
-# and, when the second review approves it, merged at the sync workflow's next run. The rule is
-# in scripts/harden/upstream-quarantine.sh, which the merge job, the status on the pull
-# request and release.sh ask too; this script is how a person or a review asks it about
+# and merged when the owner says yes in CodeHarden. The rule is in
+# scripts/harden/upstream-quarantine.sh, which the merge (sync-merge.sh), the status on the
+# pull request and release.sh ask too; this script is how a person or a review asks it about
 # syncing, and it decides that without taking any upstream code. It asks GitHub two things
 # about upstream's branch, both metadata (where the branch is now, and when each update of it
 # happened), and compares commit ids with what this clone already has. It downloads no file of

@@ -5,16 +5,17 @@
 # An upstream commit is processed only once it has been on upstream's branch for
 # QUARANTINE_HOURS: before that nothing of it is fetched, installed, built or tested, and no
 # pull request that brings it is merged or released. Then it is synced and reviewed twice, and
-# the second review's approval is the last gate: an approved sync is merged at the sync
-# workflow's next run. There is no second wait after the approval. Whether a commit is out of
-# quarantine is decided from GitHub's own record of upstream's branch, in
+# the owner decides in CodeHarden whether it is merged; a session merges it on their yes with
+# scripts/harden/sync-merge.sh, which asks this rule first. There is no second wait. Whether a
+# commit is out of quarantine is decided from GitHub's own record of upstream's branch, in
 # scripts/harden/upstream-quarantine.sh, which this file sources.
 #
 # This file is the only place that decides whether a pull request may be merged, or might
 # have been when it was merged. It is asked by
 #   - the "Sync quarantine report" workflow (sync-cooldown-report.sh), which shows the answer
 #     on the pull request as the commit status "Sync quarantine";
-#   - the "Upstream sync merge" workflow's merge job, before it merges a sync pull request;
+#   - scripts/harden/sync-merge.sh, before a session merges a sync pull request on the owner's yes,
+#     and for the daily workflow's report of which syncs are ready for that decision;
 #   - release.sh (sync-cooldown-release.sh), before it cuts a release with new upstream commits;
 #   - the "Waive sync quarantine" workflow (sync-waiver.sh), to say what a waiver would waive.
 #
@@ -32,7 +33,7 @@
 #      the branch. Upstream's history rewritten in the QUARANTINE_HOURS before T, or a record
 #      that can't be read, is not a yes.
 # `sync-needs-review` is not part of the rule: it says that a person merges the pull request,
-# and they may once the rule holds. (The merge job leaves such a pull request alone.)
+# and they may once the rule holds.
 #
 # Or the owner waived it. A waiver is a successful run of the "Waive sync quarantine" workflow
 # on the working branch whose job in the environment `sync-waiver` was approved by someone
@@ -400,7 +401,7 @@ cd_describe() {
     satisfied)
       CD_STATUS="success"
       CD_SHORT="Ready: upstream ${u:0:8} out of quarantine, approved ${approved}, nothing pushed since."
-      CD_DETAIL="Upstream ${u} had been on upstream's branch for ${h} hours or more (the newest commit out of quarantine is ${CD_NEWEST:0:8}, there since ${newest}), ${APPROVED_LABEL} was applied ${approved} and the head branch was not pushed to since. The sync workflow may merge it on its next run." ;;
+      CD_DETAIL="Upstream ${u} had been on upstream's branch for ${h} hours or more (the newest commit out of quarantine is ${CD_NEWEST:0:8}, there since ${newest}), ${APPROVED_LABEL} was applied ${approved} and the head branch was not pushed to since. It waits for the owner's decision in CodeHarden." ;;
     waived)
       CD_STATUS="success"
       CD_SHORT="Quarantine waived by the owner (approved by ${CD_WAIVER_BY}, ${waived})."
@@ -418,8 +419,8 @@ cd_describe() {
       CD_SHORT="Upstream's history was rewritten: nothing is out of quarantine before ${out}. ${hint}"
       CD_DETAIL="Upstream's branch was rewritten ${CD_REWRITE}, inside the ${h}-hour quarantine, so no upstream commit can be shown to have stayed there that long. Nothing is out of quarantine before ${out}. Tell the owner." ;;
     not-approved)
-      CD_SHORT="Not approved yet: ${APPROVED_LABEL} is the last gate before the merge. ${hint}"
-      CD_DETAIL="This pull request brings upstream commits and does not have the label ${APPROVED_LABEL}. Once the second review applies it, the sync workflow merges it on its next run if the upstream commit is out of quarantine." ;;
+      CD_SHORT="Not approved yet: ${APPROVED_LABEL} is the second review's verdict. ${hint}"
+      CD_DETAIL="This pull request brings upstream commits and does not have the label ${APPROVED_LABEL}. Once the second review applies it and the upstream commit is out of quarantine, it waits for the owner's decision." ;;
     held)
       CD_SHORT="On hold (label ${HOLD_LABEL}). ${hint}"
       CD_DETAIL="The label ${HOLD_LABEL} is on this pull request, so it is not to be merged." ;;
@@ -492,7 +493,7 @@ cd_verdict_code() {
 
 cd_main() {
   local number="" upstream_ref="" target_ref="" branch="" head=""
-  [ "${1:-}" = "pull-request" ] || { sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+  [ "${1:-}" = "pull-request" ] || { sed -n '2,59p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
   number="${2:-}"
   shift 2 || true
   while [ $# -gt 0 ]; do

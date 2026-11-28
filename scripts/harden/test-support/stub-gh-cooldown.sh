@@ -13,6 +13,16 @@ state="${GH_STATE:?}"
 # One line for each call, whatever its filter looks like.
 printf '%s\n' "$(printf '%s' "$*" | tr '\n' ' ')" >> "$state/log"
 
+# `gh pr merge`: nothing is merged; the call is written to $GH_STATE/merges, and it fails the
+# way GitHub refuses one when a line of $GH_STATE/fail matches "MERGE".
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "merge" ]; then
+  if [ -f "$state/fail" ] && grep -qx "MERGE" "$state/fail"; then
+    echo "gh: Pull request is not mergeable (HTTP 405)" >&2
+    exit 1
+  fi
+  printf '%s\n' "$*" >> "$state/merges"
+  exit 0
+fi
 [ "${1:-}" = "api" ] || { echo "stub gh: unexpected call: $*" >&2; exit 2; }
 shift
 method="GET" path="" filter="" fields="" paginate=0
@@ -81,6 +91,9 @@ case "$method $rest" in
       exit 1
     fi
     body=$(answer "commit-pulls/${sha}.json" '[]') ;;
+  "GET commits/"*/check-runs*)
+    sha="${rest#commits/}"
+    body=$(answer "check-runs/${sha%%/*}.json" '{"check_runs":[]}') ;;
   "GET commits/"*/statuses)
     sha="${rest#commits/}"
     body=$(answer "statuses/${sha%/statuses}.json" '[]') ;;

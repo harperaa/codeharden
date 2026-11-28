@@ -60,6 +60,8 @@ export function github() {
         base = "harden",
         repo = REPO,
         mergeCommit = null,
+        mergeable = true,
+        mergeableState = "clean",
       },
     ) {
       const pr = {
@@ -67,6 +69,8 @@ export function github() {
         state: merged ? "closed" : "open",
         merged_at: merged,
         merge_commit_sha: mergeCommit,
+        mergeable,
+        mergeable_state: mergeableState,
         head: { sha: head, ref, repo: { full_name: repo } },
         base: { ref: base },
         labels: labels.map((name) => ({ name })),
@@ -120,6 +124,14 @@ export function github() {
         })),
       );
     },
+    /** The check runs of a commit: `[name, status, conclusion]`. */
+    checkRuns(sha, runs) {
+      put(`check-runs/${sha}.json`, {
+        check_runs: runs.map(([name, status, conclusion]) => ({ name, status, conclusion })),
+      });
+    },
+    /** The merges asked for with `gh pr merge`, as their command lines. */
+    merges: () => read("merges").split("\n").filter(Boolean),
     /** The pull requests GitHub ties to a commit of the default branch. */
     pullsOfCommit(sha, pulls) {
       put(`commit-pulls/${sha}.json`, pulls);

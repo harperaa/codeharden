@@ -7,7 +7,7 @@
 # record of upstream's branch. Everything that asks about the one wait asks these functions:
 #   - upstream-eligible.sh: which upstream commit may be synced now;
 #   - sync-cooldown.sh's rule: may a sync pull request be merged now, and had it waited when it
-#     was merged (the merge job, the status on the pull request, release.sh, the waiver);
+#     was merged (sync-merge.sh, the status on the pull request, release.sh, the waiver);
 #   - sync-mirror.sh: how far the mirror branch may move.
 #
 # It asks GitHub two things about upstream's branch, both metadata, and compares commit ids

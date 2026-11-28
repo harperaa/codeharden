@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Shows where a sync stands on its pull request: asks the rule (scripts/harden/sync-cooldown.sh)
 # about a pull request into the working branch and writes the answer on its head commit as the
-# commit status "Sync quarantine". Only a pull request that brings upstream commits gets one;
-# any other is left alone.
+# commit status "Sync quarantine". A pull request into the working branch that brings no
+# upstream commits gets it green ("No new upstream commits: the quarantine does not apply."),
+# so that the status can be required for every merge into the working branch.
 #
 # A `sync/...` pull request gets its first status when it is approved ("Ready: ...", or, for
 # an upstream commit that is somehow still in quarantine, "in quarantine until ...") or
@@ -22,10 +23,10 @@
 #       0 the rule holds, was waived or does not apply, 1 it does not, 2 it could not be told.
 #       A status that could not be written is a warning here: the verdict is what counts.
 #
-# The "Sync quarantine report" workflow runs it every hour and when a label changes, which is
-# how a pull request turns green by itself once its upstream commit is out of quarantine; the
-# sync workflow's merge job runs it for each pull request it is about to merge, so what it
-# merges and what the pull request shows come from the same answer.
+# The "Sync quarantine report" workflow runs it every hour and on pull request events, which is
+# how a pull request turns green by itself once its upstream commit is out of quarantine;
+# scripts/harden/sync-merge.sh runs it for each sync pull request it checks or merges, so what
+# is merged and what the pull request shows come from the same answer.
 #
 # A status is written only when it differs from the newest one (GitHub keeps at most 1000 per
 # commit and name). The status never decides anything here: the rule is asked again each time.
@@ -51,7 +52,7 @@ target_ref="refs/sync/target"
 case "$mode" in
   all) shift ;;
   pull-request) number="${2:-}"; shift 2 || true ;;
-  *) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -116,7 +117,7 @@ report_one() {
   fi
   cd_pull_request "$upstream_ref" "$target_ref" "$HARDEN_BRANCH" "$expected" || return 2
   cd_describe
-  if [ "$CD_STATE" = "not-a-sync" ] || [ "$PR_STATE" != "open" ]; then return 0; fi
+  if [ "$PR_STATE" != "open" ] || [ "$PR_BASE" != "$HARDEN_BRANCH" ]; then return 0; fi
   # The status links to the run that wrote it; a waived one to the approved waiver run.
   url="${CD_WAIVER_URL:-}"
   if [ "$CD_STATE" != "waived" ] || [ -z "$url" ]; then url="${SYNC_COOLDOWN_RUN_URL:-}"; fi

@@ -9,13 +9,14 @@ run-name: "Waive sync quarantine: upstream ${{ inputs.upstream }}, pull request 
 #
 # This fork's own workflow, and the only way around the rule in code. An upstream commit is
 # merged and released only once it has been on upstream's branch for 48 hours and the second
-# review approved its sync; the sync workflow's merge job, the pull request's "Sync
-# quarantine" status and scripts/harden/release.sh all ask one rule
+# review approved its sync; scripts/harden/sync-merge.sh (which carries out the owner's yes),
+# the pull request's "Sync quarantine" status and scripts/harden/release.sh all ask one rule
 # (scripts/harden/sync-cooldown.sh) and none of them has a switch. When the owner decides
 # that a change can't wait (a security fix, say), they run this workflow. It never starts by
 # itself: a person runs it (Actions > Waive sync quarantine > Run workflow, on the default
 # branch). The reviews keep the quarantine too, before a sync exists; the owner tells them
-# in their own sessions, which this workflow does not do.
+# in their own sessions, which this workflow does not do. A waiver is not the decision to
+# merge: that is still the owner's yes in CodeHarden.
 #
 #   upstream      the upstream commit to waive, its full id: the newest upstream commit the
 #                 sync brings.

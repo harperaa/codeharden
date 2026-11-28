@@ -115,7 +115,7 @@ describe("the rule, for an open pull request", () => {
     expect(result.short).toBe(
       `Ready: upstream ${upstream.slice(0, 8)} out of quarantine, approved 2026-11-23 14:55 UTC, nothing pushed since.`,
     );
-    expect(result.detail).toContain("The sync workflow may merge it on its next run.");
+    expect(result.detail).toContain("It waits for the owner's decision in CodeHarden.");
     expect(result.ready).toBe("");
     expect(result.upstream).toBe(upstream);
     expect(result.head).toBe(head);
@@ -280,7 +280,7 @@ describe("the rule, for an open pull request", () => {
     expect(removed.code).toBe(1);
     expect(removed.state).toBe("not-approved");
     expect(removed.short).toBe(
-      "Not approved yet: sync-approved is the last gate before the merge. Not a CI check.",
+      "Not approved yet: sync-approved is the second review's verdict. Not a CI check.",
     );
     // The timeline alone is not enough for an open pull request: the label must be on it now.
     gh.labelEvents(7, [[APPROVED, "labeled", "sync-approved"]]);
@@ -813,7 +813,7 @@ describe("the status on the pull request", () => {
       ["pending", "On hold (label sync-hold). Not a CI check."],
       [
         "pending",
-        "Not approved yet: sync-approved is the last gate before the merge. Not a CI check.",
+        "Not approved yet: sync-approved is the second review's verdict. Not a CI check.",
       ],
     ]);
   });
@@ -837,7 +837,7 @@ describe("the status on the pull request", () => {
         sha: head,
         state: "pending",
         description:
-          "Not approved yet: sync-approved is the last gate before the merge. Not a CI check.",
+          "Not approved yet: sync-approved is the second review's verdict. Not a CI check.",
       },
     ]);
   });
@@ -855,7 +855,7 @@ describe("the status on the pull request", () => {
     });
   });
 
-  it("goes over every open pull request, and writes none on one that brings no upstream commits", () => {
+  it("goes over every open pull request, and writes green on one that brings no upstream commits, so the status can be required", () => {
     const { report, gh, repo, head } = approvedSync({ arrived: at(23, "10:00") });
     repo.git("checkout", "--quiet", "-b", "feature/x", "harden");
     const feature = repo.commit("feature.txt", "feat: ours");
@@ -865,8 +865,15 @@ describe("the status on the pull request", () => {
     const result = report(at(24, "10:00"), ["all"]);
     expect(result.code).toBe(0);
     expect(result.out).toContain(`#7 ${SYNC} @ ${head}: quarantined (pending).`);
-    expect(result.out).not.toContain("#8");
-    expect(gh.posted().map((status) => status.sha)).toEqual([head]);
+    expect(result.out).not.toContain("#8 ");
+    expect(gh.posted().map((status) => [status.sha, status.state, status.description])).toEqual([
+      [head, "pending", expect.stringContaining("in quarantine until 2026-11-25 10:00 UTC")],
+      [feature, "success", "No new upstream commits: the quarantine does not apply."],
+    ]);
+    // A pull request into another branch is left alone.
+    gh.pull(8, { head: feature, ref: "feature/x", base: "release-1" });
+    report(at(24, "11:00"), ["pull-request", "8"]);
+    expect(gh.posted()).toHaveLength(2);
   });
 
   it("says so when no pull request brings upstream commits", () => {
