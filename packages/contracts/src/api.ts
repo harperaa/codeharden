@@ -15,6 +15,7 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { HARDEN_SANDBOX_SECRET_KEYS } from "./harden-sandboxes-settings";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
 import { BrokenExecutable, ProviderInfo, RuntimeResponse } from "./provider";
@@ -777,6 +778,7 @@ export const SecretKey = z.enum([
   "anthropic.apiKey",
   /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
   "github.token",
+  ...HARDEN_SANDBOX_SECRET_KEYS,
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 

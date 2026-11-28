@@ -7,7 +7,8 @@ import { CloudBackendId } from "./harden-sandboxes";
  * - `not_configured`: it has no credentials or settings yet;
  * - `signed_out`: its credentials were refused;
  * - `plan_limit`: the provider account's plan doesn't allow what CodeHarden needs, or is used up;
- * - `needs_decision`: building it waits on the owner (`docs/codeharden-cloud-sandboxes.md` §14).
+ * - `needs_decision`: building it waits on the owner (`docs/codeharden-cloud-sandboxes.md` §14);
+ * - `turned_off`: a person turned it off on the Sandboxes page.
  */
 export const CloudBackendStatusCode = z.enum([
   ...BackendStatusCode.options,
@@ -15,6 +16,7 @@ export const CloudBackendStatusCode = z.enum([
   "signed_out",
   "plan_limit",
   "needs_decision",
+  "turned_off",
 ]);
 export type CloudBackendStatusCode = z.infer<typeof CloudBackendStatusCode>;
 

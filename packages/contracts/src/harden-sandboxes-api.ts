@@ -1,0 +1,181 @@
+import { z } from "zod";
+import { Id, Timestamp } from "./common";
+import { BackendStatus, ProjectExecutionBackend } from "./execution";
+import { CloudBackendId, CloudCapabilities, CloudSandboxState } from "./harden-sandboxes";
+import {
+  CloudBackendSettings,
+  CloudCredentialField,
+  CloudRunnerSnapshot,
+  HardenSandboxProjectSettings,
+} from "./harden-sandboxes-settings";
+import { CloudBackendStatus } from "./harden-sandboxes-status";
+import { WorktreeCleanupOutcome } from "./orchestration-api";
+
+/**
+ * `/api/harden/sandboxes/*`, the Sandboxes page's API (`docs/codeharden-cloud-sandboxes.md` §7).
+ * Credentials, turning a backend on and its network settings are changed from this computer
+ * only; another device sees everything and can stop and delete sandboxes. No response ever
+ * holds a credential's value, only whether it is set.
+ */
+
+/** A credential a backend asks for, and whether the keychain holds it. */
+export const HardenSandboxCredentialView = CloudCredentialField.extend({ set: z.boolean() });
+export type HardenSandboxCredentialView = z.infer<typeof HardenSandboxCredentialView>;
+
+/** One cloud backend this server can drive, as the page shows it. */
+export const HardenSandboxBackendInfo = z.object({
+  backend: CloudBackendId,
+  /** Its name on the page, e.g. "Vercel Sandbox". */
+  label: z.string().min(1),
+  /** One line about it under the name. */
+  description: z.string().nullable(),
+  capabilities: CloudCapabilities,
+  credentials: z.array(HardenSandboxCredentialView),
+  settings: CloudBackendSettings,
+  /** The runner images it prepared, newest first. */
+  snapshots: z.array(CloudRunnerSnapshot),
+});
+export type HardenSandboxBackendInfo = z.infer<typeof HardenSandboxBackendInfo>;
+
+/** A place a session can run, offered as the default for new sessions. */
+export const HardenSandboxPlaceChoice = z.object({
+  backend: ProjectExecutionBackend,
+  label: z.string().min(1),
+});
+export type HardenSandboxPlaceChoice = z.infer<typeof HardenSandboxPlaceChoice>;
+
+/** A project and its overrides, for the page's per-project list. */
+export const HardenSandboxProjectView = z.object({
+  projectId: Id,
+  name: z.string(),
+  settings: HardenSandboxProjectSettings,
+});
+export type HardenSandboxProjectView = z.infer<typeof HardenSandboxProjectView>;
+
+/** `GET /api/harden/sandboxes/settings` (and the answer of every change to them). */
+export const HardenSandboxesSettingsView = z.object({
+  /** The request came from another device: the page shows what only this computer changes. */
+  remote: z.boolean(),
+  /** Where credentials are kept: the OS keychain, or memory until the server stops. */
+  keychain: z.enum(["keyring", "memory"]),
+  defaultBackend: ProjectExecutionBackend,
+  /** What `defaultBackend` can be: this computer, Docker and each cloud backend here. */
+  defaultChoices: z.array(HardenSandboxPlaceChoice),
+  backends: z.array(HardenSandboxBackendInfo),
+  /** The projects that aren't archived, with their overrides. */
+  projects: z.array(HardenSandboxProjectView),
+});
+export type HardenSandboxesSettingsView = z.infer<typeof HardenSandboxesSettingsView>;
+
+/** `PUT /api/harden/sandboxes/settings/credentials/:key`: the value, which is never shown back. */
+export const SetHardenSandboxCredential = z.object({ value: z.string().trim().min(1).max(10_000) });
+export type SetHardenSandboxCredential = z.infer<typeof SetHardenSandboxCredential>;
+
+/**
+ * Where a cloud backend stands, as the page's badge shows it:
+ * - `off`: turned off on this page;
+ * - `not_set_up`: a credential it needs isn't set;
+ * - `untested`: on and set up, not checked yet;
+ * - `available`: the last check reached it and it can be used;
+ * - `signed_out`: the last check found its credentials refused;
+ * - `failed`: the last check failed for another reason (`status.reason` says which).
+ */
+export const HardenSandboxBackendState = z.enum([
+  "off",
+  "not_set_up",
+  "untested",
+  "available",
+  "signed_out",
+  "failed",
+]);
+export type HardenSandboxBackendState = z.infer<typeof HardenSandboxBackendState>;
+
+/** One cloud backend's state, with the status behind it. */
+export const HardenSandboxBackendStatus = z.object({
+  backend: CloudBackendId,
+  state: HardenSandboxBackendState,
+  status: CloudBackendStatus,
+  /** When the backend was last checked (`driver.test`); null when it wasn't yet. */
+  testedAt: Timestamp.nullable(),
+});
+export type HardenSandboxBackendStatus = z.infer<typeof HardenSandboxBackendStatus>;
+
+/** Upstream's Docker backend as the page shows it: its detect, and its fixed limits. */
+export const HardenDockerStatus = z.object({
+  status: BackendStatus,
+  /** CPU and memory every container gets (upstream's fixed limits). */
+  limits: z.object({ cpus: z.number().positive(), memoryMb: z.int().positive() }),
+  /** Docker has no outbound network control here: the page says "Not available". */
+  networkPolicy: CloudCapabilities.shape.networkPolicy,
+});
+export type HardenDockerStatus = z.infer<typeof HardenDockerStatus>;
+
+/** `GET /api/harden/sandboxes/status`. */
+export const HardenSandboxesStatus = z.object({
+  docker: HardenDockerStatus,
+  backends: z.array(HardenSandboxBackendStatus),
+});
+export type HardenSandboxesStatus = z.infer<typeof HardenSandboxesStatus>;
+
+/** `POST /api/harden/sandboxes/test`: check one backend now (no sandbox made, nothing billed). */
+export const TestHardenSandboxBackend = z.object({ backend: CloudBackendId });
+export type TestHardenSandboxBackend = z.infer<typeof TestHardenSandboxBackend>;
+
+/** A sandbox's state on the page: a cloud state, or `unknown` (Docker reports another). */
+export const HardenLiveSandboxState = z.enum([...CloudSandboxState.options, "unknown"]);
+export type HardenLiveSandboxState = z.infer<typeof HardenLiveSandboxState>;
+
+/** One sandbox of this install, on Docker or a cloud backend (the page's live list). */
+export const HardenLiveSandbox = z.object({
+  backend: ProjectExecutionBackend.exclude(["local"]),
+  backendLabel: z.string().min(1),
+  /** The provider's name for it (a container's name on Docker). */
+  name: z.string().min(1),
+  state: HardenLiveSandboxState,
+  sessionId: Id.nullable(),
+  /** The session's title, or its purpose; null when it has none or is gone. */
+  sessionTitle: z.string().nullable(),
+  projectId: Id.nullable(),
+  projectName: z.string().nullable(),
+  /** Its session has a turn running now. */
+  busy: z.boolean(),
+  /** No live session uses it: its session is archived or gone, or it has no runner record. */
+  orphan: z.boolean(),
+  createdAt: Timestamp.nullable(),
+  /** When the provider ends its current run; null without a cap or when it isn't running. */
+  runExpiresAt: Timestamp.nullable(),
+  costUsd: z.number().nonnegative().nullable(),
+  costSource: z.enum(["estimated", "reported"]).nullable(),
+  version: z.string().nullable(),
+});
+export type HardenLiveSandbox = z.infer<typeof HardenLiveSandbox>;
+
+/** A backend whose sandboxes couldn't be listed, and why (safe to show). */
+export const HardenSandboxListProblem = z.object({
+  backendLabel: z.string().min(1),
+  message: z.string().min(1),
+});
+export type HardenSandboxListProblem = z.infer<typeof HardenSandboxListProblem>;
+
+/** `GET /api/harden/sandboxes/sandboxes` (and the answer of a stop). */
+export const HardenLiveSandboxes = z.object({
+  remote: z.boolean(),
+  sandboxes: z.array(HardenLiveSandbox),
+  problems: z.array(HardenSandboxListProblem),
+});
+export type HardenLiveSandboxes = z.infer<typeof HardenLiveSandboxes>;
+
+/** `POST /api/harden/sandboxes/sandboxes/:name/stop`: which backend the sandbox is on. */
+export const StopHardenSandbox = z.object({ backend: HardenLiveSandbox.shape.backend });
+export type StopHardenSandbox = z.infer<typeof StopHardenSandbox>;
+
+/**
+ * `POST /api/harden/sandboxes/sandboxes/:name/delete`, by upstream's archive rule: a sandbox
+ * whose clone holds work that isn't pushed, or that can't be checked, is kept unless `force`.
+ */
+export const DeleteHardenSandbox = StopHardenSandbox.extend({ force: z.boolean().default(false) });
+export type DeleteHardenSandbox = z.infer<typeof DeleteHardenSandbox>;
+
+/** What a delete did: upstream's archive outcome and message (`kept_changes`, `removed`, …). */
+export const DeleteHardenSandboxResult = WorktreeCleanupOutcome;
+export type DeleteHardenSandboxResult = z.infer<typeof DeleteHardenSandboxResult>;
