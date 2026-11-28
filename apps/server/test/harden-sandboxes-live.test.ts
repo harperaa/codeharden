@@ -35,7 +35,8 @@ async function startSession(text: string): Promise<{ id: string; name: string; c
       input: { text, attachments: [] },
     }),
   );
-  const id = started.sessionId as string;
+  if (started.status !== "started") throw new Error("the session didn't start");
+  const id = started.sessionId;
   await env.server.services.sessions.launching.get(id);
   await waitUntil(() => env.server.services.sessionRepo.get(id).status === "idle");
   const record = env.server.runners.list().find((r) => r.sessionId === id);
