@@ -34,6 +34,7 @@ function pageOf(s: AppServices) {
       sandboxes,
       session: (id) => s.sessionRepo.find(id)?.session,
       projects: () => s.projects.list({ includeArchived: true }),
+      archive: async (id, opts) => (await s.worktreeCleanup.archive(id, opts)).worktree,
     }),
   };
 }

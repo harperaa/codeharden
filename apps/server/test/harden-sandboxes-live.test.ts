@@ -103,10 +103,29 @@ describe("the live sandboxes", () => {
     expect((await list()).sandboxes).toEqual([]);
   });
 
-  it("Delete removes a clean sandbox at once", async () => {
-    const { name } = await startSession("clean");
+  it("Delete removes a clean sandbox at once, archiving its session as upstream's archive does", async () => {
+    const { id, name } = await startSession("clean");
     expect(await remove(name)).toMatchObject({ status: "removed", message: null });
     expect(fakeSandboxCloud.sandboxes.has(name)).toBe(false);
+    const session = env.server.services.sessionRepo.get(id);
+    expect(session.archivedAt).not.toBeNull();
+    expect(session.status).toBe("stopped");
+  });
+
+  it("Delete stops a live session before its clone is checked", async () => {
+    const { id, name, cwd } = await startSession("busy");
+    const sessions = env.server.services.sessions;
+    const stopped: string[] = [];
+    const stop = sessions.stop.bind(sessions);
+    sessions.stop = async (sessionId, ...rest) => {
+      // When the stop comes, the clone hasn't been checked yet: a write now is still seen.
+      writeFileSync(join(cwd, "late.md"), "written before the stop finished\n");
+      stopped.push(sessionId);
+      return stop(sessionId, ...rest);
+    };
+    expect(await remove(name)).toMatchObject({ status: "kept_changes" });
+    expect(stopped).toEqual([id]);
+    expect(fakeSandboxCloud.sandboxes.has(name)).toBe(true);
   });
 
   it("mark a sandbox whose session was archived as an orphan, still deleted by the rule", async () => {

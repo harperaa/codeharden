@@ -28,6 +28,11 @@ export interface SandboxesLiveDeps {
   session: (id: string) => Session | undefined;
   /** Every project, archived ones included. */
   projects: () => Project[];
+  /**
+   * Upstream's archive of a session: it stops the session (and its running turn) first, then
+   * releases its sandbox by the unpushed-work rule.
+   */
+  archive: (sessionId: string, opts: { force: boolean }) => Promise<WorktreeCleanupOutcome>;
 }
 
 /** One listed sandbox before it is matched to its session. */
@@ -186,9 +191,12 @@ export class SandboxesPageLive {
   }
 
   /**
-   * Delete a sandbox by upstream's archive rule. With a session to check its clone through, it
-   * is upstream's release (kept with upstream's message when it holds work that isn't pushed,
-   * unless forced); without one it is kept unless forced, since nothing can be checked.
+   * Delete a sandbox by upstream's archive rule. The sandbox of a session that isn't archived is
+   * deleted by archiving the session, as upstream does: the session (and a turn it is running)
+   * is stopped before its clone is checked, so nothing writes between the check and the delete.
+   * With an archived session to check its clone through, it is upstream's release (kept with
+   * upstream's message when it holds work that isn't pushed, unless forced); without one it is
+   * kept unless forced, since nothing can be checked.
    */
   async remove(
     backend: LiveBackend,
@@ -200,6 +208,7 @@ export class SandboxesPageLive {
     const sessionId = record?.sessionId ?? found.sessionId;
     const session = sessionId ? this.deps.session(sessionId) : undefined;
     if (record && session && session.runnerId === record.runnerId) {
+      if (!session.archivedAt) return this.deps.archive(session.id, { force });
       const outcome = await this.deps.sandboxes.release(session, { force });
       if (outcome) return outcome;
     }

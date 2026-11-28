@@ -55,7 +55,9 @@ export function DeleteSandboxDialog({
             {kept
               ? kept.message
               : `Its disk goes with it: the clone, terminals' history and anything the agent left there. ${
-                  sandbox.orphan ? "" : "Its session can't continue in it afterwards."
+                  sandbox.orphan
+                    ? ""
+                    : "Its session is stopped and archived first, as archiving it would do."
                 }`}
           </DialogDescription>
         </DialogHeader>
