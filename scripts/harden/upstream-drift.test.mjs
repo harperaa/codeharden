@@ -384,15 +384,17 @@ const CALL_SITES = [
   ["apps/desktop/src/main/args.ts", "the desktop app's default port and home", /DEFAULT_PORT = HARDEN_DEFAULT_PORT/, /join\(home, HARDEN_HOME_DIRNAME\)/],
   ["apps/desktop/src/main/main.ts", "the app's name, About panel and Windows app id", /app\.setName\(HARDEN_PRODUCT_NAME\)/, /setAppUserModelId\(HARDEN_APP_ID\)/, "hardenAboutPanel"],
   ["apps/desktop/src/main/harden-display.ts", "the window title (the page name it replaces is the product name) and About panel", "hardenWindowTitle", "hardenAboutPanel", /PAGE_NAME = HARDEN_PRODUCT_NAME/],
-  ["apps/desktop/src/main/window.ts", "the window title", "hardenWindowTitle"],
+  ["apps/desktop/src/main/window.ts", "the window title, and the product's name on the recovery page", "hardenWindowTitle", productNameOnlyByConstant],
+  ["apps/desktop/src/main/diagnostics-menu.ts", "the default file name Export Diagnostics offers, and the product's name in its error", /`\$\{HARDEN_APP_SLUG\}-diagnostics\.json`/, productNameOnlyByConstant],
   ["apps/desktop/src/main/desktop-app.ts", "the app's name, version line and docs links, and its own tray, menu-bar and window icons", "HARDEN_PRODUCT_NAME", "formatHardenVersion", "hardenDocsUrl", "hardenVersionOf", /"harden\/trayTemplate\.png" : "harden\/tray\.png"/, bothWindowIconsAreTheForks],
-  ["apps/desktop/src/main/menu.ts", "the app's name in the menu", "HARDEN_PRODUCT_NAME"],
+  ["apps/desktop/src/main/menu.ts", "the app's name in the menu (Retry Loading included)", productNameOnlyByConstant],
   ["apps/desktop/src/main/tray.ts", "the app's name in the tray", "HARDEN_PRODUCT_NAME"],
   ["apps/desktop/src/main/tray-view.ts", "the app's name and version in the tray menu", "HARDEN_PRODUCT_NAME", "hardenVersionOf"],
   ["apps/desktop/src/server/serve.ts", "the name and version line of the server the app hosts", "HARDEN_PRODUCT_NAME", "formatHardenVersion"],
   // --- web UI
-  ["scripts/harden/web-identity.mjs", "the build step that names the page and the web manifest after the product and points them at its icons", /readHardenChannel\(env, options\)/, "productName", "titledHtml", "namedManifest", "brandedHtml", "brandedManifest", "HARDEN_ICONS"],
-  ["apps/web/index.html", "the places the build puts the product name in (the page title, the home-screen title) and the icon links it points at the product's icons", /<title>[^<]+<\/title>/, /name="apple-mobile-web-app-title" content="/, /rel="manifest" href="\/manifest\.webmanifest"/, /<link rel="icon"[^>]* href="/, /<link rel="apple-touch-icon" href="/],
+  ["scripts/harden/web-identity.mjs", "the build step that names the page (its start-up text included) and the web manifest after the product and points them at its icons", /readHardenChannel\(env, options\)/, "productName", "titledHtml", "STARTUP_FALLBACK", "namedManifest", "brandedHtml", "brandedManifest", "HARDEN_ICONS"],
+  ["apps/web/index.html", "the places the build puts the product name in (the page title, the home-screen title, the start-up text) and the icon links it points at the product's icons", /<title>[^<]+<\/title>/, /name="apple-mobile-web-app-title" content="/, /rel="manifest" href="\/manifest\.webmanifest"/, /<link rel="icon"[^>]* href="/, /<link rel="apple-touch-icon" href="/, startupTextNamesTheProduct],
+  ["apps/web/src/components/common/app-error-boundary.tsx", "the product's name on the page shown when the web app can't start", productNameOnlyByConstant],
   ["apps/web/public/manifest.webmanifest", "the installed web app's name and icons, which the build replaces with the product's; a build does not fail when this file is gone", /"name": "/, /"short_name": "/, /"icons": \[/],
   ["apps/web/src/lib/attention/title.ts", "the tab title, bare, counted and waiting", /APP_TITLE = HARDEN_PRODUCT_NAME/, /Waiting on you · \$\{APP_TITLE\}/],
   ["apps/web/src/lib/platform.ts", "the tab title the badge falls back to, and the icon of browser notifications", /document\.title : HARDEN_PRODUCT_NAME/, /icon: HARDEN_FAVICON_PATH/],
@@ -452,6 +454,12 @@ const CALL_SITES = [
   // --- OpenCode sessions: slash commands are plain prompts in this fork for now
   ["packages/providers/src/opencode/commands.ts", "the commands OpenCode lists pass the fork's switch before they are reported or routed", /commands = hardenListedCommands\(/],
   ["packages/providers/src/opencode/harden-commands.ts", "the switch itself, off in the product", "hardenListedCommands", /^let run = false;$/m],
+  // --- OpenCode: a project's own config (opencode.json in the project's checkout) is not used for now
+  ["packages/providers/src/opencode/adapter.ts", "OpenCode's capabilities pass the fork's switch, so `projectModels` is reported off", /return hardenOpenCodeCapabilities\(\{ \.\.\.capabilities \}\);/],
+  ["packages/providers/src/opencode/project-models.ts", "a project's model list is the usual one, made without reading the project, while the switch is off", /if \(!hardenUsesProjectConfig\(\)\) return \{ models: this\.deps\.global\(\), warnings: \[\] \};/],
+  ["packages/providers/src/opencode/session.ts", "a session reads no project config: its project folder passes the fork's switch first", /const projectDir = hardenProjectDir\(this\.opts\.projectDir\);/, /\? readProjectConfig\(projectDir, \{ skipIn: this\.opts\.cwd \}\)/],
+  ["packages/providers/src/opencode/server.ts", "the server's environment fills in no project config's `{env:…}` values while the switch is off", /projectConfig && hardenUsesProjectConfig\(\) \? substituteEnv\(projectConfig, env\)/],
+  ["packages/providers/src/opencode/harden-project-config.ts", "the switch itself, off in the product", "hardenUsesProjectConfig", "hardenOpenCodeCapabilities", "hardenProjectDir", /^let use = false;$/m],
   // --- fixes the fork carries in upstream's files until upstream has its own. Each has tests of its own (packages/providers/test/harden-risk-stricter.test.ts, harden-scan.test.ts; apps/server/test/harden-factory-hold.test.ts, harden-update-install-env.test.ts): when upstream's fix replaces one in a sync and those tests still pass, take upstream's form and remove the entry.
   ["packages/providers/src/policy/harden-scan.ts", "the fork's reading of quoted strings and two-part patterns in one pass, the longest command the classifier reads and the work limit", "quotedSpans", "followedBy", "MAX_COMMAND_CHARS", "TOO_LONG", "MAX_WORK_CHARS", "TOO_INVOLVED", "bounded", "spend", holds("if (error instanceof WorkLimit || error instanceof RangeError) return otherwise;")],
   ["packages/providers/src/policy/risk.ts", "a command longer than the limit, or too involved to read, asks instead of being read or failing; the download check reads its two parts in one pass", holds("if (command.length > MAX_COMMAND_CHARS) return TOO_LONG;"), holds("return bounded(() => classifyWithin(command, given), TOO_INVOLVED);"), holds("followedBy("), lacks("[^|]*\\b(irm|iwr")],
@@ -599,6 +607,14 @@ function productNameOnlyByConstant(code) {
 }
 productNameOnlyByConstant.say =
   "the product's name read from `HARDEN_PRODUCT_NAME` in every message (and no fixed `CodeDen` in the file's code)";
+
+/** True when the start-up text of `index.html`, if the page has one, names this product, not upstream. */
+function startupTextNamesTheProduct(code) {
+  const text = code.match(/<main id="startup-fallback">[\s\S]*?<\/main>/)?.[0];
+  return text === undefined || (text.includes("CodeHarden") && !/\bCodeDen\b/.test(text));
+}
+startupTextNamesTheProduct.say =
+  'the product\'s name as written (`CodeHarden`, which the build replaces) in the start-up text `<main id="startup-fallback">`, and no `CodeDen` there';
 
 /** True when the window's and the notifications' icon are both the product's own. */
 function bothWindowIconsAreTheForks(code) {

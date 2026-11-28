@@ -19,6 +19,7 @@ const manifest = read("apps/web/public/manifest.webmanifest");
 describe("the web app's name in its static files", () => {
   it("the files as written carry CodeHarden's own name", () => {
     expect(html).toContain("<title>CodeHarden</title>");
+    expect(html).toContain("<h1>CodeHarden is loading</h1>");
     expect(html).toContain('<meta name="apple-mobile-web-app-title" content="CodeHarden" />');
     expect(JSON.parse(manifest)).toMatchObject({ name: "CodeHarden", short_name: "CodeHarden" });
   });
@@ -27,6 +28,8 @@ describe("the web app's name in its static files", () => {
     const named = titledHtml(html, "Acme Den");
     expect(named).toContain("<title>Acme Den</title>");
     expect(named).toContain('<meta name="apple-mobile-web-app-title" content="Acme Den" />');
+    expect(named).toContain("<h1>Acme Den is loading</h1>");
+    expect(named).toContain('<a href="/">open Acme Den again</a>');
     expect(named.replaceAll("Acme Den", "CodeHarden")).toBe(html);
   });
 
