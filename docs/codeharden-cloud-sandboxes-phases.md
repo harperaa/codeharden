@@ -1,6 +1,6 @@
 # Cloud sandbox runners: phased plan
 
-> Status: **in progress**. **Built: C1, C2.** The phases of [codeharden-cloud-sandboxes.md](codeharden-cloud-sandboxes.md) (the design; section numbers below are its own), written as issue drafts. The owner asked for the whole feature to be reviewed working in one place, so the phases are built in order on one integration branch, `feature/cloud-sandboxes`, with one pull request into `harden` that stays a draft until the owner's review; each phase is its own commits there, well under 5,000 changed lines. C1–C5 need no account and no owner decision; everything testable runs in `pnpm test` with the Fake provider and the scripted fake driver, no network and no real timers.
+> Status: **in progress**. **Built: C1, C2, C3.** The phases of [codeharden-cloud-sandboxes.md](codeharden-cloud-sandboxes.md) (the design; section numbers below are its own), written as issue drafts. The owner asked for the whole feature to be reviewed working in one place, so the phases are built in order on one integration branch, `feature/cloud-sandboxes`, with one pull request into `harden` that stays a draft until the owner's review; each phase is its own commits there, well under 5,000 changed lines. C1–C5 need no account and no owner decision; everything testable runs in `pnpm test` with the Fake provider and the scripted fake driver, no network and no real timers.
 
 Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drift.test.mjs` for each upstream file it touches; adds a changelog fragment (`changes/<issue>-<slug>.md`) when users see it; keeps tokens and keys out of logs, events and the journal with a test that greps them; updates the design's status line and adds "Built in" notes to it.
 
@@ -84,12 +84,24 @@ Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drif
 **Out of scope.** The handoff (C10), lifecycle (C4).
 
 **Acceptance criteria.**
-- [ ] Choosing the fake backend for one session of a `local` project runs that session there; the next session runs locally.
-- [ ] Every unavailable reason in §8.1 renders, disabled, with its fix link (mock stories).
-- [ ] Orchestrator and PM chats can't choose another place; the API refuses one too.
-- [ ] Mobile layout: the picker fits the composer on a phone-width viewport (story).
+- [x] Choosing the fake backend for one session of a `local` project runs that session there; the next session runs locally.
+- [x] Every unavailable reason in §8.1 renders, disabled, with its fix link (mock stories).
+- [x] Orchestrator and PM chats can't choose another place; the API refuses one too.
+- [x] Mobile layout: the picker fits the composer on a phone-width viewport (story).
 
 **Size.** About 1,200–2,000 lines. **Depends on:** C2. **Needs the owner:** nothing.
+
+**Built in C3** (on `feature/cloud-sandboxes`, PR #67). Tests: `packages/contracts/test/harden-sandboxes-placement.test.ts`, `apps/server/test/harden-sandboxes-placement.test.ts`, `apps/web/test/harden-runs-on.test.tsx` (the stories). Where it differs from the scope above:
+- **Contracts.** `harden-sandboxes-placement.ts` (`HardenPlacement` with `where`, `code`, `reason`, `fix` and `fixPage` for the link, region, size, capabilities, network and `hourlyUsd`; `HardenPlacements`; `HardenSessionPlace`; the per-session file) and `harden-sandboxes-start.ts`, which holds `hardenPlacement` alone so `api.ts` and the page's API never import each other. `HardenPlacementCode` adds `needs_credentials`, `role_locked` and `cap_reached` to the backends' codes. The lock reason and the "personal settings don't come along" notice are constants there, shared by the server and the web.
+- **Routes.** `GET /api/harden/sandboxes/placements?projectId=&provider=&role=` and `GET /api/harden/sandboxes/sessions/:id` (the session's place, the places for the project's next sessions, and the page's default); both read-only for any signed-in device (`placement-routes.ts`). A start's place is not set through a fork route: it is `hardenPlacement` on upstream's `POST /api/sessions`.
+- **The server never trusts the choice.** `SessionService.start` calls `hardenStartPlacement` (three lines in `session-service.ts`), before upstream's duplicate-work check, so that check and the session's creation stay one step with no wait between them (a test starts the same work twice at once): anything but this computer is refused for the orchestrator and PMs (`placement_locked`), and another place must be one this server has and can use now for the project, by the readiness gate and last check, upstream's Docker detect and the GitHub rule (`backend_unavailable` with the reason and fix). The session is then built for the project as it would see it, so upstream's `assertStartable` checks the provider's sign-in for that place.
+- **Where the choice is kept.** `<home>/harden-session-placements.json` (session id → place, mode 0600, `session-placements.ts`); the wrapper's `effective(session, project)` puts it in place of the project's backend in `wants` and `place`, so upstream's launcher, a retried start after a failure, a queued start and a restart all use it. Entries of deleted sessions are dropped at the next reattach. C4's `<home>/harden-sandboxes.db` can take this over.
+- **Every cloud backend the server drives is listed**, including one that is off (disabled, "turned off", with its fix), as the design's sketch shows; the brief's "each enabled cloud backend" would have hidden the reasons the criteria ask to render.
+- **The default** is the project's backend when it isn't this computer, else the Sandboxes page's default; the draft sends the place it shows, so an untouched draft starts where the picker says. Factory and automation sessions (no picker) keep following the project's backend.
+- **A running session's switch** (§8.2 A) sets the project's `execution.backend` through upstream's `PATCH /api/projects/:id` (which checks the place is usable), after a confirmation that says the session stays where it is and that factory and automation sessions follow. Choosing "This computer" while the page's default is elsewhere says so: such a project starts new sessions at the page's default.
+- **Not yet from the server:** `cap_reached` (C4 counts running sandboxes and queues starts; the web renders it, selectable, in a story), an hourly figure for a real backend (the driver's optional `hourlyEstimateUsd`; C4's price table fills it), and a fix link for `needs_credentials` (C6 adds provider sign-in to the Sandboxes page; until then the reason has no link).
+- **The header chip** shows backend, region and the time left in the run (from the driver's `runExpiresAt`; the fake driver reports one when a test gives it `maxRunMs`), with the sandbox name, size and cost in its tooltip. Like upstream's cost chip it is hidden when the header is narrow; the composer's picker shows the same there.
+- **Call sites:** `contracts/src/api.ts`, `contracts/src/index.ts`, `services/sessions/session-service.ts` (three lines), `composer/draft-options.tsx`, `composer/session-options.tsx`, `thread/thread-header.tsx`, `lib/new-session.ts` (the request) and `project/use-start-draft.ts` (the draft forgets its place once started), each a `CALL_SITES` entry.
 
 ## C4. Lifecycle, live stats and the compute ledger
 
