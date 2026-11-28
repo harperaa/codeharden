@@ -18,6 +18,7 @@ import * as gitOps from "./git/ops";
 import { unpushed } from "./git/unpushed";
 import type { Journal } from "./journal";
 import type { McpLinkChannel } from "./mcp/link-upstream";
+import { readHardenStats } from "./harden/stats";
 import { listPorts } from "./ports";
 import type { ProcessSupervisor } from "./process/supervisor";
 import type { TerminalHost } from "./pty/terminal-host";
@@ -287,6 +288,9 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
     case "transfer.write":
     case "transfer.close":
       return core.files.execute(command);
+
+    case "harden.stats":
+      return readHardenStats(core.home);
 
     default: {
       // Only `browser.*` commands reach here (checked by the type below).
