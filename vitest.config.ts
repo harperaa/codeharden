@@ -126,6 +126,8 @@ const CLOCK_SAMPLE = [
   "test/factory-unattended.test.ts",
   "test/factory-run-failed-inbox.test.ts",
   "test/orchestration-digest.test.ts",
+  // CodeHarden: the compute ledger books sandbox runs to the local day they ran on.
+  "test/harden-sandboxes-ledger.test.ts",
 ];
 const AROUND_MIDNIGHT = ["23:50", "00:05"].map((at) => ({
   extends: "./apps/server/vitest.config.ts",

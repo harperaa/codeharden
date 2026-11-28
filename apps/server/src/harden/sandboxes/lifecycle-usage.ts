@@ -94,6 +94,7 @@ export class UsageBooking {
           usage: s.usage,
           reportedCostUsd: null,
           created: finished.length === 0,
+          asOf: this.deps.now(),
         };
         this.deps.ledger.book(live);
         if (!driver.runs) this.open.set(live.runId, live);

@@ -57,9 +57,12 @@ export interface SandboxesEnv {
   close(): Promise<void>;
 }
 
-export async function createSandboxesEnv(): Promise<SandboxesEnv> {
+export async function createSandboxesEnv(
+  opts: { prepareHome?: (home: string) => void } = {},
+): Promise<SandboxesEnv> {
   const base = mkdtempSync(join(tmpdir(), "codeharden-sandboxes-page-"));
   const home = mkdtempSync(join(base, "server-"));
+  opts.prepareHome?.(home);
   const bare = mkdtempSync(join(base, "origin-"));
   const work = mkdtempSync(join(base, "project-"));
   git(bare, "init", "-q", "--bare", "-b", "main");

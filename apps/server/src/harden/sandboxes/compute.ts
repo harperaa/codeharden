@@ -37,6 +37,8 @@ export interface RunBooking {
   reportedCostUsd: number | null;
   /** The sandbox's first run: its creation is priced with it. */
   created: boolean;
+  /** A run still going is booked up to this instant (the lifecycle's clock); default now. */
+  asOf?: number;
 }
 
 export interface ComputeLedgerDeps {
@@ -118,7 +120,7 @@ export class ComputeLedger {
 
   /** The rows a run makes: one per local day it ran on. Pure apart from the clock. */
   rowsFor(run: RunBooking): ComputeUsageEntry[] {
-    const end = run.endedAt ?? Math.max(run.startedAt, this.deps.now());
+    const end = run.endedAt ?? Math.max(run.startedAt, run.asOf ?? this.deps.now());
     const spans = daySpans(run.startedAt, end, this.timezone());
     const weights = spans.map((s) => s.ms);
     const cpu = share(run.usage.activeCpuMs, weights);

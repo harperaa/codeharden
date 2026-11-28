@@ -56,13 +56,23 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
       return undefined;
     }
   };
+  let stopped = false;
   const lifecycle = new SandboxLifecycle({
     sandboxes,
     session: (id) => services.sessionRepo.find(id)?.session,
     viewers: opts.viewers,
     notes: new SandboxNotes({ store: opts.store, repo: services.sessionRepo, log }),
-    drain: () => setImmediate(() => services.lifecycle.drainQueue()),
+    drain: () =>
+      setImmediate(() => {
+        if (stopped) return;
+        try {
+          services.lifecycle.drainQueue();
+        } catch (error) {
+          log?.(`sandboxes: queue: ${errorMessage(error)}`);
+        }
+      }),
     alerts: () => {
+      if (stopped) return;
       services.usage.checkAlerts().catch((error: unknown) => {
         log?.(`sandboxes: budget check: ${errorMessage(error)}`);
       });
@@ -77,13 +87,12 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
   });
   const entry: Entry = { sandboxes, lifecycle, project };
   for (const key of [sandboxes, sandboxes.hub, sandboxes.db]) ENTRIES.set(key, entry);
-  const tick = setInterval(() => void lifecycle.tick(), MINUTE);
-  const sweep = setInterval(() => void lifecycle.sweep(), HOUR);
+  const tick = setInterval(() => lifecycle.manual || void lifecycle.tick(), MINUTE);
+  const sweep = setInterval(() => lifecycle.manual || void lifecycle.sweep(), HOUR);
   tick.unref?.();
   sweep.unref?.();
-  let stopped = false;
   void sandboxes.reattached.then(() => {
-    if (!stopped) void lifecycle.sweep();
+    if (!stopped && !lifecycle.manual) void lifecycle.sweep();
   });
   return {
     stop() {

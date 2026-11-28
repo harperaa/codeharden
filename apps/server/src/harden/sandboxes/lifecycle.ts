@@ -60,6 +60,8 @@ export class SandboxLifecycle {
   private ticking: Promise<void> | null = null;
   /** The lifecycle's clock: tests move it. */
   now: () => number;
+  /** Tests drive `tick` and `sweep` themselves: the server's timers skip them. */
+  manual = false;
 
   constructor(private readonly deps: LifecycleDeps) {
     this.now = deps.now;
