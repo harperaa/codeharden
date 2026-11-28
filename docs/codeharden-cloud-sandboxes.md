@@ -1,0 +1,558 @@
+# Cloud sandbox runners (Vercel first): design and plan
+
+> Status: **proposed 2026-11-28**, from a design spike; **the owner decided every question in §14 on 2026-11-28**. Fork-only (CodeHarden, branch `harden`). It builds on upstream's [remote-runners.md](remote-runners.md) and changes none of it. Items marked **Needs the owner's decision** stay unbuilt until the owner decides; every other choice is a default the owner can override. Provider facts are marked **[docs]** (read in the official docs on 2026-11-28), **[types]** (read in the published SDK type definitions) or **[not verified]**. Versions and links are in §16.
+
+The owner's request: run sessions in **Vercel Sandbox** first and **Cloudflare** second, behind one layer that takes more providers later. All configuration goes on a new **Settings › Sandboxes** page. A dropdown at the bottom of the chat chooses where the work runs. Nothing that works today is lost, and what the providers offer (metrics, cost, logs, snapshots, preview URLs, network policy) shows up in CodeHarden.
+
+## 1. Decisions at a glance
+
+| # | Question | Decision | Why, in one line |
+|---|---|---|---|
+| 1 | Fork or upstream? | **Fork-only, in fork-owned files** (`harden-*` contracts, `apps/server/src/harden/sandboxes/`, `apps/web/src/components/harden/sandboxes/`, `apps/runner/src/harden/`), reached from upstream files through one-line call sites listed in the drift guard's `CALL_SITES` | Upstream's phases 4b–8 then merge with the fewest conflicts. §11 lists each expected conflict and what to offer upstream instead |
+| 2 | What runs in the sandbox | **The whole runner**, as in upstream's design: exec link, clone workspace, brokered git, MCP over the link, untrusted-runner checks | All of it is built and tested upstream (phases 1–4a); a cloud backend only adds provisioning and a link channel |
+| 3 | Link on Vercel | **A detached `codeden runner-link` with an open stdin**: `runCommand({ detached: true, stdin: true })`, frames in with `writeStdin`, frames out from `logs()` | Full duplex through Vercel's API, no listener anywhere **[types]**; the 127.0.0.1 rule is unchanged |
+| 4 | Link on Cloudflare | `Container.exec(…, { stdin: "pipe" })` is full duplex, but only callable **inside a Worker the user deploys**; the server would reach it over a WebSocket to that Worker. **Needs the owner's decision** (§6) | The Worker is a new internet-facing endpoint that controls sandboxes |
+| 5 | Neutral layer | A **`CloudSandboxDriver`** per provider, adapted to upstream's `ExecutionBackend` by one generic `CloudExecutionBackend`; UI and orchestration read **`CloudCapabilities`**, never a backend id | Vercel is the first driver, Cloudflare the second, with no caller changes |
+| 6 | Backend ids | `vercel-sandbox`, then `cloudflare-sandbox` | The owner's order: Vercel first |
+| 7 | Settings | **Settings › Sandboxes** holds everything: per-backend switch, credentials (OS keychain), connection test, region, size, lifetime, cap, idle timeout, image preparation, network policy, default backend, provider credentials, and the live sandboxes with Stop and Delete | One place; non-secret settings in `<home>/harden-sandboxes.json`, secrets only in the keychain |
+| 8 | Picker | **"Runs on"** dropdown in the composer's footer: This computer, Docker, each enabled cloud backend, with the reason when one is unavailable | The owner's dropdown at the bottom of the chat. Orchestrator and PM chats show "This computer" with the reason, locked |
+| 9 | Switching a running session | **Applies from the next session by default.** "Continue on …" in the same menu is an explicit **handoff**: push the branch, start a new session there with a brief, keep the old one read-only. **Needs the owner's decision** for a true move (§8.3) | Provider transcripts don't follow a session to another machine (upstream `agent-execution.md` §7) |
+| 10 | Lifetime caps | Vercel sessions stop at 45 min (Hobby) or 24 h (Pro) **[docs]**. Sandboxes are **persistent**: the disk is snapshotted on stop and restored on resume, so the runner restarts and sessions continue through provider resume (the existing path) | Not a blocker; a running turn at the cap is interrupted, as after a restart |
+| 11 | Provider credentials | Over the link into runner memory only (upstream §14). Vercel can also **inject API keys at its network proxy** so they never enter the sandbox **[docs]**: offered, off until the owner agrees (§9.2) | The credentials rule (§9.4); injection is stronger but hands the key to Vercel |
+| 12 | Cost | **Compute ledger** of the fork's own, per sandbox session: Vercel's reported active CPU, wall time, memory and network priced from a dated price table, labelled `estimated`; budgets and factory limits add it | Vercel reports usage, not dollars **[types]** |
+| 13 | Metrics | What the API reports (status, region, size, active CPU, network, expiry), plus **live CPU, memory and disk from the runner inside** (`harden.stats`), the same on every backend | Vercel's CPU and memory charts are dashboard-only **[docs]** |
+| 14 | Preview URLs | **Off by default.** Dev servers are seen in the browser panel inside the sandbox. A public URL is opt-in per preview, behind a token gate the runner puts in front of the port | Vercel port URLs are public with no access control **[docs]** |
+| 15 | Fork data | Its own SQLite file `<home>/harden-sandboxes.db`, not a Drizzle migration in `codeden.db` | The fork has no migrations of its own; one would sit in upstream's chain and break it on every sync |
+| 16 | Outbound network | **Restricted by default** on backends that can enforce it: GitHub, the public package registries and the enabled providers' API hosts, plus hosts the user adds; "Open internet" is a switch per backend and per project (§9.3) | A run steered by what it reads can't send a private repository to a host of its choosing |
+| 17 | Package install scripts | **Off in sandboxes for factory and automation sessions**, on for sessions a person starts; a per-project switch either way (§9.6) | A dependency's install script is the usual way a compromised package runs code |
+| 18 | Git credentials on Vercel | The brokered per-operation token (upstream option A) is **swapped in at Vercel's proxy for a one-off placeholder**, so it never enters the sandbox; per-operation narrowing of the token's permissions needs a GitHub App: later, the owner's call (§9.5) | Today the token is in the git process's environment while it runs |
+| 19 | Pushes from a sandbox | Only the session's own branch, never the default branch, no force, tags or deletes; the default branch's protection is checked and a missing one is flagged, since **branch protection is the real boundary** (§9.5) | A rule in CodeHarden's code is a second layer, not GitHub's |
+
+## 2. What exists, and what this plan adds
+
+Upstream built phases 1–4a (remote-runners.md §18): several runners and routing, the exec link (`RunnerTransport`, `LinkProcess`, `codeden runner-link`), clone workspaces with brokered GitHub credentials, `fs.*` and `transfer.*`, MCP over the link, the `ExecutionBackend` interface, and the `docker` backend behind `Project.execution.backend`. Not built: provider credentials in sandboxes (4b, which waits on [agent-execution.md](agent-execution.md)), the picker and Settings › Runners (5), Upstash Box (6), lifecycle and compute cost (7), the self-hosting guide (8).
+
+What the code fixes today, and the seam this plan uses for each:
+
+| Today (upstream code) | Seam |
+|---|---|
+| `ProjectExecutionBackend = z.enum(["local", "docker"])`, `RunnerBackendId = z.enum(["local", "docker", "upstash-box"])` | Each enum spreads `HARDEN_SANDBOX_BACKEND_IDS` from `packages/contracts/src/harden-sandboxes.ts`: one line each, a `CALL_SITES` entry each |
+| `SandboxRef` is Docker's (`backend: z.literal("docker")`, `container`, `volume`) and `ExecutionBackend.id` is `SandboxRef["backend"]` | `SandboxRef` becomes `z.discriminatedUnion("backend", [DockerSandboxRef, HardenSandboxRef])`; the record keeps an opaque string (`sandboxRef`), so nothing stored changes |
+| `SandboxService` drives one backend (`deps.docker`, `backend === "docker"` in `sandboxed`, `reattachAll`, `dockerStatus`) | Wrapped, not edited: `services/container.ts` builds `hardenSandboxes(upstreamSandboxService, cloud)`, which answers the same seven methods (`statuses`, `assertUsable`, `assertStartable`, `wants`, `place`, `reattach`, `release`, `recordFor`), passing local and Docker through untouched and handling cloud backends itself. One call site |
+| `credentialFree` refusal in `place`/`assertStartable` | The wrapper decides for cloud backends from its own credential settings (§9); Docker keeps upstream's refusal until upstream's 4b or the fork's phase C6 |
+| No per-session choice at start | The new-session request gains a fork field, `hardenPlacement` (§8) |
+| `UsageEntry` is per turn, tokens only | A fork compute ledger beside it (§10) |
+
+## 3. The provider-neutral layer
+
+Contracts first, in `packages/contracts/src/harden-sandboxes.ts` (split into `harden-sandboxes-settings.ts` and `harden-sandboxes-usage.ts` if it passes ~400 lines), each with JSDoc and a round-trip test.
+
+```ts
+/** Cloud backends the fork adds; spread into upstream's backend enums. */
+export const HARDEN_SANDBOX_BACKEND_IDS = ["vercel-sandbox", "cloudflare-sandbox"] as const;
+export const CloudBackendId = z.enum(HARDEN_SANDBOX_BACKEND_IDS);
+
+/** What a backend can do. The UI and orchestration branch on these, never on the id. */
+export const CloudCapabilities = z.object({
+  /** Full-duplex stdio to a process in the sandbox: required, or the backend is never offered. */
+  stdioLink: z.boolean(),
+  /** How long one run may last before the provider stops it; null when there is no cap. */
+  maxRunMs: z.int().positive().nullable(),
+  /** Whether a run can be extended while it runs, up to `maxRunMs`. */
+  extendRun: z.boolean(),
+  /** What a stop keeps: nothing, the disk, or the disk and memory. */
+  stopKeeps: z.enum(["nothing", "disk", "disk-and-memory"]),
+  /** Saved images of a sandbox that new sandboxes start from. */
+  snapshots: z.boolean(),
+  /** Copy a sandbox with its disk into a new one (session fork). */
+  fork: z.boolean(),
+  /** Usage the provider reports per run: when (live, after the run, never) for each figure. */
+  usage: z.object({
+    activeCpu: z.enum(["live", "after-run", "none"]),
+    memory: z.enum(["live", "after-run", "none"]),
+    network: z.enum(["live", "after-run", "none"]),
+    cost: z.enum(["live", "after-run", "none"]),
+  }),
+  /** Output of a process in the sandbox can be read back (the runner's own log). */
+  processLogs: z.boolean(),
+  /** Public URLs for ports, how many, and whether the provider can require a token for them. */
+  publicPorts: z.object({ max: z.int().nonnegative(), providerAuth: z.boolean() }),
+  /** Outbound network control: none, a domain allow-list, or one that can change while running. */
+  networkPolicy: z.enum(["none", "allow-list", "allow-list-live"]),
+  /** API keys added to outbound requests by the provider's proxy, never entering the sandbox. */
+  credentialInjection: z.boolean(),
+  regions: z.array(z.object({ id: z.string(), label: z.string() })),
+  sizes: z.array(SandboxSize), // { id, vcpus, memoryMb, label }
+  arch: z.enum(["x64", "arm64"]),
+});
+
+/** One cloud sandbox, as the Sandboxes page and the session header show it. */
+export const CloudSandboxSummary = z.object({
+  backend: CloudBackendId,
+  name: z.string(),                    // the provider's handle; never a credential
+  recordId: Id.nullable(), sessionId: Id.nullable(), projectId: Id.nullable(),
+  state: z.enum(["creating", "running", "stopping", "stopped", "failed", "gone"]),
+  region: z.string().nullable(), vcpus: z.number().nullable(), memoryMb: z.int().nullable(),
+  createdAt: Timestamp, runStartedAt: Timestamp.nullable(), runExpiresAt: Timestamp.nullable(),
+  usage: CloudUsage,                   // activeCpuMs, wallMs, ingressBytes, egressBytes, each nullable
+  costUsd: z.number().nonnegative().nullable(), costSource: z.enum(["estimated", "reported"]),
+  version: z.string().nullable(),
+});
+```
+
+Also in contracts: `CloudBackendSettings` (§7), `CloudBackendStatus` (upstream's `BackendStatus` codes plus `not_configured`, `signed_out`, `plan_limit`, `needs_decision`), `HardenPlacement` (§8), `ComputeUsageEntry` (§10), `RunnerStats` (§10.2), and the API shapes of `/api/harden/sandboxes/*`.
+
+On the server, `apps/server/src/harden/sandboxes/`:
+
+```ts
+/** One cloud provider. Everything provider-specific lives behind this. */
+export interface CloudSandboxDriver {
+  readonly id: CloudBackendId;
+  capabilities(settings: CloudBackendSettings): CloudCapabilities;
+  /** Signed in, reachable, plan limits; never calls a model, never creates a sandbox. */
+  test(): Promise<CloudBackendStatus>;
+  /** Make the runner image or snapshot for this CodeHarden version and bundle (§5.4). */
+  prepare(onProgress: (line: string) => void): Promise<{ image: string }>;
+  create(spec: CloudSandboxSpec): Promise<{ name: string }>;   // labels, size, region, policy
+  get(name: string): Promise<CloudSandboxSummary | null>;
+  /** Start a run of a stopped sandbox; its disk comes back, its processes don't. */
+  resume(name: string): Promise<void>;
+  stop(name: string): Promise<void>;
+  remove(name: string): Promise<void>;                        // with its snapshots
+  list(installId: string): Promise<CloudSandboxSummary[]>;   // by label, for the sweep
+  /** Run a command detached (the runner). */
+  start(name: string, cmd: string[], opts: { cwd?: string }): Promise<{ id: string }>;
+  /** Run a command with stdin, stdout and stderr held open: the link (§4). */
+  exec(name: string, cmd: string[]): LinkProcess;
+  logs?(name: string, commandId: string, signal: AbortSignal): AsyncIterable<string>;
+  extend?(name: string, ms: number): Promise<void>;
+  setNetworkPolicy?(name: string, policy: CloudNetworkPolicy): Promise<void>;
+  openPort?(name: string, port: number): Promise<{ url: string }>;
+  closePort?(name: string, port: number): Promise<void>;
+}
+```
+
+`CloudExecutionBackend implements ExecutionBackend` (upstream's interface, unchanged) maps it: `provision` = `create` + `start` of `codeden-runner --home <home> --backend <id>` (the built-in providers load, so the real agent CLIs in the image are used; `--fake --no-builtin` only in development and tests, where the Fake provider is the only one); `openLink` = `{ kind: "exec", start: () => driver.exec(name, ["codeden", "runner-link", "--home", home]) }`; `state`/`start`/`stop`/`remove`/`list` map one to one. `LinkProcess` is synchronous (`ExecLinkConfig.start`), so a cloud `exec` returns PassThrough streams at once and connects behind them; a link that fails to open ends with `onExit(null)` and the client retries as for a dropped `docker exec`.
+
+**The fake driver.** `drivers/fake.ts`, loaded only when the server has the Fake provider on (development and tests). Its "sandbox" is an in-process runner with its own home, as upstream's `remote-mcp.test.ts` uses; its capabilities are set by the test (a lifetime cap, `stopKeeps`, usage after the run, two public ports, an allow-list). It lets phases C1–C4 build and test everything with no account.
+
+## 4. The link, per provider
+
+| | Docker (upstream) | Vercel Sandbox | Cloudflare (§6) |
+|---|---|---|---|
+| Start the link | `docker exec -i … codeden runner-link` | `runCommand({ cmd: "codeden", args: ["runner-link", …], detached: true, stdin: true })` **[types]** | `container.exec([...], { stdin: "pipe" })` in a Durable Object **[types]** |
+| Frames to the runner | the child's stdin | `command.writeStdin(data)`: "delivered in the order they are called"; with the byte `offset` the request "is safe to resend" **[types]** | `process.stdin` (a `WritableStream`) **[types]** |
+| Frames from the runner | the child's stdout | `command.logs()`, an async iterator of `{ stream, data }` **[types]** | `process.stdout` (a `ReadableStream`) **[types]** |
+| End | kill the child | `command.kill()` / `closeStdin()` **[types]** | `process.kill()` **[types]** |
+| Who connects | local process | the server, outbound HTTPS to Vercel's API | the server, outbound WebSocket to the user's Worker |
+
+**Vercel specifics.**
+- Each `writeStdin` is its own API request **[types]**. The driver queues frames and sends what has accumulated in one request at a time, so a burst of acks costs one round trip. The round-trip time is **[not verified]**: the manual check (§13) measures it, and a link slower than 1 s per round trip is reported as a finding before Phase C7 is merged.
+- `logs()` yields text; the frames are UTF-8 JSON lines, so nothing binary crosses (workspace files are already base64 in frames). Whether `logs()` of a long-running command streams live or after buffering is **[not verified]** (the manual check).
+- A dropped link (server restart, network) leaves the old `runner-link` command running with its stdin open. On every reconnect the driver kills the previous link command first (`kill`), then starts a new one; the runner resumes by `seq` as after a local restart.
+- Rate limits: control-plane requests are limited to 1,000 a minute on Hobby and 10,000 on Pro **[docs]**. A busy link at one request per batch stays far below it; the driver backs off on 429 (the SDK retries rate-limited stdin writes itself **[types]**).
+
+## 5. Vercel Sandbox in detail
+
+### 5.1 Facts
+
+| Area | Fact | Mark | Consequence |
+|---|---|---|---|
+| Model | A **sandbox** (named, configured) has **sessions** (each a running VM); `Sandbox.get({ name, resume })`, `getOrCreate`, `fork`, `list`, `delete` | [types] | One persistent sandbox per CodeHarden session |
+| Process | `runCommand` with `cmd`, `args`, `cwd`, `env`, `sudo`, `detached`, `stdin`, `timeoutMs`; `Command.wait/kill/logs/writeStdin/closeStdin`; `openInteractive()` gives a PTY WebSocket URL and token | [types] | §4; `openInteractive` isn't used (node-pty runs in the runner) |
+| Lifetime | Default 5 min; one session lasts at most **45 min on Hobby, 24 h on Pro and Enterprise**; `extendTimeout` up to the plan's maximum; "the limit resets every time a sandbox stops and resumes" | [docs] | §5.3 |
+| Persistence | `persistent` sandboxes (the default) snapshot the filesystem on stop; a new session "boots from that snapshot"; memory and processes are not kept (an `onResume` hook exists to restart them); snapshots expire 30 days after last use by default; sandboxes that can't resume are removed after 14 days | [docs], [types] | The runner journal and the clone survive a stop; the runner is started again on resume |
+| Snapshots | `sandbox.snapshot({ expiration })` stops the session; `Sandbox.create({ source: { type: "snapshot", snapshotId } })`; `keepLastSnapshots` 1–10; snapshot storage billed | [types], [docs] | The runner image is a snapshot (§5.4) |
+| Images | Managed: `universal` (Ubuntu, "Node.js LTS (24), Python (3.14), coding agents"), `node:22/24/26`, `python:3.14`, `ubuntu` (26.04, sudo), `arch`; custom images from Vercel's registry (`vercel vcr build docker … --push`), `linux/amd64` only; ENTRYPOINT and CMD are not run | [docs], [types] | x64. The runner is started by a command, never by the image |
+| Sizes | 2 GB memory per vCPU; max 4 vCPU on Hobby, 8 on Pro, 32 on Enterprise; disk 64 GB; drives (network volumes) up to 4 | [docs] | Default 2 vCPU / 4 GB, as Docker's |
+| Users | Commands run as the image's default user, `sudo: true` for root; `createUser` makes isolated Linux users | [types] | The runner runs as the default user. A separate user for agent processes is a later hardening (remote-runners "Later") that `createUser` makes cheap |
+| Network | `allow-all` by default; `deny-all`; domain allow-lists with wildcards and CIDR rules; changeable on a running session ("without restarting") | [docs], [types] | §9.3 |
+| Injection | Per-domain `transform` rules add headers at Vercel's proxy: "The secrets never enter the sandbox"; TLS is terminated for those domains with "a unique, per-sandbox CA … added to the system certificates" | [docs] | §9.2. Each agent CLI must trust the system CA store: **[not verified]** (Node reads it only with `NODE_USE_SYSTEM_CA=1`) |
+| Ports | Up to 15 ports per sandbox, each a public `https://<id>.vercel.run` URL; "anyone with the URL can reach the server"; `update({ ports })` changes them | [docs], [types] | §10.4 |
+| Usage | `activeCpuUsageMs` and `networkTransfer` per session, "only reported once the VM is stopped"; cumulative `totalActiveCpuDurationMs`, `totalDurationMs`, `totalIngressBytes`, `totalEgressBytes` per sandbox; `vcpus`, `memory`, `region`, `expiresAt`, `stopReason` | [types] | §10 |
+| Observability | CPU and memory charts in the dashboard; lifecycle webhooks `sandbox.session.started`, `.expiring`, `.stopped` (Pro and Enterprise); no usage or billing API found | [docs] | Webhooks need a public endpoint: not used. Live figures come from the runner (§10.2) |
+| Auth | `{ token, teamId, projectId }`: an OIDC token (from `vercel env pull`, expires after 12 h) or an access token, which the docs name for "non-Vercel environments" | [docs], [types] | An access token, team id and project id, in the keychain (§9.1) |
+| Pricing (iad1) | Hobby includes 5 active-CPU hours, 420 GB-hours of memory, 5,000 creations, 20 GB transfer a month and 15 GB of snapshots; past it, creation pauses (no charge). Pro: $0.128 per active-CPU hour, $0.0212 per GB-hour of memory, $0.60 per million creations, $0.08 per GB-month of snapshots, against the $20 monthly credit. "Time spent waiting for I/O … does not count toward Active CPU"; memory is billed while idle, per minute | [docs] | Idle sandboxes cost memory: stop them (§10.3) |
+| Limits | 10 concurrent sandboxes on Hobby, 10,000 on Pro; vCPU allocation rate 20–40 a minute on Hobby, 150 rising to 5,000 on Pro | [docs] | Default cap 4 |
+| Regions | 19 (`iad1` default, `sfo1`, `fra1`, `lhr1`, `hnd1`, `syd1`, …), with `failoverRegions` | [docs], [types] | A region setting; snapshots are per region |
+| Env | `env` at create is stored on the sandbox and copied by `fork` | [types] | Never holds a secret |
+
+### 5.2 How a session runs
+
+1. **Place.** The wrapper checks the backend's status, the cap (§10.3) and the provider credential (§9); it makes a runner record (`backend: "vercel-sandbox"`) and calls `create` with: `name: ch-<install-short>-<record>`, `source` the version's snapshot, `persistent: true`, `resources.vcpus`, `region`, the run timeout, the network policy, `keepLastSnapshots: { count: 1 }`, and tags (5 at most **[types]**): `codeharden.install`, `codeharden.record`, `codeharden.session`, `codeharden.project`, `codeharden.version`. No `env` and no `source: git` (both would store a credential at Vercel).
+2. **Start the runner.** `start(name, ["codeden-runner", "--home", "/vercel/sandbox/.codeharden", "--backend", "vercel-sandbox"])`, detached, with the built-in providers on (upstream's Docker backend passes `--no-builtin` because no credentials reach containers yet; C6 is what makes them usable here). The user's git name and email go into the sandbox's git config, as in Docker.
+3. **Link and handshake.** As in upstream's `SandboxService.connect`: the hub gets a client over `openLink`, waits for `welcome` and the MCP proxy, and the session's `runnerId` is set. The runner is untrusted (remote-runners §8).
+4. **Workspace.** `workspace.prepare` with `strategy: "clone"` and the brokered GitHub credential, unchanged.
+5. **Turns, files, terminals, the browser, MCP**: all over the link, unchanged.
+
+### 5.3 Lifetime caps, stops and resumes
+
+- **Every run is extended** with `extendTimeout` while the session is active, up to the plan's cap; the remaining time shows in the session header.
+- **At the cap** (45 min on Hobby, 24 h on Pro), Vercel stops the run **[docs]**. From ten minutes before it, the server rolls over at the first moment no turn is running: it stops the sandbox itself and resumes it at once, a new run with a fresh cap. A turn still running at the cap is cut off and resumed with "you were interrupted", the path a server restart uses today.
+- **What a stop loses**: running processes (terminals, dev servers, the browser, an agent mid-turn). **What it keeps**: the disk (clone, runner journal, provider transcripts, checkpoints).
+- **Resume.** `Sandbox.get({ name, resume: true })`, then start the runner again (step 2); the hub's client re-links and resumes by `seq`. A session waiting on a sandbox shows "Waking the sandbox…".
+- **Hobby is a trial, not a daily driver.** 45-minute runs mean a restart at least that often; the Sandboxes page says so when the test reports a Hobby team (§13 verifies how the plan is detected; until then the page shows the run cap the user picks).
+- **Would this block the design?** No: persistence keeps every session alive across caps; the cost is an interrupted turn per cap and restarted terminals.
+
+### 5.4 The runner snapshot
+
+"Prepare Vercel" on the Sandboxes page, also run on first use:
+1. Create a builder sandbox from `vercel/sandbox/node:24` (or `universal`, which already carries Node 24 and agents **[docs]**; which one ships fewer surprises is checked in §13).
+2. Upload the package's runner bundle (the same context upstream's Docker image uses: `runner.js`, `cli.js`, their chunks, a runtime `package.json`) with `writeFiles`; install build tools (`gcc`, `make`, `python3`) with `sudo`, then `npm install` so node-pty compiles; install git, Chromium and pinned versions of the agent CLIs (Claude Code, Codex, OpenCode).
+3. `snapshot()`; record its id with the CodeHarden version, the region and a **digest of everything that went in** (the bundle, the prepare script, the pinned CLI versions) in `harden-sandboxes.json`, so any change to the recipe prepares again without anyone bumping a number. Delete the builder.
+4. Keep one runner snapshot per region (`keepLastSnapshots: { count: 1, deleteEvicted: true }` on the builder **[types]**), with an expiration shorter than the provider's clean-up of unused sandboxes (14 days **[docs]**) and refreshed by use, so a quiet fortnight never leaves the next session without one: an expired snapshot simply prepares again.
+5. Ownership: the snapshot's files belong to the builder's user, so git refuses them as "dubious ownership" for the session's user unless the sandbox's global git config lists the workspace as `safe.directory`; the runner sets it at start.
+
+**Per session, not per snapshot**: the clone (upstream's `workspace.prepare`, under the brokered credential), then the project's setup command with **no GitHub credential** (the credential lives only for the clone's own git process), install scripts per §9.6 and the sandbox's egress policy. A failing setup in a restricted sandbox says which setting adds a host. Sandboxes are never reused across sessions; warm pools stay in "Later".
+
+Nothing secret is in the builder: no env, no token, no key. The prepare log is shown live and kept in `<home>/logs/harden-sandboxes.log`, scrubbed.
+
+## 6. Cloudflare, checked
+
+`@cloudflare/sandbox` 1.0 is a rewrite: the package now holds only `Files`, `S3Mount` and `DirectoryBackup` helpers, and the application writes its own Durable Object that drives the container through the Workers runtime's `ctx.container` **[types, docs]**. The 0.x calls (`getSandbox`, `startProcess`, `exposePort`, `wsConnect`) are legacy.
+
+### 6.1 Facts
+
+| Area | Fact | Mark | Consequence |
+|---|---|---|---|
+| Process | `container.exec(cmd, { stdin: "pipe", stdout, stderr, pty, cwd, env, user })` returns `ExecProcess` with `stdin: WritableStream`, `stdout`/`stderr: ReadableStream`, `kill`, `resize`, `exitCode` | [types] | Full duplex: the link works |
+| Where it runs | Only inside a Durable Object in the user's own Cloudflare account; there is no REST API to exec into a container from outside, and the SDK has no client mode | [docs] | **The fork would ship a Worker template the user deploys** (§6.2) |
+| Outside access | The Worker accepts a WebSocket (`WebSocketPair`, `accept()`) and pipes it to a process's stdio; "Authenticate the caller in your Worker" | [docs] | The server dials out (no listener on the user's machine); the Worker URL is internet-facing |
+| Handles | "Canceling the request does not stop the process"; a restarted Durable Object loses its exec handles, which can't be re-attached | [docs] | Fine for the runner-link pattern: each reconnect execs a new `runner-link`; the runner itself is the container's entrypoint, so it outlives handles |
+| Lifetime | No fixed maximum, and no guarantee either; host restarts "on an irregular cadence"; `setInactivityTimeout` up to 6 h; code running inside "does not count" as activity, an accepted WebSocket does | [docs] | The open link keeps it awake; when the server is away it stops after the timeout |
+| Disk | "All disk is ephemeral"; a stop or a host restart starts the next run on a fresh disk | [docs] | **The main difference from Vercel** (§6.3) |
+| Snapshots | `snapshotContainer()` saves the writable root filesystem (not memory or processes), 30-day TTL refreshed on restore, free during the beta; `DirectoryBackup` writes a directory to R2 as tar+zstd | [types, docs] | Snapshot before every planned stop; R2 backups at checkpoints |
+| Machine | `lite` to `standard-4` (4 vCPU, 12 GiB, 20 GB disk) or custom `{ vcpu, memoryMib, diskMb }` up to 20 GB disk; `linux/amd64`; images digest-pinned in Cloudflare's registry, 50 GB per account; processes have root's capabilities | [docs, types] | A Dockerfile like upstream's, plus Chromium and the CLIs; Node 24 and git shown in Cloudflare's own example, Chromium and node-pty **[not verified]** |
+| Network | `enableInternet` defaults to **false**; `interceptOutboundHttp(s)` routes hosts to a Worker binding (HTTPS needs the container to trust Cloudflare's CA), up to 128 entries | [docs, types] | Allow-lists and credential injection are possible in the Worker |
+| Inbound | Previews are routes the Worker serves (`/previews/<name>/…` on workers.dev, or a wildcard on the user's own domain); no auth by default | [docs] | The token gate (§10.4) lives in the Worker |
+| Auth | Deploy with `wrangler` and a token with Workers Scripts edit (exact scopes for Containers **[not verified]**); the server to the Worker: a shared secret (a Worker secret), optionally behind a Cloudflare Access service token (WebSocket support **[not verified]**) | [docs] | §6.2 |
+| Pricing | Workers Paid ($5 a month) required. Per month 375 vCPU-minutes, 25 GiB-hours of memory, 200 GB-hours of disk and 1 TB of egress (North America, Europe) included; then $0.000020 per vCPU-second (active only), $0.0000025 per GiB-second and $0.00000007 per GB-second (provisioned), $0.025 per GB egress; billing stops when the instance sleeps; an accepted WebSocket bills Durable Object duration (about $0.006 an hour) | [docs] | Comparable to Vercel; idle sandboxes stop by themselves |
+| Metrics | GraphQL `containersMetricsAdaptiveGroups` and `containersUsageAdaptiveGroups` (CPU time, memory, CPU utilisation, disk, rx/tx bytes, per instance and label); logs through Workers observability, 7-day retention | [docs] | `usage.*` can be `live`; the cost figure is computed, as for Vercel |
+| Limits, placement | 15,000 vCPU per account by default; no instance count limit stated; Cloudflare picks the location; the `durable_object` policy and snapshots are in public beta | [docs] | No region setting; beta risk noted |
+| Listing | Containers REST API lists instances by name prefix with a "Containers Read" token; up to 10 labels per start | [docs] | The sweep uses it |
+
+### 6.2 The link and the Worker: **Needs the owner's decision**
+
+The link itself works: `exec` gives a full-duplex channel. What it needs is an endpoint the server can reach, and on Cloudflare that is a Worker the user deploys, which can start and stop sandboxes and open a link to the runner (which is full control of that sandbox). No listener or dial-out is added without the owner's decision (DESIGN §15.2), so the options are set out here:
+
+| Option | How | Exposure |
+|---|---|---|
+| **A. A Worker template, shared secret** | The fork ships the Worker and Durable Object (`scripts/harden/cloudflare-worker/`); the user deploys it with `wrangler` to their account; the server dials `wss://<worker>/link/<name>` and calls `POST /sandboxes/<name>/{start,stop,snapshot}` with a per-install secret (keychain on the server, a Worker secret on Cloudflare) | An internet-facing URL whose secret controls the user's sandboxes, though not this computer |
+| B. A, behind Cloudflare Access | A plus a service token checked by Cloudflare before the Worker runs | Smaller: two secrets, one enforced by Cloudflare. Needs §13's check that Access passes WebSockets |
+| C. `wrangler containers ssh --stdio` as the link | The user's own Cloudflare login and an SSH key; no link endpoint of the fork's own | Still needs a Worker to start containers; "an active SSH connection alone will not keep a Container alive" **[docs]** |
+| D. No Cloudflare backend | Vercel only | None |
+
+**Recommendation: B if §13 shows Access works with WebSockets, else A, and only after the owner agrees; otherwise D.** Nothing else in this plan depends on it: C11 is the last phase.
+
+### 6.3 What differs from Vercel, and whether it blocks
+
+- **Ephemeral disk.** A stop or a host restart loses the clone, the journal and provider transcripts unless they were saved.
+  - **Planned stop:** the runner is stopped first (the server holds its acks until then), then the container is snapshotted, so the snapshot holds the journal exactly as far as the server has seen it; the run that resumes from it continues the same journal (`stopKeeps: "nothing"`, `snapshots: true`).
+  - **Checkpoint backups** (`DirectoryBackup` to R2) hold the clone and the provider transcripts, **never the runner's own state folder** (journal, sequence counter, lock).
+  - **Unplanned host restart:** the run starts from the newest snapshot or backup. Wherever the restore could rewind the journal (it is older than the server's last acknowledged sequence for that runner, or it came from a backup), the runner is started on a **fresh state folder**: it reports a new journal id, which the driver records on the runner record and on the session's `runnerId` before the session is routed to it (upstream §8's rule for backends that assign ids). The server never sees a rewound sequence under an id it already acknowledged, so no new event is dropped as a repeat.
+  - **Work since the last backup is lost** in that case, and the session says so. With the branch pushed (handoff, PR) nothing committed is lost.
+- **No guaranteed runtime** and **beta** scheduling and snapshots.
+- **Not a blocker**: the whole-runner design fits, at the price of the Worker (§6.2), Workers Paid and the weaker continuity above. The capabilities say so, and the picker shows "Disk is not kept when the sandbox stops; CodeHarden saves it at checkpoints".
+
+## 7. Settings › Sandboxes
+
+A new entry in Settings' section list (`apps/web/src/routes/settings.tsx`, one `CALL_SITES` line like the dev preview limits), rendering `apps/web/src/components/harden/sandboxes/page.tsx`. Settings that aren't secret live in `<home>/harden-sandboxes.json` (mode 0600, written only by `PUT /api/harden/sandboxes/settings`); secrets live only in the OS keychain (`SecretStore`, new `SecretKey` values spread from a fork list: one call site). Neither ever reaches an event, a log, a settings response or the runner.
+
+```text
+Settings › Sandboxes
+┌───────────────────────────────────────────────────────────────────────────┐
+│ Where new sessions run by default   [ This computer ▾ ]                     │
+├───────────────────────────────────────────────────────────────────────────┤
+│ Docker                                    ● Available (Engine 29.6)  [On ]  │
+│   Size 2 vCPU · 4 GB   Cap 4   Stop after 30 min idle                       │
+├───────────────────────────────────────────────────────────────────────────┤
+│ Vercel Sandbox                            ● Connected · team "…"     [On ]  │
+│   Access token  ●●●●●●●●  [Replace] [Remove]   Team ID [....] Project [....] │
+│   [Test connection]  ✓ Reached Vercel · runs up to 24 h · 10,000 sandboxes  │
+│   Region [iad1 ▾]  Size [2 vCPU · 4 GB ▾]  Run cap [24 h ▾]  Cap [4]        │
+│   Stop after [15] min idle   Network [Restricted ▾]   Extra hosts [...]   │
+│   Runner snapshot  0.7.12 · iad1 · 2.1 GB  [Prepare again]                  │
+│   Provider sign-in for sandboxes                                            │
+│     Claude Code  [API key ▾] ●●●● [Test]   Codex [API key ▾] ●●●● [Test]    │
+│     Key delivery [Over the link ▾]  (At Vercel's proxy: needs your OK)      │
+│   Public preview URLs  [Off]                                                │
+├───────────────────────────────────────────────────────────────────────────┤
+│ Cloudflare                                ○ Needs a decision (see docs)     │
+├───────────────────────────────────────────────────────────────────────────┤
+│ Live sandboxes                                         This month ≈ $1.84   │
+│  Backend  Session              State     Age    Run left  CPU  Mem   Cost   │
+│  Vercel   Fix login redirect   running   2 h    21 h 40m  12%  1.1G  $0.31  │
+│  Vercel   Add CSV export       stopped   1 d    —         —    —     $0.12  │
+│  Docker   Refactor parser      running   20 m   —         4%   0.6G  —      │
+│                                    [Open] [Stop] [Delete…] per row          │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Per backend**: on/off; credentials with Replace and Remove (the value is never shown back, only "set"); **Test connection** (`driver.test()`: signed in, reachable, the plan's run cap and concurrency where the API says; no sandbox made, nothing billed); region, size, run cap, concurrency cap, idle timeout; network policy; "Prepare" (the snapshot or image) with its progress and size; provider sign-in for sandboxes (§9); public preview URLs (§10.4). Changes apply to new sandboxes; the network policy also to running ones when the capability says `allow-list-live`.
+- **Default backend** for new sessions, overridable per project (upstream's `execution.backend` setting, whose choices gain the cloud ids) and per session (the picker).
+- **Live sandboxes**: every sandbox of this install on every backend (upstream's Docker `list` plus each driver's), with session, state, age, time left in the run, live CPU and memory (§10.2), cost so far, and **Open** (the session), **Stop** (keeps the disk), **Delete…** (upstream's archive rule: the unpushed-work check, and "Delete anyway" says what is lost). Orphans (no live session) are marked and offered for deletion.
+- **Who may change it.** Credentials, turning a backend on and public preview URLs are this computer only (like Network access, §15.1): a remote device sees them and can stop sandboxes.
+
+## 8. The picker
+
+### 8.1 Where and what
+
+A **"Runs on"** dropdown in the composer's footer next to the model and permission pickers, in the new-session draft and in a running session (`apps/web/src/components/harden/sandboxes/runs-on-picker.tsx`, one line in `composer/session-options.tsx`).
+
+```text
+  [ Sonnet ▾ ]  [ Auto ▾ ]  [ ☁ Vercel · iad1 ▾ ]                    [ Send ]
+                            ┌────────────────────────────────────────────┐
+                            │ Where this session runs                     │
+                            │ ✓ This computer                             │
+                            │   Docker               2 vCPU · 4 GB        │
+                            │   Vercel Sandbox       iad1 · 2 vCPU        │
+                            │     ≈ $0.21 an hour while working           │
+                            │   Cloudflare           Off · Settings ›     │
+                            │ ─────────────────────────────────────────── │
+                            │ Your personal agent settings (user memory,  │
+                            │ skills, MCP servers) don't come along.      │
+                            └────────────────────────────────────────────┘
+```
+
+- **Options** come from `GET /api/harden/sandboxes/placements?projectId=` (`HardenPlacement[]`: id, label, available, reason, fix, capabilities, an hourly estimate). An unavailable one is listed, disabled, with the reason: "Docker isn't running", "Vercel: not set up · Settings ›", "Needs a GitHub project: sandboxes clone from GitHub", "Codex has no sign-in for sandboxes yet · Settings ›", "Cap reached (4 running); it will wait for one to stop" (selectable: the start is queued, §10.3).
+- **New session**: the choice goes with the start as `hardenPlacement` and sets the session's sandbox before the workspace is made (upstream's placement order). Default: the project's `execution.backend`, else the Sandboxes page default.
+- **Orchestrator and PM chats**: the picker shows "This computer", disabled, with "The orchestrator and PMs run on this computer" (upstream §15). Factory and automation sessions follow the project's backend (§12).
+
+### 8.2 A running session
+
+The picker shows where it runs, the run time left and the cost so far. Choosing another place opens:
+
+```text
+  Move "Fix login redirect" to Vercel Sandbox?
+  ( ) Use Vercel for my next sessions only            ← default
+  ( ) Continue on Vercel now: push codeden/fix-login, start a new session there
+      with a summary of this one, and keep this one read-only.
+      Lost: this chat's live context (the new one gets a summary), open
+      terminals and the browser tab. Kept: every commit, the branch, this
+      transcript.
+                                               [Cancel] [Continue]
+```
+
+### 8.3 What switching means: the decision
+
+| Option | How | What is lost |
+|---|---|---|
+| **A. Next session only** (default) | Changes the project's default | Nothing |
+| **B. Handoff** (recommended for "now") | Push the branch with the brokered credential (with the archive check's view of what isn't committed: uncommitted files are committed to the branch as a `wip:` commit first, after asking); start a new session on the target with the branch and a brief (summary, open todo list, last user message); the old one becomes read-only and its sandbox is released by the archive rule | The provider's own conversation context (replaced by the brief), terminals, the browser, the dev preview. Checkpoints stay in the old session |
+| C. True move | B, plus copying the provider transcript over the link (Claude's session file, Codex's rollout) and resuming it at the new cwd | Nothing visible, but transcripts encode the old cwd and provider home; fragile across providers and versions. Upstream's `agent-execution.md` §7 says sessions don't move; `sessionStore` is the later option there |
+
+**Recommendation: A by default, B as "Continue on …", C not planned.** **Needs the owner's decision** whether B is wanted (phase C10).
+
+## 9. Credentials and security
+
+### 9.1 The backends' own
+
+- **Vercel**: an access token, the team id and the project id, entered on the Sandboxes page, kept in the keychain (`harden.vercel.token`; the ids are not secret but stay beside it). Recommended: a dedicated Vercel project for CodeHarden's sandboxes, so the token's reach and the bill are easy to read. Whether a token can be limited to one project or to Sandbox alone is **[not verified]** (the docs say the token needs "access to the team").
+- The token is used only by the server's driver, for Vercel's API. It is never sent to a runner, put in a sandbox's env, a command's arguments, a snapshot, a log or an event; the driver's errors are scrubbed of it. `@vercel/sandbox` is installed on demand into `<home>/deps` and pinned (upstream's rule for heavy SDKs), so `npx codeharden` stays lean.
+
+### 9.2 Provider credentials in sandboxes (upstream's 4b, which the fork builds for its backends)
+
+Upstream's 4b waits on `agent-execution.md` (per-session provider homes and a login broker). The fork builds only **hand-over mode 1** of that proposal, environment credentials, which needs no broker and no files:
+
+| Provider | Credential for sandboxes | Where it lives |
+|---|---|---|
+| Claude Code | **Default: the user's subscription token, `CLAUDE_CODE_OAUTH_TOKEN`**, when one is available (below). Alternative, and the default when none is: `ANTHROPIC_API_KEY` | keychain |
+| Codex | `CODEX_API_KEY` / `OPENAI_API_KEY` | keychain |
+| OpenCode | provider keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) | keychain |
+| Cursor, Gemini CLI | `CURSOR_API_KEY`, `GEMINI_API_KEY` | keychain |
+
+**Claude's default (decided by the owner, 2026-11-28): the subscription token if there is one, an API key otherwise.** What "available" means, checked in this order by the Sandboxes page's provider row (C6), first match wins:
+1. **A token CodeHarden already holds** for sandboxes in the keychain (`harden.claude.oauth-token`).
+2. **A `CLAUDE_CODE_OAUTH_TOKEN` in the environment CodeHarden's server started with** (the user set one for their own CLI). The page shows "Found in your environment: use it for sandboxes?", and copies it to the keychain only after a yes, so a later change to the shell profile doesn't silently change what sandboxes use.
+3. **The user's Claude Code is signed in with a subscription** (`claude auth status` on this computer reports a Pro, Max, Team or Enterprise login), but no token exists yet. The page offers **"Create a sandbox token from your subscription"**: it opens a CodeHarden terminal running `claude setup-token`, the user approves once in the browser, and the printed token goes straight into the keychain, never into a transcript or a log. The user's own login is not copied: its refresh token rotates, and a copy that refreshes in a sandbox would sign the user's own CLI out (`agent-execution.md` §5.2). The one-year token is separate and inference-only.
+4. **None of these**: the default is an API key, entered on the page.
+
+The page always offers the other choice, and the token's age is shown with a reminder a month before it expires. Known limits of the token, from `agent-execution.md` §5.1: claude.ai MCP connectors aren't available with it, and plan-usage readings may be missing; the usage ledger then records the session's tokens without a plan figure.
+
+- **Delivery (default): over the link into runner memory** (`harden.credentials`, a runner command whose payload is never journaled or logged), added to each provider process's env by the runner. Never in an image, a snapshot, create-time env, a command's arguments or a log. A provider with no credential for sandboxes is unavailable in the picker, with the reason.
+- **Delivery (opt-in, Vercel): injection at Vercel's proxy.** The sandbox gets a placeholder (`ANTHROPIC_API_KEY=ch-placeholder`), and the network policy has a rule for the provider's API host that sets the real header (`x-api-key` for `api.anthropic.com`, `authorization` for `api.openai.com`). "The secrets never enter the sandbox, so code running inside it cannot exfiltrate them" **[docs]**. The cost: the key is stored in the sandbox's policy at Vercel, readable through the API by anyone with the team token **[not verified]** whether list results return header values or names only; and each CLI must trust the per-sandbox CA **[not verified]**. **Needs the owner's decision** (§14, question 2).
+- **Subscription logins** (a copied Codex `auth.json`, Claude's `.credentials.json`) are not offered: they need upstream's broker with write-back (rotating refresh tokens). `CLAUDE_CODE_OAUTH_TOKEN` is the user's own one-year, inference-only token, which `agent-execution.md` also lists as mode 1.
+- **What an agent can still do**: read its own provider's env credential (as locally). With injection it holds only the placeholder.
+- **Docker** can use the same delivery (it is backend-neutral), which lifts upstream's `credentialFree` refusal for Docker too; that is the piece most worth offering upstream (§11).
+
+### 9.3 Network policy
+
+- **Default: restricted**, on every backend whose `networkPolicy` capability isn't `none` (Vercel; Cloudflare through the Worker's intercepts). The allow-list is exact hostnames, no wildcards (an entry that matches more than it says is a hole nobody chose):
+  - GitHub's hosts: `github.com`, `api.github.com`, `codeload.github.com`, `uploads.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com`;
+  - public package registries: npm, Yarn, JSR and `nodejs.org` (node-gyp headers), PyPI, crates.io and `static.rust-lang.org`, the Go proxy and sum database, RubyGems, Maven Central and Gradle, and the image's own OS package archive;
+  - each enabled provider's API host (`api.anthropic.com`, `api.openai.com`, …), from the provider's capabilities, never from a list in the UI code;
+  - the user's own hosts (at most 64, validated as plain hostnames; an invalid entry stops the sandbox from starting with a message that names it, rather than being dropped).
+- **"Open internet"** is a switch per backend and per project, shown in the picker's tooltip ("Web access: GitHub and package registries only"). The runner image's preparation runs open (it installs from the OS archive and npm); sessions don't.
+- **Agents are told.** A session in a restricted sandbox gets one line in its system prompt: requests to other hosts fail, and it should say which host it needs instead of retrying. A failing setup command adds which setting adds a host.
+- **Docker** reports `networkPolicy: "none"` until upstream's allow-list hardening exists, so the Sandboxes page says "Not available on Docker" instead of pretending.
+- **The link is unaffected**: it goes through Vercel's API (or the Worker), not the sandbox's network. Private ranges are never needed from a sandbox.
+- **What it bounds**: where data can go, not whether it can. GitHub is on the list, so a run taken over by its input can still read the repository; the token's reach and branch protection bound what it can push (§9.5).
+
+### 9.4 Security rules that hold
+
+- **The 127.0.0.1 rule is unchanged.** The server opens no listener for sandboxes; it makes outbound HTTPS calls to Vercel's API (and, if the owner chooses it, an outbound WebSocket to their own Worker, §6.2). The runner, its MCP proxy and `/mcp` stay loopback-only; MCP crosses the link as upstream built it.
+- **The install token and the server's secrets never enter a sandbox**, and neither do the backends' own tokens (§9.1).
+- **Provider credentials** reach a sandbox only over the link into runner memory, or not at all (injection, §9.2): never in an image, a snapshot, create-time env, a command's arguments or a log. Persistent sandboxes snapshot the disk on every stop, so nothing secret may ever be written to the sandbox's disk by CodeHarden; what an agent writes there is kept until the sandbox is deleted (with its snapshots).
+- **Agents get no GitHub token** (brokered per operation, upstream §9.2). `source: { type: "git", username, password }` at create is never used.
+- **Sandbox runners are untrusted** (upstream §8): routing checks on events, ptys, browser streams and MCP tokens apply unchanged.
+- **Nothing is public by default.** Port URLs are opened only for an opted-in preview behind the token gate (§10.4).
+- **Who can change it.** Backend credentials, turning a backend on, injection and public URLs are this computer only, and no agent or MCP tool can set them (as the dev preview and Secure Foundation rules in `AGENTS.md`).
+- **Errors and logs** from drivers are scrubbed of tokens and keys; a test greps logs, events, the journal and the settings file in every phase that touches them.
+
+### 9.5 Git in a sandbox
+
+Upstream's option A already brokers the user's GitHub token per server-initiated operation (clone, fetch, the push of `create_pull_request`, the workbench push), through an emptied credential-helper list and a helper scoped to `https://github.com`. Agents get no token. Three additions, all on the fork's side:
+
+- **The token never enters a Vercel sandbox** (C8, on backends with `credentialInjection`). For each brokered operation the driver sets a network-policy rule for `github.com` and `codeload.github.com` that matches only a request whose `authorization` header carries a fresh random placeholder, and replaces it with the real token **[types: header matchers and transforms]**; the runner's git gets the placeholder through the same scoped helper; the rule is removed in a `finally`, retried, and the operation reports an error if it can't be removed. Operations on one sandbox are serialised so two can't clear each other's rule. The policy update applies to the running session **[docs]**. What remains: the placeholder is readable inside the sandbox while the operation runs, and worthless after it.
+- **Pushes only to the session's own branch** (C6, every sandboxed backend). The broker accepts a push from a sandbox runner only for the branch the session was created with: never the repository's default branch (and never `main` or `master` in any case), no force, no tags, no deletes, no refspecs, to the literal `https://github.com/<owner>/<repo>.git`, after checking the clone's git config files for `url.*.insteadOf` rewrites. **Branch protection on the default branch is the real boundary**: a run taken over by its input shares the sandbox with the push. So C6 also reads the default branch's protection or rulesets once per project (`GET` only, with the user's token on the server) and shows "Default branch not protected: protect it before running sessions in sandboxes" on the project and the Sandboxes page.
+- **Narrower tokens per operation: later, the owner's decision.** The user's token (a `gh` login or a classic token) can't be narrowed per call. Narrowing to one repository and to read for clones, contents write for pushes, and issues and pull requests for the GitHub tools needs **GitHub App installation tokens** (the owner creates and installs an app; its private key goes in the keychain; the server mints a short-lived token per operation with `repositories` and `permissions`, failing closed rather than widening). It also unlocks **signed commits**: a branch replayed through GitHub's Git Data API as the app is signed by GitHub, for repositories whose rulesets require signatures (no Git LFS; SHAs change, trees don't; never forced). Whether a user token's API-made commits are marked verified is **[not verified]**. Until then, C6 reads whether a ruleset requires signed commits and says so before a session starts, instead of failing at push time.
+
+### 9.6 Package install scripts
+
+- **Default**: off for factory and automation sessions in sandboxes (nobody watches them), on for sessions a person starts; a per-project switch ("Install scripts in sandboxes: Off / On") overrides it. Docker and cloud backends alike; it is runner-side.
+- **How**: before the setup command, the runner writes the user-level settings npm, pnpm (both its `.npmrc` and its own `config.yaml`, which newer versions read), Yarn 1 and Yarn 2+ honour, appending a line only when it isn't there. Scripts run by name (`pnpm run build`) are untouched.
+- **What it costs**: native builds (and a pnpm build allow-list in the repository) are skipped and the install still exits 0, so the first sign is a later failure; the setup's failure hint names the switch, and a project whose install step matters names it in its setup command.
+- **What it is**: a default, not a boundary: files an agent with a shell can change. It stops the automatic case a compromised package relies on.
+
+## 10. Lifecycle, reporting and cost
+
+### 10.1 Lifecycle (cloud backends; upstream's Phase 7 covers Docker)
+
+| Control | Behaviour |
+|---|---|
+| Idle | Stop after N minutes idle (default 15): no running turn, no open terminal, no browser viewer, no dev preview. Stop keeps the disk |
+| Wake | On send, open of a terminal or the files panel: resume, start the runner, re-link (§5.3) |
+| Run cap | Extend while active; roll over at the cap (§5.3) |
+| Concurrency | Per-backend cap (default 4); a start past it is queued with the existing "queued" status and starts when one stops |
+| Delete | With archive, by upstream's rule (unpushed-work check; a stopped sandbox is resumed to check, which costs a short run); deletes its snapshots too |
+| Orphans | On start and hourly: this install's sandboxes (by the `codeharden.install` tag) with no live session are stopped, and after 7 days listed for deletion on the Sandboxes page; never deleted unasked while the unpushed check can't run |
+| Clock | Every timer takes an injected clock (`support/test-clock.ts`), so tests move time without real timers |
+
+### 10.2 What is surfaced where
+
+| Figure | Source | Where it shows |
+|---|---|---|
+| State, region, size, run started, run ends | driver `get` (Vercel: `status`, `region`, `vcpus`, `memory`, `expiresAt` **[types]**) | Sandboxes page; session header chip ("☁ Vercel · iad1 · 21 h left") |
+| Live CPU, memory, disk | **`harden.stats`**: the runner reads its own cgroup and `/proc` every 15 s while someone looks, over the link | Sandboxes page; the chip's tooltip. The same on Docker and every cloud backend |
+| Active CPU, wall time, network per run | Vercel after each run (`activeCpuUsageMs`, `networkTransfer`, `duration`), cumulative per sandbox **[types]** | Compute ledger, reports |
+| Cost | Usage × the dated price table in contracts (`HARDEN_SANDBOX_PRICES`, with `asOf` and the source URL, like `ModelPrice`): active CPU + memory GB-hours + creations + snapshot GB-months | Ledger (`estimated`), Sandboxes page, reports, budgets |
+| Runner log | `logs()` of the runner's own command (stderr), scrubbed | Sandboxes page › a sandbox › Log |
+| Stop reasons | `stopReason` (`timeout`, `error`, …) **[types]** | The session's timeline ("The sandbox reached its 24 h run cap and was resumed") |
+| Webhooks | Not used: they need a public endpoint | — |
+| Policy events | Each egress change, injected-credential rule set and removed, blocked setup host | The session's timeline and `<home>/logs/harden-sandboxes.log` (names and hosts, never values) |
+| Traces | **Not exported.** The transcript, tool calls and checkpoints stay in CodeHarden's own database, as for local sessions; prompts, code excerpts and model output never go to a provider's trace store. An OpenTelemetry export is "Later" and the owner's decision, since it would ship private code off this computer | — |
+
+### 10.3 The compute ledger and budgets
+
+- `ComputeUsageEntry`: `backend`, `recordId`, `sessionId`, `projectId`, `source` (upstream's `UsageSource`), `runStartedAt`, `runEndedAt`, `wallMs`, `activeCpuMs`, `memoryGbHours`, `ingressBytes`, `egressBytes`, `costUsd`, `costSource` (`estimated` from reported usage, or `estimated-live` while a run is open: wall time × memory, CPU unknown), `priceAsOf`.
+- Stored in `<home>/harden-sandboxes.db` (its own schema version table; added to backups through one call site). One row per finished run, plus one open row updated each minute.
+- **Reports** (Usage page): a "Compute" column beside tokens, labelled estimated, per session, project and source. **Budgets** (daily, monthly, per project) and **factory limits** count compute with tokens (one call site in each check). **Spending caps** per backend (§14, question 3) stop new starts and stop idle sandboxes when reached.
+
+### 10.4 Dev servers and public preview URLs
+
+- **In the sandbox**: the dev preview command (only from `<home>/dev-preview.json`, as `docs/dev-preview.md` rules) is started **by the runner in the sandbox** through `starter.ts`, never from the repository or an agent. Upstream's dev preview runs processes on the server's machine and treats a session without `worktreePath` as ineligible; the fork adds a runner-side process (`harden.preview.start/stop`, the same process-family rules as `process-table.ts`) and the browser panel opens it on the sandbox's `localhost`. The Dev Servers page lists it with its backend; its stop is the owning switch's own off path.
+- **Public URL (opt-in, per preview, this computer only)**: the runner starts a small token gate on a port the sandbox exposes (`openPort`), forwarding to the dev server on `localhost`. The URL carries a random token once (`?t=`), which the gate turns into an HttpOnly cookie; anything without it gets 401. The token is per preview, shown once, revoked when the preview stops. Vercel offers no auth on port URLs **[docs]**, so the gate is the protection. **Needs the owner's decision** (§14, question 4).
+
+## 11. Relation to upstream
+
+| Upstream piece | Fork does | Expected conflict | Offer upstream? |
+|---|---|---|---|
+| 4a `ExecutionBackend`, `SandboxService` | Implements the interface; wraps the service (one line in `container.ts`) | Upstream making `SandboxService` multi-backend (its phase 6) changes the methods the wrapper calls: the sync PR adapts the wrapper | **Yes**: a small PR making `SandboxService` take several backends and `SandboxRef` a union would serve Upstash and remove the wrapper |
+| Backend enums | Spreads fork ids | Upstream adding `upstash-box` to `ProjectExecutionBackend` touches the same line | No (fork ids) |
+| 4b provider credentials | Builds env-only delivery as `harden.credentials` (§9.2) | None textually; when upstream ships `runner.credentials`, a follow-up on `harden` moves to it and deletes the fork's | **Yes**, the env-only part (mode 1) needs no decision on `agent-execution.md` |
+| `agent-execution.md` | Uses mode 1 only; no per-session homes, no broker, no file logins | None | It stays upstream's proposal; the fork adopts the broker when upstream builds it |
+| 5 picker, Settings › Runners | Builds "Runs on" and the Sandboxes page in fork files; `hardenPlacement` on the start request | Upstream's own per-session field and picker: the sync keeps one picker that reads upstream's field, and the Sandboxes page lists upstream's runners | **Yes**, the per-session override field |
+| 6 Upstash Box | Nothing; the neutral layer could carry it | None | — |
+| 7 lifecycle, `compute` rows | Lifecycle for cloud backends; compute ledger in its own file | Upstream's `compute` rows in the usage ledger: the fork then writes there and drops its file (a migration step in that sync) | Later, once both exist |
+| 8 self-hosting guide | Nothing | None | — |
+
+**Rules kept.** Contracts first; files under ~400 lines; capabilities, not ids; heavy UI on demand (the Sandboxes page is a lazy route); events append-only (runner lifecycle uses upstream's existing `runner.*` events, so no new event type); the dev preview and Secure Foundation rules in `AGENTS.md`; every new call site in `CALL_SITES`.
+
+## 12. No loss of function
+
+Legend: ✓ works as today · ≈ works differently (how) · ✗ not possible (why → decision or phase).
+
+| Feature | This computer | Docker (upstream 4a) | Vercel Sandbox | Cloudflare |
+|---|---|---|---|---|
+| Transcript streaming | ✓ | ✓ over the link | ≈ over the link through Vercel's API; latency measured in §13 | ≈ over a WebSocket to the user's Worker (§6.2) |
+| Approvals, questions | ✓ | ✓ | ✓ | ✓ |
+| Steering, interrupt | ✓ | ✓ | ✓ | ✓ |
+| Plan mode | ✓ | ✓ | ✓ | ✓ |
+| Resume | ✓ | ✓ same container | ≈ across stops: runner restarts, provider resume (§5.3) | ≈ from the last snapshot or R2 backup; work since an unplanned host restart is lost (§6.3) |
+| Fork a session | ✓ | ✗ clone runners refuse it (upstream §9.1); substitute: a new session on the branch (C10) | ✗ same; later: `Sandbox.fork` **[types]** with a reset journal ("Later") | ✗ same; later from a snapshot |
+| Checkpoints, diffs | ✓ | ✓ | ✓ | ✓ |
+| Files panel | ✓ | ✓ `fs.*` | ✓ `fs.*` | ✓ |
+| Terminals | ✓ | ✓ | ≈ lost at a stop or run cap; reopened after | ≈ as Vercel |
+| Browser panel | ✓ native views in the desktop app | ≈ screencast; the image has no Chromium yet (upstream) | ≈ screencast; Chromium in the snapshot | ≈ as Vercel |
+| Dev preview, Dev Servers page | ✓ | ✗ upstream treats it as ineligible → fork's runner-side preview (C5) works for Docker too | ≈ runner-side in the sandbox (C5); public URL opt-in (C9) | ≈ as Vercel |
+| MCP tools (`share_to_chat`, `attach_evidence`, `generate_image`, `browser_screenshot`, `report_progress`, `ask_user`, …) | ✓ | ✓ through `WorkspaceFs` and MCP over the link; `share_to_chat` from the temp folder isn't offered (upstream §10) | ✓ same | ✓ |
+| `create_pull_request`, GitHub tools | ✓ | ✓ brokered push; no `gh` for agents | ✓ same | ✓ |
+| Setup scripts, `.codeden/project.json` | ✓ | ✓ in the clone | ✓ in the clone; tools the user installed on their machine aren't there | ✓ |
+| Package install scripts | ✓ | ≈ off for factory and automation sessions (§9.6) | ≈ same | ≈ same |
+| Agents' web access (fetching docs, searching) | ✓ | ✓ open (no policy on Docker) | ≈ GitHub, registries and provider APIs only by default; "Open internet" or added hosts per project (§9.3) | ≈ same, through the Worker |
+| User-level agent config (memory, skills, MCP servers, hooks) | ✓ | ✗ empty provider homes → upstream `agent-execution.md` issue 2 | ✗ same; the picker says so; adopted when upstream builds it | ✗ same |
+| Project-level agent config (`.claude/`, `AGENTS.md` in the repo) | ✓ | ✓ | ✓ | ✓ |
+| Providers that need credentials | ✓ | ✗ refused until 4b → C6 | ≈ env credentials (C6), or injected keys (C8) | ≈ C6 |
+| Subscription logins (Codex `auth.json`) | ✓ | ✗ | ✗ needs upstream's broker; API keys or `setup-token` instead (§14 q1) | ✗ |
+| Automations | ✓ | ✓ follow the project's backend | ✓ follow the project's backend; compute counted | ✓ |
+| Factory builder, reviewer sessions | ✓ | ✓ | ✓ follow the project's backend; caps queue; compute in factory limits | ✓ |
+| Orchestrator, PMs, utility model, image engine via Codex | ✓ | stay home | stay home | stay home |
+| Usage and budgets | ✓ tokens | ✓ tokens | ≈ tokens + compute (C4, C7) | ≈ |
+| Archive with the unpushed-work check | ✓ | ✓ | ✓ (a stopped sandbox is resumed to check) | ≈ started from its snapshot to check; nothing is deleted when it can't be |
+| Secure Foundation | ✓ server-side | ✓ unchanged | ✓ unchanged (it never runs in a sandbox) | ✓ |
+| Local-only projects | ✓ | ✗ need GitHub → upstream "Later" (git bundles) | ✗ same; picker says why | ✗ |
+| Windows-native projects | ✓ | ✗ Linux only | ✗ Linux x64 | ✗ |
+| Offline | ✓ | ✓ once the image is built | ✗ needs the internet | ✗ |
+| Voice, notifications, inbox, search | ✓ server-side | ✓ | ✓ | ✓ |
+
+## 13. Manual checks (later, with the owner's account)
+
+`apps/server/scripts/harden-vercel-check.ts` (not in CI), run by the owner with their own token, against a throwaway project: prepare the snapshot; start a Fake session in a sandbox; measure the link's round trip and throughput (1,000 small frames, one 4 MiB `fs.read`); check `logs()` is live; run a terminal and the browser; stop and resume (journal and clone kept, runner restarted, session resumed); a forced run cap; Delete with and without unpushed work; the sweep; then grep the sandbox's env, the snapshot's files, the runner log and CodeHarden's logs and events for the token and the keys. With the owner's agreement, a second pass checks credential injection with a real CLI (does it trust the per-sandbox CA). It records the results in this document: round trip, plan detection, which managed image, whether list results return injected header values.
+
+## 14. The owner's decisions (2026-11-28)
+
+1. **API keys or subscription logins for Claude and Codex in cloud sandboxes?** **Decided by the owner (2026-11-28) for Claude:** the subscription token (`CLAUDE_CODE_OAUTH_TOKEN`) is the default when one is available, the API key the alternative, and the default when there is none (§9.2 says how "available" is found). Codex stays on API keys: no copied subscription logins until upstream's broker exists (rotating refresh tokens break copies). DESIGN §21's risk on subscription terms applies.
+2. **Credential injection at Vercel's proxy?** **Decided by the owner (2026-11-28), as recommended:** **yes, for API keys once §13 confirms the CLIs trust the CA, and for the brokered GitHub token from the start** (git uses the system CA store, and the rule lives only for one operation); it keeps both out of the agent's reach, at the price of handing them to Vercel's sandbox policy. Until then, delivery over the link.
+3. **Spending caps.** **Decided by the owner (2026-11-28), as recommended:** a **monthly cap per backend (default $20, Vercel Pro's included credit)** and a per-session hourly warning; at the cap no new sandboxes start and idle ones stop. Hobby needs none (it pauses itself).
+4. **Public preview URLs.** **Decided by the owner (2026-11-28), as recommended:** **allow opt-in per preview, this computer only, behind the token gate**; off by default; never for factory or automation sessions.
+5. **Switching a running session** (§8.3). **Decided by the owner (2026-11-28), as recommended:** **"next session" by default, plus the handoff**; no true move.
+6. **Cloudflare's Worker** (§6). **Decided by the owner (2026-11-28), as recommended:** B if §13 shows Cloudflare Access passes WebSockets, else A (§6.2).
+7. **Offer upstream** three general pieces this plan otherwise builds as fork-only workarounds (§11)? They are: `SandboxService` driving several backends (with `SandboxRef` as a union), so the fork needs no wrapper around it; a per-session "where it runs" field on the start request, so the picker uses upstream's field instead of a fork one; and env-only provider credential delivery (`runner.credentials`), so upstream's Docker and the fork's cloud backends share one mechanism. Each is something upstream's own phases 5–7 need anyway. If upstream merges them, later syncs bring them in and the fork deletes its duplicate instead of resolving conflicts against upstream's version. **Decided by the owner (2026-11-28), as recommended:** **yes**, as three small pull requests to `leonvanzyl/codeden`, prepared on branches by the fork and sent only with the owner's approval (outward-facing). If upstream declines one, the fork keeps its seam for it and nothing in this plan changes.
+8. **Vercel plan.** **Decided by the owner (2026-11-28), as recommended:** **Pro for real use**; Hobby works for a trial with 45-minute runs.
+9. **Outbound network by default** (§9.3). **Decided by the owner (2026-11-28), as recommended:** **restricted** (GitHub, package registries, provider APIs, added hosts), "Open internet" per project. It costs agents' general web access in sandboxes, a visible loss against a local session, in exchange for keeping a private repository from being sent anywhere.
+10. **A GitHub App for narrower tokens and signed commits** (§9.5)? **Decided by the owner (2026-11-28), as recommended:** **later, on request**: it means creating and installing an app and holding its private key, and option A with injection already keeps the token out of the sandbox.
+
+## 15. Phased plan
+
+Each phase is one pull request into `harden`, well under 5,000 changed lines, written as an issue draft in **[codeharden-cloud-sandboxes-phases.md](codeharden-cloud-sandboxes-phases.md)**. C1–C5 need no account and no decision; everything testable runs in `pnpm test` with the Fake provider and the scripted fake driver, no network and no real timers.
+
+| Phase | What | Depends on | Needs the owner |
+|---|---|---|---|
+| C1 | Neutral layer, contracts, wrapper, scripted fake backend | this plan | nothing |
+| C2 | Settings › Sandboxes | C1 | nothing |
+| C3 | "Runs on" picker | C2 | nothing |
+| C4 | Lifecycle, live stats, compute ledger | C3 | nothing (question 3 decided) |
+| C5 | Dev preview in sandboxes | C1 (C4) | nothing |
+| C6 | Provider credentials, branch-only pushes, install scripts | C2 | nothing more (question 1 decided) |
+| C7 | Vercel Sandbox backend, restricted egress | C4, C6 | a Vercel account and token for the manual check |
+| C8 | GitHub token and API keys injected at Vercel's proxy | C7 | nothing more (question 2 decided) |
+| C9 | Public preview URLs | C5, C7 | nothing more (question 4 decided) |
+| C10 | Continue a running session elsewhere | C3 | nothing more (question 5 decided) |
+| C11 | Cloudflare backend | C7 | a Workers Paid account and a deploy (question 6 decided) |
+
+## 16. Sources
+
+All read on 2026-11-28. No account was created, no credential used, no provider API called; the packages were downloaded from the npm registry and their type definitions read, nothing was installed or run.
+
+**Vercel Sandbox**
+- `@vercel/sandbox` **5.0.0** (npm `latest`, published 2026-11-25), type definitions: `dist/sandbox.d.ts` (create, get, fork, list, persistence, tags, ports, regions, usage getters, `update`, `delete`), `dist/session.d.ts` (`runCommand` with `stdin`, `detached`, `timeoutMs`; `openInteractive`; `extendTimeout`; `snapshot`; `activeCpuUsageMs`, `networkTransfer`), `dist/command.d.ts` (`writeStdin`, `closeStdin`, `logs`, `kill`, `wait`), `dist/api-client/api-client.d.ts` (`writeCommandStdin` with `offset`), `dist/network-policy.d.ts`, `dist/snapshot.d.ts`, `dist/constants.d.ts` (managed images, regions, stop reasons), `dist/utils/get-credentials.d.ts`, `dist/proxy.d.ts`.
+- https://vercel.com/docs/sandbox · https://vercel.com/docs/sandbox/pricing · https://vercel.com/docs/sandbox/concepts/persistent-sandboxes · https://vercel.com/docs/sandbox/concepts/firewall · https://vercel.com/docs/sandbox/concepts/images · https://vercel.com/docs/sandbox/concepts/authentication · https://vercel.com/docs/sandbox/concepts/regions · https://vercel.com/docs/sandbox/concepts/security · https://vercel.com/docs/sandbox/lifecycle-webhooks · https://vercel.com/docs/sandbox/cli-reference · https://vercel.com/docs/sandbox/examples/expose-a-port · https://vercel.com/kb/guide/vercel-sandbox-duration-and-persistence · https://vercel.com/changelog/vercel-sandbox-can-now-run-for-up-to-24-hours
+
+**Cloudflare**
+- `@cloudflare/sandbox` **1.0.3** (npm `latest`), `dist/index.d.mts` (`Files`, `S3Mount`, `DirectoryBackup`); `@cloudflare/workers-types` **5.20261128.1**, `index.d.ts` (`Container`, `ContainerExecOptions`, `ExecProcess`, `ContainerStartupOptions`, `snapshotContainer`, `setInactivityTimeout`, `interceptOutboundHttp(s)`).
+- https://developers.cloudflare.com/containers/api/durable-object-container/ · https://developers.cloudflare.com/sandbox/commands/open-a-terminal-in-the-browser/ · https://developers.cloudflare.com/sandbox/manage/list-sandboxes/ · https://developers.cloudflare.com/containers/guides/ssh/ · https://developers.cloudflare.com/sandbox/concepts/lifetime/ · https://developers.cloudflare.com/containers/faq/ · https://developers.cloudflare.com/sandbox/previews/ · https://developers.cloudflare.com/sandbox/commands/follow-a-background-process/ · https://developers.cloudflare.com/containers/pricing/ · https://developers.cloudflare.com/sandbox/concepts/security/ · https://developers.cloudflare.com/sandbox/reference/directory-backups/ · https://developers.cloudflare.com/containers/platform-details/limits/ · https://developers.cloudflare.com/changelog/product/containers/ · https://developers.cloudflare.com/containers/platform-details/architecture/ · https://developers.cloudflare.com/containers/guides/image-management/ · https://developers.cloudflare.com/sandbox/get-started/build-a-coding-agent-runner/ · https://developers.cloudflare.com/sandbox/sdk/migrate/changes-in-1-0/ · https://developers.cloudflare.com/cloudflare-one/identity/service-tokens/ · https://developers.cloudflare.com/durable-objects/platform/pricing/ · https://developers.cloudflare.com/analytics/graphql-api/tutorials/querying-container-metrics/ · https://developers.cloudflare.com/containers/configuration/scheduling-policy/ · https://developers.cloudflare.com/containers/platform-details/placement/ · https://github.com/cloudflare/sandbox-sdk/releases
+
+**CodeHarden and upstream**
+- `docs/remote-runners.md`, `docs/agent-execution.md`, `docs/DESIGN.md` §3, §4.2, §15, §15.2; `packages/contracts/src/execution.ts`, `runners.ts`, `usage.ts`; `apps/server/src/execution/backend.ts`, `sandboxes.ts`; `apps/server/src/runner/transport-exec.ts`; `apps/server/src/services/secrets.ts`, `services/dev-preview/eligibility.ts`; `apps/web/src/routes/settings.tsx`, `components/composer/`; `scripts/harden/upstream-drift.test.mjs` (`CALL_SITES`), all at `harden` 4448078fc.
+
+**Not verified** (each is a step of §13 or a phase's acceptance): the Vercel link's round trip and whether `logs()` streams live; how the plan is detected; whether a Vercel token can be limited below a team; whether injected header values come back in list results; whether each agent CLI trusts Vercel's per-sandbox CA; that the restricted policy refuses an unlisted host and how exact names treat subdomains; whether commits a user token makes through GitHub's API are marked verified; which managed image is the better base; on Cloudflare, Chromium and node-pty in the image, the deploy token's scopes, Cloudflare Access with WebSockets, and the year of the 1.0.x release dates.
