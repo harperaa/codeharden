@@ -157,5 +157,28 @@ export async function inspectGit(
   } catch {
     // No hooks folder: no hooks.
   }
-  return { config, hooks, truncated };
+  const pushBytes = command.branch ? await pushSize(command.cwd, command.branch) : null;
+  return { config, hooks, truncated, pushBytes };
+}
+
+/**
+ * The on-disk size of what a push of `branch` would send: the objects reachable from it that no
+ * `origin` remote-tracking ref reaches (final review, I-A). It only sizes the push's window; null
+ * when git can't say (an older git, no such branch).
+ */
+async function pushSize(cwd: string, branch: string): Promise<number | null> {
+  try {
+    const out = await git(cwd, [
+      "rev-list",
+      "--objects",
+      "--disk-usage",
+      `refs/heads/${branch}`,
+      "--not",
+      "--remotes=origin",
+    ]);
+    const bytes = Number.parseInt(out.stdout.toString("utf8").trim(), 10);
+    return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+  } catch {
+    return null;
+  }
 }

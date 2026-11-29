@@ -357,7 +357,8 @@ describe("I3: snapshot storage is booked, never as zero", () => {
     // 30 days of November for each of the two snapshots.
     expect(written).toBe(60);
     const rows = l.db.rows({ backend: "vercel-sandbox" });
-    const disk = rows.filter((r) => r.runId.startsWith("storage:snap_disk:"));
+    // A sandbox's snapshots are one row a day, by the sandbox (final review, minor 8).
+    const disk = rows.filter((r) => r.runId.startsWith(`storage:${ref.container}:`));
     expect(disk).toHaveLength(30);
     expect(disk.reduce((a, r) => a + r.costUsd, 0)).toBeCloseTo(0.4, 2);
     expect(rows.some((r) => r.runId.includes("snap_forged"))).toBe(false);
@@ -366,7 +367,8 @@ describe("I3: snapshot storage is booked, never as zero", () => {
     // The month the cap counts includes it; booking again adds nothing twice.
     const before = l.capMonth("vercel-sandbox").usd;
     expect(before).toBeGreaterThan(0.4);
-    expect(await bookStorage({ ledger: l, now: () => NOW }, backend)).toBe(2);
+    // Today's rows are only written again when more is stored than they say.
+    expect(await bookStorage({ ledger: l, now: () => NOW }, backend)).toBe(0);
     expect(l.capMonth("vercel-sandbox").usd).toBeCloseTo(before, 6);
   });
 });

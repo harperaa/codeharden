@@ -155,6 +155,16 @@ export class ProviderSignIn {
     return this.deps.store.delivery(provider);
   }
 
+  /** When a real turn showed this option's key swapped at the proxy (minor 3); null until then. */
+  swapSeenAt(provider: string, option: string): string | null {
+    return this.deps.store.swapSeenAt(provider, option);
+  }
+
+  /** A real turn showed it: recorded once per stored key. */
+  swapSeen(provider: string, option: string, at: string): void {
+    this.deps.store.swapSeen(provider, option, at);
+  }
+
   /** Choose how the provider's key is delivered. This computer only (the route checks). */
   setDelivery(provider: string, mode: HardenKeyDelivery): void {
     const spec = this.spec(provider);
@@ -218,6 +228,7 @@ export class ProviderSignIn {
             reason: "No backend here can inject keys at its proxy",
             note: null,
             backends: [],
+            swapSeenAt: null,
           },
         };
       }),

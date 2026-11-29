@@ -6,7 +6,11 @@ import {
   HardenKeyDeliveryView,
   HardenPolicyApplied,
 } from "./harden-sandboxes-proxy";
-import { HardenGitPushCommand, HardenGitPushResult } from "./harden-sandboxes-push";
+import {
+  HardenGitPushCommand,
+  HardenGitPushResult,
+  HardenPushBranch,
+} from "./harden-sandboxes-push";
 
 /**
  * Provider sign-in for sandboxes (`docs/codeharden-cloud-sandboxes.md` §9.2, cloud sandboxes
@@ -223,6 +227,11 @@ export const HardenSignInFile = z.object({
       storedAt: z.record(z.string(), Timestamp).default({}),
       /** How its API key reaches a sandbox that can inject (C8): over the link by default. */
       delivery: HardenKeyDelivery.default("link"),
+      /**
+       * Per option, when a real turn with its key at the proxy got the model's answer (final
+       * review, minor 3): the swap, seen working. Reset when the key is stored again.
+       */
+      swapSeenAt: z.record(z.string(), Timestamp).default({}),
     }),
   ),
 });
@@ -340,6 +349,11 @@ export const HardenSignInCheckCommand = z.object({
 export const HardenGitInspectCommand = z.object({
   name: z.literal("harden.git.inspect"),
   cwd: z.string().min(1).max(4096),
+  /**
+   * The branch about to be pushed: the runner also says how many bytes of objects it holds that
+   * `origin` doesn't have yet (`pushBytes`), which sizes the push's window (final review, I-A).
+   */
+  branch: HardenPushBranch.optional(),
 });
 
 /** One entry of a clone's effective git configuration, as `git config --list --show-scope` gives it. */
@@ -387,6 +401,12 @@ export const HardenSandboxRunnerCommandResults = {
      * couldn't finish. The push rule refuses then: what it couldn't read can't be checked.
      */
     truncated: z.boolean(),
+    /**
+     * With `branch`: the on-disk size of the objects reachable from it that no `origin` ref
+     * reaches; null when git couldn't say (or no branch was named). Only sizes the window: a
+     * bigger number gives a longer one, never a refusal.
+     */
+    pushBytes: z.int().nonnegative().nullable().optional(),
   }),
   "harden.git.push": HardenGitPushResult,
 } as const;

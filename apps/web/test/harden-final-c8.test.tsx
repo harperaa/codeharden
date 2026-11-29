@@ -1,0 +1,123 @@
+import type { HardenProviderSignIn } from "@codeden/contracts";
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ProjectProtection } from "@/components/harden/sandboxes/branch-protection";
+import { KeyDeliveryRow } from "@/components/harden/sandboxes/key-delivery";
+import { SandboxLimitsSection } from "@/components/harden/sandboxes/limits-section";
+import { SandboxesPage } from "@/components/harden/sandboxes/page";
+import type { CodeDenClient } from "@/lib/api";
+import { createMockClient } from "@/lib/api/mock";
+import { mockHardenSandboxesApi, mockLiveSandbox } from "@/lib/api/mock/harden-sandboxes";
+import { mockProtection } from "@/lib/api/mock/harden-sign-in";
+import { renderWithClient } from "./utils";
+
+/**
+ * The final review's C8 findings on the page: a sandbox that must stop, one known by its label
+ * only and an unreadable book are shown (I-B, minor 7); key delivery says a key at the proxy can
+ * still be used and when the swap was seen (minors 3, 4); the project's protection has a line on
+ * other branches and tags, and the limits name the push window as it is (I-A).
+ */
+
+vi.mock("sonner", () => ({
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
+}));
+
+type Api = CodeDenClient["hardenSandboxes"];
+const clientWith = (api: Partial<Api>) => {
+  const client = createMockClient();
+  return { ...client, hardenSandboxes: { ...mockHardenSandboxesApi(), ...api } };
+};
+
+describe("the live list (I-B, minor 7)", () => {
+  it("shows a sandbox that must stop, one known by its label only, and an unreadable book", async () => {
+    const since = "2026-11-29T10:00:00.000Z";
+    const sandboxes = async () => ({
+      remote: false,
+      sandboxes: [
+        mockLiveSandbox({
+          name: "ch-held",
+          mustStop: {
+            reason: "A credential rule at Vercel Sandbox's proxy couldn't be confirmed removed",
+            since,
+            attempts: 2,
+          },
+        }),
+        mockLiveSandbox({ name: "ch-label-only", suspect: true }),
+      ],
+      problems: [],
+      unreadableBooks: [{ backendLabel: "Vercel Sandbox", since }],
+    });
+    renderWithClient(<SandboxesPage />, clientWith({ sandboxes }), { withRouter: true });
+    const rows = await screen.findAllByTestId("sandbox-row");
+    const held = within(rows.find((r) => r.dataset.name === "ch-held") as HTMLElement);
+    expect(held.getByTestId("sandbox-row-must-stop").textContent).toMatch(
+      /Must stop: A credential rule .* couldn't be confirmed removed\. Its stop isn't confirmed yet \(tried 2 times; tried again every minute\)/,
+    );
+    const suspect = within(rows.find((r) => r.dataset.name === "ch-label-only") as HTMLElement);
+    expect(suspect.getByTestId("sandbox-row-suspect").textContent).toMatch(/label only/);
+    expect(screen.getByTestId("sandbox-live-unreadable-book").textContent).toMatch(
+      /Vercel Sandbox: the list of sandboxes this install made couldn't be read/,
+    );
+  });
+});
+
+describe("key delivery at the proxy (minors 3 and 4)", () => {
+  const provider = (swapSeenAt: string | null) =>
+    ({
+      provider: "claude",
+      label: "Claude Code",
+      delivery: {
+        mode: "proxy",
+        proxy: "available",
+        reason: null,
+        note: "Checked with Claude Code 2.1.332: it trusts the proxy's certificate. Confirmed that requests go through the proxy; the swap itself is confirmed on your first real turn, and shown here then.",
+        backends: ["Vercel Sandbox"],
+        swapSeenAt,
+      },
+    }) as unknown as HardenProviderSignIn;
+
+  it("says the key can still be used, and that the swap waits for a real turn", () => {
+    renderWithClient(
+      <KeyDeliveryRow provider={provider(null)} remote={false} />,
+      createMockClient(),
+    );
+    const row = screen.getByTestId("key-delivery");
+    expect(row.textContent).toMatch(/can't read the key,\s*but it can still use it/);
+    expect(screen.getByTestId("key-delivery-reason").textContent).toMatch(
+      /the swap itself is confirmed on your first real turn/,
+    );
+    expect(screen.queryByTestId("key-delivery-swap-seen")).toBeNull();
+  });
+
+  it("shows when a real turn showed the swap", () => {
+    renderWithClient(
+      <KeyDeliveryRow provider={provider("2026-11-29T10:00:00.000Z")} remote={false} />,
+      createMockClient(),
+    );
+    expect(screen.getByTestId("key-delivery-swap-seen").textContent).toMatch(
+      /The swap was seen working on a real turn/,
+    );
+  });
+});
+
+describe("the push window on the page (I-A)", () => {
+  it("the project's protection has a line on other branches and tags", async () => {
+    const client = clientWith({ protection: async () => mockProtection() });
+    renderWithClient(<ProjectProtection projectId="p-storefront" />, client);
+    const line = await screen.findByTestId("project-protection-other-refs");
+    expect(line.textContent).toMatch(
+      /Other branches: not protected by a ruleset\. Tags: not protected by a ruleset\./,
+    );
+    expect(line.textContent).toMatch(/any branch or tag of this repository/);
+  });
+
+  it("the limits say what the rule limits and what it doesn't, never 'only the own branch'", () => {
+    renderWithClient(<SandboxLimitsSection />, createMockClient());
+    const text = screen.getByTestId("sandbox-limits").textContent ?? "";
+    expect(text).toMatch(/the GitHub token works for any branch or tag of the repository/);
+    expect(text).toMatch(/holds the session with a security notice/);
+    expect(text).toMatch(/Rulesets on every branch and tag/);
+    expect(text).toMatch(/can't be read, but it can be used/);
+    expect(text).not.toMatch(/a few seconds later/);
+  });
+});

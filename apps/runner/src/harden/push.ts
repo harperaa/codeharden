@@ -47,7 +47,12 @@ interface Ran {
 }
 
 /** Run git with exactly `env`; never throws for an exit code; kills the tree on timeout. */
-function runGit(cwd: string, args: string[], env: Record<string, string>): Promise<Ran> {
+function runGit(
+  cwd: string,
+  args: string[],
+  env: Record<string, string>,
+  timeoutMs = PUSH_TIMEOUT_MS,
+): Promise<Ran> {
   return new Promise((resolve, reject) => {
     const child = spawn("git", args, {
       cwd,
@@ -60,7 +65,7 @@ function runGit(cwd: string, args: string[], env: Record<string, string>): Promi
     const timer = setTimeout(() => {
       timedOut = true;
       if (child.pid !== undefined) void killTree(child.pid, 200);
-    }, PUSH_TIMEOUT_MS);
+    }, timeoutMs);
     child.stdout.on("data", () => undefined);
     child.stderr.on("data", (d: Buffer) => err.push(d));
     child.once("error", (error) => {
@@ -145,7 +150,9 @@ export async function hardenPush(
       url,
       `${commit}:${ref}`,
     ];
-    const pushed = await runGit(scratch, args, env);
+    // The push's own window (final review, I-A): the server sized it to the push and removes
+    // the token's rule at the proxy once it ends; git is killed past it.
+    const pushed = await runGit(scratch, args, env, command.timeoutMs ?? PUSH_TIMEOUT_MS);
     if (pushed.code !== 0) {
       const why = scrubCredential(pushed.stderr, credential) || "no output";
       throw new CommandError("git_failed", `git push failed (${pushed.code}): ${why}`);

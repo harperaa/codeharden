@@ -13,10 +13,34 @@ export interface ProtectionApi {
   branchProtected(owner: string, repo: string, branch: string): Promise<boolean | null>;
   branchRules(owner: string, repo: string, branch: string): Promise<string[] | null>;
   classicSignatures(owner: string, repo: string, branch: string): Promise<boolean | null>;
+  /**
+   * The repository's active rulesets (final review, I-A): each one's target, whether it covers
+   * every ref of that kind, and its rule types. Null when they can't be read.
+   */
+  rulesets?(owner: string, repo: string): Promise<RulesetSummary[] | null>;
+}
+
+/** One active ruleset, as the protection reader judges it. */
+export interface RulesetSummary {
+  target: string;
+  /** Its include list names every branch or tag (`~ALL`, `refs/heads/*`, `refs/tags/*`). */
+  coversAll: boolean;
+  rules: string[];
 }
 
 /** Rules that keep a direct push off the branch: a pull request is required, or updates are. */
 const GUARDING_RULES = new Set(["pull_request", "update"]);
+
+/** Rules that keep a ref from being moved, forced or deleted by a push. */
+const REF_RULES = new Set(["update", "non_fast_forward", "deletion", "creation", "pull_request"]);
+
+/** Whether an active ruleset of `target` covers every ref of its kind with a guarding rule. */
+export function refsGuarded(sets: RulesetSummary[] | null, target: "branch" | "tag") {
+  if (sets === null) return null;
+  return sets.some(
+    (s) => s.target === target && s.coversAll && s.rules.some((r) => REF_RULES.has(r)),
+  );
+}
 
 /**
  * Each project's default branch protection, read once per project and kept in memory until a
@@ -74,6 +98,7 @@ export class RepoProtectionReader {
         protected: null,
         signaturesRequired: null,
         error: "GitHub isn't connected",
+        otherRefs: null,
       };
       return none;
     }
@@ -90,12 +115,14 @@ export class RepoProtectionReader {
       let signed: boolean | null = rules?.includes("required_signatures") ? true : null;
       if (signed === null && classic) signed = await api.classicSignatures(owner, repo, branch);
       if (signed === null && rules !== null && classic === false) signed = false;
+      const sets = api.rulesets ? await api.rulesets(owner, repo).catch(() => null) : null;
       result = {
         ...base,
         defaultBranch: branch,
         protected: isProtected,
         signaturesRequired: signed,
         error: null,
+        otherRefs: { branches: refsGuarded(sets, "branch"), tags: refsGuarded(sets, "tag") },
       };
     } catch (error) {
       result = {
@@ -104,6 +131,7 @@ export class RepoProtectionReader {
         protected: null,
         signaturesRequired: null,
         error: errorMessage(error).slice(0, 2000),
+        otherRefs: null,
       };
     }
     this.cache.set(project.id, result);
@@ -148,6 +176,29 @@ export function octokitProtectionApi(
         async (o) =>
           (await o.rest.repos.getCommitSignatureProtection({ owner, repo, branch })).data.enabled,
       ).catch(() => null),
+    rulesets: (owner, repo) =>
+      run(async (o) => {
+        const listed = (
+          await o.rest.repos.getRepoRulesets({ owner, repo, per_page: 100, includes_parents: true })
+        ).data;
+        const out: RulesetSummary[] = [];
+        for (const set of listed.slice(0, 50)) {
+          if (set.enforcement !== "active") continue;
+          const full = (await o.rest.repos.getRepoRuleset({ owner, repo, ruleset_id: set.id }))
+            .data;
+          const include = full.conditions?.ref_name?.include ?? [];
+          const all = full.target === "tag" ? "refs/tags/*" : "refs/heads/*";
+          out.push({
+            target: full.target ?? "branch",
+            coversAll: include.some((p) => p === "~ALL" || p === all || p === `${all}*`),
+            rules: (full.rules ?? []).map((r) => r.type),
+          });
+        }
+        return out;
+      }).catch((error: unknown) => {
+        if (unreadable(error)) return null;
+        throw error;
+      }),
   };
 }
 
@@ -172,6 +223,19 @@ export interface OctokitLike {
         repo: string;
         branch: string;
       }): Promise<{ data: { enabled: boolean } }>;
+      getRepoRulesets(p: {
+        owner: string;
+        repo: string;
+        per_page?: number;
+        includes_parents?: boolean;
+      }): Promise<{ data: { id: number; enforcement: string }[] }>;
+      getRepoRuleset(p: { owner: string; repo: string; ruleset_id: number }): Promise<{
+        data: {
+          target?: string;
+          conditions?: { ref_name?: { include?: string[] } } | null;
+          rules?: { type: string }[];
+        };
+      }>;
     };
   };
 }

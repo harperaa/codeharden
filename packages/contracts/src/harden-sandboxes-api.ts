@@ -196,6 +196,22 @@ export const HardenLiveSandbox = z.object({
   stoppedBecause: z.string().nullable().default(null),
   /** Its backend keeps its runner's output, which the page shows on demand (C8). */
   runnerLog: z.boolean().default(false),
+  /**
+   * It must stop and its stop isn't confirmed yet (final review, I-B): a credential rule at the
+   * provider's proxy (or a public link's port) couldn't be confirmed removed, so it is stopped,
+   * and the stop is tried again every minute until the provider reports it stopped. Until then
+   * nothing is linked to it, resumed or sent through its rules. Absent or null otherwise.
+   */
+  mustStop: z
+    .object({ reason: z.string().max(2000), since: Timestamp, attempts: z.int().nonnegative() })
+    .nullable()
+    .optional(),
+  /**
+   * It carries this install's label but the server's book of the sandboxes it made couldn't be
+   * read, so it is treated as this install's (counted, stopped when not in use, never deleted
+   * unasked) rather than ignored (final review, minor 7). Absent: false.
+   */
+  suspect: z.boolean().optional(),
 });
 export type HardenLiveSandbox = z.infer<typeof HardenLiveSandbox>;
 
@@ -211,6 +227,15 @@ export const HardenLiveSandboxes = z.object({
   remote: z.boolean(),
   sandboxes: z.array(HardenLiveSandbox),
   problems: z.array(HardenSandboxListProblem),
+  /**
+   * Backends whose book of made sandboxes couldn't be read (final review, minor 7), with when
+   * that was found: their labelled sandboxes are treated as this install's until each is gone or
+   * known again from the server's own records. Absent: none.
+   */
+  unreadableBooks: z
+    .array(z.object({ backendLabel: z.string().min(1), since: Timestamp }))
+    .max(16)
+    .optional(),
 });
 export type HardenLiveSandboxes = z.infer<typeof HardenLiveSandboxes>;
 

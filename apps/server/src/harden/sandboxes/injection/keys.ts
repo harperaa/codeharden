@@ -37,7 +37,9 @@ export function keyDeliveryView(
   injectors: readonly string[],
 ): HardenKeyDeliveryView {
   const mode = signIn.delivery(provider);
-  const base = { mode, backends: [...injectors], note: null };
+  const current = signIn.choice(provider).option;
+  const swapSeenAt = current ? signIn.swapSeenAt(provider, current.id) : null;
+  const base = { mode, backends: [...injectors], note: null, swapSeenAt };
   if (injectors.length === 0) {
     return {
       ...base,
@@ -58,6 +60,33 @@ export function keyDeliveryView(
   }
   if (!spec.confirmed) return { ...base, proxy: "not_confirmed", reason: spec.note };
   return { ...base, proxy: "available", reason: null, note: spec.note };
+}
+
+/**
+ * A sandbox holding only a provider key's placeholder whose session got a model's answer since
+ * the rule was laid shows the proxy swapped it (final review, minor 3): the first such turn is
+ * recorded for the stored key, and the session's timeline says so. True when it was recorded now.
+ */
+export function noteSwapSeen(opts: {
+  signIn: ProviderSignIn;
+  provider: string;
+  /** When the key's rule was laid over the sandbox's policy (ms). */
+  laidAt: number;
+  /** The newest time a turn of the session reported output tokens (ms), or null. */
+  answeredAt: number | null;
+  now: number;
+  note: (message: string) => void;
+}): boolean {
+  const option = opts.signIn.choice(opts.provider).option;
+  if (!option || opts.answeredAt === null || opts.answeredAt < opts.laidAt) return false;
+  if (opts.signIn.swapSeenAt(opts.provider, option.id)) return false;
+  const spec = hardenProxyKey(opts.provider, option.id);
+  if (!spec || spec.swapSeen) return false;
+  opts.signIn.swapSeen(opts.provider, option.id, new Date(opts.now).toISOString());
+  opts.note(
+    `Your ${option.label} at the provider's proxy worked on this turn: the sandbox held only a placeholder, and the proxy swapped it for the key.`,
+  );
+  return true;
 }
 
 /** The rules that inject `value` for `spec`, each with the request that shows it is gone. */
@@ -119,6 +148,7 @@ export class ProxyKeys {
         if (option && value) {
           const placeholder = newPlaceholder();
           lane.keys = keyRules(spec, value, placeholder);
+          lane.keysLaidAt = Date.now();
           out = {
             ...Object.fromEntries(option.env.map((name) => [name, placeholder])),
             ...spec.trustEnv,

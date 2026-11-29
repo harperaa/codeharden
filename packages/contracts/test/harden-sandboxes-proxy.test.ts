@@ -19,6 +19,7 @@ describe("credentials at the provider's proxy (C8)", () => {
       reason: null,
       note: "Checked with Codex",
       backends: ["Vercel Sandbox"],
+      swapSeenAt: null,
     };
     expect(HardenKeyDeliveryView.parse(view)).toEqual(view);
     expect(SetHardenKeyDelivery.parse({ mode: "link" })).toEqual({ mode: "link" });

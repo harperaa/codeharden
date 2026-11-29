@@ -1,3 +1,4 @@
+import { PassThrough } from "node:stream";
 import {
   type BackendStatus,
   BackendStatusCode,
@@ -20,7 +21,7 @@ import {
   type SandboxSummary,
 } from "@codeden/contracts";
 import { BackendError, type ExecutionBackend } from "../../execution/backend";
-import type { ExecLinkConfig } from "../../runner/transport-exec";
+import type { ExecLinkConfig, LinkProcess } from "../../runner/transport-exec";
 import type { CreatedBook } from "./created-book";
 import type { CloudSandboxDriver } from "./driver";
 import { type DeadlineTimer, deadlineDriver, hardenDeadlineTimer } from "./driver-deadline";
@@ -63,6 +64,21 @@ export function sizeFor(sizes: SandboxSize[], cpus: number, memoryMb: number): S
 export function asBackendStatus(status: CloudBackendStatus): BackendStatus {
   const known = BackendStatusCode.safeParse(status.code);
   return { ...status, code: known.success ? known.data : "detect_failed" };
+}
+
+/** A link that is never made: it ends at once, its log saying why (a guard refused it). */
+function refusedLink(reason: string): LinkProcess {
+  const stdout = new PassThrough();
+  stdout.end();
+  const stderr = new PassThrough();
+  stderr.end(`${reason}\n`);
+  return {
+    stdin: new PassThrough(),
+    stdout,
+    stderr,
+    kill: () => undefined,
+    onExit: (listener) => queueMicrotask(() => listener(null)),
+  };
 }
 
 /** A cloud sandbox's state in upstream's terms (`SandboxState`); null when it is gone. */
@@ -235,7 +251,12 @@ export class CloudExecutionBackend implements ExecutionBackend {
     const home = this.driver.runnerHome(name);
     return {
       kind: "exec",
-      start: () => this.driver.exec(name, [SANDBOX_CLI, "runner-link", "--home", home]),
+      start: () => {
+        // Asked at every (re)connect, so a sandbox that must stop is never linked again.
+        const refused = this.linkRefused(name);
+        if (refused) return refusedLink(refused);
+        return this.driver.exec(name, [SANDBOX_CLI, "runner-link", "--home", home]);
+      },
     };
   }
 
@@ -243,9 +264,34 @@ export class CloudExecutionBackend implements ExecutionBackend {
     return sandboxState(await this.driver.get(this.ref(ref).container));
   }
 
+  /**
+   * Asked before a sandbox is resumed or linked (final review, I-B and C9's ports): a refusal
+   * throws, and nothing is resumed or linked. Each piece that must hold a sandbox back adds its
+   * own: a sandbox that must stop refuses both; a public link's port that couldn't be closed is
+   * closed before the resume.
+   */
+  readonly guards: {
+    /** Runs before every resume; throws to refuse it. */
+    beforeResume: Array<(name: string) => Promise<void>>;
+    /** Why a link to the sandbox may not be made now, or null. */
+    linkRefusal: Array<(name: string) => string | null>;
+  } = { beforeResume: [], linkRefusal: [] };
+
+  /** The first guard's reason a link to `name` may not be made now, or null. */
+  linkRefused(name: string): string | null {
+    for (const refusal of this.guards.linkRefusal) {
+      const why = refusal(name);
+      if (why) return why;
+    }
+    return null;
+  }
+
   /** Resume a stopped sandbox, then start its runner again: a resume brings back no process. */
   async start(ref: SandboxRef): Promise<void> {
     const { container: name } = this.ref(ref);
+    const refused = this.linkRefused(name);
+    if (refused) throw new BackendError(refused);
+    for (const guard of this.guards.beforeResume) await guard(name);
     await this.driver.resume(name);
     await this.driver.start(name, this.runnerCommand(name, this.opts.fake));
   }
@@ -282,10 +328,19 @@ export class CloudExecutionBackend implements ExecutionBackend {
     const book = this.opts.created;
     if (!book) return labelled;
     // A label is a tag anyone with the provider's project can set: only together with the
-    // server's own book of what it made (review of C7, M7).
-    book.adoptOnce(labelled.map((s) => s.name));
-    return labelled.filter((s) => book.has(s.name));
+    // server's own book of what it made (review of C7, M7), or the server's own runner records;
+    // while the book is suspect (unreadable once), every labelled one (final review, minor 7).
+    const names = labelled.map((s) => s.name);
+    book.adoptOnce(names);
+    book.reconcile(names, this.recordedNames?.() ?? []);
+    return labelled.filter((s) => book.owns(s.name));
   }
+
+  /**
+   * The sandbox names the server's own runner records hold on this backend (set with the
+   * lifecycle): only this server makes records, so they are this install's whatever the book says.
+   */
+  recordedNames: (() => string[]) | null = null;
 
   /**
    * The most an hour of a sandbox of `size` can cost in `region` (every vCPU busy, plus its

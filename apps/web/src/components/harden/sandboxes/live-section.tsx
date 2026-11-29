@@ -63,6 +63,18 @@ export function LiveSandboxesSection() {
             {p.backendLabel}: {p.message}
           </p>
         ))}
+        {data?.unreadableBooks?.map((b) => (
+          <p
+            key={b.backendLabel}
+            className="px-4 py-2 text-2xs text-status-waiting"
+            data-testid="sandbox-live-unreadable-book"
+          >
+            {b.backendLabel}: the list of sandboxes this install made couldn't be read (
+            {new Date(b.since).toLocaleString()}). Every sandbox there that carries this install's
+            label is treated as its own: counted, stopped when no session uses it, never deleted
+            without asking, until each is known again.
+          </p>
+        ))}
       </SettingsSection>
       {deleting && <DeleteSandboxDialog sandbox={deleting} onClose={() => setDeleting(null)} />}
     </div>
@@ -120,9 +132,25 @@ function SandboxRow({ sandbox, onDelete }: { sandbox: HardenLiveSandbox; onDelet
           {sandbox.backendLabel}
           {sandbox.projectName ? ` · ${sandbox.projectName}` : ""} · {sandbox.name}
         </div>
-        {sandbox.stoppedBecause && (
-          <div className="mt-0.5 text-2xs text-muted-foreground" data-testid="sandbox-row-stopped">
-            {sandbox.stoppedBecause}; the next message wakes it
+        {sandbox.mustStop ? (
+          <div className="mt-0.5 text-2xs text-status-failed" data-testid="sandbox-row-must-stop">
+            Must stop: {sandbox.mustStop.reason}. Its stop isn't confirmed yet (tried{" "}
+            {sandbox.mustStop.attempts} time{sandbox.mustStop.attempts === 1 ? "" : "s"}; tried
+            again every minute). Until it is, nothing is linked to it, woken or sent through it.
+          </div>
+        ) : (
+          sandbox.stoppedBecause && (
+            <div
+              className="mt-0.5 text-2xs text-muted-foreground"
+              data-testid="sandbox-row-stopped"
+            >
+              {sandbox.stoppedBecause}; the next message wakes it
+            </div>
+          )
+        )}
+        {sandbox.suspect && (
+          <div className="mt-0.5 text-2xs text-status-waiting" data-testid="sandbox-row-suspect">
+            Known by its label only: the list of sandboxes this install made couldn't be read.
           </div>
         )}
         <LiveStats sandbox={sandbox} />

@@ -48,16 +48,9 @@ export async function sweepOrphans(deps: SweepDeps): Promise<string[]> {
       continue;
     }
     const records = sandboxes.records();
+    removed.push(...(await reclaimAbandoned(deps, backend, list)));
     for (const s of list) {
-      // A create that failed or outlived its deadline (review of C7, I2): removed whenever it
-      // shows up, its run booked first; nobody's work is in it.
-      if (backend.created?.isAbandoned(s.name)) {
-        if (await removeSignInSandbox(deps, backend, s)) {
-          backend.created.delete(s.name);
-          removed.push(s.name);
-        }
-        continue;
-      }
+      if (backend.created?.isAbandoned(s.name)) continue;
       if (deps.now() - Date.parse(s.createdAt) < GRACE_MS) continue;
       if (s.projectId === SIGN_IN_TEST_PROJECT) {
         if (await removeSignInSandbox(deps, backend, s)) removed.push(s.name);
@@ -90,11 +83,33 @@ export async function sweepOrphans(deps: SweepDeps): Promise<string[]> {
 }
 
 /**
+ * A create that failed or outlived its deadline (review of C7, I2): removed as soon as a listing
+ * shows it (the lifecycle's minute tick and the sweep both ask; final review, the late-create
+ * residual), its run booked first; nobody's work is in it. Returns the names removed.
+ */
+export async function reclaimAbandoned(
+  deps: Pick<SweepDeps, "sandboxes" | "log">,
+  backend: CloudExecutionBackend,
+  list: CloudSandboxSummary[],
+): Promise<string[]> {
+  const removed: string[] = [];
+  for (const s of list) {
+    if (!backend.created?.isAbandoned(s.name)) continue;
+    if (await removeSignInSandbox(deps, backend, s)) {
+      backend.created.delete(s.name);
+      removed.push(s.name);
+      deps.log?.(`sandboxes: removed ${s.name}, made after its create was given up`);
+    }
+  }
+  return removed;
+}
+
+/**
  * A sign-in test's throwaway sandbox its test couldn't remove (F7): it holds no one's work, so
  * the sweep removes it with its disk, booking its last run first. True when it is gone.
  */
 async function removeSignInSandbox(
-  deps: SweepDeps,
+  deps: Pick<SweepDeps, "sandboxes" | "log">,
   backend: CloudExecutionBackend,
   s: CloudSandboxSummary,
 ): Promise<boolean> {

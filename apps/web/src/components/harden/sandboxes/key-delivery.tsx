@@ -89,12 +89,19 @@ export function KeyDeliveryRow({
         </label>
       </div>
       <p className="mt-1.5 text-2xs text-muted-foreground">
-        At the proxy the sandbox holds only a random placeholder: an agent there can't read the key.
-        The key itself is stored in the sandbox's network policy at {where} while the sandbox
-        exists, and a rule there swaps the placeholder for it on requests to the provider's API.
-        Switching applies to running sandboxes at once; a subscription token always goes over the
-        link.
+        At the proxy the sandbox holds only a random placeholder: an agent there can't read the key,
+        but it can still use it, since any request from the sandbox to the provider's API gets the
+        key while the sandbox exists. The key itself is stored in the sandbox's network policy at{" "}
+        {where} while the sandbox exists, and a rule there swaps the placeholder for it on requests
+        to the provider's API. Switching applies to running sandboxes at once; a subscription token
+        always goes over the link.
       </p>
+      {delivery.swapSeenAt && (
+        <p className="mt-1 text-2xs text-muted-foreground" data-testid="key-delivery-swap-seen">
+          The swap was seen working on a real turn on{" "}
+          {new Date(delivery.swapSeenAt).toLocaleString()}.
+        </p>
+      )}
       {(delivery.reason || delivery.note) && (
         <p
           className={

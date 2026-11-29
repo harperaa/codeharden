@@ -1,10 +1,13 @@
+import { join } from "node:path";
 import { hardenSandboxRefFor, type Project } from "@codeden/contracts";
 import type { AppServices } from "../../../services/container";
 import { errorMessage } from "../../../services/errors";
 import { GitTokenBroker } from "../injection/github";
 import { ProxyKeys } from "../injection/keys";
 import { PolicyLanes } from "../injection/lanes";
+import { octokitRefsApi, RefNotices, RefWatch } from "../injection/ref-watch";
 import type { SandboxLifecycle } from "../lifecycle";
+import { MustStopBook } from "../must-stop";
 import { type OctokitLike, octokitProtectionApi, RepoProtectionReader } from "../protection";
 import { guardSandboxPush } from "../push-guard";
 import { registerSandboxRunnerHandlers } from "../runner-hooks";
@@ -44,9 +47,19 @@ export function wireSandboxSignIn(opts: {
     log,
   });
   sandboxes.protection = protection;
+  // Sandboxes that must stop, kept until their stop is confirmed (final review, I-B).
+  const mustStop = new MustStopBook(
+    join(sandboxes.home, "harden-sandboxes", "must-stop.json"),
+    () => Date.now(),
+    log,
+  );
   const lanes = new PolicyLanes({
-    // Fail closed: a rule that may still be live ends with the run it was laid on.
-    failClosed: async (target, reason) => {
+    // Fail closed: a rule that may still be live ends with the run it was laid on. The sandbox
+    // is booked as one that must stop before the stop is tried, so a stop that fails (the
+    // provider's API down, the usual reason a removal can't be confirmed) is tried again by the
+    // lifecycle's tick, and nothing reaches the sandbox meanwhile.
+    failClosed: (target, reason) => {
+      mustStop.add(target.backend.id, target.name, reason);
       const record = sandboxes
         .records()
         .find(
@@ -62,15 +75,46 @@ export function wireSandboxSignIn(opts: {
       const stop = opts.lifecycle
         ? opts.lifecycle.stop(target.backend, target.name, record, owner, "policy_stop", reason)
         : target.backend.stop(hardenSandboxRefFor(target.backend.id, target.name));
-      void stop.catch((error: unknown) =>
-        log?.(`sandboxes: ${target.name}: stopping it failed: ${errorMessage(error)}`),
-      );
+      void stop
+        .then(() => mustStop.tried(target.backend.id, target.name, null))
+        .catch((error: unknown) => {
+          mustStop.tried(target.backend.id, target.name, errorMessage(error));
+          log?.(`sandboxes: ${target.name}: stopping it failed: ${errorMessage(error)}`);
+        });
     },
+    refusal: (target) => mustStop.refusal(target.backend.id, target.name),
     log,
   });
+  // No link, resume or wake reaches a sandbox that must stop, on any backend.
+  void sandboxes.cloud
+    .all()
+    .then((all) => {
+      for (const backend of all) {
+        backend.guards.linkRefusal.push((name) => mustStop.refusal(backend.id, name));
+        // The server's own records name sandboxes it made, whatever its book says (minor 7).
+        backend.recordedNames = () =>
+          sandboxes
+            .records()
+            .filter((r) => r.backend === backend.id && r.sandboxRef && r.state !== "deleted")
+            .map((r) => r.sandboxRef as string);
+      }
+    })
+    .catch(() => undefined);
   const keys = new ProxyKeys({ signIn: sandboxes.signIn, lanes });
-  const broker = new GitTokenBroker({ sandboxes, lanes, session, project, log });
-  sandboxes.injection = { lanes, keys };
+  // Refs around each push window, read with the server's own GitHub access (final review, I-A).
+  const refNotices = new RefNotices({
+    inbox: services.inbox,
+    note: (sessionId, message) => opts.lifecycle?.securityNote(sessionId, message),
+    now: () => Date.now(),
+    log,
+  });
+  const refs = new RefWatch({
+    api: () => octokitRefsApi(run as unknown as Parameters<typeof octokitRefsApi>[0]),
+    notices: refNotices,
+    log,
+  });
+  const broker = new GitTokenBroker({ sandboxes, lanes, session, project, refs, log });
+  sandboxes.injection = { lanes, keys, mustStop, refNotices };
   const delivery = new CredentialDelivery({ sandboxes, session, project, keys, log });
   sandboxes.delivery = delivery;
   sandboxes.cloud.delivered = (recordId) => delivery.settled(recordId);

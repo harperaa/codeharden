@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { VERCEL_RUNNER_BASE_IMAGE, VERCEL_RUNNER_PINS } from "@codeden/contracts";
 import { findImageSource, writeContext } from "../../../../execution/docker/image";
+import AGENTS_LOCK from "./agents-lock.json";
 
 /**
  * What goes into Vercel's runner snapshot (`docs/codeharden-cloud-sandboxes.md` §5.4): this
@@ -24,14 +25,33 @@ export interface RecipeFile {
   data: Buffer;
 }
 
+/** Where the agent CLIs are installed from their shipped lockfile, and the commands they give. */
+export const VERCEL_AGENTS_DIR = "/opt/codeharden-agents";
+const AGENT_BINS = ["claude", "codex", "opencode"] as const;
+
+/**
+ * The agent CLIs' shipped lockfile (`agents-lock.json`, made with `npm install
+ * --package-lock-only --ignore-scripts` for exactly the versions in `VERCEL_RUNNER_PINS`): every
+ * package of their trees, the platform binaries included, at an exact version with its registry
+ * URL and integrity hash (final review, the runner image's floating dependencies). `npm ci`
+ * installs exactly that and refuses a tarball whose hash differs. A test holds it to the pins.
+ */
+export function agentsLock(): { manifest: object; lock: typeof AGENTS_LOCK } {
+  const root = AGENTS_LOCK.packages[""];
+  return {
+    manifest: { name: root.name, private: true, dependencies: root.dependencies },
+    lock: AGENTS_LOCK,
+  };
+}
+
 /**
  * The install script, run as root once in the builder sandbox. It installs the build tools
  * node-pty needs, the runner's runtime dependencies, Google Chrome (the runner launches the
- * `chrome` channel and never downloads a browser itself), the pinned agent CLIs and the two
- * command wrappers, and lets git work in the runner's folders whoever made their files.
+ * `chrome` channel and never downloads a browser itself), the agent CLIs from their lockfile
+ * (`npm ci`: exact versions, integrity checked) and the two command wrappers, and lets git work
+ * in the runner's folders whoever made their files.
  */
 export function prepareScript(): string {
-  const pins = Object.values(VERCEL_RUNNER_PINS).join(" ");
   return [
     "#!/bin/sh",
     "set -eu",
@@ -47,7 +67,13 @@ export function prepareScript(): string {
     'echo "step: browser"',
     'cd "$APP" && npx --no-install playwright-core install --with-deps chrome',
     'echo "step: agent CLIs"',
-    `npm install -g --no-audit --no-fund --loglevel=error ${pins}`,
+    // Their install scripts stay on: Claude Code's and OpenCode's pick their platform binary.
+    `rm -rf ${VERCEL_AGENTS_DIR} && mkdir -p ${VERCEL_AGENTS_DIR}`,
+    `cp ${VERCEL_UPLOAD_DIR}/agents/package.json ${VERCEL_UPLOAD_DIR}/agents/package-lock.json ${VERCEL_AGENTS_DIR}/`,
+    `cd ${VERCEL_AGENTS_DIR} && npm ci --omit=dev --no-audit --no-fund --loglevel=error`,
+    ...AGENT_BINS.map(
+      (bin) => `ln -sf ${VERCEL_AGENTS_DIR}/node_modules/.bin/${bin} /usr/local/bin/${bin}`,
+    ),
     'echo "step: wrappers"',
     "printf '#!/bin/sh\\nexec node /opt/codeharden/dist/cli.js \"$@\"\\n' > /usr/local/bin/codeden",
     "printf '#!/bin/sh\\nexec node /opt/codeharden/dist/runner.js \"$@\"\\n' > /usr/local/bin/codeden-runner",
@@ -88,9 +114,20 @@ export function runnerRecipe(
   const dir = mkdtempSync(join(tmpdir(), "codeharden-vercel-recipe-"));
   try {
     writeContext(source, dir, version);
+    const agents = agentsLock();
     const files = walk(dir)
       .filter((f) => f.path !== "Dockerfile")
-      .concat([{ path: "prepare.sh", data: Buffer.from(prepareScript()) }])
+      .concat([
+        { path: "prepare.sh", data: Buffer.from(prepareScript()) },
+        {
+          path: "agents/package.json",
+          data: Buffer.from(`${JSON.stringify(agents.manifest, null, 2)}\n`),
+        },
+        {
+          path: "agents/package-lock.json",
+          data: Buffer.from(`${JSON.stringify(agents.lock, null, 2)}\n`),
+        },
+      ])
       .sort((a, b) => a.path.localeCompare(b.path));
     return { files, digest: recipeDigest(files) };
   } finally {

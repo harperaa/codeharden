@@ -25,7 +25,11 @@ export type SandboxNoteEvent =
   /** A credential rule at the provider's proxy couldn't be confirmed removed (C8). */
   | "policy_stop"
   /** A public link's port couldn't be confirmed closed at the provider (C9). */
-  | "link_stop";
+  | "link_stop"
+  /** Refs other than the session's own branch changed during its push window (final review). */
+  | "ref_notice"
+  /** The swap of a key at the provider's proxy was seen working on a real turn (final review). */
+  | "proxy_confirmed";
 
 /**
  * The session timeline's notes about its sandbox (`docs/codeharden-cloud-sandboxes.md` §10.2):

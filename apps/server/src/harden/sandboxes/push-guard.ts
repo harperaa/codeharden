@@ -2,7 +2,9 @@ import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   type HardenGitPushCommand,
+  HardenPushBranch,
   HardenPushUrl,
+  hardenPushWindowMs,
   type Project,
   type RunnerCommand,
   type RunnerRecord,
@@ -62,7 +64,16 @@ export async function guardSandboxPush(
     (await deps.cloneUrl?.(project)) ?? githubCloneUrl(project.github.owner, project.github.repo);
   const url = pushUrl(expectedUrl);
   if (!url) throw refused("The project's URL isn't one a sandbox pushes to");
-  const inspect = await client.request({ name: "harden.git.inspect", cwd: command.cwd }, 30_000);
+  // With the session's own branch, the runner also sizes the push, which sizes its window (I-A).
+  const own = HardenPushBranch.safeParse(session.branch);
+  const inspect = await client.request(
+    {
+      name: "harden.git.inspect",
+      cwd: command.cwd,
+      ...(own.success ? { branch: own.data } : {}),
+    },
+    30_000,
+  );
   const result = pushRule({
     command,
     sessionBranch: session.branch,
@@ -89,6 +100,8 @@ export async function guardSandboxPush(
     branch: result.branch,
     ...(command.setUpstream !== undefined ? { setUpstream: command.setUpstream } : {}),
     ...(command.credential ? { credential: command.credential } : {}),
+    // A hard cap sized to the push: git is killed past it, and the token's rule comes off.
+    timeoutMs: hardenPushWindowMs(inspect.pushBytes ?? null),
   };
   return push;
 }

@@ -54,8 +54,32 @@ export const HardenGitPushCommand = z.object({
   setUpstream: z.boolean().optional(),
   /** The credential for this push only (`docs/remote-runners.md` §9.2). */
   credential: GitCredential.optional(),
+  /**
+   * The push's hard cap (final review, I-A): its git process is killed past it, and the server
+   * removes the token's rule at the proxy then whatever the runner says. Sized to the push
+   * (`hardenPushWindowMs`); left out, the runner's own 5 minutes.
+   */
+  timeoutMs: z.int().min(1_000).max(300_000).optional(),
 });
 export type HardenGitPushCommand = z.infer<typeof HardenGitPushCommand>;
+
+/** The shortest a push's window is: connecting, `info/refs` and a small pack. */
+export const HARDEN_PUSH_WINDOW_MIN_MS = 20_000;
+/** The longest a push's window is, however big the push. */
+export const HARDEN_PUSH_WINDOW_MAX_MS = 300_000;
+/** The window for a push whose size the runner couldn't tell. */
+export const HARDEN_PUSH_WINDOW_UNKNOWN_MS = 120_000;
+
+/**
+ * How long a push of `bytes` (the objects the remote doesn't have yet, as the clone stores them)
+ * may keep the token's rule at the proxy live (final review, I-A): 20 s, plus a second for every
+ * 512 KiB, at most 5 minutes; 2 minutes when the size isn't known.
+ */
+export function hardenPushWindowMs(bytes: number | null): number {
+  if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return HARDEN_PUSH_WINDOW_UNKNOWN_MS;
+  const ms = HARDEN_PUSH_WINDOW_MIN_MS + Math.ceil(bytes / (512 * 1024)) * 1000;
+  return Math.min(HARDEN_PUSH_WINDOW_MAX_MS, ms);
+}
 
 /** Its result has upstream's `git.push` shape, so the caller of `git.push` reads it unchanged. */
 export const HardenGitPushResult = z.object({ remote: z.string(), branch: z.string() });

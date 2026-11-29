@@ -48,6 +48,8 @@ interface Found {
   version: string | null;
   /** Its backend keeps its runner's output (C8). */
   runnerLog?: boolean;
+  /** Known by its label only while the book of made sandboxes is unreadable (minor 7). */
+  suspect?: boolean;
 }
 
 /** Why the lifecycle stopped a sandbox, as the page says it. */
@@ -128,6 +130,7 @@ export class SandboxesPageLive {
             cloud: s,
             version: s.version,
             runnerLog: driver.capabilities().processLogs && !!driver.runnerLog,
+            suspect: backend.created?.isSuspect(s.name) ?? false,
           });
         }
       } catch (error) {
@@ -174,7 +177,15 @@ export class SandboxesPageLive {
       activeCpuMs: ledger?.activeCpuMs ?? null,
       stoppedBecause: found.state === "stopped" ? this.stoppedBecause(found) : null,
       runnerLog: found.runnerLog ?? false,
+      mustStop: this.mustStopOf(found),
+      suspect: found.suspect ?? false,
     };
+  }
+
+  /** Its entry among the sandboxes that must stop (final review, I-B), or null. */
+  private mustStopOf(found: Found): HardenLiveSandbox["mustStop"] {
+    const entry = this.deps.sandboxes.injection?.mustStop.get(found.backend, found.name);
+    return entry ? { reason: entry.reason, since: entry.since, attempts: entry.attempts } : null;
   }
 
   /** A cloud sandbox's runs in the compute ledger; null for Docker or when it can't be read. */
@@ -210,7 +221,11 @@ export class SandboxesPageLive {
         (a, b) =>
           (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.name.localeCompare(b.name),
       );
-    return { remote, sandboxes, problems };
+    const unreadableBooks = (await this.deps.sandboxes.cloud.all()).flatMap((backend) => {
+      const since = backend.created?.unreadableSince ?? null;
+      return since ? [{ backendLabel: backend.driver.label, since }] : [];
+    });
+    return { remote, sandboxes, problems, ...(unreadableBooks.length > 0 ? { unreadableBooks } : {}) };
   }
 
   /** The sandbox `name` on `backend`, only when that backend lists it as this install's. */

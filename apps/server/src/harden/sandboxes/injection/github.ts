@@ -9,6 +9,7 @@ import {
 import { errorMessage, ServiceError } from "../../../services/errors";
 import type { HardenSandboxService } from "../wrapper";
 import { canInject, type LaidRule, newPlaceholder, type PolicyLanes } from "./lanes";
+import type { RefWatch } from "./ref-watch";
 
 /**
  * The brokered GitHub token at the provider's proxy (`docs/codeharden-cloud-sandboxes.md` §9.5,
@@ -97,7 +98,45 @@ export interface GitBrokerDeps {
   lanes: PolicyLanes;
   session(id: string): Session | undefined;
   project(id: string): Project | undefined;
+  /** The refs around each push window (final review, I-A); left out, none are read. */
+  refs?: RefWatch;
+  /**
+   * Rejects after `ms`: a push's hard cap, after which the rule comes off whatever the runner
+   * says. Tests give one they end themselves; real timers otherwise.
+   */
+  deadline?: (ms: number) => { promise: Promise<never>; cancel(): void };
   log?: (message: string) => void;
+}
+
+/** How long the server waits for the runner's answer beyond the push's own cap. */
+export const PUSH_REPLY_MARGIN_MS = 5_000;
+
+function realDeadline(ms: number): { promise: Promise<never>; cancel(): void } {
+  let timer: NodeJS.Timeout | undefined;
+  const promise = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new ServiceError(
+            503,
+            "sandbox_push_timeout",
+            `The push didn't end within its ${Math.round(ms / 1000)} s window: the token's rule was taken off`,
+          ),
+        ),
+      ms,
+    );
+    timer.unref?.();
+  });
+  return { promise, cancel: () => clearTimeout(timer) };
+}
+
+/** Whether `repo` is the project's own GitHub repository (GitHub's names ignore case). */
+function isProjectRepo(repo: { owner: string; repo: string }, project: Project): boolean {
+  if (project.kind !== "github") return false;
+  return (
+    repo.owner.toLowerCase() === project.github.owner.toLowerCase() &&
+    repo.repo.toLowerCase() === project.github.repo.toLowerCase()
+  );
 }
 
 /** Carries each brokered git operation of a sandbox whose backend injects (see above). */
@@ -133,7 +172,16 @@ export class GitTokenBroker {
       throw new ServiceError(
         403,
         "sandbox_push_refused",
-        "No GitHub token goes to this sandbox: it isn't a session's, or the URL isn't the project's GitHub repository",
+        "No GitHub token goes to this sandbox: it isn't a session's, or the URL isn't a GitHub repository",
+      );
+    }
+    // Both URLs are the server's own today; compared anyway, so a later caller can't widen the
+    // token's reach to another repository (final review, minor 5).
+    if (!isProjectRepo(repo, project)) {
+      throw new ServiceError(
+        403,
+        "sandbox_push_refused",
+        `No GitHub token goes to this sandbox for ${repo.owner}/${repo.repo}: it isn't the project's GitHub repository`,
       );
     }
     const target = {
@@ -141,8 +189,11 @@ export class GitTokenBroker {
       name: record.sandboxRef as string,
       base: this.deps.sandboxes.cloud.networkFor(backend, session, project),
     };
-    const op = command.name === "harden.git.push" ? "write" : "read";
+    const push = command.name === "harden.git.push" ? command : null;
+    const op = push ? "write" : "read";
     return this.deps.lanes.exclusive(target, async (lane) => {
+      // The refs before a push's window opens, read by the server itself (I-A).
+      const window = push && this.deps.refs ? await this.deps.refs.before(repo, push.branch) : null;
       const placeholder = newPlaceholder();
       const laid = githubRule(repo, op, credential, placeholder);
       lane.op = laid;
@@ -164,13 +215,31 @@ export class GitTokenBroker {
         this.deps.log?.(
           `sandboxes: ${target.name}: ${op === "write" ? "push" : "clone/fetch"} with the token at the proxy`,
         );
-        return await send({
+        const sent = send({
           ...command,
           credential: { ...credential, password: placeholder },
         } as RunnerCommand);
+        if (!push?.timeoutMs) return await sent;
+        // The push's hard cap: past it the rule comes off, whatever the runner says (I-A).
+        const cap = (this.deps.deadline ?? realDeadline)(push.timeoutMs + PUSH_REPLY_MARGIN_MS);
+        sent.catch(() => undefined);
+        try {
+          return await Promise.race([sent, cap.promise]);
+        } finally {
+          cap.cancel();
+        }
       } finally {
         lane.op = null;
-        await this.deps.lanes.writeConfirmed(target, lane, { save: false, removed: [laid] });
+        try {
+          await this.deps.lanes.writeConfirmed(target, lane, { save: false, removed: [laid] });
+        } finally {
+          // Compared once the rule is off (or the sandbox is being stopped): never throws.
+          await window
+            ?.close(session, project)
+            .catch((error: unknown) =>
+              this.deps.log?.(`sandboxes: ${target.name}: refs check: ${errorMessage(error)}`),
+            );
+        }
       }
     });
   }

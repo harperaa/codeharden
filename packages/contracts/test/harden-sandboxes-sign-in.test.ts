@@ -62,12 +62,13 @@ describe("sign-in shapes", () => {
           use: "api-key",
           storedAt: { "api-key": "2026-11-28T10:00:00.000Z" },
           delivery: "proxy" as const,
+          swapSeenAt: { "api-key": "2026-11-29T10:00:00.000Z" },
         },
       },
     };
     expect(HardenSignInFile.parse(file)).toEqual(file);
     expect(HardenSignInFile.parse({ providers: { codex: {} } })).toEqual({
-      providers: { codex: { use: "default", storedAt: {}, delivery: "link" } },
+      providers: { codex: { use: "default", storedAt: {}, delivery: "link", swapSeenAt: {} } },
     });
     const test = {
       provider: "claude",
@@ -108,6 +109,7 @@ describe("sign-in shapes", () => {
             reason: "A subscription token always goes over the link",
             note: null,
             backends: ["Vercel Sandbox"],
+            swapSeenAt: null,
           },
         },
       ],
@@ -209,6 +211,7 @@ describe("the default branch's protection", () => {
       signaturesRequired: null,
       checkedAt: "2026-11-28T10:00:00.000Z",
       error: null,
+      otherRefs: { branches: false, tags: null },
     };
     expect(HardenRepoProtection.parse(protection)).toEqual(protection);
     const list = {

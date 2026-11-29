@@ -54,6 +54,8 @@ export function mockProtection(over: Partial<HardenRepoProtection> = {}): Harden
     signaturesRequired: false,
     checkedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
     error: null,
+    // No ruleset covers the other branches or the tags (final review, I-A).
+    otherRefs: { branches: false, tags: false },
     ...over,
   };
 }

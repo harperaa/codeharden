@@ -57,13 +57,21 @@ export async function readRunnerLog(
   (deps.after ?? ((ms, end) => setTimeout(end, ms).unref?.()))(RUNNER_LOG_READ_MS, () =>
     abort.abort(),
   );
+  const known = await deps.known();
   let text = "";
   let truncated = false;
+  let redacted = 0;
   try {
     for await (const chunk of runnerLog.call(backend.driver, name, abort.signal)) {
       text += chunk;
       if (text.length > HARDEN_RUNNER_LOG_MAX_BYTES * 2) {
-        text = text.slice(-HARDEN_RUNNER_LOG_MAX_BYTES);
+        // Redacted before it is cut (final review, minor 6): a secret the cut would split is
+        // still whole here, so it is found by its value; then the cut-off first line is dropped.
+        const pass = redactAndCount(text, { known });
+        redacted += pass.count;
+        const tail = pass.text.slice(-HARDEN_RUNNER_LOG_MAX_BYTES);
+        const newline = tail.indexOf("\n");
+        text = newline === -1 ? "" : tail.slice(newline + 1);
         truncated = true;
       }
       if (abort.signal.aborted) break;
@@ -73,7 +81,9 @@ export async function readRunnerLog(
   } finally {
     abort.abort();
   }
-  const { text: clean, count } = redactAndCount(text, { known: await deps.known() });
+  const last = redactAndCount(text, { known });
+  const clean = last.text;
+  const count = redacted + last.count;
   let lines = clean.split(/\r?\n/);
   if (lines.at(-1) === "") lines.pop();
   if (lines.length > HARDEN_RUNNER_LOG_MAX_LINES) {

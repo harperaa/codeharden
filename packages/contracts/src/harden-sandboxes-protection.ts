@@ -21,8 +21,47 @@ export const HardenRepoProtection = z.object({
   checkedAt: Timestamp,
   /** Why something couldn't be read; never a token. */
   error: z.string().max(2000).nullable(),
+  /**
+   * Whether an active repository ruleset covers every branch, and one every tag, against
+   * updates, force pushes or deletion (final review, I-A): while a sandbox's push runs, the token
+   * at the provider's proxy can update any ref of the repository, and the proxy can't see which.
+   * Null when the rulesets couldn't be read; absent in a reading from before this was asked.
+   */
+  otherRefs: z
+    .object({ branches: z.boolean().nullable(), tags: z.boolean().nullable() })
+    .nullable()
+    .optional(),
 });
 export type HardenRepoProtection = z.infer<typeof HardenRepoProtection>;
+
+/** The line about other branches and tags, shown beside the default branch's state. */
+export function hardenOtherRefsLine(otherRefs: HardenRepoProtection["otherRefs"] | null): string {
+  const said = (value: boolean | null | undefined, what: string) =>
+    value === true
+      ? `${what}: protected by a ruleset`
+      : value === false
+        ? `${what}: not protected by a ruleset`
+        : `${what}: not known`;
+  return `${said(otherRefs?.branches, "Other branches")}. ${said(otherRefs?.tags, "Tags")}. ${HARDEN_OTHER_REFS_ADVICE}`;
+}
+
+/** Why other branches and tags matter, and what to do (final review, I-A). */
+export const HARDEN_OTHER_REFS_ADVICE =
+  "While a push from a sandbox runs, the GitHub token at the provider's proxy works for any branch or tag of this repository, not only the session's own: protect every branch and every tag with rulesets (at least the default branch), and allow updates only on the branches sessions push to.";
+
+/** One ref that changed on GitHub while a sandbox's push window was open. */
+export const HardenRefChange = z.object({
+  /** The full ref name (`refs/heads/…`, `refs/tags/…`). */
+  ref: z.string().min(1).max(300),
+  /** Its commit before the window; null when it didn't exist. */
+  before: z.string().max(64).nullable(),
+  /** Its commit after the window; null when it is gone. */
+  after: z.string().max(64).nullable(),
+});
+export type HardenRefChange = z.infer<typeof HardenRefChange>;
+
+/** The inbox title of a security notice about refs changed during a push window. */
+export const HARDEN_REF_NOTICE_TITLE = "Security notice: refs changed during a sandbox's push";
 
 /** The warning for a default branch without protection (§9.5). */
 export const HARDEN_UNPROTECTED_WARNING =

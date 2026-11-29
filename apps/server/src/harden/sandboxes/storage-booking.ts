@@ -18,7 +18,10 @@ import type { CloudStoredSnapshot } from "./driver";
  * as a whole day's share (a GB-month is taken as 30 days) for every day from its making (at most
  * 31 days back) that has no row yet, today included, at the size its provider reports, or its
  * upper bound when it doesn't say: never zero. A day is booked once, whole, so storage is never
- * counted below what it can have cost. Rows: run id `storage:<snapshot>:<day>`, cost only.
+ * counted below what it can have cost. Rows: run id `storage:<sandbox>:<day>` for a sandbox's
+ * snapshots together (the 5-minute stops replace its snapshot many times a day; the day's row is
+ * the most it held at any reading: final review, minor 8), `storage:<snapshot>:<day>` for a
+ * runner image; cost only.
  */
 
 const DAY_MS = 24 * 3_600_000;
@@ -66,24 +69,29 @@ export async function bookStorage(
     const tz = deps.ledger.timezone();
     const today = dayKey(deps.now(), tz);
     const earliest = dayKey(deps.now() - (BACKFILL_DAYS - 1) * DAY_MS, tz);
-    const booked = new Set(
+    const booked = new Map(
       deps.ledger.db
         .rows({ backend: backend.id, fromDay: earliest })
         .filter((r) => r.runId.startsWith("storage:"))
-        .map((r) => r.runId),
+        .map((r) => [r.runId, r.costUsd]),
     );
     const rows: ComputeUsageEntry[] = [];
-    for (const snap of stored) {
-      if (snap.sandbox !== null && !byName.has(snap.sandbox)) continue;
-      const rate = rateFor(backend, snap.region);
+    for (const held of heldStorage(stored, byName)) {
+      const rate = rateFor(backend, held.region);
       if (rate === null) continue;
-      const made = dayKey(snap.createdAt || deps.now(), tz);
+      const made = dayKey(held.createdAt || deps.now(), tz);
       // The later of its making and the earliest day filled in (dates as `YYYY-MM-DD` sort).
       const from = [made, earliest].sort()[1] ?? earliest;
       for (const day of daysBetween(from, today)) {
-        const runId = `storage:${snap.id}:${day}`;
-        if (booked.has(runId) && day !== today) continue;
-        rows.push(storageRow(backend, snap, byName.get(snap.sandbox ?? ""), day, rate));
+        const runId = `storage:${held.key}:${day}`;
+        const before = booked.get(runId);
+        if (before !== undefined && day !== today) continue;
+        const row = storageRow(backend, held, byName.get(held.sandbox ?? ""), day, rate);
+        // A day's row is the most that was stored at any hour of it: a snapshot that replaced
+        // another the same day doesn't add a second day (final review, minor 8), and a smaller
+        // reading later never lowers what was booked.
+        if (before !== undefined && before >= row.costUsd) continue;
+        rows.push(row);
       }
     }
     if (rows.length > 0)
@@ -100,18 +108,54 @@ export async function bookStorage(
   }
 }
 
+/** What one owner stores now: a sandbox's snapshots together, or one runner image. */
+interface HeldStorage {
+  /** `<sandbox name>` for a sandbox's snapshots, `<snapshot id>` for a runner image. */
+  key: string;
+  sandbox: string | null;
+  region: string | null;
+  bytes: number;
+  createdAt: number;
+}
+
+/**
+ * The snapshots grouped by what holds them (final review, minor 8): a sandbox's are one row a
+ * day, at the sum of what it stores now, however often a stop replaced its snapshot that day; a
+ * runner image is its own. Sizes the provider doesn't report count at their bound, never zero.
+ * A snapshot of a sandbox this install doesn't own is left out.
+ */
+function heldStorage(
+  stored: CloudStoredSnapshot[],
+  own: Map<string, CloudSandboxSummary>,
+): HeldStorage[] {
+  const out = new Map<string, HeldStorage>();
+  for (const snap of stored) {
+    if (snap.sandbox !== null && !own.has(snap.sandbox)) continue;
+    const key = snap.sandbox ?? snap.id;
+    const bytes = snap.bytes ?? snap.boundBytes;
+    const made = snap.createdAt || Number.POSITIVE_INFINITY;
+    const held = out.get(key);
+    if (held) {
+      held.bytes += bytes;
+      held.createdAt = Math.min(held.createdAt, made);
+    } else {
+      out.set(key, { key, sandbox: snap.sandbox, region: snap.region, bytes, createdAt: made });
+    }
+  }
+  return [...out.values()].map((h) => (Number.isFinite(h.createdAt) ? h : { ...h, createdAt: 0 }));
+}
+
 function storageRow(
   backend: CloudExecutionBackend,
-  snap: CloudStoredSnapshot,
+  snap: HeldStorage,
   owner: CloudSandboxSummary | undefined,
   day: string,
   rate: number,
 ): ComputeUsageEntry {
-  const bytes = snap.bytes ?? snap.boundBytes;
-  const cost = Math.round(((bytes / GB) * rate * 1e6) / 30) / 1e6;
+  const cost = Math.round(((snap.bytes / GB) * rate * 1e6) / 30) / 1e6;
   return {
-    id: `storage:${snap.id}:${day}`,
-    runId: `storage:${snap.id}:${day}`,
+    id: `storage:${snap.key}:${day}`,
+    runId: `storage:${snap.key}:${day}`,
     day,
     backend: backend.id,
     sandbox: snap.sandbox ?? `runner-image:${snap.region ?? "default"}`,

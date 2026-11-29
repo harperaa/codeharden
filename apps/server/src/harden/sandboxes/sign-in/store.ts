@@ -32,8 +32,24 @@ export class HardenSignInStore {
         use: "default",
         storedAt: {},
         delivery: "link" as HardenKeyDelivery,
+        swapSeenAt: {},
       }
     );
+  }
+
+  /** When a real turn showed the option's key swapped at the proxy (minor 3); null until then. */
+  swapSeenAt(provider: string, option: string): string | null {
+    return this.entry(provider).swapSeenAt?.[option] ?? null;
+  }
+
+  swapSeen(provider: string, option: string, at: string): void {
+    const entry = this.entry(provider);
+    if (entry.swapSeenAt?.[option]) return;
+    this.value.providers[provider] = {
+      ...entry,
+      swapSeenAt: { ...(entry.swapSeenAt ?? {}), [option]: at },
+    };
+    this.write();
   }
 
   /** How the provider's API key reaches a sandbox that can inject it (C8). */
@@ -65,7 +81,14 @@ export class HardenSignInStore {
 
   stored(provider: string, option: string, at: string): void {
     const entry = this.entry(provider);
-    this.value.providers[provider] = { ...entry, storedAt: { ...entry.storedAt, [option]: at } };
+    // A new key hasn't been seen swapped yet.
+    const swapSeenAt = { ...(entry.swapSeenAt ?? {}) };
+    delete swapSeenAt[option];
+    this.value.providers[provider] = {
+      ...entry,
+      storedAt: { ...entry.storedAt, [option]: at },
+      swapSeenAt,
+    };
     this.write();
   }
 

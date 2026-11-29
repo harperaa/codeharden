@@ -41,11 +41,26 @@ export interface Lane {
   /** The allow-list last written; null until the first write since the server started. */
   base: CloudNetworkPolicy | null;
   tail: Promise<unknown>;
+  /**
+   * Why the lane is closed: a rule couldn't be confirmed removed and the sandbox must stop
+   * (final review, I-B and minor 1). A closed lane is kept, never replaced, so work queued on it
+   * and work that comes later are refused alike; it opens again only once the stop is confirmed
+   * (`reopen`). Null while open.
+   */
+  closed: string | null;
+  /** When the provider-key rules now in `keys` were laid (ms); undefined before any. */
+  keysLaidAt?: number;
 }
 
 export interface LaneDeps {
-  /** Stop a sandbox whose removed rule may still be live, and say so (timeline, log). */
-  failClosed(target: LaneTarget, reason: string): Promise<void>;
+  /**
+   * The sandbox must stop: a removed rule may still be live. Called synchronously before the
+   * caller fails; it books the sandbox as one that must stop (durably) and starts the stop,
+   * whose retries the lifecycle's tick owns. Not awaited; a rejection is only logged.
+   */
+  failClosed(target: LaneTarget, reason: string): void | Promise<void>;
+  /** Why work on this sandbox is refused now (it must stop), or null. */
+  refusal?(target: Pick<LaneTarget, "backend" | "name">): string | null;
   /** Waits between attempts; tests give one that doesn't. */
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
@@ -88,10 +103,15 @@ export class PolicyLanes {
     const key = this.key(target);
     let lane = this.lanes.get(key);
     if (!lane) {
-      lane = { keys: [], op: null, base: null, tail: Promise.resolve() };
+      lane = { keys: [], op: null, base: null, tail: Promise.resolve(), closed: null };
       this.lanes.set(key, lane);
     }
     return lane;
+  }
+
+  /** Why work on the sandbox's lane is refused now, or null. */
+  closedReason(target: Pick<LaneTarget, "backend" | "name">): string | null {
+    return this.lanes.get(this.key(target))?.closed ?? this.deps.refusal?.(target) ?? null;
   }
 
   /** Whether an operation's rule is laid over the sandbox now (tests, the page). */
@@ -104,23 +124,47 @@ export class PolicyLanes {
     return this.lanes.get(this.key(target))?.keys ?? [];
   }
 
+  /** When the provider-key rules laid over a sandbox now were laid (ms); null with none. */
+  keysLaidAt(target: Pick<LaneTarget, "backend" | "name">): number | null {
+    const lane = this.lanes.get(this.key(target));
+    return lane && lane.keys.length > 0 ? (lane.keysLaidAt ?? null) : null;
+  }
+
   /** The allow-list last written to a sandbox since the server started; null when unknown. */
   lastBase(target: Pick<LaneTarget, "backend" | "name">): CloudNetworkPolicy | null {
     return this.lanes.get(this.key(target))?.base ?? null;
   }
 
-  /** The sandbox is gone or stopped for good: nothing of its lane is kept. */
-  forget(target: Pick<LaneTarget, "backend" | "name">): void {
-    this.lanes.delete(this.key(target));
+  /**
+   * The sandbox's stop is confirmed (or it is gone): its run, and any rule in it, ended. The
+   * lane's memory goes (the next link rewrites the whole policy from the server's copy) and it is
+   * open again. Work refused while it was closed isn't run later.
+   */
+  reopen(target: Pick<LaneTarget, "backend" | "name">): void {
+    const lane = this.lanes.get(this.key(target));
+    if (!lane) return;
+    lane.closed = null;
+    lane.keys = [];
+    lane.op = null;
+    lane.base = null;
   }
 
-  /** Run `fn` alone on the sandbox's lane: nothing else writes its policy meanwhile. */
+  /**
+   * Run `fn` alone on the sandbox's lane: nothing else writes its policy meanwhile. There is
+   * one lane per sandbox for the server's whole run, so two writers never overlap, even around a
+   * fail-closed stop (final review, minor 1): work on a closed lane, queued before it closed or
+   * asked for after, is refused with 503 and never runs.
+   */
   exclusive<T>(target: LaneTarget, fn: (lane: Lane) => Promise<T>): Promise<T> {
     const lane = this.lane(target);
-    const run = lane.tail.then(
-      () => fn(lane),
-      () => fn(lane),
-    );
+    const step = () => {
+      const closed = lane.closed ?? this.deps.refusal?.(target) ?? null;
+      if (closed) {
+        return Promise.reject(new ServiceError(503, "sandbox_must_stop", closed));
+      }
+      return fn(lane);
+    };
+    const run = lane.tail.then(step, step);
     lane.tail = run.catch(() => undefined);
     return run;
   }
@@ -178,6 +222,10 @@ export class PolicyLanes {
     let why = "";
     for (let attempt = 1; attempt <= LANE_ATTEMPTS; attempt++) {
       try {
+        // A session-only write reaches the running session alone: on a sandbox that stopped by
+        // itself meanwhile there is no session, and no live rule, to write or check (final
+        // review, minor 2). Its saved policy never held the operation's rule.
+        if (!opts.save && !(await this.running(target))) return;
         await this.write(target, lane, opts);
         if (opts.removed.length === 0 || !(await this.running(target))) return;
         const gone = await this.confirm(target, opts.removed);
@@ -202,12 +250,19 @@ export class PolicyLanes {
       opts.removed.length > 0
         ? `A credential rule at ${target.backend.driver.label}'s proxy couldn't be confirmed removed from ${target.name} (${why}): the sandbox is stopped so no rule can outlive its run`
         : `${target.name}'s network policy at ${target.backend.driver.label} couldn't be confirmed (${why}): the sandbox is stopped so it can't keep a policy wider than the one set`;
-    await this.deps
-      .failClosed(target, reason)
-      .catch((error: unknown) =>
-        this.deps.log?.(`sandboxes: ${target.name}: stopping it failed: ${errorMessage(error)}`),
-      );
-    this.forget(target);
+    // The lane stays, closed: queued work and later callers are refused until the stop is
+    // confirmed; the rule counts as live until then (final review, I-B and minor 1).
+    lane.closed = reason;
+    const failed = (error: unknown) =>
+      this.deps.log?.(`sandboxes: ${target.name}: stopping it failed: ${errorMessage(error)}`);
+    try {
+      // The server's `failClosed` books the sandbox and starts its stop without waiting for it
+      // (a failed write can come from a link's own handshake, which the stop's dropping of that
+      // link would wait on), so this returns at once; the tick retries a stop that fails.
+      await Promise.resolve(this.deps.failClosed(target, reason)).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
     throw new ServiceError(503, "sandbox_policy_unconfirmed", reason);
   }
 

@@ -3,6 +3,7 @@ import {
   HARDEN_SIGNATURES_WARNING,
   HARDEN_UNPROTECTED_WARNING,
   type HardenRepoProtection,
+  hardenOtherRefsLine,
 } from "@codeden/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldAlert } from "lucide-react";
@@ -13,7 +14,9 @@ import { cn } from "@/lib/utils";
  * The default branch's protection where sandboxes are chosen (`docs/codeharden-cloud-sandboxes.md`
  * §9.5, phase C6): a default branch without protection, and a ruleset that requires signed
  * commits (which commits made in a sandbox don't have). Branch protection is the real boundary:
- * the app's own push rule sits beside the agent in the sandbox.
+ * the app's own push rule sits beside the agent in the sandbox. A line says whether rulesets keep
+ * the other branches and the tags too (final review, I-A): while a push runs, the token at the
+ * proxy works for any ref of the repository.
  */
 
 /** The project page's line on sign-in in a Docker container (C6 lifts upstream's limit). */
@@ -83,6 +86,11 @@ export function ProjectProtection({ projectId }: { projectId: string }) {
         <p className="text-muted-foreground">
           {protection.defaultBranch} is protected on GitHub
           {protection.signaturesRequired === false ? "; signed commits aren't required" : ""}.
+        </p>
+      )}
+      {protection.error === null && (
+        <p className="mt-0.5 text-muted-foreground" data-testid="project-protection-other-refs">
+          {hardenOtherRefsLine(protection.otherRefs ?? null)}
         </p>
       )}
       <button

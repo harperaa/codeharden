@@ -24,12 +24,14 @@ import {
   runCapInterrupted,
   stoppedMessage,
 } from "./lifecycle-messages";
+import { retryMustStop } from "./lifecycle-must-stop";
 import { RunCaps } from "./lifecycle-run-cap";
 import { type LifecycleDeps, LifecycleState } from "./lifecycle-state";
+import { checkSwapSeen } from "./lifecycle-swap";
 import { UsageBooking } from "./lifecycle-usage";
 import { SandboxWaker, type WakeMode } from "./lifecycle-wake";
 import type { SandboxNoteEvent } from "./notes";
-import { sweepOrphans } from "./sweep";
+import { reclaimAbandoned, sweepOrphans } from "./sweep";
 
 export { PREVIEW_ROLLED_OVER, PREVIEW_STOPPED } from "./lifecycle-messages";
 export type { LifecycleDeps } from "./lifecycle-state";
@@ -116,11 +118,19 @@ export class SandboxLifecycle {
   }
 
   wake(sessionId: string, mode: WakeMode = "view"): Promise<void> | undefined {
+    // A security notice about refs changed during its push holds the session (I-A).
+    if (mode === "turn") this.deps.sandboxes.injection?.refNotices.assertNotHeld(sessionId);
     return this.waker.wake(sessionId, mode);
   }
 
   answer(sessionId: string, req?: RespondRequest, by?: Answerer): Promise<boolean> {
+    this.deps.sandboxes.injection?.refNotices.assertNotHeld(sessionId);
     return this.waker.answer(sessionId, req, by);
+  }
+
+  /** A warning in the session's timeline about its security (C8, the final review's I-A). */
+  securityNote(sessionId: string, message: string): void {
+    this.deps.notes?.add(sessionId, { event: "ref_notice", message, level: "warning" });
   }
 
   /** The message a turn cut off by a stop continues with, when an answer was carried for it. */
@@ -141,7 +151,9 @@ export class SandboxLifecycle {
   }
 
   turnRefusal(sessionId: string): string | null {
-    return this.waker.turnRefusal(sessionId);
+    return (
+      this.deps.sandboxes.injection?.refNotices.held(sessionId) ?? this.waker.turnRefusal(sessionId)
+    );
   }
 
   private async pass(): Promise<void> {
@@ -171,8 +183,25 @@ export class SandboxLifecycle {
   private async tickBackend(backend: CloudExecutionBackend) {
     const { sandboxes } = this.deps;
     const out = { stopped: false, booked: false };
+    // Sandboxes that must stop are stopped again until their provider confirms it (I-B).
+    out.stopped = await retryMustStop(
+      {
+        book: sandboxes.injection?.mustStop,
+        recordOf: (b, name) => this.state.recordOf(b, name),
+        session: (id) => this.deps.session(id),
+        stop: (...args) => this.stop(...args),
+        confirmed: (b, name) => sandboxes.injection?.lanes.reopen({ backend: b, name }),
+        log: this.deps.log,
+      },
+      backend,
+    );
     if ((await sandboxes.config.missing(backend.driver)).length > 0) return out;
-    const list = await backend.listOwn();
+    const listed = await backend.listOwn();
+    // A create given up on that the provider finished anyway goes now, not at the hourly sweep.
+    const gone = new Set(
+      await reclaimAbandoned({ sandboxes, log: this.deps.log }, backend, listed),
+    );
+    const list = listed.filter((s) => !gone.has(s.name));
     sandboxes.capacity.sync(
       backend.id,
       list.filter((s) => s.state === "running").map((s) => s.name),
@@ -205,7 +234,18 @@ export class SandboxLifecycle {
     if (await this.tickSandbox(backend, s, record, session, settings, refusal)) {
       out.stopped = true;
     }
-    if (s.state === "running") this.booking.warnHourly(s, session, settings);
+    if (s.state === "running") {
+      this.booking.warnHourly(s, session, settings);
+      // A key at the proxy seen swapped on a real turn (final review, minor 3).
+      checkSwapSeen({
+        sandboxes: this.deps.sandboxes,
+        backend,
+        name: s.name,
+        session,
+        now: this.now(),
+        note: (message) => this.deps.notes?.add(session.id, { event: "proxy_confirmed", message }),
+      });
+    }
   }
 
   /** One live session's sandbox; true when it was stopped. */

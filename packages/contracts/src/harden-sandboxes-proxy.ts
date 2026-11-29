@@ -42,9 +42,20 @@ export interface HardenProxyKeySpec {
    * request through the rule. Only then is "At the provider's proxy" offered for it.
    */
   confirmed: boolean;
+  /**
+   * The live check saw the swap itself: the API's answer named the swapped (fake) key. False
+   * where it only saw the request go through the proxy (Anthropic answers "invalid x-api-key" to
+   * a placeholder that was never swapped too); the swap is then confirmed on the first real turn
+   * (`HardenKeyDeliveryView.swapSeenAt`; final review, minor 3).
+   */
+  swapSeen: boolean;
   /** What the page says about it when it isn't confirmed. */
   note: string;
 }
+
+/** What the page says until a real turn confirmed the swap where the live check couldn't. */
+export const HARDEN_SWAP_PENDING =
+  "Confirmed that requests go through the proxy; the swap itself is confirmed on your first real turn, and shown here then.";
 
 const ANTHROPIC = {
   hosts: ["api.anthropic.com"],
@@ -90,7 +101,8 @@ export const HARDEN_PROXY_KEYS: readonly HardenProxyKeySpec[] = [
     // Claude Code 2.1.332 (a native binary) trusts it through NODE_EXTRA_CA_CERTS or SSL_CERT_FILE.
     trustEnv: NODE_TRUST,
     confirmed: true,
-    note: "Checked with Claude Code 2.1.332: it trusts the proxy's certificate and reached Anthropic's API through the rule.",
+    swapSeen: false,
+    note: `Checked with Claude Code 2.1.332: it trusts the proxy's certificate. ${HARDEN_SWAP_PENDING}`,
   },
   {
     provider: "codex",
@@ -99,6 +111,7 @@ export const HARDEN_PROXY_KEYS: readonly HardenProxyKeySpec[] = [
     // Codex 0.172.0 reads the system store itself; OpenAI's answer named the swapped (fake) key.
     trustEnv: {},
     confirmed: true,
+    swapSeen: true,
     note: "Checked with Codex 0.172.0. Its WebSocket connection is refused at the proxy and it falls back to HTTPS after a few retries, so its first request in a turn is slower.",
   },
   {
@@ -108,7 +121,8 @@ export const HARDEN_PROXY_KEYS: readonly HardenProxyKeySpec[] = [
     // OpenCode 1.19.6 (a native binary) trusts it through NODE_EXTRA_CA_CERTS or SSL_CERT_FILE.
     trustEnv: NODE_TRUST,
     confirmed: true,
-    note: "Checked with OpenCode 1.19.6: it trusts the proxy's certificate and reached Anthropic's API through the rule.",
+    swapSeen: false,
+    note: `Checked with OpenCode 1.19.6: it trusts the proxy's certificate. ${HARDEN_SWAP_PENDING}`,
   },
   {
     provider: "opencode",
@@ -116,6 +130,7 @@ export const HARDEN_PROXY_KEYS: readonly HardenProxyKeySpec[] = [
     ...OPENAI,
     trustEnv: NODE_TRUST,
     confirmed: true,
+    swapSeen: true,
     note: "Checked with OpenCode 1.19.6: OpenAI's answer named the swapped key, so the rule replaced the placeholder.",
   },
 ];
@@ -147,6 +162,11 @@ export const HardenKeyDeliveryView = z.object({
   note: z.string().max(500).nullable(),
   /** The backends that can inject (their names), where "at the proxy" applies. */
   backends: z.array(z.string().min(1).max(100)).max(16),
+  /**
+   * When a real turn in a sandbox holding only the placeholder got the model's answer, which
+   * shows the proxy swapped it for the key (final review, minor 3); null or absent until then.
+   */
+  swapSeenAt: Timestamp.nullable().optional(),
 });
 export type HardenKeyDeliveryView = z.infer<typeof HardenKeyDeliveryView>;
 

@@ -33,7 +33,9 @@ import { HardenSandboxesConfig } from "./config";
 import type { HardenHandoffs } from "./handoff/handoff";
 import type { ProxyKeys } from "./injection/keys";
 import type { PolicyLanes } from "./injection/lanes";
+import type { RefNotices } from "./injection/ref-watch";
 import { ComputeLedgerDb } from "./ledger-db";
+import type { MustStopBook } from "./must-stop";
 import type { RepoProtectionReader } from "./protection";
 import type { PublicLinks } from "./public-links";
 import { BackendReadiness } from "./readiness";
@@ -91,7 +93,14 @@ export class HardenSandboxService extends SandboxService {
   /** Each GitHub project's default branch protection (§9.5; set when the lifecycle starts). */
   protection: RepoProtectionReader | null = null;
   /** The sandboxes' policies and the credentials at the provider's proxy (C8; with the lifecycle). */
-  injection: { lanes: PolicyLanes; keys: ProxyKeys } | null = null;
+  injection: {
+    lanes: PolicyLanes;
+    keys: ProxyKeys;
+    /** Sandboxes that must stop until their stop is confirmed (final review, I-B). */
+    mustStop: MustStopBook;
+    /** Security notices about refs that moved during a push window (final review, I-A). */
+    refNotices: RefNotices;
+  } | null = null;
   /** Public preview links (C9) and handoffs (C10); set when the lifecycle starts. */
   publicLinks: PublicLinks | null = null;
   handoffs: HardenHandoffs | null = null;
