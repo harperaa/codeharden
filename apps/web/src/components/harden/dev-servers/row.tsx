@@ -2,6 +2,10 @@ import type { DevPreviewServer } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
 import { ScrollText, Square } from "lucide-react";
 import { DevPreviewLink, DevPreviewStatusChip } from "@/components/harden/dev-preview/bar";
+import {
+  DevPreviewSandboxChip,
+  DevPreviewSandboxLink,
+} from "@/components/harden/dev-preview/sandbox-link";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { devServerActive, devServerName, uptime } from "./use-dev-servers";
@@ -76,6 +80,7 @@ export function DevServerRow({
         </span>
         <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs">
           <DevPreviewStatusChip state={state} />
+          <DevPreviewSandboxChip state={state} />
           {active && state.startedAt && (
             <span className="text-muted-foreground tabular-nums" data-testid="dev-server-uptime">
               up {uptime(now - Date.parse(state.startedAt))}
@@ -107,7 +112,12 @@ export function DevServerRow({
         )}
       </div>
       <div className="min-w-0 text-2xs">
-        {state.url && <DevPreviewLink url={state.url} remote={state.remote} />}
+        {state.url &&
+          (state.sandbox ? (
+            <DevPreviewSandboxLink state={state} goTo />
+          ) : (
+            <DevPreviewLink url={state.url} remote={state.remote} />
+          ))}
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1">
         <Button size="xs" variant="ghost" onClick={onLog} aria-label={`Log of ${name}`}>

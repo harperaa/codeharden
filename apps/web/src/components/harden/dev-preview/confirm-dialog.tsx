@@ -1,4 +1,4 @@
-import type { DevPreviewSettings } from "@codeden/contracts";
+import type { DevPreviewSandbox, DevPreviewSettings } from "@codeden/contracts";
 import type { ReactNode } from "react";
 import {
   AlertDialog,
@@ -20,6 +20,7 @@ import {
 export function DevPreviewConfirmDialog({
   asking,
   baseBranch,
+  sandbox = null,
   saving,
   onConfirm,
   onCancel,
@@ -29,6 +30,11 @@ export function DevPreviewConfirmDialog({
   asking: DevPreviewSettings | null;
   /** The project's base branch, named when the PM thread's preview would follow it. */
   baseBranch: string | null;
+  /**
+   * Asked from the switch of a session that runs in a sandbox: its preview starts there, so the
+   * question says so instead of "on this computer".
+   */
+  sandbox?: DevPreviewSandbox | null;
   saving: boolean;
   onConfirm: (settings: DevPreviewSettings) => void;
   onCancel: () => void;
@@ -50,14 +56,32 @@ export function DevPreviewConfirmDialog({
           data-testid="dev-preview-confirm-body"
         >
           <AlertDialogHeader>
-            <AlertDialogTitle>Run these commands on this computer?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The app runs them as you, in this project's worktrees, whenever a preview starts. They
-              run the repository's own code (its dev script, and install scripts in the prepare
-              step), including what an agent wrote in a session, with no approval step and with
-              access to everything you can read. Previews that are running stop now: the PM thread's
-              starts again with the new commands, a session's when you turn it on again.
-            </AlertDialogDescription>
+            <AlertDialogTitle data-testid="dev-preview-confirm-title">
+              {sandbox
+                ? "Run these commands in this session's sandbox?"
+                : "Run these commands on this computer?"}
+            </AlertDialogTitle>
+            {sandbox ? (
+              <AlertDialogDescription data-testid="dev-preview-confirm-where">
+                This session runs in a sandbox ({sandbox.label}), so its preview runs there, not on
+                this computer: the sandbox's runner runs them in the session's copy of the
+                repository whenever its preview starts. They run the repository's own code (its dev
+                script, and install scripts in the prepare step), including what the agent wrote,
+                with no approval step and with access to everything in the sandbox. Once saved, they
+                are the project's commands everywhere: sessions on this computer and the PM thread
+                run the same ones on this computer when their preview starts. Previews that are
+                running stop now.
+              </AlertDialogDescription>
+            ) : (
+              <AlertDialogDescription data-testid="dev-preview-confirm-where">
+                The app runs them as you, in this project's worktrees, whenever a preview starts.
+                They run the repository's own code (its dev script, and install scripts in the
+                prepare step), including what an agent wrote in a session, with no approval step and
+                with access to everything you can read. A session that runs in a sandbox runs the
+                same commands in its sandbox instead. Previews that are running stop now: the PM
+                thread's starts again with the new commands, a session's when you turn it on again.
+              </AlertDialogDescription>
+            )}
           </AlertDialogHeader>
           <div className="space-y-2 text-xs">
             <Shown label="Dev command" command={asking?.command} />

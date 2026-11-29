@@ -1,9 +1,11 @@
 import {
+  BrowserOpenResponse,
   type DevPreviewConfig,
   type DevPreviewLimits,
   DevPreviewLimitsView,
   DevPreviewLog,
   DevPreviewProject,
+  type DevPreviewSandbox,
   DevPreviewServerList,
   DevPreviewServersStopped,
   type DevPreviewSettings,
@@ -33,6 +35,11 @@ export interface DevPreviewApi {
   /** This computer only. */
   startSession(sessionId: string): Promise<DevPreviewState>;
   stopSession(sessionId: string): Promise<DevPreviewState>;
+  /**
+   * Open the session's running preview in its sandbox in the session's browser panel, whose
+   * browser runs in the sandbox too. The server picks the address; nothing is sent but the id.
+   */
+  openInSandbox(sessionId: string): Promise<BrowserOpenResponse>;
   /** The PM thread's preview of the project's base branch. */
   base(projectId: string): Promise<DevPreviewState>;
   /** On (this computer only) or off; the choice is kept. */
@@ -66,6 +73,8 @@ export function httpDevPreviewApi(http: Fetcher): DevPreviewApi {
     session: (id) => http.get(session(id), state),
     startSession: (id) => http.post(`${session(id)}/start`, {}, state),
     stopSession: (id) => http.post(`${session(id)}/stop`, {}, state),
+    openInSandbox: (id) =>
+      http.post(`${session(id)}/open`, {}, (v) => BrowserOpenResponse.parse(v)),
     base: (id) => http.get(`${project(id)}/base`, state),
     setPm: (id, enabled) => http.call("PUT", `${project(id)}/pm`, { enabled }, state),
     updateBase: (id) => http.post(`${project(id)}/base/update`, {}, state),
@@ -92,37 +101,55 @@ export function mockDevPreviewApi(
     /** Names for the Dev Servers page; the ids stand in without them. */
     projectName?: (projectId: string) => string | undefined;
     sessionTitle?: (sessionId: string) => string | undefined;
+    /** The sandbox a session runs in, whose runner would run its preview; null on this computer. */
+    sandboxOf?: (sessionId: string) => DevPreviewSandbox | null;
   } = {},
 ): DevPreviewApi {
   let limits = defaultDevPreviewLimits();
   const configs = new Map<string, DevPreviewConfig>();
   const running = new Set<string>();
   const since = new Map<string, string>();
+  /** Previews that ended with their sandbox (a stop, a rollover), and what they say. */
+  const ended = new Map<string, string>();
   let nextPort = limits.portFrom;
   const ports = new Map<string, number>();
   const state = (key: string, projectId: string, sessionId: string | null): DevPreviewState => {
     const port = ports.get(key);
     const on = running.has(key) && port !== undefined;
+    const gone = ended.get(key);
     return {
       key,
       kind: sessionId ? "session" : "base",
       projectId,
       sessionId,
-      status: on ? "running" : "off",
-      enabled: on,
-      url: on ? `http://localhost:${port}` : null,
+      status: on ? "running" : gone ? "stopped" : "off",
+      enabled: on || gone !== undefined,
+      url: on ? `http://localhost:${port}/` : null,
       ports: on ? [port] : [],
-      message: null,
-      logTail: [],
-      startedAt: on ? (since.get(key) ?? null) : null,
+      message: on ? null : (gone ?? null),
+      logTail: gone && !on ? ["$ pnpm dev", "ready on http://localhost:43100"] : [],
+      startedAt: on || gone ? (since.get(key) ?? null) : null,
       configured: configs.has(projectId),
       unavailable: null,
       remote: false,
       base: sessionId
         ? null
         : { branch: "main", commit: on ? "0123456789" : null, checkedAt: null, blocked: false },
+      sandbox: sessionId ? (world.sandboxOf?.(sessionId) ?? null) : null,
     };
   };
+  // The mock app only (it is never in a build): show how a preview in a sandbox ends with the
+  // sandbox's rollover, from the browser's console or a screenshot script.
+  if (typeof window !== "undefined") {
+    (window as unknown as Record<string, unknown>).codedenMockSandboxRollover = (
+      sessionId: string,
+    ) => {
+      const key = devPreviewSessionKey(sessionId);
+      if (!running.delete(key)) return false;
+      ended.set(key, MOCK_ROLLED_OVER);
+      return true;
+    };
+  }
   const view = (projectId: string): DevPreviewProject => ({
     projectId,
     config: configs.get(projectId) ?? null,
@@ -141,6 +168,7 @@ export function mockDevPreviewApi(
     remote: false,
   });
   const turn = (key: string, on: boolean) => {
+    ended.delete(key);
     if (on) {
       if (!running.has(key)) since.set(key, new Date().toISOString());
       running.add(key);
@@ -190,6 +218,7 @@ export function mockDevPreviewApi(
       turn(devPreviewSessionKey(id), false);
       return sessionState(id);
     },
+    openInSandbox: async () => ({ cdpUrl: null, tabs: [], engine: "runner" }),
     base: async (id) => state(devPreviewBaseKey(id), id, null),
     setPm: async (id, enabled) => {
       const config = configs.get(id);
@@ -207,7 +236,7 @@ export function mockDevPreviewApi(
     servers: async () => ({
       remote: false,
       servers: sortDevPreviewServers(
-        [...running].map((key) => {
+        [...new Set([...running, ...ended.keys()])].map((key) => {
           const sessionId = key.startsWith(SESSION) ? key.slice(SESSION.length) : null;
           const preview = sessionId
             ? sessionState(sessionId)
@@ -221,6 +250,10 @@ export function mockDevPreviewApi(
       ),
     }),
     stopServers: async (keys) => switchOff(keys),
-    stopAllServers: async () => switchOff([...running]),
+    stopAllServers: async () => switchOff([...running, ...ended.keys()]),
   };
 }
+
+/** What the mock's preview says after its sandbox's rollover (the server's own words). */
+const MOCK_ROLLED_OVER =
+  "The sandbox's run was rolled over to a new one, which ended its dev server. Restart it to run it again.";
