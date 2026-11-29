@@ -70,7 +70,7 @@ describe("the live list", () => {
     );
     expect(stopped.queryByTestId("sandbox-row-stats")).toBeNull();
     // Only the running one is asked: a stopped sandbox is never woken to read it.
-    expect(stats.mock.calls.map(([id]) => id)).toEqual(["s-login"]);
+    expect(stats.mock.calls.map(([id]) => id)).toEqual(["s-login", "s-readme"]);
   });
 });
 

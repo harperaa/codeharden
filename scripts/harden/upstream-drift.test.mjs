@@ -535,6 +535,9 @@ const CALL_SITES = [
   ["apps/runner/src/main.ts", "a sandbox's runner process names its user's home for the install-script settings", holds("...hardenMainOptions(backend.data),")],
   ["apps/web/src/components/project/project-execution.tsx", "the project page says where a sandbox's sign-in comes from and shows the default branch's protection", holds("{HARDEN_DOCKER_SIGN_IN_NOTE}"),holds('{project.kind === "github" && <ProjectProtection projectId={project.id} />}')],
   ["apps/server/test/sandbox-placement.test.ts", "upstream's case of a provider the container's runner decides names one the sign-in table doesn't know (a known one is decided at start)", holds('const id = await startSession("needs credentials", "unlisted-cli");')],
+  // --- Vercel Sandbox and the restricted network (design §5, §9.3, phase C7); apps/server/test/harden-vercel-*.test.ts, apps/runner/test/harden-sandbox.test.ts and apps/web/test/harden-vercel.test.tsx run them
+  ["packages/contracts/src/index.ts", "exports the restricted network's and Vercel Sandbox's contracts", /export \* from "\.\/harden-sandboxes-network"/, /export \* from "\.\/harden-sandboxes-vercel"/],
+  ["apps/runner/src/commands.ts", "the runner adds the restricted network's notice to its sessions' system prompt (`harden.network`)", holds('case "harden.network":')],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

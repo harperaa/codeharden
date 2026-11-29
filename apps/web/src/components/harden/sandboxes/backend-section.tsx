@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
 import { CredentialRow } from "./credential-row";
 import { NetworkRows } from "./network-field";
+import { RunnerImageRow } from "./prepare-row";
 import { SpendRows } from "./spend-rows";
 import { SandboxStateBadge } from "./state-badge";
 import { checkedAgo, sandboxStatusKey } from "./use-sandboxes";
@@ -66,7 +67,10 @@ export function BackendSection({
                 {[status.status.reason, status.status.fix].filter(Boolean).join(". ")}
               </span>
             ) : status?.testedAt ? (
-              `Checked ${checkedAgo(status.testedAt)}. Testing makes no sandbox and bills nothing.`
+              <span data-testid="sandbox-checked">
+                {status.status.detail ? `${status.status.detail}. ` : ""}
+                {`Checked ${checkedAgo(status.testedAt)}. Testing makes no sandbox and bills nothing.`}
+              </span>
             ) : undefined
           }
         >
@@ -209,18 +213,7 @@ export function BackendSection({
           remote={remote}
           onChange={onChange}
         />
-        {capabilities.snapshots && (
-          <SettingRow
-            label="Runner image"
-            help="Prepared on first use for this version and region."
-          >
-            <span className="text-xs text-muted-foreground" data-testid="sandbox-snapshot">
-              {info.snapshots[0]
-                ? `${info.snapshots[0].version} · ${info.snapshots[0].region ?? "default region"}`
-                : "Not prepared yet"}
-            </span>
-          </SettingRow>
-        )}
+        {capabilities.snapshots && <RunnerImageRow info={info} status={status} />}
       </SettingsSection>
     </div>
   );

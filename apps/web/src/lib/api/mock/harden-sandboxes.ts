@@ -1,8 +1,10 @@
 import {
+  type CloudBackendId,
   type CloudBackendStatus,
   type CloudCapabilities,
   defaultCloudBackendSettings,
   type HardenLiveSandbox,
+  type HardenPrepareStatus,
   type HardenSandboxBackendInfo,
   type HardenSandboxBackendStatus,
   type HardenSandboxesSettingsView,
@@ -28,6 +30,7 @@ import {
   mockSessionPlace,
 } from "./harden-placements";
 import { mockSignInApi, mockSignInRefusal, mockSignInState } from "./harden-sign-in";
+import { MOCK_VERCEL, MockVercel } from "./harden-vercel";
 
 /**
  * The Sandboxes page in the mock client (`VITE_CODEDEN_MOCK=1` and the page's tests): one
@@ -153,7 +156,21 @@ export function mockHardenSandboxesApi(
       activeCpuMs: 3 * MINUTE,
       stoppedBecause: "Stopped while idle",
     }),
+    mockLiveSandbox({
+      backend: MOCK_VERCEL,
+      backendLabel: "Vercel Sandbox",
+      name: "ch-5b1e2a90-c3d4e5",
+      sessionId: "s-readme",
+      sessionTitle: "Tidy the README",
+      createdAt: ago(14),
+      runStartedAt: ago(3),
+      runExpiresAt: new Date(Date.now() + 57 * MINUTE).toISOString(),
+      costUsd: 0.04,
+      wallMs: 14 * MINUTE,
+      activeCpuMs: 95_000,
+    }),
   ];
+  const vercel = new MockVercel();
 
   const view = (): HardenSandboxesSettingsView => ({
     remote: false,
@@ -163,9 +180,11 @@ export function mockHardenSandboxesApi(
       { backend: "local", label: "This computer" },
       { backend: "docker", label: "Docker" },
       { backend: MOCK_SANDBOX_BACKEND, label: info.label },
+      { backend: MOCK_VERCEL, label: "Vercel Sandbox" },
     ],
     backends: [
       { ...info, credentials: info.credentials.map((c) => ({ ...c, set: token !== null })) },
+      vercel.info(),
     ],
     projects,
   });
@@ -273,6 +292,7 @@ export function mockHardenSandboxesApi(
     settings: async () => view(),
     saveSettings: async (next) => {
       defaultBackend = next.defaultBackend;
+      vercel.save(next.backends[MOCK_VERCEL]);
       const settings = next.backends[MOCK_SANDBOX_BACKEND];
       if (settings) {
         if (settings.enabled !== info.settings.enabled) lastTest = null;
@@ -284,14 +304,20 @@ export function mockHardenSandboxesApi(
       }));
       return view();
     },
-    setCredential: async (_key, value) => {
-      token = value;
-      lastTest = null;
+    setCredential: async (key, value) => {
+      if (vercel.owns(key)) vercel.setCredential(key, value);
+      else {
+        token = value;
+        lastTest = null;
+      }
       return view();
     },
-    removeCredential: async () => {
-      token = null;
-      lastTest = null;
+    removeCredential: async (key) => {
+      if (vercel.owns(key)) vercel.setCredential(key, null);
+      else {
+        token = null;
+        lastTest = null;
+      }
       return view();
     },
     status: async (): Promise<HardenSandboxesStatus> => ({
@@ -307,10 +333,13 @@ export function mockHardenSandboxesApi(
         limits: { cpus: 2, memoryMb: 4096 },
         networkPolicy: "none",
       },
-      backends: [backendStatus(false)],
+      backends: [backendStatus(false), vercel.status(false)],
       ledger: { state: "ok", reason: null },
     }),
-    test: async () => backendStatus(true),
+    test: async (backend) => (backend === MOCK_VERCEL ? vercel.status(true) : backendStatus(true)),
+    prepare: async (backend) => (backend === MOCK_VERCEL ? vercel.prepare() : idlePrepare(backend)),
+    prepareStatus: async (backend) =>
+      backend === MOCK_VERCEL ? vercel.prepareStatus() : idlePrepare(backend),
     sandboxes: async () => list(),
     stop: async (_backend, name) => {
       live = live.map((s) =>
@@ -355,6 +384,19 @@ export function mockHardenSandboxesApi(
       readable: true,
       carried: [{ backend: "fake-sandbox", monthUsd: MOCK_MONTH_USD }],
     }),
+  };
+}
+
+/** The scripted backend prepares nothing worth showing. */
+function idlePrepare(backend: CloudBackendId): HardenPrepareStatus {
+  return {
+    backend,
+    state: "idle",
+    lines: [],
+    startedAt: null,
+    finishedAt: null,
+    error: null,
+    image: null,
   };
 }
 

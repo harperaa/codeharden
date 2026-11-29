@@ -58,7 +58,7 @@ export function prepareScript(): string {
     `git config --system --add safe.directory '${VERCEL_RUNNER_HOME}/*'`,
     `rm -rf ${VERCEL_UPLOAD_DIR}`,
     'echo "step: versions"',
-    "node --version; git --version; codeden --version || true",
+    "node --version; git --version",
     "claude --version || true; codex --version || true; opencode --version || true",
     "echo done",
     "",
