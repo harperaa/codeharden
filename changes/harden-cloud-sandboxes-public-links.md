@@ -1,0 +1,5 @@
+---
+section: added
+---
+
+- **Public links to a sandbox's dev preview, opt-in.** A running dev preview in a cloud sandbox can get a public link ("Make a public link…" on the preview's strip), so it opens in your own browser or on your phone. It is off until "Allow public preview links" is switched on for the backend on Settings › Sandboxes (on this computer only), is made from this computer only, and never for factory or automation sessions. Only a small token gate the sandbox's runner puts in front of the preview is exposed, never the dev server itself: the link carries a one-time token that the first browser to open it trades for a cookie, and anything without that cookie gets 401. The link is shown once with Copy; afterwards the strip and the Dev Servers page show when it was made and "Revoke link". It ends when the preview or the sandbox stops (an idle stop included) and never keeps a sandbox running; a close the provider can't confirm stops the sandbox. Backends that can't open a public port say "Not available".
