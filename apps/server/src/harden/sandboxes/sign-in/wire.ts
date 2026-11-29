@@ -1,5 +1,6 @@
 import { hardenSandboxRefFor, type Project } from "@codeden/contracts";
 import type { AppServices } from "../../../services/container";
+import { errorMessage } from "../../../services/errors";
 import { GitTokenBroker } from "../injection/github";
 import { ProxyKeys } from "../injection/keys";
 import { PolicyLanes } from "../injection/lanes";
@@ -56,18 +57,14 @@ export function wireSandboxSignIn(opts: {
         );
       const owner = record?.sessionId ? session(record.sessionId) : undefined;
       log?.(`sandboxes: ${target.name}: ${reason}`);
-      if (opts.lifecycle) {
-        await opts.lifecycle.stop(
-          target.backend,
-          target.name,
-          record,
-          owner,
-          "policy_stop",
-          reason,
-        );
-      } else {
-        await target.backend.stop(hardenSandboxRefFor(target.backend.id, target.name));
-      }
+      // Started, not awaited: a failed write can come from the link's own handshake, and the
+      // stop drops that link, which waits for its handshake. The caller fails at once.
+      const stop = opts.lifecycle
+        ? opts.lifecycle.stop(target.backend, target.name, record, owner, "policy_stop", reason)
+        : target.backend.stop(hardenSandboxRefFor(target.backend.id, target.name));
+      void stop.catch((error: unknown) =>
+        log?.(`sandboxes: ${target.name}: stopping it failed: ${errorMessage(error)}`),
+      );
     },
     log,
   });

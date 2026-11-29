@@ -200,8 +200,8 @@ export class PolicyLanes {
     }
     const reason =
       opts.removed.length > 0
-        ? `A credential rule at ${target.backend.driver.label}'s proxy couldn't be confirmed removed from ${target.name} (${why}): the sandbox was stopped so no rule can outlive its run`
-        : `${target.name}'s network policy at ${target.backend.driver.label} couldn't be confirmed (${why}): the sandbox was stopped so it can't keep a policy wider than the one set`;
+        ? `A credential rule at ${target.backend.driver.label}'s proxy couldn't be confirmed removed from ${target.name} (${why}): the sandbox is stopped so no rule can outlive its run`
+        : `${target.name}'s network policy at ${target.backend.driver.label} couldn't be confirmed (${why}): the sandbox is stopped so it can't keep a policy wider than the one set`;
     await this.deps
       .failClosed(target, reason)
       .catch((error: unknown) =>
