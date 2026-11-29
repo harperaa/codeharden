@@ -30,6 +30,10 @@
 #     .github/workflows/upstream-sync-merge.yml);
 #   - every check on the head finished and passed, at least one, and GitHub reports it
 #     mergeable.
+# Checks still queued or running on the head (the label starts the "Sync quarantine" job), or
+# a mergeability GitHub hasn't worked out yet, are waited for, up to five minutes, and then
+# everything above is asked again; a failed check refuses at once, and when the five minutes
+# pass with checks still running the answer is not-ready, naming them.
 # --owner-reviewed <sha> is for a sync the reviews labelled `sync-needs-review` because its
 # head is not one plain merge, or because it changes protected paths, and that the owner said
 # yes to in CodeHarden all the same, naming this head. It lifts exactly those two refusals, the
@@ -59,7 +63,7 @@ reviewed=""
 case "$mode" in
   check | merge) number="${2:-}"; shift 2 || true ;;
   check-all) shift ;;
-  *) sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -131,8 +135,9 @@ protected_paths() {
 # Whether pull request $1 at head $2 may be merged now. Sets SM_*; returns 0, 1 or 2.
 evaluate() {
   local pr="$1" expected="$2" code=0 verdict state detail parents paths touched checks bad out
-  local mergeable="null" merge_state="" attempt now_head=""
+  local mergeable="null" merge_state="" now_head="" running
   lifted=""
+  SM_PENDING=0
   if ! cd_read_pull_request "$pr"; then answer unknown "Pull request #${pr} could not be read." "$(cd_problem_text)"; return 2; fi
   if [ "$PR_BASE" != "$HARDEN_BRANCH" ] || [ "$PR_STATE" != "open" ]; then
     answer not-ready "#${pr} is not an open pull request into ${HARDEN_BRANCH}."; return 1
@@ -210,27 +215,30 @@ evaluate() {
     lifted="${lifted:+${lifted}; }it changes protected paths: $(tr '\n' ' ' <<< "$touched" | sed 's/ $//')"
   fi
 
-  # Every check finished and passed.
+  # Every check finished and passed. A check that failed refuses at once; one still queued or
+  # running (adding the label starts the "Sync quarantine" job) is pending: decide() waits.
   if ! checks=$(cd_gh api --paginate "repos/${CD_REPO}/commits/${PR_HEAD}/check-runs?filter=latest&per_page=100" \
     --jq '.check_runs[] | "\(.status) \(.conclusion // "none") \(.name)"'); then
     answer unknown "#${pr}'s checks could not be read." "$(cd_problem_text)"; return 2
   fi
   if [ -z "$checks" ]; then answer not-ready "#${pr}'s head has no checks yet."; return 1; fi
-  bad=$(grep -vE '^completed (success|skipped|neutral) ' <<< "$checks" || true)
+  bad=$(grep -E '^completed ' <<< "$checks" | grep -vE '^completed (success|skipped|neutral) ' || true)
   if [ -n "$bad" ]; then answer not-ready "#${pr}: not every check has passed: $(tr '\n' ';' <<< "$bad")"; return 1; fi
+  running=$(grep -vE '^completed ' <<< "$checks" | cut -d ' ' -f 3- || true)
+  if [ -n "$running" ]; then
+    SM_PENDING=1
+    answer not-ready "#${pr}: checks are still running: $(tr '\n' ';' <<< "$running")"; return 1
+  fi
 
   # Mergeable, at the same head. GitHub works mergeability out after it is asked, and takes a
-  # while to count a status that was just written: up to two minutes.
-  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
-    if ! out=$(cd_gh api "repos/${CD_REPO}/pulls/${pr}" --jq '"\(.mergeable) \(.mergeable_state) \(.head.sha)"'); then
-      answer unknown "#${pr} could not be read again." "$(cd_problem_text)"; return 2
-    fi
-    read -r mergeable merge_state now_head <<< "$out"
-    [ "$mergeable" = "null" ] || [ "$merge_state" = "unstable" ] || break
-    [ "$attempt" = 13 ] || sleep 10
-  done
+  # while to count a status that was just written: pending too, and decide() waits.
+  if ! out=$(cd_gh api "repos/${CD_REPO}/pulls/${pr}" --jq '"\(.mergeable) \(.mergeable_state) \(.head.sha)"'); then
+    answer unknown "#${pr} could not be read again." "$(cd_problem_text)"; return 2
+  fi
+  read -r mergeable merge_state now_head <<< "$out"
   if [ "$now_head" != "$expected" ]; then answer not-ready "#${pr}'s head changed while it was looked at."; return 1; fi
   if [ "$mergeable" != "true" ] || { [ "$merge_state" != "clean" ] && [ "$merge_state" != "has_hooks" ]; }; then
+    [ "$mergeable" != "null" ] && [ "$merge_state" != "unstable" ] || SM_PENDING=1
     answer not-ready "GitHub doesn't report #${pr} as mergeable (mergeable: ${mergeable}, state: ${merge_state})."; return 1
   fi
   if [ -n "$lifted" ]; then
@@ -241,6 +249,31 @@ evaluate() {
   fi
 }
 lifted=""
+
+# The one wait. Adding `sync-approved` starts the job that writes the "Sync quarantine" status,
+# so right after the label a check on the head is still queued or running, and GitHub takes a
+# while to count the status it wrote. While that is all that stands in the way (SM_PENDING),
+# ask again every CHECKS_POLL_SECONDS, up to CHECKS_WAIT_SECONDS. Every round is the whole of
+# evaluate() on fresh data: the pull request and its head, the labels, the rule, the shape, the
+# protected paths, the checks and mergeability, so nothing read before the wait decides. Any
+# other answer, a failed check included, is final at once. SYNC_MERGE_SLEEP is for the tests,
+# which pass a stand-in for `sleep` that moves their GitHub on instead of waiting.
+CHECKS_WAIT_SECONDS=300
+CHECKS_POLL_SECONDS=15
+decide() {
+  local pr="$1" expected="$2" code waited=0
+  while :; do
+    code=0
+    evaluate "$pr" "$expected" || code=$?
+    if [ "$code" != 1 ] || [ "$SM_PENDING" != 1 ]; then return "$code"; fi
+    if [ "$waited" -ge "$CHECKS_WAIT_SECONDS" ]; then
+      SM_DETAIL="Still so after waiting $((CHECKS_WAIT_SECONDS / 60)) minutes; ask again once it has finished."
+      return 1
+    fi
+    "${SYNC_MERGE_SLEEP:-sleep}" "$CHECKS_POLL_SECONDS"
+    waited=$((waited + CHECKS_POLL_SECONDS))
+  done
+}
 
 if [ "$mode" = "check-all" ]; then
   if ! prepare; then echo "sync-merge: $(cd_problem_text)" >&2; exit 2; fi
@@ -255,7 +288,7 @@ if [ "$mode" = "check-all" ]; then
   while read -r pr sha; do
     [[ "$pr" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || continue
     code=0
-    evaluate "$pr" "$sha" || code=$?
+    decide "$pr" "$sha" || code=$?
     case "$code" in
       0) echo "::notice::${SM_SHORT} Nothing is merged by this workflow: the owner decides in CodeHarden." ;;
       1) echo "#${pr}: ${SM_SHORT} ${SM_DETAIL}" ;;
@@ -272,7 +305,7 @@ if ! prepare; then
   exit 2
 fi
 code=0
-evaluate "$number" "$head" || code=$?
+decide "$number" "$head" || code=$?
 if [ "$code" != 0 ] || [ "$mode" = "check" ]; then
   [ "$code" = 0 ] || SM_SHORT="Not merged: ${SM_SHORT}"
   print_answer

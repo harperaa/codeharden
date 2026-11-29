@@ -33,6 +33,8 @@ So an upstream change is ready for the owner's decision about two days after it 
 3. Run the merge script with the number and the full head id the owner said yes to:
    - a plain sync: `scripts/harden/sync-merge.sh merge <number> --head <head>`;
    - a `sync-needs-review` sync: `scripts/harden/sync-merge.sh merge <number> --head <head> --owner-reviewed <head>`.
+
+   Run it right after the label: the script itself waits, up to five minutes, for the checks the label started on that head (the "Sync quarantine" job) and then decides on fresh data; there is nothing to wait for or retry by hand.
 4. The script refuses, and merges nothing, unless all of this holds for exactly that head:
    - it is an open pull request into the working branch from a `sync/...` branch of this repository, and its head is still that commit;
    - it has `sync-approved` and no `sync-hold`, read from the pull request first;

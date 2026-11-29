@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { BASE_ENV, repository, sh } from "./scratch.mjs";
 
 const STUB = fileURLToPath(new URL("./stub-gh-cooldown.sh", import.meta.url));
+const SLEEP = fileURLToPath(new URL("./stub-sleep.sh", import.meta.url));
 export const REPO = "example/example-harden";
 export const script = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
 
@@ -39,16 +40,40 @@ export function github() {
   const bin = mkdtempSync(join(tmpdir(), "codeharden-cooldown-bin-"));
   copyFileSync(STUB, join(bin, "gh"));
   chmodSync(join(bin, "gh"), 0o755);
+  copyFileSync(SLEEP, join(bin, "stub-sleep"));
+  chmodSync(join(bin, "stub-sleep"), 0o755);
   writeFileSync(join(state, "log"), "");
+  // Where answers go: GitHub now, or GitHub after a pause (`afterSleep`).
+  let target = state;
   const put = (file, value) => {
-    mkdirSync(dirname(join(state, file)), { recursive: true });
-    writeFileSync(join(state, file), JSON.stringify(value));
+    mkdirSync(dirname(join(target, file)), { recursive: true });
+    writeFileSync(join(target, file), JSON.stringify(value));
   };
   const read = (file) =>
     existsSync(join(state, file)) ? readFileSync(join(state, file), "utf8") : "";
   const runs = [];
   const gh = {
-    env: { PATH: `${bin}:${process.env.PATH}`, GH_STATE: state, SYNC_COOLDOWN_REPO: REPO },
+    env: {
+      PATH: `${bin}:${process.env.PATH}`,
+      GH_STATE: state,
+      SYNC_COOLDOWN_REPO: REPO,
+      // sync-merge.sh's pauses: never a real wait, and GitHub moves on at each (`afterSleep`).
+      SYNC_MERGE_SLEEP: join(bin, "stub-sleep"),
+    },
+    /**
+     * What GitHub answers after the n-th pause of sync-merge.sh: the answers `write` puts (with
+     * this object's own methods) replace the ones before from then on.
+     */
+    afterSleep(n, write) {
+      target = join(state, "steps", String(n));
+      try {
+        write();
+      } finally {
+        target = state;
+      }
+    },
+    /** The pauses sync-merge.sh asked for, in seconds. */
+    sleeps: () => read("sleeps").split("\n").filter(Boolean).map(Number),
     /** A pull request. `labels` are the ones it has now; `merged` is the merge's time. */
     pull(
       number,
