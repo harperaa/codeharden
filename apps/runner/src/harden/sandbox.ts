@@ -7,6 +7,7 @@ import {
 } from "@codeden/contracts";
 import type { RunnerCore } from "../commands";
 import { checkSignIn, inspectGit } from "./checks";
+import { hardenGitChanges, hardenGitWip } from "./handoff-git";
 import { applyInstallScriptEnv, applyInstallScripts, INSTALL_SCRIPT_ENV } from "./install-scripts";
 import { hardenPush } from "./push";
 
@@ -111,6 +112,8 @@ type HardenSandboxCommand = RunnerCommandOf<
   | "harden.git.inspect"
   | "harden.git.push"
   | "harden.network"
+  | "harden.git.changes"
+  | "harden.git.wip"
 >;
 
 /** The fork's sandbox commands (one `case` group in `commands.ts`). */
@@ -148,6 +151,11 @@ export async function executeHardenSandbox(
     case "harden.network":
       state.networkNotice = command.notice;
       return { restricted: command.notice !== null };
+    // A handoff's listing and its `wip:` commit of exactly the confirmed paths (C10, final review).
+    case "harden.git.changes":
+      return hardenGitChanges(command);
+    case "harden.git.wip":
+      return hardenGitWip(command);
   }
 }
 

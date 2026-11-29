@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { RunsOnSessionPicker } from "@/components/harden/sandboxes/runs-on-picker";
 import type { CodeDenClient } from "@/lib/api";
+import { ApiRequestError } from "@/lib/api/http";
 import { createMockClient } from "@/lib/api/mock";
 import { renderWithClient } from "./utils";
 
@@ -53,10 +54,11 @@ describe("continue on another place", () => {
     expect(docker.textContent).toContain("Docker isn't running");
   });
 
-  it("explains first, asks about uncommitted changes, and leaves the session read-only", async () => {
+  it("explains first, lists every uncommitted file, and commits only the ticked ones", async () => {
     const mock = createMockClient().hardenSandboxes;
     const startHandoff = vi.fn(mock.startHandoff);
-    render({ handoffOptions: mock.handoffOptions, startHandoff });
+    const handoffChanges = vi.fn(mock.handoffChanges);
+    render({ handoffOptions: mock.handoffOptions, handoffChanges, startHandoff });
     await openMenu();
     fireEvent.click(await screen.findByTestId("handoff-target-local"));
     const dialog = await screen.findByTestId("handoff-dialog");
@@ -64,24 +66,80 @@ describe("continue on another place", () => {
     expect(dialog.textContent).toContain(HARDEN_HANDOFF_TEXT.notAMove);
     expect(dialog.textContent).toContain(HARDEN_HANDOFF_TEXT.lost);
     expect(dialog.textContent).toContain("read-only");
+    // Said before anything happens: the sandbox is stopped, and the work comes from an agent there.
+    expect((await screen.findByTestId("handoff-stopped")).textContent).toBe(
+      HARDEN_HANDOFF_TEXT.sandboxStopped,
+    );
+    expect(screen.getByTestId("handoff-from-sandbox").textContent).toBe(
+      HARDEN_HANDOFF_TEXT.fromSandbox,
+    );
+    expect(handoffChanges).not.toHaveBeenCalled();
     expect(startHandoff).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("handoff-confirm"));
     const asked = await screen.findByTestId("handoff-uncommitted");
-    expect(asked.textContent).toContain("2 uncommitted change(s)");
-    expect(asked.textContent).toContain("Nothing has changed yet");
-    expect(startHandoff).toHaveBeenLastCalledWith("s-checkout", {
-      to: "local",
-      uncommitted: "refuse",
-    });
+    expect(startHandoff).not.toHaveBeenCalled();
+    // It woke to list them: said so, never "nothing has changed".
+    expect(screen.getByTestId("handoff-listed-note").textContent).toBe(HARDEN_HANDOFF_TEXT.woke);
+    expect(asked.textContent).toContain("3 uncommitted change(s)");
+    expect(within(asked).getByTestId("handoff-group-modified").textContent).toContain(
+      "src/checkout.test.ts",
+    );
+    const untracked = within(asked).getByTestId("handoff-group-untracked");
+    expect(untracked.textContent).toContain("src/fixtures/cart.json");
+    expect(untracked.textContent).toContain("(untracked)");
+    // The credential file is left out and named as left out.
+    expect(screen.getByTestId("handoff-path-.env")).toHaveProperty("checked", false);
+    expect(screen.getByTestId("handoff-path-src/checkout.test.ts")).toHaveProperty("checked", true);
+    expect(screen.getByTestId("handoff-left-out").textContent).toContain(".env");
+    expect(asked.textContent).toContain(HARDEN_HANDOFF_TEXT.credentialLeftOut);
+
     fireEvent.click(screen.getByTestId("handoff-commit"));
     await waitFor(() => expect(screen.queryByTestId("handoff-dialog")).toBeNull());
     expect(startHandoff).toHaveBeenLastCalledWith("s-checkout", {
       to: "local",
       uncommitted: "commit",
+      fingerprint: "c".repeat(64),
+      paths: ["src/checkout.test.ts", "src/fixtures/cart.json"],
+      includeCredentials: [],
     });
     const readOnly = await screen.findByTestId("handoff-read-only");
     expect(readOnly.textContent).toContain("Read-only · continues on This computer");
+  });
+
+  it("a credential file goes in only with its own tick; a changed tree is listed again", async () => {
+    const mock = createMockClient().hardenSandboxes;
+    let first = true;
+    const startHandoff = vi.fn(async (id: string, req: Parameters<typeof mock.startHandoff>[1]) => {
+      if (first) {
+        first = false;
+        throw new ApiRequestError(409, "changes_changed", HARDEN_HANDOFF_TEXT.changesChanged);
+      }
+      return mock.startHandoff(id, req);
+    });
+    const handoffChanges = vi.fn(mock.handoffChanges);
+    render({ handoffOptions: mock.handoffOptions, handoffChanges, startHandoff });
+    await openMenu();
+    fireEvent.click(await screen.findByTestId("handoff-target-local"));
+    fireEvent.click(await screen.findByTestId("handoff-confirm"));
+    fireEvent.click(await screen.findByTestId("handoff-path-.env"));
+    expect(screen.queryByTestId("handoff-left-out")).toBeNull();
+    fireEvent.click(screen.getByTestId("handoff-commit"));
+    // The files changed under the dialog: it lists again and says why, keeping the ticks.
+    await waitFor(() => expect(handoffChanges).toHaveBeenCalledTimes(2));
+    expect((await screen.findByTestId("handoff-listed-note")).textContent).toBe(
+      HARDEN_HANDOFF_TEXT.changesChanged,
+    );
+    expect(screen.getByTestId("handoff-path-.env")).toHaveProperty("checked", true);
+    fireEvent.click(screen.getByTestId("handoff-commit"));
+    await waitFor(() => expect(screen.queryByTestId("handoff-dialog")).toBeNull());
+    expect(startHandoff).toHaveBeenLastCalledWith(
+      "s-checkout",
+      expect.objectContaining({
+        paths: ["src/checkout.test.ts", "src/fixtures/cart.json", ".env"],
+        includeCredentials: [".env"],
+      }),
+    );
   });
 
   it("waits for a running turn, and says why a session can't continue at all", async () => {

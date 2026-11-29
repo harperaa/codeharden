@@ -4,8 +4,10 @@ import {
   HardenBackendSpend,
   type HardenComputeQuery,
   HardenComputeReport,
+  HardenHandoffChanges,
   HardenHandoffOptions,
   HardenHandoffResult,
+  type HardenHandoffTarget,
   type HardenKeyDelivery,
   HardenLedgerStartOver,
   type HardenLiveSandbox,
@@ -108,7 +110,18 @@ export interface HardenSandboxesApi {
   publicLinks(): Promise<HardenPublicLinks>;
   /** Where a running session could continue ("Continue on …", C10), and its handoff links. */
   handoffOptions(sessionId: string): Promise<HardenHandoffOptions>;
-  /** Continue the session on another place; 409 `uncommitted_changes` until told to commit. */
+  /**
+   * Every uncommitted path a handoff's `wip:` commit could take, for the person to confirm (a
+   * stopped sandbox is started to read them, which the answer says).
+   */
+  handoffChanges(
+    sessionId: string,
+    to: HardenHandoffTarget["backend"],
+  ): Promise<HardenHandoffChanges>;
+  /**
+   * Continue the session on another place; 409 `uncommitted_changes` until told which paths to
+   * commit, `changes_changed` when the files changed since they were listed.
+   */
   startHandoff(sessionId: string, req: StartHardenHandoffInit): Promise<HardenHandoffResult>;
 }
 
@@ -197,6 +210,10 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
     handoffOptions: (sessionId) =>
       http.get(`${base}/sessions/${encodeURIComponent(sessionId)}/handoff`, (v) =>
         HardenHandoffOptions.parse(v),
+      ),
+    handoffChanges: (sessionId, to) =>
+      http.post(`${base}/sessions/${encodeURIComponent(sessionId)}/handoff/changes`, { to }, (v) =>
+        HardenHandoffChanges.parse(v),
       ),
     startHandoff: (sessionId, req) =>
       http.post(`${base}/sessions/${encodeURIComponent(sessionId)}/handoff`, req, (v) =>

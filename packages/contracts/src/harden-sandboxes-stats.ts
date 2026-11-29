@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import { HardenHandoffRunnerCommandResults, HardenHandoffRunnerCommands } from "./harden-handoff";
 import { HardenPreviewRunnerCommandResults, HardenPreviewRunnerCommands } from "./harden-preview";
 import { HardenGateRunnerCommandResults, HardenGateRunnerCommands } from "./harden-public-link";
 import {
@@ -39,13 +40,15 @@ export type RunnerStats = z.infer<typeof RunnerStats>;
  * The fork's runner commands, spread into upstream's `RunnerCommand` union (one line in
  * `runner/commands.ts`): `harden.stats` reads the runner's own figures and nothing else, and
  * `harden.preview.*` runs a session's dev preview in its sandbox (`harden-preview.ts`), and
- * `harden.gate.*` puts the token gate of a public link in front of it (`harden-public-link.ts`).
+ * `harden.gate.*` puts the token gate of a public link in front of it (`harden-public-link.ts`),
+ * and `harden.git.changes`/`harden.git.wip` list and commit a handoff's work (`harden-handoff.ts`).
  */
 export const HardenRunnerCommands = [
   z.object({ name: z.literal("harden.stats") }),
   ...HardenPreviewRunnerCommands,
   ...HardenGateRunnerCommands,
   ...HardenSandboxRunnerCommands,
+  ...HardenHandoffRunnerCommands,
 ] as const;
 
 /** Their results, spread into upstream's `RunnerCommandResults`. */
@@ -54,6 +57,7 @@ export const HardenRunnerCommandResults = {
   ...HardenPreviewRunnerCommandResults,
   ...HardenGateRunnerCommandResults,
   ...HardenSandboxRunnerCommandResults,
+  ...HardenHandoffRunnerCommandResults,
 } as const;
 
 /**

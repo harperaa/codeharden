@@ -301,6 +301,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
     case "harden.preview.stop":
     case "harden.gate.open":
     case "harden.gate.close":
+    case "harden.gate.origin":
       return executeHardenPreview(core, command);
     case "harden.credentials":
     case "harden.installScripts":
@@ -308,6 +309,8 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
     case "harden.git.inspect":
     case "harden.git.push":
     case "harden.network":
+    case "harden.git.changes":
+    case "harden.git.wip":
       return executeHardenSandbox(core, command);
 
     default: {

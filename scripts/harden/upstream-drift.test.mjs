@@ -545,9 +545,12 @@ const CALL_SITES = [
   ["apps/server/test/execution-api.test.ts", "upstream's list of backends on a server without the Fake provider names Vercel Sandbox too (listed, off until turned on)", holds('expect.objectContaining({ backend: "vercel-sandbox", available: false }),')],
   // --- public preview links behind the runner's token gate (design §10.4, phase C9); apps/runner/test/harden-gate.test.ts, apps/server/test/harden-public-link.test.ts, -vercel-ports.test.ts and apps/web/test/harden-public-link.test.tsx run them
   ["packages/contracts/src/index.ts", "exports the contracts of public preview links (C9)", /export \* from "\.\/harden-public-link"/],
-  ["apps/runner/src/commands.ts", "the runner opens and closes a preview's token gate (`harden.gate.*`) beside its preview", holds('case "harden.gate.open":'), holds('case "harden.gate.close":')],
+  ["apps/runner/src/commands.ts", "the runner opens and closes a preview's token gate (`harden.gate.*`) beside its preview, and tells it its public origin", holds('case "harden.gate.open":'), holds('case "harden.gate.close":'), holds('case "harden.gate.origin":')],
   // --- "Continue on …": a running session handed over to another place (design §8.3 B, phase C10); apps/server/test/harden-handoff*.test.ts and apps/web/test/harden-handoff.test.tsx run them
   ["packages/contracts/src/index.ts", "exports the contracts of a session's handoff (C10)", /export \* from "\.\/harden-handoff"/],
+  ["apps/runner/src/commands.ts", "the runner lists a handoff's uncommitted paths and commits exactly the confirmed ones (`harden.git.changes`, `harden.git.wip`)", holds('case "harden.git.changes":'), holds('case "harden.git.wip":')],
+  ["apps/server/src/realtime/terminals.ts", "a read-only session (it continues elsewhere) gets no new terminal and no keystroke: an attached terminal's session is remembered for it", holds("hardenTerminalAttached(this.deps.runners, query.sessionId, query.ptyId);")],
+  ["apps/server/src/routes/dev-preview.ts", "a read-only session (it continues elsewhere) starts no dev preview", holds('hardenAssertWritable(s.sandboxes, c.req.param("id"));')],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

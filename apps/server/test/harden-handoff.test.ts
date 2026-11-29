@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type HardenHandoffChanges,
   type HardenHandoffOptions,
   type HardenHandoffResult,
   type Session,
@@ -106,9 +107,18 @@ describe("continue on another place", () => {
     expect(asked.status).toBe(409);
     expect(() => git(bare, "rev-parse", "--verify", `refs/heads/${here.branch}`)).toThrow();
 
+    // The person sees every path and confirms them; the commit takes exactly those.
+    const listed = (
+      await h.api("POST", `/harden/sandboxes/sessions/${local}/handoff/changes`, {
+        to: "fake-sandbox",
+      })
+    ).body as HardenHandoffChanges;
+    expect(listed.files.map((f) => f.path)).toEqual(["greeting.txt"]);
     const moved = await h.api("POST", `/harden/sandboxes/sessions/${local}/handoff`, {
       to: "fake-sandbox",
       uncommitted: "commit",
+      fingerprint: listed.fingerprint,
+      paths: ["greeting.txt"],
     });
     expect(moved.status).toBe(200);
     const result = moved.body as HardenHandoffResult;
@@ -144,9 +154,15 @@ describe("continue on another place", () => {
     git(clone, "config", "user.email", "test@example.com");
     writeFileSync(join(clone, "farewell.txt"), "bye\n");
     const box = h.server.runners.list().find((r) => r.sessionId === cloud)?.sandboxRef as string;
+    const listedBack = (
+      await h.api("POST", `/harden/sandboxes/sessions/${cloud}/handoff/changes`, { to: "local" })
+    ).body as HardenHandoffChanges;
+    expect(listedBack.files.map((f) => f.path)).toEqual(["farewell.txt"]);
     const back = await h.api("POST", `/harden/sandboxes/sessions/${cloud}/handoff`, {
       to: "local",
       uncommitted: "commit",
+      fingerprint: listedBack.fingerprint,
+      paths: ["farewell.txt"],
     });
     expect(back.status).toBe(200);
     const home = (back.body as HardenHandoffResult).to.sessionId;

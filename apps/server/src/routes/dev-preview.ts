@@ -14,6 +14,7 @@ import {
   StopDevPreviewServersRequest,
 } from "@codeden/contracts";
 import { type Context, Hono } from "hono";
+import { hardenAssertWritable } from "../harden/sandboxes/hooks";
 import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
 import { conflict, forbidden } from "../services/errors";
@@ -109,6 +110,7 @@ export function devPreviewRoutes(s: AppServices) {
     )
     .post("/sessions/:id/start", async (c) => {
       requireLocal(c);
+      hardenAssertWritable(s.sandboxes, c.req.param("id"));
       return c.json<DevPreviewState>(await dp.startSession(c.req.param("id")));
     })
     .post("/sessions/:id/stop", async (c) => {

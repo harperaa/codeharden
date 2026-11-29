@@ -36,6 +36,18 @@ export const HardenHandoffLink = z.object({
 });
 export type HardenHandoffLink = z.infer<typeof HardenHandoffLink>;
 
+/** Where the session runs now, and whether its sandbox is stopped (reading its changes wakes it). */
+export const HardenHandoffFrom = z.object({
+  backend: ProjectExecutionBackend,
+  label: z.string().max(200),
+  /**
+   * Its cloud sandbox was stopped to save cost: listing its uncommitted changes starts it for a
+   * moment (a short paid run), which the dialog says before the person goes on.
+   */
+  stopped: z.boolean(),
+});
+export type HardenHandoffFrom = z.infer<typeof HardenHandoffFrom>;
+
 /**
  * `GET /api/harden/sandboxes/sessions/:id/handoff`: where the session may continue, what stops it
  * now, and its handoff links. `blocked` is a reason that applies to every target (a PM chat, a
@@ -48,6 +60,8 @@ export const HardenHandoffOptions = z.object({
   /** In flight now: the target's start hasn't finished. */
   inFlight: z.boolean(),
   branch: z.string().max(300).nullable(),
+  /** Where it runs now (final review, minors 14 and 17); null for a session with no project. */
+  from: HardenHandoffFrom.nullable().default(null),
   targets: z.array(HardenHandoffTarget).max(20),
   /** The session continues as this one: it is read-only. */
   continuedAs: HardenHandoffLink.nullable(),
@@ -56,14 +70,82 @@ export const HardenHandoffOptions = z.object({
 });
 export type HardenHandoffOptions = z.infer<typeof HardenHandoffOptions>;
 
+/** The most uncommitted paths a handoff lists and commits; more is refused (commit them first). */
+export const HARDEN_HANDOFF_CHANGES_MAX = 2000;
+
+/** A path as git status reports it, relative to the repository's top folder. */
+const ChangePath = z.string().min(1).max(4096);
+
+/** A listing's fingerprint: SHA-256, hex. */
+export const HardenHandoffFingerprint = z.string().regex(/^[0-9a-f]{64}$/);
+
+/** How one uncommitted path differs from the last commit (the dialog groups by it). */
+export const HardenHandoffChangeKind = z.enum([
+  "modified",
+  "added",
+  "deleted",
+  "renamed",
+  "untracked",
+  "conflicted",
+]);
+export type HardenHandoffChangeKind = z.infer<typeof HardenHandoffChangeKind>;
+
+/** One uncommitted path as the session's runner lists it (`harden.git.changes`). */
+export const HardenRunnerChange = z.object({
+  path: ChangePath,
+  /** A rename's old path: its removal goes into the same commit. */
+  from: ChangePath.nullable(),
+  kind: HardenHandoffChangeKind,
+});
+export type HardenRunnerChange = z.infer<typeof HardenRunnerChange>;
+
+/** One uncommitted path as the dialog shows it. */
+export const HardenHandoffChange = HardenRunnerChange.extend({
+  /**
+   * Its name looks like a credential file's (`.env`, a private key, `*.pem`, `id_*`, a known
+   * credentials file: the app's own secret-file list). Left out of the `wip:` commit unless the
+   * person ticks it, and the server commits one only when it is named in `includeCredentials`.
+   */
+  credential: z.boolean(),
+});
+export type HardenHandoffChange = z.infer<typeof HardenHandoffChange>;
+
 /**
- * `POST …/handoff`. `uncommitted: "commit"` lets the server commit what isn't committed as a
- * `wip:` commit; without it, a session with uncommitted changes is refused (409
- * `uncommitted_changes`, `files` in the message) and nothing changes.
+ * `POST …/handoff/changes { to }`: every path a `wip:` commit could take (untracked files
+ * included, ignored ones never), listed after the same refusals a handoff's start makes, so a
+ * refused target wakes nothing. `fingerprint` names the listing (the paths, their states and
+ * their contents): the commit is made only while the working tree still matches it.
+ */
+export const HardenHandoffChanges = z.object({
+  files: z.array(HardenHandoffChange).max(HARDEN_HANDOFF_CHANGES_MAX),
+  /** More paths changed than the list holds: a handoff is refused until fewer are. */
+  truncated: z.boolean(),
+  fingerprint: HardenHandoffFingerprint,
+  /** The session's stopped sandbox was started to read them (a short paid run). */
+  woke: z.boolean(),
+});
+export type HardenHandoffChanges = z.infer<typeof HardenHandoffChanges>;
+
+/** The body of `POST …/handoff/changes`. */
+export const ListHardenHandoffChanges = z.object({ to: ProjectExecutionBackend });
+export type ListHardenHandoffChanges = z.infer<typeof ListHardenHandoffChanges>;
+
+/**
+ * `POST …/handoff`. A session with uncommitted changes is refused (409 `uncommitted_changes`)
+ * unless `uncommitted: "commit"`, and then only with the listing the person confirmed: its
+ * `fingerprint` (409 `changes_changed` when the working tree no longer matches it, and the dialog
+ * lists again) and `paths`, exactly the paths to commit, every one of them in the listing. A path
+ * that looks like a credential file is committed only when it is also in `includeCredentials`
+ * (ticked one by one). Listed paths that aren't committed stay uncommitted in the old workspace,
+ * which the archive rule then keeps. `fingerprint` given with nothing to commit still has to
+ * match, so a listing that changed under the dialog is shown again.
  */
 export const StartHardenHandoff = z.object({
   to: ProjectExecutionBackend,
   uncommitted: z.enum(["commit", "refuse"]).default("refuse"),
+  fingerprint: HardenHandoffFingerprint.optional(),
+  paths: z.array(ChangePath).max(HARDEN_HANDOFF_CHANGES_MAX).default([]),
+  includeCredentials: z.array(ChangePath).max(HARDEN_HANDOFF_CHANGES_MAX).default([]),
 });
 export type StartHardenHandoff = z.infer<typeof StartHardenHandoff>;
 export type StartHardenHandoffInit = z.input<typeof StartHardenHandoff>;
@@ -76,10 +158,41 @@ export const HardenHandoffResult = z.object({
   branch: z.string().max(300),
   /** The commit the branch was pushed at. */
   commit: z.string().max(64).nullable(),
-  /** The uncommitted changes went into a `wip:` commit first. */
+  /** The confirmed paths went into a `wip:` commit first. */
   wipCommitted: z.boolean(),
+  /** Listed paths left out of the commit: they stay uncommitted in the old workspace. */
+  leftOut: z.int().nonnegative().default(0),
 });
 export type HardenHandoffResult = z.infer<typeof HardenHandoffResult>;
+
+/**
+ * The runner commands a handoff's `wip:` commit uses (spread into upstream's `RunnerCommand`
+ * through `HardenRunnerCommands`): `harden.git.changes` lists every uncommitted path with a
+ * fingerprint of the paths, their states and their contents; `harden.git.wip` lists again, refuses
+ * with `changes_changed` unless the fingerprint still matches, and commits exactly `paths` (a
+ * rename's old path with it), literal paths only, without the repository's commit hooks, which
+ * could add files.
+ */
+export const HardenHandoffRunnerCommands = [
+  z.object({ name: z.literal("harden.git.changes"), cwd: z.string() }),
+  z.object({
+    name: z.literal("harden.git.wip"),
+    cwd: z.string(),
+    message: z.string().min(1).max(500),
+    paths: z.array(ChangePath).min(1).max(HARDEN_HANDOFF_CHANGES_MAX),
+    fingerprint: HardenHandoffFingerprint,
+  }),
+] as const;
+
+/** Their results. */
+export const HardenHandoffRunnerCommandResults = {
+  "harden.git.changes": z.object({
+    files: z.array(HardenRunnerChange).max(HARDEN_HANDOFF_CHANGES_MAX),
+    truncated: z.boolean(),
+    fingerprint: HardenHandoffFingerprint,
+  }),
+  "harden.git.wip": z.object({ commit: z.string().max(64).nullable() }),
+} as const;
 
 /** `<home>/harden-handoffs.json` (mode 0600): which session continues which. Ids and names only. */
 export const HardenHandoffsFile = z.object({
@@ -97,9 +210,28 @@ export const HardenHandoffsFile = z.object({
       }),
     )
     .max(10_000),
+  /**
+   * Handoffs whose new session was being started (final review, minor 16), written before the
+   * start is asked: a server that stops in the middle finds the new session by its title and
+   * time after a restart, or knows there is none. A file from before reads as none.
+   */
+  starting: z
+    .array(
+      z.object({
+        from: Id,
+        fromBackend: ProjectExecutionBackend,
+        toBackend: ProjectExecutionBackend,
+        /** The new session's title, as the start is asked for it. */
+        title: z.string().max(300),
+        at: Timestamp,
+      }),
+    )
+    .max(100)
+    .default([]),
 });
 export type HardenHandoffsFile = z.infer<typeof HardenHandoffsFile>;
 export type HardenHandoffRecord = HardenHandoffsFile["handoffs"][number];
+export type HardenHandoffStarting = HardenHandoffsFile["starting"][number];
 
 /** The `wip:` commit's message for what wasn't committed. */
 export function hardenWipMessage(label: string): string {
@@ -119,4 +251,16 @@ export const HARDEN_HANDOFF_TEXT = {
   inFlight: "This session is already being handed over.",
   done: "This session was already handed over.",
   noBranch: "Only a session that works on its own git branch can continue elsewhere.",
+  handingOver:
+    "This session is being handed over: it takes no messages or answers until that is done, then continue in its new session.",
+  sandboxStopped:
+    "Its sandbox is stopped: going on starts it for a moment to read its uncommitted changes (a short paid run).",
+  woke: "Its sandbox was started to read these (a short paid run). Nothing else has changed yet.",
+  listed: "Nothing has changed yet.",
+  changesChanged: "The files changed since they were listed: check the list again.",
+  credentialLeftOut: "Looks like a credential file: left out unless you tick it.",
+  leftOutStay:
+    "Files you leave out stay uncommitted in this session's workspace, which is then kept rather than deleted. The commit holds exactly the ticked files; the repository's commit hooks don't run for it.",
+  fromSandbox:
+    "This session ran in a sandbox: its branch's code and the brief were written by an agent there. They come to this computer as they are, so read them before running anything they add (scripts, setup commands, hooks).",
 } as const;

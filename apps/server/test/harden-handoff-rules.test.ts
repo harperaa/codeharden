@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   HARDEN_HANDOFF_TEXT,
   type HardenHandoffOptions,
+  ListHardenHandoffChanges,
   NO_CLOUD_USAGE,
   type Project,
   type Session,
@@ -40,6 +41,16 @@ const git = (cwd: string, ...args: string[]) =>
 const handoffs = () => env.sandboxes.handoffs as HardenHandoffs;
 const req = (to: string, uncommitted?: "commit") =>
   StartHardenHandoff.parse({ to, ...(uncommitted ? { uncommitted } : {}) });
+/** The dialog's default: every listed path but the credential-looking ones, confirmed. */
+async function confirmed(id: string, to: string) {
+  const listed = await handoffs().changes(id, ListHardenHandoffChanges.parse({ to }));
+  return StartHardenHandoff.parse({
+    to,
+    uncommitted: "commit",
+    fingerprint: listed.fingerprint,
+    paths: listed.files.filter((f) => !f.credential).map((f) => f.path),
+  });
+}
 const bare = () =>
   git(env.server.services.sessionRepo.get(sessionId).cwd, "remote", "get-url", "origin");
 let sessionId: string;
@@ -192,9 +203,10 @@ describe("failures leave the old session usable", () => {
     const { id, cwd } = await sandboxed();
     writeFileSync(join(cwd, "draft.txt"), "work in progress\n");
     const origin = bare();
+    const confirm = await confirmed(id, "local");
     renameSync(origin, `${origin}-gone`);
     try {
-      await expect(handoffs().start(id, req("local", "commit"))).rejects.toMatchObject({
+      await expect(handoffs().start(id, confirm)).rejects.toMatchObject({
         status: 502,
         code: "handoff_push_failed",
       });
@@ -212,8 +224,9 @@ describe("failures leave the old session usable", () => {
     const { id, cwd } = await sandboxed();
     writeFileSync(join(cwd, "draft.txt"), "x\n");
     // Nothing runs "on this computer" here (no home runner): the new session's start fails.
-    const first = handoffs().start(id, req("local", "commit"));
-    await expect(handoffs().start(id, req("local", "commit"))).rejects.toMatchObject({
+    const confirm = await confirmed(id, "local");
+    const first = handoffs().start(id, confirm);
+    await expect(handoffs().start(id, confirm)).rejects.toMatchObject({
       code: "handoff_in_flight",
     });
     await expect(first).rejects.toMatchObject({ status: 502, code: "handoff_start_failed" });

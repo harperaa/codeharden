@@ -73,7 +73,8 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     session: (id) => services.sessionRepo.find(id)?.session,
     viewers: opts.viewers,
     delivering: (sessionId) => services.sessions.isDelivering(sessionId),
-    // A dev preview in the sandbox keeps it in use, and ends with its stop or rollover (C5).
+    // A dev preview in the sandbox keeps it in use only while it is used (a request through its
+    // public link lately; final review, I-D), and ends with its stop or rollover (C5).
     previewRunning: (sessionId) => services.devPreview.inSandboxes.running(sessionId),
     previewEnded: (sessionId, message) => services.devPreview.inSandboxes.ended(sessionId, message),
     notes: new SandboxNotes({ store: opts.store, repo: services.sessionRepo, log }),
@@ -203,8 +204,9 @@ export function hardenWake(
   sessionId: string | undefined,
   mode: WakeMode = "view",
 ): Promise<void> | undefined {
-  // A session that continues elsewhere (C10) is read-only: no message, preview or turn there.
-  if (sessionId && mode === "turn") hardenSandboxesOf(key)?.handoffs?.assertWritable(sessionId);
+  // A session that continues elsewhere (C10) is read-only, and one being handed over takes no
+  // message or answer: no message, preview or turn there.
+  if (mode === "turn") hardenAssertWritable(key, sessionId);
   // Undefined when there is nothing to wake, so a caller awaits nothing and its order holds.
   return sessionId ? hardenLifecycleOf(key)?.wake(sessionId, mode) : undefined;
 }
@@ -234,17 +236,59 @@ export function hardenContinueMessage(key: unknown, sessionId: string): string |
   return hardenLifecycleOf(key)?.continueMessage(sessionId);
 }
 
-/** A terminal opened through this server: its session's sandbox wakes, and typing in it counts. */
+/**
+ * Refused (409 `handed_off`, or `handing_over` while a handoff runs) for a session that
+ * continues elsewhere (C10): it is read-only, so no write reaches it (final review, minor 15).
+ * A no-op for any other session, and on a server without the fork's sandboxes.
+ */
+export function hardenAssertWritable(key: unknown, sessionId: string | undefined): void {
+  if (sessionId) hardenSandboxesOf(key)?.handoffs?.assertWritable(sessionId);
+}
+
+/** Each server's terminals, by pty id, and the session each was opened or attached for. */
+const PTY_SESSIONS = new WeakMap<Entry, Map<string, string>>();
+
+function ptySessions(key: unknown): Map<string, string> | undefined {
+  const entry = key && typeof key === "object" ? ENTRIES.get(key) : undefined;
+  if (!entry) return undefined;
+  let map = PTY_SESSIONS.get(entry);
+  if (!map) {
+    map = new Map();
+    PTY_SESSIONS.set(entry, map);
+  }
+  return map;
+}
+
+/**
+ * A terminal opened through this server: its session's sandbox wakes, and typing in it counts.
+ * A read-only session (it continues elsewhere) gets no new terminal.
+ */
 export function hardenTerminalOpened(
   key: unknown,
   sessionId: string | undefined,
   ptyId: string,
 ): Promise<void> | undefined {
-  return sessionId ? hardenLifecycleOf(key)?.terminalOpened(sessionId, ptyId) : undefined;
+  if (!sessionId) return undefined;
+  hardenAssertWritable(key, sessionId);
+  ptySessions(key)?.set(ptyId, sessionId);
+  return hardenLifecycleOf(key)?.terminalOpened(sessionId, ptyId);
 }
 
-/** Someone typed in a terminal: activity for its sandbox. Synchronous, never throws. */
+/** A terminal attached again (after a reload or a restart): its session is remembered. */
+export function hardenTerminalAttached(
+  key: unknown,
+  sessionId: string | undefined,
+  ptyId: string,
+): void {
+  if (sessionId) ptySessions(key)?.set(ptyId, sessionId);
+}
+
+/**
+ * Someone typed in a terminal: activity for its sandbox. Synchronous; throws only for a
+ * terminal of a read-only session (no keystroke reaches it).
+ */
 export function hardenTerminalInput(key: unknown, ptyId: string): void {
+  hardenAssertWritable(key, ptySessions(key)?.get(ptyId));
   hardenLifecycleOf(key)?.terminalInput(ptyId);
 }
 
@@ -254,6 +298,8 @@ export function hardenTerminalInput(key: unknown, ptyId: string): void {
  * may (the next one sent after the cap allows delivers what waited). Synchronous.
  */
 export function hardenTurnHeld(key: unknown, sessionId: string): boolean {
+  // A session that is being handed over, or continues elsewhere, delivers nothing (C10).
+  if (hardenSandboxesOf(key)?.handoffs?.holds(sessionId)) return true;
   return (hardenLifecycleOf(key)?.turnRefusal(sessionId) ?? null) !== null;
 }
 
