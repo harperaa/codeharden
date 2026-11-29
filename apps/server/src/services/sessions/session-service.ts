@@ -25,7 +25,7 @@ import type {
   WorkspaceRequest,
 } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
-import { hardenWake } from "../../harden/sandboxes/hooks";
+import { hardenAnswerWake, hardenTurnHeld, hardenWake } from "../../harden/sandboxes/hooks";
 import { hardenStartPlacement } from "../../harden/sandboxes/start";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
@@ -347,7 +347,7 @@ export class SessionService {
     // A newer session holds the role: this one stays archived (§8.1).
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);
     if (NOT_STARTED.has(session.status)) return this.enqueue(id, req.input, from);
-    const waking = hardenWake(this.deps.sandboxes, id);
+    const waking = hardenWake(this.deps.sandboxes, id, "turn");
     if (waking) await waking;
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
     // So does a session being retired: the message moves on with its queue (`stopKeepingQueue`).
@@ -449,6 +449,7 @@ export class SessionService {
   /** Answer a question or approval; `by` is who answered a question (the user or the PM). */
   async respond(id: string, req: RespondRequest, by: Answerer = "user"): Promise<void> {
     this.deps.repo.get(id);
+    if (await hardenAnswerWake(this.deps.sandboxes, id)) return;
     // Questions asked through CodeDen's ask_user tool are answered here, not by the provider.
     if (await this.deps.questions.respond(id, req.requestId, req.response, by)) return;
     await this.runnerOf(id)
@@ -548,6 +549,7 @@ export class SessionService {
     if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
     // Its project was archived while the message waited: it stays queued, undelivered.
     if (inArchivedProject(this.deps.projects, session)) return;
+    if (hardenTurnHeld(this.deps.sandboxes, id)) return;
     this.deps.outbox.remove(next, "sent");
     try {
       await this.sendNow(session, next.input, next.from);

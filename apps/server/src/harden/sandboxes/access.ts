@@ -20,10 +20,11 @@ export interface SettingsBefore {
 
 /**
  * What a request would loosen that only this computer may (`docs/codeharden-cloud-sandboxes.md`
- * §7, §9.4): turning a backend on, opening its network, adding a host to its list, opening a
- * project's network or turning a project's install scripts on (or back to a default that may be
- * either). Another device can change everything else, and can make any of these stricter.
- * Empty when the request loosens nothing.
+ * §7, §9.4): turning a backend on, opening its network, adding a host to its list, raising a
+ * limit that bounds spending (concurrency, the run cap, the idle and waiting stops, the
+ * spending cap, the hourly warning), opening a project's network or turning a project's install
+ * scripts on (or back to a default that may be either). Another device can change everything
+ * else, and can make any of these stricter. Empty when the request loosens nothing.
  */
 export function loosenedSettings(
   before: SettingsBefore,
@@ -43,6 +44,20 @@ export function loosenedSettings(
     }
     if (settings.extraHosts.some((host) => !was.extraHosts.includes(host))) {
       found.push(`adding hosts to ${label}'s network list`);
+    }
+    // Limits that bound how fast or how long money is spent: raising one (or clearing the run
+    // cap back to the provider's) is this computer's, like the spending cap.
+    if (settings.concurrency > was.concurrency) {
+      found.push(`raising ${label}'s sandboxes at once`);
+    }
+    if (raised(was.runCapMinutes, settings.runCapMinutes)) {
+      found.push(`raising ${label}'s run cap`);
+    }
+    if (settings.idleStopMinutes > was.idleStopMinutes) {
+      found.push(`raising ${label}'s idle stop`);
+    }
+    if (settings.waitingStopMinutes > was.waitingStopMinutes) {
+      found.push(`raising how long ${label} waits on a person before it stops`);
     }
     if (raised(was.monthlyCapUsd, settings.monthlyCapUsd)) {
       found.push(`raising ${label}'s monthly spending cap`);

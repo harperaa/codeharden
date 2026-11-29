@@ -31,6 +31,15 @@ export interface RunBooking {
   startedAt: number;
   endedAt: number | null;
   memoryMb: number;
+  /** The sandbox's region (null: the provider's default): the price row is the region's. */
+  region: string | null;
+  /**
+   * The most an hour of this sandbox can cost (every vCPU busy, plus memory;
+   * `CloudExecutionBackend.hourlyUpperUsd`); null when neither a price nor its driver can say.
+   */
+  boundHourlyUsd: number | null;
+  /** The run ended and its usage couldn't be read: it is booked at its upper bound. */
+  usageUnknown?: boolean;
   /** What the provider reported for the run; null figures are unknown. */
   usage: CloudUsage;
   /** Dollars the provider reported itself; null when it reports none. */
@@ -92,6 +101,8 @@ function share(total: number | null, weights: number[]): (number | null)[] {
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
+const isUnknown = (r: ComputeUsageEntry) => r.costSource === "usage-unknown";
+
 export class ComputeLedger {
   private zone: () => string;
 
@@ -127,8 +138,9 @@ export class ComputeLedger {
     const ingress = share(run.usage.ingressBytes, weights);
     const egress = share(run.usage.egressBytes, weights);
     const wallTotal = end - run.startedAt;
-    const price = hardenSandboxPrice(run.backend);
+    const price = run.usageUnknown ? null : hardenSandboxPrice(run.backend, run.region);
     const live = run.endedAt === null;
+    const reported = run.usageUnknown ? null : run.reportedCostUsd;
     return spans.map((span, i) => {
       const gbHours = memoryGbHours(run.memoryMb, span.ms);
       const usage = {
@@ -136,13 +148,33 @@ export class ComputeLedger {
         ingressBytes: ingress[i] ?? null,
         egressBytes: egress[i] ?? null,
       };
-      const reported = run.reportedCostUsd;
-      const cost =
-        reported !== null
-          ? round6(wallTotal > 0 ? (reported * span.ms) / wallTotal : i === 0 ? reported : 0)
-          : price
-            ? computeCostUsd(usage, gbHours, price, run.created && i === 0)
-            : 0;
+      const created = run.created && i === 0;
+      // The most this share can have cost: every vCPU busy for its wall time, plus memory.
+      const bound =
+        run.boundHourlyUsd === null
+          ? null
+          : round6(
+              (run.boundHourlyUsd * span.ms) / HOUR +
+                (created ? (hardenSandboxPrice(run.backend, run.region)?.creationUsd ?? 0) : 0),
+            );
+      let cost: number;
+      let costSource: ComputeUsageEntry["costSource"];
+      let boundUsd: number | null = null;
+      if (reported !== null) {
+        cost = round6(wallTotal > 0 ? (reported * span.ms) / wallTotal : i === 0 ? reported : 0);
+        costSource = "reported";
+      } else if (price) {
+        cost = computeCostUsd(usage, gbHours, price, created);
+        costSource = live && usage.activeCpuMs === null ? "estimated-live" : "estimated";
+        // A run still going is checked against the cap at the most it can have cost so far.
+        if (live) boundUsd = bound === null ? null : Math.max(cost, bound);
+      } else {
+        // No price and no reported dollars: never zero. The upper bound when it can be told;
+        // when it can't, the row is uncountable and the backend's month is `unknown`.
+        cost = bound ?? 0;
+        costSource = live ? "estimated-live" : "usage-unknown";
+        boundUsd = bound;
+      }
       return {
         id: `${run.runId}@${span.day}`,
         runId: run.runId,
@@ -161,13 +193,9 @@ export class ComputeLedger {
         ingressBytes: usage.ingressBytes,
         egressBytes: usage.egressBytes,
         costUsd: cost,
-        costSource:
-          reported !== null
-            ? "reported"
-            : live && usage.activeCpuMs === null
-              ? "estimated-live"
-              : "estimated",
-        priceAsOf: reported !== null ? null : (price?.asOf ?? null),
+        costSource,
+        priceAsOf: price?.asOf ?? null,
+        boundUsd,
       };
     });
   }
@@ -179,11 +207,41 @@ export class ComputeLedger {
     return rows;
   }
 
-  /** What `backend`'s sandboxes cost this month so far. Throws `LedgerUnavailable`. */
+  /** What `backend`'s sandboxes cost this month so far (measured). Throws `LedgerUnavailable`. */
   monthUsd(backend: CloudBackendId): number {
     const { month } = this.today();
     const rows = this.deps.db.rows({ fromDay: month, backend });
     return round6(rows.reduce((a, r) => a + r.costUsd, 0));
+  }
+
+  /**
+   * What the spending cap counts of `backend`'s month: finished runs at their cost, runs still
+   * going (and runs whose usage was never read) at their upper bound. `uncountable` names a run
+   * whose cost can't be bounded at all: the month is then unknown. Throws `LedgerUnavailable`.
+   */
+  capMonth(backend: CloudBackendId): {
+    usd: number;
+    liveBound: boolean;
+    uncountable: string | null;
+  } {
+    const { month } = this.today();
+    let usd = 0;
+    let liveBound = false;
+    let uncountable: string | null = null;
+    for (const r of this.deps.db.rows({ fromDay: month, backend })) {
+      const bounded = r.costSource !== "reported" && (r.runEndedAt === null || isUnknown(r));
+      if (!bounded) {
+        usd += r.costUsd;
+        continue;
+      }
+      if (r.boundUsd === null) {
+        uncountable ??= r.sandbox;
+        continue;
+      }
+      liveBound ||= r.runEndedAt === null;
+      usd += Math.max(r.costUsd, r.boundUsd);
+    }
+    return { usd: round6(usd), liveBound, uncountable };
   }
 
   /** Totals of one sandbox (all its runs). Throws `LedgerUnavailable`. */

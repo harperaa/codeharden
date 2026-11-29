@@ -2,6 +2,7 @@ import { chmodSync, existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  CloudBackendId,
   ComputeUsageEntry,
   type HardenLedgerMarkerFile,
   type HardenLedgerStatus,
@@ -36,6 +37,79 @@ const SCHEMA = [
     PRIMARY KEY (backend, sandbox)
   )`,
 ];
+
+/** The sandbox name opening rows carried from a set-aside ledger are booked under. */
+export const CARRIED_SANDBOX = "carried-over";
+
+const usdOf = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+
+/**
+ * What a set-aside ledger file says was spent from `fromDay` on, per backend and day, read as
+ * leniently as it can be (the file was refused for a reason): each row counts at the larger of
+ * its cost and its bound; a row that can't be read adds nothing. `readable` is false when the
+ * file can't be opened as a ledger at all.
+ */
+function readSpending(
+  file: string,
+  fromDay: string,
+): { readable: boolean; rows: { backend: CloudBackendId; day: string; usd: number }[] } {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const sums = new Map<string, { backend: CloudBackendId; day: string; usd: number }>();
+    for (const row of db
+      .prepare("SELECT day, backend, data FROM compute_usage WHERE day >= ?")
+      .all(fromDay)) {
+      const backend = CloudBackendId.safeParse(row.backend);
+      const day = String(row.day);
+      if (!backend.success || !/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(String(row.data)) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const usd = Math.max(usdOf(data.costUsd), usdOf(data.boundUsd));
+      const key = `${backend.data}@${day}`;
+      const sum = sums.get(key) ?? { backend: backend.data, day, usd: 0 };
+      sum.usd = Math.round((sum.usd + usd) * 1e6) / 1e6;
+      sums.set(key, sum);
+    }
+    return { readable: true, rows: [...sums.values()].filter((s) => s.usd > 0) };
+  } catch {
+    return { readable: false, rows: [] };
+  } finally {
+    db?.close();
+  }
+}
+
+/** One opening row: a day's spending on a backend, carried from a set-aside ledger. */
+function openingRow(backend: CloudBackendId, day: string, usd: number, now: Date) {
+  const at = now.toISOString();
+  return ComputeUsageEntry.parse({
+    id: `${CARRIED_SANDBOX}:${backend}@${day}`,
+    runId: `${CARRIED_SANDBOX}:${backend}:${day}`,
+    day,
+    backend,
+    sandbox: CARRIED_SANDBOX,
+    recordId: null,
+    sessionId: null,
+    projectId: null,
+    source: null,
+    runStartedAt: at,
+    runEndedAt: at,
+    wallMs: 0,
+    activeCpuMs: null,
+    memoryGbHours: 0,
+    ingressBytes: null,
+    egressBytes: null,
+    costUsd: usd,
+    costSource: "estimated",
+    priceAsOf: null,
+    boundUsd: null,
+  });
+}
 
 /** Thrown when the ledger can't be read; its message is safe to show. */
 export class LedgerUnavailable extends Error {}
@@ -258,26 +332,54 @@ export class ComputeLedgerDb {
 
   /**
    * Start a new ledger: a file that is there is moved aside (renamed, never deleted, so its rows
-   * can still be recovered by hand), and an empty ledger is made in its place.
+   * can still be recovered by hand), and a ledger is made in its place. When the old file can
+   * still be opened, this month's spending in it (from `fromDay` on, per backend and day, runs
+   * still going at their upper bound) is carried into the new one as opening rows, so the
+   * month's cap doesn't restart from $0; `readable` says whether it could be.
    */
-  startOver(now: Date): { movedTo: string | null } {
+  startOver(
+    now: Date,
+    fromDay: string,
+  ): { movedTo: string | null; readable: boolean; carried: Map<CloudBackendId, number> } {
     this.close();
     let movedTo: string | null = null;
+    let found: ReturnType<typeof readSpending> = { readable: false, rows: [] };
     if (existsSync(this.file)) {
       movedTo = `${this.file}.set-aside-${now.toISOString().replace(/[:.]/g, "-")}`;
       renameSync(this.file, movedTo);
+      found = readSpending(movedTo, fromDay);
     }
     const db = new DatabaseSync(this.file);
-    for (const statement of SCHEMA) db.exec(statement);
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)").run(
-      String(SCHEMA_VERSION),
-    );
-    db.close();
+    const carried = new Map<CloudBackendId, number>();
+    try {
+      for (const statement of SCHEMA) db.exec(statement);
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)").run(
+        String(SCHEMA_VERSION),
+      );
+      const insert = db.prepare(
+        "INSERT OR REPLACE INTO compute_usage (id, run_id, day, backend, sandbox, session_id, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      );
+      for (const { backend, day, usd } of found.rows) {
+        const entry = openingRow(backend, day, usd, now);
+        insert.run(
+          entry.id,
+          entry.runId,
+          entry.day,
+          backend,
+          entry.sandbox,
+          null,
+          JSON.stringify(entry),
+        );
+        carried.set(backend, (carried.get(backend) ?? 0) + usd);
+      }
+    } finally {
+      db.close();
+    }
     this.made();
     this.opts.log?.(
-      `sandboxes: started a new compute ledger${movedTo ? "; the old one was set aside" : ""}`,
+      `sandboxes: started a new compute ledger${movedTo ? "; the old one was set aside" : ""}${found.readable ? `; this month's spending was carried over` : ""}`,
     );
-    return { movedTo };
+    return { movedTo, readable: found.readable, carried };
   }
 
   close(): void {

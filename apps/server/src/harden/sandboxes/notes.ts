@@ -9,8 +9,11 @@ export const HARDEN_SANDBOX_NOTICE = "harden_sandbox";
 /** What happened to a session's sandbox, as its note's `data.event` says it. */
 export type SandboxNoteEvent =
   | "idle_stop"
+  | "waiting_stop"
   | "spending_stop"
   | "woken"
+  | "answer_woke"
+  | "resume_held"
   | "rolled_over"
   | "run_cap_interrupted"
   | "run_cap_stopped"

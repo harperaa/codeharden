@@ -89,6 +89,18 @@ export class HardenSessionPlaces {
     keep: (sessionId: string) => void,
   ): Promise<HardenStartPlacement> {
     if (req.role === "agent" && isCloudBackendId(backend)) {
+      // Whether the backend can be used now (on, set up, its last check passed, a GitHub
+      // project): asked for every start, the project's own backend included, so a start that
+      // can't run fails here with the reason, not later at launch.
+      const status = await this.sandboxes.cloud.status(backend, project ?? undefined);
+      if (!status.available) {
+        const reason = [status.reason, status.fix].filter(Boolean).join(". ");
+        throw new ServiceError(
+          400,
+          "backend_unavailable",
+          reason || `${backend} can't be used now`,
+        );
+      }
       const cloud = await this.sandboxes.cloud.backend(backend);
       const refusal = cloud ? this.sandboxes.caps.refusal(cloud) : null;
       if (refusal) throw new ServiceError(409, "spending_cap", refusal);

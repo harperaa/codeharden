@@ -8,7 +8,7 @@ import type { EventStore } from "../../events/store";
 import type { AppServices } from "../../services/container";
 import { errorMessage } from "../../services/errors";
 import { sourceOf } from "../../services/usage/ledger";
-import { SandboxLifecycle } from "./lifecycle";
+import { SandboxLifecycle, type WakeMode } from "./lifecycle";
 import { SandboxNotes } from "./notes";
 import { HardenSandboxService } from "./wrapper";
 
@@ -63,6 +63,7 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     sandboxes,
     session: (id) => services.sessionRepo.find(id)?.session,
     viewers: opts.viewers,
+    delivering: (sessionId) => services.sessions.isDelivering(sessionId),
     // A dev preview in the sandbox keeps it in use, and ends with its stop or rollover (C5).
     previewRunning: (sessionId) => services.devPreview.inSandboxes.running(sessionId),
     previewEnded: (sessionId, message) => services.devPreview.inSandboxes.ended(sessionId, message),
@@ -103,7 +104,10 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
   tick.unref?.();
   sweep.unref?.();
   void sandboxes.reattached.then(() => {
-    if (!stopped && !lifecycle.manual) void lifecycle.sweep();
+    if (stopped) return;
+    // Sandboxes reattach left stopped (the gate refused them) say why in their timeline.
+    lifecycle.noteHeld();
+    if (!lifecycle.manual) void lifecycle.sweep();
   });
   return {
     stop() {
@@ -130,13 +134,51 @@ export function hardenBackendLabel(key: unknown, backend: string): string | unde
 }
 
 /**
- * Wake the session's cloud sandbox when the lifecycle stopped it, before a message, a new
- * terminal or the files panel reaches it. A no-op for any other session. Throws the reason when
- * it can't be woken now (the spending or the concurrency cap).
+ * Wake the session's cloud sandbox when the lifecycle stopped it, before a message (`turn`),
+ * the files panel or a dev preview's start reaches it. A no-op for any other session. Throws
+ * the reason when it can't be woken now (the spending or the concurrency cap); a `turn` is
+ * refused at the spending cap even while the sandbox runs (no new paid work starts there).
  */
-export function hardenWake(key: unknown, sessionId: string | undefined): Promise<void> | undefined {
+export function hardenWake(
+  key: unknown,
+  sessionId: string | undefined,
+  mode: WakeMode = "view",
+): Promise<void> | undefined {
   // Undefined when there is nothing to wake, so a caller awaits nothing and its order holds.
-  return sessionId ? hardenLifecycleOf(key)?.wake(sessionId) : undefined;
+  return sessionId ? hardenLifecycleOf(key)?.wake(sessionId, mode) : undefined;
+}
+
+/**
+ * An answer to a session's question or approval (`SessionService.respond`): true when it woke
+ * the session's stopped sandbox, whose request ended with the stop (the turn continues through
+ * recovery, and the agent asks again); the caller then has nothing more to deliver. Throws the
+ * gate's reason when the sandbox can't be woken now.
+ */
+export async function hardenAnswerWake(key: unknown, sessionId: string): Promise<boolean> {
+  return (await hardenLifecycleOf(key)?.answer(sessionId)) ?? false;
+}
+
+/** A terminal opened through this server: its session's sandbox wakes, and typing in it counts. */
+export function hardenTerminalOpened(
+  key: unknown,
+  sessionId: string | undefined,
+  ptyId: string,
+): Promise<void> | undefined {
+  return sessionId ? hardenLifecycleOf(key)?.terminalOpened(sessionId, ptyId) : undefined;
+}
+
+/** Someone typed in a terminal: activity for its sandbox. Synchronous, never throws. */
+export function hardenTerminalInput(key: unknown, ptyId: string): void {
+  hardenLifecycleOf(key)?.terminalInput(ptyId);
+}
+
+/**
+ * Whether a queued message must stay queued now (`SessionService.flushOutbox`): its session's
+ * sandbox is at its backend's spending cap, so no new turn starts there. It goes once a message
+ * may (the next one sent after the cap allows delivers what waited). Synchronous.
+ */
+export function hardenTurnHeld(key: unknown, sessionId: string): boolean {
+  return (hardenLifecycleOf(key)?.turnRefusal(sessionId) ?? null) !== null;
 }
 
 /**

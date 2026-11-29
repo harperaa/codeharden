@@ -185,6 +185,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
 
   async get(name: string): Promise<CloudSandboxSummary | null> {
     this.cloud.calls.push(`get ${name}`);
+    if (this.cloud.failGet) throw this.cloud.failGet;
     const box = this.load(name);
     return box ? summary(box) : null;
   }
@@ -236,8 +237,12 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
     return names.flatMap((name) => {
       const box = this.load(name);
       const install = box?.spec.labels[SANDBOX_LABELS.install];
-      // Another install's sandbox is never this one's to list, stop or delete.
-      if (!box || (install !== undefined && install !== this.installId)) return [];
+      // Another install's sandbox is never this one's to list, stop or delete. A test can make
+      // the driver list them all anyway (`listEveryInstall`): the generic layer must still hold.
+      if (!box) return [];
+      if (!this.cloud.listEveryInstall && install !== undefined && install !== this.installId) {
+        return [];
+      }
       return [summary(box)];
     });
   }
@@ -315,5 +320,6 @@ function summary(box: FakeSandbox): CloudSandboxSummary {
     costUsd: null,
     costSource: "estimated",
     version: CODEDEN_VERSION,
+    installId: box.spec.labels[SANDBOX_LABELS.install] ?? null,
   };
 }

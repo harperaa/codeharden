@@ -4,7 +4,6 @@ import {
   type CloudBackendSettings,
   CODEDEN_VERSION,
   hardenSandboxRefFor,
-  isCloudBackendId,
   type Project,
   type ProviderInfo,
   type RunnerRecord,
@@ -13,9 +12,7 @@ import {
   type WorktreeCleanupOutcome,
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
-import { listRunnerRecords } from "../../events/runner-projection";
 import { BackendError } from "../../execution/backend";
-import { checkClone, deletedMessage, keptOutcome } from "../../execution/clone-check";
 import {
   CREDENTIALS_UNAVAILABLE,
   DEFAULT_SANDBOX_LIMITS,
@@ -24,6 +21,7 @@ import {
 import { errorMessage, ServiceError } from "../../services/errors";
 import { asBackendStatus, type CloudExecutionBackend } from "./backend";
 import type { SandboxCapacity } from "./capacity";
+import { reattachCloud, releaseCloud } from "./cloud-paths";
 import type { ComputeLedgerDb } from "./ledger-db";
 import type { BackendReadiness } from "./readiness";
 import type { CloudBackends } from "./registry";
@@ -79,6 +77,21 @@ export function capReachedReason(label: string, cap: number): string {
   return `${cap} ${label} sandbox${cap === 1 ? " runs" : "es run"} already, its cap: a new one starts when one stops (raise the cap in Settings › Sandboxes)`;
 }
 
+/** Why the gate refused a start or a resume. */
+export interface GateRefusal {
+  code: "spending_cap" | "cap_reached";
+  reason: string;
+}
+
+/** A sandbox's last run is booked before it is removed (set by the lifecycle). */
+export type FinishRun = (
+  backend: CloudExecutionBackend,
+  name: string,
+  record: RunnerRecord | undefined,
+  session: Session | undefined,
+  opts?: { since?: number; stoppedOnPurpose?: boolean },
+) => Promise<void>;
+
 /**
  * The fork's cloud sandboxes (`docs/codeharden-cloud-sandboxes.md` §3): what upstream's
  * `SandboxService` does for Docker, for every cloud backend through `CloudExecutionBackend`.
@@ -86,7 +99,58 @@ export function capReachedReason(label: string, cap: number): string {
  * (the clone check is upstream's own); only the backend differs.
  */
 export class CloudSandboxes {
-  constructor(private readonly deps: CloudSandboxesDeps) {}
+  /** Books a sandbox's last run before it is removed; the lifecycle sets it when it starts. */
+  finishRun: FinishRun | null = null;
+  /** Sessions whose stopped sandbox reattach left stopped, and why (the lifecycle notes them). */
+  readonly held: { sessionId: string; reason: string }[] = [];
+
+  constructor(readonly deps: CloudSandboxesDeps) {}
+
+  /**
+   * The one gate every start and every resume of a paid sandbox goes through: a start, a wake,
+   * the forced resume of a turn its provider cut off, a rollover, reattach after a restart and
+   * the wake that checks a clone before Delete. Refused with the reason at the spending cap or
+   * while spending can't be counted (an unreadable or missing ledger, no price), and at the
+   * concurrency cap. On yes `key` holds a slot, which the caller releases once the sandbox runs
+   * (`capacity.setRunning`) or the attempt failed.
+   */
+  admit(backend: CloudExecutionBackend, key: string): GateRefusal | null {
+    const refusal = this.deps.caps.refusal(backend);
+    if (refusal) return { code: "spending_cap", reason: refusal };
+    const cap = this.deps.settings(backend).concurrency;
+    if (!this.deps.capacity.tryHold(backend.id, key, cap)) {
+      return { code: "cap_reached", reason: capReachedReason(backend.driver.label, cap) };
+    }
+    return null;
+  }
+
+  /** `admit`, throwing the refusal as the 409 a person sees. */
+  assertAdmitted(backend: CloudExecutionBackend, key: string): void {
+    const no = this.admit(backend, key);
+    if (no) throw new ServiceError(409, no.code, no.reason);
+  }
+
+  /** Book the sandbox's last run (never throws), before it is removed. */
+  async finish(
+    backend: CloudExecutionBackend,
+    name: string,
+    record: RunnerRecord | undefined,
+    session: Session | undefined,
+    opts?: { since?: number; stoppedOnPurpose?: boolean },
+  ): Promise<void> {
+    await this.finishRun?.(backend, name, record, session, opts).catch((error: unknown) =>
+      this.deps.log?.(`sandboxes: booking ${name} before removal: ${errorMessage(error)}`),
+    );
+  }
+
+  /** Whether the lifecycle stopped this sandbox on purpose; null when the ledger can't say. */
+  markedStopped(backend: string, name: string): boolean | null {
+    try {
+      return this.deps.ledgerDb.marks().some((m) => m.backend === backend && m.sandbox === name);
+    } catch {
+      return null;
+    }
+  }
 
   /** The backend for `id`, or undefined when this server has no driver for it. */
   async backend(id: CloudBackendId): Promise<CloudExecutionBackend | undefined> {
@@ -171,14 +235,9 @@ export class CloudSandboxes {
     if (home && !home.capabilities.credentialFree) {
       throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
     }
-    // The spending cap, or spending that can't be counted: no new sandbox (fails closed).
-    const refusal = this.deps.caps.refusal(backend);
-    if (refusal) throw new ServiceError(409, "spending_cap", refusal);
-    // A queued start holds its slot already (`hardenMayStart`); any other takes one now.
-    const cap = this.deps.settings(backend).concurrency;
-    if (!this.deps.capacity.tryHold(id, session.id, cap)) {
-      throw new ServiceError(409, "cap_reached", capReachedReason(backend.driver.label, cap));
-    }
+    // The spending cap, spending that can't be counted (fails closed), the concurrency cap. A
+    // queued start holds its slot already (`hardenMayStart`); any other takes one now.
+    this.assertAdmitted(backend, session.id);
     try {
       return await this.make(session, project, backend);
     } finally {
@@ -195,6 +254,7 @@ export class CloudSandboxes {
     const { image } = await backend.prepare((line) => this.deps.log?.(`${id}: ${line}`));
     const limits = this.deps.limits ?? DEFAULT_SANDBOX_LIMITS;
     const recordId = `${session.id.slice(0, 8)}-${randomBytes(3).toString("hex")}`;
+    const since = Date.now();
     const ref = await backend.provision({
       recordId,
       sessionId: session.id,
@@ -227,12 +287,15 @@ export class CloudSandboxes {
       return runnerId;
     } catch (error) {
       await this.deps.hub.remove(recordId, { deleted: true }).catch(() => undefined);
+      // The sandbox ran while its runner was awaited: that run is booked before it goes.
+      await this.finish(backend, ref.container, undefined, session, { since });
       await backend.remove(ref).catch(() => undefined);
       throw error;
     }
   }
 
-  private addRunner(
+  /** Put the sandbox's runner in the hub, linked through the backend (not started yet). */
+  addRunner(
     backend: CloudExecutionBackend,
     recordId: string,
     ref: SandboxRef,
@@ -254,51 +317,9 @@ export class CloudSandboxes {
     });
   }
 
-  /**
-   * After a server restart: link again to every cloud sandbox that wasn't deleted, resuming it
-   * (and its runner) when it had stopped. The client then resumes the runner's journal from its
-   * ack position. A sandbox that is gone marks its runner deleted.
-   */
-  async reattach(): Promise<void> {
-    const records = listRunnerRecords(this.deps.db).filter(
-      (r) => isCloudBackendId(r.backend) && r.state !== "deleted" && r.sandboxRef,
-    );
-    // Sandboxes the lifecycle stopped on purpose stay stopped: the next message wakes them.
-    let marks: Set<string>;
-    try {
-      marks = new Set(this.deps.ledgerDb.marks().map((m) => `${m.backend}/${m.sandbox}`));
-    } catch {
-      marks = new Set();
-    }
-    for (const record of records) {
-      if (this.deps.hub.client(record.id)) continue;
-      if (marks.has(`${record.backend}/${record.sandboxRef}`)) continue;
-      const id = record.backend as CloudBackendId;
-      const backend = await this.backend(id);
-      if (!backend) {
-        this.deps.log?.(`sandboxes: ${record.id} needs ${id}, which this server can't drive`);
-        continue;
-      }
-      const ref = hardenSandboxRefFor(id, record.sandboxRef as string);
-      try {
-        const state = await backend.state(ref);
-        if (state === null) {
-          this.deps.log?.(`sandboxes: ${ref.container} is gone; runner ${record.id} deleted`);
-          await this.deps.hub.remove(record.id, { deleted: true });
-          continue;
-        }
-        if (state === "exited") await backend.start(ref);
-      } catch (error) {
-        // The provider isn't reachable now: link anyway, the client retries until it is.
-        this.deps.log?.(`sandboxes: checking ${ref.container}: ${errorMessage(error)}`);
-      }
-      const client = this.addRunner(backend, record.id, ref, record);
-      client
-        .start()
-        .catch((error: unknown) =>
-          this.deps.log?.(`sandboxes: ${record.id}: ${errorMessage(error)}`),
-        );
-    }
+  /** After a server restart: link again, resuming only through the gate (`cloud-paths.ts`). */
+  reattach(): Promise<void> {
+    return reattachCloud(this);
   }
 
   /** Stop a session's sandbox, keeping its disk, and drop its link so nothing retries it. */
@@ -335,56 +356,14 @@ export class CloudSandboxes {
   }
 
   /**
-   * Remove an archived session's cloud sandbox, with upstream's rule (#337): uncommitted
-   * changes, unpushed commits and stashes keep it unless `force`, and so does a clone that
-   * can't be checked; a stopped sandbox is resumed to check it.
+   * Remove an archived session's cloud sandbox by upstream's rule (#337), resuming a stopped
+   * one to check its clone only through the gate, and booking its last run first.
    */
-  async release(
+  release(
     session: Session,
     record: RunnerRecord,
     opts: { force: boolean },
   ): Promise<WorktreeCleanupOutcome> {
-    const id = record.backend as CloudBackendId;
-    const backend = await this.backend(id);
-    if (!backend) return { status: "failed", message: `${unavailable(id)}, so it can't remove it` };
-    const ref = hardenSandboxRefFor(id, record.sandboxRef as string);
-    // A sandbox the lifecycle stopped has no link: link again so its clone can be checked.
-    if (!opts.force && !this.deps.hub.client(record.id)) {
-      await this.relink(backend, record).catch((error: unknown) =>
-        this.deps.log?.(`sandboxes: waking ${ref.container} to check it: ${errorMessage(error)}`),
-      );
-    }
-    const check = await checkClone({
-      runner: this.deps.hub.forRunnerId(session.runnerId as string),
-      docker: backend,
-      ref,
-      cwd: session.cwd,
-      wakeMs: opts.force ? 0 : (this.deps.connectTimeoutMs ?? 120_000),
-    });
-    if (!opts.force) {
-      const kept = keptOutcome(check);
-      if (kept) {
-        this.deps.log?.(
-          `sandboxes: kept ${ref.container} of session ${session.id}: ${kept.message}`,
-        );
-        return kept;
-      }
-    }
-    try {
-      await this.deps.hub.remove(record.id);
-      await backend.remove(ref);
-    } catch (error) {
-      return { status: "failed", message: errorMessage(error) };
-    }
-    await this.deps.hub.remove(record.id, { deleted: true });
-    const deleted = deletedMessage(check);
-    this.deps.log?.(
-      `sandboxes: removed ${ref.container} with session ${session.id}${deleted ? ` (${deleted})` : ""}`,
-    );
-    return {
-      status: "removed",
-      message: deleted,
-      ...(check.kind === "work" ? { unpushed: check.work } : {}),
-    };
+    return releaseCloud(this, session, record, opts);
   }
 }

@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   type CloudBackendSettings,
   computeCostUsd,
@@ -59,6 +60,9 @@ function run(over: Partial<RunBooking> = {}): RunBooking {
     startedAt,
     endedAt: startedAt + 30 * MIN,
     memoryMb: 4096,
+    region: null,
+    // 2 vCPU × $0.10 + 4 GB × $0.02: the scripted price's working hour for this size.
+    boundHourlyUsd: 0.28,
     usage: { ...NO_CLOUD_USAGE, activeCpuMs: 6 * MIN, ingressBytes: 1e8, egressBytes: 2e8 },
     reportedCostUsd: null,
     created: true,
@@ -96,7 +100,9 @@ describe("the ledger file", () => {
     expect(broken.db.status().reason).toContain("can't be read");
     expect(() => broken.monthUsd("fake-sandbox")).toThrow(LedgerUnavailable);
     // Starting over sets the unreadable file aside (never deletes it) and reads again.
-    const { movedTo } = broken.db.startOver(new Date());
+    const { movedTo, readable } = broken.db.startOver(new Date(), "2026-01-01");
+    // Not a database at all: nothing could be carried over.
+    expect(readable).toBe(false);
     expect(movedTo && existsSync(movedTo)).toBe(true);
     expect(broken.db.status().state).toBe("ok");
     expect(broken.monthUsd("fake-sandbox")).toBe(0);
@@ -116,7 +122,7 @@ describe("the ledger file", () => {
 
 describe("a run's rows", () => {
   it("equal the scripted usage × the price table, labelled estimated", () => {
-    const price = hardenSandboxPrice("fake-sandbox") as HardenSandboxPrice;
+    const price = hardenSandboxPrice("fake-sandbox", null) as HardenSandboxPrice;
     const start = new Date(2026, 0, 15, 9, 0).getTime();
     const rows = ledgerAt().book(run({ startedAt: start, endedAt: start + 30 * MIN }));
     expect(rows).toHaveLength(1);
@@ -153,7 +159,7 @@ describe("a run's rows", () => {
     const whole = computeCostUsd(
       run().usage,
       memoryGbHours(4096, 15 * MIN),
-      hardenSandboxPrice("fake-sandbox") as HardenSandboxPrice,
+      hardenSandboxPrice("fake-sandbox", null) as HardenSandboxPrice,
       true,
     );
     expect(total).toBeCloseTo(whole, 5);
@@ -183,6 +189,77 @@ describe("a run's rows", () => {
       run({ startedAt: start, endedAt: null, usage: NO_CLOUD_USAGE, created: false }),
     );
     expect(row).toMatchObject({ runEndedAt: null, costSource: "estimated-live", costUsd: 0.08 });
+    // Review M5: its upper bound (every vCPU busy for the hour) is what the cap counts.
+    expect(row?.boundUsd).toBeCloseTo(0.28, 6);
+    expect(ledger.capMonth("fake-sandbox")).toMatchObject({ liveBound: true, uncountable: null });
+    expect(ledger.capMonth("fake-sandbox").usd).toBeCloseTo(0.28, 6);
+    expect(ledger.monthUsd("fake-sandbox")).toBeCloseTo(0.08, 6);
+  });
+
+  it("are never $0 without a price: the bound when one can be told, else uncountable (M4)", () => {
+    const start = new Date(2026, 0, 15, 9, 0).getTime();
+    const ledger = ledgerAt(() => start + 60 * MIN);
+    const unpriced = {
+      backend: "cloudflare-sandbox" as const,
+      runId: "cf-1:run",
+      sandbox: "cf-1",
+      startedAt: start,
+      usage: NO_CLOUD_USAGE,
+    };
+    const [bounded] = ledger.book(run({ ...unpriced, endedAt: null, boundHourlyUsd: 1 }));
+    expect(bounded).toMatchObject({ costSource: "estimated-live", costUsd: 1, boundUsd: 1 });
+    expect(ledger.capMonth("cloudflare-sandbox")).toMatchObject({ usd: 1, uncountable: null });
+    const [unknown] = ledger.book(
+      run({ ...unpriced, runId: "cf-2:run", sandbox: "cf-2", endedAt: null, boundHourlyUsd: null }),
+    );
+    expect(unknown).toMatchObject({ costUsd: 0, boundUsd: null });
+    expect(ledger.capMonth("cloudflare-sandbox").uncountable).toBe("cf-2");
+  });
+
+  it("of a run whose usage went unread are booked at the bound, labelled usage-unknown (I5)", () => {
+    const start = new Date(2026, 0, 15, 9, 0).getTime();
+    const ledger = ledgerAt(() => start + 60 * MIN);
+    const [row] = ledger.book(
+      run({ startedAt: start, endedAt: start + 30 * MIN, usageUnknown: true, created: false }),
+    );
+    expect(row).toMatchObject({ costSource: "usage-unknown", costUsd: 0.14, boundUsd: 0.14 });
+    expect(ledger.capMonth("fake-sandbox").usd).toBeCloseTo(0.14, 6);
+  });
+});
+
+describe("starting a new ledger (M11)", () => {
+  it("carries this month's spending from a file that still opens, per day, at the bound", () => {
+    const now = new Date(2026, 0, 20, 12, 0).getTime();
+    const ledger = ledgerAt(() => now);
+    const day15 = new Date(2026, 0, 15, 9, 0).getTime();
+    const lastMonth = new Date(2025, 11, 20, 9, 0).getTime();
+    const [finished] = ledger.book(run({ startedAt: day15, endedAt: day15 + 30 * MIN }));
+    ledger.book(run({ runId: "old", startedAt: lastMonth, endedAt: lastMonth + 30 * MIN }));
+    const [live] = ledger.book(
+      run({ runId: "live", startedAt: now - 60 * MIN, endedAt: null, usage: NO_CLOUD_USAGE }),
+    );
+    ledger.db.close();
+    // Made by a newer build: refused, though the file still opens; and a row that isn't JSON.
+    const raw = new DatabaseSync(join(home, HARDEN_LEDGER_FILE));
+    raw.prepare("UPDATE meta SET value = '99' WHERE key = 'schema'").run();
+    raw
+      .prepare(
+        "INSERT INTO compute_usage (id, run_id, day, backend, sandbox, session_id, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run("bad@2026-01-16", "bad", "2026-01-16", "fake-sandbox", "x", null, "{not json");
+    raw.close();
+    const broken = ledgerAt(() => now);
+    expect(broken.db.status().state).toBe("unreadable");
+
+    const result = broken.db.startOver(new Date(now), "2026-01-01");
+    expect(result.readable).toBe(true);
+    const carried = (finished?.costUsd ?? 0) + (live?.boundUsd ?? 0);
+    expect(result.carried.get("fake-sandbox")).toBeCloseTo(carried, 6);
+    expect(broken.db.status().state).toBe("ok");
+    // The cap doesn't restart from $0, and each day keeps its share (budgets stay per day).
+    expect(broken.capMonth("fake-sandbox").usd).toBeCloseTo(carried, 6);
+    expect(broken.db.rows().map((r) => r.day)).toEqual(["2026-01-15", "2026-01-20"]);
+    broken.db.close();
   });
 });
 
@@ -260,6 +337,45 @@ describe("the monthly spending cap", () => {
     expect(loosenedSettings(before, req(20, null), label)).toEqual([
       "raising Scripted sandboxes's hourly cost warning",
     ]);
+  });
+
+  it("raising concurrency, the run cap, the idle or the waiting stop is this computer's (M12)", () => {
+    const was = { ...settings(20), runCapMinutes: 60 };
+    const before = {
+      backend: () => was,
+      project: () => ({ network: null, installScripts: null }),
+    };
+    const req = (patch: Partial<CloudBackendSettings>) => ({
+      defaultBackend: "local" as const,
+      backends: { "fake-sandbox": { ...was, ...patch } },
+      projects: {},
+    });
+    const label = () => "Scripted sandboxes";
+    expect(loosenedSettings(before, req({ concurrency: was.concurrency + 1 }), label)).toEqual([
+      "raising Scripted sandboxes's sandboxes at once",
+    ]);
+    expect(loosenedSettings(before, req({ runCapMinutes: 90 }), label)).toHaveLength(1);
+    expect(loosenedSettings(before, req({ runCapMinutes: null }), label)).toHaveLength(1);
+    expect(loosenedSettings(before, req({ idleStopMinutes: 30 }), label)).toHaveLength(1);
+    expect(loosenedSettings(before, req({ waitingStopMinutes: 120 }), label)).toHaveLength(1);
+    // Lowering any of them is open to every device.
+    expect(
+      loosenedSettings(
+        before,
+        req({ concurrency: 1, runCapMinutes: 30, idleStopMinutes: 5, waitingStopMinutes: 20 }),
+        label,
+      ),
+    ).toEqual([]);
+  });
+
+  it("is unknown for a region the price table has no row for (M4)", () => {
+    const ledger = ledgerAt();
+    const inRegion = (region: string | null) =>
+      new SpendingCaps({ ledger, settings: () => ({ ...settings(20), region }) });
+    const vercel = backendOf("none", "vercel-sandbox");
+    expect(inRegion("iad1").refusal(vercel)).toBeNull();
+    expect(inRegion("fra1").refusal(vercel)).toContain("no price for Scripted sandboxes in fra1");
+    expect(inRegion(null).refusal(vercel)).toContain("in its default region");
   });
 });
 

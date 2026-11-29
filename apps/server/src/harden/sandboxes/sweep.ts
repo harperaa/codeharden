@@ -34,7 +34,7 @@ export async function sweepOrphans(deps: SweepDeps): Promise<string[]> {
     if ((await sandboxes.config.missing(backend.driver)).length > 0) continue;
     let list: CloudSandboxSummary[];
     try {
-      list = await backend.driver.list();
+      list = await backend.listOwn();
     } catch (error) {
       deps.log?.(`sandboxes: sweep can't list ${backend.id}: ${errorMessage(error)}`);
       continue;

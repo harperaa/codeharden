@@ -148,7 +148,8 @@ describe("the page's settings", () => {
     expect(
       (await env.call("PUT", "/settings", await request({ idleStopMinutes: 20 }))).status,
     ).toBe(200);
-    const phone = await env.call("PUT", "/settings", await request({ idleStopMinutes: 25 }), PHONE);
+    // Lowering the idle stop is open to another device (raising it is this computer's, M12).
+    const phone = await env.call("PUT", "/settings", await request({ idleStopMinutes: 15 }), PHONE);
     expect(phone.status).toBe(200);
     expect(JSON.parse(readFileSync(settingsFile(), "utf8")).projects).toEqual({
       [env.projectId]: { network: "open", installScripts: "on" },

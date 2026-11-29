@@ -191,7 +191,8 @@ export class HardenPlacementsView {
       size,
       capabilities,
       network: capabilities.networkPolicy === "none" ? null : (override ?? settings.network),
-      hourlyUsd: driver.hourlyEstimateUsd?.(size, region) ?? priceEstimate(backend.id, size),
+      hourlyUsd:
+        driver.hourlyEstimateUsd?.(size, region) ?? priceEstimate(backend.id, size, region),
     };
     // Off, not set up, or its last check failed: fixed on the Sandboxes page.
     const { status } = await this.sandboxes.readiness.view(backend, "if-untested");
@@ -234,8 +235,12 @@ export class HardenPlacementsView {
   }
 }
 
-/** The price table's working-hour estimate for a size; null without a price. */
-function priceEstimate(backend: CloudBackendId, size: SandboxSize): number | null {
-  const price = hardenSandboxPrice(backend);
+/** The price table's working-hour estimate for a size in a region; null without a price. */
+function priceEstimate(
+  backend: CloudBackendId,
+  size: SandboxSize,
+  region: string | null,
+): number | null {
+  const price = hardenSandboxPrice(backend, region);
   return price ? hourlyEstimateUsd(size, price) : null;
 }

@@ -24,6 +24,7 @@ import {
 } from "../../execution/sandboxes";
 import { errorMessage } from "../../services/errors";
 import type { SecretStore } from "../../services/secrets";
+import { CloudExecutionBackend } from "./backend";
 import { SandboxCapacity } from "./capacity";
 import { CloudSandboxes } from "./cloud-sandboxes";
 import { ComputeLedger, registerComputeLedger } from "./compute";
@@ -257,6 +258,13 @@ export class HardenSandboxService extends SandboxService {
     if (!opts.force) return keptOutcome(check) ?? { status: "failed", message: check.reason };
     try {
       if (record) await this.hub.remove(record.id);
+      // A cloud sandbox's last run is booked before it goes (usage unknown when unread).
+      if (backend instanceof CloudExecutionBackend) {
+        await this.cloud.finish(backend, ref.container, record, undefined, {
+          stoppedOnPurpose: this.cloud.markedStopped(backend.id, ref.container) === true,
+        });
+        this.capacity.setRunning(backend.id, ref.container, false);
+      }
       await backend.remove(ref);
     } catch (error) {
       return { status: "failed", message: errorMessage(error) };

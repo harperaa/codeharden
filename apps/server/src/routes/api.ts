@@ -16,6 +16,7 @@ import { Hono } from "hono";
 import { rowToAutomation } from "../db/rows";
 import { automations, inboxItems, sessions } from "../db/schema";
 import { hardenSandboxRoutes } from "../harden/sandboxes/routes";
+import { hardenStoppedSandboxGuard } from "../harden/sandboxes/stopped-guard";
 import type { AppServices } from "../services/container";
 import { badRequest } from "../services/errors";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
@@ -93,6 +94,7 @@ export function createApi(ctx: ApiContext) {
       .route("/factory", factoryRoutes(s))
       .route("/prs", prRoutes(s))
       .route("/github", githubRoutes(s))
+      .use("/sessions/:id/*", hardenStoppedSandboxGuard(s))
       .route("/sessions", sessionGithubRoutes(s))
       .route("/sessions", sessionRoutes(s, ctx.network.token))
       .route("/sessions", workbenchRoutes(s))

@@ -8,7 +8,9 @@ import {
   CODEDEN_VERSION,
   HARDEN_APP_SLUG,
   type HardenSandboxRef,
+  hardenSandboxPrice,
   hardenSandboxRefFor,
+  hourlyEstimateUsd,
   type SandboxRef,
   type SandboxSize,
   type SandboxSpec,
@@ -197,8 +199,32 @@ export class CloudExecutionBackend implements ExecutionBackend {
     this.opts.log?.(`${this.id}: removed ${name}`);
   }
 
+  /**
+   * This install's sandboxes: only those whose install label is this install's id, whatever
+   * the driver's `list` returns (design §10.1). Everything generic (the lifecycle, the sweep, the
+   * Sandboxes page) lists through this, never through `driver.list`, so a driver that filters
+   * badly can't make another install's sandbox, or an unlabelled one, this install's to stop,
+   * delete or bill. Without an install id nothing is this install's.
+   */
+  async listOwn(): Promise<CloudSandboxSummary[]> {
+    const mine = this.opts.installId;
+    if (!mine) return [];
+    return (await this.driver.list()).filter((s) => s.installId === mine);
+  }
+
+  /**
+   * The most an hour of a sandbox of `size` can cost in `region` (every vCPU busy, plus its
+   * memory): the price table's, else the driver's own estimate; null when neither can say.
+   */
+  hourlyUpperUsd(size: Pick<SandboxSize, "vcpus" | "memoryMb">, region: string | null) {
+    const full = { ...size, id: "-", label: "-" };
+    const price = hardenSandboxPrice(this.id, region);
+    if (price) return hourlyEstimateUsd(full, price);
+    return this.driver.hourlyEstimateUsd?.(full, region) ?? null;
+  }
+
   async list(): Promise<SandboxSummary[]> {
-    const sandboxes = await this.driver.list();
+    const sandboxes = await this.listOwn();
     return sandboxes.map((s) => ({
       container: s.name,
       volume: hardenSandboxRefFor(this.id, s.name).volume,

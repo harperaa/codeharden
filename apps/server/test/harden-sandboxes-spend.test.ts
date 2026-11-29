@@ -31,7 +31,7 @@ const MIN = 60_000;
 let env: LifecycleEnv;
 afterEach(() => env.close());
 
-const price = () => hardenSandboxPrice("fake-sandbox") as HardenSandboxPrice;
+const price = () => hardenSandboxPrice("fake-sandbox", null) as HardenSandboxPrice;
 const today = () => env.sandboxes.ledger.today().day;
 
 /** Book $1+ of compute on the scripted backend this month, with no session. */
@@ -48,6 +48,8 @@ function bookSpend(cpuHours: number) {
     startedAt: start,
     endedAt: start + MIN,
     memoryMb: 1024,
+    region: null,
+    boundHourlyUsd: null,
     usage: { ...NO_CLOUD_USAGE, activeCpuMs: cpuHours * 60 * MIN },
     reportedCostUsd: null,
     created: false,
@@ -133,13 +135,14 @@ describe("the compute ledger", () => {
 });
 
 describe("the monthly spending cap", () => {
-  it("refuses a new start with the reason, stops an idle sandbox and lets a running turn finish", async () => {
+  it("refuses a new start with the reason, stops idle and waiting sandboxes, lets a running turn finish", async () => {
     env = await createLifecycleEnv();
     await env.settings({ monthlyCapUsd: 1, idleStopMinutes: 120 });
-    const busy = await env.started();
+    const waiting = await env.started();
     const idle = await env.started();
-    await env.send(busy, "[approval] build it");
-    await waitUntil(() => env.status(busy) === "waiting");
+    const running = await env.started();
+    await env.send(waiting, "[approval] build it");
+    await waitUntil(() => env.status(waiting) === "waiting");
     bookSpend(11);
 
     await expect(env.start()).rejects.toThrow(/reached its monthly spending cap/);
@@ -152,26 +155,39 @@ describe("the monthly spending cap", () => {
       fixPage: "sandboxes",
     });
 
+    // A turn the server sees running is the only thing that keeps a sandbox going at the cap.
+    env.server.services.sessionRepo.update(running, (s) => ({ ...s, status: "running" }));
     await env.lifecycle.tick();
     expect(env.boxOf(idle).state).toBe("stopped");
     expect(env.notes(idle)).toEqual(["spending_stop"]);
-    expect(env.boxOf(busy).state).toBe("running");
-    // A stopped one isn't woken at the cap.
-    await expect(env.send(idle, "more")).rejects.toThrow(/monthly spending cap/);
+    // Review I2: waiting on a person no longer keeps it paying past the cap; the session keeps
+    // its place (still waiting) and the note says it resumes when the cap allows.
+    expect(env.boxOf(waiting).state).toBe("stopped");
+    expect(env.status(waiting)).toBe("waiting");
+    expect(env.notes(waiting)).toEqual(["spending_stop"]);
+    const said = env.items(waiting, ["notice"]).map((i) => (i.kind === "notice" ? i.message : ""));
+    expect(said.some((m) => /resumes when the cap allows/.test(m))).toBe(true);
+    expect(env.boxOf(running).state).toBe("running");
 
-    // The running turn finishes; then its sandbox is idle and stops too.
-    const [approval] = env.items(busy, ["approval_request"]);
+    // A stopped one isn't woken at the cap: not by a message, not by an answer.
+    await expect(env.send(idle, "more")).rejects.toThrow(/monthly spending cap/);
+    const [approval] = env.items(waiting, ["approval_request"]);
     if (approval?.kind !== "approval_request") throw new Error("no approval");
-    await env.server.services.sessions.respond(
-      busy,
-      RespondRequest.parse({
-        requestId: approval.requestId,
-        response: { kind: "approval", decision: "allow_once" },
-      }),
-    );
-    await waitUntil(() => env.status(busy) === "idle");
+    await expect(
+      env.server.services.sessions.respond(
+        waiting,
+        RespondRequest.parse({
+          requestId: approval.requestId,
+          response: { kind: "approval", decision: "allow_once" },
+        }),
+      ),
+    ).rejects.toThrow(/monthly spending cap/);
+    expect(env.boxOf(waiting).state).toBe("stopped");
+
+    // The running turn finishes; then its sandbox stops too.
+    env.server.services.sessionRepo.update(running, (s) => ({ ...s, status: "idle" }));
     await env.lifecycle.tick();
-    expect(env.boxOf(busy).state).toBe("stopped");
+    expect(env.boxOf(running).state).toBe("stopped");
 
     const status = HardenSandboxesStatus.parse((await env.call("GET", "/status")).body);
     expect(status.backends[0]?.spend).toMatchObject({ state: "reached", capUsd: 1 });
@@ -205,6 +221,7 @@ function defaultsWith(cap: number | null) {
     runCapMinutes: null,
     concurrency: 4,
     idleStopMinutes: 15,
+    waitingStopMinutes: 60,
     network: "restricted",
     extraHosts: [],
     monthlyCapUsd: cap,
@@ -228,9 +245,11 @@ describe("a ledger that can't be read", () => {
 
     // Starting a new ledger is this computer's; the old file is set aside, not deleted.
     expect((await env.call("POST", "/ledger/start-over", undefined, PHONE)).status).toBe(403);
+    // Not a database: nothing of the month could be carried, and the answer says so.
     expect((await env.call("POST", "/ledger/start-over")).body).toEqual({
-      state: "ok",
-      reason: null,
+      ledger: { state: "ok", reason: null },
+      readable: false,
+      carried: [],
     });
     expect(
       readdirSync(env.home).some((f) => f.startsWith(`${HARDEN_LEDGER_FILE}.set-aside-`)),

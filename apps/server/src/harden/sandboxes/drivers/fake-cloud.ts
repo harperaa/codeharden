@@ -109,6 +109,10 @@ export class FakeSandboxCloud {
   now: () => number = () => Date.now();
   /** What a finished run reports (tests script the usage the ledger books). */
   runUsage: FakeRunUsage = WALL_ONLY;
+  /** `list` returns every sandbox, other installs' too, as a careless driver might. */
+  listEveryInstall = false;
+  /** `get` throws, as a provider that can't be reached does. */
+  failGet: Error | null = null;
   readonly sandboxes = new Map<string, FakeSandbox>();
   /** Every driver call, as `<method> <name>`. */
   calls: string[] = [];
@@ -163,6 +167,8 @@ export class FakeSandboxCloud {
     this.hourlyUsd = null;
     this.now = () => Date.now();
     this.runUsage = WALL_ONLY;
+    this.listEveryInstall = false;
+    this.failGet = null;
   }
 }
 

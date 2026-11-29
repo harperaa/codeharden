@@ -1,7 +1,7 @@
 import {
   HardenComputeQuery,
   type HardenComputeReport,
-  type HardenSandboxesStatus,
+  type HardenLedgerStartOver,
   type HardenSandboxStats,
   type UsageSource,
 } from "@codeden/contracts";
@@ -79,7 +79,9 @@ export function hardenComputeRoutes(s: AppServices) {
       try {
         return reply(await client.request({ name: "harden.stats" }, 5_000), null);
       } catch (error) {
-        return reply(null, `The sandbox's runner couldn't say: ${errorMessage(error)}`);
+        // The runner's words, bounded like every string it sends.
+        const why = errorMessage(error).slice(0, 2000);
+        return reply(null, `The sandbox's runner couldn't say: ${why}`);
       }
     })
     .post("/ledger/start-over", (c) => {
@@ -88,6 +90,6 @@ export function hardenComputeRoutes(s: AppServices) {
         projects: () => s.projects.list(),
         log: (message) => sandboxes().note(message),
       });
-      return c.json<HardenSandboxesStatus["ledger"]>(page.startNewLedger(isRemoteRequest(c)));
+      return c.json<HardenLedgerStartOver>(page.startNewLedger(isRemoteRequest(c)));
     });
 }

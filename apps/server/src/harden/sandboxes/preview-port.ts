@@ -34,6 +34,7 @@ export function hardenPreviewPort(deps: {
       return { label: label(record.backend) };
     },
     runner: (sessionId) => deps.runners.forSession(sessionId),
-    wake: (sessionId) => hardenWake(deps.runners, sessionId),
+    // A preview's start is new paid work: refused at the spending cap, like a turn.
+    wake: (sessionId) => hardenWake(deps.runners, sessionId, "turn"),
   };
 }

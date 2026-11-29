@@ -1,6 +1,7 @@
 import {
   type CloudBackendId,
   type CloudBackendSettings,
+  type HardenLedgerStartOver,
   type HardenSandboxBackendInfo,
   type HardenSandboxBackendStatus,
   type HardenSandboxesSettingsView,
@@ -228,13 +229,20 @@ export class SandboxesPageSettings {
    * Start a new compute ledger when the one there can't be read or is missing: the old file is
    * set aside (renamed, never deleted). This computer only; refused while the ledger reads.
    */
-  startNewLedger(remote: boolean): HardenSandboxesStatus["ledger"] {
+  startNewLedger(remote: boolean): HardenLedgerStartOver {
     if (remote) throw thisComputerOnly("starting a new compute ledger");
-    const db = this.deps.sandboxes.ledger.db;
-    if (db.status().state === "ok") {
+    const { ledger } = this.deps.sandboxes;
+    if (ledger.db.status().state === "ok") {
       throw new ServiceError(409, "ledger_ok", "The compute ledger reads fine: nothing to replace");
     }
-    db.startOver(new Date());
-    return db.status();
+    const { readable, carried } = ledger.db.startOver(new Date(), ledger.today().month);
+    return {
+      ledger: ledger.db.status(),
+      readable,
+      carried: [...carried].map(([backend, monthUsd]) => ({
+        backend,
+        monthUsd: Math.round(monthUsd * 1e6) / 1e6,
+      })),
+    };
   }
 }

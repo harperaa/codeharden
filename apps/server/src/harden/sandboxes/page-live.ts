@@ -51,7 +51,9 @@ interface Found {
 /** Why the lifecycle stopped a sandbox, as the page says it. */
 const STOP_REASONS: Record<string, string> = {
   idle_stop: "Stopped while idle",
-  spending_stop: "Stopped at the spending cap",
+  waiting_stop: "Stopped while waiting on you; answering wakes it",
+  spending_stop: "Stopped at the spending cap; resumes when the cap allows",
+  resume_held: "Cut off at its run cap; not resumed at the spending cap",
   run_cap_stopped: "Stopped at its run cap",
   orphan_stop: "Stopped: no live session",
   page_stop: "Stopped from this page",
@@ -111,7 +113,7 @@ export class SandboxesPageLive {
       // Listing needs the backend's credentials, not its switch: one turned off still lists.
       if ((await sandboxes.config.missing(driver)).length > 0) continue;
       try {
-        for (const s of await driver.list()) {
+        for (const s of await backend.listOwn()) {
           found.push({
             backend: backend.id,
             backendLabel: driver.label,

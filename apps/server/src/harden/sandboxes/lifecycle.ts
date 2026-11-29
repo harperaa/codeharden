@@ -2,22 +2,37 @@ import {
   type CloudBackendSettings,
   type CloudSandboxSummary,
   hardenSandboxRefFor,
-  isCloudBackendId,
   type RunnerRecord,
   type Session,
-  type UsageSource,
 } from "@codeden/contracts";
-import { errorMessage, ServiceError } from "../../services/errors";
+import { errorMessage } from "../../services/errors";
 import type { CloudExecutionBackend } from "./backend";
-import { capReachedReason } from "./cloud-sandboxes";
-import type { SandboxMark } from "./ledger-db";
+import {
+  activityOf,
+  keepsAwake,
+  type StopEvent,
+  stopDecision,
+  TURN_OPEN,
+  TURN_RUNNING,
+} from "./lifecycle-activity";
+import {
+  PREVIEW_ROLLED_OVER,
+  PREVIEW_STOPPED,
+  reattachHeld,
+  rolledOver,
+  runCapHeld,
+  runCapInterrupted,
+  stoppedMessage,
+} from "./lifecycle-messages";
+import { type LifecycleDeps, LifecycleState } from "./lifecycle-state";
 import { UsageBooking } from "./lifecycle-usage";
-import type { SandboxNoteEvent, SandboxNotes } from "./notes";
+import { SandboxWaker, type WakeMode } from "./lifecycle-wake";
+import type { SandboxNoteEvent } from "./notes";
 import { sweepOrphans } from "./sweep";
-import type { HardenSandboxService } from "./wrapper";
 
-/** Statuses in which a session's turn is going (or about to): never idle, never stopped. */
-const BUSY = new Set<Session["status"]>(["starting", "running", "waiting"]);
+export { PREVIEW_ROLLED_OVER, PREVIEW_STOPPED } from "./lifecycle-messages";
+export type { LifecycleDeps } from "./lifecycle-state";
+export type { WakeMode } from "./lifecycle-wake";
 
 const MINUTE = 60_000;
 /** From this long before a run's cap, the run is rolled over at the first moment no turn runs. */
@@ -27,46 +42,28 @@ const EXTEND_AHEAD_MS = 10 * MINUTE;
 /** How much one extension adds. */
 const EXTEND_BY_MS = 60 * MINUTE;
 
-export interface LifecycleDeps {
-  sandboxes: HardenSandboxService;
-  /** A session by id, archived ones included; undefined when it is gone. */
-  session: (id: string) => Session | undefined;
-  /** People watching the session's browser panel. */
-  viewers: (sessionId: string) => number;
-  /** A dev preview running in the session's sandbox counts as activity (phase C5). */
-  previewRunning?: (sessionId: string) => boolean;
-  /** The sandbox stopped or rolled over: the session's dev preview there ended, for this reason. */
-  previewEnded?: (sessionId: string, message: string) => void;
-  notes: SandboxNotes | null;
-  /** Start queued sessions that may start now (upstream's queue). */
-  drain: () => void;
-  /** Check budgets after compute was booked. */
-  alerts: () => void;
-  sourceOf: (session: Session) => UsageSource | null;
-  now: () => number;
-  log?: (message: string) => void;
-}
-
 /**
  * The cloud sandboxes' lifecycle (`docs/codeharden-cloud-sandboxes.md` §5.3, §10.1), on an
- * injected clock: `tick` (every minute) books usage, stops idle sandboxes, stops idle ones at the
- * spending cap, extends or rolls over runs near their cap, and wakes one its provider stopped
- * mid-turn; `wake` resumes a stopped sandbox for a message, a terminal or the files panel. No
- * running turn is ever stopped. Generic: everything is read from capabilities and settings.
+ * injected clock: `tick` (every minute) books usage, stops idle sandboxes and ones that only
+ * wait on a person, stops everything but a running turn at the spending cap, extends or rolls
+ * over runs near their cap, and resumes one its provider stopped mid-turn; `wake`
+ * (`lifecycle-wake.ts`) resumes a stopped sandbox for a message, an answer, a terminal or the
+ * files panel. A stop and a wake of one sandbox never overlap: a message that arrives while a
+ * stop is being decided calls it off, and one that arrives during the stop waits for it and
+ * wakes the sandbox. No running turn is ever stopped. Every resume passes the gate a start
+ * passes (`CloudSandboxes.admit`).
  */
 export class SandboxLifecycle {
-  /** When each sandbox was last seen active, by `<backend>/<name>`. */
-  private readonly lastActive = new Map<string, number>();
-  private readonly waking = new Map<string, Promise<void>>();
+  private readonly state: LifecycleState;
+  private readonly waker: SandboxWaker;
   private readonly booking: UsageBooking;
   private ticking: Promise<void> | null = null;
-  /** The lifecycle's clock: tests move it. */
-  now: () => number;
   /** Tests drive `tick` and `sweep` themselves: the server's timers skip them. */
   manual = false;
 
   constructor(private readonly deps: LifecycleDeps) {
-    this.now = deps.now;
+    this.state = new LifecycleState(deps);
+    this.waker = new SandboxWaker(this.state);
     this.booking = new UsageBooking({
       ledger: deps.sandboxes.ledger,
       notes: () => this.deps.notes,
@@ -74,6 +71,22 @@ export class SandboxLifecycle {
       now: () => this.now(),
       log: deps.log,
     });
+    // Every removal books the sandbox's last run first (archive, Delete, failed provisioning).
+    deps.sandboxes.cloud.finishRun = (backend, name, record, session, opts) =>
+      this.booking.finish(backend, name, record, session, opts);
+    void this.cloud
+      .all()
+      .then((all) => this.state.learn(all))
+      .catch(() => undefined);
+  }
+
+  /** The lifecycle's clock: tests move it. */
+  get now(): () => number {
+    return this.state.now;
+  }
+
+  set now(clock: () => number) {
+    this.state.now = clock;
   }
 
   private get cloud() {
@@ -99,10 +112,44 @@ export class SandboxLifecycle {
     });
   }
 
+  /** The sessions reattach left stopped after a restart get a note saying why. */
+  noteHeld(): void {
+    for (const { sessionId, reason } of this.cloud.held.splice(0)) {
+      const session = this.deps.session(sessionId);
+      if (session) this.state.note(session, "resume_held", () => reattachHeld(reason));
+    }
+  }
+
+  wake(sessionId: string, mode: WakeMode = "view"): Promise<void> | undefined {
+    return this.waker.wake(sessionId, mode);
+  }
+
+  answer(sessionId: string): Promise<boolean> {
+    return this.waker.answer(sessionId);
+  }
+
+  terminalOpened(sessionId: string, ptyId: string): Promise<void> | undefined {
+    return this.waker.terminalOpened(sessionId, ptyId);
+  }
+
+  terminalInput(ptyId: string): void {
+    this.waker.terminalInput(ptyId);
+  }
+
+  stoppedReason(sessionId: string): string | null {
+    return this.waker.stoppedReason(sessionId);
+  }
+
+  turnRefusal(sessionId: string): string | null {
+    return this.waker.turnRefusal(sessionId);
+  }
+
   private async pass(): Promise<void> {
     let stopped = false;
     let booked = false;
-    for (const backend of await this.cloud.all()) {
+    const all = await this.cloud.all();
+    this.state.learn(all);
+    for (const backend of all) {
       try {
         const out = await this.tickBackend(backend);
         stopped ||= out.stopped;
@@ -119,19 +166,20 @@ export class SandboxLifecycle {
     const { sandboxes } = this.deps;
     const out = { stopped: false, booked: false };
     if ((await sandboxes.config.missing(backend.driver)).length > 0) return out;
-    const list = await backend.driver.list();
+    const list = await backend.listOwn();
     sandboxes.capacity.sync(
       backend.id,
       list.filter((s) => s.state === "running").map((s) => s.name),
     );
     const settings = sandboxes.config.settings(backend.driver);
-    const refusal = sandboxes.caps.refusal(backend);
     for (const s of list) {
-      const record = this.recordOf(backend, s.name);
+      const record = this.state.recordOf(backend, s.name);
       const session = record?.sessionId ? this.deps.session(record.sessionId) : undefined;
       out.booked = (await this.booking.book(backend, s, record, session)) || out.booked;
       const live = !!record && !!session && !session.archivedAt;
       if (!live || !record || !session) continue;
+      // Asked per sandbox, after booking it: what was just booked counts.
+      const refusal = sandboxes.caps.refusal(backend);
       if (await this.tickSandbox(backend, s, record, session, settings, refusal)) {
         out.stopped = true;
       }
@@ -150,37 +198,81 @@ export class SandboxLifecycle {
     refusal: string | null,
   ): Promise<boolean> {
     const key = `${backend.id}/${s.name}`;
+    const touched = this.state.touched.get(session.id) ?? 0;
+    if (s.state !== "running") return this.stoppedByProvider(backend, s, record, session);
+    const activity = activityOf({
+      status: session.status,
+      delivering: this.deps.delivering?.(session.id) ?? false,
+      viewers: this.deps.viewers(session.id),
+      previewRunning: this.deps.previewRunning?.(session.id) ?? false,
+      // The runner's own claim: never asked at the cap, where it can't count.
+      runnerTerminals: refusal ? false : await this.runnerTerminals(record),
+    });
     const now = this.now();
-    if (s.state !== "running") {
-      // Its provider stopped it (a run cap) with a turn going: resume it, and recovery continues
-      // the turn with "you were interrupted", as after a restart. A turn is never left cut off.
-      if (this.marked(backend.id, s.name)) return false;
-      if (BUSY.has(session.status)) {
-        this.note(session, "run_cap_interrupted", runCapInterrupted);
-        await this.wakeRecord(backend, record, session, { force: true }).catch((error: unknown) =>
-          this.deps.log?.(`sandboxes: resuming ${s.name}: ${errorMessage(error)}`),
-        );
-        return false;
-      }
-      // Stopped between turns by its provider: it stays stopped until the next message.
+    const { lastActive } = this.state;
+    if (keepsAwake(activity) || !lastActive.has(key)) lastActive.set(key, now);
+    const idleMs = now - (lastActive.get(key) ?? now);
+    const event = stopDecision({ activity, atCap: refusal !== null, idleMs, settings });
+    if (event) {
+      return this.stopUnlessTouched(backend, s.name, record, session.id, touched, event, refusal);
+    }
+    await this.runCap(backend, s, record, session, settings, activity !== null);
+    return false;
+  }
+
+  /**
+   * Its provider stopped it: with a turn open, resume it through the gate and recovery continues
+   * the turn ("you were interrupted"); refused at the spending cap, it stays stopped with the
+   * reason (the next message wakes it once the cap allows). Between turns it stays stopped.
+   */
+  private async stoppedByProvider(
+    backend: CloudExecutionBackend,
+    s: CloudSandboxSummary,
+    record: RunnerRecord,
+    session: Session,
+  ): Promise<boolean> {
+    if (this.state.marked(backend.id, s.name)) return false;
+    if (!TURN_OPEN.has(session.status)) {
       await this.stop(backend, s.name, record, session, "run_cap_stopped");
       return true;
     }
-    const activity = await this.activity(record, session);
-    const active = activity !== null;
-    if (active || !this.lastActive.has(key)) this.lastActive.set(key, now);
-    const idleMs = now - (this.lastActive.get(key) ?? now);
-    // At the spending cap a dev preview alone doesn't keep the sandbox paying: it stops.
-    if (refusal && activity !== "work") {
-      await this.stop(backend, s.name, record, session, "spending_stop", refusal);
+    const refused = this.cloud.admit(backend, session.id);
+    if (refused?.code === "spending_cap") {
+      await this.stop(backend, s.name, record, session, "resume_held", refused.reason);
       return true;
     }
-    if (!active && idleMs >= settings.idleStopMinutes * MINUTE) {
-      await this.stop(backend, s.name, record, session, "idle_stop");
-      return true;
-    }
-    await this.runCap(backend, s, record, session, settings, active);
+    // The concurrency cap: tried again at the next tick.
+    if (refused) return false;
+    this.state.note(session, "run_cap_interrupted", runCapInterrupted);
+    await this.waker
+      .wakeRecord(backend, record, session, { admitted: true, note: false })
+      .catch((error: unknown) =>
+        this.deps.log?.(`sandboxes: resuming ${s.name}: ${errorMessage(error)}`),
+      );
     return false;
+  }
+
+  /**
+   * Stop as decided, unless a message, an answer or a keystroke came since the decision, or the
+   * session's turn started meanwhile: then the stop is off. The check and the claim on the
+   * sandbox (`stopping`) are one synchronous step, so a wake that comes after sees the stop.
+   */
+  private async stopUnlessTouched(
+    backend: CloudExecutionBackend,
+    name: string,
+    record: RunnerRecord,
+    sessionId: string,
+    touched: number,
+    event: StopEvent,
+    refusal: string | null,
+  ): Promise<boolean> {
+    if ((this.state.touched.get(sessionId) ?? 0) !== touched) return false;
+    const fresh = this.deps.session(sessionId);
+    if (!fresh) return false;
+    if (TURN_RUNNING.has(fresh.status) || this.deps.delivering?.(sessionId)) return false;
+    if (event === "idle_stop" && fresh.status === "waiting") return false;
+    await this.stop(backend, name, record, fresh, event, refusal ?? undefined);
+    return true;
   }
 
   /** The run's cap: extend it while active when the backend can, else roll over between turns. */
@@ -213,71 +305,71 @@ export class SandboxLifecycle {
       return;
     }
     const cutAt = Math.min(end, expires ?? end);
-    if (cutAt - now > ROLLOVER_WINDOW_MS || BUSY.has(session.status)) return;
+    if (cutAt - now > ROLLOVER_WINDOW_MS || TURN_OPEN.has(session.status)) return;
+    const key = `${backend.id}/${s.name}`;
+    const { stopping, waking } = this.state;
+    if (stopping.has(key) || waking.has(session.id)) return;
     const minutes = Math.round(Math.min(...caps) / MINUTE);
+    const work = this.rollOver(backend, s, record, session, minutes);
+    stopping.set(key, work);
+    await work.finally(() => stopping.delete(key));
+  }
+
+  /** Stop the run and start a new one, through the gate; refused, the sandbox stays stopped. */
+  private async rollOver(
+    backend: CloudExecutionBackend,
+    s: CloudSandboxSummary,
+    record: RunnerRecord,
+    session: Session,
+    minutes: number,
+  ): Promise<void> {
+    const { capacity } = this.deps.sandboxes;
+    const key = `${backend.id}/${s.name}`;
     try {
       await this.cloud.stopRecord(backend, record);
       this.deps.previewEnded?.(session.id, PREVIEW_ROLLED_OVER);
-      this.deps.sandboxes.capacity.setRunning(backend.id, s.name, false);
+      capacity.setRunning(backend.id, s.name, false);
       await this.booking.book(backend, { ...s, state: "stopped" }, record, session);
-      await this.cloud.relink(backend, record);
-      this.deps.sandboxes.capacity.setRunning(backend.id, s.name, true);
-      this.lastActive.set(`${backend.id}/${s.name}`, this.now());
-      this.note(session, "rolled_over", () => rolledOver(minutes));
+      const refused = this.cloud.admit(backend, session.id);
+      if (refused) {
+        this.state.markStopped(backend.id, s.name, "run_cap_stopped");
+        this.state.lastActive.delete(key);
+        this.state.note(session, "run_cap_stopped", () =>
+          stoppedMessage("run_cap_stopped", this.state.minutes(backend)),
+        );
+        return;
+      }
+      try {
+        await this.cloud.relink(backend, record);
+      } finally {
+        capacity.release(backend.id, session.id);
+      }
+      capacity.setRunning(backend.id, s.name, true);
+      this.state.lastActive.set(key, this.now());
+      this.state.note(session, "rolled_over", () => rolledOver(minutes));
     } catch (error) {
       this.deps.log?.(`sandboxes: rolling over ${s.name}: ${errorMessage(error)}`);
     }
   }
 
-  /**
-   * What keeps the session's sandbox in use: `work` (a turn, a terminal, a browser viewer),
-   * else `preview` (its dev preview runs there), else null (idle).
-   */
-  private async activity(
-    record: RunnerRecord,
-    session: Session,
-  ): Promise<"work" | "preview" | null> {
-    if (BUSY.has(session.status)) return "work";
-    if (this.deps.viewers(session.id) > 0) return "work";
-    if (await this.runnerBusy(record)) return "work";
-    return this.deps.previewRunning?.(session.id) ? "preview" : null;
-  }
-
-  /** A terminal or a running session in the sandbox's runner. */
-  private async runnerBusy(record: RunnerRecord): Promise<boolean> {
+  /** The runner says a terminal is open: its claim, which only ever counts as `held`. */
+  private async runnerTerminals(record: RunnerRecord): Promise<boolean> {
     const client = this.deps.sandboxes.hub.client(record.id);
     if (client?.status.state !== "connected") return false;
     try {
       const status = await client.request({ name: "runner.status" }, 5_000);
-      return status.ptys.length > 0 || status.sessions.some((s) => s.state === "running");
+      return status.ptys.length > 0;
     } catch {
       return false;
     }
   }
 
-  private recordOf(backend: CloudExecutionBackend, name: string): RunnerRecord | undefined {
-    return this.deps.sandboxes
-      .records()
-      .find((r) => r.backend === backend.id && r.sandboxRef === name && r.state !== "deleted");
-  }
-
-  private marks(): SandboxMark[] {
-    try {
-      return this.deps.sandboxes.ledger.db.marks();
-    } catch {
-      return [];
-    }
-  }
-
-  private marked(backend: string, name: string): SandboxMark | undefined {
-    return this.marks().find((m) => m.backend === backend && m.sandbox === name);
-  }
-
   /**
-   * Stop a sandbox on purpose, keeping its disk: its link is dropped (nothing retries it), it is
-   * marked so a restart doesn't wake it, and its session's timeline says why.
+   * Stop a sandbox on purpose, keeping its disk: it is marked first (so a restart, even one in
+   * the middle of the stop, doesn't wake it), its link is dropped (nothing retries it), and its
+   * session's timeline says why. One stop of a sandbox at a time; a wake waits for it.
    */
-  async stop(
+  stop(
     backend: CloudExecutionBackend,
     name: string,
     record: RunnerRecord | undefined,
@@ -285,135 +377,47 @@ export class SandboxLifecycle {
     event: SandboxNoteEvent,
     why?: string,
   ): Promise<void> {
-    if (record) await this.cloud.stopRecord(backend, record);
-    else await backend.stop(hardenSandboxRefFor(backend.id, name));
-    if (session) this.deps.previewEnded?.(session.id, PREVIEW_STOPPED);
-    const { sandboxes } = this.deps;
-    sandboxes.capacity.setRunning(backend.id, name, false);
-    this.lastActive.delete(`${backend.id}/${name}`);
-    try {
-      sandboxes.ledger.db.mark({
-        backend: backend.id,
-        sandbox: name,
-        reason: event,
-        at: new Date(this.now()).toISOString(),
-      });
-    } catch (error) {
-      this.deps.log?.(`sandboxes: marking ${name} stopped: ${errorMessage(error)}`);
-    }
-    const s = await backend.driver.get(name).catch(() => null);
-    if (s) await this.booking.book(backend, s, record, session);
-    const minutes = sandboxes.config.settings(backend.driver).idleStopMinutes;
-    if (session) this.note(session, event, () => stoppedMessage(event, minutes, why));
-    this.deps.log?.(`sandboxes: stopped ${name} (${event})`);
-  }
-
-  /**
-   * Make the session's sandbox run again before a message, a terminal or the files panel
-   * reaches it. A no-op for a session that isn't in a cloud sandbox or whose sandbox is linked
-   * and running. Refused with the reason at the spending cap or the concurrency cap.
-   */
-  wake(sessionId: string): Promise<void> | undefined {
-    const running = this.waking.get(sessionId);
+    const key = `${backend.id}/${name}`;
+    const { stopping } = this.state;
+    const running = stopping.get(key);
     if (running) return running;
-    const session = this.deps.session(sessionId);
-    const record = session?.runnerId
-      ? this.deps.sandboxes.runnerRecord(session.runnerId)
-      : undefined;
-    if (!session || !record?.sandboxRef || record.state === "deleted") return undefined;
-    if (!isCloudBackendId(record.backend)) return undefined;
-    const client = this.deps.sandboxes.hub.client(record.id);
-    const known = this.marked(record.backend, record.sandboxRef);
-    if (!known && client?.status.state === "connected") return undefined;
-    const id = record.backend;
-    const work = (async () => {
-      const backend = await this.cloud.backend(id);
-      if (!backend) return;
-      await this.wakeRecord(backend, record, session, { force: false });
-    })().finally(() => this.waking.delete(sessionId));
-    this.waking.set(sessionId, work);
+    const work = this.stopNow(backend, name, record, session, event, why).finally(() =>
+      stopping.delete(key),
+    );
+    stopping.set(key, work);
     return work;
   }
 
-  private async wakeRecord(
+  private async stopNow(
     backend: CloudExecutionBackend,
-    record: RunnerRecord,
-    session: Session,
-    opts: { force: boolean },
+    name: string,
+    record: RunnerRecord | undefined,
+    session: Session | undefined,
+    event: SandboxNoteEvent,
+    why?: string,
   ): Promise<void> {
     const { sandboxes } = this.deps;
-    const name = record.sandboxRef as string;
-    const state = await backend.state(hardenSandboxRefFor(backend.id, name));
-    if (state === null) return;
-    const mark = this.marked(backend.id, name);
-    const stopped = state !== "running";
-    if (stopped && !opts.force) {
-      const refusal = sandboxes.caps.refusal(backend);
-      if (refusal) throw new ServiceError(409, "spending_cap", refusal);
-      const cap = sandboxes.config.settings(backend.driver).concurrency;
-      if (!sandboxes.capacity.tryHold(backend.id, session.id, cap)) {
-        throw new ServiceError(409, "cap_reached", capReachedReason(backend.driver.label, cap));
-      }
-    }
+    this.state.markStopped(backend.id, name, event);
     try {
-      await this.cloud.relink(backend, record, { resume: stopped });
-    } finally {
-      sandboxes.capacity.release(backend.id, session.id);
+      if (record) await this.cloud.stopRecord(backend, record);
+      else await backend.stop(hardenSandboxRefFor(backend.id, name));
+    } catch (error) {
+      // Not stopped: it isn't marked either, so nothing takes it for stopped.
+      this.state.unmark(backend.id, name);
+      throw error;
     }
-    sandboxes.capacity.setRunning(backend.id, name, true);
-    this.lastActive.set(`${backend.id}/${name}`, this.now());
-    try {
-      sandboxes.ledger.db.unmark(backend.id, name);
-    } catch {
-      // The ledger can't be read: the mark stays, and the next wake asks the provider again.
+    if (session) this.deps.previewEnded?.(session.id, PREVIEW_STOPPED);
+    sandboxes.capacity.setRunning(backend.id, name, false);
+    this.state.lastActive.delete(`${backend.id}/${name}`);
+    const s = await backend.driver.get(name).catch(() => null);
+    if (s) await this.booking.book(backend, s, record, session);
+    if (session) {
+      this.state.note(session, event, () =>
+        event === "resume_held"
+          ? runCapHeld(why ?? "its backend can't start paid work now")
+          : stoppedMessage(event, this.state.minutes(backend), why),
+      );
     }
-    if (stopped && !opts.force) {
-      this.note(session, "woken", () => wokenMessage(mark?.reason));
-    }
+    this.deps.log?.(`sandboxes: stopped ${name} (${event})`);
   }
-
-  private note(session: Session, event: SandboxNoteEvent, message: () => string): void {
-    this.deps.notes?.add(session.id, {
-      event,
-      message: message(),
-      level: event === "spending_stop" ? "warning" : "info",
-    });
-  }
-}
-
-/** What a session's dev preview says once its sandbox stopped or rolled over under it. */
-export const PREVIEW_STOPPED =
-  "The sandbox was stopped, and its dev server with it. Restart it to run it again (that wakes the sandbox).";
-export const PREVIEW_ROLLED_OVER =
-  "The sandbox's run was rolled over to a new one, which ended its dev server. Restart it to run it again.";
-
-const runCapInterrupted = () =>
-  "The sandbox reached its run cap during a turn and its provider stopped it. It was resumed, and the turn continues where it was cut off.";
-
-const rolledOver = (minutes: number) =>
-  `The sandbox's run neared its ${minutes >= 120 ? `${Math.round(minutes / 60)} h` : `${minutes}-minute`} cap and was rolled over to a new run between turns. Its disk is kept; terminals and dev servers were closed.`;
-
-function stoppedMessage(event: SandboxNoteEvent, idleMinutes: number, why?: string): string {
-  switch (event) {
-    case "idle_stop":
-      return `The sandbox was stopped after ${idleMinutes} minutes without a turn, a terminal or a viewer. Its disk is kept; the next message wakes it.`;
-    case "spending_stop":
-      return `The sandbox was stopped while idle: ${why ?? "its backend reached its spending cap"}. Its disk is kept.`;
-    case "page_stop":
-      return "The sandbox was stopped from Settings › Sandboxes. Its disk is kept; the next message wakes it.";
-    case "run_cap_stopped":
-      return "The sandbox's provider stopped it between turns (its run cap). Its disk is kept; the next message wakes it.";
-    default:
-      return "The sandbox was stopped. Its disk is kept; the next message wakes it.";
-  }
-}
-
-function wokenMessage(reason: string | undefined): string {
-  const why =
-    reason === "idle_stop"
-      ? " after being stopped while idle"
-      : reason === "spending_stop"
-        ? " after a spending-cap stop"
-        : "";
-  return `The sandbox was woken${why}; the session resumed where it was.`;
 }

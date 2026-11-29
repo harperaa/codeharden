@@ -6,6 +6,8 @@ import {
   WorktreeCleanupOutcome,
 } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { installId } from "../src/execution/docker/backend";
+import { SANDBOX_LABELS } from "../src/harden/sandboxes/backend";
 import { FakeSandboxDriver, fakeSandboxCloud } from "../src/harden/sandboxes/drivers/fake";
 import { fakeSandboxesRoot } from "../src/harden/sandboxes/registry";
 import { createSandboxesEnv, FAKE, PHONE, type SandboxesEnv } from "./support/harden-sandboxes-env";
@@ -147,7 +149,8 @@ describe("the live sandboxes", () => {
       image: "fake-runner:0",
       size: { id: "small", vcpus: 2, memoryMb: 4096, label: "2 vCPU, 4 GB" },
       region: null,
-      labels: {},
+      // This install's label: an unlabelled sandbox is never this install's (review M6).
+      labels: { [SANDBOX_LABELS.install]: installId(env.home) },
       fake: true,
     });
     expect((await list()).sandboxes[0]).toMatchObject({ name, orphan: true, sessionId: null });
