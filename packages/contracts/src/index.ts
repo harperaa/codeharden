@@ -50,6 +50,7 @@ export * from "./harden-sandboxes-api";
 export * from "./harden-sandboxes-network";
 export * from "./harden-sandboxes-placement";
 export * from "./harden-sandboxes-protection";
+export * from "./harden-sandboxes-proxy";
 export * from "./harden-sandboxes-push";
 export * from "./harden-sandboxes-settings";
 export * from "./harden-sandboxes-sign-in";

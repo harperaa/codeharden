@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Id, Timestamp } from "./common";
 import { BackendStatus, ProjectExecutionBackend } from "./execution";
 import { CloudBackendId, CloudCapabilities, CloudSandboxState } from "./harden-sandboxes";
+import { HardenPolicyApplied } from "./harden-sandboxes-proxy";
 import {
   CloudBackendSettings,
   CloudCredentialField,
@@ -65,6 +66,11 @@ export const HardenSandboxesSettingsView = z.object({
   backends: z.array(HardenSandboxBackendInfo),
   /** The projects that aren't archived, with their overrides. */
   projects: z.array(HardenSandboxProjectView),
+  /**
+   * After a save that changed a network (C8): what it did to the sandboxes it applies to
+   * (backends whose policy changes live). Absent otherwise.
+   */
+  applied: HardenPolicyApplied.optional(),
 });
 export type HardenSandboxesSettingsView = z.infer<typeof HardenSandboxesSettingsView>;
 
@@ -188,6 +194,8 @@ export const HardenLiveSandbox = z.object({
   activeCpuMs: z.int().nonnegative().nullable().default(null),
   /** Why the lifecycle stopped it last (idle, the spending cap, a run cap); null otherwise. */
   stoppedBecause: z.string().nullable().default(null),
+  /** Its backend keeps its runner's output, which the page shows on demand (C8). */
+  runnerLog: z.boolean().default(false),
 });
 export type HardenLiveSandbox = z.infer<typeof HardenLiveSandbox>;
 

@@ -58,12 +58,16 @@ describe("sign-in shapes", () => {
   it("round-trip the file, the view and a test; none holds a value", () => {
     const file = {
       providers: {
-        claude: { use: "api-key", storedAt: { "api-key": "2026-11-28T10:00:00.000Z" } },
+        claude: {
+          use: "api-key",
+          storedAt: { "api-key": "2026-11-28T10:00:00.000Z" },
+          delivery: "proxy" as const,
+        },
       },
     };
     expect(HardenSignInFile.parse(file)).toEqual(file);
     expect(HardenSignInFile.parse({ providers: { codex: {} } })).toEqual({
-      providers: { codex: { use: "default", storedAt: {} } },
+      providers: { codex: { use: "default", storedAt: {}, delivery: "link" } },
     });
     const test = {
       provider: "claude",
@@ -98,6 +102,13 @@ describe("sign-in shapes", () => {
           reason: null,
           holders: [{ backend: "fake-sandbox", name: "box-1", sessionId: "s1" }],
           lastTest: test,
+          delivery: {
+            mode: "link" as const,
+            proxy: "not_offered" as const,
+            reason: "A subscription token always goes over the link",
+            note: null,
+            backends: ["Vercel Sandbox"],
+          },
         },
       ],
       keychain: "keyring" as const,

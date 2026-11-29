@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { ProviderId, Timestamp } from "./common";
 import { HardenNetworkCommand, HardenNetworkResult } from "./harden-sandboxes-network";
+import {
+  HardenKeyDelivery,
+  HardenKeyDeliveryView,
+  HardenPolicyApplied,
+} from "./harden-sandboxes-proxy";
 import { HardenGitPushCommand, HardenGitPushResult } from "./harden-sandboxes-push";
 
 /**
@@ -216,6 +221,8 @@ export const HardenSignInFile = z.object({
     z.object({
       use: HardenSignInUse.default("default"),
       storedAt: z.record(z.string(), Timestamp).default({}),
+      /** How its API key reaches a sandbox that can inject (C8): over the link by default. */
+      delivery: HardenKeyDelivery.default("link"),
     }),
   ),
 });
@@ -272,6 +279,8 @@ export const HardenProviderSignIn = z.object({
   /** Running sandboxes of this provider's sessions: they keep what they were sent until they stop. */
   holders: z.array(HardenSignInHolder),
   lastTest: HardenSignInTest.nullable(),
+  /** Where its API key is delivered on backends that can inject it (C8). */
+  delivery: HardenKeyDeliveryView,
 });
 export type HardenProviderSignIn = z.infer<typeof HardenProviderSignIn>;
 
@@ -284,6 +293,8 @@ export const HardenSignInView = z.object({
   remote: z.boolean(),
   /** Where a test can run: Docker and the cloud backends that can be used now. */
   testPlaces: z.array(z.object({ backend: z.string().min(1), label: z.string().min(1) })),
+  /** After a change of how a key is delivered (C8): what it did to its sandboxes. */
+  applied: HardenPolicyApplied.optional(),
 });
 export type HardenSignInView = z.infer<typeof HardenSignInView>;
 

@@ -268,6 +268,7 @@ describe("the API's answers", () => {
       wallMs: null,
       activeCpuMs: null,
       stoppedBecause: null,
+      runnerLog: false,
     };
     const list = { remote: false, sandboxes: [sandbox], problems: [] };
     expect(HardenLiveSandboxes.parse(JSON.parse(JSON.stringify(list)))).toEqual(list);
