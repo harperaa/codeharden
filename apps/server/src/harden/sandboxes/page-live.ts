@@ -225,7 +225,12 @@ export class SandboxesPageLive {
       const since = backend.created?.unreadableSince ?? null;
       return since ? [{ backendLabel: backend.driver.label, since }] : [];
     });
-    return { remote, sandboxes, problems, ...(unreadableBooks.length > 0 ? { unreadableBooks } : {}) };
+    return {
+      remote,
+      sandboxes,
+      problems,
+      ...(unreadableBooks.length > 0 ? { unreadableBooks } : {}),
+    };
   }
 
   /** The sandbox `name` on `backend`, only when that backend lists it as this install's. */
