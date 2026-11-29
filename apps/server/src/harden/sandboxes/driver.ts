@@ -3,6 +3,7 @@ import type {
   CloudBackendStatus,
   CloudCapabilities,
   CloudCredentialField,
+  CloudNetworkPolicy,
   CloudSandboxSpecInit,
   CloudSandboxSummary,
   CloudUsage,
@@ -30,6 +31,39 @@ export interface CloudRunReport {
   costUsd: number | null;
   /** Why the run ended: `stopped` (asked to), `timeout` (its run cap), `error`; null unknown. */
   stopReason: string | null;
+}
+
+/**
+ * A header rule at the provider's proxy (`docs/codeharden-cloud-sandboxes.md` §9.2, §9.5, phase
+ * C8): on a request to `host` whose header `header` equals `equals` exactly (a placeholder the
+ * sandbox holds), the proxy sets the headers of `set` before the request leaves. The values of
+ * `set` are secrets (a token, a key): a driver passes them only to its provider and scrubs them
+ * from every message.
+ */
+export interface CloudProxyRule {
+  /** An exact host name; a rule for a host the policy doesn't allow is never applied. */
+  host: string;
+  /** The request header to match, by name (any case). */
+  header: string;
+  /** Its exact value. */
+  equals: string;
+  /** An RE2 pattern the request's path (without its query) must match; any path when absent. */
+  path?: string;
+  /** The methods it applies to; all when absent. */
+  methods?: string[];
+  set: Record<string, string>;
+}
+
+/** A sandbox's whole outbound policy: its allow-list and the header rules laid over it. */
+export interface CloudProxyPolicy {
+  network: CloudNetworkPolicy;
+  rules: CloudProxyRule[];
+}
+
+/** A request a driver makes from inside a running sandbox, to see what its proxy does. */
+export interface CloudProbe {
+  url: string;
+  headers: Record<string, string>;
 }
 
 /** A driver's env before it is given one: no credential is set. */
@@ -99,4 +133,18 @@ export interface CloudSandboxDriver {
    * default), and wants a number every time.
    */
   hourlyEstimateUsd?(size: SandboxSize, region: string | null): number | null;
+  /**
+   * Replace the sandbox's whole outbound policy (capabilities `allow-list-live` or
+   * `credentialInjection`). `save`: also its saved configuration, which its next runs start
+   * with (a stopped sandbox only gets that); otherwise the running run only, so nothing of it
+   * outlives the run. Rules for a host the allow-list doesn't allow are left out, never allowed.
+   */
+  setPolicy?(name: string, policy: CloudProxyPolicy, opts: { save: boolean }): Promise<void>;
+  /**
+   * Make `request` from inside the running sandbox (a command the driver starts, not the
+   * runner) and return the HTTP status it got; null when it got none (refused, a TLS error).
+   */
+  probe?(name: string, request: CloudProbe): Promise<number | null>;
+  /** The runner's own output from its start, then live until `signal` ends it (`processLogs`). */
+  runnerLog?(name: string, signal: AbortSignal): AsyncIterable<string>;
 }

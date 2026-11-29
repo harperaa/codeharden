@@ -1,20 +1,28 @@
 import type { RunnerCommand, RunnerCommandOf, RunnerRecord } from "@codeden/contracts";
 import type { RunnerClient } from "../../runner/client";
+import { brokeredCredential } from "./injection/github";
 
 /**
- * The fork's two hooks on a runner other than the home runner (phase C6), given to its
+ * The fork's two hooks on a runner other than the home runner (phases C6, C8), given to its
  * `RunnerClient` by the hub (one call site in `runner/hub.ts`, two in `runner/client.ts`):
  * - `handshake` is awaited after every handshake, before the runner is configured and before
  *   `onReady` resumes anything: a sandbox's runner gets its session's provider credentials and its
- *   install-script setting here, so no session can start on a new link before they arrive. It
- *   never rejects.
- * - `command` sees each command before it is sent. Only `git.push` is held, for the push rule
- *   (§9.5); every other command is sent as before, in the same tick.
+ *   install-script setting here (and, C8, its policy is written), so no session can start on a new
+ *   link before they arrive. It never rejects.
+ * - `command` sees each command before it is sent. A `git.push` goes through the push rule
+ *   (§9.5), and a command carrying a brokered git credential (a clone, a fetch, the push) through
+ *   the GitHub token's rule at the provider's proxy (C8): the hook sends it itself and returns its
+ *   result. Every other command is sent as before, in the same tick.
  * The home runner gets neither: it is the person's own, and its pushes use their own git setup.
  */
 export interface HardenRunnerHooks {
   handshake(client: RunnerClient): Promise<void>;
-  command(command: RunnerCommand, client: RunnerClient): Promise<RunnerCommand> | undefined;
+  /** The command's result when the fork carries it; undefined: send it as it is. */
+  command(
+    command: RunnerCommand,
+    client: RunnerClient,
+    timeoutMs?: number,
+  ): Promise<unknown> | undefined;
 }
 
 /** What a server with the fork's sandboxes does in those hooks (`startHardenSandboxLifecycle`). */
@@ -25,10 +33,19 @@ export interface SandboxRunnerHandlers {
     command: RunnerCommandOf<"git.push">,
     client: RunnerClient,
   ): Promise<RunnerCommand>;
+  /** Send a command that carries a brokered git credential (C8: the token at the proxy). */
+  brokered?(
+    record: RunnerRecord,
+    command: RunnerCommand,
+    send: (command: RunnerCommand) => Promise<unknown>,
+  ): Promise<unknown>;
 }
 
 /** Each server's handlers, by its runner hub. */
 const HANDLERS = new WeakMap<object, SandboxRunnerHandlers>();
+
+/** Commands the hooks already carried, which pass through when the hook sends them itself. */
+const CARRIED = new WeakSet<object>();
 
 /** Set the handlers of the server whose hub is `hub`. */
 export function registerSandboxRunnerHandlers(hub: object, handlers: SandboxRunnerHandlers): void {
@@ -50,9 +67,22 @@ export function hardenRunnerHooks(
       HANDLERS.get(hub)
         ?.handshake(record, client)
         .catch(() => undefined) ?? Promise.resolve(),
-    command: (command, client) => {
-      if (command.name !== "git.push") return undefined;
-      return HANDLERS.get(hub)?.push(record, command, client);
+    command: (command, client, timeoutMs) => {
+      if (CARRIED.has(command)) return undefined;
+      const handlers = HANDLERS.get(hub);
+      if (!handlers) return undefined;
+      const send = (next: RunnerCommand) => {
+        CARRIED.add(next);
+        return client.request(next, timeoutMs);
+      };
+      const carry = (next: RunnerCommand) =>
+        handlers.brokered && brokeredCredential(next)
+          ? handlers.brokered(record, next, send)
+          : send(next);
+      if (command.name === "git.push") {
+        return handlers.push(record, command, client).then(carry);
+      }
+      return brokeredCredential(command) ? carry(command) : undefined;
     },
   };
 }

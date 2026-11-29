@@ -19,6 +19,7 @@ import type {
   VercelStatus,
 } from "../../src/harden/sandboxes/drivers/vercel/port";
 import { VERCEL_RUNNER_HOME } from "../../src/harden/sandboxes/drivers/vercel/recipe";
+import { FakeVercelProxy } from "./fake-vercel-proxy";
 
 /**
  * A scripted `@vercel/sandbox` for the Vercel driver's tests (phase C7): no network, no account.
@@ -72,6 +73,10 @@ export class FakeVercel {
   /** Gate each `writeStdin` until a test lets it through (to see batching). */
   holdWrites: Array<() => void> | null = null;
   now: () => number = () => Date.now();
+  /** Lines the runner command prints when it starts (its log, C8). */
+  runnerOutput: string[] = [];
+  /** The network proxy: policies, header rules and the probe's answers (C8). */
+  readonly proxy = new FakeVercelProxy(() => this.now());
   private ids = 0;
 
   constructor(private readonly root: string) {}
@@ -133,6 +138,7 @@ export class FakeVercel {
     box.status = "stopped";
     box.runStartedAt = null;
     box.expiresAt = null;
+    this.proxy.stopped(name);
   }
 
   /** Every process of every sandbox ends (the test's clean-up). */
@@ -161,6 +167,7 @@ export class FakeVercel {
         };
         mkdirSync(box.dir, { recursive: true });
         this.boxes.set(params.name, box);
+        this.proxy.created(params.name, params.networkPolicy);
         if (this.hang.has("create")) await new Promise(() => undefined);
         return this.sandbox(box);
       },
@@ -178,6 +185,7 @@ export class FakeVercel {
           box.status = "running";
           box.runStartedAt = this.now();
           box.expiresAt = this.now() + box.params.timeoutMs;
+          this.proxy.resumed(name);
         }
         return this.sandbox(box);
       },
@@ -280,6 +288,11 @@ export class FakeVercel {
         this.record("runs", { name: box.name });
         return box.runs.map((r) => ({ ...r }));
       },
+      updatePolicy: async (policy, opts) => {
+        this.record("updatePolicy", { name: box.name, save: opts.save, policy });
+        if (!opts.save && box.status !== "running") throw new Error("no running session");
+        this.proxy.update(box.name, policy, { ...opts, running: box.status === "running" });
+      },
     };
   }
 
@@ -335,8 +348,15 @@ export class FakeVercel {
       },
       async *logs(signal) {
         const iterator = out[Symbol.asyncIterator]();
+        // Ended by its signal even while waiting, as the SDK's request is.
+        const aborted = new Promise<{ done: true; value: undefined }>((resolve) => {
+          if (signal.aborted) resolve({ done: true, value: undefined });
+          signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), {
+            once: true,
+          });
+        });
         while (!signal.aborted) {
-          const next = await iterator.next();
+          const next = await Promise.race([iterator.next(), aborted]);
           if (next.done) return;
           yield next.value as VercelLogLine;
         }
@@ -364,6 +384,7 @@ export class FakeVercel {
         },
       });
       mkdirSync(home, { recursive: true });
+      for (const line of this.runnerOutput) out.write({ stream: "stderr", data: `${line}\n` });
       box.runner ??= await startRunner({
         home,
         backend: RunnerBackendId.parse(values.backend),
@@ -380,6 +401,17 @@ export class FakeVercel {
       void runRunnerLink({ home, stdin, stdout, stderr, signal: abort.signal }).then((code) =>
         end(code),
       );
+    } else if (params.cmd === "env" && params.args.includes("-e")) {
+      // The driver's probe: `env NODE_USE_SYSTEM_CA=1 node -e <script> <url> <headers>`.
+      const [url, headers] = params.args.slice(-2);
+      const status = this.proxy.answer(box.name, url ?? "", JSON.parse(headers ?? "{}"));
+      setImmediate(() => {
+        out.write({
+          stream: "stdout",
+          data: status === null ? "error:EPROTO\n" : `status:${status}\n`,
+        });
+        end(0);
+      });
     } else if (params.cmd === "cat") {
       // Echoes its stdin back as output, until killed: a link with no runner behind it.
       stdin.on("data", (chunk: Buffer) => out.write({ stream: "stdout", data: chunk.toString() }));

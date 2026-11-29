@@ -167,6 +167,10 @@ function sandbox(s: Sdk): VercelSandbox {
       for await (const r of await s.listSessions({ sortOrder: "asc" })) out.push(run(r));
       return out;
     },
+    updatePolicy: async (networkPolicy, opts) => {
+      if (opts.save) await s.update({ networkPolicy });
+      else await s.currentSession().update({ networkPolicy });
+    },
   };
 }
 

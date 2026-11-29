@@ -1,6 +1,6 @@
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
-import { HardenSignInFile, type HardenSignInUse } from "@codeden/contracts";
+import { type HardenKeyDelivery, HardenSignInFile, type HardenSignInUse } from "@codeden/contracts";
 import { readJsonFile, writeJsonFile } from "../../../json-file";
 
 /** The file's name in the server's home. */
@@ -27,7 +27,24 @@ export class HardenSignInStore {
   }
 
   private entry(provider: string) {
-    return this.value.providers[provider] ?? { use: "default", storedAt: {} };
+    return (
+      this.value.providers[provider] ?? {
+        use: "default",
+        storedAt: {},
+        delivery: "link" as HardenKeyDelivery,
+      }
+    );
+  }
+
+  /** How the provider's API key reaches a sandbox that can inject it (C8). */
+  delivery(provider: string): HardenKeyDelivery {
+    return this.entry(provider).delivery;
+  }
+
+  setDelivery(provider: string, delivery: HardenKeyDelivery): void {
+    const entry = this.entry(provider);
+    this.value.providers[provider] = { ...entry, delivery };
+    this.write();
   }
 
   /** Which credential the provider's sandboxes use: `default` or one option. */

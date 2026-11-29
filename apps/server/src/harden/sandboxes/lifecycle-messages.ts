@@ -64,6 +64,8 @@ export function stoppedMessage(
       return "The sandbox was stopped from Settings › Sandboxes. Its disk is kept; the next message wakes it.";
     case "run_cap_stopped":
       return "The sandbox's provider stopped it between turns (its run cap). Its disk is kept; the next message wakes it.";
+    case "policy_stop":
+      return `The sandbox was stopped: ${why ?? "a credential rule at its provider's proxy couldn't be confirmed removed"}. A stop ends the run the rule was laid on; its disk is kept and the next message wakes it.`;
     default:
       return "The sandbox was stopped. Its disk is kept; the next message wakes it.";
   }

@@ -7,6 +7,8 @@ import {
 } from "@codeden/contracts";
 import type { RunnerClient } from "../../../runner/client";
 import { errorMessage } from "../../../services/errors";
+import type { ProxyKeys } from "../injection/keys";
+import { canInject, canSetPolicy } from "../injection/lanes";
 import { networkNotice } from "../network";
 import type { HardenSandboxService } from "../wrapper";
 
@@ -27,6 +29,8 @@ export interface DeliveryDeps {
   sandboxes: HardenSandboxService;
   session(id: string): Session | undefined;
   project(id: string): Project | undefined;
+  /** Keys at the provider's proxy and the policy written on each link (C8). */
+  keys?: ProxyKeys;
   log?: (message: string) => void;
 }
 
@@ -61,7 +65,7 @@ export class CredentialDelivery {
 
   /** The handshake hook: deliver, and remember it for `settled`. */
   handshake(record: RunnerRecord, client: Pick<RunnerClient, "request">): Promise<void> {
-    const delivery = this.deliver(record, client);
+    const delivery = this.deliver(record, client).then(() => undefined);
     this.last.set(record.id, delivery);
     return delivery;
   }
@@ -111,13 +115,46 @@ export class CredentialDelivery {
     return networkNotice(backend.driver.capabilities(), policy);
   }
 
-  private async deliver(record: RunnerRecord, client: Pick<RunnerClient, "request">) {
+  /**
+   * The provider's variables for this link. On a backend that can set a sandbox's policy (C8),
+   * the policy is written first from the server's own copy, with the key's rules when it is
+   * injected (then the runner gets placeholders); a write that can't be confirmed throws, the
+   * sandbox is stopped, and nothing is sent.
+   */
+  private async policyFor(record: RunnerRecord, session: Session, project: Project) {
+    const { sandboxes } = this.deps;
+    const env = await sandboxes.signIn.envFor(session.provider);
+    const keys = this.deps.keys;
+    const backend = isCloudBackendId(record.backend)
+      ? await sandboxes.cloud.backend(record.backend)
+      : undefined;
+    if (!keys || !backend || !record.sandboxRef || !(canSetPolicy(backend) || canInject(backend))) {
+      return env;
+    }
+    const base = sandboxes.cloud.networkFor(backend, session, project);
+    return keys.prepare({ backend, name: record.sandboxRef, base }, session.provider, env);
+  }
+
+  /** Deliver again to a linked runner (a delivery switch, C8); whether it was sent. */
+  async redeliver(record: RunnerRecord, client: Pick<RunnerClient, "request">): Promise<boolean> {
+    const delivery = this.deliver(record, client);
+    this.last.set(
+      record.id,
+      delivery.then(() => undefined),
+    );
+    return delivery;
+  }
+
+  private async deliver(
+    record: RunnerRecord,
+    client: Pick<RunnerClient, "request">,
+  ): Promise<boolean> {
     const { sandboxes, log } = this.deps;
     try {
       const target = await this.target(record);
-      if (!target) return;
+      if (!target) return false;
       const { session, project } = target;
-      const env = await sandboxes.signIn.envFor(session.provider);
+      const env = await this.policyFor(record, session, project);
       const providers = env ? { [session.provider]: env } : {};
       await client.request({ name: "harden.credentials", providers }, 30_000);
       const allow = installScriptsAllowed(
@@ -131,8 +168,10 @@ export class CredentialDelivery {
       log?.(
         `sandboxes: [${record.id}] sent ${env ? `${session.provider}'s sign-in` : "no sign-in"}, install scripts ${allow ? "on" : "off"}, network ${notice ? "restricted" : "open"}`,
       );
+      return true;
     } catch (error) {
       log?.(`sandboxes: [${record.id}] sign-in not sent: ${errorMessage(error)}`);
+      return false;
     }
   }
 }

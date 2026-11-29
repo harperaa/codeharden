@@ -288,3 +288,16 @@ describe("the sign-in test", () => {
     claimSignInTest({}, 10_000)();
   });
 });
+
+describe("key delivery at the provider's proxy (C8)", () => {
+  it("is switched on this computer only, and only where a backend can inject", async () => {
+    const phone = await env.call("PUT", "/sign-in/codex/delivery", { mode: "proxy" }, PHONE);
+    expect(phone.status).toBe(403);
+    // The scripted backend can't inject: nothing to switch to, and the row says why.
+    const here = await env.call("PUT", "/sign-in/codex/delivery", { mode: "proxy" });
+    expect(here.status).toBe(400);
+    expect((await row("codex"))?.delivery).toMatchObject({ mode: "link", proxy: "not_offered" });
+    // Back over the link is accepted (it is already).
+    expect((await env.call("PUT", "/sign-in/codex/delivery", { mode: "link" })).status).toBe(200);
+  });
+});

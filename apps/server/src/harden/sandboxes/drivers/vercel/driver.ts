@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
   type CloudBackendStatus,
@@ -13,11 +12,12 @@ import {
 } from "@codeden/contracts";
 import type { LinkProcess } from "../../../../runner/transport-exec";
 import { SANDBOX_LABELS } from "../../backend";
-import {
-  type CloudDriverEnv,
-  type CloudRunReport,
-  type CloudSandboxDriver,
-  NO_DRIVER_ENV,
+import type {
+  CloudDriverEnv,
+  CloudProbe,
+  CloudProxyPolicy,
+  CloudRunReport,
+  CloudSandboxDriver,
 } from "../../driver";
 import {
   NOT_SET_UP,
@@ -28,18 +28,12 @@ import {
   vercelCapabilities,
   vercelHourlyUsd,
 } from "./account";
-import { deadline } from "./deadline";
+import { VercelApi } from "./api";
 import { vercelLink } from "./link";
 import { LinkBook } from "./link-book";
-import {
-  httpStatusOf,
-  type VercelClient,
-  type VercelClientFactory,
-  type VercelCredential,
-  type VercelPlan,
-  type VercelSandbox,
-} from "./port";
+import { httpStatusOf, type VercelClientFactory, type VercelPlan } from "./port";
 import { prepareRunnerSnapshot } from "./prepare";
+import { policySecrets, runProbe, vercelPolicy } from "./proxy";
 import { runnerRecipe, VERCEL_RUNNER_HOME } from "./recipe";
 import { policyOf, runReports, summaryOf } from "./summary";
 
@@ -90,7 +84,7 @@ const CREDENTIALS = VERCEL_CREDENTIALS;
  * event. A call that would resume a stopped sandbox by itself (the SDK resumes on `runCommand`)
  * is refused instead: only `resume` starts a run.
  */
-export class VercelSandboxDriver implements CloudSandboxDriver {
+export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver {
   readonly id = ID;
   readonly label = "Vercel Sandbox";
   readonly description =
@@ -98,85 +92,17 @@ export class VercelSandboxDriver implements CloudSandboxDriver {
   readonly credentials = CREDENTIALS;
   /** It bills an account: off until a person turns it on. */
   readonly defaultEnabled = false;
-  private readonly env: CloudDriverEnv;
   private readonly links: LinkBook;
   private plan: VercelPlan = null;
-  /** The last credential read, to scrub its values from messages. */
-  private secrets: string[] = [];
-  private cached: { key: string; client: Promise<VercelClient> } | null = null;
   private readonly preparing = new Map<string, Promise<{ image: string }>>();
 
   constructor(private readonly opts: VercelDriverOptions) {
-    this.env = opts.env ?? NO_DRIVER_ENV;
+    super(opts);
     this.links = new LinkBook(opts.root, opts.log);
   }
 
   private now(): number {
     return this.opts.now?.() ?? Date.now();
-  }
-
-  private log(message: string): void {
-    this.opts.log?.(this.scrub(message));
-  }
-
-  /** Any value of the credential, taken out of a message. */
-  scrub(text: string): string {
-    let out = text;
-    for (const secret of this.secrets) if (secret) out = out.split(secret).join("***");
-    return out;
-  }
-
-  private fail(error: unknown): never {
-    const status = httpStatusOf(error);
-    const message = this.scrub(error instanceof Error ? error.message : String(error));
-    throw Object.assign(new Error(`Vercel: ${message}`), status === null ? {} : { status });
-  }
-
-  private async credential(): Promise<VercelCredential | null> {
-    const [token, teamId, projectId] = await Promise.all(
-      CREDENTIALS.map((field) => this.env.secret(field.key)),
-    );
-    if (!token || !teamId || !projectId) return null;
-    this.secrets = [token];
-    return { token, teamId, projectId };
-  }
-
-  private async client(): Promise<VercelClient> {
-    const credential = await this.credential();
-    if (!credential)
-      throw new Error("Vercel Sandbox isn't set up: its access token, team and project are needed");
-    const key = createHash("sha256")
-      .update(`${credential.token}\0${credential.teamId}\0${credential.projectId}`)
-      .digest("hex");
-    if (this.cached?.key !== key) this.cached = { key, client: this.opts.clients(credential) };
-    return this.cached.client;
-  }
-
-  /**
-   * Run `fn` against the API within its deadline, waiting and trying again on 429 (the control
-   * plane's rate limit). Every call the driver makes goes through here or `within`.
-   */
-  private async call<T>(fn: (client: VercelClient) => Promise<T>): Promise<T> {
-    const sleep = this.opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await deadline(
-          this.client().then((client) => fn(client)),
-          "Vercel's API",
-        );
-      } catch (error) {
-        if (httpStatusOf(error) === 429 && attempt < 4) {
-          await sleep(1000 * 2 ** attempt);
-          continue;
-        }
-        this.fail(error);
-      }
-    }
-  }
-
-  /** A call on a sandbox or command handle, within its deadline; its error scrubbed. */
-  private within<T>(promise: Promise<T>, what: string): Promise<T> {
-    return deadline(promise, what).catch((error: unknown) => this.fail(error));
   }
 
   capabilities(): CloudCapabilities {
@@ -297,27 +223,13 @@ export class VercelSandboxDriver implements CloudSandboxDriver {
 
   /** Wait (a minute at most) for the sandbox's run to start. */
   private async untilRunning(name: string): Promise<void> {
-    const sleep = this.opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     for (let i = 0; i < 60; i++) {
       const box = await this.box(name);
       if (box?.status === "running") return;
       if (!box || box.status === "failed" || box.status === "aborted") break;
-      await sleep(1000);
+      await this.sleep(1000);
     }
     throw new Error(`The sandbox ${name} didn't start running`);
-  }
-
-  private box(name: string): Promise<VercelSandbox | null> {
-    return this.call((c) => c.get(name));
-  }
-
-  /** The sandbox, running: refused when it isn't, so nothing here resumes it by itself. */
-  private async running(name: string): Promise<VercelSandbox> {
-    const box = await this.box(name);
-    if (!box) throw new Error(`No Vercel sandbox named ${name}`);
-    if (box.status !== "running")
-      throw new Error(`The sandbox ${name} isn't running (${box.status})`);
-    return box;
   }
 
   async get(name: string): Promise<CloudSandboxSummary | null> {
@@ -416,5 +328,31 @@ export class VercelSandboxDriver implements CloudSandboxDriver {
     const box = await this.box(name);
     if (!box) return [];
     return runReports(await this.within(box.runs(), `Reading ${name}'s runs`));
+  }
+
+  /**
+   * The whole policy, replaced (C8): saved and applied to the running session, or the running
+   * session only. The rules' values are held for scrubbing before anything is sent.
+   */
+  async setPolicy(name: string, policy: CloudProxyPolicy, opts: { save: boolean }) {
+    this.holdSecrets(policySecrets(policy));
+    const box = opts.save ? await this.box(name) : await this.running(name);
+    if (!box) throw new Error(`No Vercel sandbox named ${name}`);
+    await this.within(
+      box.updatePolicy(vercelPolicy(policy), opts),
+      `Updating ${name}'s network policy`,
+    );
+  }
+
+  async probe(name: string, request: CloudProbe): Promise<number | null> {
+    const box = await this.running(name);
+    return this.within(runProbe(box, request, AbortSignal.timeout(45_000)), `Probing from ${name}`);
+  }
+
+  /** The runner command's output (its id from the link book), scrubbed. */
+  async *runnerLog(name: string, signal: AbortSignal): AsyncIterable<string> {
+    const id = this.links.runner(name);
+    if (!id) return;
+    yield* this.logs(name, id, signal);
   }
 }

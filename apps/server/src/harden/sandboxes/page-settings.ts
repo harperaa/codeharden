@@ -13,11 +13,13 @@ import {
   type HardenSettleRun,
   isHardenSandboxSecretKey,
   type Project,
+  type Session,
   type SetHardenSandboxesSettings,
 } from "@codeden/contracts";
 import { badRequest, forbidden, notFound, ServiceError } from "../../services/errors";
 import { droppedProjects, loosenedSettings } from "./access";
 import type { CloudExecutionBackend } from "./backend";
+import { applyNetworkChange } from "./injection/apply";
 import type { HardenSandboxService } from "./wrapper";
 
 /** The refusal another device gets for what only this computer may change. */
@@ -32,6 +34,9 @@ export interface SandboxesPageDeps {
   sandboxes: HardenSandboxService;
   /** The projects that aren't archived. */
   projects: () => Project[];
+  /** A session and a project by id, for applying a changed network to their sandboxes (C8). */
+  session?: (id: string) => Session | undefined;
+  project?: (id: string) => Project | undefined;
   log?: (message: string) => void;
 }
 
@@ -150,14 +155,45 @@ export class SandboxesPageSettings {
       const loosened = loosenedSettings(before, next, (id) => labels.get(id) ?? id);
       if (loosened.length > 0) throw thisComputerOnly(loosened.join(", "));
     }
-    const previous = config.store.get().backends;
+    const previous = config.store.get();
     config.store.save(next);
     for (const [id, settings] of Object.entries(next.backends) as [CloudBackendId, unknown][]) {
-      if (JSON.stringify(previous[id]) !== JSON.stringify(settings)) {
+      if (JSON.stringify(previous.backends[id]) !== JSON.stringify(settings)) {
         this.deps.sandboxes.readiness.forget(id);
       }
     }
-    return this.view(remote);
+    const applied = await this.applyNetwork(previous, next);
+    return { ...(await this.view(remote)), ...(applied ? { applied } : {}) };
+  }
+
+  /**
+   * A changed network (the mode or the extra hosts of a backend, a project's switch) reaches
+   * that backend's or project's sandboxes now (C8, `allow-list-live`).
+   */
+  private async applyNetwork(
+    before: SetHardenSandboxesSettings,
+    after: SetHardenSandboxesSettings,
+  ) {
+    const { session, project } = this.deps;
+    if (!session || !project) return null;
+    const net = (s: Partial<CloudBackendSettings> | undefined) =>
+      JSON.stringify([s?.network ?? null, s?.extraHosts ?? []]);
+    const backends = new Set(
+      Object.keys({ ...before.backends, ...after.backends }).filter(
+        (id) =>
+          net(before.backends[id as CloudBackendId]) !== net(after.backends[id as CloudBackendId]),
+      ),
+    );
+    const projects = new Set(
+      Object.keys({ ...before.projects, ...after.projects }).filter(
+        (id) => (before.projects[id]?.network ?? null) !== (after.projects[id]?.network ?? null),
+      ),
+    );
+    if (backends.size === 0 && projects.size === 0) return null;
+    return applyNetworkChange(
+      { sandboxes: this.deps.sandboxes, session, project },
+      { backends, projects },
+    );
   }
 
   /** The backend whose credential `key` is, or a 404 for a key no backend here asks for. */

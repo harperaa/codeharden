@@ -28,6 +28,10 @@ export const DRIVER_DEADLINES_MS = {
   start: 120 * SECOND,
   create: 120 * SECOND,
   prepare: 30 * 60 * SECOND,
+  /** A policy update applies "without restarting" (C8). */
+  setPolicy: 60 * SECOND,
+  /** A command in the sandbox that makes one request, with its own 20 s limit. */
+  probe: 60 * SECOND,
 } as const;
 
 export type DriverCall = keyof typeof DRIVER_DEADLINES_MS;
@@ -105,7 +109,7 @@ export function deadlineDriver(
 ): CloudSandboxDriver {
   const bound = <T>(call: DriverCall, work: () => Promise<T>) =>
     withDeadline(driver.label, call, Promise.resolve().then(work), timer, deadlines);
-  const { extend, runs, logs, hourlyEstimateUsd } = driver;
+  const { extend, runs, logs, hourlyEstimateUsd, setPolicy, probe, runnerLog } = driver;
   return {
     // Read through, not copied: a driver may work them out each time (its credentials).
     get id() {
@@ -143,5 +147,16 @@ export function deadlineDriver(
       ? { extend: (name, ms) => bound("extend", () => extend.call(driver, name, ms)) }
       : {}),
     ...(runs ? { runs: (name) => bound("runs", () => runs.call(driver, name)) } : {}),
+    ...(setPolicy
+      ? {
+          setPolicy: (name, policy, opts) =>
+            bound("setPolicy", () => setPolicy.call(driver, name, policy, opts)),
+        }
+      : {}),
+    ...(probe
+      ? { probe: (name, request) => bound("probe", () => probe.call(driver, name, request)) }
+      : {}),
+    // A stream, ended by its caller's signal (as `logs`).
+    ...(runnerLog ? { runnerLog: (name, signal) => runnerLog.call(driver, name, signal) } : {}),
   };
 }

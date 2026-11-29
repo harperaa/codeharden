@@ -1,5 +1,7 @@
 import {
   HARDEN_PROVIDER_SIGN_IN,
+  type HardenKeyDelivery,
+  type HardenKeyDeliveryView,
   type HardenProviderSignIn,
   type HardenProviderSignInSpec,
   type HardenSignInHolder,
@@ -122,6 +124,15 @@ export class ProviderSignIn {
     return Object.fromEntries(option.env.map((name) => [name, value]));
   }
 
+  /** Every value stored for sandboxes, to hide wherever one might show (the runner log, C8). */
+  async knownValues(): Promise<string[]> {
+    const keys = HARDEN_PROVIDER_SIGN_IN.flatMap((spec) => spec.options.map((o) => o.key));
+    const values = await Promise.all(
+      keys.map((key) => this.deps.secrets.get(key).catch(() => null)),
+    );
+    return values.filter((v): v is string => typeof v === "string" && v.length > 0);
+  }
+
   /** Keep a credential for the provider's sandboxes. This computer only (the route checks). */
   async set(provider: string, optionId: string, value: string): Promise<void> {
     const spec = this.spec(provider);
@@ -139,6 +150,18 @@ export class ProviderSignIn {
     this.deps.log?.(`sandboxes: ${spec.label}: ${option.label} for sandboxes removed`);
   }
 
+  /** How the provider's API key reaches a sandbox that can inject it (C8). */
+  delivery(provider: string): HardenKeyDelivery {
+    return this.deps.store.delivery(provider);
+  }
+
+  /** Choose how the provider's key is delivered. This computer only (the route checks). */
+  setDelivery(provider: string, mode: HardenKeyDelivery): void {
+    const spec = this.spec(provider);
+    this.deps.store.setDelivery(provider, mode);
+    this.deps.log?.(`sandboxes: ${spec.label}: key delivery set to ${mode}`);
+  }
+
   setUse(provider: string, use: HardenSignInUse): void {
     const spec = this.spec(provider);
     if (use !== "default") this.option(spec, use);
@@ -149,7 +172,7 @@ export class ProviderSignIn {
   async view(
     holders: (provider: string) => HardenSignInHolder[],
     tests: (provider: string) => HardenSignInTest | null,
-    opts: { fake: boolean },
+    opts: { fake: boolean; delivery?: (provider: string) => HardenKeyDeliveryView },
   ): Promise<HardenProviderSignIn[]> {
     // The scripted keyed provider is listed only where its runners load (the Fake provider on).
     const specs = HARDEN_PROVIDER_SIGN_IN.filter((spec) => opts.fake || !spec.check.scripted);
@@ -189,6 +212,13 @@ export class ProviderSignIn {
           reason: choice.reason,
           holders: holders(spec.provider),
           lastTest: tests(spec.provider),
+          delivery: opts.delivery?.(spec.provider) ?? {
+            mode: this.delivery(spec.provider),
+            proxy: "not_offered" as const,
+            reason: "No backend here can inject keys at its proxy",
+            note: null,
+            backends: [],
+          },
         };
       }),
     );

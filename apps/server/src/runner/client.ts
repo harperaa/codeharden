@@ -219,8 +219,8 @@ export class RunnerClient {
     command: RunnerCommandOf<N>,
     timeoutMs = 30_000,
   ): Promise<RunnerCommandResult<N>> {
-    const held = this.opts.harden?.command(command as RunnerCommand, this);
-    if (held) command = (await held) as RunnerCommandOf<N>;
+    const held = this.opts.harden?.command(command as RunnerCommand, this, timeoutMs);
+    if (held) return (await held) as RunnerCommandResult<N>;
     const transport = this.transport;
     if (!transport || this.current.state !== "connected") {
       throw this.unavailable("is not connected");

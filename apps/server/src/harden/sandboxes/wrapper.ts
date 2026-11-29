@@ -30,6 +30,8 @@ import { SandboxCapacity } from "./capacity";
 import { CloudSandboxes } from "./cloud-sandboxes";
 import { ComputeLedger, registerComputeLedger } from "./compute";
 import { HardenSandboxesConfig } from "./config";
+import type { ProxyKeys } from "./injection/keys";
+import type { PolicyLanes } from "./injection/lanes";
 import { ComputeLedgerDb } from "./ledger-db";
 import type { RepoProtectionReader } from "./protection";
 import { BackendReadiness } from "./readiness";
@@ -85,6 +87,8 @@ export class HardenSandboxService extends SandboxService {
   delivery: CredentialDelivery | null = null;
   /** Each GitHub project's default branch protection (§9.5; set when the lifecycle starts). */
   protection: RepoProtectionReader | null = null;
+  /** The sandboxes' policies and the credentials at the provider's proxy (C8; with the lifecycle). */
+  injection: { lanes: PolicyLanes; keys: ProxyKeys } | null = null;
   /** Upstream's deps, kept here: they are private to its class. */
   private readonly hardenDeps: SandboxServiceDeps;
 

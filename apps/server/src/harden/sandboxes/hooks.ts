@@ -103,7 +103,7 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     ENTRIES.set(key, entry);
   }
   // Provider sign-in, install scripts and the push rule on every sandbox runner's link (C6).
-  wireSandboxSignIn({ sandboxes, services, cloneUrl: opts.cloneUrl, log });
+  wireSandboxSignIn({ sandboxes, services, cloneUrl: opts.cloneUrl, lifecycle, log });
   void sandboxes.cloud
     .all()
     .then((all) => {

@@ -4,6 +4,7 @@ import {
   type DeleteHardenSandboxResult,
   type HardenLiveSandboxes,
   type HardenPrepareStatus,
+  type HardenRunnerLog,
   type HardenSandboxBackendStatus,
   type HardenSandboxesSettingsView,
   type HardenSandboxesStatus,
@@ -22,6 +23,7 @@ import { hardenComputeRoutes } from "./compute-routes";
 import { SandboxesPageLive } from "./page-live";
 import { SandboxesPageSettings } from "./page-settings";
 import { hardenPlacementRoutes } from "./placement-routes";
+import { readRunnerLog } from "./runner-log";
 import { hardenSignInRoutes, isSandboxBackend } from "./sign-in/routes";
 import { HardenSandboxService } from "./wrapper";
 
@@ -33,6 +35,14 @@ function pageOf(s: AppServices) {
     settings: new SandboxesPageSettings({
       sandboxes,
       projects: () => s.projects.list(),
+      session: (id) => s.sessionRepo.find(id)?.session,
+      project: (id) => {
+        try {
+          return s.projects.get(id);
+        } catch {
+          return undefined;
+        }
+      },
       log: (message) => sandboxes.note(message),
     }),
     live: new SandboxesPageLive({
@@ -104,6 +114,27 @@ export function hardenSandboxRoutes(s: AppServices) {
         ),
       ),
     )
+    .get("/sandboxes/:name/log", async (c) => {
+      const backend = CloudBackendId.safeParse(c.req.query("backend"));
+      if (!backend.success) throw new ServiceError(400, "bad_request", "Which backend?");
+      const sandboxes = s.sandboxes as HardenSandboxService;
+      page();
+      const log = await readRunnerLog(
+        {
+          sandboxes,
+          known: async () => {
+            const github = await s.github.auth.token().catch(() => null);
+            return [
+              ...(await sandboxes.signIn.knownValues()),
+              ...(github?.value ? [github.value] : []),
+            ];
+          },
+        },
+        backend.data,
+        c.req.param("name"),
+      );
+      return c.json<HardenRunnerLog>(log);
+    })
     .post("/sandboxes/:name/delete", jsonBody(DeleteHardenSandbox), async (c) => {
       const { backend, force } = c.req.valid("json");
       return c.json<DeleteHardenSandboxResult>(

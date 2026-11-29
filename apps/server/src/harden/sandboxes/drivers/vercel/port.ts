@@ -103,10 +103,41 @@ export interface VercelSandbox extends VercelSandboxInfo {
   snapshot(expirationMs: number): Promise<{ snapshotId: string; sizeBytes: number | null }>;
   /** Its runs, oldest first. */
   runs(): Promise<VercelRun[]>;
+  /**
+   * Replace its whole network policy. `save`: `Sandbox.update({ networkPolicy })`, applied to the
+   * running session (if any) and then saved as the sandbox's configuration (not atomic: the
+   * session may keep it when saving fails). Otherwise `Session.update`, the running session only
+   * (its next run starts from the saved one). Neither resumes a stopped sandbox.
+   */
+  updatePolicy(policy: VercelPolicy, opts: { save: boolean }): Promise<void>;
 }
 
-/** The network policy as the SDK takes it: allow all, or exactly these hosts. */
-export type VercelPolicy = "allow-all" | "deny-all" | { allow: string[] };
+/** A matcher on one value (`NetworkPolicyMatcher`), as the driver uses it. */
+export type VercelMatcher = { exact: string } | { regex: string };
+
+/**
+ * One rule for a domain (`NetworkPolicyRule` with `transform`): on a request matching `match`,
+ * the proxy sets `transform[].headers` ("credentials brokering": the values never enter the
+ * sandbox). The values are secrets.
+ */
+export interface VercelRule {
+  match: {
+    path?: VercelMatcher;
+    method?: string[];
+    headers: { key: VercelMatcher; value: VercelMatcher }[];
+  };
+  transform: { headers: Record<string, string> }[];
+}
+
+/**
+ * The network policy as the SDK takes it: allow all, none, exactly these hosts, or the record
+ * form, each allowed host with its rules (`"*"` with none: every other host too).
+ */
+export type VercelPolicy =
+  | "allow-all"
+  | "deny-all"
+  | { allow: string[] }
+  | { allow: Record<string, VercelRule[]> };
 
 /** How a sandbox is made (`Sandbox.create`). Never with `env` or a `git` source. */
 export interface VercelCreateParams {

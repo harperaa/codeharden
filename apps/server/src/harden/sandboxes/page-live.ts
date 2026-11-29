@@ -46,6 +46,8 @@ interface Found {
   recordId: string | null;
   cloud: CloudSandboxSummary | null;
   version: string | null;
+  /** Its backend keeps its runner's output (C8). */
+  runnerLog?: boolean;
 }
 
 /** Why the lifecycle stopped a sandbox, as the page says it. */
@@ -57,6 +59,7 @@ const STOP_REASONS: Record<string, string> = {
   run_cap_stopped: "Stopped at its run cap",
   orphan_stop: "Stopped: no live session",
   page_stop: "Stopped from this page",
+  policy_stop: "Stopped: a credential rule at its proxy couldn't be confirmed removed",
 };
 
 const DOCKER_STATES: Record<SandboxSummary["state"], HardenLiveSandboxState> = {
@@ -123,6 +126,7 @@ export class SandboxesPageLive {
             recordId: s.recordId,
             cloud: s,
             version: s.version,
+            runnerLog: driver.capabilities().processLogs && !!driver.runnerLog,
           });
         }
       } catch (error) {
@@ -168,6 +172,7 @@ export class SandboxesPageLive {
       wallMs: ledger?.wallMs ?? null,
       activeCpuMs: ledger?.activeCpuMs ?? null,
       stoppedBecause: found.state === "stopped" ? this.stoppedBecause(found) : null,
+      runnerLog: found.runnerLog ?? false,
     };
   }
 

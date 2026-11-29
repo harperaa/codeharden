@@ -1,10 +1,12 @@
 import {
+  type HardenPolicyApplied,
   type HardenRepoProtection,
   type HardenSignInHolder,
   HardenSignInStopped,
   type HardenSignInTest,
   type HardenSignInView,
   isCloudBackendId,
+  SetHardenKeyDelivery,
   SetHardenSandboxCredential,
   SetHardenSignInUse,
   TestHardenSignIn,
@@ -15,6 +17,9 @@ import { isRemoteRequest } from "../../../security";
 import type { AppServices } from "../../../services/container";
 import { notFound, ServiceError } from "../../../services/errors";
 import { hardenLifecycleOf } from "../hooks";
+import { applyKeyDelivery } from "../injection/apply";
+import { keyDeliveryView } from "../injection/keys";
+import { canInject } from "../injection/lanes";
 import { thisComputerOnly } from "../page-settings";
 import { HardenSandboxService } from "../wrapper";
 import { testSignInInSandbox } from "./check";
@@ -74,11 +79,17 @@ export function hardenSignInRoutes(s: AppServices, stop: StopSandbox) {
         testPlaces.push({ backend: backend.id, label: backend.driver.label });
       }
     }
+    const injectors = (await sandboxes.cloud.all())
+      .filter((backend) => canInject(backend))
+      .map((backend) => backend.driver.label);
     return {
       providers: await sandboxes.signIn.view(
         (provider) => holders(sandboxes, provider),
         (provider) => tests.get(provider) ?? null,
-        { fake: sandboxes.fake },
+        {
+          fake: sandboxes.fake,
+          delivery: (provider) => keyDeliveryView(sandboxes.signIn, provider, injectors),
+        },
       ),
       keychain: sandboxes.config.keychain,
       remote,
@@ -88,23 +99,43 @@ export function hardenSignInRoutes(s: AppServices, stop: StopSandbox) {
   const local = (remote: boolean, what: string) => {
     if (remote) throw thisComputerOnly(what);
   };
+  const applyDeps = (sandboxes: HardenSandboxService) => ({
+    sandboxes,
+    session: (id: string) => s.sessionRepo.find(id)?.session,
+    project: (id: string) => {
+      try {
+        return s.projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+  });
+  /** A provider whose key is at the proxy: a changed key or choice is laid on its sandboxes now. */
+  const relay = async (provider: string) => {
+    const sandboxes = sandboxesOf();
+    if (sandboxes.signIn.delivery(provider) !== "proxy") return undefined;
+    return applyKeyDelivery(applyDeps(sandboxes), provider);
+  };
+  const answer = async (remote: boolean, applied?: HardenPolicyApplied) => ({
+    ...(await view(remote)),
+    ...(applied ? { applied } : {}),
+  });
   return new Hono()
     .get("/sign-in", async (c) => c.json<HardenSignInView>(await view(isRemoteRequest(c))))
     .put("/sign-in/:provider/options/:option", jsonBody(SetHardenSandboxCredential), async (c) => {
       const remote = isRemoteRequest(c);
       local(remote, "provider sign-in for sandboxes");
-      await sandboxesOf().signIn.set(
-        c.req.param("provider"),
-        c.req.param("option"),
-        c.req.valid("json").value,
-      );
-      return c.json<HardenSignInView>(await view(remote));
+      const provider = c.req.param("provider");
+      await sandboxesOf().signIn.set(provider, c.req.param("option"), c.req.valid("json").value);
+      return c.json<HardenSignInView>(await answer(remote, await relay(provider)));
     })
     .delete("/sign-in/:provider/options/:option", async (c) => {
       const remote = isRemoteRequest(c);
       local(remote, "provider sign-in for sandboxes");
-      await sandboxesOf().signIn.remove(c.req.param("provider"), c.req.param("option"));
-      return c.json<HardenSignInView>(await view(remote));
+      const provider = c.req.param("provider");
+      await sandboxesOf().signIn.remove(provider, c.req.param("option"));
+      // At the proxy the key sits in the sandboxes' policies: it comes off them now.
+      return c.json<HardenSignInView>(await answer(remote, await relay(provider)));
     })
     .put("/sign-in/:provider/use", jsonBody(SetHardenSignInUse), async (c) => {
       const remote = isRemoteRequest(c);
@@ -114,7 +145,28 @@ export function hardenSignInRoutes(s: AppServices, stop: StopSandbox) {
       const { use } = c.req.valid("json");
       assertUse(signIn.spec(provider), use);
       signIn.setUse(provider, use);
-      return c.json<HardenSignInView>(await view(remote));
+      return c.json<HardenSignInView>(await answer(remote, await relay(provider)));
+    })
+    .put("/sign-in/:provider/delivery", jsonBody(SetHardenKeyDelivery), async (c) => {
+      const remote = isRemoteRequest(c);
+      local(remote, "where a key is delivered in sandboxes");
+      const sandboxes = sandboxesOf();
+      const provider = c.req.param("provider");
+      const { mode } = c.req.valid("json");
+      if (mode === "proxy") {
+        const injectors = (await sandboxes.cloud.all()).filter((b) => canInject(b));
+        const state = keyDeliveryView(
+          sandboxes.signIn,
+          provider,
+          injectors.map((b) => b.driver.label),
+        );
+        if (state.proxy !== "available") {
+          throw new ServiceError(400, "proxy_unavailable", state.reason ?? "Not available");
+        }
+      }
+      sandboxes.signIn.setDelivery(provider, mode);
+      const applied = await applyKeyDelivery(applyDeps(sandboxes), provider);
+      return c.json<HardenSignInView>(await answer(remote, applied));
     })
     .post("/sign-in/:provider/test", jsonBody(TestHardenSignIn), async (c) => {
       local(isRemoteRequest(c), "testing a sign-in in a sandbox");
