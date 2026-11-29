@@ -7,11 +7,15 @@ const field = { wrapperClassName: "w-24", className: "h-8 text-xs" };
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-/** "$6.42 of $20.00 this month (estimated)", or why it can't be told. */
+/**
+ * "$6.42 of $20.00 this month (estimated)", or why it can't be told. Runs still going are
+ * counted at the most they can cost so far, and the text says so.
+ */
 export function spendText(spend: HardenBackendSpend): string {
   if (spend.monthUsd === null) return spend.reason ?? "This month's spending can't be counted";
-  if (spend.capUsd === null) return `${usd(spend.monthUsd)} this month (estimated), no cap`;
-  return `${usd(spend.monthUsd)} of ${usd(spend.capUsd)} this month (estimated)`;
+  const est = spend.liveBound ? "estimated, runs still going at most" : "estimated";
+  if (spend.capUsd === null) return `${usd(spend.monthUsd)} this month (${est}), no cap`;
+  return `${usd(spend.monthUsd)} of ${usd(spend.capUsd)} this month (${est})`;
 }
 
 /**
@@ -40,7 +44,7 @@ export function SpendRows({
           refused ? (
             <span data-testid="sandbox-spend-reason">{spend?.reason}</span>
           ) : (
-            "From the compute ledger: usage the provider reports, priced from a dated table."
+            "From the compute ledger: usage the provider reports, priced from a dated table. A run still going counts as if every vCPU were busy, until its usage is in."
           )
         }
       >
@@ -58,7 +62,7 @@ export function SpendRows({
       </SettingRow>
       <SettingRow
         label="Monthly spending cap ($)"
-        help={`At the cap no new sandbox starts and idle ones stop; a running turn finishes. Empty: no cap.${onlyLower}`}
+        help={`At the cap no new sandbox or turn starts, and every sandbox stops except one running a turn, which stops once the turn ends. A session waiting on you keeps its place and resumes when the cap allows. Empty: no cap.${onlyLower}`}
       >
         <NumberField
           {...field}

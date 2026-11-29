@@ -53,6 +53,8 @@ export function BackendSection({
     ? Math.floor(capabilities.maxRunMs / 60_000)
     : 7 * 24 * 60;
   const canTest = status && status.state !== "off" && status.state !== "not_set_up";
+  // Raising a limit that bounds spending is the computer running the app's (the server refuses).
+  const onlyLower = remote ? " From another device it can only be lowered." : "";
   return (
     <div data-testid={`sandbox-backend-${info.backend}`}>
       <SettingsSection title={info.label} description={info.description ?? undefined}>
@@ -146,7 +148,7 @@ export function BackendSection({
         {capabilities.maxRunMs !== null && (
           <SettingRow
             label="Run cap (minutes)"
-            help={`A run longer than this is stopped and resumed between turns. Empty: the provider's ${runCapMax} minutes.`}
+            help={`A run longer than this is stopped and resumed between turns. Empty: the provider's ${runCapMax} minutes.${onlyLower}`}
           >
             <NumberField
               {...field}
@@ -159,7 +161,10 @@ export function BackendSection({
             />
           </SettingRow>
         )}
-        <SettingRow label="At once" help="More sandboxes than this wait for one to stop.">
+        <SettingRow
+          label="At once"
+          help={`More sandboxes than this wait for one to stop.${onlyLower}`}
+        >
           <NumberField
             {...field}
             min={1}
@@ -171,7 +176,7 @@ export function BackendSection({
         </SettingRow>
         <SettingRow
           label="Stop when idle (minutes)"
-          help="No turn, terminal or viewer for this long stops a sandbox; its disk is kept."
+          help={`No turn, typing in a terminal or viewer for this long stops a sandbox; its disk is kept.${onlyLower}`}
         >
           <NumberField
             {...field}
@@ -180,6 +185,20 @@ export function BackendSection({
             aria-label="Stop when idle after minutes"
             value={settings.idleStopMinutes}
             onChange={(idleStopMinutes) => onChange({ idleStopMinutes })}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Stop when waiting on you (minutes)"
+          help={`A question or approval left unanswered, or a terminal nobody types in, keeps a sandbox running this long at most (never less than the idle stop). Its disk is kept and the session keeps its place: answering or a message wakes it.${onlyLower}`}
+        >
+          <NumberField
+            {...field}
+            min={5}
+            max={24 * 60}
+            aria-label="Stop when waiting on you after minutes"
+            value={settings.waitingStopMinutes}
+            onChange={(waitingStopMinutes) => onChange({ waitingStopMinutes })}
+            data-testid="sandbox-waiting-stop"
           />
         </SettingRow>
         <SpendRows settings={settings} spend={status?.spend} remote={remote} onChange={onChange} />

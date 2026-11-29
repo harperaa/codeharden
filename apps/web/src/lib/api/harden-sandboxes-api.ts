@@ -3,7 +3,7 @@ import {
   DeleteHardenSandboxResult,
   type HardenComputeQuery,
   HardenComputeReport,
-  HardenLedgerStatus,
+  HardenLedgerStartOver,
   type HardenLiveSandbox,
   HardenLiveSandboxes,
   HardenPlacements,
@@ -47,8 +47,11 @@ export interface HardenSandboxesApi {
   compute(query: HardenComputeQuery): Promise<HardenComputeReport>;
   /** A session's sandbox's live CPU, memory and disk; never wakes a stopped one (§10.2). */
   stats(sessionId: string): Promise<HardenSandboxStats>;
-  /** Set an unreadable or missing compute ledger aside and start a new one. This computer only. */
-  startNewLedger(): Promise<HardenLedgerStatus>;
+  /**
+   * Set an unreadable or missing compute ledger aside and start a new one, carrying this
+   * month's spending over when the old file still opens. This computer only.
+   */
+  startNewLedger(): Promise<HardenLedgerStartOver>;
 }
 
 export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
@@ -91,6 +94,6 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
         HardenSandboxStats.parse(v),
       ),
     startNewLedger: () =>
-      http.post(`${base}/ledger/start-over`, {}, (v) => HardenLedgerStatus.parse(v)),
+      http.post(`${base}/ledger/start-over`, {}, (v) => HardenLedgerStartOver.parse(v)),
   };
 }

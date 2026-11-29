@@ -10,7 +10,13 @@ import {
   type UnpushedWork,
 } from "@codeden/contracts";
 import type { HardenSandboxesApi } from "../harden-sandboxes-api";
-import { mockComputeReport, mockSandboxStats, mockSpend, withSpendingCap } from "./harden-compute";
+import {
+  MOCK_MONTH_USD,
+  mockComputeReport,
+  mockSandboxStats,
+  mockSpend,
+  withSpendingCap,
+} from "./harden-compute";
 import { addMockSandboxNotes } from "./harden-notes";
 import {
   MOCK_PLACE_DOCKER,
@@ -324,7 +330,11 @@ export function mockHardenSandboxesApi(
         sessionId,
         live.some((s) => s.sessionId === sessionId && s.state === "running"),
       ),
-    startNewLedger: async () => ({ state: "ok", reason: null }),
+    startNewLedger: async () => ({
+      ledger: { state: "ok", reason: null },
+      readable: true,
+      carried: [{ backend: "fake-sandbox", monthUsd: MOCK_MONTH_USD }],
+    }),
   };
 }
 

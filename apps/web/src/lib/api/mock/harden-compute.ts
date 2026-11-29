@@ -18,14 +18,14 @@ export const MOCK_MONTH_USD = 6.42;
 /** The month's spending against `capUsd` (null: no cap), as the server says it. */
 export function mockSpend(capUsd: number | null, monthUsd = MOCK_MONTH_USD): HardenBackendSpend {
   const month = `${new Date().toISOString().slice(0, 7)}-01`;
-  const base = { backend: "fake-sandbox" as const, month, monthUsd, capUsd };
+  const base = { backend: "fake-sandbox" as const, month, monthUsd, capUsd, liveBound: false };
   const usd = (n: number) => `$${n.toFixed(2)}`;
   if (capUsd === null) return { ...base, state: "off", reason: null };
   if (monthUsd >= capUsd) {
     return {
       ...base,
       state: "reached",
-      reason: `Scripted sandboxes reached its monthly spending cap: ${usd(monthUsd)} of ${usd(capUsd)} this month (estimated). No new sandbox starts there until next month; raise the cap in Settings › Sandboxes`,
+      reason: `Scripted sandboxes reached its monthly spending cap: ${usd(monthUsd)} of ${usd(capUsd)} this month (estimated). No new sandbox or turn starts there until next month; raise the cap in Settings › Sandboxes`,
     };
   }
   if (monthUsd >= capUsd * 0.8) {

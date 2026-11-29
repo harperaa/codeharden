@@ -6,8 +6,10 @@ import type {
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HardenComputeSection } from "@/components/harden/sandboxes/compute-section";
+import { startedOverText } from "@/components/harden/sandboxes/ledger-notice";
 import { SandboxesPage } from "@/components/harden/sandboxes/page";
 import { RunsOnSessionPicker } from "@/components/harden/sandboxes/runs-on-picker";
+import { spendText } from "@/components/harden/sandboxes/spend-rows";
 import type { CodeDenClient } from "@/lib/api";
 import { createMockClient } from "@/lib/api/mock";
 import { mockSpend, withSpendingCap } from "@/lib/api/mock/harden-compute";
@@ -114,8 +116,9 @@ describe("the spending cap", () => {
   it("reports a ledger that can't be read, and starts a new one from this computer", async () => {
     const base = mockHardenSandboxesApi();
     const startNewLedger = vi.fn<Api["startNewLedger"]>(async () => ({
-      state: "ok",
-      reason: null,
+      ledger: { state: "ok", reason: null },
+      readable: false,
+      carried: [],
     }));
     const status: Api["status"] = async () => ({
       ...(await base.status()),
@@ -129,7 +132,50 @@ describe("the spending cap", () => {
     expect(notice.textContent).toContain("can't be read");
     expect(notice.textContent).toContain("nothing is counted as zero");
     fireEvent.click(within(notice).getByTestId("sandbox-ledger-start-over"));
+    // Review M11: it asks first, and says plainly what happens to this month's cap.
+    const confirm = await screen.findByTestId("sandbox-ledger-confirm");
+    expect(confirm.textContent).toContain("carried into the new ledger");
+    expect(confirm.textContent).toContain("counts from $0 again");
+    expect(startNewLedger).not.toHaveBeenCalled();
+    fireEvent.click(within(confirm).getByTestId("sandbox-ledger-confirm-start"));
     await waitFor(() => expect(startNewLedger).toHaveBeenCalled());
+  });
+
+  it("says what a new ledger carried over, or that the cap counts from $0 again", () => {
+    const ledger = { state: "ok" as const, reason: null };
+    expect(startedOverText({ ledger, readable: false, carried: [] })).toContain(
+      "counts from $0 again",
+    );
+    expect(
+      startedOverText({
+        ledger,
+        readable: true,
+        carried: [{ backend: "fake-sandbox", monthUsd: 4.2 }],
+      }),
+    ).toContain("($4.20, estimated) was carried");
+  });
+
+  it("shows the waiting stop, and that another device can only lower the limits", async () => {
+    const base = mockHardenSandboxesApi();
+    const settings = async (): Promise<HardenSandboxesSettingsView> => ({
+      ...(await base.settings()),
+      remote: true,
+    });
+    await page(clientWith({ ...base, settings }));
+    const backend = within(await screen.findByTestId("sandbox-backend-fake-sandbox"));
+    expect(backend.getByText("Stop when waiting on you (minutes)")).toBeTruthy();
+    expect((backend.getByTestId("sandbox-waiting-stop") as HTMLInputElement).value).toBe("60");
+    // At once, idle stop, waiting stop, spending cap, warning: each says it.
+    expect(
+      backend.getAllByText(/From another device it can only be lowered/).length,
+    ).toBeGreaterThan(4);
+  });
+
+  it("labels a month that counts runs still going at their most", () => {
+    expect(spendText({ ...mockSpend(20), liveBound: true })).toContain(
+      "estimated, runs still going at most",
+    );
+    expect(spendText(mockSpend(20))).toContain("(estimated)");
   });
 });
 
