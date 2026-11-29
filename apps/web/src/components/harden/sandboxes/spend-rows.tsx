@@ -73,7 +73,7 @@ export function SpendRows({
           {...field}
           optional
           decimal
-          min={1}
+          min={0.01}
           max={100_000}
           aria-label="Monthly spending cap in dollars"
           value={settings.monthlyCapUsd}

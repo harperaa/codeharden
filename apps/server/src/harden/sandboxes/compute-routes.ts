@@ -75,7 +75,7 @@ export function hardenComputeRoutes(s: AppServices) {
         return reply(null, "The session doesn't run in a sandbox");
       }
       const client = service.hub.client(record.id);
-      if (!client || client.status.state !== "connected") {
+      if (client?.status.state !== "connected") {
         return reply(null, "The sandbox isn't running");
       }
       try {
