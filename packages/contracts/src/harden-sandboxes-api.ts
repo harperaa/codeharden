@@ -208,8 +208,9 @@ export const HardenLiveSandbox = z.object({
     .optional(),
   /**
    * It carries this install's label but the server's book of the sandboxes it made couldn't be
-   * read, so it is treated as this install's (counted, stopped when not in use, never deleted
-   * unasked) rather than ignored (final review, minor 7). Absent: false.
+   * read, so it is treated as this install's (counted against its caps, stopped when no live
+   * session uses it, and deleted with its disk when it also carries the sign-in test's project
+   * label) rather than ignored (final review, minor 7). Absent: false.
    */
   suspect: z.boolean().optional(),
 });
@@ -221,6 +222,29 @@ export const HardenSandboxListProblem = z.object({
   message: z.string().min(1),
 });
 export type HardenSandboxListProblem = z.infer<typeof HardenSandboxListProblem>;
+
+/**
+ * The record of sandboxes that must stop (`must-stop.json`) when it can't be trusted (final review
+ * of the fixes, minor 1). `unreadable`: the file couldn't be read, so every sandbox of this
+ * install is treated as one that must stop (no link, resume, wake or operation; the minute tick
+ * stops every sandbox the server's records name) until a person repairs it on this computer.
+ * `repaired`: the file was set aside (`setAsideAs`, never deleted) and each backend's sandboxes
+ * stay refused until a tick confirms every recorded one stopped or gone.
+ */
+export const HardenMustStopBookState = z.object({
+  state: z.enum(["unreadable", "repaired"]),
+  /** When the server found the file unreadable. */
+  since: Timestamp,
+  /** The name the unreadable file was set aside under (no folder), once repaired. */
+  setAsideAs: z.string().max(300).nullable(),
+});
+export type HardenMustStopBookState = z.infer<typeof HardenMustStopBookState>;
+
+/** `POST /api/harden/sandboxes/must-stop/repair` (this computer only): the book's state after. */
+export const HardenMustStopRepairResult = z.object({
+  book: HardenMustStopBookState.nullable(),
+});
+export type HardenMustStopRepairResult = z.infer<typeof HardenMustStopRepairResult>;
 
 /** `GET /api/harden/sandboxes/sandboxes` (and the answer of a stop). */
 export const HardenLiveSandboxes = z.object({
@@ -236,6 +260,8 @@ export const HardenLiveSandboxes = z.object({
     .array(z.object({ backendLabel: z.string().min(1), since: Timestamp }))
     .max(16)
     .optional(),
+  /** The must-stop record can't be trusted (`HardenMustStopBookState`). Absent: it reads fine. */
+  mustStopBook: HardenMustStopBookState.optional(),
 });
 export type HardenLiveSandboxes = z.infer<typeof HardenLiveSandboxes>;
 

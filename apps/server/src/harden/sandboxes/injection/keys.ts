@@ -64,8 +64,10 @@ export function keyDeliveryView(
 
 /**
  * A sandbox holding only a provider key's placeholder whose session got a model's answer since
- * the rule was laid shows the proxy swapped it (final review, minor 3): the first such turn is
- * recorded for the stored key, and the session's timeline says so. True when it was recorded now.
+ * the rule was laid (final review, minor 3): the first such turn is recorded for the stored key,
+ * and the session's timeline says so. The answer is the sandbox runner's usage report, so this is
+ * a sign the proxy swapped the key in, not proof, and nothing is gated on it (final review of the
+ * fixes, minor 6). True when it was recorded now.
  */
 export function noteSwapSeen(opts: {
   signIn: ProviderSignIn;
@@ -84,7 +86,7 @@ export function noteSwapSeen(opts: {
   if (!spec || spec.swapSeen) return false;
   opts.signIn.swapSeen(opts.provider, option.id, new Date(opts.now).toISOString());
   opts.note(
-    `Your ${option.label} at the provider's proxy worked on this turn: the sandbox held only a placeholder, and the proxy swapped it for the key.`,
+    `A turn got an answer after your ${option.label} was laid at the provider's proxy (the sandbox holds only a placeholder). This is what the sandbox's runner reported: a good sign the proxy swaps the key in, not proof.`,
   );
   return true;
 }

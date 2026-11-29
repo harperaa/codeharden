@@ -53,9 +53,13 @@ export interface HardenProxyKeySpec {
   note: string;
 }
 
-/** What the page says until a real turn confirmed the swap where the live check couldn't. */
+/**
+ * What the page says where the live check couldn't see the swap. A turn's answer after the key
+ * was laid is shown later (`swapSeenAt`), but only as a sign: it comes from the sandbox runner's
+ * usage report (final review of the fixes, minor 6).
+ */
 export const HARDEN_SWAP_PENDING =
-  "Confirmed that requests go through the proxy; the swap itself is confirmed on your first real turn, and shown here then.";
+  "Confirmed that requests go through the proxy, not that the key is swapped in; when a turn first gets an answer after the key was laid there, the page shows it.";
 
 const ANTHROPIC = {
   hosts: ["api.anthropic.com"],
@@ -163,8 +167,11 @@ export const HardenKeyDeliveryView = z.object({
   /** The backends that can inject (their names), where "at the proxy" applies. */
   backends: z.array(z.string().min(1).max(100)).max(16),
   /**
-   * When a real turn in a sandbox holding only the placeholder got the model's answer, which
-   * shows the proxy swapped it for the key (final review, minor 3); null or absent until then.
+   * When a turn in a sandbox holding only the placeholder first got the model's answer after the
+   * key's rule was laid (final review, minor 3), as the sandbox runner's usage report says: a sign
+   * that the proxy swapped it for the key, not proof (a sign-in made inside the sandbox some other
+   * way gives the same report; final review of the fixes, minor 6). Nothing is gated on it. Null
+   * or absent until then.
    */
   swapSeenAt: Timestamp.nullable().optional(),
 });

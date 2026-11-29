@@ -225,11 +225,13 @@ export class SandboxesPageLive {
       const since = backend.created?.unreadableSince ?? null;
       return since ? [{ backendLabel: backend.driver.label, since }] : [];
     });
+    const mustStopBook = this.deps.sandboxes.injection?.mustStop.state() ?? null;
     return {
       remote,
       sandboxes,
       problems,
       ...(unreadableBooks.length > 0 ? { unreadableBooks } : {}),
+      ...(mustStopBook ? { mustStopBook } : {}),
     };
   }
 

@@ -47,11 +47,14 @@ describe("minor 3: the swap at the proxy", () => {
     expect(noteSwapSeen({ ...base, answeredAt: 500 })).toBe(false);
     expect(keyDeliveryView(signIn, "claude", ["Vercel Sandbox"]).swapSeenAt).toBeNull();
     expect(keyDeliveryView(signIn, "claude", ["Vercel Sandbox"]).note).toMatch(
-      /the swap itself is confirmed on your first real turn/,
+      /go through the proxy, not that the key is swapped in/,
     );
     expect(noteSwapSeen({ ...base, answeredAt: 2_000 })).toBe(true);
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toMatch(/held only a placeholder, and the proxy swapped it/);
+    // The runner's report is a sign, never said as proof (final review of the fixes, minor 6).
+    expect(notes[0]).toMatch(/A turn got an answer after your .* was laid at the provider's proxy/);
+    expect(notes[0]).toMatch(/what the sandbox's runner reported: .* not proof/);
+    expect(notes[0]).not.toMatch(/worked|swapped it for the key/);
     expect(keyDeliveryView(signIn, "claude", ["Vercel Sandbox"]).swapSeenAt).toBe(
       new Date(5_000).toISOString(),
     );

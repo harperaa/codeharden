@@ -8,8 +8,11 @@ import type { HardenSandboxService } from "./wrapper";
 /**
  * The minute tick's check that a key at the provider's proxy was swapped on a real turn (final
  * review, minor 3): the sandbox holds only the placeholder, so a turn of its session that reported
- * the model's output tokens after the key's rule was laid shows the proxy put the key in. Recorded
- * once per stored key; the Sandboxes page shows when. Never throws.
+ * the model's output tokens after the key's rule was laid suggests the proxy put the key in. The
+ * usage rows come from the sandbox's runner, and a sign-in made inside the sandbox some other way
+ * produces them too, so it is shown as a turn that got an answer, never as proof, and nothing is
+ * gated on it (final review of the fixes, minor 6). Recorded once per stored key; the Sandboxes
+ * page shows when. Never throws.
  */
 export function checkSwapSeen(opts: {
   sandboxes: HardenSandboxService;

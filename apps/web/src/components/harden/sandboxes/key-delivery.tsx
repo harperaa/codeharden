@@ -98,8 +98,9 @@ export function KeyDeliveryRow({
       </p>
       {delivery.swapSeenAt && (
         <p className="mt-1 text-2xs text-muted-foreground" data-testid="key-delivery-swap-seen">
-          The swap was seen working on a real turn on{" "}
-          {new Date(delivery.swapSeenAt).toLocaleString()}.
+          A turn got an answer after the key was laid at the proxy on{" "}
+          {new Date(delivery.swapSeenAt).toLocaleString()}, as the sandbox's runner reported it: a
+          good sign the swap works, not proof.
         </p>
       )}
       {(delivery.reason || delivery.note) && (

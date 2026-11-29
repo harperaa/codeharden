@@ -71,12 +71,75 @@ export function LiveSandboxesSection() {
           >
             {b.backendLabel}: the list of sandboxes this install made couldn't be read (
             {new Date(b.since).toLocaleString()}). Every sandbox there that carries this install's
-            label is treated as its own: counted, stopped when no session uses it, never deleted
-            without asking, until each is known again.
+            label is treated as its own: counted against its caps and stopped when no session uses
+            it, and deleted with its disk if it also carries the sign-in test's label. This lasts
+            until every labelled sandbox there is known again: one the app has no record of keeps it
+            on until it is deleted. Give this install a project of its own.
           </p>
         ))}
+        {data?.mustStopBook && <MustStopBookNotice data={data} />}
       </SettingsSection>
       {deleting && <DeleteSandboxDialog sandbox={deleting} onClose={() => setDeleting(null)} />}
+    </div>
+  );
+}
+
+/**
+ * The record of sandboxes that must stop couldn't be read (final review of the fixes, minor 1):
+ * every sandbox is held as one that must stop until it is repaired on this computer, and then
+ * until the minute tick confirms each recorded one stopped.
+ */
+function MustStopBookNotice({ data }: { data: HardenLiveSandboxes }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const book = data.mustStopBook;
+  const repair = useMutation({
+    mutationFn: () => client.hardenSandboxes.repairMustStop(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: liveSandboxesKey });
+      toast.success("Set aside; sandboxes come back once each is confirmed stopped");
+    },
+    onError: (e) => toast.error("Not repaired", { description: e.message }),
+  });
+  if (!book) return null;
+  return (
+    <div
+      className="flex flex-wrap items-center gap-3 px-4 py-2 text-2xs text-status-waiting"
+      data-testid="sandbox-live-must-stop-book"
+      data-state={book.state}
+    >
+      <p className="min-w-0 flex-1 basis-72">
+        {book.state === "unreadable" ? (
+          <>
+            The record of sandboxes that must stop couldn't be read (
+            {new Date(book.since).toLocaleString()}). Every sandbox of this install is treated as
+            one that must stop: none is linked, resumed or woken, and each one the app made is
+            stopped every minute, until the record is repaired on this computer. Repairing sets the
+            file aside; it isn't deleted.
+          </>
+        ) : (
+          <>
+            The unreadable record was set aside{book.setAsideAs ? ` as ${book.setAsideAs}` : ""}.
+            Sandboxes stay held until the minute tick confirms each one the app made is stopped.
+          </>
+        )}
+      </p>
+      {book.state === "unreadable" &&
+        (data.remote ? (
+          <span data-testid="sandbox-live-must-stop-book-remote">
+            Only the computer running the app can repair it.
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={repair.isPending}
+            onClick={() => repair.mutate()}
+            data-testid="sandbox-live-must-stop-book-repair"
+          >
+            Repair the record
+          </Button>
+        ))}
     </div>
   );
 }

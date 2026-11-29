@@ -27,10 +27,14 @@ const ABANDONED_KEEP_MS = 7 * 24 * 3_600_000;
  * It is written whole (`writeJsonAtomic`), never cut off (final review, minor 7). A file that
  * still can't be read is set aside and the book turns **suspect**, which it stays (written in the
  * file, so a restart keeps it): every sandbox with this install's label then counts as this
- * install's (booked, counted against the caps, stopped when no live session uses it, never
- * deleted unasked), instead of none, so real sandboxes are never left running unmanaged; the page
- * says so. Names the server's own runner records hold are trusted again (`trust`); the book
- * leaves the suspect state once no labelled sandbox it doesn't know is left.
+ * install's (booked, counted against the caps, stopped when no live session uses it, and, like
+ * every sandbox the sweep finds with the sign-in test's project label, deleted with its disk when
+ * it carries that label too), instead of none, so real sandboxes are never left running
+ * unmanaged; the page says so. Names the server's own runner records hold are trusted again
+ * (`reconcile`); the book leaves the suspect state only once no labelled sandbox it doesn't know
+ * is left, so one such sandbox (made by anyone with the provider project's access who copied the
+ * label, or one whose runner record is gone) keeps it suspect until it is deleted: the guide's
+ * advice is a provider project of this install's own.
  */
 export class CreatedBook {
   private entries: Record<string, Entry> | null;
