@@ -18,15 +18,13 @@ import {
   TURN_RUNNING,
 } from "./lifecycle-activity";
 import {
-  capNotExtended,
-  PREVIEW_ROLLED_OVER,
   PREVIEW_STOPPED,
   reattachHeld,
-  rolledOver,
   runCapHeld,
   runCapInterrupted,
   stoppedMessage,
 } from "./lifecycle-messages";
+import { RunCaps } from "./lifecycle-run-cap";
 import { type LifecycleDeps, LifecycleState } from "./lifecycle-state";
 import { UsageBooking } from "./lifecycle-usage";
 import { SandboxWaker, type WakeMode } from "./lifecycle-wake";
@@ -36,14 +34,6 @@ import { sweepOrphans } from "./sweep";
 export { PREVIEW_ROLLED_OVER, PREVIEW_STOPPED } from "./lifecycle-messages";
 export type { LifecycleDeps } from "./lifecycle-state";
 export type { WakeMode } from "./lifecycle-wake";
-
-const MINUTE = 60_000;
-/** From this long before a run's cap, the run is rolled over at the first moment no turn runs. */
-const ROLLOVER_WINDOW_MS = 10 * MINUTE;
-/** A run is extended once it has less than this left, while the session is active. */
-const EXTEND_AHEAD_MS = 10 * MINUTE;
-/** How much one extension adds. */
-const EXTEND_BY_MS = 60 * MINUTE;
 
 /**
  * The cloud sandboxes' lifecycle (`docs/codeharden-cloud-sandboxes.md` §5.3, §10.1), on an
@@ -60,9 +50,8 @@ export class SandboxLifecycle {
   private readonly state: LifecycleState;
   private readonly waker: SandboxWaker;
   private readonly booking: UsageBooking;
+  private readonly runCaps: RunCaps;
   private ticking: Promise<void> | null = null;
-  /** Runs whose timeline was told they aren't extended at the spending cap (once each). */
-  private readonly notExtended = new Set<string>();
   /** Tests drive `tick` and `sweep` themselves: the server's timers skip them. */
   manual = false;
 
@@ -76,6 +65,7 @@ export class SandboxLifecycle {
       now: () => this.now(),
       log: deps.log,
     });
+    this.runCaps = new RunCaps(this.state, this.booking);
     // Every removal books the sandbox's last run first (archive, Delete, failed provisioning).
     deps.sandboxes.cloud.finishRun = (backend, name, record, session, opts) =>
       this.booking.finish(backend, name, record, session, opts);
@@ -246,7 +236,7 @@ export class SandboxLifecycle {
     if (event) {
       return this.stopUnlessTouched(backend, s.name, record, session.id, touched, event, refusal);
     }
-    await this.runCap(backend, s, record, session, settings, activity !== null, refusal);
+    await this.runCaps.check(backend, s, record, session, settings, activity !== null, refusal);
     return false;
   }
 
@@ -303,97 +293,6 @@ export class SandboxLifecycle {
     if (event === "idle_stop" && fresh.status === "waiting") return false;
     await this.stop(backend, name, record, fresh, event, refusal ?? undefined);
     return true;
-  }
-
-  /**
-   * The run's cap: extend it while active when the backend can, else roll over between turns.
-   * Never extended while the spending cap refuses work (F5): the run ends at its current expiry,
-   * its provider stops it, and the sandbox is held (`stoppedByProvider`, `resume_held`); the
-   * timeline says so once per run.
-   */
-  private async runCap(
-    backend: CloudExecutionBackend,
-    s: CloudSandboxSummary,
-    record: RunnerRecord,
-    session: Session,
-    settings: CloudBackendSettings,
-    active: boolean,
-    refusal: string | null,
-  ): Promise<void> {
-    const capabilities = backend.driver.capabilities();
-    const caps = [
-      capabilities.maxRunMs,
-      settings.runCapMinutes === null ? null : settings.runCapMinutes * MINUTE,
-    ].filter((n): n is number => n !== null);
-    if (caps.length === 0 || !s.runStartedAt) return;
-    const now = this.now();
-    const end = Date.parse(s.runStartedAt) + Math.min(...caps);
-    const expires = s.runExpiresAt ? Date.parse(s.runExpiresAt) : null;
-    if (
-      active &&
-      capabilities.extendRun &&
-      backend.driver.extend &&
-      expires !== null &&
-      expires < end &&
-      expires - now < EXTEND_AHEAD_MS
-    ) {
-      if (refusal) {
-        const runId = `${backend.id}/${s.name}/${s.runStartedAt}`;
-        if (!this.notExtended.has(runId)) {
-          this.notExtended.add(runId);
-          this.state.note(session, "cap_not_extended", () => capNotExtended(refusal, expires));
-        }
-        return;
-      }
-      await backend.driver.extend(s.name, Math.min(EXTEND_BY_MS, end - expires));
-      return;
-    }
-    const cutAt = Math.min(end, expires ?? end);
-    if (cutAt - now > ROLLOVER_WINDOW_MS || TURN_OPEN.has(session.status)) return;
-    const key = `${backend.id}/${s.name}`;
-    const { stopping, waking } = this.state;
-    if (stopping.has(key) || waking.has(session.id)) return;
-    const minutes = Math.round(Math.min(...caps) / MINUTE);
-    const work = this.rollOver(backend, s, record, session, minutes);
-    stopping.set(key, work);
-    await work.finally(() => stopping.delete(key));
-  }
-
-  /** Stop the run and start a new one, through the gate; refused, the sandbox stays stopped. */
-  private async rollOver(
-    backend: CloudExecutionBackend,
-    s: CloudSandboxSummary,
-    record: RunnerRecord,
-    session: Session,
-    minutes: number,
-  ): Promise<void> {
-    const { capacity } = this.deps.sandboxes;
-    const key = `${backend.id}/${s.name}`;
-    try {
-      await this.cloud.stopRecord(backend, record);
-      this.deps.previewEnded?.(session.id, PREVIEW_ROLLED_OVER);
-      capacity.setRunning(backend.id, s.name, false);
-      await this.booking.book(backend, { ...s, state: "stopped" }, record, session);
-      const refused = this.cloud.admit(backend, session.id);
-      if (refused) {
-        this.state.markStopped(backend.id, s.name, "run_cap_stopped");
-        this.state.lastActive.delete(key);
-        this.state.note(session, "run_cap_stopped", () =>
-          stoppedMessage("run_cap_stopped", this.state.minutes(backend)),
-        );
-        return;
-      }
-      try {
-        await this.cloud.relink(backend, record);
-      } finally {
-        capacity.release(backend.id, session.id);
-      }
-      capacity.setRunning(backend.id, s.name, true);
-      this.state.lastActive.set(key, this.now());
-      this.state.note(session, "rolled_over", () => rolledOver(minutes));
-    } catch (error) {
-      this.deps.log?.(`sandboxes: rolling over ${s.name}: ${errorMessage(error)}`);
-    }
   }
 
   /** The runner says a terminal is open: its claim, which only ever counts as `held`. */
