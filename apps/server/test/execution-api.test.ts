@@ -90,6 +90,7 @@ describe("execution backends over the API", () => {
     expect(body.backends).toEqual([
       { backend: "local", available: true, code: "ok", version: null, reason: null, fix: null },
       expect.objectContaining({ backend: "docker", available: false, code: "not_found" }),
+      expect.objectContaining({ backend: "vercel-sandbox", available: false }),
     ]);
     const github = await addProject(repo("gh", "https://github.com/codeden-test/a.git"));
     const refused = await api("PATCH", `/projects/${github.id}`, {
