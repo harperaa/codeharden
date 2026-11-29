@@ -59,15 +59,82 @@ describe("handoff contracts", () => {
   it("a listing round-trips, and the runner's two commands are in upstream's union", () => {
     const listing = {
       files: [
-        { path: "app.txt", from: null, kind: "modified", credential: false },
-        { path: ".env", from: null, kind: "untracked", credential: true },
-        { path: "READ.md", from: "README.md", kind: "renamed", credential: false },
+        {
+          path: "app.txt",
+          from: null,
+          kind: "modified",
+          form: "file",
+          credential: false,
+          oddName: false,
+        },
+        {
+          path: ".env",
+          from: null,
+          kind: "untracked",
+          form: "file",
+          credential: true,
+          oddName: false,
+        },
+        {
+          path: "READ.md",
+          from: "README.md",
+          kind: "renamed",
+          form: "file",
+          credential: false,
+          oddName: false,
+        },
+        // The fixes' minor 9: what is at a path, and a name shown escaped.
+        {
+          path: "link",
+          from: null,
+          kind: "untracked",
+          form: "symlink",
+          credential: false,
+          oddName: false,
+        },
+        {
+          path: "lib",
+          from: null,
+          kind: "added",
+          form: "submodule",
+          credential: false,
+          oddName: false,
+        },
+        {
+          path: "vendor/",
+          from: null,
+          kind: "untracked",
+          form: "repository",
+          credential: false,
+          oddName: true,
+        },
       ],
       truncated: false,
       fingerprint: FP,
       woke: true,
     };
     expect(HardenHandoffChanges.parse(listing)).toEqual(listing);
+    // From before the fixes: no form (a file) and no odd-name mark.
+    const older = { path: "a.txt", from: null, kind: "modified", credential: false };
+    expect(HardenHandoffChanges.parse({ ...listing, files: [older] }).files[0]).toEqual({
+      ...older,
+      form: "file",
+      oddName: false,
+    });
+    expect(
+      HardenHandoffChanges.safeParse({ ...listing, files: [{ ...older, form: "device" }] }).success,
+    ).toBe(false);
+    // The push for this computer is a runner command of its own.
+    const push = {
+      name: "harden.git.handoffPush",
+      cwd: "/w",
+      branch: "codeden/s1",
+      setUpstream: true,
+    };
+    expect(RunnerCommand.parse(push)).toEqual(push);
+    expect(
+      RunnerCommandResults["harden.git.handoffPush"].parse({ remote: "origin", branch: "b" }),
+    ).toEqual({ remote: "origin", branch: "b" });
     expect(
       HardenHandoffChanges.safeParse({ ...listing, files: [{ ...listing.files[0], kind: "x" }] })
         .success,
@@ -90,7 +157,10 @@ describe("handoff contracts", () => {
       truncated: false,
       fingerprint: FP,
     };
-    expect(RunnerCommandResults["harden.git.changes"].parse(listed)).toEqual(listed);
+    expect(RunnerCommandResults["harden.git.changes"].parse(listed)).toEqual({
+      ...listed,
+      files: [{ ...listed.files[0], form: "file" }],
+    });
     expect(RunnerCommandResults["harden.git.wip"].parse({ commit: null })).toEqual({
       commit: null,
     });
@@ -145,6 +215,16 @@ describe("handoff contracts", () => {
       ],
     };
     expect(HardenHandoffsFile.parse(file)).toEqual(file);
+    // The fixes' minor 11: a start's own id, and the session it made once it exists.
+    const correlated = {
+      ...file,
+      starting: [{ ...file.starting[0], id: "start-0123456789", to: A }],
+    };
+    expect(HardenHandoffsFile.parse(correlated)).toEqual(correlated);
+    expect(
+      HardenHandoffsFile.safeParse({ ...file, starting: [{ ...file.starting[0], id: "short" }] })
+        .success,
+    ).toBe(false);
     // A file from before the final review has no `starting`.
     expect(HardenHandoffsFile.parse({ version: 1, handoffs: file.handoffs }).starting).toEqual([]);
     expect(hardenWipMessage("Docker")).toMatch(/^wip: /);

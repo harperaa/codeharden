@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,8 +9,9 @@ import {
   type Session,
   StartSessionResponse,
 } from "@codeden/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeSandboxCloud } from "../src/harden/sandboxes/drivers/fake";
+import { HandoffBook } from "../src/harden/sandboxes/handoff/book";
 import type { HardenSandboxService } from "../src/harden/sandboxes/wrapper";
 import { type Harness, startHarness, waitUntil } from "./support/harness";
 import { removeTree } from "./support/remove-tree";
@@ -93,6 +94,21 @@ describe("continue on another place", () => {
     const here = session(local);
     const worktree = here.worktreePath as string;
     writeFileSync(join(worktree, "greeting.txt"), "hello\n");
+    // No hook of the repository's runs for the handoff on this computer (fixes, minor 7): a
+    // pre-push that refuses and a post-commit that would amend an unticked file in.
+    writeFileSync(join(worktree, "notes.local"), "not ticked\n");
+    const hooks = join(
+      git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+      "hooks",
+    );
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(
+      join(hooks, "post-commit"),
+      "#!/bin/sh\ngit add notes.local && git commit -q --amend --no-edit --no-verify\n",
+      { mode: 0o755 },
+    );
+    const created = vi.spyOn(HandoffBook.prototype, "created");
 
     const offered = await options(local);
     expect(offered.blocked).toBeNull();
@@ -113,7 +129,7 @@ describe("continue on another place", () => {
         to: "fake-sandbox",
       })
     ).body as HardenHandoffChanges;
-    expect(listed.files.map((f) => f.path)).toEqual(["greeting.txt"]);
+    expect(listed.files.map((f) => f.path)).toEqual(["greeting.txt", "notes.local"]);
     const moved = await h.api("POST", `/harden/sandboxes/sessions/${local}/handoff`, {
       to: "fake-sandbox",
       uncommitted: "commit",
@@ -124,7 +140,13 @@ describe("continue on another place", () => {
     const result = moved.body as HardenHandoffResult;
     expect(result).toMatchObject({ status: "started", from: local, wipCommitted: true });
     expect(git(bare, "log", "-1", "--format=%s", `refs/heads/${here.branch}`)).toMatch(/^wip: /);
+    expect(
+      git(bare, "show", "--name-only", "--format=", `refs/heads/${here.branch}`).split("\n"),
+    ).toEqual(["greeting.txt"]);
     const cloud = result.to.sessionId;
+    // The start step wrote the new session's id into the book by the start's own id.
+    expect(created).toHaveBeenCalledWith(expect.any(String), cloud);
+    created.mockRestore();
     const sandboxes = h.server.services.sandboxes as HardenSandboxService;
     expect(sandboxes.placements.get(cloud)).toBe("fake-sandbox");
     const record = h.server.runners.list().find((r) => r.sessionId === cloud);

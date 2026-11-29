@@ -237,7 +237,7 @@ describe("the handoffs book (minor 11)", () => {
       { id: "sess-stranger", projectId: "p", title: intent.title, createdAt: later },
       { id: "sess-b2", projectId: "p", title: intent.title, createdAt: later, status: "running" },
     ]);
-    const finish = vi.fn(async () => undefined);
+    const finish = vi.fn(async (_source: Session, _record: HardenHandoffRecord) => undefined);
     await recoverHandoffs({
       book: new HandoffBook(home),
       services: { sessionRepo: repo } as unknown as AppServices,

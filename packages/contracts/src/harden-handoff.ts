@@ -90,12 +90,22 @@ export const HardenHandoffChangeKind = z.enum([
 ]);
 export type HardenHandoffChangeKind = z.infer<typeof HardenHandoffChangeKind>;
 
+/**
+ * What is at an uncommitted path (final review of the fixes, minor 9): a file; a symbolic link
+ * (the commit takes the link, never what it points at); a submodule, or an untracked folder that
+ * is a repository of its own (only its commit id, a gitlink, can be committed, never its files).
+ */
+export const HardenHandoffPathForm = z.enum(["file", "symlink", "submodule", "repository"]);
+export type HardenHandoffPathForm = z.infer<typeof HardenHandoffPathForm>;
+
 /** One uncommitted path as the session's runner lists it (`harden.git.changes`). */
 export const HardenRunnerChange = z.object({
   path: ChangePath,
   /** A rename's old path: its removal goes into the same commit. */
   from: ChangePath.nullable(),
   kind: HardenHandoffChangeKind,
+  /** What is there; a runner from before says nothing (a file). */
+  form: HardenHandoffPathForm.default("file"),
 });
 export type HardenRunnerChange = z.infer<typeof HardenRunnerChange>;
 
@@ -107,8 +117,59 @@ export const HardenHandoffChange = HardenRunnerChange.extend({
    * person ticks it, and the server commits one only when it is named in `includeCredentials`.
    */
   credential: z.boolean(),
+  /**
+   * Its name (or a rename's old name) has a control, invisible or bidirectional-text character,
+   * which could make it look like another name: the dialog shows it escaped
+   * (`hardenEscapePath`), and like a credential-looking file it is committed only when ticked on
+   * its own (`includeCredentials`).
+   */
+  oddName: z.boolean().default(false),
 });
 export type HardenHandoffChange = z.infer<typeof HardenHandoffChange>;
+
+/**
+ * Characters that can make one name look like another (final review of the fixes, minor 9), by
+ * code point: C0 and C1 controls and DEL, the soft hyphen, the Arabic letter mark, Hangul fillers,
+ * the Mongolian vowel separator, zero-width characters and direction marks, the line and
+ * paragraph separators and bidirectional embeddings and overrides, the word joiner and invisible
+ * operators and isolates, the byte-order mark, and the interlinear annotation characters.
+ */
+const ODD_NAME_RANGES: readonly (readonly [number, number])[] = [
+  [0x0000, 0x001f],
+  [0x007f, 0x009f],
+  [0x00ad, 0x00ad],
+  [0x061c, 0x061c],
+  [0x115f, 0x1160],
+  [0x180e, 0x180e],
+  [0x200b, 0x200f],
+  [0x2028, 0x202e],
+  [0x2060, 0x206f],
+  [0x3164, 0x3164],
+  [0xfeff, 0xfeff],
+  [0xffa0, 0xffa0],
+  [0xfff9, 0xfffb],
+];
+
+function oddChar(ch: string): boolean {
+  const code = ch.codePointAt(0) ?? 0;
+  return ODD_NAME_RANGES.some(([low, high]) => code >= low && code <= high);
+}
+
+/** Whether a path has a character `hardenEscapePath` shows escaped. */
+export function hardenOddPathName(path: string): boolean {
+  return [...path].some(oddChar);
+}
+
+/** A path as the dialog shows it: every character `hardenOddPathName` finds, as `\u{…}`. */
+export function hardenEscapePath(path: string): string {
+  return [...path]
+    .map((ch) =>
+      oddChar(ch)
+        ? `\\u{${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}}`
+        : ch,
+    )
+    .join("");
+}
 
 /**
  * `POST …/handoff/changes { to }`: every path a `wip:` commit could take (untracked files
@@ -135,10 +196,10 @@ export type ListHardenHandoffChanges = z.infer<typeof ListHardenHandoffChanges>;
  * unless `uncommitted: "commit"`, and then only with the listing the person confirmed: its
  * `fingerprint` (409 `changes_changed` when the working tree no longer matches it, and the dialog
  * lists again) and `paths`, exactly the paths to commit, every one of them in the listing. A path
- * that looks like a credential file is committed only when it is also in `includeCredentials`
- * (ticked one by one). Listed paths that aren't committed stay uncommitted in the old workspace,
- * which the archive rule then keeps. `fingerprint` given with nothing to commit still has to
- * match, so a listing that changed under the dialog is shown again.
+ * that looks like a credential file, or has an odd name, is committed only when it is also in
+ * `includeCredentials` (ticked one by one). Listed paths that aren't committed stay uncommitted in
+ * the old workspace, which the archive rule then keeps. `fingerprint` given with nothing to
+ * commit still has to match, so a listing that changed under the dialog is shown again.
  */
 export const StartHardenHandoff = z.object({
   to: ProjectExecutionBackend,
@@ -170,8 +231,12 @@ export type HardenHandoffResult = z.infer<typeof HardenHandoffResult>;
  * through `HardenRunnerCommands`): `harden.git.changes` lists every uncommitted path with a
  * fingerprint of the paths, their states and their contents; `harden.git.wip` lists again, refuses
  * with `changes_changed` unless the fingerprint still matches, and commits exactly `paths` (a
- * rename's old path with it), literal paths only, without the repository's commit hooks, which
- * could add files.
+ * rename's old path with it), literal paths only, and checks the commit holds no other path.
+ * `harden.git.handoffPush` is the handoff's push of a session on this computer (the home runner
+ * only: the server refuses it for any other runner, whose pushes go through the push rule). Every
+ * git process of these three runs with no hook of the repository's (an empty hooks path), so no
+ * `pre-commit`, `post-commit`, `post-index-change` or `pre-push` hook can add files or act on the
+ * app's behalf (final review of the fixes, minor 7).
  */
 export const HardenHandoffRunnerCommands = [
   z.object({ name: z.literal("harden.git.changes"), cwd: z.string() }),
@@ -181,6 +246,13 @@ export const HardenHandoffRunnerCommands = [
     message: z.string().min(1).max(500),
     paths: z.array(ChangePath).min(1).max(HARDEN_HANDOFF_CHANGES_MAX),
     fingerprint: HardenHandoffFingerprint,
+  }),
+  z.object({
+    name: z.literal("harden.git.handoffPush"),
+    cwd: z.string(),
+    /** The session's own branch, pushed to `origin` under the same name; never forced. */
+    branch: z.string().min(1).max(255),
+    setUpstream: z.boolean().optional(),
   }),
 ] as const;
 
@@ -192,6 +264,7 @@ export const HardenHandoffRunnerCommandResults = {
     fingerprint: HardenHandoffFingerprint,
   }),
   "harden.git.wip": z.object({ commit: z.string().max(64).nullable() }),
+  "harden.git.handoffPush": z.object({ remote: z.string(), branch: z.string() }),
 } as const;
 
 /** `<home>/harden-handoffs.json` (mode 0600): which session continues which. Ids and names only. */
@@ -212,8 +285,10 @@ export const HardenHandoffsFile = z.object({
     .max(10_000),
   /**
    * Handoffs whose new session was being started (final review, minor 16), written before the
-   * start is asked: a server that stops in the middle finds the new session by its title and
-   * time after a restart, or knows there is none. A file from before reads as none.
+   * start is asked: a server that stops in the middle knows after a restart which session the
+   * start made, or that it made none. The start is correlated by `id` (final review of the
+   * fixes, minor 11): the server's own start step writes `to` the moment the new session exists,
+   * before it runs, so no guess by title or time is made. A file from before reads as none.
    */
   starting: z
     .array(
@@ -224,6 +299,10 @@ export const HardenHandoffsFile = z.object({
         /** The new session's title, as the start is asked for it. */
         title: z.string().max(300),
         at: Timestamp,
+        /** This start's own random id. Absent in a file from before: then nothing is paired. */
+        id: z.string().min(8).max(100).optional(),
+        /** The session the start made, written as soon as it exists. */
+        to: Id.optional(),
       }),
     )
     .max(100)
@@ -259,8 +338,18 @@ export const HARDEN_HANDOFF_TEXT = {
   listed: "Nothing has changed yet.",
   changesChanged: "The files changed since they were listed: check the list again.",
   credentialLeftOut: "Looks like a credential file: left out unless you tick it.",
+  oddNameLeftOut:
+    "Its name has invisible or control characters (shown escaped): left out unless you tick it.",
+  symlink: "A symbolic link: the commit takes the link, not the file it points at.",
+  submodule: "A submodule: only the commit it points at is committed, not its files.",
+  repository:
+    "A folder that is a git repository of its own: only its commit id is committed, not its files.",
   leftOutStay:
-    "Files you leave out stay uncommitted in this session's workspace, which is then kept rather than deleted. The commit holds exactly the ticked files; the repository's commit hooks don't run for it.",
+    "Files you leave out stay uncommitted in this session's workspace, which is then kept rather than deleted. The commit holds exactly the ticked files; no git hook of the repository runs for it (commit or push).",
+  bookUnreadable:
+    "The handoffs file (harden-handoffs.json in the app's home) couldn't be read, so no handoff starts and every session it names is held read-only until it is fixed or removed on the computer running the app and the app is restarted.",
+  abandoned:
+    "The new session didn't start within 30 minutes, so it was stopped and this session stays usable.",
   fromSandbox:
     "This session ran in a sandbox: its branch's code and the brief were written by an agent there. They come to this computer as they are, so read them before running anything they add (scripts, setup commands, hooks).",
 } as const;

@@ -1,5 +1,6 @@
 import type { RunnerCommand, RunnerCommandOf, RunnerRecord } from "@codeden/contracts";
 import type { RunnerClient } from "../../runner/client";
+import { ServiceError } from "../../services/errors";
 import { brokeredCredential } from "./injection/github";
 
 /**
@@ -68,6 +69,18 @@ export function hardenRunnerHooks(
         ?.handshake(record, client)
         .catch(() => undefined) ?? Promise.resolve(),
     command: (command, client, timeoutMs) => {
+      // The handoff's push for this computer (hooks off, the person's own git setup) is the home
+      // runner's only: any other runner pushes through the push rule (final review of the
+      // fixes, minor 7).
+      if (command.name === "harden.git.handoffPush") {
+        return Promise.reject(
+          new ServiceError(
+            403,
+            "sandbox_push_refused",
+            "This runner pushes only through the push rule",
+          ),
+        );
+      }
       if (CARRIED.has(command)) return undefined;
       const handlers = HANDLERS.get(hub);
       if (!handlers) return undefined;

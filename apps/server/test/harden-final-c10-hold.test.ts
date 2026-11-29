@@ -148,7 +148,18 @@ describe("a restart while the new session starts (minor 16)", () => {
           done: false,
         },
       ],
-      starting: [{ from: oldD, fromBackend: "fake-sandbox", toBackend: "local", title, at: since }],
+      starting: [
+        // The start step wrote its new session's id by the start's own id (fixes, minor 11).
+        {
+          from: oldD,
+          fromBackend: "fake-sandbox",
+          toBackend: "local",
+          title,
+          at: since,
+          id: "start-dddddddd",
+          to: newE,
+        },
+      ],
     });
     await made.recovered;
     const repo = services().sessionRepo;
@@ -159,7 +170,7 @@ describe("a restart while the new session starts (minor 16)", () => {
     // C's new session never existed: C is usable as it was.
     expect(made.holds(oldC)).toBeNull();
     expect(repo.get(oldC).archivedAt).toBeNull();
-    // D's start was asked for but never recorded: its new session is found and it completes.
+    // D's start was asked for but never recorded: the session its note names completes it.
     expect(made.holds(oldD)?.code).toBe("handed_off");
     expect((await made.options(newE)).continuedFrom?.sessionId).toBe(oldD);
     expect(repo.get(oldD).archivedAt).not.toBeNull();

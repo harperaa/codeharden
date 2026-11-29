@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type HardenHandoffChanges,
@@ -115,6 +115,36 @@ describe("the wip: commit takes exactly the confirmed paths (P-W1)", () => {
     const status = git(cwd, "status", "--porcelain", "--untracked-files=all");
     expect(status).toContain("?? .env");
     expect(status).toContain("?? id_ed25519");
+  });
+
+  it("the fixes' probe: hooks in the clone add nothing; odd names wait for their own tick", async () => {
+    const { id, cwd, branch, bare } = await sandboxed();
+    writeFileSync(join(cwd, "app.txt"), "v2\n");
+    writeFileSync(join(cwd, ".env"), "API_KEY=fake-not-a-real-key\n");
+    const odd = `notes${String.fromCharCode(0x202e)}txt.sh`;
+    writeFileSync(join(cwd, odd), "odd\n");
+    const hooks = join(cwd, ".git", "hooks");
+    mkdirSync(hooks, { recursive: true });
+    // The review's probe: a post-commit hook that amends the unticked `.env` into the commit.
+    writeFileSync(
+      join(hooks, "post-commit"),
+      "#!/bin/sh\ngit add .env && git commit -q --amend --no-edit --no-verify\n",
+      { mode: 0o755 },
+    );
+    writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const listed = await list(id);
+    const oddFile = listed.files.find((f) => f.path === odd);
+    expect(oddFile).toMatchObject({ oddName: true, credential: false });
+    await expect(handoffs().start(id, commit(listed, ["app.txt", odd]))).rejects.toMatchObject({
+      code: "credential_unconfirmed",
+    });
+    await expect(handoffs().start(id, commit(listed, ["app.txt"]))).rejects.toMatchObject({
+      code: "handoff_start_failed",
+    });
+    expect(committedFiles(cwd)).toEqual(["app.txt"]);
+    const pushed = git(bare, "ls-tree", "-r", "--name-only", `refs/heads/${branch}`).split("\n");
+    expect(pushed).not.toContain(".env");
+    expect(git(cwd, "status", "--porcelain", "--untracked-files=all")).toContain("?? .env");
   });
 
   it("a ticked credential file goes in; the others stay out", async () => {

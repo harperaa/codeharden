@@ -11,9 +11,23 @@ import { ApiRequestError } from "../http";
 /** The mock's uncommitted paths: an edit, a new file, and a `.env` left out by default. */
 const LISTING: HardenHandoffChanges = {
   files: [
-    { path: "src/checkout.test.ts", from: null, kind: "modified", credential: false },
-    { path: "src/fixtures/cart.json", from: null, kind: "untracked", credential: false },
-    { path: ".env", from: null, kind: "untracked", credential: true },
+    {
+      path: "src/checkout.test.ts",
+      from: null,
+      kind: "modified",
+      form: "file",
+      credential: false,
+      oddName: false,
+    },
+    {
+      path: "src/fixtures/cart.json",
+      from: null,
+      kind: "untracked",
+      form: "file",
+      credential: false,
+      oddName: false,
+    },
+    { path: ".env", from: null, kind: "untracked", form: "file", credential: true, oddName: false },
   ],
   truncated: false,
   fingerprint: "c".repeat(64),

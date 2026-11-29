@@ -2,6 +2,8 @@ import {
   HARDEN_HANDOFF_TEXT,
   type HardenHandoffChange,
   type HardenHandoffChanges,
+  hardenEscapePath,
+  hardenOddPathName,
   type StartHardenHandoff,
 } from "@codeden/contracts";
 import { isSecretPath } from "@codeden/providers";
@@ -20,11 +22,41 @@ import { type RunnerPort, runnerErrorCode } from "../../../services/runner-port"
 /** A private key named like ssh-keygen's output (`id_<type>`), not its `.pub`. */
 const SSH_KEY_NAME = /^id_[a-z0-9_-]+$/i;
 
+/**
+ * More credential-looking names (final review of the fixes, minor 9), in any folder and any
+ * case: direnv's `.envrc`, Apple's `.p8` keys, PuTTY's `.ppk`, Terraform's variables and state,
+ * `.pgpass`, a kube config, service-account and Firebase admin keys, Vault's token, armoured
+ * PGP keys (`.asc`), `.netrc`, `.npmrc` and `.pypirc`, keystores and `.htpasswd`.
+ */
+const MORE_CREDENTIAL_NAMES = [
+  /^\.envrc$/i,
+  /\.p8$/i,
+  /\.ppk$/i,
+  /\.tfvars(\.json)?$/i,
+  /\.tfstate(\.backup)?$/i,
+  /^\.pgpass$/i,
+  /^\.vault-token$/i,
+  /\.asc$/i,
+  /service[-_]?account.*\.json$/i,
+  /^firebase-adminsdk.*\.json$/i,
+  /^_?\.netrc$/i,
+  /^\.npmrc$/i,
+  /^\.pypirc$/i,
+  /\.(jks|keystore|kdbx)$/i,
+  /^\.htpasswd$/i,
+];
+
+/** A kube config: `.kube/config`, in any folder. */
+const KUBE_CONFIG = /(^|\/)\.kube\/config$/i;
+
 /** Whether `path`'s name looks like a credential file's. */
 export function hardenLooksLikeCredential(path: string): boolean {
-  if (isSecretPath(path)) return true;
-  const base = path.replace(/\\/g, "/").split("/").pop() ?? "";
-  return SSH_KEY_NAME.test(base);
+  const normal = path.replace(/\\/g, "/");
+  if (isSecretPath(normal) || isSecretPath(normal.toLowerCase())) return true;
+  const base = normal.split("/").pop() ?? "";
+  if (SSH_KEY_NAME.test(base)) return true;
+  if (KUBE_CONFIG.test(normal)) return true;
+  return MORE_CREDENTIAL_NAMES.some((pattern) => pattern.test(base));
 }
 
 /** The session's uncommitted paths, listed by its runner, credential-looking ones marked. */
@@ -44,8 +76,10 @@ export async function readChanges(
     });
   const files: HardenHandoffChange[] = listed.files.map((f) => ({
     ...f,
+    form: f.form ?? "file",
     credential:
       hardenLooksLikeCredential(f.path) || (f.from ? hardenLooksLikeCredential(f.from) : false),
+    oddName: hardenOddPathName(f.path) || (f.from ? hardenOddPathName(f.from) : false),
   }));
   return { files, truncated: listed.truncated, fingerprint: listed.fingerprint, woke };
 }
@@ -87,6 +121,12 @@ export function confirmedPaths(changes: HardenHandoffChanges, req: StartHardenHa
     if (change.credential && !ticked.has(path)) {
       throw badRequest(
         `${path} looks like a credential file: it is committed only when ticked on its own`,
+        "credential_unconfirmed",
+      );
+    }
+    if (change.oddName && !ticked.has(path)) {
+      throw badRequest(
+        `${hardenEscapePath(path)} has invisible or control characters in its name: it is committed only when ticked on its own`,
         "credential_unconfirmed",
       );
     }

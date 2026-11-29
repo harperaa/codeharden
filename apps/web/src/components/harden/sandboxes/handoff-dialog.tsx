@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { useClient } from "@/lib/api";
 import { ApiRequestError } from "@/lib/api/http";
-import { defaultTicks, HandoffChangesList } from "./handoff-changes";
+import { defaultTicks, HandoffChangesList, needsOwnTick } from "./handoff-changes";
 import { handoffKey, useHandoffOptions } from "./handoff-menu";
 import { placementKeys } from "./use-placements";
 
@@ -119,7 +119,7 @@ export function HandoffDialog({
         uncommitted: "commit",
         fingerprint: changes.fingerprint,
         paths: paths.map((f) => f.path),
-        includeCredentials: paths.filter((f) => f.credential).map((f) => f.path),
+        includeCredentials: paths.filter((f) => needsOwnTick(f)).map((f) => f.path),
       });
     });
 

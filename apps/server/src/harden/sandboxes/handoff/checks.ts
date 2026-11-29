@@ -132,6 +132,24 @@ export class HandoffChecks {
       : undefined;
   }
 
+  /**
+   * Push the session's branch for the handoff, never forced. From a sandbox it is upstream's
+   * `git.push`, which the push rule turns into `harden.git.push` (C6): a git folder that runs no
+   * hook of the clone's. On this computer it is `harden.git.handoffPush`: the person's own git
+   * setup, with no hook of the repository's (final review of the fixes, minor 7).
+   */
+  async push(runner: RunnerPort, project: Project, cwd: string, branch: string, ms: number) {
+    if (!isRemoteRunner(runner)) {
+      await runner.request({ name: "harden.git.handoffPush", cwd, branch, setUpstream: true }, ms);
+      return;
+    }
+    const credential = await this.credential(runner, project);
+    await runner.request(
+      { name: "git.push", cwd, branch, setUpstream: true, ...(credential ? { credential } : {}) },
+      ms,
+    );
+  }
+
   /** Every value the brief must not carry: the stored sandbox keys and the GitHub token. */
   async known(): Promise<string[]> {
     const github = await this.deps.services.github.auth.token().catch(() => null);

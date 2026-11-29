@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { createReadStream } from "node:fs";
+import { lstat, readlink } from "node:fs/promises";
+import { devNull } from "node:os";
 import { join } from "node:path";
 import {
   HARDEN_HANDOFF_CHANGES_MAX,
   type HardenHandoffChangeKind,
+  type HardenHandoffPathForm,
   type HardenRunnerChange,
   type RunnerCommandOf,
   type RunnerCommandResult,
@@ -12,29 +15,49 @@ import { CommandError } from "../errors";
 import { git, gitText, splitNul } from "../git/exec";
 
 /**
- * A handoff's `wip:` commit (`docs/codeharden-cloud-sandboxes.md` C10, final review I-E). The
- * person sees every path the commit would take and confirms a list; the commit takes exactly that
- * list, never `git add -A` of the whole tree:
+ * A handoff's `wip:` commit and push (`docs/codeharden-cloud-sandboxes.md` C10, final review
+ * I-E). The person sees every path the commit would take and confirms a list; the commit takes
+ * exactly that list, never `git add -A` of the whole tree:
  * - `harden.git.changes` lists every uncommitted path (untracked ones included, ignored ones
  *   never) with a fingerprint of the paths, their states and their contents;
  * - `harden.git.wip` lists again and refuses (`changes_changed`) when the fingerprint differs, so
  *   a file that changed between the listing and the commit is shown again; then it stages and
  *   commits only the given paths (with `--only`, so nothing staged before goes along), as literal
- *   paths (no glob or pathspec magic), without the repository's commit hooks, which could add
- *   files.
+ *   paths (no glob or pathspec magic) read from stdin, never from the command line, and checks
+ *   that the commit holds no other path (undone and refused otherwise);
+ * - `harden.git.handoffPush` pushes a session's branch on this computer.
+ *
+ * Every git process here runs with an empty hooks path and no file-system monitor (final review
+ * of the fixes, minor 7): `--no-verify` skips only `pre-commit` and `commit-msg`, and a
+ * `prepare-commit-msg`, `post-commit`, `post-index-change`, `reference-transaction` or `pre-push`
+ * hook, or a `core.fsmonitor` command, could otherwise add files to the commit or act on the
+ * app's behalf.
  */
 
 const COMMIT_MS = 5 * 60_000;
+const PUSH_MS = 5 * 60_000;
 
-/** A file's content state for the fingerprint: its bytes' hash, a link's target, or absent. */
-function contentOf(top: string, path: string): string {
+/** No hook and no file-system monitor of the repository's runs for this one git process. */
+const NO_HOOKS = ["-c", `core.hooksPath=${devNull}`, "-c", "core.fsmonitor=false"];
+
+const quiet = (cwd: string, args: string[], opts?: Parameters<typeof git>[2]) =>
+  git(cwd, [...NO_HOOKS, ...args], opts);
+
+/** A file's content state for the fingerprint: its bytes' hash (read by stream), a link's target. */
+async function contentOf(top: string, path: string): Promise<string> {
   const full = join(top, path);
   try {
-    const stat = lstatSync(full);
-    if (stat.isSymbolicLink()) return `link:${readlinkSync(full)}`;
-    if (stat.isFile())
-      return `file:${createHash("sha256").update(readFileSync(full)).digest("hex")}`;
-    return `other:${stat.mode}`;
+    const stat = await lstat(full);
+    if (stat.isSymbolicLink()) return `link:${await readlink(full)}`;
+    if (!stat.isFile()) return `other:${stat.mode}`;
+    const hash = createHash("sha256");
+    await new Promise<void>((resolve, reject) => {
+      const stream = createReadStream(full);
+      stream.on("data", (chunk) => hash.update(chunk));
+      stream.once("error", reject);
+      stream.once("end", () => resolve());
+    });
+    return `file:${hash.digest("hex")}`;
   } catch {
     return "absent";
   }
@@ -49,6 +72,14 @@ function kindOf(entry: string, xy: string): HardenHandoffChangeKind {
   return "modified";
 }
 
+/** A tracked entry's form from git status's `<sub>` field and its modes. */
+function trackedForm(sub: string, modes: string[]): HardenHandoffPathForm {
+  if (sub.startsWith("S")) return "submodule";
+  if (modes.includes("160000")) return "submodule";
+  if (modes.includes("120000")) return "symlink";
+  return "file";
+}
+
 interface Listed {
   top: string;
   files: HardenRunnerChange[];
@@ -58,8 +89,10 @@ interface Listed {
 
 /** Every uncommitted path of the repository `cwd` is in, relative to its top folder. */
 async function list(cwd: string): Promise<Listed> {
-  const top = await gitText(cwd, ["rev-parse", "--show-toplevel"]);
-  const out = await git(top, ["status", "--porcelain=v2", "-z", "--untracked-files=all"]);
+  const top = (
+    await quiet(cwd, ["rev-parse", "--show-toplevel"]).then((r) => r.stdout.toString("utf8"))
+  ).trim();
+  const out = await quiet(top, ["status", "--porcelain=v2", "-z", "--untracked-files=all"]);
   const fields = splitNul(out.stdout);
   const all: { change: HardenRunnerChange; line: string }[] = [];
   for (let i = 0; i < fields.length; i++) {
@@ -68,38 +101,58 @@ async function list(cwd: string): Promise<Listed> {
     let path = "";
     let from: string | null = null;
     let xy = "";
+    let form: HardenHandoffPathForm = "file";
     if (entry === "1") {
       const parts = line.split(" ");
       xy = parts[1] ?? "";
+      form = trackedForm(parts[2] ?? "", parts.slice(3, 6));
       path = parts.slice(8).join(" ");
     } else if (entry === "2") {
       const parts = line.split(" ");
       xy = parts[1] ?? "";
+      form = trackedForm(parts[2] ?? "", parts.slice(3, 6));
       path = parts.slice(9).join(" ");
       from = fields[i + 1] ?? null;
       i++;
     } else if (entry === "u") {
       const parts = line.split(" ");
       xy = parts[1] ?? "";
+      form = trackedForm(parts[2] ?? "", parts.slice(3, 7));
       path = parts.slice(10).join(" ");
     } else if (entry === "?") {
       path = line.slice(2);
+      // With every untracked file listed, only a repository of its own shows as a folder.
+      if (path.endsWith("/")) form = "repository";
     } else {
       continue;
     }
     if (!path) continue;
-    all.push({ change: { path, from, kind: kindOf(entry, xy) }, line: `${line}\0${from ?? ""}` });
+    all.push({
+      change: { path, from, kind: kindOf(entry, xy), form },
+      line: `${line}\0${from ?? ""}`,
+    });
   }
   all.sort((a, b) => (a.change.path < b.change.path ? -1 : a.change.path > b.change.path ? 1 : 0));
   const hash = createHash("sha256");
+  // Counted before anything is read (final review of the fixes, minor 13): a listing that is
+  // too long is refused anyway, so its files aren't hashed.
+  const truncated = all.length > HARDEN_HANDOFF_CHANGES_MAX;
   for (const { change, line } of all) {
-    hash.update(`${line}\0${contentOf(top, change.path)}\n`);
+    if (truncated) {
+      hash.update(`${line}\n`);
+      continue;
+    }
+    if (change.form === "file") {
+      const stat = await lstat(join(top, change.path)).catch(() => null);
+      if (stat?.isSymbolicLink()) change.form = "symlink";
+    }
+    hash.update(`${line}\0${await contentOf(top, change.path)}\n`);
   }
   hash.update(`count:${all.length}`);
   return {
     top,
     files: all.slice(0, HARDEN_HANDOFF_CHANGES_MAX).map((a) => a.change),
-    truncated: all.length > HARDEN_HANDOFF_CHANGES_MAX,
+    truncated,
     fingerprint: hash.digest("hex"),
   };
 }
@@ -110,6 +163,14 @@ export async function hardenGitChanges(
   const { files, truncated, fingerprint } = await list(cmd.cwd);
   return { files, truncated, fingerprint };
 }
+
+/** Paths for `--pathspec-from-file=- --pathspec-file-nul`, never on the command line. */
+const pathspecInput = (paths: string[]) => Buffer.from(paths.map((p) => `${p}\0`).join(""));
+
+const PATHSPEC_STDIN = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+
+/** A committed path as `diff-tree` names it (a folder's trailing slash dropped). */
+const bare = (path: string) => path.replace(/\/+$/, "");
 
 export async function hardenGitWip(
   cmd: RunnerCommandOf<"harden.git.wip">,
@@ -136,14 +197,80 @@ export async function hardenGitWip(
   const spec = [...paths];
   // Untracked files are added first (a commit of given paths takes tracked ones only); a path
   // that is gone from the tree (a deletion, a rename's old name) is taken by the commit itself.
-  const present = spec.filter((path) => contentOf(now.top, path) !== "absent");
-  if (present.length > 0) {
-    await git(now.top, ["--literal-pathspecs", "add", "-A", "--", ...present]);
+  const present: string[] = [];
+  for (const path of spec) {
+    if ((await contentOf(now.top, path)) !== "absent") present.push(path);
   }
-  await git(
+  if (present.length > 0) {
+    await quiet(now.top, ["--literal-pathspecs", "add", "-A", ...PATHSPEC_STDIN], {
+      input: pathspecInput(present),
+    });
+  }
+  const before = await quiet(now.top, ["rev-parse", "--verify", "-q", "HEAD"], {
+    okCodes: [0, 1],
+  }).then((r) => (r.code === 0 ? r.stdout.toString("utf8").trim() : null));
+  await quiet(
     now.top,
-    ["--literal-pathspecs", "commit", "--only", "--no-verify", "-q", "-F", "-", "--", ...spec],
-    { input: cmd.message, timeoutMs: COMMIT_MS },
+    [
+      "--literal-pathspecs",
+      "commit",
+      "--only",
+      "--no-verify",
+      "-q",
+      "-m",
+      cmd.message,
+      ...PATHSPEC_STDIN,
+    ],
+    { input: pathspecInput(spec), timeoutMs: COMMIT_MS },
   );
-  return { commit: await gitText(now.top, ["rev-parse", "HEAD"]) };
+  const commit = await gitText(now.top, ["rev-parse", "HEAD"]);
+  // The commit holds the confirmed paths and nothing else, or it is undone and refused.
+  const tree = await quiet(now.top, [
+    "diff-tree",
+    "--no-commit-id",
+    "--name-only",
+    "-r",
+    "-z",
+    "--root",
+    "--no-renames",
+    commit,
+  ]);
+  const allowed = new Set(spec.map(bare));
+  const extra = splitNul(tree.stdout).filter((p) => p && !allowed.has(bare(p)));
+  const parent = await quiet(now.top, ["rev-parse", "--verify", "-q", `${commit}^`], {
+    okCodes: [0, 1],
+  }).then((r) => (r.code === 0 ? r.stdout.toString("utf8").trim() : null));
+  if (extra.length > 0 || parent !== before) {
+    if (before) await quiet(now.top, ["reset", "--soft", before]);
+    else await quiet(now.top, ["update-ref", "-d", "HEAD"]);
+    throw new CommandError(
+      "wip_unexpected",
+      extra.length > 0
+        ? `The wip: commit held ${extra.length} path(s) that weren't confirmed, so it was undone`
+        : "The wip: commit wasn't made on the branch's last commit, so it was undone",
+    );
+  }
+  return { commit };
+}
+
+/**
+ * The handoff's push of a session on this computer: its branch to `origin` under the same name,
+ * never forced, with the person's own git setup for the credential (as upstream's push) but no
+ * hook of the repository's.
+ */
+export async function hardenHandoffPush(
+  cmd: RunnerCommandOf<"harden.git.handoffPush">,
+): Promise<RunnerCommandResult<"harden.git.handoffPush">> {
+  const { branch } = cmd;
+  const valid = await quiet(cmd.cwd, ["check-ref-format", "--branch", branch], {
+    okCodes: [0, 1, 128],
+  });
+  if (valid.code !== 0 || branch.startsWith("-")) {
+    throw new CommandError("bad_branch", "Not a branch name this push takes");
+  }
+  const args = ["push"];
+  if (cmd.setUpstream !== false) args.push("-u");
+  args.push("origin", `refs/heads/${branch}:refs/heads/${branch}`);
+  await quiet(cmd.cwd, args, { timeoutMs: PUSH_MS });
+  return { remote: "origin", branch };
 }

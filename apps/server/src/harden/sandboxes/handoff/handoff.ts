@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   HARDEN_HANDOFF_TEXT,
   type HardenHandoffChanges,
@@ -21,7 +22,7 @@ import { HandoffBook } from "./book";
 import { hardenHandoffBrief } from "./brief";
 import { commitConfirmed, confirmedPaths, readChanges } from "./changes";
 import { HandoffChecks } from "./checks";
-import { recoverHandoffs, type Settled } from "./recover";
+import { concludeHandoff, recoverHandoffs, type Settled } from "./recover";
 import { newSessionTitle, startContinuation } from "./start-new";
 
 const BUSY = new Set<Session["status"]>(["created", "queued", "starting", "running", "waiting"]);
@@ -85,6 +86,7 @@ export class HardenHandoffs {
       inFlight: this.inFlight,
       settle: (id, ms) => this.settle(id, ms),
       finish: (source, record) => this.finish(source, record),
+      conclude: (source, record, outcome) => this.conclude(source, record, outcome),
       log: deps.log,
     }).catch((error: unknown) => deps.log?.(`sandboxes: handoff recovery: ${errorMessage(error)}`));
   }
@@ -103,6 +105,10 @@ export class HardenHandoffs {
     }
     if (this.inFlight.has(sessionId)) {
       return { code: "handing_over", message: HARDEN_HANDOFF_TEXT.handingOver };
+    }
+    // An unreadable book fails closed for every session it names (final review of the fixes).
+    if (this.book.suspect(sessionId)) {
+      return { code: "handoffs_unreadable", message: HARDEN_HANDOFF_TEXT.bookUnreadable };
     }
     return null;
   }
@@ -196,19 +202,8 @@ export class HardenHandoffs {
       const committed = new Set(paths);
       const leftOut = changes.files.filter((f) => !committed.has(f.path)).length;
       const kept = wipCommitted ? " Its wip: commit is kept on the branch." : "";
-      const credential = await checks.credential(runner, project);
       try {
-        // A sandbox's push becomes `harden.git.push` through the push rule (C6); never forced.
-        await runner.request(
-          {
-            name: "git.push",
-            cwd,
-            branch,
-            setUpstream: true,
-            ...(credential ? { credential } : {}),
-          },
-          GIT_MS,
-        );
+        await checks.push(runner, project, cwd, branch, GIT_MS);
       } catch (error) {
         throw new ServiceError(
           502,
@@ -237,10 +232,14 @@ export class HardenHandoffs {
       const at = new Date().toISOString();
       // Noted before the start is asked, so a restart in its middle still finds the new session.
       const title = newSessionTitle(source, toLabel);
-      this.book.intend({ from: sessionId, fromBackend, toBackend: req.to, title, at });
+      // Its own id: the start step writes the new session's id here the moment it exists.
+      const id = randomUUID();
+      this.book.intend({ from: sessionId, fromBackend, toBackend: req.to, title, at, id });
       let newId: string;
       try {
-        newId = await startContinuation(services, source, project, req.to, toLabel, brief);
+        newId = await startContinuation(services, source, project, req.to, toLabel, brief, (to) =>
+          this.book.created(id, to),
+        );
       } catch (error) {
         this.book.settled(sessionId);
         throw new ServiceError(
@@ -271,11 +270,12 @@ export class HardenHandoffs {
         // Still starting (a clone, a setup command): the old one is held until it ran.
         release = false;
         void this.settle(newId, 30 * 60_000)
-          .then((late) =>
-            late === "started" ? this.finish(source, record) : this.book.drop(newId),
-          )
-          .catch((e: unknown) => this.deps.log?.(`sandboxes: handoff: ${errorMessage(e)}`))
-          .finally(() => this.inFlight.delete(sessionId));
+          .then((late) => this.conclude(source, record, late))
+          // Held until it is settled one way or the other: never two live sessions.
+          .then((done) => {
+            if (done) this.inFlight.delete(sessionId);
+          })
+          .catch((e: unknown) => this.deps.log?.(`sandboxes: handoff: ${errorMessage(e)}`));
       } else {
         await this.finish(source, record);
       }
@@ -295,6 +295,8 @@ export class HardenHandoffs {
 
   /** The refusals every step makes first, with nothing changed and nothing woken. */
   private async prepare(sessionId: string, to: ProjectExecutionBackend): Promise<Prepared> {
+    // A session held by a security notice about its sandbox's push hands nothing over (F1).
+    this.deps.sandboxes.holds?.assertNotHeld(sessionId);
     const { checks } = this;
     const source = this.deps.services.sessionRepo.get(sessionId);
     const project = checks.project(source);
@@ -366,6 +368,22 @@ export class HardenHandoffs {
     log?.(`sandboxes: session ${source.id} continues as ${record.to}; its workspace: ${kept}`);
   }
 
+  /** A handoff whose wait for its new session ended (`concludeHandoff`); true once settled. */
+  conclude(source: Session, record: HardenHandoffRecord, outcome: Settled): Promise<boolean> {
+    return concludeHandoff(
+      {
+        book: this.book,
+        stop: (id) => this.deps.services.sessions.stop(id),
+        settle: (id, ms) => this.settle(id, ms),
+        finish: (s, r) => this.finish(s, r),
+        log: this.deps.log,
+      },
+      source,
+      record,
+      outcome,
+    );
+  }
+
   /** `started`, `failed`, or `pending` when `ms` passed first. */
   private async settle(sessionId: string, ms: number): Promise<Settled> {
     const until = Date.now() + ms;
@@ -385,6 +403,7 @@ export class HardenHandoffs {
    */
   private blocked(source: Session, project: Project | null, ours = false): string | null {
     if (source.role !== "agent") return HARDEN_HANDOFF_TEXT.locked;
+    if (this.book.unreadable) return HARDEN_HANDOFF_TEXT.bookUnreadable;
     if (this.book.continuedAs(source.id)) return HARDEN_HANDOFF_TEXT.done;
     if (!ours && this.inFlight.has(source.id)) return HARDEN_HANDOFF_TEXT.inFlight;
     if (project?.kind !== "github") return HARDEN_HANDOFF_TEXT.notGithub;

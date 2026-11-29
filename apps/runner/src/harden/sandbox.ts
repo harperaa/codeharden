@@ -6,8 +6,9 @@ import {
   type SessionOptions,
 } from "@codeden/contracts";
 import type { RunnerCore } from "../commands";
+import { CommandError } from "../errors";
 import { checkSignIn, inspectGit } from "./checks";
-import { hardenGitChanges, hardenGitWip } from "./handoff-git";
+import { hardenGitChanges, hardenGitWip, hardenHandoffPush } from "./handoff-git";
 import { applyInstallScriptEnv, applyInstallScripts, INSTALL_SCRIPT_ENV } from "./install-scripts";
 import { hardenPush } from "./push";
 
@@ -114,6 +115,7 @@ type HardenSandboxCommand = RunnerCommandOf<
   | "harden.network"
   | "harden.git.changes"
   | "harden.git.wip"
+  | "harden.git.handoffPush"
 >;
 
 /** The fork's sandbox commands (one `case` group in `commands.ts`). */
@@ -156,6 +158,15 @@ export async function executeHardenSandbox(
       return hardenGitChanges(command);
     case "harden.git.wip":
       return hardenGitWip(command);
+    case "harden.git.handoffPush":
+      // The person's own computer only: a sandbox's runner pushes through the push rule (§9.5).
+      if (state.userHome) {
+        throw new CommandError(
+          "not_allowed",
+          "A sandbox's runner pushes only with harden.git.push",
+        );
+      }
+      return hardenHandoffPush(command);
   }
 }
 
