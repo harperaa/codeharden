@@ -99,19 +99,23 @@ describe("the compute ledger's rows", () => {
 });
 
 describe("the price table", () => {
-  it("is dated and sourced, one row per backend", () => {
+  it("is dated and sourced, one row per backend and region", () => {
     for (const row of HARDEN_SANDBOX_PRICES) expect(HardenSandboxPrice.parse(row)).toEqual(row);
-    const backends = HARDEN_SANDBOX_PRICES.map((p) => p.backend);
-    expect(new Set(backends).size).toBe(backends.length);
+    const keys = HARDEN_SANDBOX_PRICES.flatMap((p) =>
+      (p.regions ?? ["*"]).map((region) => `${p.backend}/${region}`),
+    );
+    expect(new Set(keys).size).toBe(keys.length);
     expect(hardenSandboxPrice("cloudflare-sandbox", null)).toBeNull();
   });
 
-  it("is per region: a region no row covers has no price, the provider's default included", () => {
+  it("is per region: a region no row covers has no price; the provider's default is its own region", () => {
     expect(hardenSandboxPrice("fake-sandbox", null)).not.toBeNull();
     expect(hardenSandboxPrice("fake-sandbox", "anywhere")).not.toBeNull();
     expect(hardenSandboxPrice("vercel-sandbox", "iad1")?.regions).toEqual(["iad1"]);
-    expect(hardenSandboxPrice("vercel-sandbox", "fra1")).toBeNull();
-    expect(hardenSandboxPrice("vercel-sandbox", null)).toBeNull();
+    expect(hardenSandboxPrice("vercel-sandbox", "fra1")?.activeCpuHourUsd).toBe(0.184);
+    expect(hardenSandboxPrice("vercel-sandbox", "nowhere1")).toBeNull();
+    // Vercel's default region is iad1 (C7), so "the provider's default" is priced as iad1.
+    expect(hardenSandboxPrice("vercel-sandbox", null)?.regions).toEqual(["iad1"]);
   });
 
   it("prices usage: active CPU, memory GB-hours, transfer and a creation", () => {
@@ -154,6 +158,7 @@ describe("the spending cap", () => {
     expect(CloudBackendSettings.safeParse({ ...before, monthlyCapUsd: 0 }).success).toBe(false);
     // The waiting stop came with the review fixes: an older file gets its default.
     expect(parsed.waitingStopMinutes).toBe(HARDEN_DEFAULT_WAITING_STOP_MINUTES);
+    expect(HARDEN_DEFAULT_WAITING_STOP_MINUTES).toBe(5);
     expect(CloudBackendSettings.safeParse({ ...before, waitingStopMinutes: 2 }).success).toBe(
       false,
     );

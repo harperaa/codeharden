@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type CloudBackendId,
   type CloudCapabilities,
   type HardenBackendSpend,
   hardenSandboxPrice,
@@ -34,18 +35,28 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const SIZE: SandboxSize = { id: "m", label: "2 vCPU", vcpus: 2, memoryMb: 4096 };
 
-/** A driver that answers nothing of its own: it is priced and placed like Vercel in `iad1`. */
-function regionPricedDriver(get: () => Promise<never>): CloudSandboxDriver {
+/**
+ * A driver that answers nothing but its regions and, when given, its own estimate; every call
+ * to the provider fails (`get` as a provider that can't be reached).
+ */
+function regionPricedDriver(
+  id: CloudBackendId,
+  regions: string[],
+  estimate: (region: string | null) => number | null,
+): CloudSandboxDriver {
   const capabilities = {
     ...DEFAULT_FAKE_CAPABILITIES,
     sizes: [SIZE],
-    regions: [{ id: "iad1", label: "Washington, D.C." }],
+    regions: regions.map((r) => ({ id: r, label: r })),
   } satisfies CloudCapabilities;
   const nothing = async () => {
     throw new Error("not scripted");
   };
+  const get = async (): Promise<never> => {
+    throw new Error("the provider can't be reached");
+  };
   return {
-    id: "vercel-sandbox",
+    id,
     label: "Region-priced test backend",
     description: null,
     credentials: [],
@@ -64,7 +75,7 @@ function regionPricedDriver(get: () => Promise<never>): CloudSandboxDriver {
       throw new Error("not scripted");
     },
     runnerHome: () => "/home/runner",
-    hourlyEstimateUsd: () => null,
+    hourlyEstimateUsd: (_size, region) => estimate(region),
   };
 }
 
@@ -75,8 +86,10 @@ describe("F3: a run whose usage went unread on a region-priced backend (P4)", ()
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-  it("is booked in its region, so it is bounded and the month still counts", async () => {
-    const start = new Date(2026, 0, 15, 9, 0).getTime();
+  const start = new Date(2026, 0, 15, 9, 0).getTime();
+
+  /** An hour-long run of `backend` booked after its provider couldn't be read; its month. */
+  async function unreadHour(backend: CloudExecutionBackend) {
     let now = start;
     const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
     const ledger = new ComputeLedger({
@@ -84,14 +97,6 @@ describe("F3: a run whose usage went unread on a region-priced backend (P4)", ()
       timezone: zone,
       now: () => now,
     });
-    // The trap: there is no price for "the provider's default", only for iad1.
-    expect(hardenSandboxPrice("vercel-sandbox", null)).toBeNull();
-    const backend = new CloudExecutionBackend(
-      regionPricedDriver(async () => {
-        throw new Error("the provider can't be reached");
-      }),
-      { fake: false, installId: "i-1", settings: () => ({ region: "iad1", sizeId: null }) },
-    );
     const booking = new UsageBooking({
       ledger,
       notes: () => null,
@@ -100,13 +105,37 @@ describe("F3: a run whose usage went unread on a region-priced backend (P4)", ()
     });
     now = start + HOUR;
     await booking.finish(backend, "box-1", undefined, undefined, { since: start });
-    const counted = ledger.capMonth("vercel-sandbox");
-    expect(counted.uncountable).toBeNull();
+    return ledger.capMonth(backend.id);
+  }
+
+  it("is bounded at its own region's price, not the provider default's", async () => {
+    // gru1 costs more than iad1, which "the provider's default" is priced as: booked without
+    // its region, the run would count for less than it can have cost.
+    const backend = new CloudExecutionBackend(
+      regionPricedDriver("vercel-sandbox", ["iad1", "gru1"], () => null),
+      { fake: false, installId: "i-1", settings: () => ({ region: "gru1", sizeId: null }) },
+    );
+    const gru1 = hardenSandboxPrice("vercel-sandbox", "gru1");
     const iad1 = hardenSandboxPrice("vercel-sandbox", "iad1");
-    if (!iad1) throw new Error("no iad1 row");
-    expect(counted.usd).toBeCloseTo(hourlyEstimateUsd(SIZE, iad1), 6);
+    if (!gru1 || !iad1) throw new Error("no price rows");
+    expect(hourlyEstimateUsd(SIZE, gru1)).toBeGreaterThan(hourlyEstimateUsd(SIZE, iad1));
+    const counted = await unreadHour(backend);
+    expect(counted.uncountable).toBeNull();
+    expect(counted.usd).toBeCloseTo(hourlyEstimateUsd(SIZE, gru1), 6);
+  });
+
+  it("is bounded by the driver's estimate for its region where the table has no row (P4)", async () => {
+    // The probe's shape: no price row at all, and no estimate for "the provider's default".
+    const backend = new CloudExecutionBackend(
+      regionPricedDriver("cloudflare-sandbox", ["eu-1"], (r) => (r === "eu-1" ? 0.5 : null)),
+      { fake: false, installId: "i-1", settings: () => ({ region: "eu-1", sizeId: null }) },
+    );
+    expect(hardenSandboxPrice("cloudflare-sandbox", null)).toBeNull();
+    const counted = await unreadHour(backend);
+    expect(counted.uncountable).toBeNull();
+    expect(counted.usd).toBeCloseTo(0.5, 6);
     // A run whose region isn't known at all is bounded at the backend's highest, not unbounded.
-    expect(backend.hourlyUpperUsd(SIZE, null)).toBeCloseTo(hourlyEstimateUsd(SIZE, iad1), 6);
+    expect(backend.hourlyUpperUsd(SIZE, null)).toBeCloseTo(0.5, 6);
   });
 });
 
@@ -217,7 +246,7 @@ describe("the lifecycle (F3's way out, F4, F5)", () => {
 
   it("F4: one sandbox's hung stop fails alone; the others are stopped in the same tick", async () => {
     useHardenDeadlineTimer(timer);
-    await env.settings({ idleStopMinutes: 15, maxConcurrent: 3 });
+    await env.settings({ idleStopMinutes: 15, concurrency: 3 });
     const a = await env.started();
     const b = await env.started({ input: { text: "second", attachments: [] } });
     await env.lifecycle.tick();

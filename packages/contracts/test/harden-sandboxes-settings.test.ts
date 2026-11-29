@@ -79,15 +79,15 @@ describe("the settings file", () => {
     });
   });
 
-  it("starts a backend off and restricted, with the plan's defaults", () => {
+  it("starts a backend off and restricted, stopping after 5 minutes idle or waiting on you", () => {
     expect(defaultCloudBackendSettings()).toEqual({
       enabled: false,
       region: null,
       sizeId: null,
       runCapMinutes: null,
       concurrency: 4,
-      idleStopMinutes: 15,
-      waitingStopMinutes: 60,
+      idleStopMinutes: 5,
+      waitingStopMinutes: 5,
       network: "restricted",
       extraHosts: [],
       monthlyCapUsd: 20,

@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
 import { CredentialRow } from "./credential-row";
 import { NetworkRows } from "./network-field";
+import { RunnerImageRow } from "./prepare-row";
 import { SpendRows } from "./spend-rows";
 import { SandboxStateBadge } from "./state-badge";
 import { checkedAgo, sandboxStatusKey } from "./use-sandboxes";
@@ -66,7 +67,10 @@ export function BackendSection({
                 {[status.status.reason, status.status.fix].filter(Boolean).join(". ")}
               </span>
             ) : status?.testedAt ? (
-              `Checked ${checkedAgo(status.testedAt)}. Testing makes no sandbox and bills nothing.`
+              <span data-testid="sandbox-checked">
+                {status.status.detail ? `${status.status.detail}. ` : ""}
+                {`Checked ${checkedAgo(status.testedAt)}. Testing makes no sandbox and bills nothing.`}
+              </span>
             ) : undefined
           }
         >
@@ -176,7 +180,7 @@ export function BackendSection({
         </SettingRow>
         <SettingRow
           label="Stop when idle (minutes)"
-          help={`No turn, typing in a terminal or viewer for this long stops a sandbox; its disk is kept.${onlyLower}`}
+          help={`No turn, typing in a terminal or viewer for this long stops a sandbox to save cost; its disk is kept and the next message wakes it.${onlyLower}`}
         >
           <NumberField
             {...field}
@@ -189,7 +193,7 @@ export function BackendSection({
         </SettingRow>
         <SettingRow
           label="Stop when waiting on you (minutes)"
-          help={`A question or approval left unanswered, or a terminal nobody types in, keeps a sandbox running this long at most (never less than the idle stop). Its disk is kept and the session keeps its place: answering or a message wakes it.${onlyLower}`}
+          help={`A question or approval left unanswered, or a terminal nobody types in, keeps a sandbox running this long at most (never less than the idle stop); a running turn is never stopped. Its disk is kept and the session keeps its place: answering wakes it. An answer to a question goes to the agent with the resume; an approval is asked again.${onlyLower}`}
         >
           <NumberField
             {...field}
@@ -215,18 +219,7 @@ export function BackendSection({
           remote={remote}
           onChange={onChange}
         />
-        {capabilities.snapshots && (
-          <SettingRow
-            label="Runner image"
-            help="Prepared on first use for this version and region."
-          >
-            <span className="text-xs text-muted-foreground" data-testid="sandbox-snapshot">
-              {info.snapshots[0]
-                ? `${info.snapshots[0].version} · ${info.snapshots[0].region ?? "default region"}`
-                : "Not prepared yet"}
-            </span>
-          </SettingRow>
-        )}
+        {capabilities.snapshots && <RunnerImageRow info={info} status={status} />}
       </SettingsSection>
     </div>
   );

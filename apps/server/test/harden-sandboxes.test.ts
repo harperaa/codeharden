@@ -310,7 +310,8 @@ describe("the fake backend without the Fake provider", () => {
     });
     const { body } = await api("GET", "/execution/backends");
     const ids = (body.backends as Array<{ backend: string }>).map((b) => b.backend);
-    expect(ids).toEqual(["local", "docker"]);
+    // Vercel (C7) is listed, off; the scripted backend isn't.
+    expect(ids).toEqual(["local", "docker", "vercel-sandbox"]);
 
     const { project } = await server.services.projects.create({
       source: { type: "local", path: work },

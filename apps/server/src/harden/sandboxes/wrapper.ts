@@ -102,7 +102,7 @@ export class HardenSandboxService extends SandboxService {
   }
 
   /** The server's database (the lifecycle's hooks find this service by it). */
-  get db(): object {
+  get db(): SandboxServiceDeps["db"] {
     return this.hardenDeps.db;
   }
 
@@ -354,6 +354,10 @@ export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService
     env: config.env(),
     installId: installId(hardenHome),
     settings: (driver) => config.settings(driver),
+    snapshots: (id) => ({
+      list: () => config.store.snapshots(id),
+      set: (list) => config.store.setSnapshots(id, list),
+    }),
   });
   const cloud = new CloudSandboxes({
     db: deps.db,
@@ -364,6 +368,7 @@ export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService
     capacity,
     signIn,
     settings: (backend) => config.settings(backend.driver),
+    projectSettings: (projectId) => config.store.project(projectId),
     ledgerDb,
     fake: deps.fake,
     limits: deps.limits,

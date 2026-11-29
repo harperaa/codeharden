@@ -33,6 +33,8 @@ interface SandboxState {
   userHome: string | null;
   installScriptsOff: boolean;
   processEnv: boolean;
+  /** The line each session's system prompt gets about a restricted network (§9.3, C7). */
+  networkNotice: string | null;
 }
 
 /** Each runner's state, by its core and by its session host (which opens provider sessions). */
@@ -62,6 +64,7 @@ export function registerHardenSandbox(core: Pick<RunnerCore, "host">, opts: Hard
     userHome,
     installScriptsOff: userHome !== null,
     processEnv: userHome !== null && opts.hardenProcessEnv === true,
+    networkNotice: null,
   };
   if (userHome) applyInstallScripts(userHome, false);
   if (state.processEnv) applyInstallScriptEnv(process.env, false);
@@ -75,8 +78,9 @@ function stateOf(key: object): SandboxState | undefined {
 
 /**
  * A provider session's options with the credentials held for its provider added to its own
- * environment (one call site in `session-host.ts`). The object passed in isn't changed, and
- * nothing else sees the result: each adapter passes `env` to its own process only.
+ * environment, and the restricted-network notice added to its system prompt (one call site in
+ * `session-host.ts`). The object passed in isn't changed, and nothing else sees the result: each
+ * adapter passes `env` to its own process only.
  */
 export function hardenSessionOptions(
   host: object,
@@ -86,8 +90,13 @@ export function hardenSessionOptions(
   const state = stateOf(host);
   const held = state?.credentials.get(providerId);
   const scripts = state?.installScriptsOff ? INSTALL_SCRIPT_ENV : undefined;
-  if (!held && !scripts) return opts;
-  return { ...opts, env: { ...opts.env, ...scripts, ...held } };
+  const notice = state?.networkNotice;
+  let out = opts;
+  if (held || scripts) out = { ...out, env: { ...out.env, ...scripts, ...held } };
+  if (notice && !out.systemPrompt?.includes(notice)) {
+    out = { ...out, systemPrompt: out.systemPrompt ? `${out.systemPrompt}\n\n${notice}` : notice };
+  }
+  return out;
 }
 
 /** Every value held now (for scrubbing output). */
@@ -101,6 +110,7 @@ type HardenSandboxCommand = RunnerCommandOf<
   | "harden.signIn.check"
   | "harden.git.inspect"
   | "harden.git.push"
+  | "harden.network"
 >;
 
 /** The fork's sandbox commands (one `case` group in `commands.ts`). */
@@ -135,6 +145,9 @@ export async function executeHardenSandbox(
       return inspectGit(command);
     case "harden.git.push":
       return hardenPush(command);
+    case "harden.network":
+      state.networkNotice = command.notice;
+      return { restricted: command.notice !== null };
   }
 }
 

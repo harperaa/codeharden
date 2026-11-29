@@ -127,6 +127,33 @@ export type HardenSandboxesStatus = z.infer<typeof HardenSandboxesStatus>;
 export const TestHardenSandboxBackend = z.object({ backend: CloudBackendId });
 export type TestHardenSandboxBackend = z.infer<typeof TestHardenSandboxBackend>;
 
+/**
+ * Where a backend's runner image or snapshot preparation stands (§5.4): `idle` (none since the
+ * server started), `running`, `done`, `failed`. A session's first start prepares too, and shows
+ * here the same way.
+ */
+export const HardenPrepareState = z.enum(["idle", "running", "done", "failed"]);
+export type HardenPrepareState = z.infer<typeof HardenPrepareState>;
+
+/** `GET /api/harden/sandboxes/prepare?backend=` and the answer of `POST …/prepare`. */
+export const HardenPrepareStatus = z.object({
+  backend: CloudBackendId,
+  state: HardenPrepareState,
+  /** Its progress lines, oldest first (the last 100), safe to show: never a credential. */
+  lines: z.array(z.string().max(300)).max(100),
+  startedAt: Timestamp.nullable(),
+  finishedAt: Timestamp.nullable(),
+  /** Why it failed, safe to show. */
+  error: z.string().max(1000).nullable(),
+  /** The provider's id of what it made (or found ready). */
+  image: z.string().max(200).nullable(),
+});
+export type HardenPrepareStatus = z.infer<typeof HardenPrepareStatus>;
+
+/** `POST /api/harden/sandboxes/prepare`: prepare (or check) a backend's runner image now. */
+export const PrepareHardenSandboxBackend = z.object({ backend: CloudBackendId });
+export type PrepareHardenSandboxBackend = z.infer<typeof PrepareHardenSandboxBackend>;
+
 /** A sandbox's state on the page: a cloud state, or `unknown` (Docker reports another). */
 export const HardenLiveSandboxState = z.enum([...CloudSandboxState.options, "unknown"]);
 export type HardenLiveSandboxState = z.infer<typeof HardenLiveSandboxState>;

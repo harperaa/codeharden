@@ -3,6 +3,7 @@ import {
   type CloudBackendSettings,
   type HardenBackendSpend,
   type HardenLedgerStartOver,
+  type HardenPrepareStatus,
   type HardenSandboxBackendInfo,
   type HardenSandboxBackendStatus,
   type HardenSandboxesSettingsView,
@@ -212,6 +213,31 @@ export class SandboxesPageSettings {
   /** Check one backend now: signed in, reachable; no sandbox is made and nothing is billed. */
   async test(id: CloudBackendId): Promise<HardenSandboxBackendStatus> {
     return this.backendStatus(await this.backend(id), "now");
+  }
+
+  /** Where a backend's runner image preparation stands (§5.4). */
+  async prepareStatus(id: CloudBackendId): Promise<HardenPrepareStatus> {
+    return (await this.backend(id)).preparation.view();
+  }
+
+  /**
+   * Prepare a backend's runner image now (or find it ready), in the background; the page polls
+   * `prepareStatus`. It bills a short run on a paid backend, so it passes the readiness check and
+   * the spending cap first, as a start does.
+   */
+  async prepare(id: CloudBackendId): Promise<HardenPrepareStatus> {
+    const backend = await this.backend(id);
+    const status = await this.deps.sandboxes.readiness.check(backend);
+    if (!status.available) {
+      const reason = [status.reason, status.fix].filter(Boolean).join(". ");
+      throw new ServiceError(400, "backend_unavailable", reason || `${id} can't be used now`);
+    }
+    const refusal = this.deps.sandboxes.caps.refusal(backend);
+    if (refusal) throw new ServiceError(409, "spending_cap", refusal);
+    void backend
+      .prepare((line) => this.deps.log?.(`${id}: ${line}`))
+      .catch((error: unknown) => this.deps.log?.(`${id}: preparing failed: ${String(error)}`));
+    return backend.preparation.view();
   }
 
   /** A backend's state, with its month's spending and how many of its sandboxes run. */

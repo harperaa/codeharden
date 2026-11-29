@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { CloudBackendId, CloudBackendSettings } from "@codeden/contracts";
+import type { CloudBackendId, CloudBackendSettings, CloudRunnerSnapshot } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
 import { CloudExecutionBackend } from "./backend";
 import type { CloudDriverEnv, CloudSandboxDriver } from "./driver";
@@ -34,6 +34,42 @@ export interface CloudRegistryOptions {
   settings?: (driver: CloudSandboxDriver) => CloudBackendSettings;
   /** Loads the fake driver's module (tests count the calls). */
   loadFake?: () => Promise<FakeDriverModule>;
+  /** A backend's prepared runner snapshots, in the settings file (Vercel keeps one per region). */
+  snapshots?: (id: CloudBackendId) => {
+    list(): CloudRunnerSnapshot[];
+    set(list: CloudRunnerSnapshot[]): void;
+  };
+}
+
+/** Make the Vercel driver: its SDK is loaded (and installed into `<home>/deps`) on first use. */
+async function vercelDriver(
+  opts: CloudRegistryOptions,
+  region: () => string | null,
+): Promise<CloudSandboxDriver> {
+  const [{ VercelSandboxDriver, vercelRoot }, { vercelSdkClients }, { vercelDriverSeam: seam }] =
+    await Promise.all([
+      import("./drivers/vercel/driver"),
+      import("./drivers/vercel/sdk"),
+      import("./drivers/vercel/seam"),
+    ]);
+  const none = () => ({ list: () => [], set: () => undefined });
+  return new VercelSandboxDriver({
+    root: vercelRoot(opts.home),
+    env: opts.env,
+    installId: opts.installId,
+    log: opts.log,
+    clients:
+      seam.clients ??
+      vercelSdkClients({
+        depsDir: join(opts.home, "deps"),
+        onProgress: (line) => opts.log?.(`vercel: ${line}`),
+      }),
+    snapshots: opts.snapshots ?? none,
+    region,
+    sleep: seam.sleep ?? undefined,
+    recipe: seam.recipe ?? undefined,
+    now: seam.now ?? undefined,
+  });
 }
 
 /** Where the fake backend keeps its sandboxes' disks, in the server's home. */
@@ -65,6 +101,18 @@ export async function loadCloudBackends(opts: CloudRegistryOptions): Promise<Clo
     }
   }
   const settings = opts.settings;
+  // Vercel (C7): always in the app; beside the Fake provider only when a test or the live check
+  // asks for it, so development's scripted backend keeps the page to itself.
+  const { vercelDriverSeam } = await import("./drivers/vercel/seam");
+  if (!opts.fake || vercelDriverSeam.load) {
+    try {
+      let made: CloudSandboxDriver | null = null;
+      made = await vercelDriver(opts, () => (made && settings ? settings(made).region : null));
+      drivers.push(made);
+    } catch (error) {
+      opts.log?.(`sandboxes: the Vercel backend couldn't be loaded: ${errorMessage(error)}`);
+    }
+  }
   return new Map(
     drivers.map((driver) => [
       driver.id,

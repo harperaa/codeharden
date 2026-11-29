@@ -4,6 +4,7 @@ import {
   type CloudBackendId,
   type CloudBackendSettings,
   type CloudBackendStatus,
+  type CloudNetworkPolicy,
   type CloudSandboxSummary,
   CODEDEN_VERSION,
   HARDEN_APP_SLUG,
@@ -12,6 +13,7 @@ import {
   hardenSandboxPrice,
   hardenSandboxRefFor,
   hourlyEstimateUsd,
+  NO_NETWORK,
   type SandboxRef,
   type SandboxSize,
   type SandboxSpec,
@@ -21,6 +23,7 @@ import { BackendError, type ExecutionBackend } from "../../execution/backend";
 import type { ExecLinkConfig } from "../../runner/transport-exec";
 import type { CloudSandboxDriver } from "./driver";
 import { type DeadlineTimer, deadlineDriver, hardenDeadlineTimer } from "./driver-deadline";
+import { PrepareTracker } from "./prepare-tracker";
 
 /** Labels every cloud sandbox gets, so this install finds its sandboxes again. */
 export const SANDBOX_LABELS = {
@@ -71,6 +74,8 @@ export class CloudExecutionBackend implements ExecutionBackend {
   readonly id: CloudBackendId;
   /** The driver, with a deadline on every provider call (`driver-deadline.ts`, F4). */
   readonly driver: CloudSandboxDriver;
+  /** Its runner image's preparation, for the Sandboxes page. */
+  readonly preparation: PrepareTracker;
 
   constructor(
     driver: CloudSandboxDriver,
@@ -87,6 +92,7 @@ export class CloudExecutionBackend implements ExecutionBackend {
   ) {
     this.id = driver.id;
     this.driver = deadlineDriver(driver, opts.timer ?? hardenDeadlineTimer());
+    this.preparation = new PrepareTracker(driver.id);
   }
 
   /**
@@ -119,8 +125,17 @@ export class CloudExecutionBackend implements ExecutionBackend {
     return asBackendStatus(await this.cloudStatus());
   }
 
+  /**
+   * Make (or find ready) the runner image for this build; its progress shows on the Sandboxes
+   * page (`preparation`), whoever asked for it.
+   */
   prepare(onProgress?: (line: string) => void): Promise<{ image: string }> {
-    return this.driver.prepare(onProgress ?? (() => undefined));
+    return this.preparation.run((line) =>
+      this.driver.prepare((text) => {
+        line(text);
+        onProgress?.(text);
+      }),
+    );
   }
 
   /**
@@ -140,7 +155,14 @@ export class CloudExecutionBackend implements ExecutionBackend {
     ];
   }
 
-  async provision(spec: SandboxSpec): Promise<SandboxRef> {
+  /**
+   * Make the sandbox and start its runner. `extra.network` is its outbound network (§9.3), for a
+   * backend that enforces one; left out, the sandbox gets none (it fails closed).
+   */
+  async provision(
+    spec: SandboxSpec,
+    extra?: { network?: CloudNetworkPolicy },
+  ): Promise<SandboxRef> {
     const { size, region } = this.placement(spec.cpus, spec.memoryMb);
     const { name } = await this.driver.create({
       recordId: spec.recordId,
@@ -157,6 +179,7 @@ export class CloudExecutionBackend implements ExecutionBackend {
         [SANDBOX_LABELS.version]: CODEDEN_VERSION,
       },
       fake: spec.fake,
+      network: extra?.network ?? NO_NETWORK,
     });
     try {
       await this.driver.start(name, this.runnerCommand(name, spec.fake));
@@ -240,7 +263,7 @@ export class CloudExecutionBackend implements ExecutionBackend {
     const full = { ...size, id: "-", label: "-" };
     const price = hardenSandboxPrice(this.id, region);
     if (price) return hourlyEstimateUsd(full, price);
-    const own = this.driver.hourlyEstimateUsd(full, region);
+    const own = this.driver.hourlyEstimateUsd?.(full, region);
     return typeof own === "number" && Number.isFinite(own) && own >= 0 ? own : null;
   }
 

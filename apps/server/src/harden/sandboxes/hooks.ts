@@ -1,14 +1,17 @@
 import {
   isCloudBackendId,
   type Project,
+  type RespondRequest,
   type Session,
   type StartSessionRequest,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import type { AppServices } from "../../services/container";
 import { errorMessage } from "../../services/errors";
+import type { Answerer } from "../../services/sessions/questions";
 import { sourceOf } from "../../services/usage/ledger";
 import { SandboxLifecycle, type WakeMode } from "./lifecycle";
+import { sandboxRequests } from "./lifecycle-requests";
 import { SandboxNotes } from "./notes";
 import { wireSandboxSignIn } from "./sign-in/wire";
 import { HardenSandboxService } from "./wrapper";
@@ -71,6 +74,7 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     previewRunning: (sessionId) => services.devPreview.inSandboxes.running(sessionId),
     previewEnded: (sessionId, message) => services.devPreview.inSandboxes.ended(sessionId, message),
     notes: new SandboxNotes({ store: opts.store, repo: services.sessionRepo, log }),
+    requests: sandboxRequests({ db: sandboxes.db, store: opts.store, inbox: services.inbox }),
     drain: () =>
       setImmediate(() => {
         if (stopped) return;
@@ -95,7 +99,9 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     log,
   });
   const entry: Entry = { sandboxes, lifecycle, project, labels: new Map() };
-  for (const key of [sandboxes, sandboxes.hub, sandboxes.db]) ENTRIES.set(key, entry);
+  for (const key of [sandboxes, sandboxes.hub, sandboxes.db, services.sessionRepo]) {
+    ENTRIES.set(key, entry);
+  }
   // Provider sign-in, install scripts and the push rule on every sandbox runner's link (C6).
   wireSandboxSignIn({ sandboxes, services, cloneUrl: opts.cloneUrl, log });
   void sandboxes.cloud
@@ -156,11 +162,25 @@ export function hardenWake(
 /**
  * An answer to a session's question or approval (`SessionService.respond`): true when it woke
  * the session's stopped sandbox, whose request ended with the stop (the turn continues through
- * recovery, and the agent asks again); the caller then has nothing more to deliver. Throws the
- * gate's reason when the sandbox can't be woken now.
+ * recovery: a question's answer goes with it, an approval is asked again); the caller then has
+ * nothing more to deliver. Throws the gate's reason when the sandbox can't be woken now.
  */
-export async function hardenAnswerWake(key: unknown, sessionId: string): Promise<boolean> {
-  return (await hardenLifecycleOf(key)?.answer(sessionId)) ?? false;
+export async function hardenAnswerWake(
+  key: unknown,
+  sessionId: string,
+  req?: RespondRequest,
+  by?: Answerer,
+): Promise<boolean> {
+  return (await hardenLifecycleOf(key)?.answer(sessionId, req, by)) ?? false;
+}
+
+/**
+ * The message recovery continues a cut-off turn with (`SessionRecovery.resume`), when the
+ * session's sandbox was stopped to save cost and woken by an answer to its question: it carries
+ * the answer, so the agent doesn't ask again. Undefined otherwise (recovery's own message).
+ */
+export function hardenContinueMessage(key: unknown, sessionId: string): string | undefined {
+  return hardenLifecycleOf(key)?.continueMessage(sessionId);
 }
 
 /** A terminal opened through this server: its session's sandbox wakes, and typing in it counts. */

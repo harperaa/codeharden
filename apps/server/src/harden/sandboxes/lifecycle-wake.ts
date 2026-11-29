@@ -1,12 +1,23 @@
 import {
   type CloudBackendId,
   hardenSandboxRefFor,
+  type ItemOf,
+  type ItemRecord,
+  type RespondRequest,
   type RunnerRecord,
   type Session,
 } from "@codeden/contracts";
 import { errorMessage, ServiceError } from "../../services/errors";
+import { type Answerer, formatAnswers } from "../../services/sessions/questions";
 import type { CloudExecutionBackend } from "./backend";
-import { answerWoke, SANDBOX_STOPPED, wokenMessage } from "./lifecycle-messages";
+import { TURN_OPEN } from "./lifecycle-activity";
+import {
+  answerCarried,
+  answerWoke,
+  carriedContinueMessage,
+  SANDBOX_STOPPED,
+  wokenMessage,
+} from "./lifecycle-messages";
 import type { LifecycleState } from "./lifecycle-state";
 
 /**
@@ -133,12 +144,17 @@ export class SandboxWaker {
   }
 
   /**
-   * An answer to the session's question or approval: when its sandbox was stopped (or is being
-   * stopped) the request ended with it, so the answer wakes the sandbox and the turn continues
-   * through recovery; true then (the answer itself has nothing left to reach). False when the
-   * sandbox runs and the answer can go to it.
+   * An answer to the session's question or approval. False when the sandbox runs (the answer
+   * goes to it as usual), or when it is a question CodeDen asked that outlived its turn (its
+   * answer goes as a message, which wakes the sandbox). Otherwise the request ended with the
+   * sandbox's stop, and this is true (the caller has nothing left to deliver):
+   * - a question's answer is recorded where it was asked and carried into the message the turn
+   *   continues with, so the agent doesn't ask again (`carriedContinueMessage`);
+   * - an approval is never applied to a re-issued call: the turn continues and the agent asks
+   *   for it again.
+   * Throws the gate's reason, recording nothing, when the sandbox can't be woken now.
    */
-  async answer(sessionId: string): Promise<boolean> {
+  async answer(sessionId: string, req?: RespondRequest, by: Answerer = "user"): Promise<boolean> {
     const place = this.state.cloudPlace(sessionId);
     if (!place) return false;
     // Stopped (or being stopped) on purpose: its link was dropped. A link that is only
@@ -147,11 +163,55 @@ export class SandboxWaker {
       this.state.stopping.has(place.key) ||
       !!this.state.marked(place.record.backend, place.record.sandboxRef as string) ||
       !this.deps.sandboxes.hub.client(place.record.id);
+    if (!stopped) {
+      const waking = this.wake(sessionId, "answer");
+      if (waking) await waking;
+      return false;
+    }
+    const request = req ? this.deps.requests?.find(sessionId, req.requestId) : undefined;
+    const question = request?.item.kind === "user_question" ? request.item : undefined;
+    if (question?.deferred && !TURN_OPEN.has(place.session.status)) return false;
+    if (request && question && req?.response.kind === "answer") {
+      await this.carry(place.session, place.record, request, req.response.answers, by);
+      return true;
+    }
     const waking = this.wake(sessionId, "answer");
     if (waking) await waking;
-    if (!stopped) return false;
     this.state.note(place.session, "answer_woke", answerWoke);
     return true;
+  }
+
+  /** Record the question's answer, carry it into the resume, and wake the sandbox. */
+  private async carry(
+    session: Session,
+    record: RunnerRecord,
+    request: ItemRecord,
+    answers: Record<string, string[]>,
+    by: Answerer,
+  ): Promise<void> {
+    const backend =
+      this.state.known.get(record.backend) ??
+      (await this.state.cloud.backend(record.backend as CloudBackendId));
+    // Asked first, holding the session's slot, so a refusal records nothing.
+    if (backend) this.state.cloud.assertAdmitted(backend, session.id);
+    const item = request.item as ItemOf<"user_question">;
+    try {
+      this.state.carried.set(session.id, carriedContinueMessage(formatAnswers(item, answers)));
+      this.deps.requests?.answer(request, answers, by);
+      const waking = this.wake(session.id, "answer");
+      if (waking) await waking;
+    } catch (error) {
+      if (backend) this.deps.sandboxes.capacity.release(backend.id, session.id);
+      throw error;
+    }
+    this.state.note(session, "answer_carried", answerCarried);
+  }
+
+  /** The message a cut-off turn continues with, when an answer was carried for it (taken once). */
+  takeCarried(sessionId: string): string | undefined {
+    const message = this.state.carried.get(sessionId);
+    this.state.carried.delete(sessionId);
+    return message;
   }
 
   /**

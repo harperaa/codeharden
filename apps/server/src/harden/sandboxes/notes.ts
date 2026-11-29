@@ -13,6 +13,7 @@ export type SandboxNoteEvent =
   | "spending_stop"
   | "woken"
   | "answer_woke"
+  | "answer_carried"
   | "resume_held"
   | "rolled_over"
   | "run_cap_interrupted"

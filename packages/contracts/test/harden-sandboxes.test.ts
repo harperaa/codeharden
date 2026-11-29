@@ -70,6 +70,7 @@ describe("cloud sandbox contracts", () => {
       region: null,
       labels: { "codeharden.record": "rec-1" },
       fake: false,
+      network: { mode: "restricted", hosts: ["github.com"] },
     });
     roundTrip(CloudBackendStatus, {
       backend: "fake-sandbox",

@@ -7,6 +7,7 @@ import {
 } from "@codeden/contracts";
 import type { RunnerClient } from "../../../runner/client";
 import { errorMessage } from "../../../services/errors";
+import { networkNotice } from "../network";
 import type { HardenSandboxService } from "../wrapper";
 
 /**
@@ -101,6 +102,15 @@ export class CredentialDelivery {
     return project ? { session, project } : null;
   }
 
+  /** The restricted-network notice for the session's sandbox; none on Docker or when open. */
+  private async networkNotice(record: RunnerRecord, session: Session, project: Project) {
+    if (!isCloudBackendId(record.backend)) return null;
+    const backend = await this.deps.sandboxes.cloud.backend(record.backend);
+    if (!backend) return null;
+    const policy = this.deps.sandboxes.cloud.networkFor(backend, session, project);
+    return networkNotice(backend.driver.capabilities(), policy);
+  }
+
   private async deliver(record: RunnerRecord, client: Pick<RunnerClient, "request">) {
     const { sandboxes, log } = this.deps;
     try {
@@ -115,9 +125,11 @@ export class CredentialDelivery {
         sandboxes.config.store.project(project.id).installScripts,
       );
       await client.request({ name: "harden.installScripts", allow }, 30_000);
+      const notice = await this.networkNotice(record, session, project);
+      await client.request({ name: "harden.network", notice }, 30_000);
       this.sent.set(record.id, (this.sent.get(record.id) ?? 0) + 1);
       log?.(
-        `sandboxes: [${record.id}] sent ${env ? `${session.provider}'s sign-in` : "no sign-in"}, install scripts ${allow ? "on" : "off"}`,
+        `sandboxes: [${record.id}] sent ${env ? `${session.provider}'s sign-in` : "no sign-in"}, install scripts ${allow ? "on" : "off"}, network ${notice ? "restricted" : "open"}`,
       );
     } catch (error) {
       log?.(`sandboxes: [${record.id}] sign-in not sent: ${errorMessage(error)}`);

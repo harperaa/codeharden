@@ -9,6 +9,7 @@ import {
   HardenLiveSandboxes,
   HardenPlacements,
   type HardenPlacementsQueryInit,
+  HardenPrepareStatus,
   HardenRepoProtection,
   HardenSandboxBackendStatus,
   HardenSandboxesSettingsView,
@@ -78,6 +79,10 @@ export interface HardenSandboxesApi {
   stopSignInHolders(provider: string): Promise<HardenSignInStopped>;
   /** A GitHub project's default branch protection, read once (again with `refresh`). */
   protection(projectId: string, refresh?: boolean): Promise<HardenRepoProtection>;
+  /** Where a backend's runner image preparation stands (§5.4, C7). */
+  prepareStatus(backend: CloudBackendId): Promise<HardenPrepareStatus>;
+  /** Prepare (or check) a backend's runner image now; poll `prepareStatus` for its progress. */
+  prepare(backend: CloudBackendId): Promise<HardenPrepareStatus>;
 }
 
 export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
@@ -141,5 +146,11 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
         `${base}/projects/${encodeURIComponent(projectId)}/protection${refresh ? "?refresh=1" : ""}`,
         (v) => HardenRepoProtection.parse(v),
       ),
+    prepareStatus: (backend) =>
+      http.get(`${base}/prepare?backend=${encodeURIComponent(backend)}`, (v) =>
+        HardenPrepareStatus.parse(v),
+      ),
+    prepare: (backend) =>
+      http.post(`${base}/prepare`, { backend }, (v) => HardenPrepareStatus.parse(v)),
   };
 }

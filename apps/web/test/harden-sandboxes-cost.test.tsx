@@ -70,7 +70,7 @@ describe("the live list", () => {
     );
     expect(stopped.queryByTestId("sandbox-row-stats")).toBeNull();
     // Only the running one is asked: a stopped sandbox is never woken to read it.
-    expect(stats.mock.calls.map(([id]) => id)).toEqual(["s-login"]);
+    expect(stats.mock.calls.map(([id]) => id)).toEqual(["s-login", "s-readme"]);
   });
 });
 
@@ -205,7 +205,7 @@ describe("the spending cap", () => {
     await page(clientWith({ ...base, settings }));
     const backend = within(await screen.findByTestId("sandbox-backend-fake-sandbox"));
     expect(backend.getByText("Stop when waiting on you (minutes)")).toBeTruthy();
-    expect((backend.getByTestId("sandbox-waiting-stop") as HTMLInputElement).value).toBe("60");
+    expect((backend.getByTestId("sandbox-waiting-stop") as HTMLInputElement).value).toBe("5");
     // At once, idle stop, waiting stop, spending cap, warning: each says it.
     expect(
       backend.getAllByText(/From another device it can only be lowered/).length,

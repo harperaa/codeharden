@@ -7,6 +7,7 @@ import {
   type CloudCapabilities,
   type CloudCredentialField,
   CloudSandboxSpec,
+  type CloudSandboxSpecInit,
   type CloudSandboxSummary,
   CODEDEN_VERSION,
   hardenSandboxPrice,
@@ -170,7 +171,8 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
     return { image: `fake-runner:${CODEDEN_VERSION}` };
   }
 
-  async create(spec: CloudSandboxSpec): Promise<{ name: string }> {
+  async create(init: CloudSandboxSpecInit): Promise<{ name: string }> {
+    const spec = CloudSandboxSpec.parse(init);
     const name = `ch-${spec.recordId}`;
     this.cloud.calls.push(`create ${name}`);
     if (this.cloud.failCreate) throw this.cloud.failCreate;

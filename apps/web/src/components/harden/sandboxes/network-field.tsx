@@ -1,5 +1,6 @@
 import {
   type CloudCapabilities,
+  HARDEN_RESTRICTED_NETWORK_NOTICE,
   HARDEN_SANDBOX_EXTRA_HOSTS_MAX,
   SandboxExtraHosts,
   type SandboxNetworkMode,
@@ -65,6 +66,19 @@ export function NetworkRows({
           remote={remote}
           onChange={(hosts) => onChange({ extraHosts: hosts })}
         />
+      )}
+      {network === "restricted" && (
+        <SettingRow
+          label="What agents are told"
+          help="One line in each session's instructions, so an agent asks for a host instead of retrying."
+        >
+          <p
+            className="max-w-md text-xs italic text-muted-foreground"
+            data-testid="sandbox-network-notice"
+          >
+            “{HARDEN_RESTRICTED_NETWORK_NOTICE}”
+          </p>
+        </SettingRow>
       )}
     </>
   );

@@ -105,13 +105,24 @@ export function deadlineDriver(
 ): CloudSandboxDriver {
   const bound = <T>(call: DriverCall, work: () => Promise<T>) =>
     withDeadline(driver.label, call, Promise.resolve().then(work), timer, deadlines);
-  const { extend, runs, logs } = driver;
+  const { extend, runs, logs, hourlyEstimateUsd } = driver;
   return {
-    id: driver.id,
-    label: driver.label,
-    description: driver.description,
-    credentials: driver.credentials,
-    defaultEnabled: driver.defaultEnabled,
+    // Read through, not copied: a driver may work them out each time (its credentials).
+    get id() {
+      return driver.id;
+    },
+    get label() {
+      return driver.label;
+    },
+    get description() {
+      return driver.description;
+    },
+    get credentials() {
+      return driver.credentials;
+    },
+    get defaultEnabled() {
+      return driver.defaultEnabled;
+    },
     capabilities: () => driver.capabilities(),
     test: () => bound("test", () => driver.test()),
     prepare: (onProgress) => bound("prepare", () => driver.prepare(onProgress)),
@@ -124,7 +135,9 @@ export function deadlineDriver(
     start: (name, cmd, opts) => bound("start", () => driver.start(name, cmd, opts)),
     exec: (name, cmd) => driver.exec(name, cmd),
     runnerHome: (name) => driver.runnerHome(name),
-    hourlyEstimateUsd: (size, region) => driver.hourlyEstimateUsd(size, region),
+    ...(hourlyEstimateUsd
+      ? { hourlyEstimateUsd: (size, region) => hourlyEstimateUsd.call(driver, size, region) }
+      : {}),
     ...(logs ? { logs: (name, id, signal) => logs.call(driver, name, id, signal) } : {}),
     ...(extend
       ? { extend: (name, ms) => bound("extend", () => extend.call(driver, name, ms)) }

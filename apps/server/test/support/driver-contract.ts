@@ -74,18 +74,19 @@ export function driverContract(label: string, setup: () => Promise<DriverContrac
       }
     });
 
-    it("estimates an hour for every size in every region it offers, and its default (F3)", async () => {
+    it("bounds an hour for every size in every region it offers, and its default (F3)", async () => {
       const s = await setup();
       try {
+        // The price table's row, else the driver's own estimate: one of them must answer, or a
+        // run whose usage went unread would leave the backend's month uncountable.
         const { sizes, regions } = s.backend.driver.capabilities();
         for (const size of sizes) {
           for (const region of [null, ...regions.map((r) => r.id)]) {
-            const usd = s.backend.driver.hourlyEstimateUsd(size, region);
+            const usd = s.backend.hourlyUpperUsd(size, region);
             expect(usd, `${size.id} in ${region ?? "the default region"}`).toEqual(
               expect.any(Number),
             );
             expect(Number.isFinite(usd) && (usd as number) > 0).toBe(true);
-            expect(s.backend.hourlyUpperUsd(size, region)).toEqual(expect.any(Number));
           }
         }
       } finally {
@@ -105,7 +106,6 @@ export function driverContract(label: string, setup: () => Promise<DriverContrac
           capabilities: () => raw.capabilities(),
           runnerHome: (name) => raw.runnerHome(name),
           exec: (name, cmd) => raw.exec(name, cmd),
-          hourlyEstimateUsd: (size, region) => raw.hourlyEstimateUsd(size, region),
           test: never,
           prepare: never,
           create: never,

@@ -3,7 +3,7 @@ import type {
   CloudBackendStatus,
   CloudCapabilities,
   CloudCredentialField,
-  CloudSandboxSpec,
+  CloudSandboxSpecInit,
   CloudSandboxSummary,
   CloudUsage,
   HardenSandboxSecretKey,
@@ -59,7 +59,7 @@ export interface CloudSandboxDriver {
   /** Make the runner image or snapshot for this version and bundle; slow the first time. */
   prepare(onProgress: (line: string) => void): Promise<{ image: string }>;
   /** Make a sandbox (labels, size, region); its processes are started with `start`. */
-  create(spec: CloudSandboxSpec): Promise<{ name: string }>;
+  create(spec: CloudSandboxSpecInit): Promise<{ name: string }>;
   /** The sandbox, or null when it no longer exists. */
   get(name: string): Promise<CloudSandboxSummary | null>;
   /** Start a run of a stopped sandbox: its disk comes back, its processes don't. */
@@ -92,9 +92,11 @@ export interface CloudSandboxDriver {
   /**
    * The most an hour in a sandbox of `size` in `region` can cost, in US dollars (every vCPU
    * busy, plus its memory), for the picker and for the spending cap's bound of a run whose
-   * usage wasn't read. Required (review fixes 2, F3): the driver contract test asks it for every
-   * size and region the driver offers, and for `null` (the provider's default), and wants a
-   * number. Null only for a region the driver doesn't offer. Never asks the provider.
+   * usage wasn't read. Never asks the provider. A driver whose regions all have a row in the
+   * price table may leave it out; otherwise it is needed: the driver contract test (review
+   * fixes 2, F3) asks the backend's bound (`CloudExecutionBackend.hourlyUpperUsd`: the table,
+   * else this) for every size in every region the driver offers, and for `null` (the provider's
+   * default), and wants a number every time.
    */
-  hourlyEstimateUsd(size: SandboxSize, region: string | null): number | null;
+  hourlyEstimateUsd?(size: SandboxSize, region: string | null): number | null;
 }

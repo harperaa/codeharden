@@ -305,6 +305,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
     case "harden.signIn.check":
     case "harden.git.inspect":
     case "harden.git.push":
+    case "harden.network":
       return executeHardenSandbox(core, command);
 
     default: {

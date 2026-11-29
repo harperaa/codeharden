@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import { CloudNetworkPolicy, NO_NETWORK } from "./harden-sandboxes-network";
 
 /**
  * Cloud sandboxes (CodeHarden, `docs/codeharden-cloud-sandboxes.md` §3): the provider-neutral
@@ -182,8 +183,15 @@ export const CloudSandboxSpec = z.object({
   labels: z.record(z.string(), z.string()),
   /** Load the scripted Fake provider in the sandbox's runner (development and tests). */
   fake: z.boolean().default(false),
+  /**
+   * Its outbound network (§9.3), applied when it is made on a backend whose `networkPolicy`
+   * isn't `none`. Left out, nothing is allowed: a sandbox is never opened by omission.
+   */
+  network: CloudNetworkPolicy.default(NO_NETWORK),
 });
 export type CloudSandboxSpec = z.infer<typeof CloudSandboxSpec>;
+/** A spec as a caller gives it: `fake` and `network` may be left out (no network then). */
+export type CloudSandboxSpecInit = z.input<typeof CloudSandboxSpec>;
 
 /**
  * A cloud backend's handle on a sandbox, the fork's member of upstream's `SandboxRef` union.
