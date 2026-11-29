@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { ProtectionWarnings } from "./branch-protection";
 import { NextSessionsDialog } from "./next-sessions-dialog";
 import { PLACE_MENU_CLASS, PlaceItems, PlaceNotice, PlaceTrigger } from "./place-menu";
 import { costText, PLACE_ICON, timeLeft } from "./place-text";
@@ -59,10 +60,19 @@ export function RunsOnDraftPicker({
   const value = choice && known ? choice : data.defaultBackend;
   const current = data.placements.find((p) => p.backend === value);
   if (!current) return null;
+  // In a sandbox, a repository that requires signed commits is warned about before the start.
+  const warn =
+    current.where !== "this-computer" && data.protection?.signaturesRequired === true
+      ? { available: false }
+      : {};
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <PlaceTrigger place={current} detail={current.region} />
+        <PlaceTrigger
+          place={{ ...current, ...warn }}
+          detail={current.region}
+          data-signatures-warning={warn.available === false ? "true" : undefined}
+        />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className={PLACE_MENU_CLASS} data-testid="runs-on-menu">
         <DropdownMenuLabel className="text-2xs">Where this session runs</DropdownMenuLabel>
@@ -73,6 +83,9 @@ export function RunsOnDraftPicker({
           >
             {current.label} can't be used now: choose another place, or fix it first.
           </p>
+        )}
+        {current.where !== "this-computer" && (
+          <ProtectionWarnings protection={data.protection} className="px-2 pb-1.5" />
         )}
         <PlaceItems
           placements={data.placements}

@@ -8,12 +8,16 @@ import {
   HardenLiveSandboxes,
   HardenPlacements,
   type HardenPlacementsQueryInit,
+  HardenRepoProtection,
   HardenSandboxBackendStatus,
   HardenSandboxesSettingsView,
   HardenSandboxesStatus,
   type HardenSandboxSecretKey,
   HardenSandboxStats,
   HardenSessionPlacement,
+  HardenSignInStopped,
+  HardenSignInTest,
+  HardenSignInView,
   type SetHardenSandboxesSettings,
 } from "@codeden/contracts";
 import type { Fetcher } from "./http";
@@ -52,6 +56,20 @@ export interface HardenSandboxesApi {
    * month's spending over when the old file still opens. This computer only.
    */
   startNewLedger(): Promise<HardenLedgerStartOver>;
+  /** Provider sign-in for sandboxes (§9.2, C6): what is stored (never a value) and used. */
+  signIn(): Promise<HardenSignInView>;
+  /** Keep a provider's credential for sandboxes in the keychain. This computer only. */
+  setSignIn(provider: string, option: string, value: string): Promise<HardenSignInView>;
+  /** This computer only. Running sandboxes keep what they were sent until they stop. */
+  removeSignIn(provider: string, option: string): Promise<HardenSignInView>;
+  /** Which credential the provider's sandboxes use: `default` or one option. This computer only. */
+  setSignInUse(provider: string, use: string): Promise<HardenSignInView>;
+  /** Run the provider's version and sign-in status in a throwaway sandbox (no model call). */
+  testSignIn(provider: string, backend: string): Promise<HardenSignInTest>;
+  /** Stop the sandboxes whose runners hold the provider's credential (their disks are kept). */
+  stopSignInHolders(provider: string): Promise<HardenSignInStopped>;
+  /** A GitHub project's default branch protection, read once (again with `refresh`). */
+  protection(projectId: string, refresh?: boolean): Promise<HardenRepoProtection>;
 }
 
 export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
@@ -60,6 +78,10 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
   const live = (v: unknown) => HardenLiveSandboxes.parse(v);
   const credential = (key: string) => `${base}/settings/credentials/${encodeURIComponent(key)}`;
   const sandbox = (name: string) => `${base}/sandboxes/${encodeURIComponent(name)}`;
+  const signIn = (v: unknown) => HardenSignInView.parse(v);
+  const signInOf = (provider: string) => `${base}/sign-in/${encodeURIComponent(provider)}`;
+  const signInOption = (provider: string, option: string) =>
+    `${signInOf(provider)}/options/${encodeURIComponent(option)}`;
   return {
     settings: () => http.get(`${base}/settings`, view),
     saveSettings: (settings) => http.call("PUT", `${base}/settings`, settings, view),
@@ -95,5 +117,20 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
       ),
     startNewLedger: () =>
       http.post(`${base}/ledger/start-over`, {}, (v) => HardenLedgerStartOver.parse(v)),
+    signIn: () => http.get(`${base}/sign-in`, signIn),
+    setSignIn: (provider, option, value) =>
+      http.call("PUT", signInOption(provider, option), { value }, signIn),
+    removeSignIn: (provider, option) =>
+      http.call("DELETE", signInOption(provider, option), undefined, signIn),
+    setSignInUse: (provider, use) => http.call("PUT", `${signInOf(provider)}/use`, { use }, signIn),
+    testSignIn: (provider, backend) =>
+      http.post(`${signInOf(provider)}/test`, { backend }, (v) => HardenSignInTest.parse(v)),
+    stopSignInHolders: (provider) =>
+      http.post(`${signInOf(provider)}/stop-sandboxes`, {}, (v) => HardenSignInStopped.parse(v)),
+    protection: (projectId, refresh) =>
+      http.get(
+        `${base}/projects/${encodeURIComponent(projectId)}/protection${refresh ? "?refresh=1" : ""}`,
+        (v) => HardenRepoProtection.parse(v),
+      ),
   };
 }

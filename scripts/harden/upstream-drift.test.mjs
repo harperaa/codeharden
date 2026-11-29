@@ -532,6 +532,7 @@ const CALL_SITES = [
   ["apps/runner/src/commands.ts", "the runner's sandbox commands, and the setup failure's install-scripts hint", holds('case "harden.credentials":'), holds('case "harden.git.inspect":'), holds("return executeHardenSandbox(core, command);"), holds("return hardenSetupHint(")],
   ["apps/runner/src/session-host.ts", "a provider session gets its own provider's credential in its environment, nobody else", holds("agentSessionOptions(hardenSessionOptions(this, cmd.providerId, cmd.options)),")],
   ["apps/runner/src/main.ts", "a sandbox's runner process names its user's home for the install-script settings", holds("...hardenMainOptions(backend.data),")],
+  ["apps/web/src/components/project/project-execution.tsx", "the project page says where a sandbox's sign-in comes from and shows the default branch's protection", holds("{HARDEN_DOCKER_SIGN_IN_NOTE}"),holds('{project.kind === "github" && <ProjectProtection projectId={project.id} />}')],
   ["apps/server/test/sandbox-placement.test.ts", "upstream's case of a provider the container's runner decides names one the sign-in table doesn't know (a known one is decided at start)", holds('const id = await startSession("needs credentials", "unlisted-cli");')],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],

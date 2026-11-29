@@ -1,0 +1,158 @@
+import {
+  HARDEN_PROVIDER_SIGN_IN,
+  type HardenProviderSignIn,
+  type HardenRepoProtection,
+  type HardenSignInHolder,
+  type HardenSignInTest,
+  type HardenSignInView,
+} from "@codeden/contracts";
+import type { HardenSandboxesApi } from "../harden-sandboxes-api";
+
+/**
+ * Provider sign-in for sandboxes in the mock client (phase C6): nothing stored until a story or a
+ * person sets one; values are kept as "set", never shown back. A value holding "signed-out" fails
+ * the test, so each state of the section can be reached by hand.
+ */
+
+const DAY = 24 * 60 * 60_000;
+
+export interface MockSignInState {
+  /** `provider:option` → when it was stored (ISO), and whether its value "signs in". */
+  stored: Map<string, { at: string; works: boolean }>;
+  use: Map<string, string>;
+  holders: Map<string, HardenSignInHolder[]>;
+  tests: Map<string, HardenSignInTest>;
+  remote: boolean;
+  /** Each project's default branch protection. */
+  protection: Map<string, HardenRepoProtection>;
+}
+
+export function mockSignInState(over: Partial<MockSignInState> = {}): MockSignInState {
+  return {
+    stored: new Map(),
+    use: new Map(),
+    holders: new Map(),
+    tests: new Map(),
+    remote: false,
+    protection: new Map([["p-storefront", mockProtection()]]),
+    ...over,
+  };
+}
+
+/** The storefront's default branch: not protected, signatures not required. */
+export function mockProtection(over: Partial<HardenRepoProtection> = {}): HardenRepoProtection {
+  return {
+    projectId: "p-storefront",
+    repo: "acme/storefront",
+    defaultBranch: "main",
+    protected: false,
+    signaturesRequired: false,
+    checkedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+    error: null,
+    ...over,
+  };
+}
+
+function row(state: MockSignInState, spec: (typeof HARDEN_PROVIDER_SIGN_IN)[number]) {
+  const options = spec.options.map((o) => {
+    const stored = state.stored.get(`${spec.provider}:${o.id}`);
+    const expires = stored && o.lifetimeDays ? Date.parse(stored.at) + o.lifetimeDays * DAY : null;
+    return {
+      id: o.id,
+      label: o.label,
+      env: [...o.env],
+      help: o.help,
+      set: stored !== undefined,
+      storedAt: stored?.at ?? null,
+      expiresAt: expires === null ? null : new Date(expires).toISOString(),
+      expiringSoon: expires !== null && expires - Date.now() <= 30 * DAY,
+      makeCommand: o.makeCommand ?? null,
+    };
+  });
+  const use = state.use.get(spec.provider) ?? "default";
+  const chosen =
+    use === "default" ? options.find((o) => o.set) : options.find((o) => o.id === use && o.set);
+  const reason = chosen
+    ? null
+    : use === "default"
+      ? `${spec.label} has no sign-in for sandboxes yet`
+      : `${spec.label} is set to use its ${(options.find((o) => o.id === use)?.label ?? use).toLowerCase()} in sandboxes, and none is stored`;
+  const provider: HardenProviderSignIn = {
+    provider: spec.provider,
+    label: spec.label,
+    options,
+    use,
+    using: chosen?.id ?? null,
+    reason,
+    holders: state.holders.get(spec.provider) ?? [],
+    lastTest: state.tests.get(spec.provider) ?? null,
+  };
+  return provider;
+}
+
+export function mockSignInApi(
+  state: MockSignInState = mockSignInState(),
+): Pick<
+  HardenSandboxesApi,
+  | "signIn"
+  | "setSignIn"
+  | "removeSignIn"
+  | "setSignInUse"
+  | "testSignIn"
+  | "stopSignInHolders"
+  | "protection"
+> {
+  const view = (): HardenSignInView => ({
+    providers: HARDEN_PROVIDER_SIGN_IN.filter((s) => !s.check.scripted).map((s) => row(state, s)),
+    keychain: "keyring",
+    remote: state.remote,
+    testPlaces: [
+      { backend: "docker", label: "Docker" },
+      { backend: "fake-sandbox", label: "Scripted sandboxes" },
+    ],
+  });
+  return {
+    signIn: async () => view(),
+    setSignIn: async (provider, option, value) => {
+      state.stored.set(`${provider}:${option}`, {
+        at: new Date().toISOString(),
+        works: !value.includes("signed-out"),
+      });
+      return view();
+    },
+    removeSignIn: async (provider, option) => {
+      state.stored.delete(`${provider}:${option}`);
+      return view();
+    },
+    setSignInUse: async (provider, use) => {
+      state.use.set(provider, use);
+      return view();
+    },
+    testSignIn: async (provider, backend) => {
+      const spec = HARDEN_PROVIDER_SIGN_IN.find((s) => s.provider === provider);
+      if (!spec) throw new Error(`${provider} can't sign in inside a sandbox`);
+      const current = row(state, spec);
+      const works = current.using
+        ? (state.stored.get(`${provider}:${current.using}`)?.works ?? false)
+        : false;
+      const test: HardenSignInTest = {
+        provider,
+        backend,
+        ok: works,
+        version: "2.1.30 (mock)",
+        auth: works ? "signed_in" : "signed_out",
+        detail: works ? "Signed in with the credential sent for sandboxes" : "Not signed in",
+        checkedAt: new Date().toISOString(),
+      };
+      state.tests.set(provider, test);
+      return test;
+    },
+    stopSignInHolders: async (provider) => {
+      const stopped = state.holders.get(provider) ?? [];
+      state.holders.set(provider, []);
+      return { stopped };
+    },
+    protection: async (projectId) =>
+      state.protection.get(projectId) ?? mockProtection({ projectId }),
+  };
+}

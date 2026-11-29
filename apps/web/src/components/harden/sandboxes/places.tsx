@@ -6,6 +6,7 @@ import type {
   SandboxNetworkMode,
 } from "@codeden/contracts";
 import { SettingRow, SettingsSection } from "@/components/settings/settings-ui";
+import { ProjectProtection } from "./branch-protection";
 import { DockerStateBadge } from "./state-badge";
 import { memory } from "./use-sandboxes";
 
@@ -122,7 +123,7 @@ export function ProjectOverrides({
     <div data-testid="sandbox-projects">
       <SettingsSection
         title="Per project"
-        description="Install scripts default to off for factory and automation sessions and on for sessions you start."
+        description="Package install scripts in a project's sandboxes default to off for factory and automation sessions and on for sessions you start; the switch decides for all of them, the dev preview's prepare step included. Off skips a dependency's postinstall and native builds (npm, pnpm and Yarn); scripts run by name, such as npm run build, still run."
       >
         {view.projects.map(({ projectId, name, settings }) => (
           <div
@@ -130,7 +131,10 @@ export function ProjectOverrides({
             className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
             data-testid="sandbox-project"
           >
-            <div className="min-w-0 text-[13.5px] font-medium">{name}</div>
+            <div className="min-w-0 max-w-md">
+              <div className="text-[13.5px] font-medium">{name}</div>
+              <ProjectProtection projectId={projectId} />
+            </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <label className="flex items-center gap-1.5">
                 Network

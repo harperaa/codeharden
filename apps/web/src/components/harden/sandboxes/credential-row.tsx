@@ -97,7 +97,7 @@ export function CredentialRow({
 }
 
 /** The value is typed once, sent, and cleared: nothing on the page holds it afterwards. */
-function CredentialDialog({
+export function CredentialDialog({
   title,
   onClose,
   onSave,

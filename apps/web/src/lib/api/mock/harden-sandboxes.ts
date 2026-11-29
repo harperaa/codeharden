@@ -27,6 +27,7 @@ import {
   mockSessionHere,
   mockSessionPlace,
 } from "./harden-placements";
+import { mockSignInApi, mockSignInState } from "./harden-sign-in";
 
 /**
  * The Sandboxes page in the mock client (`VITE_CODEDEN_MOCK=1` and the page's tests): one
@@ -246,10 +247,16 @@ export function mockHardenSandboxesApi(
     const fallback = placements.some((p) => p.backend === defaultBackend)
       ? defaultBackend
       : "local";
-    return mockPlacements(placements, { projectId, defaultBackend: fallback });
+    return mockPlacements(placements, {
+      projectId,
+      defaultBackend: fallback,
+      protection: signInState.protection.get(projectId) ?? null,
+    });
   };
+  const signInState = mockSignInState();
 
   return {
+    ...mockSignInApi(signInState),
     settings: async () => view(),
     saveSettings: async (next) => {
       defaultBackend = next.defaultBackend;

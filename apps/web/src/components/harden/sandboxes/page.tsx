@@ -3,6 +3,7 @@ import { BackendSection } from "./backend-section";
 import { LedgerNotice } from "./ledger-notice";
 import { LiveSandboxesSection } from "./live-section";
 import { DefaultPlace, DockerSection, ProjectOverrides } from "./places";
+import { ProviderSignInSection } from "./provider-sign-in";
 import { useSandboxSettings, useSandboxStatus, useSaveSandboxSettings } from "./use-sandboxes";
 
 /**
@@ -41,6 +42,7 @@ export function SandboxesPage() {
           onChange={(patch) => save.setBackend(info.backend, patch)}
         />
       ))}
+      <ProviderSignInSection />
       <ProjectOverrides view={view} onChange={save.setProject} />
       <LiveSandboxesSection />
     </div>
