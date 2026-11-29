@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { VERCEL_RUNNER_BASE_IMAGE } from "@codeden/contracts";
+import { deadline } from "./deadline";
 import type { VercelClient, VercelSandbox } from "./port";
 import { type RecipeFile, VERCEL_UPLOAD_DIR } from "./recipe";
 
@@ -43,31 +44,49 @@ export async function prepareRunnerSnapshot(
   const { client, progress } = input;
   const name = `ch-build-${input.digest.slice(0, 8)}-${randomBytes(3).toString("hex")}`;
   progress(`Making a builder sandbox from ${VERCEL_RUNNER_BASE_IMAGE} in ${input.region}`);
-  const builder = await client.create({
-    name,
-    source: { type: "image", image: VERCEL_RUNNER_BASE_IMAGE },
-    vcpus: 1,
-    region: input.region,
-    timeoutMs: BUILDER_TIMEOUT_MS,
-    networkPolicy: "allow-all",
-    tags: { [BUILDER_TAG]: input.installId },
-    persistent: false,
-    snapshotExpirationMs: RUNNER_SNAPSHOT_EXPIRATION_MS,
-  });
+  let builder: VercelSandbox;
+  try {
+    builder = await deadline(
+      client.create({
+        name,
+        source: { type: "image", image: VERCEL_RUNNER_BASE_IMAGE },
+        vcpus: 1,
+        region: input.region,
+        timeoutMs: BUILDER_TIMEOUT_MS,
+        networkPolicy: "allow-all",
+        tags: { [BUILDER_TAG]: input.installId },
+        persistent: false,
+        snapshotExpirationMs: RUNNER_SNAPSHOT_EXPIRATION_MS,
+      }),
+      "Making the builder sandbox",
+      2 * 60_000,
+    );
+  } catch (error) {
+    // A create past its deadline may still have made it: it is deleted, never left billing.
+    const made = await deadline(client.get(name), "Finding the builder").catch(() => null);
+    await made?.delete({ snapshots: true }).catch(() => undefined);
+    throw error;
+  }
   let snapshotted = false;
   try {
     await upload(builder, input.files, progress);
     await install(builder, input);
     progress("Saving the snapshot (this stops the builder)");
-    const snap = await builder.snapshot(RUNNER_SNAPSHOT_EXPIRATION_MS);
+    const snap = await deadline(
+      builder.snapshot(RUNNER_SNAPSHOT_EXPIRATION_MS),
+      "Saving the runner snapshot",
+      15 * 60_000,
+    );
     snapshotted = true;
     progress(`Snapshot ${snap.snapshotId} saved`);
     return snap;
   } finally {
     // Without its snapshots: the one just made is the runner snapshot.
-    await builder.delete({ snapshots: !snapshotted }).catch((error: unknown) => {
-      progress(line(`The builder ${name} couldn't be deleted: ${input.scrub(String(error))}`));
-    });
+    await deadline(builder.delete({ snapshots: !snapshotted }), "Deleting the builder").catch(
+      (error: unknown) => {
+        progress(line(`The builder ${name} couldn't be deleted: ${input.scrub(String(error))}`));
+      },
+    );
   }
 }
 
@@ -78,12 +97,16 @@ async function upload(builder: VercelSandbox, files: RecipeFile[], progress: (l:
   let bytes = 0;
   const flush = async () => {
     if (batch.length === 0) return;
-    await builder.writeFiles(
-      batch.map((f) => ({
-        path: `${VERCEL_UPLOAD_DIR}/${f.path}`,
-        content: new Uint8Array(f.data),
-        ...(f.path.endsWith(".sh") ? { mode: 0o755 } : {}),
-      })),
+    await deadline(
+      builder.writeFiles(
+        batch.map((f) => ({
+          path: `${VERCEL_UPLOAD_DIR}/${f.path}`,
+          content: new Uint8Array(f.data),
+          ...(f.path.endsWith(".sh") ? { mode: 0o755 } : {}),
+        })),
+      ),
+      "Uploading the runner bundle",
+      5 * 60_000,
     );
     batch = [];
     bytes = 0;
@@ -98,11 +121,10 @@ async function upload(builder: VercelSandbox, files: RecipeFile[], progress: (l:
 
 async function install(builder: VercelSandbox, input: PrepareInput) {
   input.progress("Installing (system packages, the runner, Chrome, the agent CLIs)");
-  const cmd = await builder.runCommand({
-    cmd: "sh",
-    args: [`${VERCEL_UPLOAD_DIR}/prepare.sh`],
-    sudo: true,
-  });
+  const cmd = await deadline(
+    builder.runCommand({ cmd: "sh", args: [`${VERCEL_UPLOAD_DIR}/prepare.sh`], sudo: true }),
+    "Starting the install",
+  );
   const tail: string[] = [];
   let partial = "";
   // The steps are shown, and every line of the last one (the versions installed).
@@ -120,7 +142,7 @@ async function install(builder: VercelSandbox, input: PrepareInput) {
       if (versions || shown.startsWith("step: ")) input.progress(shown);
     }
   }
-  const { exitCode } = await cmd.wait();
+  const { exitCode } = await deadline(cmd.wait(), "The install's exit code", 2 * 60_000);
   if (exitCode !== 0) {
     throw new Error(
       `The runner snapshot's install failed (exit ${exitCode}): ${tail.slice(-5).join(" / ")}`,

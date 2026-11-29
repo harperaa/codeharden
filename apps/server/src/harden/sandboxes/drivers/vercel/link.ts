@@ -1,5 +1,6 @@
 import { PassThrough } from "node:stream";
 import type { LinkProcess } from "../../../../runner/transport-exec";
+import { deadline } from "./deadline";
 import type { VercelCommand } from "./port";
 
 /** The most one `writeStdin` request carries; a bigger burst goes in several, in order. */
@@ -68,8 +69,7 @@ export function vercelLink(opts: {
     pending = rest.length > 0 ? [rest] : [];
     pendingBytes = rest.length;
     writing = true;
-    command
-      .writeStdin(batch.toString("utf8"))
+    deadline(command.writeStdin(batch.toString("utf8")), "A write to the runner")
       .then(() => {
         writing = false;
         pump();

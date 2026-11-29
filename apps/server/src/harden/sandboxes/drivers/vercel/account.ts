@@ -2,6 +2,7 @@ import {
   type CloudBackendStatus,
   type CloudCapabilities,
   type CloudCredentialField,
+  VERCEL_DEFAULT_REGION,
   VERCEL_MAX_RUN_MS,
   VERCEL_REGION_RATES,
   VERCEL_SANDBOX_SDK_VERSION,
@@ -99,6 +100,21 @@ export function refused(status: number | null, reason: string): Status {
     fix: null,
     detail: null,
   };
+}
+
+/**
+ * An hour of work in a sandbox of `size` in `region` (null: the default, iad1), at that region's
+ * Pro rates: every vCPU busy, plus its memory. Null for a region without a verified rate, which
+ * is never offered.
+ */
+export function vercelHourlyUsd(
+  size: { vcpus: number; memoryMb: number },
+  region: string | null,
+): number | null {
+  const rate = VERCEL_REGION_RATES.find((r) => r.id === (region ?? VERCEL_DEFAULT_REGION));
+  if (!rate) return null;
+  const usd = size.vcpus * rate.cpuHour + (size.memoryMb / 1024) * rate.memoryGbHour;
+  return Math.round(usd * 1e4) / 1e4;
 }
 
 /** What the test found about the account: its plan and run cap. */

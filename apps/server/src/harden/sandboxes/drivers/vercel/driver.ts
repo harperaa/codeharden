@@ -8,6 +8,7 @@ import {
   type CloudSandboxSpecInit,
   type CloudSandboxSummary,
   CODEDEN_VERSION,
+  type SandboxSize,
   VERCEL_DEFAULT_REGION,
 } from "@codeden/contracts";
 import type { LinkProcess } from "../../../../runner/transport-exec";
@@ -25,7 +26,9 @@ import {
   VERCEL_CREDENTIALS,
   VERCEL_SDK_LABEL,
   vercelCapabilities,
+  vercelHourlyUsd,
 } from "./account";
+import { deadline } from "./deadline";
 import { vercelLink } from "./link";
 import { LinkBook } from "./link-book";
 import {
@@ -149,12 +152,18 @@ export class VercelSandboxDriver implements CloudSandboxDriver {
     return this.cached.client;
   }
 
-  /** Run `fn` against the API, waiting and trying again on 429 (the control plane's rate limit). */
+  /**
+   * Run `fn` against the API within its deadline, waiting and trying again on 429 (the control
+   * plane's rate limit). Every call the driver makes goes through here or `within`.
+   */
   private async call<T>(fn: (client: VercelClient) => Promise<T>): Promise<T> {
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     for (let attempt = 0; ; attempt++) {
       try {
-        return await fn(await this.client());
+        return await deadline(
+          this.client().then((client) => fn(client)),
+          "Vercel's API",
+        );
       } catch (error) {
         if (httpStatusOf(error) === 429 && attempt < 4) {
           await sleep(1000 * 2 ** attempt);
@@ -165,8 +174,18 @@ export class VercelSandboxDriver implements CloudSandboxDriver {
     }
   }
 
+  /** A call on a sandbox or command handle, within its deadline; its error scrubbed. */
+  private within<T>(promise: Promise<T>, what: string): Promise<T> {
+    return deadline(promise, what).catch((error: unknown) => this.fail(error));
+  }
+
   capabilities(): CloudCapabilities {
     return vercelCapabilities(this.plan);
+  }
+
+  /** An hour of work at the region's rates, for every region it offers (the picker's figure). */
+  hourlyEstimateUsd(size: SandboxSize, region: string | null): number | null {
+    return vercelHourlyUsd(size, region);
   }
 
   /** Signed in and reachable (a list by this install's label), and the team's plan. */
@@ -249,21 +268,30 @@ export class VercelSandboxDriver implements CloudSandboxDriver {
     const name = `ch-${spec.recordId}`.toLowerCase();
     const tags = Object.fromEntries(Object.entries(spec.labels).slice(0, 5));
     const maxRun = this.capabilities().maxRunMs ?? FIRST_RUN_MS;
-    await this.call((c) =>
-      c.create({
-        name,
-        source: { type: "snapshot", snapshotId: spec.image },
-        vcpus: spec.size.vcpus,
-        region: spec.region ?? this.region(),
-        timeoutMs: Math.min(FIRST_RUN_MS, maxRun),
-        networkPolicy: policyOf(spec.network),
-        tags,
-        persistent: true,
-        keepLastSnapshots: 1,
-      }),
-    );
-    this.log(`vercel: made ${name} (${spec.size.label}, ${spec.network.mode} network)`);
-    await this.untilRunning(name);
+    try {
+      await this.call((c) =>
+        c.create({
+          name,
+          source: { type: "snapshot", snapshotId: spec.image },
+          vcpus: spec.size.vcpus,
+          region: spec.region ?? this.region(),
+          timeoutMs: Math.min(FIRST_RUN_MS, maxRun),
+          networkPolicy: policyOf(spec.network),
+          tags,
+          persistent: true,
+          keepLastSnapshots: 1,
+        }),
+      );
+      this.log(`vercel: made ${name} (${spec.size.label}, ${spec.network.mode} network)`);
+      await this.untilRunning(name);
+    } catch (error) {
+      // Vercel may have made it (a create past its deadline, a run that never started): nothing
+      // is left behind for the caller, which has no name to remove.
+      await this.remove(name).catch((e: unknown) =>
+        this.log(`vercel: ${name} couldn't be removed after a failed create: ${String(e)}`),
+      );
+      throw error;
+    }
     return { name };
   }
 
@@ -308,16 +336,18 @@ export class VercelSandboxDriver implements CloudSandboxDriver {
     this.links.forget(name);
     if (!box || box.status === "stopped" || box.status === "failed" || box.status === "aborted")
       return;
-    await box.stop().catch((error: unknown) => this.fail(error));
+    await this.within(box.stop(), `Stopping ${name}`);
   }
 
   async remove(name: string): Promise<void> {
     const box = await this.box(name);
     this.links.forget(name);
     if (!box) return;
-    await box.delete({ snapshots: true }).catch((error: unknown) => {
-      if (httpStatusOf(error) !== 404) this.fail(error);
-    });
+    await this.within(box.delete({ snapshots: true }), `Deleting ${name}`).catch(
+      (error: unknown) => {
+        if (httpStatusOf(error) !== 404) throw error;
+      },
+    );
     this.log(`vercel: deleted ${name} with its snapshots`);
   }
 
@@ -332,9 +362,10 @@ export class VercelSandboxDriver implements CloudSandboxDriver {
     const box = await this.running(name);
     const [command, ...args] = cmd;
     if (!command) throw new Error("No command to start");
-    const started = await box
-      .runCommand({ cmd: command, args })
-      .catch((error: unknown) => this.fail(error));
+    const started = await this.within(
+      box.runCommand({ cmd: command, args }),
+      `Starting ${command} in ${name}`,
+    );
     this.links.setRunner(name, started.cmdId);
     return { id: started.cmdId };
   }
@@ -349,13 +380,16 @@ export class VercelSandboxDriver implements CloudSandboxDriver {
         // The link before this one may still be running with its stdin open: it goes first.
         const previous = this.links.link(name);
         if (previous) {
-          await box
-            .getCommand(previous)
-            .then((old) => old.kill("SIGKILL"))
-            .catch(() => undefined);
+          await this.within(
+            box.getCommand(previous).then((old) => old.kill("SIGKILL")),
+            `Ending ${name}'s last link`,
+          ).catch(() => undefined);
           this.links.setLink(name, null);
         }
-        const link = await box.runCommand({ cmd: command, args, stdin: true });
+        const link = await this.within(
+          box.runCommand({ cmd: command, args, stdin: true }),
+          `Linking to ${name}`,
+        );
         this.links.setLink(name, link.cmdId);
         return link;
       },
@@ -368,18 +402,19 @@ export class VercelSandboxDriver implements CloudSandboxDriver {
 
   async *logs(name: string, commandId: string, signal: AbortSignal): AsyncIterable<string> {
     const box = await this.running(name);
-    const cmd = await box.getCommand(commandId);
+    const cmd = await this.within(box.getCommand(commandId), `Reading ${name}'s log`);
+    // A stream: it lasts as long as the command runs, until `signal` ends it.
     for await (const out of cmd.logs(signal)) yield this.scrub(out.data);
   }
 
   async extend(name: string, ms: number): Promise<void> {
     const box = await this.running(name);
-    await box.extendTimeout(ms).catch((error: unknown) => this.fail(error));
+    await this.within(box.extendTimeout(ms), `Extending ${name}'s run`);
   }
 
   async runs(name: string): Promise<CloudRunReport[]> {
     const box = await this.box(name);
     if (!box) return [];
-    return runReports(await box.runs().catch((error: unknown) => this.fail(error)));
+    return runReports(await this.within(box.runs(), `Reading ${name}'s runs`));
   }
 }
