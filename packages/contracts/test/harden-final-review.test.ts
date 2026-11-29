@@ -85,14 +85,16 @@ describe("the protection's line about other branches and tags (I-A)", () => {
 
 describe("the swap at the proxy (minor 3)", () => {
   it("says only what the live check saw, and waits for a real turn where it saw no swap", () => {
-    const anthropic = HARDEN_PROXY_KEYS.filter((k) => k.hosts.includes("api.anthropic.com"));
+    // By the header each API takes the key in (Anthropic's `x-api-key`, OpenAI's `authorization`).
+    const anthropic = HARDEN_PROXY_KEYS.filter((k) => k.header === "x-api-key");
     expect(anthropic.length).toBeGreaterThan(0);
     for (const key of anthropic) {
       expect(key.swapSeen).toBe(false);
       expect(key.note).toContain(HARDEN_SWAP_PENDING);
       expect(key.note).not.toMatch(/through the rule/);
     }
-    const openai = HARDEN_PROXY_KEYS.filter((k) => k.hosts.includes("api.openai.com"));
+    const openai = HARDEN_PROXY_KEYS.filter((k) => k.header === "authorization");
+    expect(openai.length).toBeGreaterThan(0);
     for (const key of openai) expect(key.swapSeen).toBe(true);
   });
 
