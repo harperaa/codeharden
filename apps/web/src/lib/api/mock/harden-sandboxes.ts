@@ -173,6 +173,24 @@ export function mockHardenSandboxesApi(
       wallMs: 14 * MINUTE,
       activeCpuMs: 95_000,
     }),
+    // A sandbox whose credential rule couldn't be confirmed removed, its stop not confirmed yet.
+    mockLiveSandbox({
+      name: "ch-3c9d7e11-f6a7b8",
+      sessionId: "s-login",
+      sessionTitle: "Fix the login redirect",
+      createdAt: ago(41),
+      runStartedAt: ago(41),
+      runExpiresAt: new Date(Date.now() + 19 * MINUTE).toISOString(),
+      costUsd: 0.09,
+      wallMs: 41 * MINUTE,
+      activeCpuMs: 4 * MINUTE,
+      mustStop: {
+        reason:
+          "A credential rule at Scripted sandboxes' proxy couldn't be confirmed removed from ch-3c9d7e11-f6a7b8 (its API answered 503): the sandbox is stopped so no rule can outlive its run",
+        since: ago(3),
+        attempts: 3,
+      },
+    }),
   ];
   const vercel = new MockVercel();
 

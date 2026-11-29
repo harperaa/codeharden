@@ -43,7 +43,7 @@ export function HandoffChangesList({
     <div className="space-y-2 text-xs" data-testid="handoff-changes">
       <p>
         {changes.files.length} uncommitted change(s). Tick what goes into a <code>wip:</code>{" "}
-        commit; {HARDEN_HANDOFF_TEXT.leftOutStay}
+        commit. {HARDEN_HANDOFF_TEXT.leftOutStay}
       </p>
       <div className="max-h-56 overflow-y-auto rounded-md border p-2" data-testid="handoff-paths">
         {GROUPS.map(([kind, label]) => {

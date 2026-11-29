@@ -255,7 +255,7 @@ export const HARDEN_HANDOFF_TEXT = {
     "This session is being handed over: it takes no messages or answers until that is done, then continue in its new session.",
   sandboxStopped:
     "Its sandbox is stopped: going on starts it for a moment to read its uncommitted changes (a short paid run).",
-  woke: "Its sandbox was started to read these (a short paid run). Nothing else has changed yet.",
+  woke: "Its sandbox was started to read these (a short paid run); nothing has been committed or pushed yet.",
   listed: "Nothing has changed yet.",
   changesChanged: "The files changed since they were listed: check the list again.",
   credentialLeftOut: "Looks like a credential file: left out unless you tick it.",
