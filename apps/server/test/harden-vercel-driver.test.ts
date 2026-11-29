@@ -7,8 +7,9 @@ import {
   restrictedNetwork,
   VERCEL_RUNNER_BASE_IMAGE,
 } from "@codeden/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudExecutionBackend, SANDBOX_LABELS } from "../src/harden/sandboxes/backend";
+import { CALL_DEADLINE_MS } from "../src/harden/sandboxes/drivers/vercel/deadline";
 import { VercelSandboxDriver } from "../src/harden/sandboxes/drivers/vercel/driver";
 import { BUILDER_TAG } from "../src/harden/sandboxes/drivers/vercel/prepare";
 import { VERCEL_UPLOAD_DIR } from "../src/harden/sandboxes/drivers/vercel/recipe";
@@ -208,6 +209,47 @@ describe("making a sandbox", () => {
     expect(env.slept).toEqual([1000, 2000]);
     env.fake.rateLimited.set("list", 9);
     await expect(env.driver.list()).rejects.toMatchObject({ status: 429 });
+  });
+});
+
+describe("deadlines and estimates", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("gives up on a call past its deadline", async () => {
+    vi.useFakeTimers();
+    env.fake.hang.add("get");
+    const asked = env.driver.get("ch-anything");
+    const outcome = expect(asked).rejects.toThrow(/didn't answer within 60 s/);
+    await vi.advanceTimersByTimeAsync(CALL_DEADLINE_MS + 1);
+    await outcome;
+  });
+
+  it("leaves nothing behind when a create runs past its deadline after Vercel made the sandbox", async () => {
+    vi.useFakeTimers();
+    env.fake.hang.add("create");
+    const made = env.driver.create(spec({ recordId: "recslow" }));
+    const outcome = expect(made).rejects.toThrow(/didn't answer/);
+    await vi.advanceTimersByTimeAsync(CALL_DEADLINE_MS + 1);
+    await outcome;
+    expect(env.fake.boxes.has("ch-recslow")).toBe(false);
+    expect(JSON.parse(env.fake.calls.find((c) => c.op === "delete")?.args ?? "{}")).toMatchObject({
+      name: "ch-recslow",
+      snapshots: true,
+    });
+  });
+
+  it("estimates an hour for every size in every region it offers, at that region's rates", () => {
+    const { regions, sizes } = env.driver.capabilities();
+    for (const region of regions) {
+      for (const size of sizes) {
+        expect(env.driver.hourlyEstimateUsd(size, region.id)).toBeGreaterThan(0);
+      }
+    }
+    const one = { id: "1vcpu", vcpus: 1, memoryMb: 2048, label: "1 vCPU" };
+    // iad1: $0.128 an active-CPU hour + 2 GB × $0.0212.
+    expect(env.driver.hourlyEstimateUsd(one, "iad1")).toBe(0.1704);
+    expect(env.driver.hourlyEstimateUsd(one, null)).toBe(0.1704);
+    expect(env.driver.hourlyEstimateUsd(one, "nowhere1")).toBeNull();
   });
 });
 

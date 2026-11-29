@@ -82,6 +82,9 @@ export class FakeVercel {
     return this.client();
   };
 
+  /** Calls that never answer, by op (`create` still makes the sandbox first, as a slow API may). */
+  readonly hang = new Set<string>();
+
   /** Refuse every call with this HTTP status (401: a bad token), and this message. */
   refuse: { status: number; message: string } | null = null;
 
@@ -158,10 +161,12 @@ export class FakeVercel {
         };
         mkdirSync(box.dir, { recursive: true });
         this.boxes.set(params.name, box);
+        if (this.hang.has("create")) await new Promise(() => undefined);
         return this.sandbox(box);
       },
       get: async (name) => {
         this.record("get", { name });
+        if (this.hang.has("get")) await new Promise(() => undefined);
         const box = this.boxes.get(name);
         return box ? this.sandbox(box) : null;
       },
