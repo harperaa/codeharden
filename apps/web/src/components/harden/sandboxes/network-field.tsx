@@ -40,7 +40,7 @@ export function NetworkRows({
         label="Network"
         help={
           network === "restricted"
-            ? "GitHub, the package registries, the agents' API hosts and the hosts below only."
+            ? "Connections to GitHub, the package registries, the agents' API hosts and the hosts below only. Data can still be sent through those hosts (see What sandboxes don't protect against, below)."
             : "The whole internet. A run steered by what it reads could send code anywhere."
         }
       >

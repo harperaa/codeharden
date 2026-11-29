@@ -29,7 +29,7 @@ export function hourlyText(usd: number | null): string | null {
 /** The tooltip line about a sandbox's outbound network, where the backend controls it. */
 export function networkText(network: HardenPlacement["network"]): string | null {
   if (network === "restricted")
-    return "Web access: GitHub, package registries and provider APIs only";
+    return "Web access: GitHub, package registries and provider APIs only (data can still be sent through them)";
   if (network === "open") return "Web access: the open internet";
   return null;
 }

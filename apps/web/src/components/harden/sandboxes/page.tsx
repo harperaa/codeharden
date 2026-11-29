@@ -1,6 +1,7 @@
 import { PanelLoading } from "@/components/common/lazy-component";
 import { BackendSection } from "./backend-section";
 import { LedgerNotice } from "./ledger-notice";
+import { SandboxLimitsSection } from "./limits-section";
 import { LiveSandboxesSection } from "./live-section";
 import { DefaultPlace, DockerSection, ProjectOverrides } from "./places";
 import { ProviderSignInSection } from "./provider-sign-in";
@@ -45,6 +46,7 @@ export function SandboxesPage() {
       <ProviderSignInSection />
       <ProjectOverrides view={view} onChange={save.setProject} />
       <LiveSandboxesSection />
+      <SandboxLimitsSection />
     </div>
   );
 }

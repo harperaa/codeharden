@@ -48,7 +48,7 @@ export function SpendRows({
           refused ? (
             <span data-testid="sandbox-spend-reason">{spend?.reason}</span>
           ) : (
-            "From the compute ledger: usage the provider reports, priced from a dated table. A run still going counts as if every vCPU were busy, until its usage is in."
+            "From the compute ledger: usage the provider reports, priced from a dated table, and the snapshot storage it keeps (each stopped sandbox's disk and the runner image), booked a day at a time. A run still going counts as if every vCPU were busy, until its usage is in."
           )
         }
       >

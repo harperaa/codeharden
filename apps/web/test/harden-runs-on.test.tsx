@@ -85,7 +85,9 @@ describe("a New session draft", () => {
     expect(cloud.getByText("iad1 · 2 vCPU, 4 GB")).toBeTruthy();
     expect(cloud.getByText("≈ $0.21 an hour while working")).toBeTruthy();
     expect(
-      cloud.getByText("Web access: GitHub, package registries and provider APIs only"),
+      cloud.getByText(
+        "Web access: GitHub, package registries and provider APIs only (data can still be sent through them)",
+      ),
     ).toBeTruthy();
     expect(within(menu).getByTestId("runs-on-notice").textContent).toContain(
       "personal agent settings (user memory, skills, MCP servers, hooks) don't come along",
