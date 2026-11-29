@@ -54,7 +54,7 @@ export function SecurityHoldsSection() {
   });
   const repair = useMutation({
     mutationFn: () => client.hardenSandboxes.repairSecurityHolds(),
-    onSuccess: done("The unreadable file was set aside"),
+    onSuccess: done("The security holds file is repaired"),
     onError: (e) => toast.error("Not repaired", { description: e.message }),
   });
   const data = holds.data;
@@ -74,7 +74,7 @@ export function SecurityHoldsSection() {
           >
             <p className="min-w-0 flex-1 basis-72">
               {data.unreadable
-                ? `${HARDEN_SECURITY_HOLD_TEXT.unreadable} Repairing sets the file aside (it isn't deleted) and ends the holds it held; holds raised since it couldn't be read are kept.`
+                ? `${HARDEN_SECURITY_HOLD_TEXT.unreadable} Repairing reads it again first: a file that reads now is kept as it is. One that still can't be read is set aside (it isn't deleted) and the holds it held end; holds raised since it couldn't be read are kept.`
                 : ""}
               {data.unreadable && refsUnreadable ? " " : ""}
               {refsUnreadable

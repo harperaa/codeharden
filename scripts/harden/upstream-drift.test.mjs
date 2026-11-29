@@ -442,6 +442,7 @@ const CALL_SITES = [
   ["packages/providers/src/harden/dev-preview/process.ts", "a preview's processes get a terminal's environment, without the app's own variables (the shared engine the server's process.ts re-exports and the sandbox runner uses)", "agentEnv", "defaultShell"],
   ["apps/server/src/services/dev-preview/process.ts", "the server's previews run through the shared engine", holds('} from "@codeden/providers";'), "spawnPreview", "stopFamily"],
   ["apps/web/src/components/thread/thread-view.tsx", "the dev preview bar under a thread's header", /<DevPreviewBar session=\{session\} \/>/],
+  ["apps/web/src/components/thread/thread-view.tsx", "a session's composer, disabled with the reason when it continues elsewhere, is being handed over or is held by a security notice", holds("<HardenComposerLock session={session}>"), holds("</HardenComposerLock>")],
   ["apps/web/src/components/orchestration/role-chat.tsx", "the dev preview bar on a PM thread that hasn't started", /<DevPreviewPmBar projectId=\{role === "pm" \? projectId : null\} \/>/],
   ["apps/web/src/routes/project.tsx", "the dev preview section of a project's settings", /<DevPreviewProjectSettings project=\{project\} \/>/],
   ["apps/web/src/routes/settings.tsx", "the dev preview limits in the app's settings", /render: \(\) => <DevPreviewLimitsSettings \/>/],
