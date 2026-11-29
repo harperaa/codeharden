@@ -224,6 +224,11 @@ describe("the setup failure's hint", () => {
     });
 
   it("says a skipped install script may be why, only while scripts are off", async () => {
+    // A sandbox's runner starts with them off; the server's setting turns them on.
+    expect((await hardenSetupHint(core, prepared("gyp ERR!"))).setup?.[0]?.outputTail).toContain(
+      HARDEN_INSTALL_SCRIPTS_HINT,
+    );
+    await executeHardenSandbox(core, { name: "harden.installScripts", allow: true });
     expect((await hardenSetupHint(core, prepared("gyp ERR!"))).setup?.[0]?.outputTail).toBe(
       "gyp ERR!",
     );

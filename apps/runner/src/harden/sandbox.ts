@@ -7,7 +7,7 @@ import {
 } from "@codeden/contracts";
 import type { RunnerCore } from "../commands";
 import { checkSignIn, inspectGit } from "./checks";
-import { applyInstallScripts } from "./install-scripts";
+import { applyInstallScriptEnv, applyInstallScripts, INSTALL_SCRIPT_ENV } from "./install-scripts";
 import { hardenPush } from "./push";
 
 /**
@@ -17,32 +17,54 @@ import { hardenPush } from "./push";
  *   merged into that provider's session processes' environment and nobody else's. They are never
  *   put in `process.env` (a terminal, a setup command or a dev preview inherits that), never
  *   journaled, logged or written to disk, and gone when the process ends;
- * - whether package install scripts are off, so a setup failure says it may be why;
+ * - whether package install scripts are off, so a setup failure says it may be why. A runner
+ *   started as a sandbox's starts with them off (review fixes 2, F6): only the server's
+ *   delivered `harden.installScripts { allow: true }` turns them on, so a delivery that fails
+ *   or comes late leaves them off rather than on;
  * - the sandbox user's home, where the install-script settings are written. Only a runner
  *   started as a sandbox's has one (`main.ts`; tests give their own folder): a runner on this
  *   computer never touches the person's home.
+ * While scripts are off, `INSTALL_SCRIPT_ENV` goes into every provider session's environment and,
+ * in a sandbox's own runner process (`hardenProcessEnv`, from `main.ts`), into the process's
+ * environment, which its setup commands, terminals, dev preview and providers all inherit.
  */
 interface SandboxState {
   credentials: Map<string, Record<string, string>>;
   userHome: string | null;
   installScriptsOff: boolean;
+  processEnv: boolean;
 }
 
 /** Each runner's state, by its core and by its session host (which opens provider sessions). */
 const STATES = new WeakMap<object, SandboxState>();
 
 export interface HardenRunnerOptions {
-  /** The sandbox user's home, for the install-script settings; none on this computer. */
+  /**
+   * The sandbox user's home, for the install-script settings; none on this computer. A runner
+   * given one is a sandbox's, and starts with install scripts off.
+   */
   hardenUserHome?: string;
+  /**
+   * This process is the sandbox's own runner (`main.ts`): the install-script variables go into
+   * `process.env` too. Never for a runner inside another process (the tests' scripted sandboxes).
+   */
+  hardenProcessEnv?: boolean;
 }
 
-/** Called once by `startRunner` (one call site): the runner's state starts empty. */
+/**
+ * Called once by `startRunner` (one call site): no credentials yet, and in a sandbox install
+ * scripts off until the server says otherwise.
+ */
 export function registerHardenSandbox(core: Pick<RunnerCore, "host">, opts: HardenRunnerOptions) {
+  const userHome = opts.hardenUserHome ?? null;
   const state: SandboxState = {
     credentials: new Map(),
-    userHome: opts.hardenUserHome ?? null,
-    installScriptsOff: false,
+    userHome,
+    installScriptsOff: userHome !== null,
+    processEnv: userHome !== null && opts.hardenProcessEnv === true,
   };
+  if (userHome) applyInstallScripts(userHome, false);
+  if (state.processEnv) applyInstallScriptEnv(process.env, false);
   STATES.set(core, state);
   STATES.set(core.host, state);
 }
@@ -61,9 +83,11 @@ export function hardenSessionOptions(
   providerId: string,
   opts: SessionOptions,
 ): SessionOptions {
-  const held = stateOf(host)?.credentials.get(providerId);
-  if (!held) return opts;
-  return { ...opts, env: { ...opts.env, ...held } };
+  const state = stateOf(host);
+  const held = state?.credentials.get(providerId);
+  const scripts = state?.installScriptsOff ? INSTALL_SCRIPT_ENV : undefined;
+  if (!held && !scripts) return opts;
+  return { ...opts, env: { ...opts.env, ...scripts, ...held } };
 }
 
 /** Every value held now (for scrubbing output). */
@@ -94,6 +118,7 @@ export async function executeHardenSandbox(
     }
     case "harden.installScripts": {
       state.installScriptsOff = !command.allow;
+      if (state.processEnv) applyInstallScriptEnv(process.env, command.allow);
       if (!state.userHome) return { changed: [], skipped: true };
       return { changed: applyInstallScripts(state.userHome, command.allow), skipped: false };
     }
