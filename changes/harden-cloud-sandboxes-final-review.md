@@ -1,0 +1,8 @@
+---
+section: security
+---
+
+- **Pushes from a Vercel sandbox are watched on GitHub.** While a push runs, the GitHub token at Vercel's proxy works for any branch or tag of the repository, and the proxy can't see which one a push updates. The app now reads the repository's branches and tags itself before and after every push from a sandbox, keeps the token's rule only for the push itself (at most a few minutes for a large one), and when anything but the session's own branch changed it raises a security notice in the Inbox and holds the session until you look. The project page says whether rulesets protect the other branches and the tags; protect them on GitHub. The Sandboxes page and the guide now say this plainly instead of "only the session's own branch".
+- **A sandbox that must stop is stopped until it is.** When a credential rule at the proxy can't be confirmed removed and stopping the sandbox fails too, the stop is retried every minute until Vercel confirms it, nothing reaches the sandbox meanwhile, and the Sandboxes page shows it as "Must stop".
+- **Continue on … no longer commits files you didn't see.** It lists every uncommitted file first, leaves out files that look like credentials (`.env`, private keys, `*.pem`) unless you tick each one, and commits exactly the files you confirmed. A session handed over elsewhere now refuses every change (commits, pushes, terminals, dev previews, its agent's tools), and refuses messages while the handoff runs.
+- **Public preview links are tighter.** They end after 60 minutes by default and at once when public links are switched off; requests from another site's page, slow or too many connections, a redirect to another host and a dev server's attempt to set the gate's cookie are refused.
