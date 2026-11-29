@@ -7,6 +7,7 @@ import {
 import { errorMessage } from "../../services/errors";
 import type { CloudExecutionBackend } from "./backend";
 import type { SandboxMark } from "./ledger-db";
+import type { SandboxRequests } from "./lifecycle-requests";
 import type { SandboxNoteEvent, SandboxNotes } from "./notes";
 import type { HardenSandboxService } from "./wrapper";
 
@@ -23,6 +24,8 @@ export interface LifecycleDeps {
   /** The sandbox stopped or rolled over: the session's dev preview there ended, for this reason. */
   previewEnded?: (sessionId: string, message: string) => void;
   notes: SandboxNotes | null;
+  /** The session's open approvals and questions, while its sandbox stops and wakes. */
+  requests?: SandboxRequests;
   /** Start queued sessions that may start now (upstream's queue). */
   drain: () => void;
   /** Check budgets after compute was booked. */
@@ -58,6 +61,11 @@ export class LifecycleState {
   readonly ptys = new Map<string, string>();
   /** The backends, once loaded: a turn's cap check is synchronous. */
   readonly known = new Map<string, CloudExecutionBackend>();
+  /**
+   * By session: the message its cut-off turn continues with once its woken sandbox's runner is
+   * back, carrying the answer to the question it asked before the stop (taken by recovery).
+   */
+  readonly carried = new Map<string, string>();
   /** The lifecycle's clock: tests move it. */
   now: () => number;
 

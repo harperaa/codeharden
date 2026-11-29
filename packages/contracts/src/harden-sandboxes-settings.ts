@@ -101,8 +101,15 @@ export const HARDEN_DEFAULT_MONTHLY_CAP_USD = 20;
 /** The per-session hourly cost a backend warns at before anyone set one, in US dollars. */
 export const HARDEN_DEFAULT_HOURLY_WARN_USD = 0.5;
 
+/**
+ * How long a sandbox with nothing going on keeps running before anyone set it. The owner's rule
+ * (2026-11-28): a sandbox waiting for anything more than a few minutes stops to save cost and
+ * resumes when needed.
+ */
+export const HARDEN_DEFAULT_IDLE_STOP_MINUTES = 5;
+
 /** How long a sandbox that only waits on a person keeps running before anyone set it. */
-export const HARDEN_DEFAULT_WAITING_STOP_MINUTES = 60;
+export const HARDEN_DEFAULT_WAITING_STOP_MINUTES = 5;
 
 /**
  * One cloud backend's settings. Region and size apply to sandboxes made after a change; the
@@ -125,7 +132,10 @@ export const CloudBackendSettings = z.object({
     .nullable(),
   /** How many of its sandboxes may run at once; a start past it waits for one to stop. */
   concurrency: z.int().min(1).max(100),
-  /** Stop a sandbox after this many minutes without a turn, a terminal or a viewer. */
+  /**
+   * Stop a sandbox after this many minutes without a turn, a terminal or a viewer (default 5).
+   * A turn that is running is never stopped for it.
+   */
   idleStopMinutes: z
     .int()
     .min(1)
@@ -133,8 +143,9 @@ export const CloudBackendSettings = z.object({
   /**
    * The most a sandbox keeps running while it only waits on a person: a question or approval
    * left unanswered, or an open terminal nobody types in. Counted from the last turn, message,
-   * keystroke or viewer; never less than `idleStopMinutes`. Stopping keeps the disk, and
-   * answering, a message or a new terminal wakes it. Raising it is this computer only.
+   * keystroke or viewer; never less than `idleStopMinutes` (default 5). Stopping keeps the disk,
+   * and answering, a message or a new terminal wakes it: an answer to a question goes to the agent
+   * with the resume, an approval is asked again. Raising it is this computer only.
    */
   waitingStopMinutes: z
     .int()
@@ -177,7 +188,7 @@ export function defaultCloudBackendSettings(enabled = false): CloudBackendSettin
     sizeId: null,
     runCapMinutes: null,
     concurrency: 4,
-    idleStopMinutes: 15,
+    idleStopMinutes: HARDEN_DEFAULT_IDLE_STOP_MINUTES,
     waitingStopMinutes: HARDEN_DEFAULT_WAITING_STOP_MINUTES,
     network: "restricted",
     extraHosts: [],

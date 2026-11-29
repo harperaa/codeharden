@@ -245,6 +245,15 @@ An independent review of C1–C4 found no blockers, five important findings abou
 
 **What C7 should know.** A Vercel sandbox's runner must be started with `--backend vercel-sandbox` through `main.ts` so it gets the sandbox user's home (`hardenMainOptions`). `driver.list()` must label each sandbox with its session id and install id: credential delivery reads it (`CredentialDelivery.target`), and a sandbox it doesn't list for that session gets nothing. The sign-in test makes a throwaway sandbox through `provision`, so the real driver bills a short run for it (it passes `admit`). The restricted network policy must allow each enabled provider's API host (the table's providers) and GitHub; `harden.signIn.check` runs the CLI's own status commands there. C8's injection would replace `harden.credentials` for API keys with placeholders; the subscription token stays over the link.
 
+## Five-minute stops (after C6, the owner's rule of 2026-11-28)
+
+The owner: "any sandbox that is waiting for anything more than a few mins should stop and save cost and resume when needed." Built on `feature/cloud-sandboxes` before C7:
+- **Defaults** `idleStopMinutes` and `waitingStopMinutes` are both 5 (`HARDEN_DEFAULT_IDLE_STOP_MINUTES`, `HARDEN_DEFAULT_WAITING_STOP_MINUTES`); both stay settings on the page, raising them is this computer only. A settings file that already stored other values keeps them. A turn the server sees running is never stopped for either; a viewer and a running dev preview still count as work, as before.
+- **The stop says so.** Idle and waiting stops say "stopped to save cost" in the timeline, and the session's open approvals and questions in the inbox get a line: answering wakes it (`lifecycle-requests.ts`).
+- **A question answered meanwhile** (`SandboxWaker.answer`): the answer is recorded on the question item (its inbox item resolves), the gate is passed first (a refusal records nothing), and the cut-off turn continues with `carriedContinueMessage` instead of upstream's restart message, through one call site in `recovery.ts` (`hardenContinueMessage`). A deferred `ask_user` question whose turn already ended goes upstream's way: its answer is a message, and the message wakes the sandbox (before, the answer was dropped).
+- **An approval answered meanwhile** wakes the sandbox and isn't applied: recovery ends the old request undecided, and the agent asks again.
+- Tests: `apps/server/test/harden-sandboxes-wait-stop.test.ts` (the defaults, a running turn untouched, an approval asked again, a question's carried answer, a deferred question's answer as a message, a refused answer recording nothing). Call sites: `session-service.ts` (the request and who answered go to the hook), `recovery.ts` (the message).
+
 ## C7. The Vercel Sandbox backend
 
 **Title:** `feat: Vercel Sandbox execution backend`

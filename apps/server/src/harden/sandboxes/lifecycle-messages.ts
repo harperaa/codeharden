@@ -29,9 +29,20 @@ export const reattachHeld = (why: string) =>
 export const rolledOver = (minutes: number) =>
   `The sandbox's run neared its ${minutes >= 120 ? `${Math.round(minutes / 60)} h` : `${minutes}-minute`} cap and was rolled over to a new run between turns. Its disk is kept; terminals and dev servers were closed.`;
 
-/** The answer to a request that ended with the sandbox's stop, which it woke. */
+/** An approval (or a withdrawn request) that ended with the sandbox's stop, which it woke. */
 export const answerWoke = () =>
-  "Your answer woke the sandbox. The question or approval it answered ended when the sandbox stopped, so the turn continues where it was and the agent asks again if it still needs to.";
+  "Your answer woke the sandbox. The approval it answered ended when the sandbox stopped, so it isn't applied: the turn continues where it was and the agent asks for it again.";
+
+/** An answer to a question that ended with the sandbox's stop: it goes with the resume. */
+export const answerCarried = () =>
+  "Your answer woke the sandbox and goes to the agent with the resume, so it won't ask again.";
+
+/**
+ * What a turn cut off by a stop to save cost continues with once its sandbox is back, when the
+ * person answered its question meanwhile (`answers`: the question and answer lines).
+ */
+export const carriedContinueMessage = (answers: string) =>
+  `Your sandbox was stopped to save cost while it waited for an answer, and it is running again. The user answered your question:\n${answers}\nContinue where you left off with this answer; don't ask the question again.`;
 
 export function stoppedMessage(
   event: SandboxNoteEvent,
@@ -40,9 +51,9 @@ export function stoppedMessage(
 ): string {
   switch (event) {
     case "idle_stop":
-      return `The sandbox was stopped after ${minutes.idle} minutes without a turn, a terminal or a viewer. Its disk is kept; the next message wakes it.`;
+      return `The sandbox was stopped to save cost after ${minutes.idle} minutes without a turn, a terminal or a viewer. Its disk is kept; the next message (or answering) wakes it.`;
     case "waiting_stop":
-      return `The sandbox was stopped after ${minutes.waiting} minutes waiting on you (an unanswered question or approval, or a terminal nobody typed in). Its disk is kept and the session keeps its place: answering or sending a message wakes it, and the turn continues where it was.`;
+      return `The sandbox was stopped to save cost after ${minutes.waiting} minutes waiting on you (an unanswered question or approval, or a terminal nobody typed in). Its disk is kept and the session keeps its place: answering wakes it. An answer to a question goes to the agent with the resume; an approval is asked again once it runs.`;
     case "spending_stop":
       return `The sandbox was stopped: ${why ?? "its backend reached its spending cap"}. At the cap only a turn that is running keeps a sandbox going. Its disk is kept and the session keeps its place; it resumes when the cap allows (raise it in Settings › Sandboxes, or wait for next month).`;
     case "page_stop":

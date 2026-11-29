@@ -152,6 +152,7 @@ describe("the spending cap", () => {
     expect(CloudBackendSettings.safeParse({ ...before, monthlyCapUsd: 0 }).success).toBe(false);
     // The waiting stop came with the review fixes: an older file gets its default.
     expect(parsed.waitingStopMinutes).toBe(HARDEN_DEFAULT_WAITING_STOP_MINUTES);
+    expect(HARDEN_DEFAULT_WAITING_STOP_MINUTES).toBe(5);
     expect(CloudBackendSettings.safeParse({ ...before, waitingStopMinutes: 2 }).success).toBe(
       false,
     );

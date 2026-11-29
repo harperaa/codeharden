@@ -2,10 +2,12 @@ import {
   type CloudBackendSettings,
   type CloudSandboxSummary,
   hardenSandboxRefFor,
+  type RespondRequest,
   type RunnerRecord,
   type Session,
 } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
+import type { Answerer } from "../../services/sessions/questions";
 import type { CloudExecutionBackend } from "./backend";
 import {
   activityOf,
@@ -124,8 +126,13 @@ export class SandboxLifecycle {
     return this.waker.wake(sessionId, mode);
   }
 
-  answer(sessionId: string): Promise<boolean> {
-    return this.waker.answer(sessionId);
+  answer(sessionId: string, req?: RespondRequest, by?: Answerer): Promise<boolean> {
+    return this.waker.answer(sessionId, req, by);
+  }
+
+  /** The message a turn cut off by a stop continues with, when an answer was carried for it. */
+  continueMessage(sessionId: string): string | undefined {
+    return this.waker.takeCarried(sessionId);
   }
 
   terminalOpened(sessionId: string, ptyId: string): Promise<void> | undefined {
@@ -417,6 +424,10 @@ export class SandboxLifecycle {
           ? runCapHeld(why ?? "its backend can't start paid work now")
           : stoppedMessage(event, this.state.minutes(backend), why),
       );
+      // Stopped to save cost: its open approvals and questions in the inbox say so.
+      if (event === "idle_stop" || event === "waiting_stop") {
+        this.deps.requests?.stopped(session.id);
+      }
     }
     this.deps.log?.(`sandboxes: stopped ${name} (${event})`);
   }

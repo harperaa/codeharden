@@ -176,7 +176,7 @@ export function BackendSection({
         </SettingRow>
         <SettingRow
           label="Stop when idle (minutes)"
-          help={`No turn, typing in a terminal or viewer for this long stops a sandbox; its disk is kept.${onlyLower}`}
+          help={`No turn, typing in a terminal or viewer for this long stops a sandbox to save cost; its disk is kept and the next message wakes it.${onlyLower}`}
         >
           <NumberField
             {...field}
@@ -189,7 +189,7 @@ export function BackendSection({
         </SettingRow>
         <SettingRow
           label="Stop when waiting on you (minutes)"
-          help={`A question or approval left unanswered, or a terminal nobody types in, keeps a sandbox running this long at most (never less than the idle stop). Its disk is kept and the session keeps its place: answering or a message wakes it.${onlyLower}`}
+          help={`A question or approval left unanswered, or a terminal nobody types in, keeps a sandbox running this long at most (never less than the idle stop); a running turn is never stopped. Its disk is kept and the session keeps its place: answering wakes it. An answer to a question goes to the agent with the resume; an approval is asked again.${onlyLower}`}
         >
           <NumberField
             {...field}

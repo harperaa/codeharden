@@ -340,7 +340,7 @@ describe("the monthly spending cap", () => {
   });
 
   it("raising concurrency, the run cap, the idle or the waiting stop is this computer's (M12)", () => {
-    const was = { ...settings(20), runCapMinutes: 60 };
+    const was = { ...settings(20), runCapMinutes: 60, idleStopMinutes: 15, waitingStopMinutes: 60 };
     const before = {
       backend: () => was,
       project: () => ({ network: null, installScripts: null }),

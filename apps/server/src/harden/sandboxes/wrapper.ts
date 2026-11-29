@@ -102,7 +102,7 @@ export class HardenSandboxService extends SandboxService {
   }
 
   /** The server's database (the lifecycle's hooks find this service by it). */
-  get db(): object {
+  get db(): SandboxServiceDeps["db"] {
     return this.hardenDeps.db;
   }
 

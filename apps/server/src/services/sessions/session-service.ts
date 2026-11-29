@@ -449,7 +449,7 @@ export class SessionService {
   /** Answer a question or approval; `by` is who answered a question (the user or the PM). */
   async respond(id: string, req: RespondRequest, by: Answerer = "user"): Promise<void> {
     this.deps.repo.get(id);
-    if (await hardenAnswerWake(this.deps.sandboxes, id)) return;
+    if (await hardenAnswerWake(this.deps.sandboxes, id, req, by)) return;
     // Questions asked through CodeDen's ask_user tool are answered here, not by the provider.
     if (await this.deps.questions.respond(id, req.requestId, req.response, by)) return;
     await this.runnerOf(id)
