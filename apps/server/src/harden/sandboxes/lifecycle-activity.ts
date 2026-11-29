@@ -15,11 +15,14 @@ export const TURN_OPEN = new Set<Session["status"]>(["starting", "running", "wai
 
 /**
  * - `turn`: the server's own status says a turn runs, or a message is being delivered;
- * - `work`: a person is looking (a browser viewer), or a dev preview runs there;
+ * - `work`: a person is looking (a browser viewer);
+ * - `preview`: its dev preview is in use: its public link's gate passed a request on within
+ *   about a minute while the server holds that link (the final review's I-D). A preview that
+ *   merely runs is not activity: nobody using it for the idle stop's minutes lets the sandbox stop;
  * - `held`: only waiting on a person: an unanswered question or approval, or a terminal the
  *   runner reports open (its claim, untrusted);
  * - null: nothing.
- * `work` and `turn` keep the idle clock at zero; `held` doesn't.
+ * `turn`, `work` and `preview` keep the idle clock at zero; `held` doesn't.
  */
 export type SandboxActivity = "turn" | "work" | "preview" | "held" | null;
 
@@ -27,6 +30,7 @@ export interface ActivityInput {
   status: Session["status"];
   delivering: boolean;
   viewers: number;
+  /** Its dev preview is in use (`SandboxPreviews.inUse`), not merely running. */
   previewRunning: boolean;
   /** The sandbox's runner says a terminal is open there: untrusted. */
   runnerTerminals: boolean;

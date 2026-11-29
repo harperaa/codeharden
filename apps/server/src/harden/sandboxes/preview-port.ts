@@ -38,5 +38,7 @@ export function hardenPreviewPort(deps: {
     wake: (sessionId) => hardenWake(deps.runners, sessionId, "turn"),
     // Its public link ends with it (C9).
     ended: (sessionId) => hardenSandboxesOf(deps.runners)?.publicLinks?.ended(sessionId),
+    // The gate's report of use counts only while the server has a link open itself (I-D).
+    linked: (sessionId) => hardenSandboxesOf(deps.runners)?.publicLinks?.has(sessionId) ?? false,
   };
 }

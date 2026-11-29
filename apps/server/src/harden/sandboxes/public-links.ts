@@ -2,11 +2,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type DevPreviewStatus,
+  type CloudBackendId,
+  HARDEN_PUBLIC_LINK_ENDS,
   HARDEN_PUBLIC_LINK_REASONS,
   HARDEN_PUBLIC_LINK_TOKEN_BYTES,
   HardenGateOpened,
-  type HardenPublicLinkInfo,
   type HardenPublicLinkMade,
   type HardenPublicLinkRecord,
   type HardenPublicLinkState,
@@ -14,26 +14,29 @@ import {
   HardenPublicLinksFile,
   isCloudBackendId,
   type Session,
-  stripTerminalCodes,
 } from "@codeden/contracts";
 import { readJsonFile, writeJsonFile } from "../../json-file";
 import { conflict, errorMessage, ServiceError } from "../../services/errors";
 import type { RunnerPort } from "../../services/runner-port";
 import type { CloudExecutionBackend } from "./backend";
+import {
+  clean,
+  closeGate,
+  expiresAt,
+  GATE_TIMEOUT_MS,
+  type LinkedPreview,
+  linkedPort,
+  linkInfo,
+  linkOrigin,
+  linksEndOn,
+  tellOrigin,
+} from "./public-link-parts";
 import type { HardenSandboxService } from "./wrapper";
+
+export type { LinkedPreview } from "./public-link-parts";
 
 /** The file's name in the server's home. */
 export const HARDEN_PUBLIC_LINKS_FILE = "harden-public-links.json";
-
-const GATE_TIMEOUT_MS = 15_000;
-
-/** What a link needs of the session's preview in its sandbox (`SandboxPreview`). */
-export interface LinkedPreview {
-  runId: string | null;
-  status: DevPreviewStatus;
-  url: string | null;
-  ports: number[];
-}
 
 export interface PublicLinksDeps {
   sandboxes: HardenSandboxService;
@@ -55,22 +58,19 @@ interface Placed {
   preview: LinkedPreview | undefined;
 }
 
-/** One plain line of a runner's or provider's words. */
-function clean(text: string): string {
-  return stripTerminalCodes(text).replace(/\s+/g, " ").trim().slice(0, 300);
-}
-
 /**
  * Public links to dev previews in cloud sandboxes (phase C9, design §10.4, the owner's decision
  * of §14 question 4). The server decides everything: who may make one (a person, on this
  * computer, for a session a person started, on a backend that allows it and can open a port),
- * what the runner's gate gets (the token's digest, never the token), which port is opened (the
- * gate's, never the preview's), and when it closes (on demand, with the preview, with the
- * sandbox's stop or rollover, at a restart). The token is made here, put in the link that is
+ * what the runner's gate gets (the token's digest, never the token; then the origin its port got),
+ * which port is opened (the gate's, never the preview's), and when it closes (on demand, with the
+ * preview, with the sandbox's stop or rollover, when its lifetime is up, when public links, the
+ * backend or its credential go, at a restart). The token is made here, put in the link that is
  * returned once, and kept nowhere: not in the file below, a log, an event or the journal.
  *
  * A close the provider can't confirm stops the sandbox (fail closed) and is tried again at the
- * next sweep. A link is never activity: it keeps nothing running.
+ * next sweep, and before the sandbox is resumed (its port is saved with it at the provider). A
+ * link is never activity by itself: only requests through it are (`SandboxPreviews.inUse`).
  */
 export class PublicLinks {
   private readonly file: string;
@@ -78,8 +78,11 @@ export class PublicLinks {
   /** The preview run each link of this server run belongs to; a record without one is left over. */
   private readonly runs = new Map<string, string>();
   private readonly chains = new Map<string, Promise<unknown>>();
+  /** The clock a link's lifetime is counted on; tests move it. */
+  now: () => number;
 
   constructor(private readonly deps: PublicLinksDeps) {
+    this.now = deps.now;
     this.file = join(deps.sandboxes.home, HARDEN_PUBLIC_LINKS_FILE);
     const raw = readJsonFile(this.file);
     const parsed = HardenPublicLinksFile.safeParse(raw);
@@ -89,23 +92,42 @@ export class PublicLinks {
     for (const link of parsed.success ? parsed.data.links : []) {
       this.records.set(link.sessionId, link);
     }
+    // A port a failed close left open is closed before its sandbox runs again (minor 12): the
+    // provider saves a sandbox's ports with it, so a resume would bring the address back.
+    void deps.sandboxes.cloud
+      .all()
+      .then((all) => {
+        for (const backend of all) {
+          backend.guards.beforeResume.push((name) => this.beforeResume(backend, name));
+        }
+      })
+      .catch(() => undefined);
   }
 
   /** Every link that exists now (the Dev Servers page). Never a URL. */
   list(): HardenPublicLinks {
-    return { links: [...this.records.values()].map(info) };
+    return { links: [...this.records.values()].map((r) => this.info(r)) };
+  }
+
+  /** Whether the server holds a link for the session now. */
+  has(sessionId: string): boolean {
+    return this.records.has(sessionId) && this.runs.has(sessionId);
   }
 
   /** Whether the session's preview may get a link now, and the one it has. */
   async state(sessionId: string, remote: boolean): Promise<HardenPublicLinkState> {
     const record = this.records.get(sessionId);
     const reason = await this.refusal(sessionId, remote);
+    const placed = await this.placed(sessionId);
     return {
       sessionId,
       available: reason === null,
       reason,
-      link: record ? info(record) : null,
+      link: record ? this.info(record) : null,
       remote,
+      maxMinutes: placed
+        ? this.deps.sandboxes.config.settings(placed.backend.driver).publicLinkMinutes
+        : null,
     };
   }
 
@@ -164,7 +186,7 @@ export class PublicLinks {
         backend: placed.backend.id,
         sandbox: placed.name,
         gatePort: opened.data.port,
-        createdAt: new Date(this.deps.now()).toISOString(),
+        createdAt: new Date(this.now()).toISOString(),
       };
       // Written before the port opens, so a crash in between still closes it at the restart.
       this.records.set(sessionId, record);
@@ -181,6 +203,8 @@ export class PublicLinks {
       } catch (error) {
         failure = clean(errorMessage(error));
       }
+      // The gate trades no token until it knows the origin its port answers on (minor 10).
+      if (origin && !failure) failure = await tellOrigin(runner, sessionId, run, origin);
       // The run may have ended while the port opened: the link goes with it.
       if (origin && this.deps.preview(sessionId)?.runId !== run)
         failure = HARDEN_PUBLIC_LINK_REASONS.notRunning;
@@ -214,20 +238,48 @@ export class PublicLinks {
   }
 
   /**
-   * Close every link whose preview run isn't running any more: left by a restart, by a stop the
-   * server didn't see, or by a close that wasn't confirmed (tried again). The lifecycle's tick.
+   * Close every link on `backend` now (its credential is about to go, I-C): a close needs the
+   * provider, so it runs before the credential is removed. Never throws; a close that fails stops
+   * the sandbox and is tried again at the next sweep.
+   */
+  async closeAllOn(backend: CloudBackendId, why: string): Promise<void> {
+    for (const record of [...this.records.values()].filter((r) => r.backend === backend)) {
+      await this.serial(record.sessionId, () => this.revokeNow(record.sessionId, why)).catch(
+        (error: unknown) => this.deps.log?.(`sandboxes: a public link: ${errorMessage(error)}`),
+      );
+    }
+  }
+
+  /**
+   * Close every link that may not stay open: its preview run isn't running any more (left by a
+   * restart, by a stop the server didn't see, or by a close that wasn't confirmed: tried again),
+   * its lifetime is up, or its backend no longer allows links (public links switched off, the
+   * backend off, a credential it needs gone). The lifecycle's tick, and every settings save.
    */
   async sweep(): Promise<void> {
     for (const sessionId of [...this.records.keys()]) {
-      const preview = this.deps.preview(sessionId);
-      const live = preview?.status === "running" && this.runs.get(sessionId) === preview.runId;
-      if (live) continue;
-      await this.serial(sessionId, () =>
-        this.revokeNow(sessionId, "its preview isn't running"),
-      ).catch((error: unknown) =>
+      const why = await this.endReason(sessionId);
+      if (!why) continue;
+      await this.serial(sessionId, () => this.revokeNow(sessionId, why)).catch((error: unknown) =>
         this.deps.log?.(`sandboxes: a public link: ${errorMessage(error)}`),
       );
     }
+  }
+
+  /** Why the session's link must close now, or null while it may stay open. */
+  private async endReason(sessionId: string): Promise<string | null> {
+    const record = this.records.get(sessionId);
+    if (!record) return null;
+    const preview = this.deps.preview(sessionId);
+    const live = preview?.status === "running" && this.runs.get(sessionId) === preview.runId;
+    if (!live) return "its preview isn't running";
+    const backend = await this.deps.sandboxes.cloud.backend(record.backend);
+    if (!backend) return HARDEN_PUBLIC_LINK_ENDS.off;
+    const ends = await linksEndOn(this.deps.sandboxes, backend);
+    if (ends) return ends;
+    const settings = this.deps.sandboxes.config.settings(backend.driver);
+    if (this.now() >= expiresAt(record.createdAt, settings)) return HARDEN_PUBLIC_LINK_ENDS.expired;
+    return null;
   }
 
   /** Why the session's preview can't get a link now; null when it can. */
@@ -260,6 +312,33 @@ export class PublicLinks {
     return { session, backend, name: record.sandboxRef, preview: this.deps.preview(sessionId) };
   }
 
+  /**
+   * Before a stopped sandbox is resumed: a link record still kept for it (a close that failed or
+   * wasn't confirmed) has its port closed first; when that fails, the resume is refused.
+   */
+  private async beforeResume(backend: CloudExecutionBackend, name: string): Promise<void> {
+    const left = [...this.records.values()].filter(
+      (r) => r.backend === backend.id && r.sandbox === name,
+    );
+    for (const record of left) {
+      await this.serial(record.sessionId, async () => {
+        if (this.records.get(record.sessionId) !== record) return;
+        try {
+          if (!backend.driver.closePort) throw new Error("its backend can't close ports");
+          await backend.driver.closePort(name, record.gatePort);
+        } catch (error) {
+          throw new ServiceError(
+            503,
+            "public_link_close_unconfirmed",
+            `${name} isn't resumed: its preview's public link couldn't be confirmed closed (${clean(errorMessage(error))}), and a resume would open it again.`,
+          );
+        }
+        this.forget(record.sessionId);
+        this.deps.log?.(`sandboxes: ${name}: public link closed (before a resume)`);
+      });
+    }
+  }
+
   /** The gate first (its cookie stops at once), then the port, confirmed or failed closed. */
   private async revokeNow(sessionId: string, why: string): Promise<void> {
     const record = this.records.get(sessionId);
@@ -287,20 +366,18 @@ export class PublicLinks {
         `The link's port couldn't be confirmed closed, so its sandbox was stopped. ${reason}.`,
       );
     }
-    this.records.delete(sessionId);
-    this.write();
+    this.forget(sessionId);
     this.deps.log?.(`sandboxes: ${record.sandbox}: public link closed (${why})`);
   }
 
-  /** The runner's gate for the session closes; a runner that can't be reached is no error. */
-  private async closeGate(sessionId: string): Promise<void> {
-    try {
-      const runner = this.deps.runner(sessionId);
-      if (!runner.isConnected()) return;
-      await runner.request({ name: "harden.gate.close", sessionId }, GATE_TIMEOUT_MS);
-    } catch {
-      // The port's close below is what counts; the gate ends with the run anyway.
-    }
+  private forget(sessionId: string): void {
+    this.records.delete(sessionId);
+    this.runs.delete(sessionId);
+    this.write();
+  }
+
+  private closeGate(sessionId: string): Promise<void> {
+    return closeGate(() => this.deps.runner(sessionId), sessionId);
   }
 
   /** One make or revoke at a time per session. */
@@ -315,6 +392,11 @@ export class PublicLinks {
     return next;
   }
 
+  private info(record: HardenPublicLinkRecord) {
+    const backend = this.deps.sandboxes.config.store.backend(record.backend, false);
+    return linkInfo(record, backend);
+  }
+
   private write(): void {
     const value: HardenPublicLinksFile = { version: 1, links: [...this.records.values()] };
     writeJsonFile(this.file, value, 0o600);
@@ -323,41 +405,5 @@ export class PublicLinks {
     } catch {
       // Windows: the profile's own access rules apply.
     }
-  }
-}
-
-function info(record: HardenPublicLinkRecord): HardenPublicLinkInfo {
-  return {
-    sessionId: record.sessionId,
-    projectId: record.projectId,
-    backend: record.backend,
-    createdAt: record.createdAt,
-  };
-}
-
-/** The preview's linked port: the one its strip opens, and one of the ports its run was given. */
-function linkedPort(preview: LinkedPreview): number | null {
-  if (!preview.url) return null;
-  try {
-    const port = Number(new URL(preview.url).port);
-    return preview.ports.includes(port) ? port : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The origin a driver gave the gate's port: https anywhere, or plain http on this machine's
- * loopback (the scripted backend, whose "sandbox" is this machine). Nothing else is handed out.
- */
-function linkOrigin(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    if (parsed.username || parsed.password) return null;
-    if (parsed.protocol === "https:") return parsed.origin;
-    if (parsed.protocol === "http:" && parsed.hostname === "127.0.0.1") return parsed.origin;
-    return null;
-  } catch {
-    return null;
   }
 }

@@ -47,6 +47,7 @@ describe("harden.preview.* contracts", () => {
       lines: ["ready"],
       next: 5,
       partial: null,
+      gateIdleMs: null,
     };
     expect(HardenPreviewRunState.parse(answer)).toEqual(answer);
     expect(RunnerCommandResults["harden.preview.status"].parse(answer)).toEqual(answer);

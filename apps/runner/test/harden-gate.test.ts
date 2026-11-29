@@ -157,7 +157,12 @@ describe("the token gate", () => {
     up = await upstream();
     other = await upstream();
     secret = token();
-    gate = await TokenGate.open({ target: up.port, digest: secret.digest, listen: "loopback" });
+    gate = await TokenGate.open({
+      target: up.port,
+      digest: secret.digest,
+      listen: "loopback",
+      origin: "https://sb-test.vercel.run",
+    });
   });
   afterEach(async () => {
     await gate.close();
@@ -396,10 +401,31 @@ describe("harden.gate.* on a sandbox runner", () => {
     await expect(open({ run: "c".repeat(32) })).rejects.toThrow(/isn't running/);
     const opened = await open();
     expect(opened.port).not.toBe(up.port);
+    // No token is traded until the server tells the gate its origin.
+    expect((await get(opened.port, `/?t=${secret.value}`)).status).toBe(403);
+    const origin = `http://127.0.0.1:${opened.port}`;
+    expect(
+      await executeHardenPreview(core, {
+        name: "harden.gate.origin",
+        sessionId: SESSION,
+        run: RUN,
+        origin,
+      }),
+    ).toEqual({ set: true });
     const answer = await get(opened.port, `/?t=${secret.value}`);
     expect(answer.status).toBe(303);
     const cookie = cookieOf(answer);
+    const status = () =>
+      executeHardenPreview(core, {
+        name: "harden.preview.status",
+        sessionId: SESSION,
+        run: RUN,
+        since: 0,
+      }) as Promise<HardenPreviewRunState>;
+    // The status says when the gate last passed a request on (the server's idle clock, I-D).
+    expect((await status()).gateIdleMs).toBeNull();
     expect((await get(opened.port, "/", { cookie })).status).toBe(200);
+    expect((await status()).gateIdleMs).toEqual(expect.any(Number));
 
     expect(
       await executeHardenPreview(core, { name: "harden.gate.close", sessionId: SESSION }),
@@ -409,6 +435,12 @@ describe("harden.gate.* on a sandbox runner", () => {
     // A new link: a new gate; the preview's stop takes it with it.
     secret = token();
     const again = await open();
+    await executeHardenPreview(core, {
+      name: "harden.gate.origin",
+      sessionId: SESSION,
+      run: RUN,
+      origin: `http://127.0.0.1:${again.port}`,
+    });
     await executeHardenPreview(core, { name: "harden.preview.stop", sessionId: SESSION, run: RUN });
     await expect(get(again.port, `/?t=${secret.value}`)).rejects.toThrow();
   });

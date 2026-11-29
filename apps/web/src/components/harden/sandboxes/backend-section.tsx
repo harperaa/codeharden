@@ -224,8 +224,10 @@ export function BackendSection({
           label={info.label}
           max={capabilities.publicPorts.max}
           on={settings.publicLinks}
+          minutes={settings.publicLinkMinutes}
           remote={remote}
           onChange={(publicLinks) => onChange({ publicLinks })}
+          onMinutes={(publicLinkMinutes) => onChange({ publicLinkMinutes })}
         />
         {capabilities.snapshots && <RunnerImageRow info={info} status={status} />}
       </SettingsSection>

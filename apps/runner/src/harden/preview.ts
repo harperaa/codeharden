@@ -8,6 +8,8 @@ import {
   type HardenGateClosed,
   type HardenGateOpenCommand,
   type HardenGateOpened,
+  type HardenGateOriginCommand,
+  type HardenGateOriginSet,
   type HardenPreviewRunState,
   type HardenPreviewStartCommand,
   type HardenPreviewStarted,
@@ -161,6 +163,7 @@ class RunnerPreviews {
         lines: [],
         next: 0,
         partial: null,
+        gateIdleMs: null,
       };
     }
     entry.touched = this.now();
@@ -181,6 +184,8 @@ class RunnerPreviews {
       url: preview.url,
       message: preview.message,
       ...log,
+      // When the public link's gate last passed a request on: the server's idle clock (I-D).
+      gateIdleMs: entry.gate?.idleMs() ?? null,
     };
   }
 
@@ -213,6 +218,17 @@ class RunnerPreviews {
     }
     entry.gate = gate;
     return { run: entry.run, port: gate.port };
+  }
+
+  /**
+   * `harden.gate.origin`: the origin the provider gave the gate's port. Until it is set the gate
+   * trades no token; afterwards it refuses another site's `Origin` where one counts.
+   */
+  originGate(cmd: HardenGateOriginCommand): HardenGateOriginSet {
+    const gate = this.entry(cmd.sessionId, cmd.run)?.gate;
+    if (!gate) return { set: false };
+    gate.setOrigin(cmd.origin);
+    return { set: true };
   }
 
   /** `harden.gate.close`: the session's gate closes (its link is revoked). */
@@ -327,7 +343,8 @@ type PreviewCommand =
   | HardenPreviewStatusCommand
   | HardenPreviewStopCommand
   | HardenGateOpenCommand
-  | HardenGateCloseCommand;
+  | HardenGateCloseCommand
+  | HardenGateOriginCommand;
 
 /** One `harden.preview.*` or `harden.gate.*` command from the server (`commands.ts`). */
 export function executeHardenPreview(
@@ -339,6 +356,7 @@ export function executeHardenPreview(
   | HardenPreviewStopped
   | HardenGateOpened
   | HardenGateClosed
+  | HardenGateOriginSet
 > {
   const host = previewsOf(core);
   switch (command.name) {
@@ -357,6 +375,8 @@ export function executeHardenPreview(
       return host.openGate(command);
     case "harden.gate.close":
       return host.closeGate(command);
+    case "harden.gate.origin":
+      return Promise.resolve(host.originGate(command));
   }
 }
 

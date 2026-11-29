@@ -83,7 +83,8 @@ describe("a session in a sandbox", () => {
     const view = env.service.sessionState("s1", false);
     expect(view).toMatchObject({ status: "running", url: "http://localhost:43100/" });
     expect(env.service.log(devPreviewSessionKey("s1")).lines).toEqual(["$ run-dev", "ready"]);
-    expect(env.service.inSandboxes.running("s1")).toBe(true);
+    // Running isn't use: only requests through a public link are (the final review's I-D).
+    expect(env.service.inSandboxes.running("s1")).toBe(false);
     expect(env.service.inSandboxes.link("s1")).toBe("http://localhost:43100/");
   });
 

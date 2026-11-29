@@ -69,6 +69,10 @@ export function loosenedSettings(
     if (settings.publicLinks && !was.publicLinks) {
       found.push(`allowing public preview links on ${label}`);
     }
+    // A public link's lifetime (the final review's I-D): longer is this computer's, shorter isn't.
+    if (settings.publicLinkMinutes > was.publicLinkMinutes) {
+      found.push(`raising how long ${label}'s public preview links live`);
+    }
   }
   for (const [projectId, now] of Object.entries(next.projects)) {
     const was = before.project(projectId);

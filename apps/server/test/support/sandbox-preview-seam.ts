@@ -42,7 +42,12 @@ export interface SandboxPreviewSeam {
   detach(): void;
 }
 
-export function sandboxPreviewSeam(): SandboxPreviewSeam {
+export function sandboxPreviewSeam(
+  opts: {
+    /** Which ports count as free (default: all): a file with real servers on them picks its own. */
+    portIsFree?: (port: number) => Promise<boolean>;
+  } = {},
+): SandboxPreviewSeam {
   const procs: SandboxProcess[] = [];
   const listening = new Set<number>();
   const homes: string[] = [];
@@ -54,7 +59,7 @@ export function sandboxPreviewSeam(): SandboxPreviewSeam {
       return proc;
     },
     isListening: async (port: number) => listening.has(port),
-    portIsFree: async () => true,
+    portIsFree: opts.portIsFree ?? (async () => true),
     stopGraceMs: 0,
     leaseMs: null,
   };

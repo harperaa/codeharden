@@ -18,7 +18,16 @@ export interface SandboxPreviewPort {
   wake(sessionId: string): Promise<void> | undefined;
   /** The session's preview in its sandbox stopped running: its public link goes (C9). */
   ended?(sessionId: string): void;
+  /** Whether the server holds an open public link for the session's preview now (C9). */
+  linked?(sessionId: string): boolean;
 }
+
+/**
+ * How recently a public link's gate must have passed a request on for its preview to count as
+ * in use (the final review's I-D): a little more than the lifecycle's one-minute tick, so a
+ * person using the link keeps the sandbox awake and one nobody uses lets the idle stop come.
+ */
+export const PREVIEW_USE_WINDOW_MS = 90_000;
 
 export interface SandboxPreviewsDeps {
   port: SandboxPreviewPort | undefined;
@@ -67,6 +76,19 @@ export class SandboxPreviews {
   /** The preview as it runs in a sandbox, or undefined when it doesn't run in one. */
   handle(preview: PreviewHandle | undefined): SandboxPreview | undefined {
     return preview instanceof SandboxPreview ? preview : undefined;
+  }
+
+  /**
+   * Whether a preview in a sandbox is in use: it runs, the server has a public link open for it,
+   * and that link's gate passed a request on lately. A preview that merely runs keeps nothing
+   * awake (the owner's rule: a sandbox waiting for anything more than a few minutes stops); a
+   * person looking through the session's browser panel counts as a viewer of its own.
+   */
+  inUse(preview: PreviewHandle | undefined): boolean {
+    if (!(preview instanceof SandboxPreview) || !preview.active) return false;
+    const sessionId = preview.target.sessionId ?? "";
+    if (preview.gateUsedAt === null || !this.deps.port?.linked?.(sessionId)) return false;
+    return this.deps.now() - preview.gateUsedAt < PREVIEW_USE_WINDOW_MS;
   }
 
   /** The sandbox stopped or rolled over: a preview that ran there ended with it. */

@@ -1,7 +1,7 @@
 import { HARDEN_PUBLIC_LINK_WARNING, type HardenPublicLinkState } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Globe } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -18,12 +18,44 @@ import { useClient } from "@/lib/api";
 /** The query of a session's public link state (the strip and the Dev Servers page share it). */
 export const publicLinkKey = (sessionId: string) => ["harden", "public-link", sessionId] as const;
 
-function ago(iso: string): string {
-  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+function ago(iso: string, now: number): string {
+  const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
   const hours = Math.round(minutes / 60);
   return hours < 24 ? `${hours} h ago` : new Date(iso).toLocaleString();
+}
+
+/** The link's countdown to its lifetime's end (the final review's I-D). */
+export function linkEndsIn(iso: string, now: number): string {
+  const minutes = Math.ceil((Date.parse(iso) - now) / 60_000);
+  if (minutes <= 0) return "ends now";
+  if (minutes < 60) return `ends in ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return `ends in ${hours} h${rest > 0 ? ` ${rest} min` : ""}`;
+}
+
+/** The time now, again every 15 seconds, so a countdown moves on by itself. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/** "Public link · made … · ends in …", as the strip and the Dev Servers row show it. */
+function LinkAge({ link }: { link: { createdAt: string; expiresAt: string } }) {
+  const now = useNow();
+  return (
+    <span className="inline-flex items-center gap-1 text-foreground/80">
+      <Globe className="size-3" />
+      Public link · made {ago(link.createdAt, now)} ·{" "}
+      <span data-testid="public-link-ends">{linkEndsIn(link.expiresAt, now)}</span>
+    </span>
+  );
 }
 
 /**
@@ -53,10 +85,7 @@ export function DevServerPublicLink({ sessionId }: { sessionId: string }) {
   if (!link) return null;
   return (
     <span className="inline-flex items-center gap-2" data-testid="dev-server-public-link">
-      <span className="inline-flex items-center gap-1 text-foreground/80">
-        <Globe className="size-3" />
-        Public link · made {ago(link.createdAt)}
-      </span>
+      <LinkAge link={link} />
       <button
         type="button"
         className="underline underline-offset-2 hover:text-foreground"
@@ -124,10 +153,7 @@ export function DevPreviewPublicLink({ sessionId, status }: { sessionId: string;
     <>
       {state.link ? (
         <span className="inline-flex items-center gap-2" data-testid="public-link">
-          <span className="inline-flex items-center gap-1 text-foreground/80">
-            <Globe className="size-3" />
-            Public link · made {ago(state.link.createdAt)}
-          </span>
+          <LinkAge link={state.link} />
           <button
             type="button"
             className="underline underline-offset-2 hover:text-foreground"
@@ -161,6 +187,12 @@ export function DevPreviewPublicLink({ sessionId, status }: { sessionId: string;
               </ul>
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {state.maxMinutes !== null && (
+            <p className="font-medium text-xs" data-testid="public-link-lifetime">
+              This link is revoked after {state.maxMinutes} minutes at most (the backend's link
+              lifetime, Settings › Sandboxes).
+            </p>
+          )}
           <p className="text-muted-foreground text-xs">
             The link is shown once. Afterwards you can revoke it here or on the Dev Servers page.
           </p>
@@ -185,7 +217,7 @@ export function DevPreviewPublicLink({ sessionId, status }: { sessionId: string;
             <AlertDialogTitle>Your public link</AlertDialogTitle>
             <AlertDialogDescription>
               Copy it now: it isn't shown again. It works once, for the first browser that opens it,
-              until you revoke it or the preview or sandbox stops.
+              until its time is up, you revoke it, or the preview or sandbox stops.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="flex items-center gap-2">

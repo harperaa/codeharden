@@ -1,4 +1,5 @@
 import {
+  HARDEN_DEFAULT_PUBLIC_LINK_MINUTES,
   HARDEN_PUBLIC_LINK_REASONS,
   type HardenPublicLinkInfo,
   type HardenPublicLinkState,
@@ -27,16 +28,19 @@ export function mockPublicLinksApi(
       reason,
       link: links.get(sessionId) ?? null,
       remote: false,
+      maxMinutes: sandboxed(sessionId) ? HARDEN_DEFAULT_PUBLIC_LINK_MINUTES : null,
     };
   };
   return {
     publicLinkState: async (sessionId) => state(sessionId),
     makePublicLink: async (sessionId) => {
+      const now = Date.now();
       links.set(sessionId, {
         sessionId,
         projectId: "p-storefront",
         backend: "fake-sandbox",
-        createdAt: new Date().toISOString(),
+        createdAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + HARDEN_DEFAULT_PUBLIC_LINK_MINUTES * 60_000).toISOString(),
       });
       return {
         url: `https://sb-mock-4317.example.invalid/?t=${MOCK_PUBLIC_LINK_TOKEN}`,

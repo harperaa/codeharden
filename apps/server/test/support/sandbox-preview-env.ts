@@ -66,6 +66,7 @@ export function state(run: string, over: Partial<HardenPreviewRunState>): Harden
     lines: [],
     next: 0,
     partial: null,
+    gateIdleMs: null,
     ...over,
   };
 }

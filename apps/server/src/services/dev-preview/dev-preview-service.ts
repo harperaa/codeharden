@@ -328,13 +328,13 @@ export class DevPreviewService {
   }
 
   /**
-   * The session's preview in its sandbox: whether it runs (the sandbox counts as in use), its
-   * end with the sandbox (a stop or a rollover, said plainly), and its link for the browser panel.
+   * The session's preview in its sandbox: whether it is in use (`SandboxPreviews.inUse`), its end
+   * with the sandbox (a stop or a rollover, said plainly), and its link for the browser panel.
    */
   get inSandboxes() {
     const of = (sessionId: string) => this.previews.get(devPreviewSessionKey(sessionId));
     return {
-      running: (sessionId: string) => of(sessionId)?.where === "sandbox" && !!of(sessionId)?.active,
+      running: (sessionId: string) => this.sandboxes.inUse(of(sessionId)),
       ended: (sessionId: string, message: string) => this.sandboxes.ended(of(sessionId), message),
       link: (sessionId: string) => this.sandboxes.link(of(sessionId)),
       handle: (sessionId: string) => this.sandboxes.handle(of(sessionId)),

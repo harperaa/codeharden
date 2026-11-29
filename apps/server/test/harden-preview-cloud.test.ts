@@ -22,7 +22,7 @@ import {
 /**
  * Cloud sandboxes phase C5 on the scripted cloud backend: a confirmed project's preview starts
  * in the session's sandbox (its runner, its clone), shows in the strip and on the Dev Servers
- * page, stops from both, keeps an otherwise idle sandbox awake, and ends plainly with a stop or
+ * page, stops from both, doesn't keep an unused sandbox awake, and ends plainly with a stop or
  * a rollover. The runner is the real one, in this process; its preview processes are scripted.
  */
 
@@ -183,7 +183,7 @@ describe("a dev preview in a cloud sandbox", () => {
     expect(await view(id)).toMatchObject({ status: "off", enabled: false });
   });
 
-  it("keeps an otherwise idle sandbox awake; once stopped, idle stop happens", async () => {
+  it("a preview nobody uses doesn't keep its sandbox awake: the idle stop comes (I-D)", async () => {
     await env.settings({ idleStopMinutes: 15 });
     const id = await sandboxed();
     const box = env.boxOf(id);
@@ -191,16 +191,14 @@ describe("a dev preview in a cloud sandbox", () => {
     await call("POST", `/sessions/${id}/start`);
     await running(id);
     await env.lifecycle.tick();
-    env.advance(30 * MIN);
+    env.advance(14 * MIN);
     await env.lifecycle.tick();
     expect(box.state).toBe("running");
-
-    await call("POST", `/sessions/${id}/stop`);
-    await env.lifecycle.tick();
-    env.advance(16 * MIN);
+    env.advance(2 * MIN);
     await env.lifecycle.tick();
     expect(box.state).toBe("stopped");
     expect(env.notes(id)).toEqual(["idle_stop"]);
+    expect(await view(id)).toMatchObject({ status: "stopped", message: PREVIEW_STOPPED });
   });
 
   it("ends with a stop of the sandbox and says so; a start wakes the sandbox first", async () => {

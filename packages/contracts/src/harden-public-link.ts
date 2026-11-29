@@ -72,22 +72,72 @@ export const HardenGateClosed = z.object({
 });
 export type HardenGateClosed = z.infer<typeof HardenGateClosed>;
 
+/**
+ * Whether `text` is an origin a gate may be told it answers on: `https://<host>[:port]`, or plain
+ * http on this machine's loopback (the scripted backend), with no path, query or credentials.
+ */
+export function isHardenGateOrigin(text: string): boolean {
+  try {
+    const url = new URL(text);
+    if (url.username || url.password || url.origin !== text) return false;
+    return url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1");
+  } catch {
+    return false;
+  }
+}
+
+/** A gate's public origin, as the provider gave it for the gate's port. */
+export const HardenGateOrigin = z.string().max(500).refine(isHardenGateOrigin, {
+  error: "Not an origin a gate answers on",
+});
+
+/**
+ * `harden.gate.origin` (the final review, minor 10): the origin the provider gave the gate's
+ * port, sent once the port is open and before the link is shown. Until it is set the gate trades
+ * no token; afterwards a request whose `Origin` names another site is refused (403) for the token
+ * exchange, WebSocket upgrades and anything but GET, HEAD and OPTIONS.
+ */
+export const HardenGateOriginCommand = z.object({
+  name: z.literal("harden.gate.origin"),
+  sessionId: Id,
+  run: HardenPreviewRunId,
+  origin: HardenGateOrigin,
+});
+export type HardenGateOriginCommand = z.infer<typeof HardenGateOriginCommand>;
+
+export const HardenGateOriginSet = z.object({
+  /** False when the run has no gate open now. */
+  set: z.boolean(),
+});
+export type HardenGateOriginSet = z.infer<typeof HardenGateOriginSet>;
+
 /** The gate's commands, spread into upstream's `RunnerCommand` union with the fork's others. */
-export const HardenGateRunnerCommands = [HardenGateOpenCommand, HardenGateCloseCommand] as const;
+export const HardenGateRunnerCommands = [
+  HardenGateOpenCommand,
+  HardenGateCloseCommand,
+  HardenGateOriginCommand,
+] as const;
 
 /** Their results. */
 export const HardenGateRunnerCommandResults = {
   "harden.gate.open": HardenGateOpened,
   "harden.gate.close": HardenGateClosed,
+  "harden.gate.origin": HardenGateOriginSet,
 } as const;
 
-/** A link that exists, as the strip, the Dev Servers page and the API show it: never the URL. */
-export const HardenPublicLinkInfo = z.object({
+/** What the server records of a link (its file) and shows of it: never the URL. */
+const HardenPublicLinkBase = z.object({
   sessionId: Id,
   projectId: Id.nullable(),
   backend: CloudBackendId,
   createdAt: Timestamp,
 });
+
+/**
+ * A link that exists, as the strip, the Dev Servers page and the API show it: never the URL.
+ * `expiresAt`: when its backend's link lifetime (`publicLinkMinutes`) revokes it.
+ */
+export const HardenPublicLinkInfo = HardenPublicLinkBase.extend({ expiresAt: Timestamp });
 export type HardenPublicLinkInfo = z.infer<typeof HardenPublicLinkInfo>;
 
 /**
@@ -103,6 +153,8 @@ export const HardenPublicLinkState = z.object({
   reason: z.string().max(500).nullable(),
   link: HardenPublicLinkInfo.nullable(),
   remote: z.boolean(),
+  /** The backend's link lifetime in minutes (the dialog says it); null outside a sandbox. */
+  maxMinutes: z.int().positive().nullable().default(null),
 });
 export type HardenPublicLinkState = z.infer<typeof HardenPublicLinkState>;
 
@@ -132,7 +184,7 @@ export const HardenPublicLinksFile = z.object({
   version: z.literal(1),
   links: z
     .array(
-      HardenPublicLinkInfo.extend({
+      HardenPublicLinkBase.extend({
         /** The sandbox's name at its provider. */
         sandbox: z.string().min(1).max(200),
         /** The gate's port: the one port opened there. */
@@ -148,8 +200,15 @@ export type HardenPublicLinkRecord = HardenPublicLinksFile["links"][number];
 export const HARDEN_PUBLIC_LINK_WARNING = [
   "Anyone with the link can see this preview until it is revoked: the first browser that opens it gets in and stays in.",
   "The provider gives the address no access control of its own; the token in the link is the only lock.",
-  "It ends when the preview or the sandbox stops (an idle stop included); the link doesn't keep the sandbox running.",
+  "It is revoked when its time is up (the backend's link lifetime, below), or sooner: when you revoke it, the preview or the sandbox stops, or public links are switched off.",
+  "The link alone doesn't keep the sandbox running: only use does (a request through the link, or the session's browser panel). When nobody uses the preview for the idle stop's minutes, the sandbox stops as any idle sandbox does, and the link ends with it.",
 ] as const;
+
+/** Why the server revoked a link by itself (its log; the strip just shows it gone). */
+export const HARDEN_PUBLIC_LINK_ENDS = {
+  expired: "its time was up",
+  off: "public links were switched off for its backend, or the backend is off or not set up",
+} as const;
 
 /** Why a session's preview can't get a link: the reasons the server gives, word for word. */
 export const HARDEN_PUBLIC_LINK_REASONS = {

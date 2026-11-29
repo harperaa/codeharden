@@ -87,6 +87,13 @@ export const HardenPreviewRunState = z.object({
   next: z.int().nonnegative(),
   /** The line still being written (no line end yet), if any. */
   partial: z.string().max(4000).nullable(),
+  /**
+   * How long ago the run's public-link gate last passed a request on (the final review's I-D),
+   * in milliseconds; null when it has no gate or the gate passed nothing yet. The runner's claim:
+   * the server counts it as use only while it has a link open for the session itself, and never
+   * at the spending cap.
+   */
+  gateIdleMs: z.int().nonnegative().nullable().default(null),
 });
 export type HardenPreviewRunState = z.infer<typeof HardenPreviewRunState>;
 

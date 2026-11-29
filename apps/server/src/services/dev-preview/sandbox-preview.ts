@@ -68,6 +68,11 @@ export class SandboxPreview implements PreviewHandle {
   message: string | null = null;
   startedAt: number | null = null;
   claimed = 0;
+  /**
+   * When its public link's gate last passed a request on, by this server's clock, from the
+   * runner's last answer (the runner's claim; `SandboxPreviews.inUse` decides what it counts for).
+   */
+  gateUsedAt: number | null = null;
 
   private settings: DevPreviewConfig | null = null;
   /** The run the runner knows this start by; null when nothing runs there for it. */
@@ -139,6 +144,7 @@ export class SandboxPreview implements PreviewHandle {
     this.partial = "";
     this.next = 0;
     this.unreachableSince = null;
+    this.gateUsedAt = null;
     this.startedAt = this.deps.now();
     const limits = this.deps.limits();
     const reserved = [...this.deps.reserved()].filter((p) => p >= 1024 && p <= 65535);
@@ -337,6 +343,7 @@ export class SandboxPreview implements PreviewHandle {
     }
     this.partial = stripTerminalCodes(answer.partial ?? "").slice(0, 4000);
     this.message = clean(answer.message);
+    this.gateUsedAt = answer.gateIdleMs === null ? null : this.deps.now() - answer.gateIdleMs;
     const status = answer.status ?? "starting";
     if (status === "running") {
       const url = this.link(answer.url);

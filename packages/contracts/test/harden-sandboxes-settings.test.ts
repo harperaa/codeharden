@@ -93,6 +93,7 @@ describe("the settings file", () => {
       monthlyCapUsd: 20,
       hourlyWarnUsd: 0.5,
       publicLinks: false,
+      publicLinkMinutes: 60,
     });
   });
 
@@ -270,9 +271,31 @@ describe("the API's answers", () => {
       activeCpuMs: null,
       stoppedBecause: null,
       runnerLog: false,
+      mustStop: null,
+      suspect: false,
     };
-    const list = { remote: false, sandboxes: [sandbox], problems: [] };
+    const list = { remote: false, sandboxes: [sandbox], problems: [], unreadableBooks: [] };
     expect(HardenLiveSandboxes.parse(JSON.parse(JSON.stringify(list)))).toEqual(list);
+    // A sandbox that must stop, and a backend whose book couldn't be read (final review).
+    const held = {
+      ...list,
+      sandboxes: [
+        {
+          ...sandbox,
+          mustStop: {
+            reason: "A rule couldn't be confirmed removed",
+            since: "2026-11-29T10:00:00.000Z",
+            attempts: 2,
+          },
+          suspect: true,
+        },
+      ],
+      unreadableBooks: [{ backendLabel: "Vercel Sandbox", since: "2026-11-29T10:00:00.000Z" }],
+    };
+    expect(HardenLiveSandboxes.parse(JSON.parse(JSON.stringify(held)))).toEqual(held);
+    // An answer from before reads with neither (absent: nothing must stop, nothing suspect).
+    const { mustStop: _m, suspect: _s, ...older } = sandbox;
+    expect(HardenLiveSandbox.parse(older)).toEqual(older);
     expect(HardenLiveSandbox.safeParse({ ...sandbox, backend: "local" }).success).toBe(false);
 
     expect(StopHardenSandbox.parse({ backend: "fake-sandbox" })).toEqual({

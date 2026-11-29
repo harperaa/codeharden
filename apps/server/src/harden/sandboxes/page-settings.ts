@@ -163,6 +163,8 @@ export class SandboxesPageSettings {
       }
     }
     const applied = await this.applyNetwork(previous, next);
+    // Public links switched off, a backend off, a shorter lifetime: open links close now (I-C).
+    await this.deps.sandboxes.publicLinks?.sweep();
     return { ...(await this.view(remote)), ...(applied ? { applied } : {}) };
   }
 
@@ -221,6 +223,8 @@ export class SandboxesPageSettings {
   async removeCredential(key: string, remote: boolean) {
     if (remote) throw thisComputerOnly("a backend's credentials");
     const { backend, label } = await this.ownerOf(key);
+    // Its open public links close first, while the provider can still be asked to (I-C).
+    await this.deps.sandboxes.publicLinks?.closeAllOn(backend.id, `its ${label} was removed`);
     await this.config.removeCredential(key as HardenSandboxSecretKey);
     this.deps.sandboxes.readiness.forget(backend.id);
     this.deps.log?.(`sandboxes: ${backend.driver.label}: ${label} removed`);

@@ -1,8 +1,7 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   createServer,
   request as httpRequest,
-  type IncomingHttpHeaders,
   type IncomingMessage,
   type OutgoingHttpHeaders,
   type Server,
@@ -11,6 +10,21 @@ import {
 import { connect, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type { HardenGateListen } from "@codeden/contracts";
+import {
+  CLIENT_ROUTING,
+  connectionHeaders,
+  GATE_COOKIE,
+  originAllowed,
+  originForm,
+  same,
+  sha256,
+  splitCookies,
+  withoutGateCookie,
+  withoutGateCookieLines,
+} from "./gate-http";
+import { DEFAULT_GATE_LIMITS, GateConnections, type GateLimits } from "./gate-limits";
+
+export { GATE_COOKIE, splitCookies } from "./gate-http";
 
 /**
  * The token gate of a public preview link (CodeHarden, phase C9, design §10.4): a small reverse
@@ -21,91 +35,26 @@ import type { HardenGateListen } from "@codeden/contracts";
  * - The link carries a random token once (`?t=`). The gate holds only its SHA-256 (the server
  *   sends nothing else), compares digests in constant time, and on a match forgets it, sets an
  *   HttpOnly, Secure, SameSite=Lax cookie scoped to this host (`__Host-`), and redirects to the
- *   same address without the token. A second use of the token fails.
- * - Anything without that cookie gets a bare 401 that says nothing of what is behind it.
+ *   same address without the token. A second use of the token fails. It trades no token until the
+ *   server has told it the origin the provider gave its port (`setOrigin`).
+ * - Anything without that cookie gets a bare 401 that says nothing of what is behind it; a
+ *   request whose `Origin` is another site's gets a 403 where it counts (the token exchange,
+ *   WebSocket upgrades, anything but GET, HEAD and OPTIONS; `gate-http.ts`).
  * - It forwards only to the preview's own port on the sandbox's loopback, whatever the request
  *   names: an absolute-form request line is refused, the `Host` header is replaced, and the path
- *   can't name another host. Its own cookie and the hop-by-hop headers are taken out first; it
- *   adds no CORS headers. WebSocket upgrades (hot reload) pass the same check.
- * - Headers are capped at 16 KiB and a request body at 16 MiB.
+ *   can't name another host, before or after normalising. Its own cookie and the hop-by-hop
+ *   headers are taken out first, and a `Set-Cookie` of its cookie from the dev server is dropped;
+ *   it adds no CORS headers. WebSocket upgrades (hot reload) pass the same checks.
+ * - Headers are capped at 16 KiB, a request body at 16 MiB, connections per client and in all,
+ *   and slow headers, slow requests and quiet connections time out (`gate-limits.ts`).
+ * - It remembers when it last passed a request on (`idleMs`), so the server can tell a preview
+ *   someone uses from one nobody looks at.
  *
  * Nothing here logs a request, a token or a cookie.
  */
 
-export const GATE_COOKIE = "__Host-codeharden-gate";
 export const GATE_MAX_HEADER_BYTES = 16 * 1024;
 export const GATE_MAX_BODY_BYTES = 16 * 1024 * 1024;
-
-/** Headers that belong to one connection, never passed on (RFC 9110 §7.6.1), and the proxy's. */
-const HOP_BY_HOP = new Set([
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "proxy-connection",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-]);
-
-/** Headers a client could use to make the app believe it was reached some other way. */
-const CLIENT_ROUTING = new Set([
-  "host",
-  "forwarded",
-  "x-forwarded-for",
-  "x-forwarded-host",
-  "x-forwarded-proto",
-  "x-forwarded-port",
-  "x-real-ip",
-]);
-
-function sha256(text: string): Buffer {
-  return createHash("sha256").update(text, "utf8").digest();
-}
-
-/** Equal digests, compared in constant time. */
-function same(a: Buffer, b: Buffer | null): boolean {
-  return b !== null && a.length === b.length && timingSafeEqual(a, b);
-}
-
-/** The values of `name` in a `Cookie` header, and the header without them. */
-export function splitCookies(
-  header: string | undefined,
-  name: string,
-): { values: string[]; rest: string | null } {
-  const values: string[] = [];
-  const rest: string[] = [];
-  for (const part of (header ?? "").split(";")) {
-    const pair = part.trim();
-    if (!pair) continue;
-    const at = pair.indexOf("=");
-    const key = at < 0 ? pair : pair.slice(0, at);
-    if (key === name) values.push(at < 0 ? "" : pair.slice(at + 1));
-    else rest.push(pair);
-  }
-  return { values, rest: rest.length > 0 ? rest.join("; ") : null };
-}
-
-/** The connection's own headers: the fixed hop-by-hop set and whatever `Connection` names. */
-function connectionHeaders(headers: IncomingHttpHeaders): Set<string> {
-  const named = String(headers.connection ?? "")
-    .split(",")
-    .map((h) => h.trim().toLowerCase())
-    .filter(Boolean);
-  return new Set([...HOP_BY_HOP, ...named]);
-}
-
-/** A request path the gate passes on: origin-form only, never a host of its own. */
-function originForm(url: string | undefined): URL | null {
-  if (!url?.startsWith("/") || url.startsWith("//") || url.includes("\\")) return null;
-  try {
-    const parsed = new URL(url, "http://gate.invalid");
-    return parsed.host === "gate.invalid" ? parsed : null;
-  } catch {
-    return null;
-  }
-}
 
 export interface GateOptions {
   /** The preview's port on the sandbox's loopback: the only place anything is forwarded to. */
@@ -113,37 +62,63 @@ export interface GateOptions {
   /** The token's SHA-256, in hex. */
   digest: string;
   listen: HardenGateListen;
+  /** The origin the provider gave the gate's port, when it is known already (tests). */
+  origin?: string | null;
+  /** Connection caps and timeouts; tests give small ones. */
+  limits?: Partial<GateLimits>;
+  /** The gate's clock, for `idleMs`; tests give their own. */
+  now?: () => number;
 }
+
+type Status = 400 | 401 | 403 | 413 | 502;
+const TEXT: Record<Status, string> = {
+  400: "Bad request",
+  401: "Unauthorized",
+  403: "Forbidden",
+  413: "Too large",
+  502: "Bad gateway",
+};
 
 export class TokenGate {
   private token: Buffer | null;
   private cookie: Buffer | null = null;
   private closed = false;
-  private readonly sockets = new Set<Duplex>();
+  private origin: string | null;
+  private used: number | null = null;
+  private readonly connections: GateConnections;
+  private readonly now: () => number;
 
   private constructor(
     private readonly server: Server,
     private readonly target: number,
-    digest: string,
+    opts: GateOptions,
+    limits: GateLimits,
   ) {
-    this.token = Buffer.from(digest, "hex");
+    this.token = Buffer.from(opts.digest, "hex");
+    this.origin = opts.origin ?? null;
+    this.connections = new GateConnections(limits);
+    this.now = opts.now ?? Date.now;
   }
 
   /** Start a gate on a free port. */
   static async open(opts: GateOptions): Promise<TokenGate> {
+    const limits = { ...DEFAULT_GATE_LIMITS, ...opts.limits };
     const server = createServer({
       maxHeaderSize: GATE_MAX_HEADER_BYTES,
-      requestTimeout: 120_000,
-      headersTimeout: 30_000,
+      requestTimeout: limits.requestTimeoutMs,
+      headersTimeout: limits.headersTimeoutMs,
+      connectionsCheckingInterval: limits.checkEveryMs,
     });
-    const gate = new TokenGate(server, opts.target, opts.digest);
-    server.maxConnections = 256;
-    server.on("connection", (socket) => gate.track(socket));
+    const gate = new TokenGate(server, opts.target, opts, limits);
+    server.maxConnections = limits.total;
+    server.on("connection", (socket: Socket) => gate.track(socket));
     server.on("request", (req, res) => gate.handle(req, res));
     server.on("upgrade", (req, socket, head) => gate.upgrade(req, socket, head));
-    server.on("clientError", (_error, socket) => {
-      if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
-      else socket.destroy();
+    server.on("clientError", (error: NodeJS.ErrnoException, socket) => {
+      const slow = error.code === "ERR_HTTP_REQUEST_TIMEOUT";
+      if (socket.writable && !slow) {
+        socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      } else socket.destroy();
     });
     const host = opts.listen === "all" ? "0.0.0.0" : "127.0.0.1";
     await new Promise<void>((resolve, reject) => {
@@ -165,24 +140,37 @@ export class TokenGate {
     return this.closed;
   }
 
+  /** The origin the provider gave this gate's port (the server says it once the port is open). */
+  setOrigin(origin: string): void {
+    if (!this.closed) this.origin = origin;
+  }
+
+  /** How long ago a request was last passed on to the preview; null when none was yet. */
+  idleMs(): number | null {
+    return this.used === null ? null : Math.max(0, this.now() - this.used);
+  }
+
+  /** Clients' connections open now (tests). */
+  get openConnections(): number {
+    return this.connections.size;
+  }
+
   /** Close it: the token and the cookie stop working, and every open connection ends. */
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.token = null;
     this.cookie = null;
-    for (const socket of this.sockets) socket.destroy();
-    this.sockets.clear();
+    this.connections.destroyAll();
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
   }
 
-  private track(socket: Duplex): void {
+  private track(socket: Socket): void {
     if (this.closed) {
       socket.destroy();
       return;
     }
-    this.sockets.add(socket);
-    socket.once("close", () => this.sockets.delete(socket));
+    this.connections.admit(socket, socket.remoteAddress);
   }
 
   /** The request carries the gate's cookie. */
@@ -203,10 +191,8 @@ export class TokenGate {
   }
 
   /** A bare answer that says nothing of what is behind the gate; true: the request is answered. */
-  private deny(res: ServerResponse, status: 400 | 401 | 413 | 502): true {
-    const text =
-      { 400: "Bad request", 401: "Unauthorized", 413: "Too large", 502: "Bad gateway" }[status] ??
-      "";
+  private deny(res: ServerResponse, status: Status): true {
+    const text = TEXT[status];
     res.writeHead(status, {
       "content-type": "text/plain; charset=utf-8",
       "content-length": Buffer.byteLength(text),
@@ -222,6 +208,7 @@ export class TokenGate {
     if (!url || req.method === "CONNECT") return this.deny(res, 400);
     const token = url.searchParams.get("t");
     if (token !== null) {
+      if (!originAllowed(req.headers, this.origin, "exchange")) return this.deny(res, 403);
       url.searchParams.delete("t");
       const clean = `${url.pathname}${url.search}`;
       // Already in: the link opened again from the history goes to the page, not to a 401.
@@ -240,8 +227,12 @@ export class TokenGate {
       return true;
     }
     if (!this.signedIn(req.headers.cookie)) return this.deny(res, 401);
+    if (!originAllowed(req.headers, this.origin, { method: req.method })) {
+      return this.deny(res, 403);
+    }
     const declared = Number(req.headers["content-length"] ?? 0);
     if (Number.isFinite(declared) && declared > GATE_MAX_BODY_BYTES) return this.deny(res, 413);
+    this.used = this.now();
     this.forward(req, res, `${url.pathname}${url.search}`);
     return true;
   }
@@ -289,7 +280,14 @@ export class TokenGate {
       const drop = connectionHeaders(answer.headers);
       const headers: OutgoingHttpHeaders = {};
       for (const [name, value] of Object.entries(answer.headers)) {
-        if (value !== undefined && !drop.has(name)) headers[name] = value;
+        if (value === undefined || drop.has(name)) continue;
+        if (name === "set-cookie") {
+          // The dev server can't replace or clear the gate's own cookie (the final review, minor 11).
+          const kept = withoutGateCookie(value);
+          if (kept !== undefined) headers[name] = kept;
+          continue;
+        }
+        headers[name] = value;
       }
       res.writeHead(answer.statusCode ?? 502, headers);
       answer.pipe(res);
@@ -301,7 +299,7 @@ export class TokenGate {
     res.on("close", () => upstream.destroy());
   }
 
-  /** A WebSocket upgrade: the same cookie, then bytes both ways to the preview's port. */
+  /** A WebSocket upgrade: the same cookie and origin, then bytes both ways to the preview's port. */
   private upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
     const refuse = (status: string): boolean => {
       socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -313,8 +311,11 @@ export class TokenGate {
       return refuse("400 Bad Request");
     }
     if (!this.signedIn(req.headers.cookie)) return refuse("401 Unauthorized");
+    if (!originAllowed(req.headers, this.origin, "upgrade")) return refuse("403 Forbidden");
+    this.used = this.now();
+    this.connections.upgraded(socket);
     const upstream: Socket = connect(this.target, "127.0.0.1");
-    this.track(upstream);
+    this.connections.add(upstream);
     upstream.once("connect", () => {
       const lines = [`${req.method} ${url.pathname}${url.search} HTTP/1.1`];
       for (const [name, value] of Object.entries(this.headersFor(req, true))) {
@@ -322,7 +323,11 @@ export class TokenGate {
       }
       upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
       if (head.length > 0) upstream.write(head);
-      upstream.pipe(socket);
+      this.passAnswerHead(upstream, socket);
+      socket.on("data", () => {
+        // A message from the browser is use of the preview; the socket merely open isn't.
+        this.used = this.now();
+      });
       socket.pipe(upstream);
     });
     const end = () => {
@@ -334,5 +339,31 @@ export class TokenGate {
     socket.on("close", () => upstream.destroy());
     upstream.on("close", () => socket.destroy());
     return true;
+  }
+
+  /**
+   * The dev server's answer to the upgrade, read up to its blank line and passed on without a
+   * `Set-Cookie` of the gate's cookie; then everything after it, as it comes.
+   */
+  private passAnswerHead(upstream: Socket, socket: Duplex): void {
+    let buffered = Buffer.alloc(0);
+    const onData = (chunk: Buffer) => {
+      buffered = Buffer.concat([buffered, chunk]);
+      const end = buffered.indexOf("\r\n\r\n");
+      if (end < 0) {
+        if (buffered.length > GATE_MAX_HEADER_BYTES) {
+          upstream.destroy();
+          socket.destroy();
+        }
+        return;
+      }
+      upstream.off("data", onData);
+      const head = buffered.subarray(0, end).toString("latin1");
+      socket.write(`${withoutGateCookieLines(head)}\r\n\r\n`);
+      const rest = buffered.subarray(end + 4);
+      if (rest.length > 0) socket.write(rest);
+      upstream.pipe(socket);
+    };
+    upstream.on("data", onData);
   }
 }

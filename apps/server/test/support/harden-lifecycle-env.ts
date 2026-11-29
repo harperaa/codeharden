@@ -51,6 +51,8 @@ export async function createLifecycleEnv(
   let clock = Date.now();
   lifecycle.now = () => clock;
   fakeSandboxCloud.now = () => clock;
+  // A public link's lifetime is counted on the same clock (C9, the final review's I-D).
+  if (sandboxes.publicLinks) sandboxes.publicLinks.now = () => clock;
   const { services } = env.server;
   const recordOf = (sessionId: string) =>
     env.server.runners.list().find((r) => r.sessionId === sessionId && r.state !== "deleted");

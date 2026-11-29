@@ -90,6 +90,9 @@ export const HARDEN_DEFAULT_IDLE_STOP_MINUTES = 5;
 /** How long a sandbox that only waits on a person keeps running before anyone set it. */
 export const HARDEN_DEFAULT_WAITING_STOP_MINUTES = 5;
 
+/** How long a public preview link lives before anyone set it (C9, the final review's I-D). */
+export const HARDEN_DEFAULT_PUBLIC_LINK_MINUTES = 60;
+
 /**
  * One cloud backend's settings. Region and size apply to sandboxes made after a change; the
  * lifecycle (run cap, concurrency, idle and waiting stops) and the spending cap apply at once.
@@ -163,6 +166,16 @@ export const CloudBackendSettings = z.object({
    * port shows "Not available" and never makes one, whatever this says.
    */
   publicLinks: z.boolean().default(false),
+  /**
+   * The longest a public preview link lives, in minutes (default 60, the final review's I-D): a
+   * link older than this is revoked, its gate and port closed, whatever else happens. Lowering it
+   * is open to any device and applies to open links at once; raising it is this computer only.
+   */
+  publicLinkMinutes: z
+    .int()
+    .min(5)
+    .max(24 * 60)
+    .default(HARDEN_DEFAULT_PUBLIC_LINK_MINUTES),
 });
 export type CloudBackendSettings = z.infer<typeof CloudBackendSettings>;
 
@@ -181,6 +194,7 @@ export function defaultCloudBackendSettings(enabled = false): CloudBackendSettin
     monthlyCapUsd: HARDEN_DEFAULT_MONTHLY_CAP_USD,
     hourlyWarnUsd: HARDEN_DEFAULT_HOURLY_WARN_USD,
     publicLinks: false,
+    publicLinkMinutes: HARDEN_DEFAULT_PUBLIC_LINK_MINUTES,
   };
 }
 
