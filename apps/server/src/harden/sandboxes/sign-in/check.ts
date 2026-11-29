@@ -5,14 +5,16 @@ import {
   hardenSandboxRefFor,
   isCloudBackendId,
   type SandboxRef,
+  sandboxRefFor,
 } from "@codeden/contracts";
 import type { ExecutionBackend } from "../../../execution/backend";
 import { SANDBOX_HOME } from "../../../execution/docker/args";
 import { DEFAULT_SANDBOX_LIMITS } from "../../../execution/sandboxes";
 import { badRequest, errorMessage, ServiceError } from "../../../services/errors";
-import { CloudExecutionBackend } from "../backend";
+import { CloudExecutionBackend, SIGN_IN_TEST_PROJECT } from "../backend";
 import { sandboxNetwork } from "../network";
 import type { HardenSandboxService } from "../wrapper";
+import { claimSignInTest } from "./test-gate";
 
 /** How long the throwaway sandbox's runner may take to answer. */
 const CONNECT_MS = 120_000;
@@ -72,9 +74,19 @@ export async function testSignInInSandbox(
       );
     }
   }
-  const env = await sandboxes.signIn.envFor(provider);
+  const release = claimSignInTest(sandboxes, now());
   const key = `sign-in-${randomBytes(4).toString("hex")}`;
-  if (backend instanceof CloudExecutionBackend) sandboxes.cloud.assertAdmitted(backend, key);
+  try {
+    if (backend instanceof CloudExecutionBackend) sandboxes.cloud.assertAdmitted(backend, key);
+  } catch (error) {
+    release();
+    throw error;
+  }
+  const env = await sandboxes.signIn.envFor(provider).catch((error: unknown) => {
+    release();
+    if (backend instanceof CloudExecutionBackend) sandboxes.capacity.release(backend.id, key);
+    throw error;
+  });
   const recordId = `signin-${randomBytes(4).toString("hex")}`;
   const since = now();
   let ref: SandboxRef | null = null;
@@ -83,9 +95,10 @@ export async function testSignInInSandbox(
     const limits = sandboxes.sandboxLimits ?? DEFAULT_SANDBOX_LIMITS;
     const box = {
       recordId,
-      // A throwaway: no session or project of this install is its own.
+      // A throwaway: no session or project of this install is its own. The project label says
+      // it is a sign-in test, so the sweep removes one this test couldn't (F7).
       sessionId: randomUUID(),
-      projectId: "sign-in-check",
+      projectId: SIGN_IN_TEST_PROJECT,
       image,
       cpus: limits.cpus,
       memoryMb: limits.memoryMb,
@@ -137,20 +150,39 @@ export async function testSignInInSandbox(
     });
   } finally {
     await sandboxes.hub.remove(recordId, { deleted: true }).catch(() => undefined);
-    if (ref) {
-      if (backend instanceof CloudExecutionBackend) {
-        await sandboxes.cloud.finish(backend, ref.container, undefined, undefined, { since });
-      }
-      await backend
-        .remove(
-          backend instanceof CloudExecutionBackend
-            ? hardenSandboxRefFor(backend.id, ref.container)
-            : ref,
-        )
-        .catch((error: unknown) =>
-          sandboxes.note(`sandboxes: test sandbox ${ref?.container}: ${errorMessage(error)}`),
-        );
-    }
+    await removeTestSandboxes(sandboxes, backend, recordId, ref, since);
     if (backend instanceof CloudExecutionBackend) sandboxes.capacity.release(backend.id, key);
+    release();
+  }
+}
+
+/**
+ * Remove the test's sandbox on every exit path (F7): the one it was given and any other the
+ * backend lists with the test's record label (a provisioning that failed after its provider
+ * made the sandbox returns none). Removed, not stopped: a test leaves no disk behind. One that
+ * can't be removed now is noted; the sweep removes sign-in sandboxes it finds later.
+ */
+async function removeTestSandboxes(
+  sandboxes: HardenSandboxService,
+  backend: ExecutionBackend,
+  recordId: string,
+  ref: SandboxRef | null,
+  since: number,
+): Promise<void> {
+  const names = new Set<string>(ref ? [ref.container] : []);
+  try {
+    for (const s of await backend.list()) if (s.recordId === recordId) names.add(s.container);
+  } catch (error) {
+    sandboxes.note(`sandboxes: the test's sandboxes can't be listed: ${errorMessage(error)}`);
+  }
+  for (const name of names) {
+    const cloud = backend instanceof CloudExecutionBackend ? backend : null;
+    if (cloud) await sandboxes.cloud.finish(cloud, name, undefined, undefined, { since });
+    const target = cloud ? hardenSandboxRefFor(cloud.id, name) : sandboxRefFor(name);
+    await backend
+      .remove(target)
+      .catch((error: unknown) =>
+        sandboxes.note(`sandboxes: test sandbox ${name} isn't removed yet: ${errorMessage(error)}`),
+      );
   }
 }

@@ -113,6 +113,10 @@ export class FakeSandboxCloud {
   listEveryInstall = false;
   /** `get` throws, as a provider that can't be reached does. */
   failGet: Error | null = null;
+  /** `create` makes the sandbox, then throws (its answer was lost). */
+  failAfterCreate: Error | null = null;
+  /** `remove` throws and keeps the sandbox. */
+  failRemove: Error | null = null;
   /**
    * Calls that never answer, as over a half-open connection: each entry (`list`, `get`, `stop`,
    * `extend`) makes the next call of that method hang for good, once.
@@ -174,6 +178,8 @@ export class FakeSandboxCloud {
     this.sandboxes.clear();
     this.calls = [];
     this.hangs = [];
+    this.failAfterCreate = null;
+    this.failRemove = null;
     this.capabilities = DEFAULT_FAKE_CAPABILITIES;
     this.status = FAKE_AVAILABLE;
     this.failCreate = null;

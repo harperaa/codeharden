@@ -114,6 +114,8 @@ describe("the sign-in section", () => {
     const codex = await provider("codex");
     expect((codex.getByTestId("sign-in-set") as HTMLButtonElement).disabled).toBe(true);
     expect((codex.getByTestId("sign-in-remove") as HTMLButtonElement).disabled).toBe(true);
+    // A test makes a sandbox: this computer only (review fixes 2).
+    expect((codex.getByTestId("sign-in-test") as HTMLButtonElement).disabled).toBe(true);
     expect(codex.getByTestId("sign-in-status").textContent).toBe(
       "Sessions in sandboxes sign in with: OpenAI API key.",
     );

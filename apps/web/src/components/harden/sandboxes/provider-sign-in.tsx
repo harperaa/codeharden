@@ -157,12 +157,17 @@ function ProviderRow({
             <Button
               size="sm"
               variant="outline"
-              disabled={test.isPending || !place}
+              disabled={remote || test.isPending || !place}
               onClick={() => test.mutate()}
               data-testid="sign-in-test"
             >
               {test.isPending ? "Testing…" : "Test in a sandbox"}
             </Button>
+            {remote && (
+              <span className="text-muted-foreground">
+                A test makes a sandbox, so it runs from the computer running the app.
+              </span>
+            )}
           </>
         ) : (
           <span className="text-muted-foreground">No sandbox can be used to test it now.</span>

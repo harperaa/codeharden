@@ -1,6 +1,11 @@
-import type { CloudSandboxSummary, RunnerRecord, Session } from "@codeden/contracts";
+import {
+  type CloudSandboxSummary,
+  hardenSandboxRefFor,
+  type RunnerRecord,
+  type Session,
+} from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
-import type { CloudExecutionBackend } from "./backend";
+import { type CloudExecutionBackend, SIGN_IN_TEST_PROJECT } from "./backend";
 import type { HardenSandboxService } from "./wrapper";
 
 /** A sandbox made this recently may not have its runner record yet: the sweep leaves it. */
@@ -23,13 +28,16 @@ export interface SweepDeps {
  * The orphan sweep (`docs/codeharden-cloud-sandboxes.md` §10.1), on start and hourly: every
  * running sandbox a backend lists as this install's (by its install label) that no live session
  * uses (no runner record, or its session is gone or archived) is stopped. Its disk is kept: the
- * sweep never deletes a sandbox; the Sandboxes page lists it as an orphan, to delete by
- * upstream's archive rule. One made in the last ten minutes, or whose start holds a slot, is
- * left alone: its runner record may not exist yet. Returns the names it stopped.
+ * sweep never deletes a session's sandbox; the Sandboxes page lists it as an orphan, to delete by
+ * upstream's archive rule. The one exception is a sign-in test's throwaway sandbox (labelled
+ * `SIGN_IN_TEST_PROJECT`, review fixes 2): it holds no one's work and is removed. One made in
+ * the last ten minutes, or whose start holds a slot, is left alone: its runner record may not
+ * exist yet. Returns the names it stopped or removed.
  */
 export async function sweepOrphans(deps: SweepDeps): Promise<string[]> {
   const { sandboxes } = deps;
   const stopped: string[] = [];
+  const removed: string[] = [];
   for (const backend of await sandboxes.cloud.all()) {
     if ((await sandboxes.config.missing(backend.driver)).length > 0) continue;
     let list: CloudSandboxSummary[];
@@ -41,8 +49,12 @@ export async function sweepOrphans(deps: SweepDeps): Promise<string[]> {
     }
     const records = sandboxes.records();
     for (const s of list) {
-      if (s.state !== "running") continue;
       if (deps.now() - Date.parse(s.createdAt) < GRACE_MS) continue;
+      if (s.projectId === SIGN_IN_TEST_PROJECT) {
+        if (await removeSignInSandbox(deps, backend, s)) removed.push(s.name);
+        continue;
+      }
+      if (s.state !== "running") continue;
       if (s.sessionId && sandboxes.capacity.holding(backend.id, s.sessionId)) continue;
       const record = records.find(
         (r) => r.backend === backend.id && r.sandboxRef === s.name && r.state !== "deleted",
@@ -62,5 +74,29 @@ export async function sweepOrphans(deps: SweepDeps): Promise<string[]> {
   if (stopped.length > 0) {
     deps.log?.(`sandboxes: the sweep stopped ${stopped.length} with no live session`);
   }
-  return stopped;
+  if (removed.length > 0) {
+    deps.log?.(`sandboxes: the sweep removed ${removed.length} left by a sign-in test`);
+  }
+  return [...stopped, ...removed];
+}
+
+/**
+ * A sign-in test's throwaway sandbox its test couldn't remove (F7): it holds no one's work, so
+ * the sweep removes it with its disk, booking its last run first. True when it is gone.
+ */
+async function removeSignInSandbox(
+  deps: SweepDeps,
+  backend: CloudExecutionBackend,
+  s: CloudSandboxSummary,
+): Promise<boolean> {
+  try {
+    await deps.sandboxes.cloud.finish(backend, s.name, undefined, undefined, {
+      since: Date.parse(s.createdAt),
+    });
+    await backend.remove(hardenSandboxRefFor(backend.id, s.name));
+    return true;
+  } catch (error) {
+    deps.log?.(`sandboxes: sweep can't remove ${s.name}: ${errorMessage(error)}`);
+    return false;
+  }
 }

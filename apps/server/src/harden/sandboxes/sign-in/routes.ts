@@ -14,6 +14,7 @@ import { jsonBody } from "../../../routes/validate";
 import { isRemoteRequest } from "../../../security";
 import type { AppServices } from "../../../services/container";
 import { notFound, ServiceError } from "../../../services/errors";
+import { hardenLifecycleOf } from "../hooks";
 import { thisComputerOnly } from "../page-settings";
 import { HardenSandboxService } from "../wrapper";
 import { testSignInInSandbox } from "./check";
@@ -29,8 +30,9 @@ export type StopSandbox = (backend: string, name: string) => Promise<void>;
  * Provider sign-in for sandboxes on the Sandboxes page (§9.2, phase C6), under
  * `/api/harden/sandboxes`: each provider's credential for sandboxes (whether one is stored,
  * never its value), which one is used, a test in a throwaway sandbox, and the sandboxes that
- * still hold it. Values and the choice are set on this computer only; another device sees the
- * page, runs a test and stops the sandboxes holding one. No agent reaches these routes (`/api`
+ * still hold it. Values, the choice and the test (it makes a sandbox, review fixes 2) are this
+ * computer only; another device sees the page and stops the sandboxes holding one. No agent
+ * reaches these routes (`/api`
  * never takes a session's MCP token). Also each GitHub project's default branch protection.
  */
 export function hardenSignInRoutes(s: AppServices, stop: StopSandbox) {
@@ -115,14 +117,18 @@ export function hardenSignInRoutes(s: AppServices, stop: StopSandbox) {
       return c.json<HardenSignInView>(await view(remote));
     })
     .post("/sign-in/:provider/test", jsonBody(TestHardenSignIn), async (c) => {
+      local(isRemoteRequest(c), "testing a sign-in in a sandbox");
       const sandboxes = sandboxesOf();
       const provider = c.req.param("provider");
       sandboxes.signIn.spec(provider);
+      // The lifecycle's clock (tests move it), else the real one.
+      const lifecycle = hardenLifecycleOf(sandboxes);
+      const now = lifecycle ? () => lifecycle.now() : () => Date.now();
       const result = await testSignInInSandbox(
         sandboxes,
         provider,
         c.req.valid("json").backend,
-        () => Date.now(),
+        now,
       );
       testsOf(sandboxes).set(provider, result);
       return c.json<HardenSignInTest>(result);

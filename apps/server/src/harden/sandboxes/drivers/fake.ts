@@ -192,6 +192,8 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
       runTimeoutMs: this.cloud.capabilities.maxRunMs,
       runs: [],
     });
+    // As a provider whose answer was lost after it made the sandbox.
+    if (this.cloud.failAfterCreate) throw this.cloud.failAfterCreate;
     return { name };
   }
 
@@ -235,6 +237,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
 
   async remove(name: string): Promise<void> {
     this.cloud.calls.push(`remove ${name}`);
+    if (this.cloud.failRemove) throw this.cloud.failRemove;
     const box = this.load(name);
     if (!box) return;
     await this.cloud.halt(name);

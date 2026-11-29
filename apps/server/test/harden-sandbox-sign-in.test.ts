@@ -9,6 +9,11 @@ import {
 import { agentEnv } from "@codeden/providers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_SANDBOX_USER_HOME, fakeSandboxCloud } from "../src/harden/sandboxes/drivers/fake";
+import {
+  claimSignInTest,
+  SIGN_IN_TEST_WINDOW_MS,
+  SIGN_IN_TESTS_PER_WINDOW,
+} from "../src/harden/sandboxes/sign-in/test-gate";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
 import { FAKE, PHONE } from "./support/harden-sandboxes-env";
 import {
@@ -233,12 +238,53 @@ describe("the sign-in test", () => {
     const none = await env.call("POST", "/sign-in/fake-keyed/test", { backend: FAKE });
     expect(HardenSignInTest.parse(none.body)).toMatchObject({ ok: false, auth: "signed_out" });
     await setFakeKey(env);
-    const res = await env.call("POST", "/sign-in/fake-keyed/test", { backend: FAKE }, PHONE);
+    // Starting one is this computer only: it makes a sandbox (F7).
+    const phone = await env.call("POST", "/sign-in/fake-keyed/test", { backend: FAKE }, PHONE);
+    expect(phone.status).toBe(403);
+    const res = await env.call("POST", "/sign-in/fake-keyed/test", { backend: FAKE });
     const test = HardenSignInTest.parse(res.body);
     expect(test).toMatchObject({ ok: true, auth: "signed_in", version: "1.0.0", backend: FAKE });
     expect(JSON.stringify(test)).not.toContain(FAKE_KEY);
     expect(fakeSandboxCloud.sandboxes.size).toBe(0);
     expect((await row("fake-keyed"))?.lastTest?.ok).toBe(true);
     expect(filesHolding(env.home, FAKE_KEY)).toEqual([]);
+  });
+
+  it("removes a sandbox its provider made though provisioning failed (F7)", async () => {
+    await setFakeKey(env);
+    fakeSandboxCloud.failAfterCreate = new Error("the provider's answer was lost");
+    const res = await env.call("POST", "/sign-in/fake-keyed/test", { backend: FAKE });
+    expect(HardenSignInTest.parse(res.body)).toMatchObject({ ok: false, auth: "unknown" });
+    expect(fakeSandboxCloud.calls.some((c) => c.startsWith("create "))).toBe(true);
+    expect(fakeSandboxCloud.sandboxes.size).toBe(0);
+  });
+
+  it("leaves one it couldn't remove to the sweep, which removes it with its disk (F7)", async () => {
+    await setFakeKey(env);
+    fakeSandboxCloud.failRemove = new Error("the provider can't remove it now");
+    const res = await env.call("POST", "/sign-in/fake-keyed/test", { backend: FAKE });
+    expect(HardenSignInTest.parse(res.body).ok).toBe(true);
+    expect(fakeSandboxCloud.sandboxes.size).toBe(1);
+    fakeSandboxCloud.failRemove = null;
+    // Not within its first ten minutes (its record might be on the way), then removed.
+    expect(await env.lifecycle.sweep()).toEqual([]);
+    env.advance(11 * 60_000);
+    const [name] = [...fakeSandboxCloud.sandboxes.keys()];
+    expect(await env.lifecycle.sweep()).toEqual([name]);
+    expect(fakeSandboxCloud.sandboxes.size).toBe(0);
+    expect(fakeSandboxCloud.calls).toContain(`remove ${name}`);
+  });
+
+  it("runs one at a time and at most six in ten minutes (F7)", () => {
+    const owner = {};
+    const release = claimSignInTest(owner, 0);
+    expect(() => claimSignInTest(owner, 1)).toThrow(/already running/);
+    release();
+    for (let i = 1; i < SIGN_IN_TESTS_PER_WINDOW; i++) claimSignInTest(owner, i * 1000)();
+    expect(() => claimSignInTest(owner, 10_000)).toThrow(/At most 6 sign-in tests/);
+    // The window slides: the first start ages out.
+    claimSignInTest(owner, SIGN_IN_TEST_WINDOW_MS + 1)();
+    // Each server has its own.
+    claimSignInTest({}, 10_000)();
   });
 });

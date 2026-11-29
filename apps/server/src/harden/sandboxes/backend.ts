@@ -36,6 +36,12 @@ export const SANDBOX_LABELS = {
 } as const;
 
 /**
+ * The project label of the Sandboxes page's sign-in test's throwaway sandbox: no project of this
+ * install has it, and the sweep removes such a sandbox it finds (review fixes 2, F7).
+ */
+export const SIGN_IN_TEST_PROJECT = "sign-in-check";
+
+/**
  * The command names inside a sandbox: the runner bundle's own, as in upstream's Docker image
  * (`execution/docker/args.ts`). The sandbox's image is made from this build's bundle.
  */
