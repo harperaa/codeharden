@@ -318,6 +318,27 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
   runnerHome(name: string): string {
     return this.load(name)?.home ?? join(this.root, name);
   }
+
+  /** The "router" reaches the sandbox's own loopback: it is this machine's (C9). */
+  readonly publicListen = "loopback" as const;
+
+  /** Expose `port` as the sandbox's only one; its "public URL" is that port here. */
+  async openPort(name: string, port: number): Promise<{ url: string }> {
+    this.cloud.calls.push(`openPort ${name} ${port}`);
+    const box = this.find(name);
+    if (box.state !== "running") throw new Error(`The sandbox ${name} isn't running`);
+    this.cloud.ports.set(name, [port]);
+    if (this.cloud.failOpenPort) throw this.cloud.failOpenPort;
+    return { url: `http://127.0.0.1:${port}` };
+  }
+
+  async closePort(name: string, port: number): Promise<void> {
+    this.cloud.calls.push(`closePort ${name} ${port}`);
+    if (this.cloud.failClosePort) throw this.cloud.failClosePort;
+    const left = (this.cloud.ports.get(name) ?? []).filter((p) => p !== port);
+    if (left.length > 0) this.cloud.ports.set(name, left);
+    else this.cloud.ports.delete(name);
+  }
 }
 
 /**

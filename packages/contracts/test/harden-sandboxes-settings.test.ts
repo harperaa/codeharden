@@ -92,6 +92,7 @@ describe("the settings file", () => {
       extraHosts: [],
       monthlyCapUsd: 20,
       hourlyWarnUsd: 0.5,
+      publicLinks: false,
     });
   });
 

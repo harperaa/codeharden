@@ -30,6 +30,8 @@ export interface SandboxPreviewDeps {
   /** The shortest time between two looks at the runner. */
   pollEveryMs: number;
   log?: (message: string) => void;
+  /** It stopped running (stopped, failed, gone with its sandbox): its public link goes (C9). */
+  ended?: () => void;
 }
 
 const ACTIVE: ReadonlySet<DevPreviewStatus> = new Set(["preparing", "starting", "running"]);
@@ -98,6 +100,16 @@ export class SandboxPreview implements PreviewHandle {
     return ACTIVE.has(this.status);
   }
 
+  /** The run the runner knows this start by, while one runs there (a public link's gate is tied to it). */
+  get runId(): string | null {
+    return this.run;
+  }
+
+  /** Whatever ended the run, the public link goes with it. */
+  private gone(): void {
+    this.deps.ended?.();
+  }
+
   get stopsPending(): boolean {
     return this.stopping.size > 0;
   }
@@ -113,6 +125,8 @@ export class SandboxPreview implements PreviewHandle {
   /** Start with confirmed settings; the runner picks the ports in the sandbox. */
   async start(settings: DevPreviewConfig, _ports: number[]): Promise<void> {
     const epoch = ++this.epoch;
+    // A new run: a link to the old one goes.
+    if (this.run) this.gone();
     const run = randomBytes(16).toString("hex");
     this.settings = settings;
     this.run = run;
@@ -210,6 +224,7 @@ export class SandboxPreview implements PreviewHandle {
     this.message = message;
     this.url = null;
     if (status === "off") this.startedAt = null;
+    this.gone();
     if (!run) return;
     const stopping = this.sendStop(run).finally(() => this.stopping.delete(stopping));
     this.stopping.add(stopping);
@@ -227,6 +242,7 @@ export class SandboxPreview implements PreviewHandle {
     this.status = "stopped";
     this.message = message;
     this.url = null;
+    this.gone();
   }
 
   /** The app exits: nothing can be sent now, and the runner ends the run when its lease runs out. */
@@ -244,6 +260,7 @@ export class SandboxPreview implements PreviewHandle {
     this.status = "failed";
     this.message = message;
     this.url = null;
+    this.gone();
   }
 
   private async sendStop(run: string): Promise<void> {
@@ -310,6 +327,7 @@ export class SandboxPreview implements PreviewHandle {
     this.status = this.everRan ? "stopped" : "failed";
     this.message = message;
     this.url = null;
+    this.gone();
   }
 
   private take(answer: HardenPreviewRunState): void {
@@ -330,7 +348,10 @@ export class SandboxPreview implements PreviewHandle {
     }
     this.url = null;
     this.status = status;
-    if (status === "stopped" || status === "failed") this.run = null;
+    if (status === "stopped" || status === "failed") {
+      this.run = null;
+      this.gone();
+    }
   }
 
   /**

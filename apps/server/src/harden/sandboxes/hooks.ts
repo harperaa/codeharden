@@ -13,6 +13,7 @@ import { sourceOf } from "../../services/usage/ledger";
 import { SandboxLifecycle, type WakeMode } from "./lifecycle";
 import { sandboxRequests } from "./lifecycle-requests";
 import { SandboxNotes } from "./notes";
+import { PublicLinks } from "./public-links";
 import { wireSandboxSignIn } from "./sign-in/wire";
 import { bookStorage } from "./storage-booking";
 import { HardenSandboxService } from "./wrapper";
@@ -99,6 +100,24 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     now: () => Date.now(),
     log,
   });
+  // Public preview links (C9): closed with their preview, a stop of their sandbox and a restart;
+  // one whose close can't be confirmed stops its sandbox.
+  const links = new PublicLinks({
+    sandboxes,
+    session: (id) => services.sessionRepo.find(id)?.session,
+    preview: (id) => services.devPreview.inSandboxes.handle(id),
+    runner: (id) => services.runners.forSession(id),
+    stop: (backend, name, sessionId, why) => {
+      const record = sandboxes
+        .records()
+        .find((r) => r.backend === backend.id && r.sandboxRef === name && r.state !== "deleted");
+      const owner = services.sessionRepo.find(sessionId)?.session;
+      return lifecycle.stop(backend, name, record, owner, "link_stop", why);
+    },
+    now: () => Date.now(),
+    log,
+  });
+  sandboxes.publicLinks = links;
   const entry: Entry = { sandboxes, lifecycle, project, labels: new Map() };
   for (const key of [sandboxes, sandboxes.hub, sandboxes.db, services.sessionRepo]) {
     ENTRIES.set(key, entry);
@@ -123,7 +142,11 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
         await bookStorage({ ledger: sandboxes.ledger, now: () => Date.now(), log }, backend);
       }
     });
-  const tick = setInterval(() => lifecycle.manual || void lifecycle.tick(), MINUTE);
+  const tick = setInterval(() => {
+    if (lifecycle.manual) return;
+    void lifecycle.tick();
+    void links.sweep();
+  }, MINUTE);
   const sweep = setInterval(() => {
     if (lifecycle.manual) return;
     void lifecycle.sweep();
@@ -135,6 +158,8 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     if (stopped) return;
     // Sandboxes reattach left stopped (the gate refused them) say why in their timeline.
     lifecycle.noteHeld();
+    // A link the last run of the server left open closes: nothing of it is known any more.
+    void links.sweep();
     if (!lifecycle.manual) {
       void lifecycle.sweep();
       storage();

@@ -4,6 +4,10 @@ import {
   type DevPreviewConfig,
   devPreviewSessionKey,
   HARDEN_PREVIEW_LINES_PER_STATUS,
+  type HardenGateCloseCommand,
+  type HardenGateClosed,
+  type HardenGateOpenCommand,
+  type HardenGateOpened,
   type HardenPreviewRunState,
   type HardenPreviewStartCommand,
   type HardenPreviewStarted,
@@ -24,6 +28,7 @@ import {
 import type { RunnerCore } from "../commands";
 import { CommandError } from "../errors";
 import { readLock } from "../lock";
+import { TokenGate } from "./gate";
 
 /**
  * `harden.preview.start/status/stop` (CodeHarden, `docs/dev-preview.md` "In a sandbox"): a
@@ -67,6 +72,10 @@ interface Entry {
   run: string;
   preview: Preview;
   touched: number;
+  /** The ports this run was given: a gate forwards only to one of them. */
+  ports: number[];
+  /** Its public link's token gate (C9), when one is open; it ends with the run. */
+  gate: TokenGate | null;
 }
 
 class RunnerPreviews {
@@ -128,7 +137,13 @@ class RunnerPreviews {
       confirmedAt: new Date(this.now()).toISOString(),
       baseBranch: null,
     };
-    this.entries.set(cmd.sessionId, { run: cmd.run, preview, touched: this.now() });
+    this.entries.set(cmd.sessionId, {
+      run: cmd.run,
+      preview,
+      touched: this.now(),
+      ports,
+      gate: null,
+    });
     this.watch();
     await preview.start(settings, ports);
     return { run: cmd.run, ports };
@@ -151,6 +166,12 @@ class RunnerPreviews {
     entry.touched = this.now();
     // The server's look is the tick: is something listening yet, or has it taken too long?
     if (entry.preview.active) await entry.preview.poll();
+    // A run that ended by itself takes its public link's gate with it (C9).
+    if (!entry.preview.active && entry.gate) {
+      const gate = entry.gate;
+      entry.gate = null;
+      await gate.close();
+    }
     const { preview } = entry;
     const log = preview.logSince(cmd.since, HARDEN_PREVIEW_LINES_PER_STATUS);
     return {
@@ -169,11 +190,47 @@ class RunnerPreviews {
     return { stopped: true };
   }
 
+  /**
+   * `harden.gate.open` (C9): a token gate in front of the run's port, for its public link. Only a
+   * running run of this session, and only one of the ports it was given; a gate the session
+   * already has is closed first, so its cookie stops working.
+   */
+  async openGate(cmd: HardenGateOpenCommand): Promise<HardenGateOpened> {
+    const entry = this.entry(cmd.sessionId, cmd.run);
+    if (entry?.preview.status !== "running") {
+      throw new CommandError("not_running", "The preview isn't running");
+    }
+    if (!entry.ports.includes(cmd.port)) {
+      throw new CommandError("bad_request", "A gate forwards only to its preview's own port");
+    }
+    await entry.gate?.close();
+    entry.gate = null;
+    const gate = await TokenGate.open({ target: cmd.port, digest: cmd.digest, listen: cmd.listen });
+    // The run may have ended while the gate opened: it goes with it.
+    if (this.entry(cmd.sessionId, cmd.run) !== entry) {
+      await gate.close();
+      throw new CommandError("not_running", "The preview isn't running");
+    }
+    entry.gate = gate;
+    return { run: entry.run, port: gate.port };
+  }
+
+  /** `harden.gate.close`: the session's gate closes (its link is revoked). */
+  async closeGate(cmd: HardenGateCloseCommand): Promise<HardenGateClosed> {
+    const entry = this.entries.get(cmd.sessionId);
+    const gate = entry?.gate;
+    if (!entry || !gate) return { closed: false };
+    entry.gate = null;
+    await gate.close();
+    return { closed: true };
+  }
+
   /** Every run ends: the runner is closing. */
   async closeAll(): Promise<void> {
     const all = [...this.entries.values()];
     this.entries.clear();
     this.unwatch();
+    await Promise.all(all.map((entry) => entry.gate?.close()));
     await Promise.all(all.map((entry) => entry.preview.stop("off").catch(() => undefined)));
   }
 
@@ -197,6 +254,8 @@ class RunnerPreviews {
     if (!entry) return;
     this.entries.delete(sessionId);
     if (this.entries.size === 0) this.unwatch();
+    // A stopped preview's public link stops working with it (C9).
+    await entry.gate?.close();
     await entry.preview.stop("off");
   }
 
@@ -266,13 +325,21 @@ function previewsOf(core: RunnerCore): RunnerPreviews {
 type PreviewCommand =
   | HardenPreviewStartCommand
   | HardenPreviewStatusCommand
-  | HardenPreviewStopCommand;
+  | HardenPreviewStopCommand
+  | HardenGateOpenCommand
+  | HardenGateCloseCommand;
 
-/** One `harden.preview.*` command from the server (`commands.ts`). */
+/** One `harden.preview.*` or `harden.gate.*` command from the server (`commands.ts`). */
 export function executeHardenPreview(
   core: RunnerCore,
   command: PreviewCommand,
-): Promise<HardenPreviewStarted | HardenPreviewRunState | HardenPreviewStopped> {
+): Promise<
+  | HardenPreviewStarted
+  | HardenPreviewRunState
+  | HardenPreviewStopped
+  | HardenGateOpened
+  | HardenGateClosed
+> {
   const host = previewsOf(core);
   switch (command.name) {
     case "harden.preview.start":
@@ -281,6 +348,15 @@ export function executeHardenPreview(
       return host.status(command);
     case "harden.preview.stop":
       return host.stop(command);
+    case "harden.gate.open":
+      if (core.backend === "local") {
+        return Promise.reject(
+          new CommandError("unsupported", "Public links are for previews in a sandbox"),
+        );
+      }
+      return host.openGate(command);
+    case "harden.gate.close":
+      return host.closeGate(command);
   }
 }
 

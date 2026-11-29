@@ -15,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { Tone } from "@/lib/format";
 import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { DevPreviewPublicLink } from "./public-link";
 import { DevPreviewSandboxChip, DevPreviewSandboxLink } from "./sandbox-link";
 import { devPreviewSettingsHref as settingsHref, useDevPreviewSetup } from "./setup";
 import { type PreviewTarget, useDevPreview } from "./use-dev-preview";
@@ -123,6 +124,9 @@ function DevPreviewStrip(target: PreviewTarget) {
           ) : (
             <PreviewLink url={state.url} remote={state.remote} />
           ))}
+        {state.sandbox && state.sessionId && (
+          <DevPreviewPublicLink sessionId={state.sessionId} status={state.status} />
+        )}
         {message && (
           <span
             className={cn(

@@ -36,5 +36,7 @@ export function hardenPreviewPort(deps: {
     runner: (sessionId) => deps.runners.forSession(sessionId),
     // A preview's start is new paid work: refused at the spending cap, like a turn.
     wake: (sessionId) => hardenWake(deps.runners, sessionId, "turn"),
+    // Its public link ends with it (C9).
+    ended: (sessionId) => hardenSandboxesOf(deps.runners)?.publicLinks?.ended(sessionId),
   };
 }

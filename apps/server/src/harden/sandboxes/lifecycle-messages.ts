@@ -66,6 +66,8 @@ export function stoppedMessage(
       return "The sandbox's provider stopped it between turns (its run cap). Its disk is kept; the next message wakes it.";
     case "policy_stop":
       return `The sandbox was stopped: ${why ?? "a credential rule at its provider's proxy couldn't be confirmed removed"}. A stop ends the run the rule was laid on; its disk is kept and the next message wakes it.`;
+    case "link_stop":
+      return `The sandbox was stopped: ${why ?? "its preview's public link couldn't be confirmed closed at the provider"}. Stopping it ends the link; its disk is kept and the next message wakes it.`;
     default:
       return "The sandbox was stopped. Its disk is kept; the next message wakes it.";
   }

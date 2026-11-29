@@ -1,0 +1,53 @@
+import { SettingRow } from "@/components/settings/settings-ui";
+import { Switch } from "@/components/ui/switch";
+
+/**
+ * "Allow public preview links" (phase C9): off by default, turned on only on the computer
+ * running the app, off from anywhere. A backend that can't open a public port says "Not
+ * available" instead of offering a switch that does nothing.
+ */
+export function PublicLinksRow({
+  label,
+  max,
+  on,
+  remote,
+  onChange,
+}: {
+  label: string;
+  /** How many public ports the backend can open (its capability); 0: none. */
+  max: number;
+  on: boolean;
+  remote: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  if (max < 1) {
+    return (
+      <SettingRow
+        label="Public preview links"
+        help={`${label} can't open a public port, so its previews are seen in the session's browser panel only.`}
+      >
+        <span className="text-muted-foreground text-xs" data-testid="sandbox-public-links-na">
+          Not available
+        </span>
+      </SettingRow>
+    );
+  }
+  return (
+    <SettingRow
+      label="Allow public preview links"
+      help={
+        remote && !on
+          ? "Public preview links are allowed on the computer running the app."
+          : "A person may give a running dev preview a public link behind a one-time token (never for factory or automation sessions). Anyone with the link can see that preview until it is revoked; the provider adds no access control of its own. A link ends when its preview or sandbox stops and never keeps a sandbox running."
+      }
+    >
+      <Switch
+        aria-label={`Allow public preview links on ${label}`}
+        checked={on}
+        disabled={remote && !on}
+        onCheckedChange={onChange}
+        data-testid="sandbox-public-links"
+      />
+    </SettingRow>
+  );
+}

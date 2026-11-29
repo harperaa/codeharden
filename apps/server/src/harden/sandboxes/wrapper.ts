@@ -34,6 +34,7 @@ import type { ProxyKeys } from "./injection/keys";
 import type { PolicyLanes } from "./injection/lanes";
 import { ComputeLedgerDb } from "./ledger-db";
 import type { RepoProtectionReader } from "./protection";
+import type { PublicLinks } from "./public-links";
 import { BackendReadiness } from "./readiness";
 import { loadCloudBackends } from "./registry";
 import { HardenSessionPlacements } from "./session-placements";
@@ -53,6 +54,7 @@ export interface HardenSandboxesDeps extends SandboxServiceDeps {
 
 /** What the fork keeps beside upstream's service for the Sandboxes page and the picker. */
 interface HardenParts {
+  home: string;
   cloud: CloudSandboxes;
   config: HardenSandboxesConfig;
   readiness: BackendReadiness;
@@ -89,12 +91,17 @@ export class HardenSandboxService extends SandboxService {
   protection: RepoProtectionReader | null = null;
   /** The sandboxes' policies and the credentials at the provider's proxy (C8; with the lifecycle). */
   injection: { lanes: PolicyLanes; keys: ProxyKeys } | null = null;
+  /** Public preview links (C9) and handoffs (C10); set when the lifecycle starts. */
+  publicLinks: PublicLinks | null = null;
+  /** The server's home, where the fork's small files are. */
+  readonly home: string;
   /** Upstream's deps, kept here: they are private to its class. */
   private readonly hardenDeps: SandboxServiceDeps;
 
   constructor(deps: SandboxServiceDeps, parts: HardenParts) {
     super(deps);
     this.hardenDeps = deps;
+    this.home = parts.home;
     this.cloud = parts.cloud;
     this.config = parts.config;
     this.readiness = parts.readiness;
@@ -380,6 +387,7 @@ export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService
     log: deps.log,
   });
   return new HardenSandboxService(upstream, {
+    home: hardenHome,
     cloud,
     config,
     readiness,

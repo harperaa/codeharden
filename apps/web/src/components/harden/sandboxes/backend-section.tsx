@@ -13,6 +13,7 @@ import { useClient } from "@/lib/api";
 import { CredentialRow } from "./credential-row";
 import { NetworkRows } from "./network-field";
 import { RunnerImageRow } from "./prepare-row";
+import { PublicLinksRow } from "./public-links-row";
 import { SpendRows } from "./spend-rows";
 import { SandboxStateBadge } from "./state-badge";
 import { checkedAgo, sandboxStatusKey } from "./use-sandboxes";
@@ -218,6 +219,13 @@ export function BackendSection({
           extraHosts={settings.extraHosts}
           remote={remote}
           onChange={onChange}
+        />
+        <PublicLinksRow
+          label={info.label}
+          max={capabilities.publicPorts.max}
+          on={settings.publicLinks}
+          remote={remote}
+          onChange={(publicLinks) => onChange({ publicLinks })}
         />
         {capabilities.snapshots && <RunnerImageRow info={info} status={status} />}
       </SettingsSection>

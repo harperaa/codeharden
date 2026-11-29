@@ -112,6 +112,21 @@ export interface VercelSandbox extends VercelSandboxInfo {
    * (its next run starts from the saved one). Neither resumes a stopped sandbox.
    */
   updatePolicy(policy: VercelPolicy, opts: { save: boolean }): Promise<void>;
+  /**
+   * Replace the exposed ports (C9; `Sandbox.update({ ports })`): "the full desired port list:
+   * any currently exposed port omitted from the array will be deregistered", saved with the
+   * sandbox and applied to the running session's routes. It doesn't touch the network policy and
+   * doesn't resume a stopped sandbox. Returns the routes the API answered with.
+   */
+  setPorts(ports: number[]): Promise<VercelRoute[]>;
+  /** The running session's routes as read with this handle; empty when it has no session. */
+  readonly routes: VercelRoute[];
+}
+
+/** A port's public address (`SandboxRouteData`: `url`, `subdomain`, `port`). */
+export interface VercelRoute {
+  port: number;
+  url: string;
 }
 
 /** A matcher on one value (`NetworkPolicyMatcher`), as the driver uses it. */

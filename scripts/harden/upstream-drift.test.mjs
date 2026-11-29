@@ -543,6 +543,9 @@ const CALL_SITES = [
   ["packages/contracts/src/index.ts", "exports the contracts of credentials at the provider's proxy (C8)", /export \* from "\.\/harden-sandboxes-proxy"/],
   ["apps/runner/src/commands.ts", "the runner adds the restricted network's notice to its sessions' system prompt (`harden.network`)", holds('case "harden.network":')],
   ["apps/server/test/execution-api.test.ts", "upstream's list of backends on a server without the Fake provider names Vercel Sandbox too (listed, off until turned on)", holds('expect.objectContaining({ backend: "vercel-sandbox", available: false }),')],
+  // --- public preview links behind the runner's token gate (design §10.4, phase C9); apps/runner/test/harden-gate.test.ts, apps/server/test/harden-public-link.test.ts, -vercel-ports.test.ts and apps/web/test/harden-public-link.test.tsx run them
+  ["packages/contracts/src/index.ts", "exports the contracts of public preview links (C9)", /export \* from "\.\/harden-public-link"/],
+  ["apps/runner/src/commands.ts", "the runner opens and closes a preview's token gate (`harden.gate.*`) beside its preview", holds('case "harden.gate.open":'), holds('case "harden.gate.close":')],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

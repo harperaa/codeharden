@@ -11,6 +11,7 @@ import {
   type VercelCommand,
   type VercelCredential,
   type VercelPlan,
+  type VercelRoute,
   type VercelRun,
   type VercelSandbox,
   type VercelSandboxInfo,
@@ -192,7 +193,26 @@ export function sandbox(s: Sdk): VercelSandbox {
       if (opts.save) await s.update({ networkPolicy });
       else await s.currentSession().update({ networkPolicy });
     },
+    routes: routesOf(s),
+    setPorts: async (ports) => {
+      await s.update({ ports });
+      return routesOf(s);
+    },
   };
+}
+
+/** The current session's routes (`Sandbox.routes`, which throws when there is no session). */
+function routesOf(s: Sdk): VercelRoute[] {
+  let routes: unknown;
+  try {
+    routes = s.routes;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(routes)) return [];
+  return routes.flatMap((r) =>
+    typeof r?.port === "number" && typeof r?.url === "string" ? [{ port: r.port, url: r.url }] : [],
+  );
 }
 
 const notFound = (error: unknown) => httpStatusOf(error) === 404;

@@ -45,6 +45,7 @@ export * from "./harden-channel";
 export * from "./harden-defaults";
 export * from "./harden-mark";
 export * from "./harden-preview";
+export * from "./harden-public-link";
 export * from "./harden-sandboxes";
 export * from "./harden-sandboxes-api";
 export * from "./harden-sandboxes-network";

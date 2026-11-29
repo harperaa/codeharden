@@ -23,7 +23,9 @@ export type SandboxNoteEvent =
   | "page_stop"
   | "hourly_warning"
   /** A credential rule at the provider's proxy couldn't be confirmed removed (C8). */
-  | "policy_stop";
+  | "policy_stop"
+  /** A public link's port couldn't be confirmed closed at the provider (C9). */
+  | "link_stop";
 
 /**
  * The session timeline's notes about its sandbox (`docs/codeharden-cloud-sandboxes.md` §10.2):

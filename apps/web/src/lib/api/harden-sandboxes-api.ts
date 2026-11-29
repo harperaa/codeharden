@@ -11,6 +11,9 @@ import {
   HardenPlacements,
   type HardenPlacementsQueryInit,
   HardenPrepareStatus,
+  HardenPublicLinkMade,
+  HardenPublicLinkState,
+  HardenPublicLinks,
   HardenRepoProtection,
   HardenRunnerLog,
   HardenSandboxBackendStatus,
@@ -92,6 +95,14 @@ export interface HardenSandboxesApi {
   setKeyDelivery(provider: string, mode: HardenKeyDelivery): Promise<HardenSignInView>;
   /** A running sandbox's runner output, redacted and bounded; never wakes a stopped one (C8). */
   runnerLog(backend: CloudBackendId, name: string): Promise<HardenRunnerLog>;
+  /** Whether the session's preview may get a public link, and the one it has (C9). */
+  publicLinkState(sessionId: string): Promise<HardenPublicLinkState>;
+  /** Make the session's preview's public link; its URL is in this answer only. This computer only. */
+  makePublicLink(sessionId: string): Promise<HardenPublicLinkMade>;
+  /** Revoke the session's public link (any device). */
+  revokePublicLink(sessionId: string): Promise<HardenPublicLinkState>;
+  /** Every public link that exists now (the Dev Servers page). */
+  publicLinks(): Promise<HardenPublicLinks>;
 }
 
 export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
@@ -104,6 +115,9 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
   const signInOf = (provider: string) => `${base}/sign-in/${encodeURIComponent(provider)}`;
   const signInOption = (provider: string, option: string) =>
     `${signInOf(provider)}/options/${encodeURIComponent(option)}`;
+  const publicLink = (sessionId: string) =>
+    `${base}/sessions/${encodeURIComponent(sessionId)}/public-link`;
+  const linkState = (v: unknown) => HardenPublicLinkState.parse(v);
   return {
     settings: () => http.get(`${base}/settings`, view),
     saveSettings: (settings) => http.call("PUT", `${base}/settings`, settings, view),
@@ -167,5 +181,11 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
       http.get(`${sandbox(name)}/log?backend=${encodeURIComponent(backend)}`, (v) =>
         HardenRunnerLog.parse(v),
       ),
+    publicLinkState: (sessionId) => http.get(publicLink(sessionId), linkState),
+    makePublicLink: (sessionId) =>
+      http.post(publicLink(sessionId), { confirm: true }, (v) => HardenPublicLinkMade.parse(v)),
+    revokePublicLink: (sessionId) =>
+      http.call("DELETE", publicLink(sessionId), undefined, linkState),
+    publicLinks: () => http.get(`${base}/public-links`, (v) => HardenPublicLinks.parse(v)),
   };
 }

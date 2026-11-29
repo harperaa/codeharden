@@ -7,6 +7,7 @@ import type {
   CloudSandboxSpecInit,
   CloudSandboxSummary,
   CloudUsage,
+  HardenGateListen,
   HardenSandboxSecretKey,
   SandboxSize,
 } from "@codeden/contracts";
@@ -188,4 +189,20 @@ export interface CloudSandboxDriver {
   probe?(name: string, request: CloudProbe): Promise<number | null>;
   /** The runner's own output from its start, then live until `signal` ends it (`processLogs`). */
   runnerLog?(name: string, signal: AbortSignal): AsyncIterable<string>;
+  /**
+   * Public ports (capability `publicPorts.max > 0`, phase C9): where a token gate in the sandbox
+   * must listen for the provider's router to reach it. A driver with `openPort` sets it.
+   */
+  readonly publicListen?: HardenGateListen;
+  /**
+   * Expose `port` of the running sandbox at a public URL (its origin, no path), as the only port
+   * the server has opened there: the gate's, never a dev server's. Never resumes a sandbox.
+   */
+  openPort?(name: string, port: number): Promise<{ url: string }>;
+  /**
+   * Stop exposing `port`, in the running sandbox and in what its next runs start with. Resolves
+   * only once the provider confirms it (a running sandbox lists no route for it); anything else
+   * throws, and the caller fails closed. A sandbox that is gone is no error.
+   */
+  closePort?(name: string, port: number): Promise<void>;
 }

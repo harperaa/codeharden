@@ -60,6 +60,7 @@ const STOP_REASONS: Record<string, string> = {
   orphan_stop: "Stopped: no live session",
   page_stop: "Stopped from this page",
   policy_stop: "Stopped: a credential rule at its proxy couldn't be confirmed removed",
+  link_stop: "Stopped: a public preview link couldn't be confirmed closed",
 };
 
 const DOCKER_STATES: Record<SandboxSummary["state"], HardenLiveSandboxState> = {

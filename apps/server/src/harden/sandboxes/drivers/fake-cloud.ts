@@ -131,6 +131,15 @@ export class FakeSandboxCloud {
     return new Promise(() => undefined);
   }
   readonly sandboxes = new Map<string, FakeSandbox>();
+  /**
+   * Each sandbox's exposed ports (C9): saved with the sandbox, so a stop keeps them, as a
+   * provider's saved configuration would. Its "public URL" is the port on this machine's loopback.
+   */
+  readonly ports = new Map<string, number[]>();
+  /** Thrown by `openPort` when set (after it exposed the port: its answer was lost). */
+  failOpenPort: Error | null = null;
+  /** Thrown by `closePort` when set; the port stays exposed. */
+  failClosePort: Error | null = null;
   /** Every driver call, as `<method> <name>`. */
   calls: string[] = [];
 
@@ -189,6 +198,9 @@ export class FakeSandboxCloud {
     this.runUsage = WALL_ONLY;
     this.listEveryInstall = false;
     this.failGet = null;
+    this.ports.clear();
+    this.failOpenPort = null;
+    this.failClosePort = null;
   }
 }
 

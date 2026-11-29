@@ -34,6 +34,9 @@ export const DRIVER_DEADLINES_MS = {
   probe: 60 * SECOND,
   /** One listing per sandbox and runner image (the hourly storage booking). */
   storage: 5 * 60 * SECOND,
+  /** A public port (C9): one configuration update, and a read to confirm a close. */
+  openPort: 60 * SECOND,
+  closePort: 60 * SECOND,
 } as const;
 
 export type DriverCall = keyof typeof DRIVER_DEADLINES_MS;
@@ -112,7 +115,7 @@ export function deadlineDriver(
   const bound = <T>(call: DriverCall, work: () => Promise<T>) =>
     withDeadline(driver.label, call, Promise.resolve().then(work), timer, deadlines);
   const { extend, runs, logs, hourlyEstimateUsd, setPolicy, probe, runnerLog, nameFor } = driver;
-  const { transferGbUsd, storage } = driver;
+  const { transferGbUsd, storage, openPort, closePort } = driver;
   return {
     // Read through, not copied: a driver may work them out each time (its credentials).
     get id() {
@@ -164,5 +167,12 @@ export function deadlineDriver(
       : {}),
     // A stream, ended by its caller's signal (as `logs`).
     ...(runnerLog ? { runnerLog: (name, signal) => runnerLog.call(driver, name, signal) } : {}),
+    ...(driver.publicListen ? { publicListen: driver.publicListen } : {}),
+    ...(openPort
+      ? { openPort: (name, port) => bound("openPort", () => openPort.call(driver, name, port)) }
+      : {}),
+    ...(closePort
+      ? { closePort: (name, port) => bound("closePort", () => closePort.call(driver, name, port)) }
+      : {}),
   };
 }

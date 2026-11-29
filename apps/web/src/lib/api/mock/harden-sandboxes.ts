@@ -30,6 +30,7 @@ import {
   mockSessionPlace,
 } from "./harden-placements";
 import { mockApplied, mockRunnerLog } from "./harden-proxy";
+import { mockPublicLinksApi } from "./harden-public-links";
 import { mockSignInApi, mockSignInRefusal, mockSignInState } from "./harden-sign-in";
 import { MOCK_VERCEL, MockVercel } from "./harden-vercel";
 
@@ -291,6 +292,7 @@ export function mockHardenSandboxesApi(
 
   return {
     ...mockSignInApi(signInState),
+    ...mockPublicLinksApi((sessionId) => sessionId === MOCK_SANDBOXED_SESSION),
     settings: async () => view(),
     saveSettings: async (next) => {
       defaultBackend = next.defaultBackend;

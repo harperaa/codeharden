@@ -299,6 +299,8 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
     case "harden.preview.start":
     case "harden.preview.status":
     case "harden.preview.stop":
+    case "harden.gate.open":
+    case "harden.gate.close":
       return executeHardenPreview(core, command);
     case "harden.credentials":
     case "harden.installScripts":

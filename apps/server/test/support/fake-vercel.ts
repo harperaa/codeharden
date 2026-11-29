@@ -58,6 +58,8 @@ interface Box {
   dir: string;
   /** Snapshots taken of it. */
   snapshots: string[];
+  /** Its exposed ports, saved with it (C9); routed only while it runs. */
+  ports?: number[];
 }
 
 export class FakeVercel {
@@ -81,6 +83,10 @@ export class FakeVercel {
   failKill = false;
   /** Lines the runner command prints when it starts (its log, C8). */
   runnerOutput: string[] = [];
+  /** `setPorts` is accepted but the routes stay (a close Vercel doesn't carry out, C9). */
+  routesStick = false;
+  /** `setPorts` fails with this when set. */
+  failSetPorts: Error | null = null;
   /** The network proxy: policies, header rules and the probe's answers (C8). */
   readonly proxy = new FakeVercelProxy(() => this.now());
   private ids = 0;
@@ -307,7 +313,23 @@ export class FakeVercel {
         if (!opts.save && box.status !== "running") throw new Error("no running session");
         this.proxy.update(box.name, policy, { ...opts, running: box.status === "running" });
       },
+      routes: this.routesOf(box),
+      setPorts: async (ports) => {
+        this.record("setPorts", { name: box.name, ports });
+        if (this.failSetPorts) throw this.failSetPorts;
+        if (!this.routesStick || ports.length > 0) box.ports = [...ports];
+        return this.routesOf(box);
+      },
     };
+  }
+
+  /** A running sandbox's routes: one public address per exposed port. */
+  routesOf(box: Box): { port: number; url: string }[] {
+    if (box.status !== "running") return [];
+    return (box.ports ?? []).map((port) => ({
+      port,
+      url: `https://${box.name}-${port}.vercel.run`,
+    }));
   }
 
   /** The sandbox's directory a path inside it maps to (the runner's home). */

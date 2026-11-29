@@ -2,6 +2,7 @@ import type { DevPreviewServer } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
 import { ScrollText, Square } from "lucide-react";
 import { DevPreviewLink, DevPreviewStatusChip } from "@/components/harden/dev-preview/bar";
+import { DevServerPublicLink } from "@/components/harden/dev-preview/public-link";
 import {
   DevPreviewSandboxChip,
   DevPreviewSandboxLink,
@@ -81,6 +82,7 @@ export function DevServerRow({
         <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs">
           <DevPreviewStatusChip state={state} />
           <DevPreviewSandboxChip state={state} />
+          {state.sandbox && state.sessionId && <DevServerPublicLink sessionId={state.sessionId} />}
           {active && state.startedAt && (
             <span className="text-muted-foreground tabular-nums" data-testid="dev-server-uptime">
               up {uptime(now - Date.parse(state.startedAt))}

@@ -35,6 +35,7 @@ import { vercelLink } from "./link";
 import { LinkBook } from "./link-book";
 import { LinkOpener } from "./link-open";
 import { httpStatusOf, type VercelClientFactory, type VercelPlan } from "./port";
+import { closeVercelPort, openVercelPort } from "./ports";
 import { prepareRunnerSnapshot } from "./prepare";
 import { policySecrets, runProbe, vercelPolicy } from "./proxy";
 import { runnerRecipe, VERCEL_RUNNER_HOME } from "./recipe";
@@ -377,6 +378,16 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
   async probe(name: string, request: CloudProbe): Promise<number | null> {
     const box = await this.running(name);
     return this.within(runProbe(box, request, AbortSignal.timeout(45_000)), `Probing from ${name}`);
+  }
+
+  /** A preview's token gate listens on the VM's address, where Vercel's router reaches it (C9). */
+  readonly publicListen = "all" as const;
+  private readonly ports = { box: (n: string) => this.box(n), within: this.within.bind(this) };
+  openPort(name: string, port: number) {
+    return openVercelPort(this.ports, name, port);
+  }
+  closePort(name: string, port: number) {
+    return closeVercelPort(this.ports, name, port);
   }
 
   /** The runner command's output (its id from the link book), scrubbed. */

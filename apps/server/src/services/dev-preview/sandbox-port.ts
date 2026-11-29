@@ -16,6 +16,8 @@ export interface SandboxPreviewPort {
   runner(sessionId: string): RunnerPort;
   /** Wake the session's stopped sandbox; throws why it can't wake now. Undefined: nothing to do. */
   wake(sessionId: string): Promise<void> | undefined;
+  /** The session's preview in its sandbox stopped running: its public link goes (C9). */
+  ended?(sessionId: string): void;
 }
 
 export interface SandboxPreviewsDeps {
@@ -58,7 +60,13 @@ export class SandboxPreviews {
       pollEveryMs: this.deps.pollEveryMs,
       unreachableMs: this.deps.unreachableMs,
       log: this.deps.log,
+      ended: () => port.ended?.(sessionId),
     });
+  }
+
+  /** The preview as it runs in a sandbox, or undefined when it doesn't run in one. */
+  handle(preview: PreviewHandle | undefined): SandboxPreview | undefined {
+    return preview instanceof SandboxPreview ? preview : undefined;
   }
 
   /** The sandbox stopped or rolled over: a preview that ran there ended with it. */

@@ -156,6 +156,13 @@ export const CloudBackendSettings = z.object({
     .max(10_000)
     .nullable()
     .default(HARDEN_DEFAULT_HOURLY_WARN_USD),
+  /**
+   * "Allow public preview links" (phase C9, `harden-public-link.ts`): a person may give a
+   * session's running dev preview a public link behind the runner's token gate. Off by default;
+   * turning it on is this computer only, off from any device. A backend that can't open a public
+   * port shows "Not available" and never makes one, whatever this says.
+   */
+  publicLinks: z.boolean().default(false),
 });
 export type CloudBackendSettings = z.infer<typeof CloudBackendSettings>;
 
@@ -173,6 +180,7 @@ export function defaultCloudBackendSettings(enabled = false): CloudBackendSettin
     extraHosts: [],
     monthlyCapUsd: HARDEN_DEFAULT_MONTHLY_CAP_USD,
     hourlyWarnUsd: HARDEN_DEFAULT_HOURLY_WARN_USD,
+    publicLinks: false,
   };
 }
 

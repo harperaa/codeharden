@@ -337,6 +337,7 @@ export class DevPreviewService {
       running: (sessionId: string) => of(sessionId)?.where === "sandbox" && !!of(sessionId)?.active,
       ended: (sessionId: string, message: string) => this.sandboxes.ended(of(sessionId), message),
       link: (sessionId: string) => this.sandboxes.link(of(sessionId)),
+      handle: (sessionId: string) => this.sandboxes.handle(of(sessionId)),
     };
   }
 

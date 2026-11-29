@@ -22,7 +22,7 @@ export interface SettingsBefore {
  * What a request would loosen that only this computer may (`docs/codeharden-cloud-sandboxes.md`
  * §7, §9.4): turning a backend on, opening its network, adding a host to its list, raising a
  * limit that bounds spending (concurrency, the run cap, the idle and waiting stops, the
- * spending cap, the hourly warning), opening a project's network or turning a project's install
+ * spending cap, the hourly warning), allowing public preview links, opening a project's network or turning a project's install
  * scripts on (or back to a default that may be either). Another device can change everything
  * else, and can make any of these stricter. Empty when the request loosens nothing.
  */
@@ -64,6 +64,10 @@ export function loosenedSettings(
     }
     if (raised(was.hourlyWarnUsd, settings.hourlyWarnUsd)) {
       found.push(`raising ${label}'s hourly cost warning`);
+    }
+    // Public preview links (C9): allowing them is this computer's, like turning a backend on.
+    if (settings.publicLinks && !was.publicLinks) {
+      found.push(`allowing public preview links on ${label}`);
     }
   }
   for (const [projectId, now] of Object.entries(next.projects)) {
