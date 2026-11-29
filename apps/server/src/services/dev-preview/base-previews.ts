@@ -5,7 +5,7 @@ import type { Exec } from "../exec";
 import { removeBaseCheckout, syncBaseCheckout } from "./base-checkout";
 import { previewBaseBranch } from "./eligibility";
 import type { PreparedStore } from "./lockfile";
-import type { Preview, PreviewTarget } from "./preview";
+import type { PreviewHandle, PreviewTarget } from "./preview";
 import type { DevPreviewStore } from "./store";
 
 export interface BasePreviewsDeps {
@@ -14,10 +14,10 @@ export interface BasePreviewsDeps {
   store: DevPreviewStore;
   exec: Exec;
   project: (id: string) => Project | undefined;
-  preview: (target: PreviewTarget) => Preview;
-  existing: (key: string) => Preview | undefined;
+  preview: (target: PreviewTarget) => PreviewHandle;
+  existing: (key: string) => PreviewHandle | undefined;
   /** Make room, take ports and start (the service's own start path). */
-  begin: (preview: Preview, opts: { byPerson: boolean; restart?: boolean }) => Promise<void>;
+  begin: (preview: PreviewHandle, opts: { byPerson: boolean; restart?: boolean }) => Promise<void>;
   prepared: PreparedStore;
   now: () => number;
   /** The least time between two looks at a project's base branch. */

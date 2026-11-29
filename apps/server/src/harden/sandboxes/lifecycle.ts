@@ -35,6 +35,8 @@ export interface LifecycleDeps {
   viewers: (sessionId: string) => number;
   /** A dev preview running in the session's sandbox counts as activity (phase C5). */
   previewRunning?: (sessionId: string) => boolean;
+  /** The sandbox stopped or rolled over: the session's dev preview there ended, for this reason. */
+  previewEnded?: (sessionId: string, message: string) => void;
   notes: SandboxNotes | null;
   /** Start queued sessions that may start now (upstream's queue). */
   drain: () => void;
@@ -164,10 +166,12 @@ export class SandboxLifecycle {
       await this.stop(backend, s.name, record, session, "run_cap_stopped");
       return true;
     }
-    const active = await this.active(record, session);
+    const activity = await this.activity(record, session);
+    const active = activity !== null;
     if (active || !this.lastActive.has(key)) this.lastActive.set(key, now);
     const idleMs = now - (this.lastActive.get(key) ?? now);
-    if (refusal && !active) {
+    // At the spending cap a dev preview alone doesn't keep the sandbox paying: it stops.
+    if (refusal && activity !== "work") {
       await this.stop(backend, s.name, record, session, "spending_stop", refusal);
       return true;
     }
@@ -213,6 +217,7 @@ export class SandboxLifecycle {
     const minutes = Math.round(Math.min(...caps) / MINUTE);
     try {
       await this.cloud.stopRecord(backend, record);
+      this.deps.previewEnded?.(session.id, PREVIEW_ROLLED_OVER);
       this.deps.sandboxes.capacity.setRunning(backend.id, s.name, false);
       await this.booking.book(backend, { ...s, state: "stopped" }, record, session);
       await this.cloud.relink(backend, record);
@@ -224,13 +229,24 @@ export class SandboxLifecycle {
     }
   }
 
-  /** A turn, a terminal, a browser viewer or a dev preview in the session's sandbox. */
-  private async active(record: RunnerRecord, session: Session): Promise<boolean> {
-    if (BUSY.has(session.status)) return true;
-    if (this.deps.viewers(session.id) > 0) return true;
-    if (this.deps.previewRunning?.(session.id)) return true;
+  /**
+   * What keeps the session's sandbox in use: `work` (a turn, a terminal, a browser viewer),
+   * else `preview` (its dev preview runs there), else null (idle).
+   */
+  private async activity(
+    record: RunnerRecord,
+    session: Session,
+  ): Promise<"work" | "preview" | null> {
+    if (BUSY.has(session.status)) return "work";
+    if (this.deps.viewers(session.id) > 0) return "work";
+    if (await this.runnerBusy(record)) return "work";
+    return this.deps.previewRunning?.(session.id) ? "preview" : null;
+  }
+
+  /** A terminal or a running session in the sandbox's runner. */
+  private async runnerBusy(record: RunnerRecord): Promise<boolean> {
     const client = this.deps.sandboxes.hub.client(record.id);
-    if (!client || client.status.state !== "connected") return false;
+    if (client?.status.state !== "connected") return false;
     try {
       const status = await client.request({ name: "runner.status" }, 5_000);
       return status.ptys.length > 0 || status.sessions.some((s) => s.state === "running");
@@ -271,6 +287,7 @@ export class SandboxLifecycle {
   ): Promise<void> {
     if (record) await this.cloud.stopRecord(backend, record);
     else await backend.stop(hardenSandboxRefFor(backend.id, name));
+    if (session) this.deps.previewEnded?.(session.id, PREVIEW_STOPPED);
     const { sandboxes } = this.deps;
     sandboxes.capacity.setRunning(backend.id, name, false);
     this.lastActive.delete(`${backend.id}/${name}`);
@@ -363,6 +380,12 @@ export class SandboxLifecycle {
     });
   }
 }
+
+/** What a session's dev preview says once its sandbox stopped or rolled over under it. */
+export const PREVIEW_STOPPED =
+  "The sandbox was stopped, and its dev server with it. Restart it to run it again (that wakes the sandbox).";
+export const PREVIEW_ROLLED_OVER =
+  "The sandbox's run was rolled over to a new one, which ended its dev server. Restart it to run it again.";
 
 const runCapInterrupted = () =>
   "The sandbox reached its run cap during a turn and its provider stopped it. It was resumed, and the turn continues where it was cut off.";

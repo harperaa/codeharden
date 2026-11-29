@@ -4,6 +4,7 @@ import {
   type DevPreviewLimitsView,
   type DevPreviewLog,
   type DevPreviewProject,
+  type DevPreviewSandbox,
   type DevPreviewSettings,
   type DevPreviewState,
   type DevPreviewStopAll,
@@ -25,9 +26,11 @@ import {
 import { type LeftoverOps, RunningRegistry } from "./leftovers";
 import { PreparedStore } from "./lockfile";
 import { isListening, PortAllocator, portIsFree } from "./ports";
-import { Preview, type PreviewDeps, type PreviewTarget } from "./preview";
+import { Preview, type PreviewDeps, type PreviewHandle, type PreviewTarget } from "./preview";
 import { type SpawnPreview, spawnPreview } from "./process";
+import { type SandboxPreviewPort, SandboxPreviews } from "./sandbox-port";
 import { notConfigured, PreviewStarter } from "./starter";
+import { forgettable, previewState, stopReason } from "./state";
 import type { DevPreviewStore } from "./store";
 
 export interface DevPreviewDeps {
@@ -37,8 +40,10 @@ export interface DevPreviewDeps {
   /** Throws when the project doesn't exist. */
   project: (id: string) => Project;
   session: (id: string) => Session | undefined;
-  /** The session's files are in a sandbox, not on this computer. */
+  /** The session's files are not on this computer (it runs on another runner). */
   sandboxed: (sessionId: string) => boolean;
+  /** Sessions in the app's sandboxes run their preview there (`sandbox-preview.ts`). */
+  sandbox?: SandboxPreviewPort;
   exec: Exec;
   log?: (message: string) => void;
   // Replaced in tests:
@@ -53,6 +58,10 @@ export interface DevPreviewDeps {
   stopGraceMs?: number;
   startTimeoutMs?: number;
   prepareTimeoutMs?: number;
+  /** The shortest time between two looks at a sandbox's preview (default 2 s). */
+  sandboxPollEveryMs?: number;
+  /** How long a sandbox's runner may stay unreachable before its preview counts as ended. */
+  sandboxUnreachableMs?: number;
 }
 
 /**
@@ -65,8 +74,9 @@ export interface DevPreviewDeps {
  * nothing is read from the repository.
  */
 export class DevPreviewService {
-  private readonly previews = new Map<string, Preview>();
+  private readonly previews = new Map<string, PreviewHandle>();
   private readonly starter: PreviewStarter;
+  private readonly sandboxes: SandboxPreviews;
   private readonly registry: RunningRegistry;
   private readonly prepared: PreparedStore;
   private readonly previewDeps: PreviewDeps;
@@ -104,6 +114,15 @@ export class DevPreviewService {
       prepareTimeoutMs: deps.prepareTimeoutMs ?? 15 * 60_000,
       linkable: (port) => !this.starter.reserved().has(port),
     };
+    this.sandboxes = new SandboxPreviews({
+      port: deps.sandbox,
+      limits: () => deps.store.limits(),
+      reserved: () => this.starter.reserved(),
+      now: this.now,
+      pollEveryMs: deps.sandboxPollEveryMs ?? 2_000,
+      unreachableMs: deps.sandboxUnreachableMs ?? 60_000,
+      log: deps.log,
+    });
     this.bases = new BasePreviews({
       dir: join(dir, "base"),
       store: deps.store,
@@ -282,25 +301,47 @@ export class DevPreviewService {
   }
 
   async startSession(sessionId: string): Promise<DevPreviewState> {
-    const session = this.deps.session(sessionId);
+    let session = this.deps.session(sessionId);
     if (!session?.projectId) throw notFound("Session not found");
     if (!this.deps.store.config(session.projectId)) throw notConfigured();
+    const sandbox = this.sandboxes.of(sessionId);
+    if (sandbox) {
+      // A sandbox the lifecycle stopped runs again first; why it can't is the person's answer.
+      await this.sandboxes.wake(sessionId);
+      session = this.deps.session(sessionId) ?? session;
+    }
     const reason = this.unavailable(session);
-    if (reason || !session.worktreePath) throw conflict(reason ?? "No worktree", "unavailable");
-    const preview = this.previewFor({
+    const cwd = sandbox ? session.cwd : session.worktreePath;
+    if (reason || !cwd || !session.projectId) {
+      throw conflict(reason ?? "No worktree", "unavailable");
+    }
+    const target: PreviewTarget = {
       key: devPreviewSessionKey(sessionId),
       kind: "session",
       projectId: session.projectId,
       sessionId,
-      cwd: session.worktreePath,
-    });
-    await this.starter.begin(preview, { byPerson: true });
+      cwd,
+    };
+    await this.starter.begin(this.previewFor(target, sandbox), { byPerson: true });
     return this.sessionState(sessionId, false);
   }
 
   async stopSession(sessionId: string): Promise<DevPreviewState> {
     await this.previews.get(devPreviewSessionKey(sessionId))?.stop("off");
     return this.sessionState(sessionId, false);
+  }
+
+  /**
+   * The session's preview in its sandbox: whether it runs (the sandbox counts as in use), its
+   * end with the sandbox (a stop or a rollover, said plainly), and its link for the browser panel.
+   */
+  get inSandboxes() {
+    const of = (sessionId: string) => this.previews.get(devPreviewSessionKey(sessionId));
+    return {
+      running: (sessionId: string) => of(sessionId)?.where === "sandbox" && !!of(sessionId)?.active,
+      ended: (sessionId: string, message: string) => this.sandboxes.ended(of(sessionId), message),
+      link: (sessionId: string) => this.sandboxes.link(of(sessionId)),
+    };
   }
 
   log(key: string): DevPreviewLog {
@@ -330,42 +371,40 @@ export class DevPreviewService {
     const project = session?.projectId ? this.findProject(session.projectId) : undefined;
     return sessionUnavailable(session, project, {
       sandboxed: session ? this.deps.sandboxed(session.id) : false,
+      inSandbox: session ? this.sandboxes.of(session.id) !== null : false,
       exists: this.deps.exists,
     });
   }
 
   /** Why a running preview must stop now, or null. */
-  private noLongerAllowed(preview: Preview): string | null {
-    const { projectId, sessionId } = preview.target;
-    const config = this.deps.store.config(projectId);
-    if (!config) return "The project's dev preview was removed.";
-    // Whatever runs was started with the commands confirmed now. A net under the starter.
-    if (preview.confirmedAt !== config.confirmedAt) {
-      return "The dev preview's settings changed. Turn it on again.";
-    }
-    if (preview.target.kind === "base") return null;
-    return this.unavailable(sessionId ? this.deps.session(sessionId) : undefined);
+  private noLongerAllowed(preview: PreviewHandle): string | null {
+    return stopReason(preview, this.deps.store.config(preview.target.projectId), (id) =>
+      this.unavailable(this.deps.session(id)),
+    );
   }
 
   /** A preview nobody is looking at any more: its log and state can go. */
-  private forgettable(preview: Preview): boolean {
-    // A start is on its way to it.
-    if (preview.claimed > 0 || preview.stopsPending) return false;
-    const { kind, projectId, sessionId } = preview.target;
-    if (kind === "base") {
-      return !this.findProject(projectId) || !this.deps.store.config(projectId);
-    }
-    if (preview.status === "off") return true;
-    const session = sessionId ? this.deps.session(sessionId) : undefined;
-    return !session || Boolean(session.archivedAt);
+  private forgettable(preview: PreviewHandle): boolean {
+    const { projectId, sessionId } = preview.target;
+    return forgettable(preview, {
+      projectGone: !this.findProject(projectId) || !this.deps.store.config(projectId),
+      session: sessionId ? this.deps.session(sessionId) : undefined,
+    });
   }
 
-  private previewFor(target: PreviewTarget): Preview {
+  private previewFor(
+    target: PreviewTarget,
+    sandbox: DevPreviewSandbox | null = null,
+  ): PreviewHandle {
     const existing = this.previews.get(target.key);
-    if (existing && existing.target.cwd === target.cwd) return existing;
-    // The folder changed (a worktree made again elsewhere): the old one's process goes first.
+    const where = sandbox ? "sandbox" : "here";
+    if (existing && existing.target.cwd === target.cwd && existing.where === where) return existing;
+    // The folder or the place changed (a worktree made again elsewhere, a sandbox): the old
+    // one's process goes first.
     void existing?.stop("off");
-    const preview = new Preview(target, this.previewDeps);
+    const preview = sandbox
+      ? this.sandboxes.make(target, sandbox)
+      : new Preview(target, this.previewDeps);
     this.previews.set(target.key, preview);
     return preview;
   }
@@ -382,25 +421,13 @@ export class DevPreviewService {
     unavailable: string | null,
     remote: boolean,
   ): DevPreviewState {
-    const preview = this.previews.get(target.key);
-    const status = preview?.status ?? "off";
-    return {
-      ...target,
-      status,
-      enabled:
-        target.kind === "base"
-          ? this.deps.store.config(target.projectId)?.pmEnabled === true
-          : status !== "off",
-      url: preview?.url ?? null,
-      ports: preview?.active ? preview.ports : [],
-      message:
-        preview?.message ?? (target.kind === "base" ? this.bases.note(target.projectId) : null),
-      logTail: status === "failed" || status === "stopped" ? (preview?.tail() ?? []) : [],
-      startedAt: preview?.startedAt ? new Date(preview.startedAt).toISOString() : null,
-      configured: this.deps.store.config(target.projectId) !== null,
-      unavailable,
-      remote,
-      base: target.kind === "base" ? this.bases.info(target.projectId) : null,
+    const isBase = target.kind === "base";
+    const parts = {
+      config: this.deps.store.config(target.projectId),
+      baseNote: isBase ? this.bases.note(target.projectId) : null,
+      base: isBase ? this.bases.info(target.projectId) : null,
+      sandbox: target.sessionId ? this.sandboxes.of(target.sessionId) : null,
     };
+    return previewState(target, this.previews.get(target.key), parts, unavailable, remote);
   }
 }

@@ -29,6 +29,7 @@ import { BrowserManager, createBrowserCommandHandlers } from "./browser";
 import type { RunnerCore } from "./commands";
 import { connectionHandlers, type ServerConnection } from "./connection";
 import { DeltaBatcher, type DeltaBatcherOptions } from "./delta-batcher";
+import { closeHardenPreviews } from "./harden/preview";
 import { Journal } from "./journal";
 import { assertSingleInstance, readLock, removeOwnLock } from "./lock";
 import { LinkMcpUpstream } from "./mcp/link-upstream";
@@ -361,6 +362,7 @@ export async function startRunner(opts: StartRunnerOptions): Promise<RunningRunn
       const graceful = (async () => {
         await host.closeAll();
         await terminals.closeAll();
+        await closeHardenPreviews(core);
         files.closeAll();
         await browserManager.shutdown().catch((error: unknown) => log(`browser: ${String(error)}`));
       })();

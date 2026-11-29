@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import { HardenPreviewRunnerCommandResults, HardenPreviewRunnerCommands } from "./harden-preview";
 
 /**
  * Live CPU, memory and disk of a sandbox's runner (`docs/codeharden-cloud-sandboxes.md` §10.2):
@@ -31,12 +32,19 @@ export type RunnerStats = z.infer<typeof RunnerStats>;
 
 /**
  * The fork's runner commands, spread into upstream's `RunnerCommand` union (one line in
- * `runner/commands.ts`): `harden.stats` reads the runner's own figures and nothing else.
+ * `runner/commands.ts`): `harden.stats` reads the runner's own figures and nothing else, and
+ * `harden.preview.*` runs a session's dev preview in its sandbox (`harden-preview.ts`).
  */
-export const HardenRunnerCommands = [z.object({ name: z.literal("harden.stats") })] as const;
+export const HardenRunnerCommands = [
+  z.object({ name: z.literal("harden.stats") }),
+  ...HardenPreviewRunnerCommands,
+] as const;
 
 /** Their results, spread into upstream's `RunnerCommandResults`. */
-export const HardenRunnerCommandResults = { "harden.stats": RunnerStats } as const;
+export const HardenRunnerCommandResults = {
+  "harden.stats": RunnerStats,
+  ...HardenPreviewRunnerCommandResults,
+} as const;
 
 /**
  * `GET /api/harden/sandboxes/sessions/:id/stats`: the session's sandbox's live figures, or why

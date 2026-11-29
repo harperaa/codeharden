@@ -24,6 +24,8 @@ interface Entry {
   sandboxes: HardenSandboxService;
   lifecycle: SandboxLifecycle;
   project: (id: string) => Project | undefined;
+  /** Each cloud backend's name, read from its driver once the lifecycle starts. */
+  labels: Map<string, string>;
 }
 
 /** Each server's lifecycle, by its sandbox service, its runner hub and its database. */
@@ -61,6 +63,9 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     sandboxes,
     session: (id) => services.sessionRepo.find(id)?.session,
     viewers: opts.viewers,
+    // A dev preview in the sandbox keeps it in use, and ends with its stop or rollover (C5).
+    previewRunning: (sessionId) => services.devPreview.inSandboxes.running(sessionId),
+    previewEnded: (sessionId, message) => services.devPreview.inSandboxes.ended(sessionId, message),
     notes: new SandboxNotes({ store: opts.store, repo: services.sessionRepo, log }),
     drain: () =>
       setImmediate(() => {
@@ -85,8 +90,14 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     now: () => Date.now(),
     log,
   });
-  const entry: Entry = { sandboxes, lifecycle, project };
+  const entry: Entry = { sandboxes, lifecycle, project, labels: new Map() };
   for (const key of [sandboxes, sandboxes.hub, sandboxes.db]) ENTRIES.set(key, entry);
+  void sandboxes.cloud
+    .all()
+    .then((all) => {
+      for (const backend of all) entry.labels.set(backend.id, backend.driver.label);
+    })
+    .catch((error: unknown) => log?.(`sandboxes: backends: ${errorMessage(error)}`));
   const tick = setInterval(() => lifecycle.manual || void lifecycle.tick(), MINUTE);
   const sweep = setInterval(() => lifecycle.manual || void lifecycle.sweep(), HOUR);
   tick.unref?.();
@@ -106,6 +117,16 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
 /** The lifecycle of the server that owns `key` (its sandbox service, hub or database). */
 export function hardenLifecycleOf(key: unknown): SandboxLifecycle | undefined {
   return key && typeof key === "object" ? ENTRIES.get(key)?.lifecycle : undefined;
+}
+
+/** The fork's sandbox service of the server that owns `key`, once its lifecycle started. */
+export function hardenSandboxesOf(key: unknown): HardenSandboxService | undefined {
+  return key && typeof key === "object" ? ENTRIES.get(key)?.sandboxes : undefined;
+}
+
+/** A cloud backend's name as its driver gives it (read at the lifecycle's start). */
+export function hardenBackendLabel(key: unknown, backend: string): string | undefined {
+  return key && typeof key === "object" ? ENTRIES.get(key)?.labels.get(backend) : undefined;
 }
 
 /**

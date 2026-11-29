@@ -1,4 +1,5 @@
 import {
+  type BrowserOpenResponse,
   DevPreviewLimits,
   type DevPreviewLimitsView,
   type DevPreviewLog,
@@ -15,8 +16,29 @@ import {
 import { type Context, Hono } from "hono";
 import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
-import { forbidden } from "../services/errors";
+import { conflict, forbidden } from "../services/errors";
 import { jsonBody, queryOf } from "./validate";
+
+/**
+ * Open a session's running preview in its sandbox in the session's browser panel: the browser
+ * that runs beside its code, so `localhost` there is the sandbox's. The address is the one the
+ * service built for that preview; the request names only the session. A browser the desktop app
+ * shows natively would load this computer's `localhost` instead, so it is refused.
+ */
+async function openInSandboxBrowser(s: AppServices, sessionId: string) {
+  const url = s.devPreview.inSandboxes.link(sessionId);
+  const tabs = await s.browser.tabs(sessionId);
+  if (tabs.open && tabs.engine === "native") {
+    throw conflict(
+      "The session's browser shows pages of this computer. Close it, then open the preview again.",
+      "browser_native",
+    );
+  }
+  if (!tabs.open) return s.browser.open(sessionId, url);
+  await s.browser.command({ name: "browser.navigate", sessionId, url });
+  const after = await s.browser.tabs(sessionId);
+  return { cdpUrl: null, tabs: after.tabs, engine: after.engine ?? "runner" };
+}
 
 /**
  * `/api/dev-preview` (`docs/dev-preview.md`). Behind the same sign-in as every other route.
@@ -92,5 +114,9 @@ export function devPreviewRoutes(s: AppServices) {
     .post("/sessions/:id/stop", async (c) => {
       const state = await dp.stopSession(c.req.param("id"));
       return c.json<DevPreviewState>({ ...state, remote: isRemoteRequest(c) });
+    })
+    .post("/sessions/:id/open", async (c) => {
+      // A preview in the session's sandbox, in the session's browser panel (which runs there).
+      return c.json<BrowserOpenResponse>(await openInSandboxBrowser(s, c.req.param("id")));
     });
 }

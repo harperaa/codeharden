@@ -1,3 +1,4 @@
+import { hardenPreviewPort } from "../../harden/sandboxes/preview-port";
 import type { HomePaths } from "../../paths";
 import type { Exec } from "../exec";
 import type { ProjectService } from "../projects/project-service";
@@ -28,6 +29,8 @@ export function createDevPreview(deps: {
     project: (id) => deps.projects.get(id),
     session: (id) => deps.sessions.find(id)?.session,
     sandboxed: (sessionId) => isRemoteRunner(deps.runners.forSession(sessionId)),
+    // Sessions in the app's sandboxes run their preview there, through their own runner.
+    sandbox: hardenPreviewPort({ runners: deps.runners, sessions: deps.sessions }),
     exec: deps.exec,
     log: deps.log,
     ...deps.overrides,

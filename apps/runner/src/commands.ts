@@ -16,6 +16,7 @@ import {
 } from "./git/checkpoints";
 import * as gitOps from "./git/ops";
 import { unpushed } from "./git/unpushed";
+import { executeHardenPreview } from "./harden/preview";
 import { readHardenStats } from "./harden/stats";
 import type { Journal } from "./journal";
 import type { McpLinkChannel } from "./mcp/link-upstream";
@@ -291,6 +292,10 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
 
     case "harden.stats":
       return readHardenStats(core.home);
+    case "harden.preview.start":
+    case "harden.preview.status":
+    case "harden.preview.stop":
+      return executeHardenPreview(core, command);
 
     default: {
       // Only `browser.*` commands reach here (checked by the type below).
