@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { SettingsSection } from "@/components/settings/settings-ui";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
+import { KeyDeliveryRow } from "./key-delivery";
 import { SignInOptionRow, signInKey } from "./sign-in-parts";
 import { liveSandboxesKey } from "./use-sandboxes";
 
@@ -117,6 +118,7 @@ function ProviderRow({
           <SignInOptionRow key={option.id} provider={provider} option={option} remote={remote} />
         ))}
       </div>
+      <KeyDeliveryRow provider={provider} remote={remote} />
       {provider.holders.length > 0 && (
         <div
           className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/60 px-3 py-2 text-2xs"

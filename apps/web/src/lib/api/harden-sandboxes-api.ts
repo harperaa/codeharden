@@ -4,6 +4,7 @@ import {
   HardenBackendSpend,
   type HardenComputeQuery,
   HardenComputeReport,
+  type HardenKeyDelivery,
   HardenLedgerStartOver,
   type HardenLiveSandbox,
   HardenLiveSandboxes,
@@ -11,6 +12,7 @@ import {
   type HardenPlacementsQueryInit,
   HardenPrepareStatus,
   HardenRepoProtection,
+  HardenRunnerLog,
   HardenSandboxBackendStatus,
   HardenSandboxesSettingsView,
   HardenSandboxesStatus,
@@ -83,6 +85,13 @@ export interface HardenSandboxesApi {
   prepareStatus(backend: CloudBackendId): Promise<HardenPrepareStatus>;
   /** Prepare (or check) a backend's runner image now; poll `prepareStatus` for its progress. */
   prepare(backend: CloudBackendId): Promise<HardenPrepareStatus>;
+  /**
+   * Deliver a provider's key over the link or at the provider's proxy (C8); applied to its
+   * sandboxes at once. This computer only.
+   */
+  setKeyDelivery(provider: string, mode: HardenKeyDelivery): Promise<HardenSignInView>;
+  /** A running sandbox's runner output, redacted and bounded; never wakes a stopped one (C8). */
+  runnerLog(backend: CloudBackendId, name: string): Promise<HardenRunnerLog>;
 }
 
 export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
@@ -152,5 +161,11 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
       ),
     prepare: (backend) =>
       http.post(`${base}/prepare`, { backend }, (v) => HardenPrepareStatus.parse(v)),
+    setKeyDelivery: (provider, mode) =>
+      http.call("PUT", `${signInOf(provider)}/delivery`, { mode }, signIn),
+    runnerLog: (backend, name) =>
+      http.get(`${sandbox(name)}/log?backend=${encodeURIComponent(backend)}`, (v) =>
+        HardenRunnerLog.parse(v),
+      ),
   };
 }

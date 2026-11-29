@@ -7,11 +7,13 @@ import {
   type HardenSignInView,
 } from "@codeden/contracts";
 import type { HardenSandboxesApi } from "../harden-sandboxes-api";
+import { type MockProxyState, mockKeyDelivery, mockProxyState } from "./harden-proxy";
 
 /**
  * Provider sign-in for sandboxes in the mock client (phase C6): nothing stored until a story or a
  * person sets one; values are kept as "set", never shown back. A value holding "signed-out" fails
- * the test, so each state of the section can be reached by hand.
+ * the test, and one holding "unconfirmed" shows its key's delivery at the proxy as not confirmed
+ * yet (C8), so each state of the section can be reached by hand.
  */
 
 const DAY = 24 * 60 * 60_000;
@@ -25,6 +27,8 @@ export interface MockSignInState {
   remote: boolean;
   /** Each project's default branch protection. */
   protection: Map<string, HardenRepoProtection>;
+  /** Keys at the provider's proxy (C8). */
+  proxy: MockProxyState;
 }
 
 export function mockSignInState(over: Partial<MockSignInState> = {}): MockSignInState {
@@ -35,6 +39,7 @@ export function mockSignInState(over: Partial<MockSignInState> = {}): MockSignIn
     tests: new Map(),
     remote: false,
     protection: new Map([["p-storefront", mockProtection()]]),
+    proxy: mockProxyState(),
     ...over,
   };
 }
@@ -86,6 +91,11 @@ function row(state: MockSignInState, spec: (typeof HARDEN_PROVIDER_SIGN_IN)[numb
     reason,
     holders: state.holders.get(spec.provider) ?? [],
     lastTest: state.tests.get(spec.provider) ?? null,
+    delivery: mockKeyDelivery(
+      state.proxy,
+      spec.provider,
+      spec.options.find((o) => o.id === chosen?.id) ?? null,
+    ),
   };
   return provider;
 }
@@ -107,6 +117,7 @@ export function mockSignInApi(
   | "testSignIn"
   | "stopSignInHolders"
   | "protection"
+  | "setKeyDelivery"
 > {
   const view = (): HardenSignInView => ({
     providers: HARDEN_PROVIDER_SIGN_IN.filter((s) => !s.check.scripted).map((s) => row(state, s)),
@@ -124,6 +135,9 @@ export function mockSignInApi(
         at: new Date().toISOString(),
         works: !value.includes("signed-out"),
       });
+      // A value holding "unconfirmed" shows its CLI as not confirmed for the proxy (C8).
+      if (value.includes("unconfirmed")) state.proxy.unconfirmed.add(`${provider}:${option}`);
+      else state.proxy.unconfirmed.delete(`${provider}:${option}`);
       return view();
     },
     removeSignIn: async (provider, option) => {
@@ -160,5 +174,11 @@ export function mockSignInApi(
     },
     protection: async (projectId) =>
       state.protection.get(projectId) ?? mockProtection({ projectId }),
+    setKeyDelivery: async (provider, mode) => {
+      if (state.remote) throw new Error("Only the computer running the app can change this");
+      state.proxy.delivery.set(provider, mode);
+      const holders = state.holders.get(provider)?.length ?? 0;
+      return { ...view(), applied: { running: holders, stopped: 0, failed: [] } };
+    },
   };
 }

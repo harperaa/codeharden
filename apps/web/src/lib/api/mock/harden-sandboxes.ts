@@ -29,6 +29,7 @@ import {
   mockSessionHere,
   mockSessionPlace,
 } from "./harden-placements";
+import { mockApplied, mockRunnerLog } from "./harden-proxy";
 import { mockSignInApi, mockSignInRefusal, mockSignInState } from "./harden-sign-in";
 import { MOCK_VERCEL, MockVercel } from "./harden-vercel";
 
@@ -113,6 +114,7 @@ export function mockLiveSandbox(over: Partial<HardenLiveSandbox> = {}): HardenLi
     wallMs: 125 * MINUTE,
     activeCpuMs: 18 * MINUTE,
     stoppedBecause: null,
+    runnerLog: over.backend === MOCK_VERCEL,
     ...over,
   };
 }
@@ -292,6 +294,7 @@ export function mockHardenSandboxesApi(
     settings: async () => view(),
     saveSettings: async (next) => {
       defaultBackend = next.defaultBackend;
+      const applied = mockApplied(vercel.info().settings, next.backends[MOCK_VERCEL], live);
       vercel.save(next.backends[MOCK_VERCEL]);
       const settings = next.backends[MOCK_SANDBOX_BACKEND];
       if (settings) {
@@ -302,8 +305,9 @@ export function mockHardenSandboxesApi(
         ...p,
         settings: next.projects[p.projectId] ?? { network: null, installScripts: null },
       }));
-      return view();
+      return { ...view(), ...(applied ? { applied } : {}) };
     },
+    runnerLog: async (backend, name) => mockRunnerLog(backend, name),
     setCredential: async (key, value) => {
       if (vercel.owns(key)) vercel.setCredential(key, value);
       else {

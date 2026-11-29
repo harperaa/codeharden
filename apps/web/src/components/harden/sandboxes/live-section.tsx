@@ -9,6 +9,7 @@ import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { DeleteSandboxDialog } from "./delete-dialog";
 import { LiveStats, usageText } from "./live-stats";
+import { RunnerLogPanel } from "./runner-log";
 import { age, liveSandboxesKey, timeLeft, useLiveSandboxes } from "./use-sandboxes";
 
 const STATES: Record<HardenLiveSandbox["state"], string> = {
@@ -72,6 +73,7 @@ function SandboxRow({ sandbox, onDelete }: { sandbox: HardenLiveSandbox; onDelet
   const client = useClient();
   const queryClient = useQueryClient();
   const [confirmStop, setConfirmStop] = useState(false);
+  const [showLog, setShowLog] = useState(false);
   const stop = useMutation({
     mutationFn: () => client.hardenSandboxes.stop(sandbox.backend, sandbox.name),
     onSuccess: (list: HardenLiveSandboxes) => {
@@ -137,6 +139,18 @@ function SandboxRow({ sandbox, onDelete }: { sandbox: HardenLiveSandbox; onDelet
         />
       </dl>
       <div className="ml-auto flex items-center gap-1.5">
+        {sandbox.runnerLog && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={sandbox.state !== "running"}
+            title={sandbox.state === "running" ? "Its runner's own output" : "Only while it runs"}
+            onClick={() => setShowLog((v) => !v)}
+            data-testid="sandbox-log"
+          >
+            Log
+          </Button>
+        )}
         {sandbox.sessionId ? (
           <Button size="sm" variant="ghost" asChild>
             <Link
@@ -184,6 +198,7 @@ function SandboxRow({ sandbox, onDelete }: { sandbox: HardenLiveSandbox; onDelet
           Delete…
         </Button>
       </div>
+      {showLog && <RunnerLogPanel sandbox={sandbox} onClose={() => setShowLog(false)} />}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useClient } from "@/lib/api";
+import { appliedText } from "./applied-text";
 
 /** The Sandboxes page's queries. */
 export const sandboxesKey = ["harden-sandboxes"] as const;
@@ -65,6 +66,15 @@ export function useSaveSandboxSettings() {
       const view = await client.hardenSandboxes.saveSettings(requestOf(next));
       if (change === latest.current) queryClient.setQueryData(sandboxSettingsKey, view);
       void queryClient.invalidateQueries({ queryKey: sandboxStatusKey });
+      // A changed network reaches that backend's sandboxes at once (C8): say what it did.
+      const applied = appliedText(view.applied);
+      if (applied) {
+        const failed = (view.applied?.failed.length ?? 0) > 0;
+        (failed ? toast.warning : toast.success)("Network updated", { description: applied });
+        if (view.applied?.failed.some((f) => f.stopped)) {
+          void queryClient.invalidateQueries({ queryKey: liveSandboxesKey });
+        }
+      }
     } catch (e) {
       toast.error("Setting not saved", { description: (e as Error).message });
       if (change === latest.current) {
