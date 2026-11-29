@@ -5,8 +5,10 @@ import { errorMessage, ServiceError } from "../../../services/errors";
 import { writeJsonAtomic } from "../atomic-file";
 import type { DeadlineTimer } from "../driver-deadline";
 import type { RefNotices } from "./ref-notices";
+import type { RefsApi } from "./refs-api";
 
 export { type NoticeInbox, RefNotices } from "./ref-notices";
+export { type OctokitRefsLike, octokitRefsApi, type RefsApi } from "./refs-api";
 
 /**
  * The refs of a repository around a sandbox's push window (final review, I-A; the fixes' review,
@@ -31,18 +33,16 @@ export { type NoticeInbox, RefNotices } from "./ref-notices";
  *   refs that can't be read after it hold the session ("the check couldn't be completed"); a late
  *   re-check that can't read them is tried once more, then holds the session too.
  * - The open and pending checks are kept in a file (`<home>/harden-sandboxes/ref-watch.json`), so a
- *   restart in the middle runs them at start.
+ *   restart in the middle runs them at start; a window that was open at the restart is closed
+ *   out then (its check runs at once), never left open. A file that can't be read is kept as it
+ *   is and fails closed (the fixes' verification, N1): every sandbox session is held
+ *   (`SecurityHolds.refWatch`) until a person repairs it on this computer. A check that fails in
+ *   itself (a damaged entry) holds its own session instead of being lost.
  *
  * What it can't see: a change undone between two readings; a ref update that lands after the late
  * re-check; refs GitHub doesn't list; and pushes by people, CI or a local session in that time,
  * which it reports too (the notice says so).
  */
-
-/** Every ref of a repository, as GitHub reports them now. */
-export interface RefsApi {
-  /** Full ref name (`refs/heads/…`, `refs/tags/…`, `refs/notes/…`) → the object id it points at. */
-  refs(owner: string, repo: string): Promise<Map<string, string>>;
-}
 
 /** The most one reading of the refs may take. */
 export const REF_READ_MS = 30_000;
@@ -141,6 +141,11 @@ export class RefWatch {
   private marks: PushMark[] = [];
   private readonly pending = new Map<string, Pending>();
   private readonly timers = new Map<string, unknown>();
+  /**
+   * The file exists and couldn't be read (N1): kept as it is (never written over), and every
+   * sandbox session is held through `SecurityHolds.refWatch` until `repair`.
+   */
+  unreadable = false;
 
   constructor(private readonly deps: RefWatchDeps) {
     this.load();
@@ -150,38 +155,61 @@ export class RefWatch {
     return this.deps.timer ?? UNREF_TIMER;
   }
 
-  /** Checks a restart left owed run now: their window's state isn't known any more. */
+  /**
+   * Checks a restart left owed run now: their window's state isn't known any more. A window that
+   * was still open is closed out at this moment (N9): its mark gets an end, and its check runs at
+   * once as the late one.
+   */
   private load(): void {
     const { file } = this.deps;
     if (!file || !existsSync(file)) return;
+    let parsed: { pending?: unknown; marks?: unknown };
     try {
-      const parsed = JSON.parse(readFileSync(file, "utf8")) as {
-        pending?: Pending[];
-        marks?: PushMark[];
-      };
+      parsed = JSON.parse(readFileSync(file, "utf8")) as typeof parsed;
       if (!Array.isArray(parsed.pending) || !Array.isArray(parsed.marks)) {
         throw new Error("not the ref watch's file");
       }
-      this.marks = parsed.marks;
-      for (const p of parsed.pending) {
-        this.pending.set(p.id, p);
-        this.schedule(p.id, 0);
-      }
     } catch (error) {
-      const aside = `${file}.unreadable-${this.deps.now()}`;
-      try {
-        renameSync(file, aside);
-      } catch {
-        // Left where it is; the next write replaces it.
-      }
+      this.unreadable = true;
       this.deps.log?.(
-        `sandboxes: ${file} couldn't be read (set aside as ${aside}); the checks it held are lost: ${errorMessage(error)}`,
+        `sandboxes: ${file} couldn't be read, so sandbox sessions are held until it is repaired on this computer: ${errorMessage(error)}`,
       );
+      return;
     }
+    const now = this.deps.now();
+    this.marks = (parsed.marks as PushMark[]).map((m) =>
+      m && typeof m === "object" && m.closedAt === null ? { ...m, closedAt: now } : m,
+    );
+    for (const raw of parsed.pending as Pending[]) {
+      const p: Pending =
+        raw && typeof raw === "object" && raw.closedAt === null
+          ? { ...raw, closedAt: now, dueAt: now }
+          : raw;
+      const id = typeof p?.id === "string" ? p.id : randomUUID();
+      this.pending.set(id, { ...p, id });
+      this.schedule(id, 0);
+    }
+    this.save();
+  }
+
+  /**
+   * Set an unreadable file aside (`ref-watch.json.unreadable-<time>`, never deleted) and start
+   * with no owed checks: what it held can't be known. The person repairing on this computer
+   * (`SecurityHolds.repair`) decides that; the sessions are then no longer held for it.
+   */
+  repair(): void {
+    const { file } = this.deps;
+    if (!this.unreadable || !file) return;
+    const aside = `${file}.unreadable-${this.deps.now()}`;
+    renameSync(file, aside);
+    this.unreadable = false;
+    this.save();
+    this.deps.log?.(`sandboxes: the unreadable ref watch record was set aside as ${aside}`);
   }
 
   private save(): void {
-    if (!this.deps.file) return;
+    // Never over a file that couldn't be read: the checks it held would be forgotten.
+    if (!this.deps.file || this.unreadable) return;
     try {
       writeJsonAtomic(this.deps.file, { pending: [...this.pending.values()], marks: this.marks });
     } catch (error) {
@@ -274,7 +302,14 @@ export class RefWatch {
     p.closedAt = mark.closedAt;
     this.save();
     // Held: nothing more to see. Clear: the late re-check still looks once more.
-    if ((await this.check(p, "after")) === "held") {
+    let outcome: "held" | "clear" | "unread";
+    try {
+      outcome = await this.check(p, "after");
+    } catch (error) {
+      await this.holdBroken(p, error);
+      outcome = "held";
+    }
+    if (outcome === "held") {
       this.drop(p.id);
       return;
     }
@@ -300,11 +335,22 @@ export class RefWatch {
     );
   }
 
-  /** The late re-check (or the check a restart left owed). */
+  /**
+   * The late re-check (or the check a restart left owed). A check that fails in itself (a
+   * damaged entry, N1) holds its session, and the entry goes: it is never left owed for good.
+   */
   private async late(id: string): Promise<void> {
     const p = this.pending.get(id);
     if (!p) return;
-    if ((await this.check(p, "late")) !== "unread") {
+    let outcome: "held" | "clear" | "unread";
+    try {
+      outcome = await this.check(p, "late");
+    } catch (error) {
+      await this.holdBroken(p, error);
+      this.drop(id);
+      return;
+    }
+    if (outcome !== "unread") {
       this.drop(id);
       return;
     }
@@ -313,6 +359,41 @@ export class RefWatch {
     p.dueAt = this.deps.now() + (this.deps.lateMs ?? REF_LATE_MS);
     this.save();
     this.schedule(id, p.dueAt - this.deps.now());
+  }
+
+  /**
+   * An owed check that couldn't even be run (a damaged entry, N1): its session is held, the
+   * check counted as one that couldn't be completed. An entry that names no session can't be
+   * pinned on one, so the whole record counts as unreadable and every sandbox session is held.
+   */
+  private async holdBroken(p: Pending, error: unknown): Promise<void> {
+    this.deps.log?.(`sandboxes: an owed refs check couldn't be run: ${errorMessage(error)}`);
+    const sessionId = typeof p?.sessionId === "string" && p.sessionId ? p.sessionId : null;
+    if (!sessionId) {
+      this.unreadable = true;
+      return;
+    }
+    const owner = typeof p.owner === "string" ? p.owner : "?";
+    const repo = typeof p.repo === "string" ? p.repo : "?";
+    const projectId = typeof p.projectId === "string" ? p.projectId : null;
+    try {
+      await this.deps.notices.raise(
+        sessionId,
+        this.deps.session(sessionId),
+        projectId ? this.deps.project(projectId) : undefined,
+        `${owner}/${repo}`,
+        {
+          reason: "refs_unreadable",
+          check: "late",
+          changes: [],
+          detail: `The owed check couldn't be run: ${errorMessage(error)}`.slice(0, 500),
+        },
+      );
+    } catch (raised) {
+      // Not held: then nothing of the record can be trusted, and every sandbox session is held.
+      this.unreadable = true;
+      this.deps.log?.(`sandboxes: holding ${sessionId} failed: ${errorMessage(raised)}`);
+    }
   }
 
   /**
@@ -390,39 +471,4 @@ export class RefWatch {
   owed(): number {
     return this.pending.size;
   }
-}
-
-/** The part of Octokit `octokitRefsApi` uses. */
-export interface OctokitRefsLike {
-  paginate<T>(
-    fn: unknown,
-    params: { owner: string; repo: string; ref: string; per_page: number },
-  ): Promise<T[]>;
-  rest: { git: { listMatchingRefs: unknown } };
-}
-
-/**
- * `RefsApi` over Octokit (the server's `GithubClient.run`): `git/matching-refs` without a prefix,
- * which GitHub documents as every ref of the repository, notes and stashes included ("Anything in
- * the namespace is returned, not just heads and tags"), 100 a page.
- */
-export function octokitRefsApi(
-  run: <T>(fn: (octokit: OctokitRefsLike) => Promise<T>) => Promise<T>,
-): RefsApi {
-  return {
-    refs: (owner, repo) =>
-      run(async (o) => {
-        const out = new Map<string, string>();
-        const rows = await o.paginate<{ ref: string; object: { sha: string } }>(
-          o.rest.git.listMatchingRefs,
-          { owner, repo, ref: "", per_page: 100 },
-        );
-        for (const row of rows) {
-          if (typeof row?.ref === "string" && row.ref.startsWith("refs/")) {
-            out.set(row.ref, row.object.sha);
-          }
-        }
-        return out;
-      }),
-  };
 }

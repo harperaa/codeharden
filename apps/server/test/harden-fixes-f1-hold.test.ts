@@ -241,7 +241,9 @@ describe("F1: an unreadable holds file fails closed", () => {
     );
     expect(() => h.repair(true)).toThrow(expect.objectContaining({ code: "this_computer_only" }));
     h.repair(false);
-    expect(h.view(false)).toMatchObject({ unreadable: false, holds: [] });
+    // What the damaged file held ends; the hold raised meanwhile is kept (the verification, N2).
+    expect(h.view(false)).toMatchObject({ unreadable: false });
+    expect(h.view(false).holds.map((x) => x.sessionId)).toEqual(["s2"]);
     expect(h.refusal("s1")).toBeNull();
   });
 

@@ -40,13 +40,20 @@ export interface SecurityHoldsDeps {
  * and every other MCP tool of the session, a handoff, a dev preview's start and a public link.
  * Only a person on the computer running the app lifts it (`dismiss`); another device sees it.
  *
- * A file that can't be read (cut off, not JSON, a wrong shape) fails closed: it is kept as it is,
- * every session that runs in a cloud sandbox is held, and the page shows it until it is repaired
- * on this computer (`repair`, which sets the file aside, never deletes it).
+ * A file that can't be read (cut off, not JSON, a wrong shape, no permission) fails closed: it
+ * is kept as it is, every session that runs in a cloud sandbox is held, and the page shows it
+ * until it is repaired on this computer (`repair`, which sets the file aside, never deletes it,
+ * and keeps the holds raised meanwhile). The ref watch's record (`ref-watch.json`) failing to
+ * read holds them the same way, and the same repair sets it aside.
  */
 export class SecurityHolds {
   private holds: HardenSecurityHold[] = [];
   private unreadable = false;
+  /**
+   * The ref watch, whose own record failing to read holds every sandbox session the same way
+   * (N1): set once it exists (`wire.ts`).
+   */
+  refWatch: { readonly unreadable: boolean; repair(): void } | null = null;
 
   constructor(private readonly deps: SecurityHoldsDeps) {
     this.read();
@@ -83,14 +90,18 @@ export class SecurityHolds {
   /** Why the session is held now, or null. Synchronous; never throws (it fails closed). */
   refusal(sessionId: string): string | null {
     if (this.holds.some((h) => h.sessionId === sessionId)) return HARDEN_SECURITY_HOLD_TEXT.held;
-    if (!this.unreadable) return null;
+    const refsUnreadable = this.refWatch?.unreadable === true;
+    if (!this.unreadable && !refsUnreadable) return null;
     let sandboxed = true;
     try {
       sandboxed = this.deps.inSandbox(sessionId);
     } catch {
       // Not known: held.
     }
-    return sandboxed ? HARDEN_SECURITY_HOLD_TEXT.unreadable : null;
+    if (!sandboxed) return null;
+    return this.unreadable
+      ? HARDEN_SECURITY_HOLD_TEXT.unreadable
+      : HARDEN_SECURITY_HOLD_TEXT.refWatchUnreadable;
   }
 
   /** `refusal`, thrown as the 409 every refused path gives. */
@@ -138,7 +149,12 @@ export class SecurityHolds {
 
   /** Every hold, and whether the file is unreadable. */
   view(remote: boolean): HardenSecurityHolds {
-    return { holds: [...this.holds], unreadable: this.unreadable, remote };
+    return {
+      holds: [...this.holds],
+      unreadable: this.unreadable,
+      refWatchUnreadable: this.refWatch?.unreadable === true,
+      remote,
+    };
   }
 
   /** Lift a session's hold. This computer only: another device gets 403. */
@@ -161,12 +177,27 @@ export class SecurityHolds {
   }
 
   /**
-   * An unreadable file is set aside (`security-holds.json.unreadable-<time>`, never deleted) and
-   * the holds start empty. This computer only. A readable file isn't touched.
+   * An unreadable file is set aside (`security-holds.json.unreadable-<time>`, never deleted).
+   * What the damaged file held can't be known, so those holds end; the holds raised in this run
+   * while it was unreadable (kept in memory only) are kept and written to the new file (the
+   * fixes' verification, N2). This computer only. A readable file isn't touched.
    */
   repair(remote: boolean): HardenSecurityHolds {
     if (remote) throw thisComputerOnly("repairing the security holds file");
+    // The ref watch's record is repaired the same way, by the same person and button (N1).
+    if (this.refWatch?.unreadable) {
+      try {
+        this.refWatch.repair();
+      } catch (error) {
+        throw new ServiceError(
+          500,
+          "holds_repair_failed",
+          `The record of owed ref checks couldn't be set aside: ${String(error)}`,
+        );
+      }
+    }
     if (!this.unreadable) return this.view(remote);
+    const raised = [...this.holds];
     const aside = `${this.deps.file}.unreadable-${this.deps.now()}`;
     try {
       renameSync(this.deps.file, aside);
@@ -178,6 +209,11 @@ export class SecurityHolds {
       );
     }
     this.read();
+    if (!this.unreadable && raised.length > 0) {
+      const known = new Set(this.holds.map((h) => h.sessionId));
+      this.holds = [...this.holds, ...raised.filter((h) => !known.has(h.sessionId))];
+      this.write();
+    }
     this.deps.log?.(`sandboxes: the unreadable security holds file was set aside as ${aside}`);
     return this.view(remote);
   }

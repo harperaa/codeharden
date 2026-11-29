@@ -52,6 +52,12 @@ export const HardenSecurityHolds = z.object({
    * held until it is repaired on this computer.
    */
   unreadable: z.boolean(),
+  /**
+   * The record of owed ref checks (`ref-watch.json`) couldn't be read (the fixes' verification,
+   * N1): the checks it held can't be run, so every session that runs in a cloud sandbox is held
+   * the same way until it is repaired on this computer. Absent from older servers.
+   */
+  refWatchUnreadable: z.boolean().optional(),
   /** The request came from another device, which sees the holds but can't lift them. */
   remote: z.boolean(),
 });
@@ -62,9 +68,11 @@ export const HARDEN_SECURITY_HOLD_CODE = "security_hold";
 
 /** What the hold stops, as the notice and the page say it. */
 export const HARDEN_SECURITY_HOLD_TEXT = {
-  held: "This session is held by a security notice about its sandbox's push: no turn, answer, queued message, push, pull request, handoff, dev preview or public link goes through for it until a person lifts the hold in Settings › Sandboxes › Security holds on the computer running the app.",
+  held: "This session is held by a security notice about its sandbox's push: its sandbox is stopped, and no turn, answer, queued message, push, pull request, handoff, dev preview or public link goes through for it until a person lifts the hold in Settings › Sandboxes › Security holds on the computer running the app.",
   unreadable:
     "The security holds file couldn't be read, so every session in a cloud sandbox is held until it is repaired in Settings › Sandboxes › Security holds on the computer running the app.",
+  refWatchUnreadable:
+    "The record of the ref checks owed after sandbox pushes couldn't be read, so every session in a cloud sandbox is held until it is repaired in Settings › Sandboxes › Security holds on the computer running the app.",
   howToLift:
     "Check the refs on GitHub first. Lift the hold in Settings › Sandboxes › Security holds, on the computer running the app; another device, an agent tool and the inbox's own dismiss don't lift it.",
   detection:

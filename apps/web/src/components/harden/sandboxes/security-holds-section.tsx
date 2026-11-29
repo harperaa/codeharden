@@ -31,7 +31,8 @@ function findingText(hold: HardenSecurityHold): string {
 
 /**
  * Security holds (the fixes' review, F1): sessions the ref watch held after a push from their
- * sandbox. Shown only when there is one, or the holds file can't be read. Each names the refs and
+ * sandbox. Shown only when there is one, or the holds file or the ref watch's record can't be
+ * read (N1). Each names the refs and
  * what was stopped; only this computer lifts a hold (another device sees it).
  */
 export function SecurityHoldsSection() {
@@ -57,22 +58,29 @@ export function SecurityHoldsSection() {
     onError: (e) => toast.error("Not repaired", { description: e.message }),
   });
   const data = holds.data;
-  if (!data || (data.holds.length === 0 && !data.unreadable)) return null;
+  const refsUnreadable = data?.refWatchUnreadable === true;
+  if (!data || (data.holds.length === 0 && !data.unreadable && !refsUnreadable)) return null;
   return (
     <div data-testid="sandbox-security-holds">
       <SettingsSection
         title="Security holds"
         description={`${HARDEN_SECURITY_HOLD_TEXT.held} ${HARDEN_SECURITY_HOLD_TEXT.detection}`}
       >
-        {data.unreadable && (
+        {(data.unreadable || refsUnreadable) && (
           <div
             className="flex flex-wrap items-center gap-3 px-4 py-2 text-2xs text-status-waiting"
             data-testid="sandbox-security-holds-unreadable"
+            data-refs={refsUnreadable ? "unreadable" : undefined}
           >
             <p className="min-w-0 flex-1 basis-72">
-              {HARDEN_SECURITY_HOLD_TEXT.unreadable} Repairing sets the file aside (it isn't
-              deleted) and lifts every hold it held, so check the sessions' repositories on GitHub
-              first.
+              {data.unreadable
+                ? `${HARDEN_SECURITY_HOLD_TEXT.unreadable} Repairing sets the file aside (it isn't deleted) and ends the holds it held; holds raised since it couldn't be read are kept.`
+                : ""}
+              {data.unreadable && refsUnreadable ? " " : ""}
+              {refsUnreadable
+                ? `${HARDEN_SECURITY_HOLD_TEXT.refWatchUnreadable} Repairing sets it aside (it isn't deleted) and drops the checks it owed.`
+                : ""}{" "}
+              Check the sessions' repositories on GitHub first.
             </p>
             {data.remote ? (
               <span>Only the computer running the app can repair it.</span>
@@ -138,6 +146,11 @@ export function SecurityHoldsSection() {
                 size="sm"
                 variant="outline"
                 disabled={lift.isPending || data.unreadable}
+                title={
+                  refsUnreadable
+                    ? "Lifting this hold leaves the session held until the record of ref checks is repaired"
+                    : undefined
+                }
                 onClick={() => lift.mutate(hold.sessionId)}
                 data-testid="sandbox-security-hold-lift"
               >

@@ -110,7 +110,16 @@ export function wireSandboxSignIn(opts: {
       sandboxes
         .records()
         .some((r) => r.sessionId === id && !!r.sandboxRef && r.state !== "deleted"),
-    contain: (id) => containHeldSession({ sandboxes, services, log }, id),
+    contain: (id) =>
+      containHeldSession(
+        {
+          sandboxes,
+          services,
+          stopSandbox: async (sid) => (await opts.lifecycle?.stopHeld(sid)) ?? false,
+          log,
+        },
+        id,
+      ),
     now: () => Date.now(),
     log,
   });
@@ -132,6 +141,8 @@ export function wireSandboxSignIn(opts: {
     file: join(sandboxes.home, "harden-sandboxes", "ref-watch.json"),
     log,
   });
+  // Its record failing to read holds every sandbox session, repaired with the holds (N1).
+  holds.refWatch = refs;
   const broker = new GitTokenBroker({ sandboxes, lanes, session, project, refs, holds, log });
   sandboxes.injection = { lanes, keys, mustStop, refs };
   const delivery = new CredentialDelivery({ sandboxes, session, project, keys, log });
