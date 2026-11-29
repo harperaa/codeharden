@@ -4,6 +4,7 @@ import {
   type HardenPlacement,
   type Session,
 } from "@codeden/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTapTooltip } from "@/components/common/tap-tooltip";
@@ -20,7 +21,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { ProtectionWarnings } from "./branch-protection";
 import { HandoffDialog } from "./handoff-dialog";
-import { HandoffItems, HandoffReadOnly, useHandoffOptions } from "./handoff-menu";
+import { HandoffItems, HandoffReadOnly, handoffKey, useHandoffOptions } from "./handoff-menu";
 import { NextSessionsDialog } from "./next-sessions-dialog";
 import { PLACE_MENU_CLASS, PlaceItems, PlaceNotice, PlaceTrigger } from "./place-menu";
 import { costText, PLACE_ICON, timeLeft } from "./place-text";
@@ -152,6 +153,12 @@ function SessionPicker({ session }: { session: Session }) {
   const [handing, setHanding] = useState<HardenHandoffTarget | null>(null);
   const handoff = useHandoffOptions(session).data;
   const data = query.data;
+  // Once its start placed it (its branch exists now), what it can continue on is asked again.
+  const status = data?.place.status;
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (status) void queryClient.invalidateQueries({ queryKey: handoffKey(session.id) });
+  }, [status, session.id, queryClient]);
   if (!data) return null;
   // Handed over (C10): read-only here, with the way to where it continues.
   if (handoff?.continuedAs) return <HandoffReadOnly options={handoff} />;

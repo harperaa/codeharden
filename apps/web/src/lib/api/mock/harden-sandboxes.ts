@@ -159,7 +159,7 @@ export function mockHardenSandboxesApi(
       runStartedAt: null,
       wallMs: 24 * MINUTE,
       activeCpuMs: 3 * MINUTE,
-      stoppedBecause: "Stopped while idle",
+      stoppedBecause: "Stopped while idle; the next message wakes it",
     }),
     mockLiveSandbox({
       backend: MOCK_VERCEL,

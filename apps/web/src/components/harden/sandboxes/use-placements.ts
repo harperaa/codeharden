@@ -34,7 +34,8 @@ export function useSessionPlacement(session: Pick<Session, "id" | "role">) {
     queryFn: () => client.hardenSandboxes.sessionPlacement(session.id),
     enabled: session.role === "agent",
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    // Asked often while its start places it, so the picker doesn't say "not started" for a minute.
+    refetchInterval: (q) => (q.state.data?.place.status === "pending" ? 2_000 : 60_000),
     retry: false,
   });
 }

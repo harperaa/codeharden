@@ -212,7 +212,7 @@ function SandboxRow({ sandbox, onDelete }: { sandbox: HardenLiveSandbox; onDelet
               className="mt-0.5 text-2xs text-muted-foreground"
               data-testid="sandbox-row-stopped"
             >
-              {sandbox.stoppedBecause}; the next message wakes it
+              {sandbox.stoppedBecause}
             </div>
           )
         )}

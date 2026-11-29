@@ -63,6 +63,8 @@ describe("N0: a kept sandbox of an archived or handed-off session", () => {
     const [row] = await live();
     expect(row).toMatchObject({ name, orphan: true, sessionId: id, state: "stopped" });
     expect(row?.stoppedBecause).toMatch(/^Stopped and kept/);
+    // A message doesn't wake a kept sandbox, and the page doesn't say it does.
+    expect(row?.stoppedBecause).not.toContain("wakes it");
     // Its run is booked (the ledger has a row for it).
     expect(env.sandboxes.ledger.sandboxTotals("fake-sandbox", name).rows).toBeGreaterThan(0);
   });

@@ -52,21 +52,26 @@ interface Found {
   suspect?: boolean;
 }
 
-/** Why the lifecycle stopped a sandbox, as the page says it. */
+/**
+ * Why the lifecycle stopped a sandbox, as the page says it, with what wakes it where something
+ * does (a kept or held sandbox isn't woken by a message: the verification's walk).
+ */
 const STOP_REASONS: Record<string, string> = {
-  idle_stop: "Stopped while idle",
-  waiting_stop: "Stopped while waiting on you; answering wakes it",
+  idle_stop: "Stopped while idle; the next message wakes it",
+  waiting_stop: "Stopped while waiting on you; answering or the next message wakes it",
   spending_stop: "Stopped at the spending cap; resumes when the cap allows",
   resume_held: "Cut off at its run cap; not resumed at the spending cap",
-  run_cap_stopped: "Stopped at its run cap",
+  run_cap_stopped: "Stopped at its run cap; the next message wakes it",
   orphan_stop: "Stopped: no live session",
   kept_stop:
     "Stopped and kept: its session is archived or continues elsewhere, and its clone may hold work that isn't pushed. Delete follows the archive rule",
   hold_stop:
-    "Stopped: a security hold is on its session; it stays stopped until the hold is lifted",
-  page_stop: "Stopped from this page",
-  policy_stop: "Stopped: a credential rule at its proxy couldn't be confirmed removed",
-  link_stop: "Stopped: a public preview link couldn't be confirmed closed",
+    "Stopped: a security hold is on its session; it stays stopped until the hold is lifted on this computer",
+  page_stop: "Stopped from this page; the next message wakes it",
+  policy_stop:
+    "Stopped: a credential rule at its proxy couldn't be confirmed removed; the next message wakes it",
+  link_stop:
+    "Stopped: a public preview link couldn't be confirmed closed; the next message wakes it",
 };
 
 const DOCKER_STATES: Record<SandboxSummary["state"], HardenLiveSandboxState> = {

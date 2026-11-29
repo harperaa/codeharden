@@ -99,7 +99,7 @@ describe("the compute ledger", () => {
       costSource: "estimated",
       wallMs: 30 * MIN,
       activeCpuMs: 6 * MIN,
-      stoppedBecause: "Stopped while idle",
+      stoppedBecause: "Stopped while idle; the next message wakes it",
     });
   });
 
