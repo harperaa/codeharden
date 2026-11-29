@@ -15,6 +15,7 @@ import {
 } from "@codeden/contracts";
 import type { CloudExecutionBackend } from "./backend";
 import { CLOUD_NOT_GITHUB, capReachedReason } from "./cloud-sandboxes";
+import { SIGN_IN_FIX } from "./sign-in/credentials";
 import type { HardenSandboxService } from "./wrapper";
 
 /**
@@ -56,14 +57,13 @@ function base(
   };
 }
 
-/** Why a provider can't run in a sandbox yet: it needs a sign-in, and none reaches one. */
-export function needsCredentials(provider: Pick<ProviderInfo, "displayName">): string {
-  return `${provider.displayName} has no sign-in for sandboxes yet`;
-}
-
-/** The options a place list is for: the session's provider (as the home runner loaded it), its role. */
+/**
+ * The options a place list is for: the session's provider (its id, and as the home runner loaded
+ * it, when it did), its role.
+ */
 export interface PlacementFor {
   provider?: Pick<ProviderInfo, "displayName" | "capabilities">;
+  providerId?: string;
   role: Role;
 }
 
@@ -94,6 +94,11 @@ export class HardenPlacementsView {
       defaultBackend: locked || !project ? "local" : this.defaultFor(project, placements),
       locked,
       notice: HARDEN_SANDBOX_PERSONAL_SETTINGS_NOTICE,
+      // Read once per project (§9.5): the picker warns before a sandbox session starts.
+      protection:
+        !locked && project
+          ? ((await this.sandboxes.protection?.read(project).catch(() => null)) ?? null)
+          : null,
     };
   }
 
@@ -138,15 +143,21 @@ export class HardenPlacementsView {
     return out;
   }
 
-  /** A sandbox place refused for the provider, when it needs a sign-in none reaches yet. */
+  /**
+   * A sandbox place refused for the provider when it needs a sign-in and none is stored for
+   * sandboxes (C6, the same rule a start passes), with the link to the page that adds one.
+   */
   private credentials(place: HardenPlacement, opts: PlacementFor): HardenPlacement {
-    const { provider } = opts;
-    if (!place.available || !provider || provider.capabilities.credentialFree) return place;
+    if (!place.available || (!opts.providerId && !opts.provider)) return place;
+    const reason = this.sandboxes.signIn.refusal(opts.providerId ?? "", opts.provider);
+    if (!reason) return place;
     return {
       ...place,
       available: false,
       code: "needs_credentials",
-      reason: needsCredentials(provider),
+      reason,
+      fix: SIGN_IN_FIX,
+      fixPage: "sandboxes",
     };
   }
 

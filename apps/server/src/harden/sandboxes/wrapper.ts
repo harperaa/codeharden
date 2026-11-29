@@ -1,5 +1,6 @@
 import {
   type BackendStatus,
+  hardenSignInSpec,
   isCloudBackendId,
   type Project,
   type ProjectExecutionBackend,
@@ -30,10 +31,14 @@ import { CloudSandboxes } from "./cloud-sandboxes";
 import { ComputeLedger, registerComputeLedger } from "./compute";
 import { HardenSandboxesConfig } from "./config";
 import { ComputeLedgerDb } from "./ledger-db";
+import type { RepoProtectionReader } from "./protection";
 import { BackendReadiness } from "./readiness";
 import { loadCloudBackends } from "./registry";
 import { HardenSessionPlacements } from "./session-placements";
 import { HardenSandboxesStore } from "./settings-store";
+import { assertSignedIn, ProviderSignIn, signedIn } from "./sign-in/credentials";
+import type { CredentialDelivery } from "./sign-in/delivery";
+import { HardenSignInStore } from "./sign-in/store";
 import { SpendingCaps } from "./spend";
 
 /** What `hardenSandboxes` takes: upstream's deps, the server's home and its keychain. */
@@ -53,6 +58,7 @@ interface HardenParts {
   ledger: ComputeLedger;
   caps: SpendingCaps;
   capacity: SandboxCapacity;
+  signIn: ProviderSignIn;
 }
 
 /**
@@ -73,6 +79,12 @@ export class HardenSandboxService extends SandboxService {
   readonly caps: SpendingCaps;
   /** The concurrency caps (§10.1). */
   readonly capacity: SandboxCapacity;
+  /** Provider credentials for sandboxes (§9.2, C6). */
+  readonly signIn: ProviderSignIn;
+  /** Sends each sandbox's runner its sign-in on every link (set when the lifecycle starts). */
+  delivery: CredentialDelivery | null = null;
+  /** Each GitHub project's default branch protection (§9.5; set when the lifecycle starts). */
+  protection: RepoProtectionReader | null = null;
   /** Upstream's deps, kept here: they are private to its class. */
   private readonly hardenDeps: SandboxServiceDeps;
 
@@ -86,11 +98,17 @@ export class HardenSandboxService extends SandboxService {
     this.ledger = parts.ledger;
     this.caps = parts.caps;
     this.capacity = parts.capacity;
+    this.signIn = parts.signIn;
   }
 
   /** The server's database (the lifecycle's hooks find this service by it). */
   get db(): object {
     return this.hardenDeps.db;
+  }
+
+  /** Sandboxes' runners load the Fake provider (development and tests). */
+  get fake(): boolean {
+    return this.hardenDeps.fake;
   }
 
   /** The CPU and memory a new sandbox is sized for (upstream's limits). */
@@ -179,13 +197,30 @@ export class HardenSandboxService extends SandboxService {
     return role === "agent" && !!project && isCloudBackendId(project.execution.backend);
   }
 
+  /**
+   * Upstream's start rules, with the fork's sign-in rule in place of upstream's "needs no
+   * credentials" refusal (C6): a provider runs in a sandbox, Docker's or a cloud backend's, when
+   * it needs no sign-in or one is stored for sandboxes.
+   */
   override assertStartable(
     role: Role,
     project: Project | null,
     provider: ProviderInfo | undefined,
   ): void {
-    if (this.inCloud(role, project)) this.cloud.assertStartable(project, provider);
-    else super.assertStartable(role, project, provider);
+    const backend = project?.execution.backend;
+    if (this.inCloud(role, project)) {
+      this.cloud.assertStartable(project, provider);
+    } else if (
+      role === "agent" &&
+      backend === "docker" &&
+      provider &&
+      hardenSignInSpec(provider.id)
+    ) {
+      assertSignedIn(this.signIn, provider.id, provider);
+      super.assertStartable(role, project, signedIn(provider));
+    } else {
+      super.assertStartable(role, project, provider);
+    }
   }
 
   override wants(
@@ -206,6 +241,11 @@ export class HardenSandboxService extends SandboxService {
     const placed = this.effective(session, project);
     const backend = placed.execution.backend;
     if (isCloudBackendId(backend)) return this.cloud.place(session, placed, home, backend);
+    // A provider the sign-in table knows follows the fork's rule; any other, upstream's.
+    if (backend === "docker" && hardenSignInSpec(session.provider)) {
+      assertSignedIn(this.signIn, session.provider);
+      return super.place(session, placed, home && signedIn(home));
+    }
     return super.place(session, placed, home);
   }
 
@@ -301,6 +341,12 @@ export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService
   registerComputeLedger(deps.db, ledger);
   const caps = new SpendingCaps({ ledger, settings: (backend) => config.settings(backend.driver) });
   const capacity = new SandboxCapacity(() => Date.now());
+  const signIn = new ProviderSignIn({
+    secrets: hardenSecrets,
+    store: new HardenSignInStore(hardenHome, deps.log),
+    now: () => Date.now(),
+    log: deps.log,
+  });
   const backends = loadCloudBackends({
     fake: deps.fake,
     home: hardenHome,
@@ -316,6 +362,7 @@ export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService
     readiness,
     caps,
     capacity,
+    signIn,
     settings: (backend) => config.settings(backend.driver),
     ledgerDb,
     fake: deps.fake,
@@ -331,5 +378,6 @@ export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService
     ledger,
     caps,
     capacity,
+    signIn,
   });
 }

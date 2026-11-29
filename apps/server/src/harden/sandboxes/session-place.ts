@@ -11,6 +11,7 @@ import {
 import { badRequest, ServiceError } from "../../services/errors";
 import { hardenStartQueue } from "./hooks";
 import { type HardenPlacementsView, sizeLabel } from "./placements";
+import { assertSignedIn } from "./sign-in/credentials";
 import type { HardenSandboxService } from "./wrapper";
 
 /** A start's place: the project as the session sees it, and how to keep the choice once it exists. */
@@ -88,6 +89,12 @@ export class HardenSessionPlaces {
     backend: string,
     keep: (sessionId: string) => void,
   ): Promise<HardenStartPlacement> {
+    // A provider that needs a sign-in starts in a sandbox only with one stored for sandboxes
+    // (C6); a start that names no provider is checked once it has one (`assertStartable`).
+    const sandboxed = backend === "docker" || isCloudBackendId(backend);
+    if (req.role === "agent" && sandboxed && req.provider && req.provider !== "auto") {
+      assertSignedIn(this.sandboxes.signIn, req.provider);
+    }
     if (req.role === "agent" && isCloudBackendId(backend)) {
       // Whether the backend can be used now (on, set up, its last check passed, a GitHub
       // project): asked for every start, the project's own backend included, so a start that

@@ -10,6 +10,7 @@ export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
 export * from "./gemini";
 export * from "./harden/dev-preview";
+export * from "./harden/fake-keyed";
 export * from "./image";
 export { ModelCatalog } from "./models";
 export * from "./opencode";

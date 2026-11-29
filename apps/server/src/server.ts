@@ -384,6 +384,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     services,
     store,
     viewers: (sessionId) => browserBridge.viewerCount(sessionId),
+    cloneUrl: opts.gitBroker?.cloneUrl,
     log,
   });
   mountWeb(app, findWebDir(opts.webDir));

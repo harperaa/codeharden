@@ -10,6 +10,7 @@ import { errorMessage } from "../../services/errors";
 import { sourceOf } from "../../services/usage/ledger";
 import { SandboxLifecycle, type WakeMode } from "./lifecycle";
 import { SandboxNotes } from "./notes";
+import { wireSandboxSignIn } from "./sign-in/wire";
 import { HardenSandboxService } from "./wrapper";
 
 /**
@@ -40,6 +41,8 @@ export interface StartLifecycleOptions {
   store: EventStore;
   /** People watching a session's browser panel (`BrowserBridge.viewerCount`). */
   viewers: (sessionId: string) => number;
+  /** The server's git broker, when one was given (tests): where a clone's `origin` points. */
+  cloneUrl?: (project: Project) => Promise<string | null>;
   log?: (message: string) => void;
 }
 
@@ -93,6 +96,8 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
   });
   const entry: Entry = { sandboxes, lifecycle, project, labels: new Map() };
   for (const key of [sandboxes, sandboxes.hub, sandboxes.db]) ENTRIES.set(key, entry);
+  // Provider sign-in, install scripts and the push rule on every sandbox runner's link (C6).
+  wireSandboxSignIn({ sandboxes, services, cloneUrl: opts.cloneUrl, log });
   void sandboxes.cloud
     .all()
     .then((all) => {

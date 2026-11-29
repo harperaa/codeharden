@@ -38,6 +38,7 @@ export function hardenPlacementRoutes(s: AppServices) {
       const project = s.projects.get(query.projectId);
       const body: HardenPlacements = await viewsOf(s).view.list(project, {
         provider: provider(query.provider),
+        providerId: query.provider,
         role: query.role,
       });
       return c.json(body);
@@ -49,6 +50,7 @@ export function hardenPlacementRoutes(s: AppServices) {
       const { view, places } = viewsOf(s);
       const next = await view.list(project, {
         provider: provider(session.provider),
+        providerId: session.provider,
         role: session.role,
       });
       const body: HardenSessionPlacement = {

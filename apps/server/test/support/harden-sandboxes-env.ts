@@ -9,6 +9,7 @@ import { hardenSandboxRoutes } from "../../src/harden/sandboxes/routes";
 import { errorResponse } from "../../src/routes/validate";
 import { type Exec, runTool } from "../../src/services/exec";
 import type { GitBroker } from "../../src/services/git-broker";
+import { MemorySecretStore } from "../../src/services/secrets";
 import { FakeGithub } from "./fake-github";
 import { removeTree } from "./remove-tree";
 
@@ -54,6 +55,8 @@ export interface SandboxesEnv {
     body?: unknown,
     peer?: string,
   ): Promise<{ status: number; body: unknown; text: string }>;
+  /** Stop the server and start a new one on the same home, as a restart does (C6). */
+  restart(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -82,31 +85,42 @@ export async function createSandboxesEnv(
     credentialForProject: async () => undefined,
   };
   const logs: string[] = [];
-  const server = await startServer({
+  // One keychain for the server and the one a restart starts (a real keychain outlives it).
+  const secrets = new MemorySecretStore();
+  const options = () => ({
     port: 0,
     dataDir: home,
     token: SANDBOX_TOKEN,
-    runner: false,
+    runner: false as const,
     enableFakeProvider: true,
-    secrets: "memory",
+    secrets,
     checkSetupOnStart: false,
     userHome: home,
     exec: tools,
     github: { sync: false, fetch: gh.fetch, baseUrl: "https://api.github.test" },
     gitBroker,
-    log: (message) => logs.push(message),
+    log: (message: string) => logs.push(message),
   });
+  const server = await startServer(options());
   const { project } = await server.services.projects.create({
     source: { type: "local", path: work },
   });
-  const app = new Hono()
-    .onError((e, c) => errorResponse(e, c))
-    .route("/", hardenSandboxRoutes(server.services));
-  return {
+  const appOf = (s: RunningServer) =>
+    new Hono().onError((e, c) => errorResponse(e, c)).route("/", hardenSandboxRoutes(s.services));
+  let app = appOf(server);
+  const env: SandboxesEnv = {
     server,
     home,
     projectId: project.id,
     logs,
+    async restart() {
+      await env.server.close();
+      // The process ends: the fake provider's runners and links go, the disks stay.
+      await fakeSandboxCloud.loseProcess();
+      env.server = await startServer(options());
+      app = appOf(env.server);
+      await env.server.services.sandboxes.reattached;
+    },
     async call(method, path, body, peer = HERE) {
       const res = await app.request(
         path,
@@ -121,9 +135,10 @@ export async function createSandboxesEnv(
       return { status: res.status, body: text ? JSON.parse(text) : null, text };
     },
     async close() {
-      await server.close();
+      await env.server.close();
       await fakeSandboxCloud.reset();
       await removeTree(base);
     },
   };
+  return env;
 }

@@ -185,11 +185,14 @@ describe("the places a session can run", () => {
     const list = await new HardenPlacementsView(sandboxes).list(project, {
       role: "agent",
       provider: signedIn as never,
+      providerId: "codex",
     });
+    // C6: the reason links to the page where a sign-in for sandboxes is added.
     expect(fakeOf(list)).toMatchObject({
       available: false,
       code: "needs_credentials",
       reason: "Codex has no sign-in for sandboxes yet",
+      fixPage: "sandboxes",
     });
   });
 

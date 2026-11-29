@@ -12,6 +12,7 @@ import {
   NO_CLOUD_USAGE,
   RunnerBackendId,
 } from "@codeden/contracts";
+import { FakeKeyedProvider } from "@codeden/providers";
 import { startRunner } from "@codeden/runner";
 import type { LinkProcess } from "../../../runner/transport-exec";
 import { SANDBOX_LABELS, SANDBOX_RUNNER } from "../backend";
@@ -31,6 +32,9 @@ import {
   fakeSandboxCloud,
 } from "./fake-cloud";
 import { deadLink, inProcessLink } from "./fake-link";
+
+/** The sandbox user's home in a fake sandbox's folder (the install-script settings go there). */
+export const FAKE_SANDBOX_USER_HOME = "user-home";
 
 /**
  * The scripted cloud backend (`docs/codeharden-cloud-sandboxes.md` §3, "The fake driver"):
@@ -269,6 +273,10 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
         home: box.home,
         backend: RunnerBackendId.parse(values.backend),
         enableFakeProvider: values.fake,
+        // The scripted provider that needs a key (C6), and the sandbox user's home, inside the
+        // sandbox's own folder: a fake sandbox never writes into the person's home.
+        adapters: values.fake ? [new FakeKeyedProvider()] : [],
+        hardenUserHome: join(box.home, FAKE_SANDBOX_USER_HOME),
         builtinProviders: !values["no-builtin"],
         log: (message) => this.log?.(`${name}: ${message}`),
       });

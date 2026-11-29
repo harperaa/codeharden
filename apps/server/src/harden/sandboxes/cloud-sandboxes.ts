@@ -13,11 +13,7 @@ import {
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import { BackendError } from "../../execution/backend";
-import {
-  CREDENTIALS_UNAVAILABLE,
-  DEFAULT_SANDBOX_LIMITS,
-  type SandboxHub,
-} from "../../execution/sandboxes";
+import { DEFAULT_SANDBOX_LIMITS, type SandboxHub } from "../../execution/sandboxes";
 import { errorMessage, ServiceError } from "../../services/errors";
 import { asBackendStatus, type CloudExecutionBackend } from "./backend";
 import type { SandboxCapacity } from "./capacity";
@@ -25,6 +21,7 @@ import { reattachCloud, releaseCloud } from "./cloud-paths";
 import type { ComputeLedgerDb } from "./ledger-db";
 import type { BackendReadiness } from "./readiness";
 import type { CloudBackends } from "./registry";
+import { assertSignedIn, type ProviderSignIn } from "./sign-in/credentials";
 import type { SpendingCaps } from "./spend";
 
 /** Why a project that isn't on GitHub can't run in a cloud sandbox. */
@@ -42,6 +39,8 @@ export interface CloudSandboxesDeps {
   caps: SpendingCaps;
   /** The concurrency caps: a start past one waits. */
   capacity: SandboxCapacity;
+  /** Provider credentials for sandboxes: whether a provider may start in one (C6). */
+  signIn: ProviderSignIn;
   /** A backend's settings (its concurrency cap). */
   settings: (backend: CloudExecutionBackend) => CloudBackendSettings;
   /** The compute ledger's file: the sandboxes the lifecycle stopped on purpose. */
@@ -103,6 +102,8 @@ export class CloudSandboxes {
   finishRun: FinishRun | null = null;
   /** Sessions whose stopped sandbox reattach left stopped, and why (the lifecycle notes them). */
   readonly held: { sessionId: string; reason: string }[] = [];
+  /** Resolves once a runner record's latest sign-in delivery is done (set with the lifecycle). */
+  delivered: (recordId: string) => Promise<void> = () => Promise.resolve();
 
   constructor(readonly deps: CloudSandboxesDeps) {}
 
@@ -204,14 +205,15 @@ export class CloudSandboxes {
     }
   }
 
-  /** Upstream's start rules for a sandbox: a GitHub project, a provider without credentials. */
+  /**
+   * Upstream's start rules for a sandbox: a GitHub project, and a provider that needs no
+   * sign-in or has one stored for sandboxes (C6, in place of upstream's credential-free rule).
+   */
   assertStartable(project: Project, provider: ProviderInfo | undefined): void {
     if (project.kind !== "github") {
       throw new ServiceError(400, "backend_unavailable", CLOUD_NOT_GITHUB);
     }
-    if (provider && !provider.capabilities.credentialFree) {
-      throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
-    }
+    if (provider) assertSignedIn(this.deps.signIn, provider.id, provider);
   }
 
   /**
@@ -232,9 +234,11 @@ export class CloudSandboxes {
       const reason = [status.reason, status.fix].filter(Boolean).join(". ");
       throw new ServiceError(503, "backend_unavailable", reason || unavailable(id));
     }
-    if (home && !home.capabilities.credentialFree) {
-      throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
-    }
+    assertSignedIn(
+      this.deps.signIn,
+      session.provider,
+      home && { ...home, displayName: session.provider },
+    );
     // The spending cap, spending that can't be counted (fails closed), the concurrency cap. A
     // queued start holds its slot already (`hardenMayStart`); any other takes one now.
     this.assertAdmitted(backend, session.id);
@@ -278,10 +282,16 @@ export class CloudSandboxes {
       );
       const runnerId = client.status.runnerId;
       if (!runnerId) throw new BackendError(`The runner in ${ref.container} reported no id`);
-      // The MCP proxy is configured right after the handshake; the session's tools need it.
+      // Its sign-in went first, right after the handshake (C6); then the MCP proxy, which the
+      // session's tools need.
+      await this.delivered(recordId);
       await waitFor(() => client.mcpProxyUrl !== null, 15_000);
       if (!client.status.providers.some((p) => p.id === session.provider)) {
-        throw new ServiceError(400, "sandbox_credentials_unavailable", CREDENTIALS_UNAVAILABLE);
+        throw new ServiceError(
+          400,
+          "sandbox_credentials_unavailable",
+          `${session.provider} isn't installed in ${backend.driver.label}'s sandboxes`,
+        );
       }
       this.deps.capacity.setRunning(id, ref.container, true);
       return runnerId;
@@ -348,6 +358,8 @@ export class CloudSandboxes {
       ms,
       `The runner in ${ref.container} did not answer within ${Math.round(ms / 1000)} s`,
     );
+    // The new link's sign-in is sent before anything else can reach its runner (C6).
+    await this.delivered(record.id);
     try {
       this.deps.ledgerDb.unmark(backend.id, ref.container);
     } catch {

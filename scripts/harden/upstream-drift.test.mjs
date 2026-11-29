@@ -522,6 +522,17 @@ const CALL_SITES = [
   ["apps/server/src/routes/session-files.ts", "the files panel wakes a stopped sandbox", holds('await hardenWake(s.sandboxes, c.req.param("id"));')],
   ["apps/server/src/services/usage/usage-service.ts", "budgets and factory limits count sandbox compute with tokens", holds("hardenComputeUsd(this.opts.db, { fromDay: start, projectId: b.projectId });"), holds("usd: t.costUsd + hardenComputeUsd(this.opts.db, { fromDay: day, projectId, sessionIds }),")],
   ["apps/web/src/routes/reports/index.tsx", "the Usage page's compute section", holds("<HardenComputeSection query={query} />")],
+  // --- provider sign-in, the push rule and install scripts in sandboxes (design §9.2, §9.5, §9.6, phase C6); apps/server/test/harden-sandbox-sign-in*.test.ts, -push-rule.test.ts, apps/runner/test/harden-sandbox.test.ts and apps/web/test/harden-sign-in.test.tsx run them
+  ["packages/contracts/src/index.ts", "exports the contracts of provider sign-in for sandboxes and the default branch's protection", /export \* from "\.\/harden-sandboxes-sign-in"/, /export \* from "\.\/harden-sandboxes-protection"/],
+  ["packages/providers/src/index.ts", "exports the scripted provider that needs a key (development and tests)", holds('export * from "./harden/fake-keyed";')],
+  ["apps/server/src/runner/client.ts", "a sandbox runner's sign-in goes first after every handshake, and every push to one passes the push rule", holds("harden?: HardenRunnerHooks;"), holds("const held = this.opts.harden?.command(command as RunnerCommand, this);"), holds("const hardenFirst = this.opts.harden?.handshake(this);"), holds("const configured = hardenFirst ? hardenFirst.then(configure) : configure();")],
+  ["apps/server/src/runner/hub.ts", "every runner but the home runner gets the fork's hooks, from the server's own record", holds("harden: hardenRunnerHooks(this, record),")],
+  ["apps/server/src/server.ts", "the push rule knows where a test's git broker clones from", holds("cloneUrl: opts.gitBroker?.cloneUrl,")],
+  ["apps/runner/src/runner.ts", "the runner keeps its sandbox state (credentials in memory, the sandbox user's home)", holds("export interface StartRunnerOptions extends HardenRunnerOptions {"), holds("registerHardenSandbox(core, opts);")],
+  ["apps/runner/src/commands.ts", "the runner's sandbox commands, and the setup failure's install-scripts hint", holds('case "harden.credentials":'), holds('case "harden.git.inspect":'), holds("return executeHardenSandbox(core, command);"), holds("return hardenSetupHint(")],
+  ["apps/runner/src/session-host.ts", "a provider session gets its own provider's credential in its environment, nobody else", holds("agentSessionOptions(hardenSessionOptions(this, cmd.providerId, cmd.options)),")],
+  ["apps/runner/src/main.ts", "a sandbox's runner process names its user's home for the install-script settings", holds("...hardenMainOptions(backend.data),")],
+  ["apps/server/test/sandbox-placement.test.ts", "upstream's case of a provider the container's runner decides names one the sign-in table doesn't know (a known one is decided at start)", holds('const id = await startSession("needs credentials", "unlisted-cli");')],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

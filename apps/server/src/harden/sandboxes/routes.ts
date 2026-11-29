@@ -19,6 +19,7 @@ import { hardenComputeRoutes } from "./compute-routes";
 import { SandboxesPageLive } from "./page-live";
 import { SandboxesPageSettings } from "./page-settings";
 import { hardenPlacementRoutes } from "./placement-routes";
+import { hardenSignInRoutes, isSandboxBackend } from "./sign-in/routes";
 import { HardenSandboxService } from "./wrapper";
 
 /** The page's two halves over the server's services; null without the fork's sandboxes. */
@@ -99,5 +100,12 @@ export function hardenSandboxRoutes(s: AppServices) {
       );
     })
     .route("/", hardenPlacementRoutes(s))
-    .route("/", hardenComputeRoutes(s));
+    .route("/", hardenComputeRoutes(s))
+    .route(
+      "/",
+      hardenSignInRoutes(s, async (backend, name) => {
+        if (!isSandboxBackend(backend)) return;
+        await page().live.stop(backend as Parameters<SandboxesPageLive["stop"]>[0], name, false);
+      }),
+    );
 }
