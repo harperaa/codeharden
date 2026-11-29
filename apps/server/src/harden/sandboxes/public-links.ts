@@ -137,6 +137,8 @@ export class PublicLinks {
    */
   make(sessionId: string, remote: boolean): Promise<HardenPublicLinkMade> {
     return this.serial(sessionId, async () => {
+      // A session held by a security notice gets no link (F1), before anything is opened.
+      this.deps.sandboxes.holds?.assertNotHeld(sessionId);
       const why = await this.refusal(sessionId, remote);
       if (why) {
         throw remote
@@ -208,6 +210,9 @@ export class PublicLinks {
       // The run may have ended while the port opened: the link goes with it.
       if (origin && this.deps.preview(sessionId)?.runId !== run)
         failure = HARDEN_PUBLIC_LINK_REASONS.notRunning;
+      // Asked again now the port is open: links switched off, the backend off or the session
+      // held while it opened close it here, not at the next sweep (the review of the fixes).
+      if (origin && !failure) failure = (await this.refusal(sessionId, false)) ?? "";
       if (!origin || failure) {
         await this.revokeNow(sessionId, "making it failed").catch(() => undefined);
         throw new ServiceError(
@@ -273,6 +278,7 @@ export class PublicLinks {
     const preview = this.deps.preview(sessionId);
     const live = preview?.status === "running" && this.runs.get(sessionId) === preview.runId;
     if (!live) return "its preview isn't running";
+    if (this.deps.sandboxes.holds?.refusal(sessionId)) return "its session is held";
     const backend = await this.deps.sandboxes.cloud.backend(record.backend);
     if (!backend) return HARDEN_PUBLIC_LINK_ENDS.off;
     const ends = await linksEndOn(this.deps.sandboxes, backend);
@@ -286,6 +292,8 @@ export class PublicLinks {
   private async refusal(sessionId: string, remote: boolean): Promise<string | null> {
     const R = HARDEN_PUBLIC_LINK_REASONS;
     if (remote) return R.remote;
+    const held = this.deps.sandboxes.holds?.refusal(sessionId);
+    if (held) return held;
     const placed = await this.placed(sessionId);
     if (!placed) return R.notSandbox;
     const { session, backend, name, preview } = placed;

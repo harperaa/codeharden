@@ -4,8 +4,9 @@ import type { Duplex } from "node:stream";
  * How many connections a token gate holds and how long a slow one may take (the final review,
  * minor 13): a client that opens many connections, or sends its headers a byte at a time, is
  * dropped without starving the others. Behind a provider's proxy every connection may come from
- * the proxy's own address, so the per-client cap is generous: it bounds one address, not one
- * person.
+ * the proxy's own address, which isn't known yet (a live check), so the per-client cap is the
+ * total (the review of the fixes, minor 15): it can't turn into a cap on everyone that is lower
+ * than the total.
  */
 export interface GateLimits {
   /** Connections open at once, from everyone. */
@@ -18,6 +19,11 @@ export interface GateLimits {
   requestTimeoutMs: number;
   /** A connection with nothing sent either way for this long is closed. */
   idleMs: number;
+  /**
+   * The same while a request on it waits for the preview's answer (a slow first compile, a long
+   * poll): longer, but still bounded.
+   */
+  pendingMs: number;
   /** The same for a WebSocket (hot reload), which may stay quiet longer. */
   upgradedIdleMs: number;
   /** How often Node checks the header and request deadlines. */
@@ -26,10 +32,11 @@ export interface GateLimits {
 
 export const DEFAULT_GATE_LIMITS: GateLimits = {
   total: 256,
-  perClient: 64,
+  perClient: 256,
   headersTimeoutMs: 10_000,
   requestTimeoutMs: 60_000,
   idleMs: 60_000,
+  pendingMs: 10 * 60_000,
   upgradedIdleMs: 30 * 60_000,
   checkEveryMs: 1_000,
 };
@@ -74,6 +81,16 @@ export class GateConnections {
     socket.once("close", () => this.all.delete(socket));
   }
 
+  /** A request on the connection waits for its answer: it may be quiet for `pendingMs`. */
+  pending(socket: Duplex): void {
+    this.quiet(socket, this.limits.pendingMs);
+  }
+
+  /** Its answer ended: the connection is quiet-timed as before. */
+  settled(socket: Duplex): void {
+    if (!socket.destroyed) this.quiet(socket, this.limits.idleMs);
+  }
+
   /** A connection that became a WebSocket may stay quiet for longer. */
   upgraded(socket: Duplex): void {
     this.quiet(socket, this.limits.upgradedIdleMs);
@@ -85,8 +102,18 @@ export class GateConnections {
     this.all.clear();
   }
 
+  private readonly deadlines = new WeakMap<Duplex, () => void>();
+
   private quiet(socket: Duplex, ms: number): void {
-    const timed = socket as Duplex & { setTimeout?: (ms: number, cb: () => void) => void };
-    timed.setTimeout?.(ms, () => socket.destroy());
+    const timed = socket as Duplex & { setTimeout?: (ms: number) => void };
+    if (!timed.setTimeout) return;
+    // One deadline of the gate's at a time: its earlier callback goes (Node's own stay).
+    let end = this.deadlines.get(socket);
+    if (!end) {
+      end = () => socket.destroy();
+      this.deadlines.set(socket, end);
+      socket.on("timeout", end);
+    }
+    timed.setTimeout(ms);
   }
 }

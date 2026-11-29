@@ -11,18 +11,20 @@ import { connect, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type { HardenGateListen } from "@codeden/contracts";
 import {
-  CLIENT_ROUTING,
-  connectionHeaders,
+  answerHeaders,
+  type BodyFraming,
+  forwardedHeaders,
   GATE_COOKIE,
   originAllowed,
   originForm,
+  requestFraming,
   same,
   sha256,
   splitCookies,
-  withoutGateCookie,
   withoutGateCookieLines,
 } from "./gate-http";
 import { DEFAULT_GATE_LIMITS, GateConnections, type GateLimits } from "./gate-limits";
+import { insideSandbox, sandboxAddresses } from "./gate-use";
 
 export { GATE_COOKIE, splitCookies } from "./gate-http";
 
@@ -47,8 +49,13 @@ export { GATE_COOKIE, splitCookies } from "./gate-http";
  *   it adds no CORS headers. WebSocket upgrades (hot reload) pass the same checks.
  * - Headers are capped at 16 KiB, a request body at 16 MiB, connections per client and in all,
  *   and slow headers, slow requests and quiet connections time out (`gate-limits.ts`).
- * - It remembers when it last passed a request on (`idleMs`), so the server can tell a preview
- *   someone uses from one nobody looks at.
+ * - A request's framing is read from its raw headers and passed on explicitly: one
+ *   `Content-Length` or one `Transfer-Encoding: chunked`, never both, and no `Connection` that
+ *   names a framing header, `Host`, `Cookie` or `Origin` (the review of the fixes, minor 14). Each
+ *   request goes to the preview on a connection of its own, never reused.
+ * - It remembers when it last passed on a request from outside the sandbox (`idleMs`), so the
+ *   server can tell a preview someone uses from one nobody looks at. A request from the sandbox's
+ *   own loopback or addresses (the agent's own code) isn't use, nor is one it refused.
  *
  * Nothing here logs a request, a token or a cookie.
  */
@@ -68,6 +75,8 @@ export interface GateOptions {
   limits?: Partial<GateLimits>;
   /** The gate's clock, for `idleMs`; tests give their own. */
   now?: () => number;
+  /** The sandbox's own addresses (its interfaces' by default); tests give their own. */
+  ownAddresses?: () => ReadonlySet<string>;
 }
 
 type Status = 400 | 401 | 403 | 413 | 502;
@@ -87,6 +96,8 @@ export class TokenGate {
   private used: number | null = null;
   private readonly connections: GateConnections;
   private readonly now: () => number;
+  private readonly listen: HardenGateListen;
+  private readonly ownAddresses: () => ReadonlySet<string>;
 
   private constructor(
     private readonly server: Server,
@@ -98,6 +109,18 @@ export class TokenGate {
     this.origin = opts.origin ?? null;
     this.connections = new GateConnections(limits);
     this.now = opts.now ?? Date.now;
+    this.listen = opts.listen;
+    this.ownAddresses = opts.ownAddresses ?? sandboxAddresses;
+  }
+
+  /**
+   * A request passed on counts as use only when it came from outside the sandbox. Where the gate
+   * listens on loopback (the provider's router reaches it there, on this computer), every client
+   * is loopback and counts.
+   */
+  private markUsed(socket: { remoteAddress?: string | undefined }): void {
+    if (this.listen === "all" && insideSandbox(socket.remoteAddress, this.ownAddresses())) return;
+    this.used = this.now();
   }
 
   /** Start a gate on a free port. */
@@ -206,6 +229,8 @@ export class TokenGate {
   private handle(req: IncomingMessage, res: ServerResponse): boolean {
     const url = originForm(req.url);
     if (!url || req.method === "CONNECT") return this.deny(res, 400);
+    const framing = requestFraming(req.rawHeaders);
+    if (framing === "refused") return this.deny(res, 400);
     const token = url.searchParams.get("t");
     if (token !== null) {
       if (!originAllowed(req.headers, this.origin, "exchange")) return this.deny(res, 403);
@@ -230,42 +255,45 @@ export class TokenGate {
     if (!originAllowed(req.headers, this.origin, { method: req.method })) {
       return this.deny(res, 403);
     }
-    const declared = Number(req.headers["content-length"] ?? 0);
-    if (Number.isFinite(declared) && declared > GATE_MAX_BODY_BYTES) return this.deny(res, 413);
-    this.used = this.now();
-    this.forward(req, res, `${url.pathname}${url.search}`);
+    if (framing !== null && framing !== "chunked" && Number(framing.length) > GATE_MAX_BODY_BYTES) {
+      return this.deny(res, 413);
+    }
+    this.markUsed(req.socket);
+    this.forward(req, res, `${url.pathname}${url.search}`, framing);
     return true;
   }
 
   /** The request's headers as the preview gets them. */
   private headersFor(req: IncomingMessage, keepUpgrade: boolean): OutgoingHttpHeaders {
-    const drop = connectionHeaders(req.headers);
-    const out: OutgoingHttpHeaders = {};
-    for (const [name, value] of Object.entries(req.headers)) {
-      if (value === undefined || CLIENT_ROUTING.has(name) || name === "cookie") continue;
-      if (drop.has(name) && !(keepUpgrade && (name === "upgrade" || name === "connection"))) {
-        continue;
-      }
-      out[name] = value;
-    }
-    const { rest } = splitCookies(req.headers.cookie, GATE_COOKIE);
-    if (rest) out.cookie = rest;
-    out.host = `localhost:${this.target}`;
-    if (keepUpgrade) {
-      out.connection = "Upgrade";
-      out.upgrade = "websocket";
-    }
-    return out;
+    return forwardedHeaders(req.headers, this.target, keepUpgrade);
   }
 
-  private forward(req: IncomingMessage, res: ServerResponse, path: string): void {
+  private forward(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+    framing: BodyFraming,
+  ): void {
+    const headers = this.headersFor(req, false);
+    if (framing === "chunked") headers["transfer-encoding"] = "chunked";
+    else if (framing) headers["content-length"] = framing.length;
     const upstream = httpRequest({
       host: "127.0.0.1",
       port: this.target,
       method: req.method,
       path,
-      headers: this.headersFor(req, false),
+      headers,
+      // A connection of its own: nothing of one request can reach the preview as part of another.
+      agent: false,
     });
+    // A request waiting on its answer (a slow first compile, a long poll) isn't a quiet one.
+    this.connections.pending(req.socket);
+    res.on("close", () => this.connections.settled(req.socket));
+    if (framing === null) {
+      // No body by its framing: nothing more of this connection goes to the preview.
+      req.resume();
+      upstream.end();
+    }
     let sent = 0;
     req.on("data", (chunk: Buffer) => {
       sent += chunk.length;
@@ -275,21 +303,9 @@ export class TokenGate {
         req.destroy();
       }
     });
-    req.pipe(upstream);
+    if (framing !== null) req.pipe(upstream);
     upstream.on("response", (answer) => {
-      const drop = connectionHeaders(answer.headers);
-      const headers: OutgoingHttpHeaders = {};
-      for (const [name, value] of Object.entries(answer.headers)) {
-        if (value === undefined || drop.has(name)) continue;
-        if (name === "set-cookie") {
-          // The dev server can't replace or clear the gate's own cookie (the final review, minor 11).
-          const kept = withoutGateCookie(value);
-          if (kept !== undefined) headers[name] = kept;
-          continue;
-        }
-        headers[name] = value;
-      }
-      res.writeHead(answer.statusCode ?? 502, headers);
+      res.writeHead(answer.statusCode ?? 502, answerHeaders(answer.headers));
       answer.pipe(res);
     });
     upstream.on("error", () => {
@@ -310,9 +326,11 @@ export class TokenGate {
     if (String(req.headers.upgrade ?? "").toLowerCase() !== "websocket") {
       return refuse("400 Bad Request");
     }
+    if (requestFraming(req.rawHeaders, true) === "refused") return refuse("400 Bad Request");
     if (!this.signedIn(req.headers.cookie)) return refuse("401 Unauthorized");
     if (!originAllowed(req.headers, this.origin, "upgrade")) return refuse("403 Forbidden");
-    this.used = this.now();
+    const client = { remoteAddress: (socket as Partial<Socket>).remoteAddress };
+    this.markUsed(client);
     this.connections.upgraded(socket);
     const upstream: Socket = connect(this.target, "127.0.0.1");
     this.connections.add(upstream);
@@ -326,7 +344,7 @@ export class TokenGate {
       this.passAnswerHead(upstream, socket);
       socket.on("data", () => {
         // A message from the browser is use of the preview; the socket merely open isn't.
-        this.used = this.now();
+        this.markUsed(client);
       });
       socket.pipe(upstream);
     });
@@ -358,8 +376,13 @@ export class TokenGate {
         return;
       }
       upstream.off("data", onData);
-      const head = buffered.subarray(0, end).toString("latin1");
-      socket.write(`${withoutGateCookieLines(head)}\r\n\r\n`);
+      const head = withoutGateCookieLines(buffered.subarray(0, end).toString("latin1"));
+      if (head === null) {
+        upstream.destroy();
+        socket.destroy();
+        return;
+      }
+      socket.write(`${head}\r\n\r\n`);
       const rest = buffered.subarray(end + 4);
       if (rest.length > 0) socket.write(rest);
       upstream.pipe(socket);

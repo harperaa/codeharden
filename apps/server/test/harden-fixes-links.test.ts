@@ -50,7 +50,7 @@ let holdsDir: string;
 beforeEach(async () => {
   env = await createLifecycleEnv();
   seam = sandboxPreviewSeam({
-    portIsFree: async (port) => port >= 43260 && (await portIsFree(port)),
+    portIsFree: async (port) => port >= 43180 && (await portIsFree(port)),
   });
   preview = devPreviewCaller(env.server.services);
   devServer = null;

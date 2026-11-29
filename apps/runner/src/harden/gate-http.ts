@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { IncomingHttpHeaders } from "node:http";
+import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
 
 /**
  * The token gate's HTTP rules (CodeHarden, phase C9 and the final review; `gate.ts` uses them):
@@ -83,18 +83,79 @@ export function withoutGateCookie(
 
 /**
  * A dev server's answer to a WebSocket upgrade (its status line and headers, up to the blank
- * line), without any `Set-Cookie` line that sets the gate's cookie.
+ * line), without any `Set-Cookie` line that sets the gate's cookie or any `Clear-Site-Data`; null
+ * when it is refused whole: a folded line (obs-fold, a line that starts with a space or a tab) could
+ * carry a cookie past the line check, so an answer with one isn't passed on (the review of the
+ * fixes, a nit).
  */
-export function withoutGateCookieLines(head: string): string {
-  return head
-    .split("\r\n")
-    .filter((line) => {
+export function withoutGateCookieLines(head: string): string | null {
+  const lines = head.split("\r\n");
+  if (lines.slice(1).some((line) => /^[ \t]/.test(line) || line.includes("\n"))) return null;
+  return lines
+    .filter((line, index) => {
+      if (index === 0) return true;
       const at = line.indexOf(":");
-      if (at < 0 || line.slice(0, at).trim().toLowerCase() !== "set-cookie") return true;
+      if (at < 0) return false;
+      const name = line.slice(0, at).trim().toLowerCase();
+      if (ANSWER_DROPPED.has(name)) return false;
+      if (name !== "set-cookie") return true;
       return !setsGateCookie(line.slice(at + 1).trim());
     })
     .join("\r\n");
 }
+
+/**
+ * Headers the gate reads or sets itself, which a `Connection` header may never name (the review of
+ * the fixes, minor 14): naming `content-length` made the gate drop it, so a GET's body reached the
+ * dev server unframed, as a second request with a `Host` of its own. A request that names one is
+ * refused, not cleaned.
+ */
+const NEVER_HOP = new Set(["content-length", "transfer-encoding", "host", "cookie", "origin"]);
+
+/** How a request's body is framed, once the gate has accepted its framing. */
+export type BodyFraming = { length: string } | "chunked" | null;
+
+/**
+ * The request's framing, or `"refused"` (the review of the fixes, minor 14). Read from the raw
+ * headers, so a repeated header can't hide behind Node's joining: exactly one `Content-Length` of
+ * plain digits, or exactly one `Transfer-Encoding: chunked`, or neither; never both; and no
+ * `Connection` that names a header in `NEVER_HOP`. An upgrade carries no body at all.
+ */
+export function requestFraming(
+  rawHeaders: readonly string[],
+  upgrade = false,
+): BodyFraming | "refused" {
+  const lengths: string[] = [];
+  const encodings: string[] = [];
+  for (let i = 0; i + 1 < rawHeaders.length; i += 2) {
+    const name = (rawHeaders[i] ?? "").toLowerCase();
+    const value = rawHeaders[i + 1] ?? "";
+    if (name === "content-length") lengths.push(value.trim());
+    else if (name === "transfer-encoding") encodings.push(value.trim().toLowerCase());
+    else if (name === "connection") {
+      const named = value.split(",").map((h) => h.trim().toLowerCase());
+      if (named.some((h) => NEVER_HOP.has(h))) return "refused";
+    }
+  }
+  if (lengths.length > 1 || encodings.length > 1) return "refused";
+  if (lengths.length > 0 && encodings.length > 0) return "refused";
+  const [length] = lengths;
+  const [encoding] = encodings;
+  if (length !== undefined && !/^\d{1,16}$/.test(length)) return "refused";
+  if (encoding !== undefined && encoding !== "chunked") return "refused";
+  if (upgrade) {
+    if (encoding !== undefined || (length !== undefined && Number(length) !== 0)) return "refused";
+    return null;
+  }
+  if (encoding) return "chunked";
+  return length !== undefined && Number(length) > 0 ? { length } : null;
+}
+
+/**
+ * A dev server's answer headers the gate never passes on (the review of the fixes, a nit):
+ * `Clear-Site-Data` would clear the gate's cookie with the app's own, ending the visit.
+ */
+export const ANSWER_DROPPED = new Set(["clear-site-data"]);
 
 /** The connection's own headers: the fixed hop-by-hop set and whatever `Connection` names. */
 export function connectionHeaders(headers: IncomingHttpHeaders): Set<string> {
@@ -103,6 +164,55 @@ export function connectionHeaders(headers: IncomingHttpHeaders): Set<string> {
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
   return new Set([...HOP_BY_HOP, ...named]);
+}
+
+/**
+ * A request's headers as the preview gets them: without the gate's cookie, the hop-by-hop
+ * headers, the client's routing headers and its framing (the gate sets framing itself, from what
+ * it accepted), with `Host` the preview's own. An upgrade keeps `Upgrade: websocket`.
+ */
+export function forwardedHeaders(
+  headers: IncomingHttpHeaders,
+  target: number,
+  keepUpgrade: boolean,
+): OutgoingHttpHeaders {
+  const drop = connectionHeaders(headers);
+  const out: OutgoingHttpHeaders = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined || CLIENT_ROUTING.has(name) || name === "cookie") continue;
+    if (name === "content-length" || name === "transfer-encoding") continue;
+    if (drop.has(name) && !(keepUpgrade && (name === "upgrade" || name === "connection"))) {
+      continue;
+    }
+    out[name] = value;
+  }
+  const { rest } = splitCookies(headers.cookie, GATE_COOKIE);
+  if (rest) out.cookie = rest;
+  out.host = `localhost:${target}`;
+  if (keepUpgrade) {
+    out.connection = "Upgrade";
+    out.upgrade = "websocket";
+  }
+  return out;
+}
+
+/**
+ * The dev server's answer headers as the visitor gets them: without the hop-by-hop ones,
+ * `Clear-Site-Data`, or a `Set-Cookie` of the gate's own cookie (the final review, minor 11).
+ */
+export function answerHeaders(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
+  const drop = connectionHeaders(headers);
+  const out: OutgoingHttpHeaders = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined || drop.has(name) || ANSWER_DROPPED.has(name)) continue;
+    if (name === "set-cookie") {
+      const kept = withoutGateCookie(value);
+      if (kept !== undefined) out[name] = kept;
+      continue;
+    }
+    out[name] = value;
+  }
+  return out;
 }
 
 /**

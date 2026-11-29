@@ -34,8 +34,12 @@ export function hardenPreviewPort(deps: {
       return { label: label(record.backend) };
     },
     runner: (sessionId) => deps.runners.forSession(sessionId),
-    // A preview's start is new paid work: refused at the spending cap, like a turn.
-    wake: (sessionId) => hardenWake(deps.runners, sessionId, "turn"),
+    // A preview's start is new paid work: refused at the spending cap, like a turn, and for a
+    // session held by a security notice (F1), whether its sandbox runs or not.
+    wake: (sessionId) => {
+      hardenSandboxesOf(deps.runners)?.holds?.assertNotHeld(sessionId);
+      return hardenWake(deps.runners, sessionId, "turn");
+    },
     // Its public link ends with it (C9).
     ended: (sessionId) => hardenSandboxesOf(deps.runners)?.publicLinks?.ended(sessionId),
     // The gate's report of use counts only while the server has a link open itself (I-D).
