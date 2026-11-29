@@ -136,6 +136,15 @@ export class FakeSandboxCloud {
    * provider's saved configuration would. Its "public URL" is the port on this machine's loopback.
    */
   readonly ports = new Map<string, number[]>();
+  /**
+   * Let the scripted backend open public ports, for a local trial of public preview links (off
+   * by default: development and tests keep "can't open a public port" unless they ask). A link's
+   * "public URL" is then the gate's port on this machine's loopback (`openPort`), in front of the
+   * real token gate its runner opens. A person still allows links per backend on this computer.
+   */
+  allowPublicPorts(max = 1): void {
+    this.capabilities = { ...this.capabilities, publicPorts: { max, providerAuth: false } };
+  }
   /** Thrown by `openPort` when set (after it exposed the port: its answer was lost). */
   failOpenPort: Error | null = null;
   /** Thrown by `closePort` when set; the port stays exposed. */

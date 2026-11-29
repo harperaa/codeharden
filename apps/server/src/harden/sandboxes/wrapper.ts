@@ -25,6 +25,7 @@ import {
 } from "../../execution/sandboxes";
 import { errorMessage } from "../../services/errors";
 import type { SecretStore } from "../../services/secrets";
+import { hardenKeychainFor } from "../keychain-namespace";
 import { CloudExecutionBackend } from "./backend";
 import { SandboxCapacity } from "./capacity";
 import { CloudSandboxes } from "./cloud-sandboxes";
@@ -349,7 +350,9 @@ export class HardenSandboxService extends SandboxService {
  * call site in `server.ts`.
  */
 export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService {
-  const { hardenHome, hardenSecrets, ...upstream } = deps;
+  const { hardenHome, hardenSecrets: keychain, ...upstream } = deps;
+  // A home other than the installed app's keeps the fork's credentials apart from its entries.
+  const hardenSecrets = hardenKeychainFor(keychain, hardenHome);
   const config = new HardenSandboxesConfig(
     new HardenSandboxesStore(hardenHome, deps.log),
     hardenSecrets,
