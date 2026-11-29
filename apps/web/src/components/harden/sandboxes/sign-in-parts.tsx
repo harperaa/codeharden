@@ -129,7 +129,7 @@ export function SignInOptionRow({
       </div>
       {open && (
         <CredentialDialog
-          title={`${option.set ? "Replace" : "Set"} the ${option.label.toLowerCase()} ${provider.label} uses in sandboxes`}
+          title={`${option.set ? "Replace" : "Set"} the ${option.label} ${provider.label} uses in sandboxes`}
           onClose={() => setOpen(false)}
           onSave={async (value) => {
             done(await client.hardenSandboxes.setSignIn(provider.provider, option.id, value));

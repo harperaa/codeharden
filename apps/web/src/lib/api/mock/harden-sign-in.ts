@@ -76,7 +76,7 @@ function row(state: MockSignInState, spec: (typeof HARDEN_PROVIDER_SIGN_IN)[numb
     ? null
     : use === "default"
       ? `${spec.label} has no sign-in for sandboxes yet`
-      : `${spec.label} is set to use its ${(options.find((o) => o.id === use)?.label ?? use).toLowerCase()} in sandboxes, and none is stored`;
+      : `${spec.label} is set to use only: ${options.find((o) => o.id === use)?.label ?? use}, in sandboxes, and none is stored`;
   const provider: HardenProviderSignIn = {
     provider: spec.provider,
     label: spec.label,
@@ -88,6 +88,12 @@ function row(state: MockSignInState, spec: (typeof HARDEN_PROVIDER_SIGN_IN)[numb
     lastTest: state.tests.get(spec.provider) ?? null,
   };
   return provider;
+}
+
+/** Why the provider can't start in a sandbox in the mock, as the server says it; null when it can. */
+export function mockSignInRefusal(state: MockSignInState, provider: string | undefined) {
+  const spec = provider ? HARDEN_PROVIDER_SIGN_IN.find((s) => s.provider === provider) : undefined;
+  return spec ? row(state, spec).reason : null;
 }
 
 export function mockSignInApi(

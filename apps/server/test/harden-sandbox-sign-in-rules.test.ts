@@ -68,7 +68,7 @@ describe("Claude Code's default in sandboxes", () => {
     await signIn.set("claude", "subscription-token", TOKEN);
     signIn.setUse("claude", "api-key");
     expect(signIn.refusal("claude")).toBe(
-      "Claude Code is set to use its anthropic api key in sandboxes, and none is stored",
+      "Claude Code is set to use only: Anthropic API key, in sandboxes, and none is stored",
     );
     expect(await signIn.envFor("claude")).toBeNull();
   });

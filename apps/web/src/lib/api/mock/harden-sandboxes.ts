@@ -27,7 +27,7 @@ import {
   mockSessionHere,
   mockSessionPlace,
 } from "./harden-placements";
-import { mockSignInApi, mockSignInState } from "./harden-sign-in";
+import { mockSignInApi, mockSignInRefusal, mockSignInState } from "./harden-sign-in";
 
 /**
  * The Sandboxes page in the mock client (`VITE_CODEDEN_MOCK=1` and the page's tests): one
@@ -242,8 +242,21 @@ export function mockHardenSandboxesApi(
       mockSpend(info.settings.monthlyCapUsd),
     ),
   ];
-  const nextFor = (projectId: string) => {
-    const placements = places();
+  const nextFor = (projectId: string, provider?: string) => {
+    // A provider with no sign-in stored for sandboxes can't start in one (C6), as on the server.
+    const refusal = mockSignInRefusal(signInState, provider);
+    const placements = places().map((p) =>
+      refusal && p.available && p.where !== "this-computer"
+        ? {
+            ...p,
+            available: false,
+            code: "needs_credentials" as const,
+            reason: refusal,
+            fix: "Add one under Settings › Sandboxes › Provider sign-in",
+            fixPage: "sandboxes" as const,
+          }
+        : p,
+    );
     const fallback = placements.some((p) => p.backend === defaultBackend)
       ? defaultBackend
       : "local";
@@ -323,8 +336,8 @@ export function mockHardenSandboxesApi(
         ...(work ? { unpushed: work } : {}),
       };
     },
-    placements: async ({ projectId, role }) =>
-      role && role !== "agent" ? mockLockedPlacements(places()) : nextFor(projectId),
+    placements: async ({ projectId, role, provider }) =>
+      role && role !== "agent" ? mockLockedPlacements(places()) : nextFor(projectId, provider),
     sessionPlacement: async (sessionId) => ({
       // One mock session runs in the scripted sandbox; the others on this computer.
       place: sessionId === MOCK_SANDBOXED_SESSION ? mockSessionPlace() : mockSessionHere(sessionId),

@@ -80,7 +80,7 @@ export class ProviderSignIn {
       const label = chosen?.label ?? use;
       return {
         option: null,
-        reason: `${spec.label} is set to use its ${label.toLowerCase()} in sandboxes, and none is stored`,
+        reason: `${spec.label} is set to use only: ${label}, in sandboxes, and none is stored`,
       };
     }
     const first = spec.options.find((o) => this.isStored(provider, o.id));

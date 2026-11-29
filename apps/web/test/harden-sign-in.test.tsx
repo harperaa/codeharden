@@ -84,7 +84,7 @@ describe("the sign-in section", () => {
     section(mockSignInState({ stored }));
     const claude = await provider("claude");
     expect(claude.getByTestId("sign-in-status").textContent).toBe(
-      "Sessions in sandboxes sign in with the subscription token.",
+      "Sessions in sandboxes sign in with: Subscription token.",
     );
     const token = within(claude.getByTestId("sign-in-option-claude-subscription-token"));
     expect(token.getByText("used in sandboxes")).toBeTruthy();
@@ -94,7 +94,7 @@ describe("the sign-in section", () => {
     fireEvent.change(claude.getByTestId("sign-in-use"), { target: { value: "api-key" } });
     await waitFor(() =>
       expect(claude.getByTestId("sign-in-status").textContent).toBe(
-        "Sessions in sandboxes sign in with the anthropic api key.",
+        "Sessions in sandboxes sign in with: Anthropic API key.",
       ),
     );
   });
@@ -115,7 +115,7 @@ describe("the sign-in section", () => {
     expect((codex.getByTestId("sign-in-set") as HTMLButtonElement).disabled).toBe(true);
     expect((codex.getByTestId("sign-in-remove") as HTMLButtonElement).disabled).toBe(true);
     expect(codex.getByTestId("sign-in-status").textContent).toBe(
-      "Sessions in sandboxes sign in with the openai api key.",
+      "Sessions in sandboxes sign in with: OpenAI API key.",
     );
   });
 

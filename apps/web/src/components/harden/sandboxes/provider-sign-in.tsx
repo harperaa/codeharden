@@ -90,8 +90,7 @@ function ProviderRow({
               data-testid="sign-in-use"
             >
               <option value="default">
-                {provider.options[0]?.label} if stored, else{" "}
-                {provider.options[1]?.label.toLowerCase()}
+                {provider.options[0]?.label} if stored, else {provider.options[1]?.label}
               </option>
               {provider.options.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -111,7 +110,7 @@ function ProviderRow({
         data-testid="sign-in-status"
       >
         {provider.reason ??
-          `Sessions in sandboxes sign in with the ${provider.options.find((o) => o.id === provider.using)?.label.toLowerCase()}.`}
+          `Sessions in sandboxes sign in with: ${provider.options.find((o) => o.id === provider.using)?.label}.`}
       </p>
       <div className="mt-1 divide-y divide-border/60">
         {provider.options.map((option) => (
