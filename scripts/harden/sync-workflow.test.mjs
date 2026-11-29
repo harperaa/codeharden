@@ -145,13 +145,14 @@ describe("the daily sync workflow", () => {
     expect(workflow).not.toMatch(/^\s*(- )?uses:/m);
   });
 
-  it("waits up to two minutes, in the merge script, for GitHub to count a status that was just written", () => {
+  it("waits up to five minutes, in the merge script, for the checks the label started and for GitHub to count the status", () => {
     const merge = readFileSync(script("sync-merge.sh"), "utf8");
-    const attempts = /for attempt in ([0-9 ]+); do/.exec(merge)?.[1].trim().split(" ") ?? [];
-    const pause = Number(/sleep (\d+)/.exec(merge)?.[1]);
-    expect((attempts.length - 1) * pause).toBe(120);
-    // The status is written by the rule's call, which comes before this wait.
-    expect(merge.indexOf("sync-cooldown-report.sh")).toBeLessThan(merge.indexOf("for attempt in"));
+    expect(merge).toMatch(/^CHECKS_WAIT_SECONDS=300$/m);
+    expect(merge).toMatch(/^CHECKS_POLL_SECONDS=15$/m);
+    // One wait: no second loop of its own for mergeability.
+    expect(merge).not.toContain("for attempt in");
+    // Every round asks the rule, which writes the status, before it reads the checks.
+    expect(merge.indexOf("sync-cooldown-report.sh")).toBeLessThan(merge.indexOf("check-runs?"));
   });
 });
 
