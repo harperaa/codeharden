@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Id, Timestamp } from "./common";
 import { ProjectExecutionBackend } from "./execution";
 import { CloudBackendId } from "./harden-sandboxes";
+import { HARDEN_PROVIDER_SECRET_KEYS } from "./harden-sandboxes-sign-in";
 
 /**
  * Settings › Sandboxes (`docs/codeharden-cloud-sandboxes.md` §7): what a person sets for the
@@ -16,8 +17,13 @@ import { CloudBackendId } from "./harden-sandboxes";
  * keys: they are set and removed only through `/api/harden/sandboxes/settings/credentials`, on
  * this computer. Each backend's phase adds its own (`harden.vercel.*` in C7).
  * - `harden.fake-sandbox.token`: the scripted backend's test credential (development and tests).
+ * - the provider credentials for sandboxes (`HARDEN_PROVIDER_SECRET_KEYS`, C6), set and removed
+ *   only through `/api/harden/sandboxes/sign-in`, on this computer.
  */
-export const HARDEN_SANDBOX_SECRET_KEYS = ["harden.fake-sandbox.token"] as const;
+export const HARDEN_SANDBOX_SECRET_KEYS = [
+  "harden.fake-sandbox.token",
+  ...HARDEN_PROVIDER_SECRET_KEYS,
+] as const;
 
 /** A keychain entry of a cloud backend's credential. */
 export const HardenSandboxSecretKey = z.enum(HARDEN_SANDBOX_SECRET_KEYS);

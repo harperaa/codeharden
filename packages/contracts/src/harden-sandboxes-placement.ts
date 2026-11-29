@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Id, ProviderId, Role, Timestamp } from "./common";
 import { ProjectExecutionBackend } from "./execution";
 import { CloudCapabilities, CloudSandboxState, SandboxSize } from "./harden-sandboxes";
+import { HardenRepoProtection } from "./harden-sandboxes-protection";
 import { SandboxNetworkMode } from "./harden-sandboxes-settings";
 import { CloudBackendStatusCode } from "./harden-sandboxes-status";
 
@@ -99,6 +100,12 @@ export const HardenPlacements = z.object({
   locked: z.string().nullable(),
   /** The line under the list: what doesn't come along to a sandbox. */
   notice: z.string().min(1),
+  /**
+   * The project's default branch as GitHub reports it (C6): the picker warns before a sandbox
+   * session starts when it isn't protected or signed commits are required. Null when it isn't
+   * a GitHub project or wasn't read; absent from older servers.
+   */
+  protection: HardenRepoProtection.nullable().optional(),
 });
 export type HardenPlacements = z.infer<typeof HardenPlacements>;
 

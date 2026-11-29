@@ -1,0 +1,357 @@
+import { z } from "zod";
+import { ProviderId, Timestamp } from "./common";
+
+/**
+ * Provider sign-in for sandboxes (`docs/codeharden-cloud-sandboxes.md` §9.2, cloud sandboxes
+ * phase C6): which credential an agent provider uses when its session runs in a sandbox (Docker
+ * or a cloud backend). Each value is one a person stored for sandboxes on the Sandboxes page and
+ * lives only in the OS keychain, under the keys below; the app never reads a provider's own login
+ * files or the person's environment to find one. It reaches a sandbox only over the runner link,
+ * into the runner's memory (`harden.credentials`), and only for the session's own provider.
+ */
+
+/**
+ * The keychain entries of provider credentials for sandboxes, spread into upstream's `SecretKey`
+ * through `HARDEN_SANDBOX_SECRET_KEYS`, so upstream's own `/api/secrets` refuses and hides them
+ * as it does the backends' keys. One per option in `HARDEN_PROVIDER_SIGN_IN` (a test holds them
+ * to it).
+ */
+export const HARDEN_PROVIDER_SECRET_KEYS = [
+  "harden.claude.oauth-token",
+  "harden.claude.api-key",
+  "harden.codex.api-key",
+  "harden.opencode.anthropic-api-key",
+  "harden.opencode.openai-api-key",
+  "harden.cursor.api-key",
+  "harden.gemini.api-key",
+  "harden.fake-keyed.api-key",
+] as const;
+export const HardenProviderSecretKey = z.enum(HARDEN_PROVIDER_SECRET_KEYS);
+export type HardenProviderSecretKey = z.infer<typeof HardenProviderSecretKey>;
+
+/** An environment variable a credential is handed to a provider process as. */
+export const CredentialEnvName = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/);
+
+/** One way a provider can sign in inside a sandbox. */
+export interface HardenSignInOption {
+  /** Unique within the provider, e.g. `subscription-token`, `api-key`. */
+  id: string;
+  /** How the page names it. */
+  label: string;
+  /** The variables the provider process gets it as (never the runner's own environment). */
+  env: readonly string[];
+  key: HardenProviderSecretKey;
+  /** Where to get it, shown on the page. */
+  help: string;
+  /** How long one lasts once made, when it expires on its own (the page reminds a month before). */
+  lifetimeDays?: number;
+  /**
+   * The command a person runs on this computer to make one, shown on the page and opened in a
+   * terminal of the app when they ask; the app never runs it on its own or reads its output.
+   */
+  makeCommand?: string;
+}
+
+/**
+ * What the sign-in test runs in a throwaway sandbox: the CLI's version and its own sign-in
+ * status, never a model call. Argument lists, run without a shell; `scripted` for the keyed Fake.
+ */
+export interface HardenSignInCheck {
+  version: readonly string[] | null;
+  auth: readonly string[] | null;
+  scripted?: boolean;
+}
+
+/** One provider's sign-in for sandboxes. */
+export interface HardenProviderSignInSpec {
+  provider: string;
+  label: string;
+  /** In order of preference: the first stored one is the default (§9.2, the owner's decision). */
+  options: readonly HardenSignInOption[];
+  check: HardenSignInCheck;
+}
+
+const ANTHROPIC_KEYS = "Create one at console.anthropic.com › API keys.";
+const OPENAI_KEYS = "Create one at platform.openai.com › API keys.";
+
+/**
+ * Every provider whose sessions can sign in inside a sandbox, and how. Claude Code defaults to
+ * the subscription token when one is stored (the owner's decision, 2026-11-28) and to an API key
+ * otherwise; Codex uses API keys (no copied login files until upstream's broker exists). The
+ * `fake-keyed` row is the scripted provider that reads a key from its environment (development
+ * and tests; its runners load it only with the Fake provider on).
+ */
+export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
+  {
+    provider: "claude",
+    label: "Claude Code",
+    options: [
+      {
+        id: "subscription-token",
+        label: "Subscription token",
+        env: ["CLAUDE_CODE_OAUTH_TOKEN"],
+        key: "harden.claude.oauth-token",
+        help: "A one-year, inference-only token from your Claude subscription (Pro, Max, Team or Enterprise), made with `claude setup-token`. Your own sign-in on this computer isn't copied.",
+        lifetimeDays: 365,
+        makeCommand: "claude setup-token",
+      },
+      {
+        id: "api-key",
+        label: "Anthropic API key",
+        env: ["ANTHROPIC_API_KEY"],
+        key: "harden.claude.api-key",
+        help: `${ANTHROPIC_KEYS} Billed per use to the key's organization.`,
+      },
+    ],
+    check: { version: ["claude", "--version"], auth: ["claude", "auth", "status"] },
+  },
+  {
+    provider: "codex",
+    label: "Codex",
+    options: [
+      {
+        id: "api-key",
+        label: "OpenAI API key",
+        env: ["CODEX_API_KEY", "OPENAI_API_KEY"],
+        key: "harden.codex.api-key",
+        help: `${OPENAI_KEYS} A copied ChatGPT sign-in isn't offered: its refresh token rotates.`,
+      },
+    ],
+    check: { version: ["codex", "--version"], auth: ["codex", "login", "status"] },
+  },
+  {
+    provider: "opencode",
+    label: "OpenCode",
+    options: [
+      {
+        id: "anthropic-api-key",
+        label: "Anthropic API key",
+        env: ["ANTHROPIC_API_KEY"],
+        key: "harden.opencode.anthropic-api-key",
+        help: ANTHROPIC_KEYS,
+      },
+      {
+        id: "openai-api-key",
+        label: "OpenAI API key",
+        env: ["OPENAI_API_KEY"],
+        key: "harden.opencode.openai-api-key",
+        help: OPENAI_KEYS,
+      },
+    ],
+    check: { version: ["opencode", "--version"], auth: ["opencode", "auth", "list"] },
+  },
+  {
+    provider: "cursor",
+    label: "Cursor",
+    options: [
+      {
+        id: "api-key",
+        label: "Cursor API key",
+        env: ["CURSOR_API_KEY"],
+        key: "harden.cursor.api-key",
+        help: "Create one in Cursor's dashboard › Integrations › API keys.",
+      },
+    ],
+    check: { version: ["cursor-agent", "--version"], auth: ["cursor-agent", "status"] },
+  },
+  {
+    provider: "gemini",
+    label: "Gemini CLI",
+    options: [
+      {
+        id: "api-key",
+        label: "Gemini API key",
+        env: ["GEMINI_API_KEY"],
+        key: "harden.gemini.api-key",
+        help: "Create one at aistudio.google.com › Get API key.",
+      },
+    ],
+    check: { version: ["gemini", "--version"], auth: null },
+  },
+  {
+    provider: "fake-keyed",
+    label: "Fake (keyed)",
+    options: [
+      {
+        id: "api-key",
+        label: "Test key",
+        env: ["FAKE_KEYED_API_KEY"],
+        key: "harden.fake-keyed.api-key",
+        help: "The scripted provider's key (development and tests): any value.",
+      },
+    ],
+    check: { version: null, auth: null, scripted: true },
+  },
+];
+
+/** A provider's sign-in for sandboxes; undefined when it has none (it can't sign in there). */
+export function hardenSignInSpec(provider: string): HardenProviderSignInSpec | undefined {
+  return HARDEN_PROVIDER_SIGN_IN.find((spec) => spec.provider === provider);
+}
+
+/** Which credential a provider uses in sandboxes: the default rule, or one option only. */
+export const HardenSignInUse = z.string().regex(/^(default|[a-z][a-z0-9-]{0,39})$/);
+export type HardenSignInUse = z.infer<typeof HardenSignInUse>;
+
+/**
+ * `<home>/harden-sandbox-sign-in.json`: per provider, which credential sandboxes use and when
+ * each stored one was saved (for the expiry reminder). Never a value: values are in the keychain.
+ */
+export const HardenSignInFile = z.object({
+  providers: z.record(
+    ProviderId,
+    z.object({
+      use: HardenSignInUse.default("default"),
+      storedAt: z.record(z.string(), Timestamp).default({}),
+    }),
+  ),
+});
+export type HardenSignInFile = z.infer<typeof HardenSignInFile>;
+
+/** What the sign-in test found in a throwaway sandbox. */
+export const HardenSignInTest = z.object({
+  provider: ProviderId,
+  /** Where it ran: Docker or a cloud backend. */
+  backend: z.string().min(1).max(64),
+  /** The CLI answered and reports a sign-in. */
+  ok: z.boolean(),
+  version: z.string().max(200).nullable(),
+  auth: z.enum(["signed_in", "signed_out", "unknown"]),
+  /** What went wrong, or what the status said; never a credential. */
+  detail: z.string().max(2000).nullable(),
+  checkedAt: Timestamp,
+});
+export type HardenSignInTest = z.infer<typeof HardenSignInTest>;
+
+/** One option as the page shows it: whether it is stored, never its value. */
+export const HardenSignInOptionView = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  env: z.array(CredentialEnvName),
+  help: z.string(),
+  set: z.boolean(),
+  storedAt: Timestamp.nullable(),
+  /** When a stored one expires on its own; null when it doesn't or isn't stored. */
+  expiresAt: Timestamp.nullable(),
+  /** It expires within a month (or has): the page reminds the person to make a new one. */
+  expiringSoon: z.boolean(),
+  makeCommand: z.string().nullable(),
+});
+export type HardenSignInOptionView = z.infer<typeof HardenSignInOptionView>;
+
+/** A sandbox whose runner still holds a provider's credential in memory. */
+export const HardenSignInHolder = z.object({
+  backend: z.string().min(1),
+  name: z.string().min(1),
+  sessionId: z.string().min(1),
+});
+export type HardenSignInHolder = z.infer<typeof HardenSignInHolder>;
+
+/** One provider's row on the page. */
+export const HardenProviderSignIn = z.object({
+  provider: ProviderId,
+  label: z.string().min(1),
+  options: z.array(HardenSignInOptionView),
+  use: HardenSignInUse,
+  /** The option sandboxes use now; null when none can be (`reason` says why). */
+  using: z.string().nullable(),
+  reason: z.string().nullable(),
+  /** Running sandboxes of this provider's sessions: they keep what they were sent until they stop. */
+  holders: z.array(HardenSignInHolder),
+  lastTest: HardenSignInTest.nullable(),
+});
+export type HardenProviderSignIn = z.infer<typeof HardenProviderSignIn>;
+
+/** `GET /api/harden/sandboxes/sign-in`. */
+export const HardenSignInView = z.object({
+  providers: z.array(HardenProviderSignIn),
+  /** Where the values are kept: the OS keychain, or memory until the server stops. */
+  keychain: z.enum(["keyring", "memory"]),
+  /** The page is open on another device: values and choices are this computer's to change. */
+  remote: z.boolean(),
+  /** Where a test can run: Docker and the cloud backends that can be used now. */
+  testPlaces: z.array(z.object({ backend: z.string().min(1), label: z.string().min(1) })),
+});
+export type HardenSignInView = z.infer<typeof HardenSignInView>;
+
+/** `PUT …/sign-in/:provider/use`. This computer only. */
+export const SetHardenSignInUse = z.object({ use: HardenSignInUse });
+/** `POST …/sign-in/:provider/test`. */
+export const TestHardenSignIn = z.object({ backend: z.string().min(1).max(64) });
+/** `POST …/sign-in/:provider/stop-sandboxes`: stop the sandboxes holding it (keeps their disks). */
+export const HardenSignInStopped = z.object({ stopped: z.array(HardenSignInHolder) });
+export type HardenSignInStopped = z.infer<typeof HardenSignInStopped>;
+
+/** The most bytes one credential value may have over the link. */
+export const HARDEN_CREDENTIAL_MAX = 10_000;
+
+/**
+ * Runner commands for sandboxes (spread into upstream's union through `HardenRunnerCommands`):
+ * - `harden.credentials` replaces the provider credentials the runner holds in memory, per
+ *   provider, as the variables that provider's processes get. Never journaled or logged; the
+ *   runner's own environment never holds them. Sent by the server after every link handshake.
+ * - `harden.installScripts` writes (`allow: false`) or takes out (`allow: true`) the user-level
+ *   npm, pnpm and Yarn settings that skip package install scripts (§9.6), once per file.
+ * - `harden.signIn.check` runs the provider's version and sign-in status commands from the
+ *   runner's own copy of `HARDEN_PROVIDER_SIGN_IN` (the server names only the provider).
+ * - `harden.git.inspect` reads a clone's effective git configuration and its hooks, for the
+ *   server's push rule (§9.5).
+ */
+export const HardenCredentialsCommand = z.object({
+  name: z.literal("harden.credentials"),
+  providers: z.record(
+    ProviderId,
+    z.record(CredentialEnvName, z.string().min(1).max(HARDEN_CREDENTIAL_MAX)),
+  ),
+});
+export const HardenInstallScriptsCommand = z.object({
+  name: z.literal("harden.installScripts"),
+  allow: z.boolean(),
+});
+export const HardenSignInCheckCommand = z.object({
+  name: z.literal("harden.signIn.check"),
+  provider: ProviderId,
+});
+export const HardenGitInspectCommand = z.object({
+  name: z.literal("harden.git.inspect"),
+  cwd: z.string().min(1).max(4096),
+});
+
+/** One entry of a clone's effective git configuration, as `git config --list --show-scope` gives it. */
+export const HardenGitConfigEntry = z.object({
+  scope: z.string().max(32),
+  key: z.string().max(512),
+  value: z.string().max(4096),
+});
+export type HardenGitConfigEntry = z.infer<typeof HardenGitConfigEntry>;
+
+export const HardenSandboxRunnerCommands = [
+  HardenCredentialsCommand,
+  HardenInstallScriptsCommand,
+  HardenSignInCheckCommand,
+  HardenGitInspectCommand,
+] as const;
+
+export const HardenSandboxRunnerCommandResults = {
+  /** The providers whose credentials it holds now (names only). */
+  "harden.credentials": z.object({ providers: z.array(ProviderId).max(64) }),
+  /** The settings files it changed, relative to the user's home; `skipped` without one. */
+  "harden.installScripts": z.object({
+    changed: z.array(z.string().max(256)).max(16),
+    skipped: z.boolean(),
+  }),
+  "harden.signIn.check": z.object({
+    version: z.string().max(200).nullable(),
+    auth: z.enum(["signed_in", "signed_out", "unknown"]),
+    detail: z.string().max(2000).nullable(),
+  }),
+  "harden.git.inspect": z.object({
+    config: z.array(HardenGitConfigEntry).max(4000),
+    /** Hook files git would run (not `.sample`), by name. */
+    hooks: z.array(z.string().max(256)).max(64),
+  }),
+} as const;
+
+/** The setup failure's hint when install scripts are off in the sandbox (§9.6). */
+export const HARDEN_INSTALL_SCRIPTS_HINT =
+  "Package install scripts are off in this sandbox, so a dependency's native build or postinstall step was skipped; that may be why setup failed. The project's \"Install scripts\" switch on Settings › Sandboxes turns them on for its sandboxes.";

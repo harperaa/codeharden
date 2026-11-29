@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
 import { HardenPreviewRunnerCommandResults, HardenPreviewRunnerCommands } from "./harden-preview";
+import {
+  HardenSandboxRunnerCommandResults,
+  HardenSandboxRunnerCommands,
+} from "./harden-sandboxes-sign-in";
 
 /**
  * Live CPU, memory and disk of a sandbox's runner (`docs/codeharden-cloud-sandboxes.md` §10.2):
@@ -38,12 +42,14 @@ export type RunnerStats = z.infer<typeof RunnerStats>;
 export const HardenRunnerCommands = [
   z.object({ name: z.literal("harden.stats") }),
   ...HardenPreviewRunnerCommands,
+  ...HardenSandboxRunnerCommands,
 ] as const;
 
 /** Their results, spread into upstream's `RunnerCommandResults`. */
 export const HardenRunnerCommandResults = {
   "harden.stats": RunnerStats,
   ...HardenPreviewRunnerCommandResults,
+  ...HardenSandboxRunnerCommandResults,
 } as const;
 
 /**
