@@ -30,16 +30,32 @@ const isWindows = process.platform === "win32";
 export function parseProcessTable(text: string): ProcessRow[] {
   const rows: ProcessRow[] = [];
   for (const line of text.split("\n")) {
-    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*?)\s*$/);
-    if (!match) continue;
-    rows.push({
-      pid: Number(match[1]),
-      ppid: Number(match[2]),
-      pgid: Number(match[3]),
-      started: match[4] as string,
-    });
+    const row = parseProcessLine(line);
+    if (row) rows.push(row);
   }
   return rows;
+}
+
+/** A number and the whitespace after it, from the start of the text (linear: no backtracking). */
+const NUMBER_FIELD = /^(\d+)\s+/;
+
+/**
+ * One `ps` line: three numbers, then the start time as printed (its inner spacing kept). Read
+ * field by field rather than with one pattern whose lazy tail and trailing spaces would backtrack
+ * on a line of many spaces.
+ */
+function parseProcessLine(line: string): ProcessRow | null {
+  let rest = line.trim();
+  const numbers: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const match = NUMBER_FIELD.exec(rest);
+    if (!match) return null;
+    numbers.push(Number(match[1]));
+    rest = rest.slice(match[0].length);
+  }
+  if (!rest) return null;
+  const [pid, ppid, pgid] = numbers as [number, number, number];
+  return { pid, ppid, pgid, started: rest };
 }
 
 /**

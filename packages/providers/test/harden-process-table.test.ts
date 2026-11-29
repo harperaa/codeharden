@@ -1,5 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { familyOf, parseProcStat } from "../src/harden/dev-preview/process-table";
+import {
+  familyOf,
+  parseProcessTable,
+  parseProcStat,
+} from "../src/harden/dev-preview/process-table";
+
+describe("parseProcessTable", () => {
+  it("reads three numbers and the start time with its inner spacing", () => {
+    const text =
+      "  101     1   101 Sat Nov  9 10:00:00 2026  \n  x y z\n7 8\n 202 101 101 Sun Nov 29 11:22:33 2026\n";
+    expect(parseProcessTable(text)).toEqual([
+      { pid: 101, ppid: 1, pgid: 101, started: "Sat Nov  9 10:00:00 2026" },
+      { pid: 202, ppid: 101, pgid: 101, started: "Sun Nov 29 11:22:33 2026" },
+    ]);
+  });
+
+  it("stays linear on a line of many spaces (no backtracking)", () => {
+    const line = `0 0 0 !${" ".repeat(200_000)}x`;
+    const at = performance.now();
+    expect(parseProcessTable(line)).toHaveLength(1);
+    expect(parseProcessTable(`0 0 0 ${" ".repeat(200_000)}`)).toEqual([]);
+    expect(performance.now() - at).toBeLessThan(1_000);
+  });
+});
 
 /**
  * The process table where `ps` isn't there (a slim sandbox image): Linux's `/proc/<pid>/stat`,
