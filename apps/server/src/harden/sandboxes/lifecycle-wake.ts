@@ -1,5 +1,6 @@
 import {
   type CloudBackendId,
+  HARDEN_SECURITY_HOLD_CODE,
   hardenSandboxRefFor,
   type ItemOf,
   type ItemRecord,
@@ -101,6 +102,9 @@ export class SandboxWaker {
     if (inFlight) return inFlight;
     const stopping = this.state.stopping.get(key);
     if (!stopping && this.linked(record)) return undefined;
+    // A held session's sandbox stays stopped: no viewer, panel or terminal wakes it (N3).
+    const held = this.deps.sandboxes.holds?.refusal(sessionId);
+    if (held) return Promise.reject(new ServiceError(409, HARDEN_SECURITY_HOLD_CODE, held));
     const work = (async () => {
       let stopFailed: string | null = null;
       if (stopping) {

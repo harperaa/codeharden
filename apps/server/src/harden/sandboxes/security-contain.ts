@@ -9,16 +9,22 @@ const TURN = new Set<Session["status"]>(["starting", "running", "waiting"]);
 export interface ContainDeps {
   sandboxes: Pick<HardenSandboxService, "publicLinks">;
   services: Pick<AppServices, "sessionRepo" | "runners">;
+  /**
+   * Stop the session's cloud sandbox, keeping its disk (`SandboxLifecycle.stopHeld`): true when
+   * it was (or already was) stopped, false when the session isn't in one. Throws when it fails.
+   */
+  stopSandbox?: (sessionId: string) => Promise<boolean>;
   log?: (message: string) => void;
 }
 
 /**
- * What a security hold stops when it is raised (F1), in the person's words: the session's running
- * turn is interrupted through its runner (`session.interrupt`, the path the Stop button takes;
- * its queued messages stay queued, and the hold keeps them there), and its public preview link is
- * closed. Everything else the agent could start is refused while the hold lasts
- * (`SecurityHolds`). A process the agent left running in the sandbox keeps running until the
- * sandbox stops (its idle stop), but nothing it asks the app for goes through. Never throws.
+ * What a security hold stops when it is raised (F1, N3), in the person's words: the session's
+ * running turn is interrupted through its runner (`session.interrupt`, the path the Stop button
+ * takes; its queued messages stay queued, and the hold keeps them there), its public preview
+ * link is closed, and its cloud sandbox is stopped by the server (disk kept), which doesn't rely
+ * on the untrusted runner and ends what the agent left running there. The sandbox stays stopped
+ * while the hold lasts: nothing wakes it, and the minute tick stops it again if this stop
+ * failed. Everything else the agent could start is refused (`SecurityHolds`). Never throws.
  */
 export async function containHeldSession(deps: ContainDeps, sessionId: string): Promise<string[]> {
   const stopped: string[] = [];
@@ -44,6 +50,16 @@ export async function containHeldSession(deps: ContainDeps, sessionId: string): 
     } catch (error) {
       deps.log?.(`sandboxes: closing ${sessionId}'s public link: ${errorMessage(error)}`);
       stopped.push("its public preview link couldn't be closed, so its sandbox is being stopped");
+    }
+  }
+  if (deps.stopSandbox) {
+    try {
+      if (await deps.stopSandbox(sessionId)) {
+        stopped.push("its sandbox was stopped (its disk is kept) and stays stopped while held");
+      }
+    } catch (error) {
+      deps.log?.(`sandboxes: stopping ${sessionId}'s sandbox: ${errorMessage(error)}`);
+      stopped.push("its sandbox couldn't be stopped yet; it is tried again every minute");
     }
   }
   return stopped;

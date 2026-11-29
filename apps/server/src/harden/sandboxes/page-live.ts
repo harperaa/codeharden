@@ -60,6 +60,10 @@ const STOP_REASONS: Record<string, string> = {
   resume_held: "Cut off at its run cap; not resumed at the spending cap",
   run_cap_stopped: "Stopped at its run cap",
   orphan_stop: "Stopped: no live session",
+  kept_stop:
+    "Stopped and kept: its session is archived or continues elsewhere, and its clone may hold work that isn't pushed. Delete follows the archive rule",
+  hold_stop:
+    "Stopped: a security hold is on its session; it stays stopped until the hold is lifted",
   page_stop: "Stopped from this page",
   policy_stop: "Stopped: a credential rule at its proxy couldn't be confirmed removed",
   link_stop: "Stopped: a public preview link couldn't be confirmed closed",
@@ -154,7 +158,10 @@ export class SandboxesPageLive {
     const sessionId = record?.sessionId ?? found.sessionId;
     const session = sessionId ? this.deps.session(sessionId) : undefined;
     const projectId = session?.projectId ?? record?.projectId ?? found.cloud?.projectId ?? null;
-    const live = !!record && !!session && !session.archivedAt;
+    // A session that continues elsewhere keeps its sandbox only as an archive would (N0).
+    const handedOff =
+      !!session && this.deps.sandboxes.handoffs?.holds(session.id)?.code === "handed_off";
+    const live = !!record && !!session && !session.archivedAt && !handedOff;
     const ledger = this.ledgerOf(found);
     return {
       backend: found.backend,

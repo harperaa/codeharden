@@ -1,4 +1,5 @@
 import {
+  type CloudBackendId,
   type CloudBackendSettings,
   type CloudSandboxSummary,
   hardenSandboxRefFor,
@@ -17,6 +18,7 @@ import {
   TURN_OPEN,
   TURN_RUNNING,
 } from "./lifecycle-activity";
+import { mustNotRun } from "./lifecycle-kept";
 import {
   PREVIEW_STOPPED,
   reattachHeld,
@@ -128,6 +130,25 @@ export class SandboxLifecycle {
     return this.waker.answer(sessionId, req, by);
   }
 
+  /**
+   * A security hold was just raised on the session (N3): stop its cloud sandbox now, keeping its
+   * disk. True when it was stopped (or already was), false when the session isn't in one. Throws
+   * when the stop fails; the minute tick then tries again (`mustNotRun`).
+   */
+  async stopHeld(sessionId: string): Promise<boolean> {
+    const place = this.state.cloudPlace(sessionId);
+    if (!place) return false;
+    const { record, session } = place;
+    const name = record.sandboxRef as string;
+    if (this.state.marked(record.backend, name)) return true;
+    const backend =
+      this.state.known.get(record.backend) ??
+      (await this.cloud.backend(record.backend as CloudBackendId));
+    if (!backend) return false;
+    await this.stop(backend, name, record, session, "hold_stop");
+    return true;
+  }
+
   /** A warning in the session's timeline about its security (C8, the final review's I-A). */
   securityNote(sessionId: string, message: string): void {
     this.deps.notes?.add(sessionId, { event: "ref_notice", message, level: "warning" });
@@ -225,8 +246,16 @@ export class SandboxLifecycle {
     const record = this.state.recordOf(backend, s.name);
     const session = record?.sessionId ? this.deps.session(record.sessionId) : undefined;
     out.booked = (await this.booking.book(backend, s, record, session)) || out.booked;
-    const live = !!record && !!session && !session.archivedAt;
-    if (!live || !record || !session) return;
+    // Kept for an archived, handed-off or gone session, or held: stopped now, never deleted (N0, N3).
+    const must = record ? mustNotRun(this.deps.sandboxes, record, session) : null;
+    if (must) {
+      if (s.state === "running") {
+        await this.stop(backend, s.name, record, session, must);
+        out.stopped = true;
+      }
+      return;
+    }
+    if (!record || !session) return;
     // Asked per sandbox, after booking it: what was just booked counts.
     const refusal = this.deps.sandboxes.caps.refusal(backend);
     if (await this.tickSandbox(backend, s, record, session, settings, refusal)) {

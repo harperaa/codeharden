@@ -178,8 +178,13 @@ function SandboxRow({ sandbox, onDelete }: { sandbox: HardenLiveSandbox; onDelet
             <span
               className="rounded bg-status-waiting/15 px-1.5 py-0.5 text-2xs font-medium text-status-waiting"
               data-testid="sandbox-row-orphan"
+              title={
+                sandbox.sessionId
+                  ? "Its session is archived or continues elsewhere: the sandbox is kept stopped, with its disk, in case its clone holds work that isn't pushed"
+                  : "No session uses it"
+              }
             >
-              Orphan
+              {sandbox.sessionId ? "Kept" : "Orphan"}
             </span>
           )}
           {sandbox.busy && (

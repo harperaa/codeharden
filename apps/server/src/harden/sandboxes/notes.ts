@@ -20,6 +20,10 @@ export type SandboxNoteEvent =
   | "run_cap_stopped"
   | "cap_not_extended"
   | "orphan_stop"
+  /** Its session is archived, continues elsewhere or is gone; the sandbox is kept (N0). */
+  | "kept_stop"
+  /** A security hold was raised on its session (N3). */
+  | "hold_stop"
   | "page_stop"
   | "hourly_warning"
   /** A credential rule at the provider's proxy couldn't be confirmed removed (C8). */
