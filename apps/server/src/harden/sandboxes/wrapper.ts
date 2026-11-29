@@ -30,6 +30,7 @@ import { SandboxCapacity } from "./capacity";
 import { CloudSandboxes } from "./cloud-sandboxes";
 import { ComputeLedger, registerComputeLedger } from "./compute";
 import { HardenSandboxesConfig } from "./config";
+import type { HardenHandoffs } from "./handoff/handoff";
 import type { ProxyKeys } from "./injection/keys";
 import type { PolicyLanes } from "./injection/lanes";
 import { ComputeLedgerDb } from "./ledger-db";
@@ -93,6 +94,7 @@ export class HardenSandboxService extends SandboxService {
   injection: { lanes: PolicyLanes; keys: ProxyKeys } | null = null;
   /** Public preview links (C9) and handoffs (C10); set when the lifecycle starts. */
   publicLinks: PublicLinks | null = null;
+  handoffs: HardenHandoffs | null = null;
   /** The server's home, where the fork's small files are. */
   readonly home: string;
   /** Upstream's deps, kept here: they are private to its class. */

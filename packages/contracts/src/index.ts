@@ -43,6 +43,7 @@ export * from "./github";
 export * from "./harden-brand";
 export * from "./harden-channel";
 export * from "./harden-defaults";
+export * from "./harden-handoff";
 export * from "./harden-mark";
 export * from "./harden-preview";
 export * from "./harden-public-link";

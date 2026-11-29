@@ -1,5 +1,6 @@
 import {
   HARDEN_PLACEMENT_LOCKED_REASON,
+  type HardenHandoffTarget,
   type HardenPlacement,
   type Session,
 } from "@codeden/contracts";
@@ -18,6 +19,8 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ProtectionWarnings } from "./branch-protection";
+import { HandoffDialog } from "./handoff-dialog";
+import { HandoffItems, HandoffReadOnly, useHandoffOptions } from "./handoff-menu";
 import { NextSessionsDialog } from "./next-sessions-dialog";
 import { PLACE_MENU_CLASS, PlaceItems, PlaceNotice, PlaceTrigger } from "./place-menu";
 import { costText, PLACE_ICON, timeLeft } from "./place-text";
@@ -146,8 +149,12 @@ function SessionPicker({ session }: { session: Session }) {
   const query = useSessionPlacement(session);
   const now = useMinuteClock();
   const [moving, setMoving] = useState<HardenPlacement | null>(null);
+  const [handing, setHanding] = useState<HardenHandoffTarget | null>(null);
+  const handoff = useHandoffOptions(session).data;
   const data = query.data;
   if (!data) return null;
+  // Handed over (C10): read-only here, with the way to where it continues.
+  if (handoff?.continuedAs) return <HandoffReadOnly options={handoff} />;
   const { place, next } = data;
   const left = timeLeft(place.runExpiresAt, now);
   const facts = [place.region, place.sizeLabel, left, costText(place)].filter(Boolean);
@@ -182,8 +189,12 @@ function SessionPicker({ session }: { session: Session }) {
             }}
           />
           <PlaceNotice notice={next.notice} />
+          <HandoffItems options={handoff} onPick={setHanding} />
         </DropdownMenuContent>
       </DropdownMenu>
+      {handing && (
+        <HandoffDialog session={session} target={handing} onClose={() => setHanding(null)} />
+      )}
       {moving && (
         <NextSessionsDialog
           session={session}

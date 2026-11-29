@@ -4,6 +4,8 @@ import {
   HardenBackendSpend,
   type HardenComputeQuery,
   HardenComputeReport,
+  HardenHandoffOptions,
+  HardenHandoffResult,
   type HardenKeyDelivery,
   HardenLedgerStartOver,
   type HardenLiveSandbox,
@@ -27,6 +29,7 @@ import {
   HardenSignInTest,
   HardenSignInView,
   type SetHardenSandboxesSettings,
+  type StartHardenHandoffInit,
 } from "@codeden/contracts";
 import type { Fetcher } from "./http";
 
@@ -103,6 +106,10 @@ export interface HardenSandboxesApi {
   revokePublicLink(sessionId: string): Promise<HardenPublicLinkState>;
   /** Every public link that exists now (the Dev Servers page). */
   publicLinks(): Promise<HardenPublicLinks>;
+  /** Where a running session could continue ("Continue on …", C10), and its handoff links. */
+  handoffOptions(sessionId: string): Promise<HardenHandoffOptions>;
+  /** Continue the session on another place; 409 `uncommitted_changes` until told to commit. */
+  startHandoff(sessionId: string, req: StartHardenHandoffInit): Promise<HardenHandoffResult>;
 }
 
 export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
@@ -187,5 +194,13 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
     revokePublicLink: (sessionId) =>
       http.call("DELETE", publicLink(sessionId), undefined, linkState),
     publicLinks: () => http.get(`${base}/public-links`, (v) => HardenPublicLinks.parse(v)),
+    handoffOptions: (sessionId) =>
+      http.get(`${base}/sessions/${encodeURIComponent(sessionId)}/handoff`, (v) =>
+        HardenHandoffOptions.parse(v),
+      ),
+    startHandoff: (sessionId, req) =>
+      http.post(`${base}/sessions/${encodeURIComponent(sessionId)}/handoff`, req, (v) =>
+        HardenHandoffResult.parse(v),
+      ),
   };
 }

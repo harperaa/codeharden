@@ -20,6 +20,7 @@ import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { ServiceError } from "../../services/errors";
 import { hardenComputeRoutes } from "./compute-routes";
+import { hardenHandoffRoutes } from "./handoff/routes";
 import { SandboxesPageLive } from "./page-live";
 import { SandboxesPageSettings } from "./page-settings";
 import { hardenPlacementRoutes } from "./placement-routes";
@@ -146,6 +147,7 @@ export function hardenSandboxRoutes(s: AppServices) {
     })
     .route("/", hardenPlacementRoutes(s))
     .route("/", hardenPublicLinkRoutes(s))
+    .route("/", hardenHandoffRoutes(s))
     .route("/", hardenComputeRoutes(s))
     .route(
       "/",

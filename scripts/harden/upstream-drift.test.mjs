@@ -546,6 +546,8 @@ const CALL_SITES = [
   // --- public preview links behind the runner's token gate (design §10.4, phase C9); apps/runner/test/harden-gate.test.ts, apps/server/test/harden-public-link.test.ts, -vercel-ports.test.ts and apps/web/test/harden-public-link.test.tsx run them
   ["packages/contracts/src/index.ts", "exports the contracts of public preview links (C9)", /export \* from "\.\/harden-public-link"/],
   ["apps/runner/src/commands.ts", "the runner opens and closes a preview's token gate (`harden.gate.*`) beside its preview", holds('case "harden.gate.open":'), holds('case "harden.gate.close":')],
+  // --- "Continue on …": a running session handed over to another place (design §8.3 B, phase C10); apps/server/test/harden-handoff*.test.ts and apps/web/test/harden-handoff.test.tsx run them
+  ["packages/contracts/src/index.ts", "exports the contracts of a session's handoff (C10)", /export \* from "\.\/harden-handoff"/],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

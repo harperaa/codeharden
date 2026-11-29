@@ -19,6 +19,7 @@ import {
   mockSpend,
   withSpendingCap,
 } from "./harden-compute";
+import { mockHandoffApi } from "./harden-handoff";
 import { addMockSandboxNotes } from "./harden-notes";
 import {
   MOCK_PLACE_DOCKER,
@@ -293,6 +294,7 @@ export function mockHardenSandboxesApi(
   return {
     ...mockSignInApi(signInState),
     ...mockPublicLinksApi((sessionId) => sessionId === MOCK_SANDBOXED_SESSION),
+    ...mockHandoffApi((sessionId) => sessionId === MOCK_SANDBOXED_SESSION),
     settings: async () => view(),
     saveSettings: async (next) => {
       defaultBackend = next.defaultBackend;

@@ -10,6 +10,7 @@ import type { AppServices } from "../../services/container";
 import { errorMessage } from "../../services/errors";
 import type { Answerer } from "../../services/sessions/questions";
 import { sourceOf } from "../../services/usage/ledger";
+import { HardenHandoffs } from "./handoff/handoff";
 import { SandboxLifecycle, type WakeMode } from "./lifecycle";
 import { sandboxRequests } from "./lifecycle-requests";
 import { SandboxNotes } from "./notes";
@@ -118,6 +119,8 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     log,
   });
   sandboxes.publicLinks = links;
+  // "Continue on …" (C10): a running session handed over to another place.
+  sandboxes.handoffs = new HardenHandoffs({ sandboxes, services, cloneUrl: opts.cloneUrl, log });
   const entry: Entry = { sandboxes, lifecycle, project, labels: new Map() };
   for (const key of [sandboxes, sandboxes.hub, sandboxes.db, services.sessionRepo]) {
     ENTRIES.set(key, entry);
@@ -200,6 +203,8 @@ export function hardenWake(
   sessionId: string | undefined,
   mode: WakeMode = "view",
 ): Promise<void> | undefined {
+  // A session that continues elsewhere (C10) is read-only: no message, preview or turn there.
+  if (sessionId && mode === "turn") hardenSandboxesOf(key)?.handoffs?.assertWritable(sessionId);
   // Undefined when there is nothing to wake, so a caller awaits nothing and its order holds.
   return sessionId ? hardenLifecycleOf(key)?.wake(sessionId, mode) : undefined;
 }
@@ -216,6 +221,7 @@ export async function hardenAnswerWake(
   req?: RespondRequest,
   by?: Answerer,
 ): Promise<boolean> {
+  hardenSandboxesOf(key)?.handoffs?.assertWritable(sessionId);
   return (await hardenLifecycleOf(key)?.answer(sessionId, req, by)) ?? false;
 }
 
