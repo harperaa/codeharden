@@ -85,6 +85,73 @@ describe("credential-looking and odd names (minor 9)", () => {
     }
   });
 
+  it("marks the names the last probes missed (nit 10), and not source files or examples", () => {
+    for (const path of [
+      ".env-local",
+      "app/.env_production",
+      ".env~",
+      "env.local",
+      "web/ENV.PRODUCTION",
+      ".dev.vars",
+      ".dev.vars.staging",
+      "kubeconfig",
+      "deploy/kubeconfig.yaml",
+      "kubeconfig-prod.yml",
+      "gcp-key.json",
+      "keys/key.json",
+      "client_secret_1234-abc.apps.googleusercontent.com.json",
+      "client_secrets.json",
+      ".streamlit/secrets.toml",
+      "config/credentials.yml",
+      "id_rsa.bak",
+      "id_ed25519.old",
+      "id_rsa~",
+    ]) {
+      expect(hardenLooksLikeCredential(path), path).toBe(true);
+    }
+    for (const path of [
+      "src/environment.ts",
+      "src/env.d.ts",
+      "src/env.ts",
+      "src/secrets.ts",
+      "lib/credentials.py",
+      ".env.example",
+      ".env-example",
+      ".dev.vars.example",
+      "src/kubeconfig.ts",
+      "src/id_generator.ts",
+      "id_rsa.pub",
+      "keyboard.json",
+      "hotkey.json",
+      "client.json",
+    ]) {
+      expect(hardenLooksLikeCredential(path), path).toBe(false);
+    }
+  });
+
+  it("finds no-break spaces, combining marks, tag characters and variation selectors (nit 10)", () => {
+    const cases: [string, string][] = [
+      [`my${ch(0x00a0)}notes.txt`, "my\\u{00A0}notes.txt"],
+      [`a${ch(0x202f)}b`, "a\\u{202F}b"],
+      [`a${ch(0x2007)}b`, "a\\u{2007}b"],
+      [`cafe${ch(0x0301)}.md`, "cafe\\u{0301}.md"],
+      [`x${ch(0x20dd)}.txt`, "x\\u{20DD}.txt"],
+      [`run${String.fromCodePoint(0xe0041)}.sh`, "run\\u{E0041}.sh"],
+      [`ok${String.fromCodePoint(0xe007f)}`, "ok\\u{E007F}"],
+      [`a${ch(0xfe0f)}.txt`, "a\\u{FE0F}.txt"],
+      [`a${String.fromCodePoint(0xe0100)}.txt`, "a\\u{E0100}.txt"],
+    ];
+    for (const [name, shown] of cases) {
+      expect(hardenOddPathName(name), shown).toBe(true);
+      expect(hardenEscapePath(name)).toBe(shown);
+    }
+    // A plain space, composed accents and other scripts stay as they are.
+    for (const name of ["my notes.txt", "docs/über-café.md", "文档/说明.md", "Ελληνικά.txt"]) {
+      expect(hardenOddPathName(name), name).toBe(false);
+      expect(hardenEscapePath(name)).toBe(name);
+    }
+  });
+
   it("finds invisible, control and bidirectional characters and escapes them", () => {
     const spoof = `invoice${RLO}fdp.exe`;
     expect(hardenOddPathName(spoof)).toBe(true);

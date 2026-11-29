@@ -94,4 +94,43 @@ describe("the handoff list's odd names and forms", () => {
     expect(screen.getByTestId("handoff-left-out").textContent).toContain("invoice\\u{202E}fdp.sh");
     expect(screen.getByTestId("handoff-left-out").textContent).toContain(".envrc");
   });
+
+  it("shows no-break spaces, combining marks, tags and variation selectors escaped (nit 10)", () => {
+    const names = [
+      `my${String.fromCharCode(0x00a0)}notes.txt`,
+      `cafe${String.fromCharCode(0x0301)}.md`,
+      `run${String.fromCodePoint(0xe0041)}.sh`,
+      `a${String.fromCharCode(0xfe0f)}.txt`,
+    ];
+    const odd: HardenHandoffChanges = {
+      ...listing,
+      files: names.map((path) => ({
+        path,
+        from: null,
+        kind: "untracked",
+        form: "file",
+        credential: false,
+        oddName: true,
+      })),
+    };
+    expect(defaultTicks(odd).size).toBe(0);
+    render(
+      <HandoffChangesList
+        changes={odd}
+        ticked={defaultTicks(odd)}
+        onToggle={() => undefined}
+        disabled={false}
+      />,
+    );
+    const text = screen.getByTestId("handoff-changes").textContent ?? "";
+    for (const shown of [
+      "my\\u{00A0}notes.txt",
+      "cafe\\u{0301}.md",
+      "run\\u{E0041}.sh",
+      "a\\u{FE0F}.txt",
+    ]) {
+      expect(text).toContain(shown);
+    }
+    for (const name of names) expect(text).not.toContain(name);
+  });
 });

@@ -118,8 +118,9 @@ export const HardenHandoffChange = HardenRunnerChange.extend({
    */
   credential: z.boolean(),
   /**
-   * Its name (or a rename's old name) has a control, invisible or bidirectional-text character,
-   * which could make it look like another name: the dialog shows it escaped
+   * Its name (or a rename's old name) has a control, invisible or bidirectional-text character, a
+   * space other than the plain one, or a combining mark, which could make it look like another
+   * name: the dialog shows it escaped
    * (`hardenEscapePath`), and like a credential-looking file it is committed only when ticked on
    * its own (`includeCredentials`).
    */
@@ -132,7 +133,8 @@ export type HardenHandoffChange = z.infer<typeof HardenHandoffChange>;
  * code point: C0 and C1 controls and DEL, the soft hyphen, the Arabic letter mark, Hangul fillers,
  * the Mongolian vowel separator, zero-width characters and direction marks, the line and
  * paragraph separators and bidirectional embeddings and overrides, the word joiner and invisible
- * operators and isolates, the byte-order mark, and the interlinear annotation characters.
+ * operators and isolates, the byte-order mark, the interlinear annotation characters, and the tag
+ * characters (U+E0000-U+E007F, invisible).
  */
 const ODD_NAME_RANGES: readonly (readonly [number, number])[] = [
   [0x0000, 0x001f],
@@ -148,10 +150,20 @@ const ODD_NAME_RANGES: readonly (readonly [number, number])[] = [
   [0xfeff, 0xfeff],
   [0xffa0, 0xffa0],
   [0xfff9, 0xfffb],
+  [0xe0000, 0xe007f],
 ];
+
+/**
+ * More look-alikes (final review, nit 10): every space other than the plain one (the no-break
+ * spaces U+00A0, U+2007 and U+202F among them), and the combining and enclosing marks, which
+ * include both blocks of variation selectors (U+FE00-U+FE0F, U+E0100-U+E01EF) and let a
+ * decomposed name look exactly like a composed one.
+ */
+const ODD_NAME_CLASSES = /[\p{Zs}\p{Mn}\p{Me}]/u;
 
 function oddChar(ch: string): boolean {
   const code = ch.codePointAt(0) ?? 0;
+  if (code !== 0x20 && ODD_NAME_CLASSES.test(ch)) return true;
   return ODD_NAME_RANGES.some(([low, high]) => code >= low && code <= high);
 }
 
@@ -231,7 +243,11 @@ export type HardenHandoffResult = z.infer<typeof HardenHandoffResult>;
  * through `HardenRunnerCommands`): `harden.git.changes` lists every uncommitted path with a
  * fingerprint of the paths, their states and their contents; `harden.git.wip` lists again, refuses
  * with `changes_changed` unless the fingerprint still matches, and commits exactly `paths` (a
- * rename's old path with it), literal paths only, and checks the commit holds no other path.
+ * rename's old path with it), literal paths only, and checks the commit holds no other path and
+ * that every ticked file's blob is its bytes as they are on disk (`wip_converted` otherwise, the
+ * commit undone); a ticked file a git filter of the repository's applies to is refused before
+ * anything is staged (`wip_filtered`). No filter driver of the repository's runs for any of the
+ * three (each is set empty for that one git process).
  * `harden.git.handoffPush` is the handoff's push of a session on this computer (the home runner
  * only: the server refuses it for any other runner, whose pushes go through the push rule). Every
  * git process of these three runs with no hook of the repository's (an empty hooks path), so no
@@ -339,13 +355,17 @@ export const HARDEN_HANDOFF_TEXT = {
   changesChanged: "The files changed since they were listed: check the list again.",
   credentialLeftOut: "Looks like a credential file: left out unless you tick it.",
   oddNameLeftOut:
-    "Its name has invisible or control characters (shown escaped): left out unless you tick it.",
+    "Its name has invisible, control or look-alike characters (shown escaped): left out unless you tick it.",
   symlink: "A symbolic link: the commit takes the link, not the file it points at.",
   submodule: "A submodule: only the commit it points at is committed, not its files.",
   repository:
     "A folder that is a git repository of its own: only its commit id is committed, not its files.",
   leftOutStay:
-    "Files you leave out stay uncommitted in this session's workspace, which is then kept rather than deleted. The commit holds exactly the ticked files; no git hook of the repository runs for it (commit or push).",
+    "Files you leave out stay uncommitted in this session's workspace, which is then kept rather than deleted. The commit holds the ticked paths and nothing else, each file with its bytes as they are on disk; no git hook or filter of the repository runs for it (commit or push), and a ticked file the repository's git filter or line-ending conversion would change is refused.",
+  wipFiltered:
+    "has a git filter of the repository's (a filter= attribute with a filter driver in the git config), which could put other content into the commit, so nothing was committed or pushed. Commit it in the session itself, or leave it out.",
+  wipConverted:
+    "would have been committed with other bytes than it has on disk (a line-ending, ident or encoding conversion of the repository's), so the wip: commit was undone and nothing was pushed. Commit it in the session itself, or leave it out.",
   bookUnreadable:
     "The handoffs file (harden-handoffs.json in the app's home) couldn't be read, so no handoff starts and every session it names is held read-only until it is fixed or removed on the computer running the app and the app is restarted.",
   abandoned:

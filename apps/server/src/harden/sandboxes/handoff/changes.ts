@@ -19,8 +19,35 @@ import { type RunnerPort, runnerErrorCode } from "../../../services/runner-port"
  * name (`id_ed25519_sk`), which that list names one by one.
  */
 
-/** A private key named like ssh-keygen's output (`id_<type>`), not its `.pub`. */
-const SSH_KEY_NAME = /^id_[a-z0-9_-]+$/i;
+/**
+ * A private key named like ssh-keygen's output (`id_<type>`), not its `.pub`, or a backup of one
+ * (`id_rsa.bak`, `id_rsa~`); a source file such as `id_generator.ts` isn't one.
+ */
+const SSH_KEY_NAME = /^id_[a-z0-9_-]+(\.(bak|old|orig|backup|save|copy|tmp|\d+))*~*$/i;
+
+/** An example or template, left unmarked as `.env.example` is (`.env-example`, `.dev.vars.sample`). */
+const SAFE_SUFFIX = /[-_.](example|sample|template|dist|defaults)$/i;
+
+/**
+ * Credential names the review's probes still missed (final review, nit 10), in any folder and
+ * any case, examples and templates excepted: `.env` spelled with another separator or an editor's
+ * backup mark (`.env-local`, `.env_production`, `.env~`), `env.local` and its kind, Cloudflare's
+ * `.dev.vars`, kube configs by name, `*-key.json` and `key.json`, Google's `client_secret_*.json`,
+ * and `secrets.*` and `credentials.*` in config formats (never source code: `secrets.ts` stays
+ * unmarked, and so does Rails' encrypted `credentials.yml.enc`).
+ */
+const ENV_LIKE_NAMES = [
+  /^\.env[-_~]/i,
+  /^env[-_.](local|dev|development|prod|production|stage|staging|test|secrets?)$/i,
+  /^\.dev\.vars(\..+)?$/i,
+];
+const MORE_CONFIG_NAMES = [
+  /^kubeconfig([-_][a-z0-9_-]+)?(\.(ya?ml|json|conf))?$/i,
+  /(^|[-_.])key\.json$/i,
+  /^client[-_]secrets?([-_.].*)?\.json$/i,
+  /^secrets?\.(json|ya?ml|toml|ini|conf|cfg|properties|txt)$/i,
+  /^credentials?\.(ya?ml|toml|ini|conf|cfg|properties|xml|txt)$/i,
+];
 
 /**
  * More credential-looking names (final review of the fixes, minor 9), in any folder and any
@@ -56,6 +83,10 @@ export function hardenLooksLikeCredential(path: string): boolean {
   const base = normal.split("/").pop() ?? "";
   if (SSH_KEY_NAME.test(base)) return true;
   if (KUBE_CONFIG.test(normal)) return true;
+  if (MORE_CONFIG_NAMES.some((pattern) => pattern.test(base))) return true;
+  if (ENV_LIKE_NAMES.some((pattern) => pattern.test(base))) {
+    return !SAFE_SUFFIX.test(base.replace(/~+$/, ""));
+  }
   return MORE_CREDENTIAL_NAMES.some((pattern) => pattern.test(base));
 }
 
@@ -126,7 +157,7 @@ export function confirmedPaths(changes: HardenHandoffChanges, req: StartHardenHa
     }
     if (change.oddName && !ticked.has(path)) {
       throw badRequest(
-        `${hardenEscapePath(path)} has invisible or control characters in its name: it is committed only when ticked on its own`,
+        `${hardenEscapePath(path)} has invisible, control or look-alike characters in its name: it is committed only when ticked on its own`,
         "credential_unconfirmed",
       );
     }
@@ -151,8 +182,14 @@ export async function commitConfirmed(
     );
     return done.commit;
   } catch (error) {
-    if (runnerErrorCode(error) === "changes_changed") {
+    const code = runnerErrorCode(error);
+    if (code === "changes_changed") {
       throw conflict(HARDEN_HANDOFF_TEXT.changesChanged, "changes_changed");
+    }
+    // A repository filter or conversion on a ticked file (N4): the runner names the file, and
+    // the dialog shows why nothing was committed.
+    if (code === "wip_filtered" || code === "wip_converted") {
+      throw conflict(errorMessage(error), code);
     }
     throw new ServiceError(
       502,

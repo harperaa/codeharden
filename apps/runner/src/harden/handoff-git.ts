@@ -5,14 +5,23 @@ import { devNull } from "node:os";
 import { join } from "node:path";
 import {
   HARDEN_HANDOFF_CHANGES_MAX,
+  HARDEN_HANDOFF_TEXT,
   type HardenHandoffChangeKind,
   type HardenHandoffPathForm,
   type HardenRunnerChange,
+  hardenEscapePath,
   type RunnerCommandOf,
   type RunnerCommandResult,
 } from "@codeden/contracts";
 import { CommandError } from "../errors";
-import { git, gitText, splitNul } from "../git/exec";
+import { type GitOptions, git, splitNul } from "../git/exec";
+import {
+  mismatchedBlob,
+  readCommitted,
+  readFilters,
+  refuseFiltered,
+  regularFiles,
+} from "./handoff-filters";
 
 /**
  * A handoff's `wip:` commit and push (`docs/codeharden-cloud-sandboxes.md` C10, final review
@@ -31,7 +40,8 @@ import { git, gitText, splitNul } from "../git/exec";
  * of the fixes, minor 7): `--no-verify` skips only `pre-commit` and `commit-msg`, and a
  * `prepare-commit-msg`, `post-commit`, `post-index-change`, `reference-transaction` or `pre-push`
  * hook, or a `core.fsmonitor` command, could otherwise add files to the commit or act on the
- * app's behalf.
+ * app's behalf. No filter driver of the repository's runs either, and the commit holds each
+ * ticked file's bytes as they are on disk or is undone (minor N4, `./handoff-filters`).
  */
 
 const COMMIT_MS = 5 * 60_000;
@@ -40,8 +50,10 @@ const PUSH_MS = 5 * 60_000;
 /** No hook and no file-system monitor of the repository's runs for this one git process. */
 const NO_HOOKS = ["-c", `core.hooksPath=${devNull}`, "-c", "core.fsmonitor=false"];
 
-const quiet = (cwd: string, args: string[], opts?: Parameters<typeof git>[2]) =>
+const quiet = (cwd: string, args: string[], opts?: GitOptions) =>
   git(cwd, [...NO_HOOKS, ...args], opts);
+
+type Run = typeof quiet;
 
 /** A file's content state for the fingerprint: its bytes' hash (read by stream), a link's target. */
 async function contentOf(top: string, path: string): Promise<string> {
@@ -85,6 +97,10 @@ interface Listed {
   files: HardenRunnerChange[];
   truncated: boolean;
   fingerprint: string;
+  /** Git for this repository with no hook and no filter driver of its own. */
+  run: Run;
+  /** The repository's filter drivers (`./handoff-filters`). */
+  drivers: Set<string>;
 }
 
 /** Every uncommitted path of the repository `cwd` is in, relative to its top folder. */
@@ -92,7 +108,11 @@ async function list(cwd: string): Promise<Listed> {
   const top = (
     await quiet(cwd, ["rev-parse", "--show-toplevel"]).then((r) => r.stdout.toString("utf8"))
   ).trim();
-  const out = await quiet(top, ["status", "--porcelain=v2", "-z", "--untracked-files=all"]);
+  // Read before anything else: `status` itself runs a clean filter on a file it re-reads.
+  const filters = await readFilters(top, quiet);
+  const run: Run = (dir, args, opts) =>
+    quiet(dir, args, { ...opts, env: { ...filters.env, ...opts?.env } });
+  const out = await run(top, ["status", "--porcelain=v2", "-z", "--untracked-files=all"]);
   const fields = splitNul(out.stdout);
   const all: { change: HardenRunnerChange; line: string }[] = [];
   for (let i = 0; i < fields.length; i++) {
@@ -154,6 +174,8 @@ async function list(cwd: string): Promise<Listed> {
     files: all.slice(0, HARDEN_HANDOFF_CHANGES_MAX).map((a) => a.change),
     truncated,
     fingerprint: hash.digest("hex"),
+    run,
+    drivers: filters.drivers,
   };
 }
 
@@ -201,15 +223,19 @@ export async function hardenGitWip(
   for (const path of spec) {
     if ((await contentOf(now.top, path)) !== "absent") present.push(path);
   }
+  const { run } = now;
+  // A ticked file a repository filter applies to is refused before anything is staged (N4).
+  const files = await regularFiles(now.top, present);
+  await refuseFiltered(now.top, run, now.drivers, files);
   if (present.length > 0) {
-    await quiet(now.top, ["--literal-pathspecs", "add", "-A", ...PATHSPEC_STDIN], {
+    await run(now.top, ["--literal-pathspecs", "add", "-A", ...PATHSPEC_STDIN], {
       input: pathspecInput(present),
     });
   }
-  const before = await quiet(now.top, ["rev-parse", "--verify", "-q", "HEAD"], {
+  const before = await run(now.top, ["rev-parse", "--verify", "-q", "HEAD"], {
     okCodes: [0, 1],
   }).then((r) => (r.code === 0 ? r.stdout.toString("utf8").trim() : null));
-  await quiet(
+  await run(
     now.top,
     [
       "--literal-pathspecs",
@@ -223,26 +249,32 @@ export async function hardenGitWip(
     ],
     { input: pathspecInput(spec), timeoutMs: COMMIT_MS },
   );
-  const commit = await gitText(now.top, ["rev-parse", "HEAD"]);
+  const commit = (await run(now.top, ["rev-parse", "HEAD"])).stdout.toString("utf8").trim();
+  const undo = async () => {
+    if (before) await run(now.top, ["reset", "--soft", before]);
+    else await run(now.top, ["update-ref", "-d", "HEAD"]);
+  };
   // The commit holds the confirmed paths and nothing else, or it is undone and refused.
-  const tree = await quiet(now.top, [
-    "diff-tree",
-    "--no-commit-id",
-    "--name-only",
-    "-r",
-    "-z",
-    "--root",
-    "--no-renames",
-    commit,
-  ]);
+  const changed = await readCommitted(now.top, run, commit);
   const allowed = new Set(spec.map(bare));
-  const extra = splitNul(tree.stdout).filter((p) => p && !allowed.has(bare(p)));
-  const parent = await quiet(now.top, ["rev-parse", "--verify", "-q", `${commit}^`], {
+  const extra = [...changed.keys()].filter((p) => p && !allowed.has(bare(p)));
+  const parent = await run(now.top, ["rev-parse", "--verify", "-q", `${commit}^`], {
     okCodes: [0, 1],
   }).then((r) => (r.code === 0 ? r.stdout.toString("utf8").trim() : null));
+  // And each ticked file's blob is its bytes on disk (N4); links and submodules aren't files.
+  const mismatch =
+    extra.length > 0 || parent !== before
+      ? null
+      : await mismatchedBlob(now.top, run, commit, changed, files);
+  if (mismatch !== null) {
+    await undo();
+    throw new CommandError(
+      "wip_converted",
+      `${hardenEscapePath(mismatch)} ${HARDEN_HANDOFF_TEXT.wipConverted}`,
+    );
+  }
   if (extra.length > 0 || parent !== before) {
-    if (before) await quiet(now.top, ["reset", "--soft", before]);
-    else await quiet(now.top, ["update-ref", "-d", "HEAD"]);
+    await undo();
     throw new CommandError(
       "wip_unexpected",
       extra.length > 0
