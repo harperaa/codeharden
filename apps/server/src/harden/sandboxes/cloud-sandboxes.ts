@@ -3,6 +3,7 @@ import {
   type CloudBackendId,
   type CloudBackendSettings,
   CODEDEN_VERSION,
+  type HardenSandboxProjectSettings,
   hardenSandboxRefFor,
   type Project,
   type ProviderInfo,
@@ -19,6 +20,7 @@ import { asBackendStatus, type CloudExecutionBackend } from "./backend";
 import type { SandboxCapacity } from "./capacity";
 import { reattachCloud, releaseCloud } from "./cloud-paths";
 import type { ComputeLedgerDb } from "./ledger-db";
+import { sandboxNetwork } from "./network";
 import type { BackendReadiness } from "./readiness";
 import type { CloudBackends } from "./registry";
 import { assertSignedIn, type ProviderSignIn } from "./sign-in/credentials";
@@ -41,8 +43,10 @@ export interface CloudSandboxesDeps {
   capacity: SandboxCapacity;
   /** Provider credentials for sandboxes: whether a provider may start in one (C6). */
   signIn: ProviderSignIn;
-  /** A backend's settings (its concurrency cap). */
+  /** A backend's settings (its concurrency cap, its network). */
   settings: (backend: CloudExecutionBackend) => CloudBackendSettings;
+  /** A project's overrides (its network). */
+  projectSettings?: (projectId: string) => Pick<HardenSandboxProjectSettings, "network">;
   /** The compute ledger's file: the sandboxes the lifecycle stopped on purpose. */
   ledgerDb: ComputeLedgerDb;
   fake: boolean;
@@ -259,15 +263,18 @@ export class CloudSandboxes {
     const limits = this.deps.limits ?? DEFAULT_SANDBOX_LIMITS;
     const recordId = `${session.id.slice(0, 8)}-${randomBytes(3).toString("hex")}`;
     const since = Date.now();
-    const ref = await backend.provision({
-      recordId,
-      sessionId: session.id,
-      projectId: project.id,
-      image,
-      cpus: limits.cpus,
-      memoryMb: limits.memoryMb,
-      fake: this.deps.fake,
-    });
+    const ref = await backend.provision(
+      {
+        recordId,
+        sessionId: session.id,
+        projectId: project.id,
+        image,
+        cpus: limits.cpus,
+        memoryMb: limits.memoryMb,
+        fake: this.deps.fake,
+      },
+      { network: this.networkFor(backend, session, project) },
+    );
     try {
       const client = this.addRunner(backend, recordId, ref, {
         sessionId: session.id,
@@ -302,6 +309,15 @@ export class CloudSandboxes {
       await backend.remove(ref).catch(() => undefined);
       throw error;
     }
+  }
+
+  /** A session's sandbox network (§9.3): its project's switch, else its backend's. */
+  networkFor(backend: CloudExecutionBackend, session: Session, project: Project) {
+    return sandboxNetwork(
+      this.deps.settings(backend),
+      this.deps.projectSettings?.(project.id) ?? { network: null },
+      session.provider,
+    );
   }
 
   /** Put the sandbox's runner in the hub, linked through the backend (not started yet). */

@@ -1,10 +1,13 @@
 import {
+  CloudBackendId,
   DeleteHardenSandbox,
   type DeleteHardenSandboxResult,
   type HardenLiveSandboxes,
+  type HardenPrepareStatus,
   type HardenSandboxBackendStatus,
   type HardenSandboxesSettingsView,
   type HardenSandboxesStatus,
+  PrepareHardenSandboxBackend,
   SetHardenSandboxCredential,
   SetHardenSandboxesSettings,
   StopHardenSandbox,
@@ -80,6 +83,14 @@ export function hardenSandboxRoutes(s: AppServices) {
     .get("/status", async (c) => c.json<HardenSandboxesStatus>(await page().settings.status()))
     .post("/test", jsonBody(TestHardenSandboxBackend), async (c) =>
       c.json<HardenSandboxBackendStatus>(await page().settings.test(c.req.valid("json").backend)),
+    )
+    .get("/prepare", async (c) => {
+      const backend = CloudBackendId.safeParse(c.req.query("backend"));
+      if (!backend.success) throw new ServiceError(400, "bad_request", "Which backend?");
+      return c.json<HardenPrepareStatus>(await page().settings.prepareStatus(backend.data));
+    })
+    .post("/prepare", jsonBody(PrepareHardenSandboxBackend), async (c) =>
+      c.json<HardenPrepareStatus>(await page().settings.prepare(c.req.valid("json").backend)),
     )
     .get("/sandboxes", async (c) =>
       c.json<HardenLiveSandboxes>(await page().live.list(isRemoteRequest(c))),

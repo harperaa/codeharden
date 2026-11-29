@@ -85,6 +85,15 @@ export class HardenSandboxesStore {
     this.write();
   }
 
+  /** Replace a backend's snapshot list (one per region: the driver drops the one it replaced). */
+  setSnapshots(id: CloudBackendId, snapshots: CloudRunnerSnapshot[]): void {
+    this.value = HardenSandboxesSettings.parse({
+      ...this.value,
+      snapshots: { ...this.value.snapshots, [id]: snapshots },
+    });
+    this.write();
+  }
+
   private write(): void {
     writeJsonFile(this.file, this.value, 0o600);
     try {

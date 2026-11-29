@@ -35,5 +35,10 @@ export const CloudBackendStatus = z.object({
   reason: z.string().nullable(),
   /** What the user can do about it; null when there is nothing to do. */
   fix: z.string().nullable(),
+  /**
+   * What the check found about the account, safe to show: the plan and its run cap, e.g. "Pro
+   * plan: runs up to 24 h". Absent when the backend can't say.
+   */
+  detail: z.string().max(500).nullable().optional(),
 });
 export type CloudBackendStatus = z.infer<typeof CloudBackendStatus>;

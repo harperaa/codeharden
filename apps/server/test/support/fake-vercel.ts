@@ -1,0 +1,394 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { parseArgs } from "node:util";
+import { RunnerBackendId } from "@codeden/contracts";
+import { startRunner } from "@codeden/runner";
+import { runRunnerLink } from "@codeden/runner/link";
+import type {
+  VercelClient,
+  VercelCommand,
+  VercelCreateParams,
+  VercelCredential,
+  VercelLogLine,
+  VercelPlan,
+  VercelRun,
+  VercelRunParams,
+  VercelSandbox,
+  VercelSnapshotInfo,
+  VercelStatus,
+} from "../../src/harden/sandboxes/drivers/vercel/port";
+import { VERCEL_RUNNER_HOME } from "../../src/harden/sandboxes/drivers/vercel/recipe";
+
+/**
+ * A scripted `@vercel/sandbox` for the Vercel driver's tests (phase C7): no network, no account.
+ * It keeps sandboxes, their runs and snapshots in memory, records every call with what it was
+ * given (so a test can grep them for the token), and runs two commands for real, in process: the
+ * runner (`codeden-runner --home …`, a `startRunner` with a home of its own per sandbox) and the
+ * link (`codeden runner-link`, its own code over pipes, stdin fed by `writeStdin`, output read
+ * back through `logs()`). Anything else "runs" and exits 0.
+ */
+
+type Runner = Awaited<ReturnType<typeof startRunner>>;
+
+export interface FakeVercelCommand extends VercelCommand {
+  readonly cmd: string;
+  readonly args: string[];
+  readonly sudo: boolean;
+  /** Each `writeStdin` request's data, in order. */
+  readonly writes: string[];
+  killed: boolean;
+  ended: boolean;
+}
+
+interface Box {
+  name: string;
+  status: VercelStatus;
+  params: VercelCreateParams;
+  createdAt: number;
+  runStartedAt: number | null;
+  expiresAt: number | null;
+  runs: VercelRun[];
+  commands: Map<string, FakeVercelCommand>;
+  files: Map<string, Uint8Array>;
+  runner: Runner | null;
+  dir: string;
+  /** Snapshots taken of it. */
+  snapshots: string[];
+}
+
+export class FakeVercel {
+  readonly boxes = new Map<string, Box>();
+  readonly snapshots = new Map<string, VercelSnapshotInfo & { sandbox: string }>();
+  /** Every call: its name and the JSON of what it was given. */
+  readonly calls: { op: string; args: string }[] = [];
+  /** The credentials each client was made with (never shown back, only checked). */
+  readonly credentials: VercelCredential[] = [];
+  plan: VercelPlan = "pro";
+  /** Calls to fail with HTTP 429 before answering, by op. */
+  readonly rateLimited = new Map<string, number>();
+  /** The next `writeStdin` of a link fails (a write that broke for good). */
+  failNextWrite = false;
+  /** Gate each `writeStdin` until a test lets it through (to see batching). */
+  holdWrites: Array<() => void> | null = null;
+  now: () => number = () => Date.now();
+  private ids = 0;
+
+  constructor(private readonly root: string) {}
+
+  /** The factory the driver gets (`vercelDriverSeam.clients`). */
+  readonly clients = async (credential: VercelCredential): Promise<VercelClient> => {
+    this.credentials.push(credential);
+    return this.client();
+  };
+
+  /** Refuse every call with this HTTP status (401: a bad token), and this message. */
+  refuse: { status: number; message: string } | null = null;
+
+  private record(op: string, args: unknown = null) {
+    this.calls.push({ op, args: JSON.stringify(args ?? null) });
+    if (this.refuse) {
+      throw Object.assign(new Error(this.refuse.message), {
+        response: { status: this.refuse.status },
+      });
+    }
+    const left = this.rateLimited.get(op) ?? 0;
+    if (left > 0) {
+      this.rateLimited.set(op, left - 1);
+      throw Object.assign(new Error("Too Many Requests"), { response: { status: 429 } });
+    }
+  }
+
+  private id(prefix: string): string {
+    this.ids += 1;
+    return `${prefix}_${this.ids}`;
+  }
+
+  /** Stop a sandbox's run as Vercel would (its timeout, or a request): processes end. */
+  async halt(name: string, reason = "requested"): Promise<void> {
+    const box = this.boxes.get(name);
+    if (!box || box.status !== "running") return;
+    for (const cmd of box.commands.values()) cmd.kill("SIGKILL");
+    const runner = box.runner;
+    box.runner = null;
+    await runner?.close().catch(() => undefined);
+    const startedAt = box.runStartedAt ?? this.now();
+    box.runs.push({
+      id: this.id("sess"),
+      status: "stopped",
+      region: box.params.region,
+      vcpus: box.params.vcpus,
+      memoryMb: box.params.vcpus * 2048,
+      startedAt,
+      stoppedAt: this.now(),
+      durationMs: this.now() - startedAt,
+      activeCpuMs: Math.round((this.now() - startedAt) / 10),
+      ingressBytes: 1000,
+      egressBytes: 2000,
+      stopReason: reason,
+    });
+    box.status = "stopped";
+    box.runStartedAt = null;
+    box.expiresAt = null;
+  }
+
+  /** Every process of every sandbox ends (the test's clean-up). */
+  async close(): Promise<void> {
+    for (const name of this.boxes.keys()) await this.halt(name);
+  }
+
+  private client(): VercelClient {
+    return {
+      create: async (params) => {
+        this.record("create", params);
+        const at = this.now();
+        const box: Box = {
+          name: params.name,
+          status: "running",
+          params,
+          createdAt: at,
+          runStartedAt: at,
+          expiresAt: at + params.timeoutMs,
+          runs: [],
+          commands: new Map(),
+          files: new Map(),
+          runner: null,
+          dir: join(this.root, params.name),
+          snapshots: [],
+        };
+        mkdirSync(box.dir, { recursive: true });
+        this.boxes.set(params.name, box);
+        return this.sandbox(box);
+      },
+      get: async (name) => {
+        this.record("get", { name });
+        const box = this.boxes.get(name);
+        return box ? this.sandbox(box) : null;
+      },
+      resume: async (name) => {
+        this.record("resume", { name });
+        const box = this.boxes.get(name);
+        if (!box) throw Object.assign(new Error("not found"), { response: { status: 404 } });
+        if (box.status !== "running") {
+          box.status = "running";
+          box.runStartedAt = this.now();
+          box.expiresAt = this.now() + box.params.timeoutMs;
+        }
+        return this.sandbox(box);
+      },
+      list: async (tag) => {
+        this.record("list", tag);
+        return [...this.boxes.values()]
+          .filter((b) => b.params.tags[tag.key] === tag.value)
+          .map((b) => this.info(b));
+      },
+      snapshot: async (id) => {
+        this.record("snapshot.get", { id });
+        const snap = this.snapshots.get(id);
+        return snap ? { ...snap } : null;
+      },
+      deleteSnapshot: async (id) => {
+        this.record("snapshot.delete", { id });
+        this.snapshots.delete(id);
+      },
+      plan: async () => {
+        this.record("plan");
+        return this.plan;
+      },
+    };
+  }
+
+  private info(box: Box) {
+    const totals = box.runs.reduce(
+      (t, r) => ({
+        cpu: t.cpu + (r.activeCpuMs ?? 0),
+        wall: t.wall + (r.durationMs ?? 0),
+        rx: t.rx + (r.ingressBytes ?? 0),
+        tx: t.tx + (r.egressBytes ?? 0),
+      }),
+      { cpu: 0, wall: 0, rx: 0, tx: 0 },
+    );
+    return {
+      name: box.name,
+      status: box.status,
+      region: box.params.region,
+      vcpus: box.params.vcpus,
+      memoryMb: box.params.vcpus * 2048,
+      createdAt: box.createdAt,
+      statusUpdatedAt: box.runStartedAt,
+      expiresAt: box.expiresAt,
+      tags: { ...box.params.tags },
+      totalActiveCpuMs: totals.cpu,
+      totalDurationMs: totals.wall,
+      totalIngressBytes: totals.rx,
+      totalEgressBytes: totals.tx,
+    };
+  }
+
+  private sandbox(box: Box): VercelSandbox {
+    return {
+      ...this.info(box),
+      runCommand: async (params) => this.run(box, params),
+      getCommand: async (cmdId) => {
+        this.record("command.get", { name: box.name, cmdId });
+        const cmd = box.commands.get(cmdId);
+        if (!cmd) throw Object.assign(new Error("no such command"), { response: { status: 404 } });
+        return cmd;
+      },
+      writeFiles: async (files) => {
+        this.record(
+          "writeFiles",
+          files.map((f) => ({ path: f.path, bytes: f.content.length })),
+        );
+        for (const f of files) box.files.set(f.path, f.content);
+      },
+      stop: async () => {
+        this.record("stop", { name: box.name });
+        await this.halt(box.name);
+      },
+      delete: async (opts) => {
+        this.record("delete", { name: box.name, ...opts });
+        await this.halt(box.name);
+        if (opts.snapshots) for (const id of box.snapshots) this.snapshots.delete(id);
+        this.boxes.delete(box.name);
+      },
+      extendTimeout: async (ms) => {
+        this.record("extendTimeout", { name: box.name, ms });
+        if (box.expiresAt !== null) box.expiresAt += ms;
+      },
+      snapshot: async (expirationMs) => {
+        this.record("snapshot", { name: box.name, expirationMs });
+        await this.halt(box.name, "snapshot");
+        const id = this.id("snap");
+        box.snapshots.push(id);
+        this.snapshots.set(id, {
+          id,
+          sandbox: box.name,
+          status: "created",
+          sizeBytes: 1_500_000_000,
+          expiresAt: this.now() + expirationMs,
+          region: box.params.region,
+        });
+        return { snapshotId: id, sizeBytes: 1_500_000_000 };
+      },
+      runs: async () => {
+        this.record("runs", { name: box.name });
+        return box.runs.map((r) => ({ ...r }));
+      },
+    };
+  }
+
+  /** The sandbox's directory a path inside it maps to (the runner's home). */
+  private local(box: Box, path: string | undefined): string {
+    return path === VERCEL_RUNNER_HOME ? join(box.dir, "home") : join(box.dir, "other");
+  }
+
+  private async run(box: Box, params: VercelRunParams): Promise<FakeVercelCommand> {
+    this.record("runCommand", params);
+    if (box.status !== "running") {
+      throw new Error(`the scripted sandbox ${box.name} isn't running (the SDK would resume it)`);
+    }
+    const cmdId = this.id("cmd");
+    const out = new PassThrough({ objectMode: true });
+    const done: { code: number | null; resolve: (code: number) => void } = {
+      code: null,
+      resolve: () => undefined,
+    };
+    const exited = new Promise<number>((resolve) => {
+      done.resolve = resolve;
+    });
+    const stdin = new PassThrough();
+    const abort = new AbortController();
+    const fake = this;
+    const command: FakeVercelCommand = {
+      cmdId,
+      cmd: params.cmd,
+      args: params.args,
+      sudo: params.sudo ?? false,
+      writes: [],
+      killed: false,
+      ended: false,
+      async writeStdin(data) {
+        fake.record("writeStdin", { cmdId, bytes: data.length });
+        if (fake.holdWrites) await new Promise<void>((r) => fake.holdWrites?.push(r));
+        if (fake.failNextWrite) {
+          fake.failNextWrite = false;
+          throw new Error("stdin write failed");
+        }
+        if (command.ended) throw new Error("the command has exited");
+        command.writes.push(data);
+        stdin.write(data);
+      },
+      async closeStdin() {
+        stdin.end();
+      },
+      async kill() {
+        if (command.ended) return;
+        command.killed = true;
+        abort.abort();
+        end(137);
+      },
+      async *logs(signal) {
+        const iterator = out[Symbol.asyncIterator]();
+        while (!signal.aborted) {
+          const next = await iterator.next();
+          if (next.done) return;
+          yield next.value as VercelLogLine;
+        }
+      },
+      async wait() {
+        return { exitCode: await exited };
+      },
+    };
+    const end = (code: number) => {
+      if (command.ended) return;
+      command.ended = true;
+      out.end();
+      done.resolve(code);
+    };
+    box.commands.set(cmdId, command);
+    const home = this.local(box, params.args[params.args.indexOf("--home") + 1]);
+    if (params.cmd === "codeden-runner") {
+      const { values } = parseArgs({
+        args: params.args,
+        options: {
+          home: { type: "string" },
+          backend: { type: "string" },
+          fake: { type: "boolean", default: false },
+          "no-builtin": { type: "boolean", default: false },
+        },
+      });
+      mkdirSync(home, { recursive: true });
+      box.runner ??= await startRunner({
+        home,
+        backend: RunnerBackendId.parse(values.backend),
+        enableFakeProvider: values.fake,
+        builtinProviders: !values["no-builtin"],
+        hardenUserHome: join(box.dir, "user"),
+        log: () => undefined,
+      });
+    } else if (params.cmd === "codeden" && params.args[0] === "runner-link") {
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      stdout.on("data", (chunk: Buffer) => out.write({ stream: "stdout", data: chunk.toString() }));
+      stderr.on("data", (chunk: Buffer) => out.write({ stream: "stderr", data: chunk.toString() }));
+      void runRunnerLink({ home, stdin, stdout, stderr, signal: abort.signal }).then((code) =>
+        end(code),
+      );
+    } else if (params.cmd === "cat") {
+      // Echoes its stdin back as output, until killed: a link with no runner behind it.
+      stdin.on("data", (chunk: Buffer) => out.write({ stream: "stdout", data: chunk.toString() }));
+    } else {
+      setImmediate(() => {
+        out.write({ stream: "stdout", data: "step: done\n" });
+        end(0);
+      });
+    }
+    return command;
+  }
+
+  /** The commands of a sandbox, oldest first. */
+  commandsOf(name: string): FakeVercelCommand[] {
+    return [...(this.boxes.get(name)?.commands.values() ?? [])];
+  }
+}

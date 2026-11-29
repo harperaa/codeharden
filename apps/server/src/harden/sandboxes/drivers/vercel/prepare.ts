@@ -1,0 +1,126 @@
+import { randomBytes } from "node:crypto";
+import { VERCEL_RUNNER_BASE_IMAGE } from "@codeden/contracts";
+import type { VercelClient, VercelSandbox } from "./port";
+import { type RecipeFile, VERCEL_UPLOAD_DIR } from "./recipe";
+
+/** How long a runner snapshot lasts after its last use: under the 14 days after which Vercel removes a sandbox it can't resume. */
+export const RUNNER_SNAPSHOT_EXPIRATION_MS = 10 * 24 * 3_600_000;
+
+/** The builder's tag: not the install's label, so the sweep never takes it for an orphan. */
+export const BUILDER_TAG = "codeharden.builder";
+
+/** How long the builder may run (the install takes a few minutes). */
+const BUILDER_TIMEOUT_MS = 30 * 60_000;
+
+/** At most this much per `writeFiles` request. */
+const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+
+/** A progress line: one line of text, bounded. */
+function line(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
+export interface PrepareInput {
+  client: VercelClient;
+  region: string;
+  installId: string;
+  files: RecipeFile[];
+  digest: string;
+  progress: (line: string) => void;
+  /** Cleans a line of anything secret before it is shown (the driver's scrub). */
+  scrub: (text: string) => string;
+}
+
+/**
+ * Make the runner snapshot (`docs/codeharden-cloud-sandboxes.md` §5.4): a builder sandbox from the
+ * managed Node 24 image with the network open (it installs from the OS archive and npm), the
+ * bundle uploaded, the install script run as root, then `snapshot()` (which stops the builder)
+ * and the builder deleted without its snapshots. The builder is removed whatever happens.
+ */
+export async function prepareRunnerSnapshot(
+  input: PrepareInput,
+): Promise<{ snapshotId: string; sizeBytes: number | null }> {
+  const { client, progress } = input;
+  const name = `ch-build-${input.digest.slice(0, 8)}-${randomBytes(3).toString("hex")}`;
+  progress(`Making a builder sandbox from ${VERCEL_RUNNER_BASE_IMAGE} in ${input.region}`);
+  const builder = await client.create({
+    name,
+    source: { type: "image", image: VERCEL_RUNNER_BASE_IMAGE },
+    vcpus: 1,
+    region: input.region,
+    timeoutMs: BUILDER_TIMEOUT_MS,
+    networkPolicy: "allow-all",
+    tags: { [BUILDER_TAG]: input.installId },
+    persistent: false,
+    snapshotExpirationMs: RUNNER_SNAPSHOT_EXPIRATION_MS,
+  });
+  let snapshotted = false;
+  try {
+    await upload(builder, input.files, progress);
+    await install(builder, input);
+    progress("Saving the snapshot (this stops the builder)");
+    const snap = await builder.snapshot(RUNNER_SNAPSHOT_EXPIRATION_MS);
+    snapshotted = true;
+    progress(`Snapshot ${snap.snapshotId} saved`);
+    return snap;
+  } finally {
+    // Without its snapshots: the one just made is the runner snapshot.
+    await builder.delete({ snapshots: !snapshotted }).catch((error: unknown) => {
+      progress(line(`The builder ${name} couldn't be deleted: ${input.scrub(String(error))}`));
+    });
+  }
+}
+
+async function upload(builder: VercelSandbox, files: RecipeFile[], progress: (l: string) => void) {
+  const total = files.reduce((n, f) => n + f.data.length, 0);
+  progress(`Uploading the runner bundle (${files.length} files, ${(total / 1e6).toFixed(1)} MB)`);
+  let batch: RecipeFile[] = [];
+  let bytes = 0;
+  const flush = async () => {
+    if (batch.length === 0) return;
+    await builder.writeFiles(
+      batch.map((f) => ({
+        path: `${VERCEL_UPLOAD_DIR}/${f.path}`,
+        content: new Uint8Array(f.data),
+        ...(f.path.endsWith(".sh") ? { mode: 0o755 } : {}),
+      })),
+    );
+    batch = [];
+    bytes = 0;
+  };
+  for (const file of files) {
+    if (bytes + file.data.length > UPLOAD_CHUNK_BYTES) await flush();
+    batch.push(file);
+    bytes += file.data.length;
+  }
+  await flush();
+}
+
+async function install(builder: VercelSandbox, input: PrepareInput) {
+  input.progress("Installing (system packages, the runner, Chrome, the agent CLIs)");
+  const cmd = await builder.runCommand({
+    cmd: "sh",
+    args: [`${VERCEL_UPLOAD_DIR}/prepare.sh`],
+    sudo: true,
+  });
+  const tail: string[] = [];
+  let partial = "";
+  for await (const out of cmd.logs(AbortSignal.timeout(BUILDER_TIMEOUT_MS))) {
+    const text = partial + out.data;
+    const lines = text.split("\n");
+    partial = lines.pop() ?? "";
+    for (const raw of lines) {
+      const shown = line(input.scrub(raw));
+      if (!shown) continue;
+      tail.push(shown);
+      if (tail.length > 20) tail.shift();
+      if (shown.startsWith("step: ") || /^v\d+\.|version|done$/i.test(shown)) input.progress(shown);
+    }
+  }
+  const { exitCode } = await cmd.wait();
+  if (exitCode !== 0) {
+    throw new Error(
+      `The runner snapshot's install failed (exit ${exitCode}): ${tail.slice(-5).join(" / ")}`,
+    );
+  }
+}

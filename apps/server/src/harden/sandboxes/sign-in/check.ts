@@ -11,6 +11,7 @@ import { SANDBOX_HOME } from "../../../execution/docker/args";
 import { DEFAULT_SANDBOX_LIMITS } from "../../../execution/sandboxes";
 import { badRequest, errorMessage, ServiceError } from "../../../services/errors";
 import { CloudExecutionBackend } from "../backend";
+import { sandboxNetwork } from "../network";
 import type { HardenSandboxService } from "../wrapper";
 
 /** How long the throwaway sandbox's runner may take to answer. */
@@ -80,7 +81,7 @@ export async function testSignInInSandbox(
   try {
     const { image } = await backend.prepare((line) => sandboxes.note(`${backendId}: ${line}`));
     const limits = sandboxes.sandboxLimits ?? DEFAULT_SANDBOX_LIMITS;
-    ref = await backend.provision({
+    const box = {
       recordId,
       // A throwaway: no session or project of this install is its own.
       sessionId: randomUUID(),
@@ -89,7 +90,18 @@ export async function testSignInInSandbox(
       cpus: limits.cpus,
       memoryMb: limits.memoryMb,
       fake: sandboxes.fake,
-    });
+    };
+    // Restricted to what the CLI's status check needs: the base list and its provider's API.
+    ref =
+      backend instanceof CloudExecutionBackend
+        ? await backend.provision(box, {
+            network: sandboxNetwork(
+              { network: "restricted", extraHosts: [] },
+              { network: null },
+              provider,
+            ),
+          })
+        : await backend.provision(box);
     const dir =
       backend instanceof CloudExecutionBackend
         ? backend.driver.runnerHome(ref.container)

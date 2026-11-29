@@ -65,7 +65,9 @@ describe("the fake driver's module", () => {
       }),
     });
     const statuses = await server.services.sandboxes.statuses();
-    expect(statuses.map((s) => s.backend)).toEqual(["local", "docker"]);
+    // Vercel (C7) is there, off until a person turns it on; the scripted backend isn't.
+    expect(statuses.map((s) => s.backend)).toEqual(["local", "docker", "vercel-sandbox"]);
+    expect(statuses.find((s) => s.backend === "vercel-sandbox")?.available).toBe(false);
     await loadCloudBackends({ fake: false, home: base });
     expect(imports.count).toBe(0);
 

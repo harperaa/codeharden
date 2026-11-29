@@ -374,8 +374,14 @@ describe("the monthly spending cap", () => {
       new SpendingCaps({ ledger, settings: () => ({ ...settings(20), region }) });
     const vercel = backendOf("none", "vercel-sandbox");
     expect(inRegion("iad1").refusal(vercel)).toBeNull();
-    expect(inRegion("fra1").refusal(vercel)).toContain("no price for Scripted sandboxes in fra1");
-    expect(inRegion(null).refusal(vercel)).toContain("in its default region");
+    // C7 priced every region Vercel offers, and its default is iad1.
+    expect(inRegion("fra1").refusal(vercel)).toBeNull();
+    expect(inRegion(null).refusal(vercel)).toBeNull();
+    expect(inRegion("nowhere1").refusal(vercel)).toContain(
+      "no price for Scripted sandboxes in nowhere1",
+    );
+    const cloudflare = backendOf("none", "cloudflare-sandbox");
+    expect(inRegion(null).refusal(cloudflare)).toContain("in its default region");
   });
 });
 

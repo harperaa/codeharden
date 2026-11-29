@@ -3,7 +3,7 @@ import type {
   CloudBackendStatus,
   CloudCapabilities,
   CloudCredentialField,
-  CloudSandboxSpec,
+  CloudSandboxSpecInit,
   CloudSandboxSummary,
   CloudUsage,
   HardenSandboxSecretKey,
@@ -59,7 +59,7 @@ export interface CloudSandboxDriver {
   /** Make the runner image or snapshot for this version and bundle; slow the first time. */
   prepare(onProgress: (line: string) => void): Promise<{ image: string }>;
   /** Make a sandbox (labels, size, region); its processes are started with `start`. */
-  create(spec: CloudSandboxSpec): Promise<{ name: string }>;
+  create(spec: CloudSandboxSpecInit): Promise<{ name: string }>;
   /** The sandbox, or null when it no longer exists. */
   get(name: string): Promise<CloudSandboxSummary | null>;
   /** Start a run of a stopped sandbox: its disk comes back, its processes don't. */

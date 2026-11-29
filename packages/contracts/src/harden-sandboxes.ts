@@ -190,6 +190,8 @@ export const CloudSandboxSpec = z.object({
   network: CloudNetworkPolicy.default(NO_NETWORK),
 });
 export type CloudSandboxSpec = z.infer<typeof CloudSandboxSpec>;
+/** A spec as a caller gives it: `fake` and `network` may be left out (no network then). */
+export type CloudSandboxSpecInit = z.input<typeof CloudSandboxSpec>;
 
 /**
  * A cloud backend's handle on a sandbox, the fork's member of upstream's `SandboxRef` union.

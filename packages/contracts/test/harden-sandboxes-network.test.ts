@@ -63,7 +63,11 @@ describe("the restricted network", () => {
 
 describe("Vercel Sandbox", () => {
   it("keeps its token, team and project in the keychain keys the page sets", () => {
-    for (const key of ["harden.vercel.token", "harden.vercel.team-id", "harden.vercel.project-id"]) {
+    for (const key of [
+      "harden.vercel.token",
+      "harden.vercel.team-id",
+      "harden.vercel.project-id",
+    ]) {
       expect(HARDEN_SANDBOX_SECRET_KEYS).toContain(key);
     }
   });

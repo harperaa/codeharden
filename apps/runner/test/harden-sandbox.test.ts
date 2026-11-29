@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   HARDEN_INSTALL_SCRIPTS_HINT,
+  HARDEN_RESTRICTED_NETWORK_NOTICE,
   RunnerCommandResults,
   SETUP_TAIL_LIMIT,
   type SessionOptions,
@@ -115,6 +116,21 @@ describe("harden.credentials", () => {
     await executeHardenSandbox(core, { name: "harden.credentials", providers: {} });
     await open("s2");
     expect(JSON.stringify(provider.opened[1]?.env)).not.toContain(KEY);
+  });
+});
+
+describe("harden.network (C7)", () => {
+  it("adds the restricted-network notice to each session's system prompt once, until it's lifted", async () => {
+    const result = await executeHardenSandbox(core, {
+      name: "harden.network",
+      notice: HARDEN_RESTRICTED_NETWORK_NOTICE,
+    });
+    expect(RunnerCommandResults["harden.network"].parse(result)).toEqual({ restricted: true });
+    await open("s1");
+    expect(provider.opened[0]?.systemPrompt).toBe(HARDEN_RESTRICTED_NETWORK_NOTICE);
+    await executeHardenSandbox(core, { name: "harden.network", notice: null });
+    await open("s2");
+    expect(provider.opened[1]?.systemPrompt).toBeUndefined();
   });
 });
 
