@@ -107,7 +107,7 @@ export class FakeVercel {
   /** Stop a sandbox's run as Vercel would (its timeout, or a request): processes end. */
   async halt(name: string, reason = "requested"): Promise<void> {
     const box = this.boxes.get(name);
-    if (!box || box.status !== "running") return;
+    if (box?.status !== "running") return;
     for (const cmd of box.commands.values()) cmd.kill("SIGKILL");
     const runner = box.runner;
     box.runner = null;

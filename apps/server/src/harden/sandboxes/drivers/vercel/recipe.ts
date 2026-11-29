@@ -58,8 +58,9 @@ export function prepareScript(): string {
     `git config --system --add safe.directory '${VERCEL_RUNNER_HOME}/*'`,
     `rm -rf ${VERCEL_UPLOAD_DIR}`,
     'echo "step: versions"',
-    "node --version; git --version",
+    "node --version; git --version; google-chrome --version || true",
     "claude --version || true; codex --version || true; opencode --version || true",
+    `test -f "$APP/node_modules/node-pty/build/Release/pty.node" && echo "node-pty: built" || echo "node-pty: missing"`,
     "echo done",
     "",
   ].join("\n");

@@ -105,6 +105,8 @@ async function install(builder: VercelSandbox, input: PrepareInput) {
   });
   const tail: string[] = [];
   let partial = "";
+  // The steps are shown, and every line of the last one (the versions installed).
+  let versions = false;
   for await (const out of cmd.logs(AbortSignal.timeout(BUILDER_TIMEOUT_MS))) {
     const text = partial + out.data;
     const lines = text.split("\n");
@@ -114,7 +116,8 @@ async function install(builder: VercelSandbox, input: PrepareInput) {
       if (!shown) continue;
       tail.push(shown);
       if (tail.length > 20) tail.shift();
-      if (shown.startsWith("step: ") || /^v\d+\.|version|done$/i.test(shown)) input.progress(shown);
+      if (shown === "step: versions") versions = true;
+      if (versions || shown.startsWith("step: ")) input.progress(shown);
     }
   }
   const { exitCode } = await cmd.wait();
