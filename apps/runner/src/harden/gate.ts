@@ -7,7 +7,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { connect, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type { HardenGateListen } from "@codeden/contracts";
 import {
@@ -21,9 +21,9 @@ import {
   same,
   sha256,
   splitCookies,
-  withoutGateCookieLines,
 } from "./gate-http";
 import { DEFAULT_GATE_LIMITS, GateConnections, type GateLimits } from "./gate-limits";
+import { relayUpgrade } from "./gate-upgrade";
 import { insideSandbox, sandboxAddresses } from "./gate-use";
 
 export { GATE_COOKIE, splitCookies } from "./gate-http";
@@ -46,7 +46,9 @@ export { GATE_COOKIE, splitCookies } from "./gate-http";
  *   names: an absolute-form request line is refused, the `Host` header is replaced, and the path
  *   can't name another host, before or after normalising. Its own cookie and the hop-by-hop
  *   headers are taken out first, and a `Set-Cookie` of its cookie from the dev server is dropped;
- *   it adds no CORS headers. WebSocket upgrades (hot reload) pass the same checks.
+ *   it adds no CORS headers. WebSocket upgrades (hot reload) pass the same checks, and nothing the
+ *   client sends after its upgrade request reaches the dev server unless the dev server answers
+ *   with a `101` (`gate-upgrade.ts`).
  * - Headers are capped at 16 KiB, a request body at 16 MiB, connections per client and in all,
  *   and slow headers, slow requests and quiet connections time out (`gate-limits.ts`).
  * - A request's framing is read from its raw headers and passed on explicitly: one
@@ -332,61 +334,20 @@ export class TokenGate {
     const client = { remoteAddress: (socket as Partial<Socket>).remoteAddress };
     this.markUsed(client);
     this.connections.upgraded(socket);
-    const upstream: Socket = connect(this.target, "127.0.0.1");
-    this.connections.add(upstream);
-    upstream.once("connect", () => {
-      const lines = [`${req.method} ${url.pathname}${url.search} HTTP/1.1`];
-      for (const [name, value] of Object.entries(this.headersFor(req, true))) {
-        for (const one of Array.isArray(value) ? value : [value]) lines.push(`${name}: ${one}`);
-      }
-      upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
-      if (head.length > 0) upstream.write(head);
-      this.passAnswerHead(upstream, socket);
-      socket.on("data", () => {
-        // A message from the browser is use of the preview; the socket merely open isn't.
-        this.markUsed(client);
-      });
-      socket.pipe(upstream);
+    // Nothing past the upgrade request reaches the dev server before its 101 (`gate-upgrade.ts`).
+    relayUpgrade({
+      socket,
+      head,
+      target: this.target,
+      method: req.method ?? "GET",
+      path: `${url.pathname}${url.search}`,
+      headers: this.headersFor(req, true),
+      maxHeld: GATE_MAX_HEADER_BYTES,
+      maxHeaderBytes: GATE_MAX_HEADER_BYTES,
+      // A message from the browser is use of the preview; the socket merely open isn't.
+      onClientData: () => this.markUsed(client),
+      keep: (preview) => this.connections.add(preview),
     });
-    const end = () => {
-      upstream.destroy();
-      socket.destroy();
-    };
-    upstream.on("error", end);
-    socket.on("error", end);
-    socket.on("close", () => upstream.destroy());
-    upstream.on("close", () => socket.destroy());
     return true;
-  }
-
-  /**
-   * The dev server's answer to the upgrade, read up to its blank line and passed on without a
-   * `Set-Cookie` of the gate's cookie; then everything after it, as it comes.
-   */
-  private passAnswerHead(upstream: Socket, socket: Duplex): void {
-    let buffered = Buffer.alloc(0);
-    const onData = (chunk: Buffer) => {
-      buffered = Buffer.concat([buffered, chunk]);
-      const end = buffered.indexOf("\r\n\r\n");
-      if (end < 0) {
-        if (buffered.length > GATE_MAX_HEADER_BYTES) {
-          upstream.destroy();
-          socket.destroy();
-        }
-        return;
-      }
-      upstream.off("data", onData);
-      const head = withoutGateCookieLines(buffered.subarray(0, end).toString("latin1"));
-      if (head === null) {
-        upstream.destroy();
-        socket.destroy();
-        return;
-      }
-      socket.write(`${head}\r\n\r\n`);
-      const rest = buffered.subarray(end + 4);
-      if (rest.length > 0) socket.write(rest);
-      upstream.pipe(socket);
-    };
-    upstream.on("data", onData);
   }
 }
