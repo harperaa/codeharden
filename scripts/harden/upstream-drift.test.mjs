@@ -482,6 +482,8 @@ const CALL_SITES = [
   ["packages/contracts/src/index.ts", "exports the cloud sandbox contracts", /export \* from "\.\/harden-sandboxes"/, /export \* from "\.\/harden-sandboxes-status"/, /export \* from "\.\/harden-sandboxes-settings"/, /export \* from "\.\/harden-sandboxes-api"/],
   ["apps/server/src/db/schema-core.ts", "a project's stored backend is typed as the widened enum (a type only: no migration)", holds(".$type<ProjectExecutionBackend>()")],
   ["apps/server/src/server.ts", "upstream's SandboxService is built through the fork's wrapper, which adds the cloud backends with their settings and the keychain", holds("const sandboxes = hardenSandboxes({"), holds("hardenHome: paths.home,"), holds("hardenSecrets: secrets,")],
+  ["apps/server/tsconfig.json", "type-checks the local trial of cloud sandboxes with the server (`pnpm typecheck`)", holds('"../../scripts/harden/try-sandboxes"')],
+  ["package.json", "the local trial of cloud sandboxes with fake services only (scripts/harden/try-sandboxes/; docs/sandboxes.md, \"Try it on this computer\")", holds('"harden:try-sandboxes": "node scripts/harden/try-sandboxes/run.mjs",')],
   // --- Settings › Sandboxes (docs/codeharden-cloud-sandboxes.md §7); apps/server/test/harden-sandboxes-settings.test.ts and -live.test.ts run them
   ["packages/contracts/src/api.ts", "the keychain can keep the cloud backends' credentials", holds("...HARDEN_SANDBOX_SECRET_KEYS,")],
   ["apps/server/src/routes/system.ts", "upstream's secrets routes neither set, remove nor list a cloud backend's credential (only the Sandboxes page's routes, on this computer, do)", holds("if (!key.success || isHardenSandboxSecretKey(key.data)) {"), holds(".filter((key) => !isHardenSandboxSecretKey(key))")],
