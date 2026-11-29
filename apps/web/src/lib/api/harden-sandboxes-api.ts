@@ -12,6 +12,7 @@ import {
   HardenLedgerStartOver,
   type HardenLiveSandbox,
   HardenLiveSandboxes,
+  HardenMustStopRepairResult,
   HardenPlacements,
   type HardenPlacementsQueryInit,
   HardenPrepareStatus,
@@ -25,6 +26,7 @@ import {
   HardenSandboxesStatus,
   type HardenSandboxSecretKey,
   HardenSandboxStats,
+  HardenSecurityHolds,
   HardenSessionPlacement,
   type HardenSettleRun,
   HardenSignInStopped,
@@ -50,6 +52,14 @@ export interface HardenSandboxesApi {
   sandboxes(): Promise<HardenLiveSandboxes>;
   /** Stop a sandbox, keeping its disk. */
   stop(backend: HardenLiveSandbox["backend"], name: string): Promise<HardenLiveSandboxes>;
+  /** Set an unreadable must-stop record aside and start a new one. This computer only. */
+  repairMustStop(): Promise<HardenMustStopRepairResult>;
+  /** Sessions held by a security notice about their sandbox's push (F1). */
+  securityHolds(): Promise<HardenSecurityHolds>;
+  /** Lift a session's security hold. This computer only. */
+  liftSecurityHold(sessionId: string): Promise<HardenSecurityHolds>;
+  /** Set an unreadable holds file aside. This computer only. */
+  repairSecurityHolds(): Promise<HardenSecurityHolds>;
   /** Delete a sandbox by the archive rule: one holding unpushed work is kept unless `force`. */
   remove(
     backend: HardenLiveSandbox["backend"],
@@ -148,6 +158,15 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
       http.post(`${base}/test`, { backend }, (v) => HardenSandboxBackendStatus.parse(v)),
     sandboxes: () => http.get(`${base}/sandboxes`, live),
     stop: (backend, name) => http.post(`${sandbox(name)}/stop`, { backend }, live),
+    repairMustStop: () =>
+      http.post(`${base}/must-stop/repair`, {}, (v) => HardenMustStopRepairResult.parse(v)),
+    securityHolds: () => http.get(`${base}/security-holds`, (v) => HardenSecurityHolds.parse(v)),
+    liftSecurityHold: (sessionId) =>
+      http.post(`${base}/security-holds/${encodeURIComponent(sessionId)}/dismiss`, {}, (v) =>
+        HardenSecurityHolds.parse(v),
+      ),
+    repairSecurityHolds: () =>
+      http.post(`${base}/security-holds/repair`, {}, (v) => HardenSecurityHolds.parse(v)),
     remove: (backend, name, force) =>
       http.post(`${sandbox(name)}/delete`, { backend, force }, (v) =>
         DeleteHardenSandboxResult.parse(v),

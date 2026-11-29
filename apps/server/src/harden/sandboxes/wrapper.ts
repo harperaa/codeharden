@@ -33,13 +33,14 @@ import { HardenSandboxesConfig } from "./config";
 import type { HardenHandoffs } from "./handoff/handoff";
 import type { ProxyKeys } from "./injection/keys";
 import type { PolicyLanes } from "./injection/lanes";
-import type { RefNotices } from "./injection/ref-watch";
+import type { RefWatch } from "./injection/ref-watch";
 import { ComputeLedgerDb } from "./ledger-db";
 import type { MustStopBook } from "./must-stop";
 import type { RepoProtectionReader } from "./protection";
 import type { PublicLinks } from "./public-links";
 import { BackendReadiness } from "./readiness";
 import { loadCloudBackends } from "./registry";
+import type { SecurityHolds } from "./security-holds";
 import { HardenSessionPlacements } from "./session-placements";
 import { HardenSandboxesStore } from "./settings-store";
 import { assertSignedIn, ProviderSignIn, signedIn } from "./sign-in/credentials";
@@ -98,9 +99,14 @@ export class HardenSandboxService extends SandboxService {
     keys: ProxyKeys;
     /** Sandboxes that must stop until their stop is confirmed (final review, I-B). */
     mustStop: MustStopBook;
-    /** Security notices about refs that moved during a push window (final review, I-A). */
-    refNotices: RefNotices;
+    /** The refs read around each push window (final review, I-A; F2). */
+    refs: RefWatch;
   } | null = null;
+  /**
+   * Sessions held by a security notice about their sandbox's push (F1): refused everywhere until
+   * a person lifts the hold on this computer. Set when the lifecycle starts.
+   */
+  holds: SecurityHolds | null = null;
   /** Public preview links (C9) and handoffs (C10); set when the lifecycle starts. */
   publicLinks: PublicLinks | null = null;
   handoffs: HardenHandoffs | null = null;

@@ -12,8 +12,17 @@ export const SANDBOX_LIMITS: { title: string; text: string }[] = [
     text: "It stops connections to other hosts, not what is sent to the allowed ones: GitHub takes a push or a gist with any token an agent is handed, the package registries take a publish, and a provider's API takes any key. The network is matched by the name in the connection's handshake, so a site behind the same front as an allowed host may be reachable.",
   },
   {
-    title: "While a push runs, the GitHub token works for any branch or tag of the repository.",
-    text: "On Vercel the sandbox holds only a placeholder, which the provider's proxy swaps for the token on git's requests to this repository from just before the push starts until it ends (at most a few minutes for a large push). The proxy can't see which branch or tag a request updates, so an agent that reads the placeholder from the push can update any branch or tag GitHub doesn't protect, and it can start a push itself by opening a pull request. The app reads the repository's branches and tags before and after every push and holds the session with a security notice when anything but the session's own branch changed. Rulesets on every branch and tag (at least the default branch) are what stop it. On Docker the token itself is in the push's git process while it runs.",
+    title: "While a push runs, the GitHub token works for any ref of the repository.",
+    text: "On Vercel the sandbox holds only a placeholder, which the provider's proxy swaps for the token on git's requests to this repository from just before the push starts until it ends. The sandbox reports the push's size, so an agent can always get the longest window: 5 minutes, plus about a minute while the rule is taken off. The proxy can't see which ref a request updates, so an agent that reads the placeholder from the push can update any branch, tag or other ref GitHub doesn't protect, and it can start a push itself by opening a pull request. The app reads every ref GitHub lists before, right after and 5 minutes after every push, and holds the session when its own pushes don't explain a change. That is detection after the fact: it misses a change undone between two readings, an update that lands after the last one and refs GitHub doesn't list. Rulesets on every branch and tag (at least the default branch) are what stop it. On Docker the token itself is in the push's git process while it runs.",
+  },
+  {
+    title: "Every sandbox push depends on GitHub's API.",
+    text: "The refs are read three times per push with your GitHub sign-in: a GitHub outage or rate limit refuses sandbox pushes, and a repository with very many refs makes every push slower.",
+  },
+  {
+    title:
+      "A security hold stops what goes through the app, until a person on this computer lifts it.",
+    text: "The held session's turn is interrupted, and no turn, answer, push, pull request, handoff, dev preview, public link or other tool of the session goes through from any device. A process the agent left running in the sandbox keeps running until the sandbox stops. An unreadable holds file holds every session in a cloud sandbox until it is repaired here, which lifts the holds it held.",
   },
   {
     title: "A key at the proxy can't be read, but it can be used.",
@@ -40,8 +49,12 @@ export const SANDBOX_LIMITS: { title: string; text: string }[] = [
     text: "Moving from a sandbox to this computer brings code and text an isolated agent wrote: the brief reaches the new agent as quoted text from the previous session, but its branch is checked out here and the project's setup runs on it. Any signed-in device can start a handoff: a wip: commit of the files it confirms, a push of the session's branch and a paid sandbox start, within the caps.",
   },
   {
-    title: "The runner image installs some tools at their latest version.",
-    text: "Its own packages are pinned, but the OS packages, Chromium's system libraries and what the agent CLIs' installers fetch follow their sources when the image is prepared (the design lists which, and why).",
+    title: "The handoff's file list protects against accidents, not a hostile agent.",
+    text: "In a sandbox the list and the wip: commit are made by the sandbox's runner, which the agent controls; commits already on the branch aren't listed; the credential check works by file name only.",
+  },
+  {
+    title: "The runner image is only partly locked.",
+    text: "The agent CLIs come from a lockfile shipped with the app (exact versions, each checked against its sha512 hash by npm ci). The rest is taken as it is when the image is prepared: the base image vercel/sandbox/node:24, by its name; Google Chrome stable; the OS packages; the runner bundle's own dependencies, installed without a lockfile (node-pty and playwright-core at exact versions, @napi-rs/keyring in a range, and everything they pull in floating); and whatever the agent CLIs' install scripts download, which run as root and aren't checked.",
   },
   {
     title: "A turn that never ends at the spending cap",

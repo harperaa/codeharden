@@ -208,6 +208,40 @@ describe("harden.git.push", () => {
     expect(refOf(origin, `refs/heads/${OWN}`)).not.toBe(g(clone, "rev-parse", `refs/heads/${OWN}`));
   });
 
+  it("pushes the commit the server named (F2), and refuses one the clone hasn't got", async () => {
+    const named = g(clone, "rev-parse", `refs/heads/${OWN}`);
+    // The agent commits again after the server's inspection: the named commit is what goes.
+    writeFileSync(join(clone, "later.txt"), "after the inspection\n");
+    g(clone, "add", "-A");
+    g(clone, "commit", "-q", "-m", "later");
+    const withCommit = (commit: string) =>
+      hardenPush(
+        HardenGitPushCommand.parse({
+          name: "harden.git.push",
+          cwd: clone,
+          url: originUrl,
+          branch: OWN,
+          commit,
+        }),
+      );
+    await expect(withCommit(named)).resolves.toEqual({ remote: "origin", branch: OWN });
+    expect(refOf(origin, `refs/heads/${OWN}`)).toBe(named);
+    expect(refOf(origin, "refs/heads/main")).toBe(mainBefore);
+    await expect(withCommit("0".repeat(40))).rejects.toThrow(/has no commit/);
+    // Only a full commit id is a commit: a revision or an option never parses.
+    for (const commit of ["HEAD", "main", "-f", named.slice(0, 12), `${named}^`]) {
+      expect(
+        HardenGitPushCommand.safeParse({
+          name: "harden.git.push",
+          cwd: clone,
+          url: originUrl,
+          branch: OWN,
+          commit,
+        }).success,
+      ).toBe(false);
+    }
+  });
+
   it("refuses a branch the clone hasn't got, and a branch name that isn't plain", async () => {
     g(clone, "branch", "-m", OWN, "codeden/other");
     await expect(push()).rejects.toThrow(/has no branch/);

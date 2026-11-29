@@ -43,6 +43,9 @@ export const HardenPushUrl = z
   .max(4096)
   .regex(/^(https:\/\/|file:\/\/)[^\s]+$/);
 
+/** A full commit id: SHA-1 (40) or SHA-256 (64), lower-case hex. */
+export const HardenCommitId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+
 export const HardenGitPushCommand = z.object({
   name: z.literal("harden.git.push"),
   /** The session's clone, where the commit is read from (its objects are borrowed). */
@@ -60,6 +63,13 @@ export const HardenGitPushCommand = z.object({
    * (`hardenPushWindowMs`); left out, the runner's own 5 minutes.
    */
   timeoutMs: z.int().min(1_000).max(300_000).optional(),
+  /**
+   * The commit to push, as the runner's `harden.git.inspect` read it for the branch (F2): the
+   * server knows what the push sets the branch to before the window opens, and the ref watch
+   * attributes that change to this session. The runner refuses one that isn't a commit in the
+   * clone. Left out, the branch's commit when the push starts.
+   */
+  commit: HardenCommitId.optional(),
 });
 export type HardenGitPushCommand = z.infer<typeof HardenGitPushCommand>;
 

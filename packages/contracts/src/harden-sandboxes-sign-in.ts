@@ -7,6 +7,7 @@ import {
   HardenPolicyApplied,
 } from "./harden-sandboxes-proxy";
 import {
+  HardenCommitId,
   HardenGitPushCommand,
   HardenGitPushResult,
   HardenPushBranch,
@@ -407,6 +408,12 @@ export const HardenSandboxRunnerCommandResults = {
      * bigger number gives a longer one, never a refusal.
      */
     pushBytes: z.int().nonnegative().nullable().optional(),
+    /**
+     * With `branch`: the commit the clone's `refs/heads/<branch>` points at, which the server
+     * then names in `harden.git.push` (`commit`), so it knows what the push sets the branch to
+     * before the window opens (the ref watch's attribution, F2). Null when there is none.
+     */
+    commit: HardenCommitId.nullable().optional(),
   }),
   "harden.git.push": HardenGitPushResult,
 } as const;

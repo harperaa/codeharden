@@ -158,7 +158,24 @@ export async function inspectGit(
     // No hooks folder: no hooks.
   }
   const pushBytes = command.branch ? await pushSize(command.cwd, command.branch) : null;
-  return { config, hooks, truncated, pushBytes };
+  const commit = command.branch ? await branchCommit(command.cwd, command.branch) : null;
+  return { config, hooks, truncated, pushBytes, commit };
+}
+
+/** The commit `refs/heads/<branch>` points at, or null (F2: the push then names it). */
+async function branchCommit(cwd: string, branch: string): Promise<string | null> {
+  try {
+    const out = await git(cwd, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `refs/heads/${branch}^{commit}`,
+    ]);
+    const id = out.stdout.toString("utf8").trim();
+    return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

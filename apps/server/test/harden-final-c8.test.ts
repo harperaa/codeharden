@@ -1,4 +1,5 @@
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type HardenGitConfigEntry,
@@ -12,16 +13,11 @@ import {
 } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { PUSH_REPLY_MARGIN_MS } from "../src/harden/sandboxes/injection/github";
-import {
-  type NoticeInbox,
-  RefNotices,
-  type RefsApi,
-  RefWatch,
-  refChanges,
-} from "../src/harden/sandboxes/injection/ref-watch";
+import { refChanges } from "../src/harden/sandboxes/injection/ref-watch";
 import { retryMustStop } from "../src/harden/sandboxes/lifecycle-must-stop";
 import { MustStopBook } from "../src/harden/sandboxes/must-stop";
 import { guardSandboxPush } from "../src/harden/sandboxes/push-guard";
+import { PROJECT, repoRefs, sessionOf, watched } from "./support/ref-watch-env";
 import {
   makeProxyEnv,
   PROXY_GITHUB_TOKEN,
@@ -49,7 +45,9 @@ const clone = {
 } as unknown as RunnerCommand;
 
 let env: ProxyEnv | null = null;
+const dirs: string[] = [];
 afterEach(async () => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   if (!env) return;
   await env.fake.close();
   rmSync(env.dir, { recursive: true, force: true });
@@ -198,65 +196,37 @@ describe("minor 5: the token goes only to the project's own repository", () => {
   });
 });
 
-/** An inbox in memory: what the notices put, as the inbox service lists it. */
-function memoryInbox(): NoticeInbox & { items: InboxItem[] } {
-  const items: InboxItem[] = [];
-  return {
-    items,
-    put(item) {
-      const at = items.findIndex((i) => i.id === item.id);
-      if (at >= 0) items[at] = item;
-      else items.push(item);
-      return item;
-    },
-    list: ({ sessionId }) => items.filter((i) => !sessionId || i.sessionId === sessionId),
-  };
-}
-
-/** A repository's refs on "GitHub", which the test (as the agent) changes mid-push. */
-function repoRefs() {
-  const refs = new Map([
-    ["refs/heads/main", "a".repeat(40)],
-    ["refs/heads/codeden/feature", "b".repeat(40)],
-    ["refs/heads/release", "c".repeat(40)],
-    ["refs/tags/v1.0.0", "d".repeat(40)],
-  ]);
-  let failing = false;
-  const api: RefsApi = {
-    refs: async () => {
-      if (failing) throw new Error("GitHub answered 502");
-      return new Map(refs);
-    },
-  };
-  return { refs, api, fail: (on: boolean) => (failing = on) };
-}
-
-function watched(repo: ReturnType<typeof repoRefs>) {
-  const inbox = memoryInbox();
-  const notes: string[] = [];
-  const notices = new RefNotices({
-    inbox,
-    note: (_id, message) => notes.push(message),
-    now: () => Date.parse("2026-11-29T10:00:00Z"),
-  });
-  const refs = new RefWatch({ api: () => repo.api, notices });
-  return { inbox, notes, notices, refs };
+/** A proxy env whose broker reads the refs and holds sessions (files in a folder of its own). */
+async function heldEnv(repo: ReturnType<typeof repoRefs>) {
+  const dir = mkdtempSync(join(tmpdir(), "harden-c8-refs-"));
+  dirs.push(dir);
+  const sessions: Record<string, Session> = {};
+  const projects: Record<string, Project> = {};
+  const w = watched(repo, dir, { sessions, projects });
+  const e = await makeProxyEnv({ broker: { refs: w.refs, holds: w.holds } });
+  sessions[e.session.id] = e.session;
+  projects[e.project.id] = e.project;
+  return { e, w };
 }
 
 describe("I-A: the push window", () => {
   it("another branch moved, a tag made or one deleted while the rule was live: a notice, and the session is held", async () => {
     const repo = repoRefs();
-    const w = watched(repo);
-    env = await makeProxyEnv({ broker: { refs: w.refs } });
+    const made = await heldEnv(repo);
+    env = made.e;
     const e = env;
-    await e.broker.carry(e.record, proxyPush(), async () => {
-      // The session's own push, and what an agent holding the placeholder could do beside it.
-      repo.refs.set("refs/heads/codeden/feature", "e".repeat(40));
-      repo.refs.set("refs/heads/main", "f".repeat(40));
-      repo.refs.set("refs/tags/v9.9.9", "f".repeat(40));
-      repo.refs.delete("refs/heads/release");
-      return { remote: "origin", branch: "codeden/feature" };
-    });
+    const w = made.w;
+    // The push went through, but its caller (a pull request, a handoff) goes no further.
+    await expect(
+      e.broker.carry(e.record, proxyPush(), async () => {
+        // The session's own push, and what an agent holding the placeholder could do beside it.
+        repo.refs.set("refs/heads/codeden/feature", "e".repeat(40));
+        repo.refs.set("refs/heads/main", "f".repeat(40));
+        repo.refs.set("refs/tags/v9.9.9", "f".repeat(40));
+        repo.refs.delete("refs/heads/release");
+        return { remote: "origin", branch: "codeden/feature" };
+      }),
+    ).rejects.toMatchObject({ code: "security_hold" });
     expect(w.inbox.items).toHaveLength(1);
     const item = w.inbox.items[0] as InboxItem;
     expect(item).toMatchObject({ kind: "message", priority: "high", notify: "needs_you" });
@@ -266,19 +236,21 @@ describe("I-A: the push window", () => {
     expect(item.body).not.toContain("codeden/feature");
     expect(item.body).not.toContain(PROXY_GITHUB_TOKEN);
     expect(w.notes[0]).toMatch(/Security notice/);
-    // Held until the person looks: no message or answer starts a turn.
-    expect(w.notices.held(e.session.id)).toMatch(/held by a security notice/);
-    expect(() => w.notices.assertNotHeld(e.session.id)).toThrow(
+    // Held on the server until a person lifts it on this computer: the inbox's dismiss doesn't.
+    expect(w.holds.refusal(e.session.id)).toMatch(/held by a security notice/);
+    expect(() => w.holds.assertNotHeld(e.session.id)).toThrow(
       expect.objectContaining({ code: "security_hold", status: 409 }),
     );
     w.inbox.put({ ...item, status: "dismissed" });
-    expect(w.notices.held(e.session.id)).toBeNull();
+    expect(w.holds.refusal(e.session.id)).not.toBeNull();
+    w.holds.dismiss(e.session.id, false);
+    expect(w.holds.refusal(e.session.id)).toBeNull();
   });
 
   it("only the session's own branch moved: no notice", async () => {
     const repo = repoRefs();
-    const w = watched(repo);
-    env = await makeProxyEnv({ broker: { refs: w.refs } });
+    const { e, w } = await heldEnv(repo);
+    env = e;
     await env.broker.carry(env.record, proxyPush(), async () => {
       repo.refs.set("refs/heads/codeden/feature", "e".repeat(40));
       return { remote: "origin", branch: "codeden/feature" };
@@ -286,11 +258,10 @@ describe("I-A: the push window", () => {
     expect(w.inbox.items).toEqual([]);
   });
 
-  it("refs that can't be read before: no window opens; after: reported as not known", async () => {
+  it("refs that can't be read before: no window opens; after: the session is held, the check not completed", async () => {
     const repo = repoRefs();
-    const w = watched(repo);
-    env = await makeProxyEnv({ broker: { refs: w.refs } });
-    const e = env;
+    const { e, w } = await heldEnv(repo);
+    env = e;
     repo.fail(true);
     let ran = false;
     await expect(
@@ -302,25 +273,43 @@ describe("I-A: the push window", () => {
     expect(ran).toBe(false);
     expect(e.fake.proxy.writes).toEqual([]);
     repo.fail(false);
-    await e.broker.carry(e.record, proxyPush(), async () => {
-      repo.fail(true);
-      return {};
-    });
-    expect(w.inbox.items[0]?.body).toMatch(/couldn't be read again after/);
-    expect(w.notices.held(e.session.id)).not.toBeNull();
+    // The push went through, but the check after it couldn't be completed: its caller stops.
+    await expect(
+      e.broker.carry(e.record, proxyPush(), async () => {
+        repo.fail(true);
+        return {};
+      }),
+    ).rejects.toMatchObject({ code: "security_hold" });
+    expect(w.inbox.items[0]?.body).toMatch(/check couldn't be completed/);
+    expect(w.holds.get(e.session.id)).toMatchObject({ reason: "refs_unreadable", check: "after" });
   });
 
-  it("two pushes of this server at the same time excuse each other's own branch", async () => {
+  it("two pushes of this server at the same time: each one's branch, at the commit its push named", async () => {
     const repo = repoRefs();
-    const w = watched(repo);
-    const one = await w.refs.before({ owner: "acme", repo: "app" }, "codeden/one");
-    const two = await w.refs.before({ owner: "acme", repo: "app" }, "codeden/two");
+    const dir = mkdtempSync(join(tmpdir(), "harden-c8-two-"));
+    dirs.push(dir);
+    const w = watched(repo, dir);
+    const a = sessionOf("sa", "codeden/one");
+    const b = sessionOf("sb", "codeden/two");
+    const at = { owner: "acme", repo: "app" };
+    const one = await w.refs.before(
+      at,
+      { branch: "codeden/one", commit: "1".repeat(40) },
+      a,
+      PROJECT,
+    );
+    const two = await w.refs.before(
+      at,
+      { branch: "codeden/two", commit: "2".repeat(40) },
+      b,
+      PROJECT,
+    );
     repo.refs.set("refs/heads/codeden/one", "1".repeat(40));
     repo.refs.set("refs/heads/codeden/two", "2".repeat(40));
-    const session = { id: "s", rootThreadId: null, issue: null, pr: null } as unknown as Session;
-    await one.close(session, { id: "p" } as Project);
-    await two.close(session, { id: "p" } as Project);
+    await one.close();
+    await two.close();
     expect(w.inbox.items).toEqual([]);
+    expect(w.holds.view(false).holds).toEqual([]);
   });
 
   it("the window ends at its cap: the rule comes off though the runner never answers", async () => {
@@ -410,7 +399,9 @@ describe("I-A: the push window", () => {
       ["refs/heads/a", "9"],
       ["refs/tags/t", "3"],
     ]);
-    expect(refChanges(before, after, new Set(["a"]))).toEqual([
+    before.set("refs/pull/7/head", "4");
+    after.set("refs/pull/7/head", "5");
+    expect(refChanges(before, after, (ref) => ref === "refs/heads/a")).toEqual([
       { ref: "refs/tags/t", before: "2", after: "3" },
     ]);
   });

@@ -1,5 +1,6 @@
 import {
   type GitCredential,
+  type HardenGitPushCommand,
   isCloudBackendId,
   type Project,
   type RunnerCommand,
@@ -7,9 +8,10 @@ import {
   type Session,
 } from "@codeden/contracts";
 import { errorMessage, ServiceError } from "../../../services/errors";
+import type { SecurityHolds } from "../security-holds";
 import type { HardenSandboxService } from "../wrapper";
 import { canInject, type LaidRule, newPlaceholder, type PolicyLanes } from "./lanes";
-import type { RefWatch } from "./ref-watch";
+import type { RefWatch, RefWindow } from "./ref-watch";
 
 /**
  * The brokered GitHub token at the provider's proxy (`docs/codeharden-cloud-sandboxes.md` §9.5,
@@ -100,6 +102,8 @@ export interface GitBrokerDeps {
   project(id: string): Project | undefined;
   /** The refs around each push window (final review, I-A); left out, none are read. */
   refs?: RefWatch;
+  /** A held session's sandbox gets no GitHub token rule (F1); left out, none is held. */
+  holds?: Pick<SecurityHolds, "assertNotHeld" | "refusal">;
   /**
    * Rejects after `ms`: a push's hard cap, after which the rule comes off whatever the runner
    * says. Tests give one they end themselves; real timers otherwise.
@@ -191,9 +195,52 @@ export class GitTokenBroker {
     };
     const push = command.name === "harden.git.push" ? command : null;
     const op = push ? "write" : "read";
+    // A held session's sandbox gets no token rule, for a push or a clone (F1).
+    this.deps.holds?.assertNotHeld(session.id);
+    // The refs before a push's window opens, read by the server itself with a deadline, outside
+    // the sandbox's lane: a slow GitHub holds nothing else of the sandbox (I-A, F2, minor 2).
+    const window: RefWindow | null =
+      push && this.deps.refs
+        ? await this.deps.refs.before(
+            repo,
+            { branch: push.branch, ...(push.commit ? { commit: push.commit } : {}) },
+            session,
+            project,
+          )
+        : null;
+    let result: unknown;
+    let failure: { error: unknown } | null = null;
+    try {
+      result = await this.laid(target, repo, op, credential, push, command, send, session.id);
+    } catch (error) {
+      failure = { error };
+    }
+    if (window) {
+      // Compared once the rule is off (or the sandbox is being stopped), outside the lane.
+      await window.close();
+    }
+    if (failure) throw failure.error;
+    // The push went through but the check held the session: its caller (a pull request, a
+    // handoff) goes no further.
+    if (window) this.deps.holds?.assertNotHeld(session.id);
+    return result;
+  }
+
+  /** The rule laid, the command sent, the rule removed and confirmed gone, in the sandbox's lane. */
+  private laid(
+    target: Parameters<PolicyLanes["exclusive"]>[0],
+    repo: { owner: string; repo: string },
+    op: "read" | "write",
+    credential: GitCredential,
+    push: HardenGitPushCommand | null,
+    command: RunnerCommand,
+    send: (command: RunnerCommand) => Promise<unknown>,
+    sessionId: string,
+  ): Promise<unknown> {
+    const { backend } = target;
     return this.deps.lanes.exclusive(target, async (lane) => {
-      // The refs before a push's window opens, read by the server itself (I-A).
-      const window = push && this.deps.refs ? await this.deps.refs.before(repo, push.branch) : null;
+      // Held while it waited for the lane: nothing is laid.
+      this.deps.holds?.assertNotHeld(sessionId);
       const placeholder = newPlaceholder();
       const laid = githubRule(repo, op, credential, placeholder);
       lane.op = laid;
@@ -230,16 +277,7 @@ export class GitTokenBroker {
         }
       } finally {
         lane.op = null;
-        try {
-          await this.deps.lanes.writeConfirmed(target, lane, { save: false, removed: [laid] });
-        } finally {
-          // Compared once the rule is off (or the sandbox is being stopped): never throws.
-          await window
-            ?.close(session, project)
-            .catch((error: unknown) =>
-              this.deps.log?.(`sandboxes: ${target.name}: refs check: ${errorMessage(error)}`),
-            );
-        }
+        await this.deps.lanes.writeConfirmed(target, lane, { save: false, removed: [laid] });
       }
     });
   }

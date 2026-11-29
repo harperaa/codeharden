@@ -551,6 +551,9 @@ const CALL_SITES = [
   ["apps/runner/src/commands.ts", "the runner lists a handoff's uncommitted paths and commits exactly the confirmed ones (`harden.git.changes`, `harden.git.wip`)", holds('case "harden.git.changes":'), holds('case "harden.git.wip":')],
   ["apps/server/src/realtime/terminals.ts", "a read-only session (it continues elsewhere) gets no new terminal and no keystroke: an attached terminal's session is remembered for it", holds("hardenTerminalAttached(this.deps.runners, query.sessionId, query.ptyId);")],
   ["apps/server/src/routes/dev-preview.ts", "a read-only session (it continues elsewhere) starts no dev preview", holds('hardenAssertWritable(s.sandboxes, c.req.param("id"));')],
+  // --- security holds after a sandbox's push (the fixes' review, F1); apps/server/test/harden-fixes-f1-hold.test.ts runs them
+  ["packages/contracts/src/index.ts", "exports the contracts of a session's security hold (F1)", /export \* from "\.\/harden-security-hold"/],
+  ["apps/server/src/mcp/registry.ts", "a session a security notice holds, or one being handed over, gets no MCP tool call (create_pull_request included)", holds("const hardenRefused = hardenMcpRefusal(this.services.sandboxes, caller.sessionId);"), holds("if (hardenRefused) return { text: hardenRefused, isError: true };")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

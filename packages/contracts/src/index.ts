@@ -61,6 +61,7 @@ export * from "./harden-sandboxes-stats";
 export * from "./harden-sandboxes-status";
 export * from "./harden-sandboxes-usage";
 export * from "./harden-sandboxes-vercel";
+export * from "./harden-security-hold";
 export * from "./harden-sync-automations";
 export * from "./harden-version";
 export * from "./hook-output";

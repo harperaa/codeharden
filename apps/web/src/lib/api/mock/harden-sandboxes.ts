@@ -9,6 +9,7 @@ import {
   type HardenSandboxBackendStatus,
   type HardenSandboxesSettingsView,
   type HardenSandboxesStatus,
+  type HardenSecurityHold,
   type UnpushedWork,
 } from "@codeden/contracts";
 import type { HardenSandboxesApi } from "../harden-sandboxes-api";
@@ -273,6 +274,28 @@ export function mockHardenSandboxesApi(
   };
 
   const list = () => ({ remote: false, sandboxes: live, problems: [] });
+  // One example: the must-stop sandbox's session, held after a push moved another branch.
+  let holds: HardenSecurityHold[] = [
+    {
+      sessionId: "s-login",
+      projectId: null,
+      repo: "acme/widgets",
+      reason: "refs_changed",
+      check: "after",
+      changes: [
+        {
+          ref: "refs/heads/main",
+          before: "a1b2c3d4e5f6".padEnd(40, "0"),
+          after: "f6e5d4c3b2a1".padEnd(40, "0"),
+        },
+        { ref: "refs/notes/commits", before: null, after: "0badc0ffee00".padEnd(40, "0") },
+      ],
+      moreChanges: 0,
+      detail: null,
+      stopped: ["its running turn was interrupted"],
+      raisedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+    },
+  ];
 
   /** Every place, the scripted backend's as its state on the mock page leaves it. */
   const places = () => [
@@ -367,6 +390,15 @@ export function mockHardenSandboxesApi(
     prepareStatus: async (backend) =>
       backend === MOCK_VERCEL ? vercel.prepareStatus() : idlePrepare(backend),
     sandboxes: async () => list(),
+    // The mock's record of sandboxes that must stop always reads fine.
+    repairMustStop: async () => ({ book: null }),
+    // The mock holds no session until one is put in (`holds`); its holds file reads fine.
+    securityHolds: async () => ({ holds, unreadable: false, remote: false }),
+    liftSecurityHold: async (sessionId) => {
+      holds = holds.filter((h) => h.sessionId !== sessionId);
+      return { holds, unreadable: false, remote: false };
+    },
+    repairSecurityHolds: async () => ({ holds, unreadable: false, remote: false }),
     stop: async (_backend, name) => {
       live = live.map((s) =>
         s.name === name ? { ...s, state: "stopped", busy: false, runExpiresAt: null } : s,

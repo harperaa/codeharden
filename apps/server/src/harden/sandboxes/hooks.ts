@@ -146,10 +146,14 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
         await bookStorage({ ledger: sandboxes.ledger, now: () => Date.now(), log }, backend);
       }
     });
+  const sweepLinks = () =>
+    links
+      .sweep()
+      .catch((error: unknown) => log?.(`sandboxes: public links: ${errorMessage(error)}`));
   const tick = setInterval(() => {
     if (lifecycle.manual) return;
     void lifecycle.tick();
-    void links.sweep();
+    void sweepLinks();
   }, MINUTE);
   const sweep = setInterval(() => {
     if (lifecycle.manual) return;
@@ -163,7 +167,7 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     // Sandboxes reattach left stopped (the gate refused them) say why in their timeline.
     lifecycle.noteHeld();
     // A link the last run of the server left open closes: nothing of it is known any more.
-    void links.sweep();
+    void sweepLinks();
     if (!lifecycle.manual) {
       void lifecycle.sweep();
       storage();
@@ -204,11 +208,14 @@ export function hardenWake(
   sessionId: string | undefined,
   mode: WakeMode = "view",
 ): Promise<void> | undefined {
-  // A session that continues elsewhere (C10) is read-only, and one being handed over takes no
-  // message or answer: no message, preview or turn there.
+  // A session that continues elsewhere (C10) is read-only, one being handed over takes no
+  // message or answer, and a held one (F1) takes neither: no message, preview or turn there.
   if (mode === "turn") hardenAssertWritable(key, sessionId);
   // Undefined when there is nothing to wake, so a caller awaits nothing and its order holds.
-  return sessionId ? hardenLifecycleOf(key)?.wake(sessionId, mode) : undefined;
+  const woke = sessionId ? hardenLifecycleOf(key)?.wake(sessionId, mode) : undefined;
+  // A resume takes seconds: a handoff or a hold that began meanwhile still refuses the turn
+  // (the fixes' review, minor 8).
+  return mode === "turn" && woke ? woke.then(() => hardenAssertWritable(key, sessionId)) : woke;
 }
 
 /**
@@ -223,26 +230,50 @@ export async function hardenAnswerWake(
   req?: RespondRequest,
   by?: Answerer,
 ): Promise<boolean> {
-  hardenSandboxesOf(key)?.handoffs?.assertWritable(sessionId);
-  return (await hardenLifecycleOf(key)?.answer(sessionId, req, by)) ?? false;
+  hardenAssertWritable(key, sessionId);
+  const woke = (await hardenLifecycleOf(key)?.answer(sessionId, req, by)) ?? false;
+  // Held or handed over while the sandbox resumed (minor 8).
+  if (woke) hardenAssertWritable(key, sessionId);
+  return woke;
 }
 
 /**
  * The message recovery continues a cut-off turn with (`SessionRecovery.resume`), when the
  * session's sandbox was stopped to save cost and woken by an answer to its question: it carries
  * the answer, so the agent doesn't ask again. Undefined otherwise (recovery's own message).
+ * Throws for a session that takes no turn now (a security hold, F1; a handoff): recovery then
+ * ends the cut-off turn with that reason instead of continuing it (the fixes' review, minor 8).
  */
 export function hardenContinueMessage(key: unknown, sessionId: string): string | undefined {
+  hardenAssertWritable(key, sessionId);
   return hardenLifecycleOf(key)?.continueMessage(sessionId);
 }
 
 /**
  * Refused (409 `handed_off`, or `handing_over` while a handoff runs) for a session that
  * continues elsewhere (C10): it is read-only, so no write reaches it (final review, minor 15).
- * A no-op for any other session, and on a server without the fork's sandboxes.
+ * Refused too (409 `security_hold`) for a session a security notice holds (F1). A no-op for any
+ * other session, and on a server without the fork's sandboxes.
  */
 export function hardenAssertWritable(key: unknown, sessionId: string | undefined): void {
-  if (sessionId) hardenSandboxesOf(key)?.handoffs?.assertWritable(sessionId);
+  if (!sessionId) return;
+  const sandboxes = hardenSandboxesOf(key);
+  sandboxes?.holds?.assertNotHeld(sessionId);
+  sandboxes?.handoffs?.assertWritable(sessionId);
+}
+
+/**
+ * Why a session's MCP tool call is refused now, or null (`ToolRegistry.call`, one call site): a
+ * session a security notice holds (F1), or one being handed over or continuing elsewhere (the
+ * fixes' review, minor 10c: `create_pull_request` would otherwise commit and push past the
+ * handoff's ticks). Every tool of that session is refused, from its agent and from the UI.
+ */
+export function hardenMcpRefusal(key: unknown, sessionId: string | undefined): string | null {
+  if (!sessionId) return null;
+  const sandboxes = hardenSandboxesOf(key);
+  const held = sandboxes?.holds?.refusal(sessionId);
+  if (held) return held;
+  return sandboxes?.handoffs?.holds(sessionId)?.message ?? null;
 }
 
 /** Each server's terminals, by pty id, and the session each was opened or attached for. */
@@ -274,13 +305,19 @@ export function hardenTerminalOpened(
   return hardenLifecycleOf(key)?.terminalOpened(sessionId, ptyId);
 }
 
-/** A terminal attached again (after a reload or a restart): its session is remembered. */
+/**
+ * A terminal attached again (after a reload or a restart): its session is remembered. The
+ * session it was opened for is kept: a client naming another one doesn't change whose terminal
+ * it is (the fixes' review, minor 10a). After a restart nothing is known of it, so the session the
+ * client names is taken; a sandbox's terminal is reached only through its own session's runner.
+ */
 export function hardenTerminalAttached(
   key: unknown,
   sessionId: string | undefined,
   ptyId: string,
 ): void {
-  if (sessionId) ptySessions(key)?.set(ptyId, sessionId);
+  const map = ptySessions(key);
+  if (sessionId && map && !map.has(ptyId)) map.set(ptyId, sessionId);
 }
 
 /**
@@ -298,8 +335,11 @@ export function hardenTerminalInput(key: unknown, ptyId: string): void {
  * may (the next one sent after the cap allows delivers what waited). Synchronous.
  */
 export function hardenTurnHeld(key: unknown, sessionId: string): boolean {
-  // A session that is being handed over, or continues elsewhere, delivers nothing (C10).
-  if (hardenSandboxesOf(key)?.handoffs?.holds(sessionId)) return true;
+  // A session that is being handed over, or continues elsewhere, delivers nothing (C10); nor
+  // does one a security notice holds (F1).
+  const sandboxes = hardenSandboxesOf(key);
+  if (sandboxes?.holds?.refusal(sessionId)) return true;
+  if (sandboxes?.handoffs?.holds(sessionId)) return true;
   return (hardenLifecycleOf(key)?.turnRefusal(sessionId) ?? null) !== null;
 }
 

@@ -101,7 +101,11 @@ export async function guardSandboxPush(
     ...(command.setUpstream !== undefined ? { setUpstream: command.setUpstream } : {}),
     ...(command.credential ? { credential: command.credential } : {}),
     // A hard cap sized to the push: git is killed past it, and the token's rule comes off.
+    // The longest is 5 minutes, and the sandbox's runner reports the size: an agent can always
+    // get the longest (final review of the fixes, minor 5).
     timeoutMs: hardenPushWindowMs(inspect.pushBytes ?? null),
+    // What the branch becomes, known before the window opens (the ref watch's attribution, F2).
+    ...(inspect.commit ? { commit: inspect.commit } : {}),
   };
   return push;
 }

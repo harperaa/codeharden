@@ -302,6 +302,33 @@ describe("harden.git.inspect", () => {
     expect(parsed.config.some((e) => e.key === "remote.origin.pushurl")).toBe(false);
     expect(parsed.truncated).toBe(true);
   });
+
+  it("with a branch, says the commit it points at (F2), or null for none", async () => {
+    const repo = join(dir, "repo-commit");
+    mkdirSync(repo);
+    const git = (...args: string[]) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=T",
+          "-c",
+          "user.email=t@example.com",
+          "-c",
+          "core.hooksPath=/dev/null",
+          ...args,
+        ],
+        { cwd: repo, encoding: "utf8" },
+      ).trim();
+    git("init", "-q", "-b", "codeden/s1");
+    git("commit", "-q", "--allow-empty", "-m", "work");
+    const inspect = async (branch: string) =>
+      RunnerCommandResults["harden.git.inspect"].parse(
+        await executeHardenSandbox(core, { name: "harden.git.inspect", cwd: repo, branch }),
+      );
+    expect((await inspect("codeden/s1")).commit).toBe(git("rev-parse", "HEAD"));
+    expect((await inspect("codeden/none")).commit).toBeNull();
+  });
 });
 
 /** Every file's text under `root`. */

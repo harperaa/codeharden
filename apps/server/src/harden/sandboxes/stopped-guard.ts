@@ -12,11 +12,16 @@ const PANELS = /\/sessions\/[^/]+\/(files\/content|diff|checkpoints|restore|git\
 /**
  * The session routes that change its workspace, its git or what runs for it: a restore (the
  * workbench's discard), the workbench's commit and push, a message, a steer, an answer, a
- * compaction, a queued message sent now, and the browser panel's actions. A session that
- * continues elsewhere (C10) is read-only, so these are refused for it (final review, minor 15).
+ * compaction, a queued message sent now or edited, a fork, upstream's handoff (which carries the
+ * session's text on), an unarchive, and the browser panel's actions. A session that continues
+ * elsewhere (C10) is read-only, and one a security notice holds (F1) takes none of them (final
+ * review, minor 15; the fixes' review, minor 10b).
  */
 const WRITES =
-  /\/sessions\/[^/]+\/(restore|git\/(commit|push)|messages|steer|respond|compact|queue\/[^/]+\/send-now|browser\/(open|close|tabs|navigate|history|dev-server))(\/|$)/;
+  /\/sessions\/[^/]+\/(restore|git\/(commit|push)|messages|steer|respond|compact|fork|handoff|unarchive|queue\/[^/]+|browser\/(open|close|tabs|navigate|history|dev-server))(\/|$)/;
+
+/** The session itself (`PATCH /sessions/:id`: its model, effort, autonomy and plan mode). */
+const SESSION = /\/sessions\/[^/]+\/?$/;
 
 /**
  * `/api/sessions/:id/*` (one `.use` in `routes/api.ts`): a panel of a session whose cloud
@@ -28,7 +33,10 @@ const WRITES =
 export function hardenStoppedSandboxGuard(services: { sandboxes: unknown }): MiddlewareHandler {
   return async (c, next) => {
     const id = c.req.param("id");
-    if (id && c.req.method !== "GET" && c.req.method !== "HEAD" && WRITES.test(c.req.path)) {
+    const write = WRITES.test(c.req.path) || (c.req.method === "PATCH" && SESSION.test(c.req.path));
+    // A delete (a queued message taken back, a tab closed) only takes something away.
+    const reads = c.req.method === "GET" || c.req.method === "HEAD" || c.req.method === "DELETE";
+    if (id && !reads && write) {
       hardenAssertWritable(services.sandboxes, id);
     }
     if (id && PANELS.test(c.req.path)) {

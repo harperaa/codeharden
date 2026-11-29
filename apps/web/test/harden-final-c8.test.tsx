@@ -70,7 +70,7 @@ describe("key delivery at the proxy (minors 3 and 4)", () => {
         mode: "proxy",
         proxy: "available",
         reason: null,
-        note: "Checked with Claude Code 2.1.332: it trusts the proxy's certificate. Confirmed that requests go through the proxy; the swap itself is confirmed on your first real turn, and shown here then.",
+        note: "Checked with Claude Code 2.1.332: it trusts the proxy's certificate. Confirmed that requests go through the proxy, not that the key is swapped in; when a turn first gets an answer after the key was laid there, the page shows it.",
         backends: ["Vercel Sandbox"],
         swapSeenAt,
       },
@@ -84,19 +84,22 @@ describe("key delivery at the proxy (minors 3 and 4)", () => {
     const row = screen.getByTestId("key-delivery");
     expect(row.textContent).toMatch(/can't read the key,\s*but it can still use it/);
     expect(screen.getByTestId("key-delivery-reason").textContent).toMatch(
-      /the swap itself is confirmed on your first real turn/,
+      /go through the proxy, not that the key is swapped in/,
     );
     expect(screen.queryByTestId("key-delivery-swap-seen")).toBeNull();
   });
 
-  it("shows when a real turn showed the swap", () => {
+  it("shows when a turn got an answer after the key was laid, as a sign, not proof (minor 6)", () => {
     renderWithClient(
       <KeyDeliveryRow provider={provider("2026-11-29T10:00:00.000Z")} remote={false} />,
       createMockClient(),
     );
-    expect(screen.getByTestId("key-delivery-swap-seen").textContent).toMatch(
-      /The swap was seen working on a real turn/,
+    const seen = screen.getByTestId("key-delivery-swap-seen").textContent ?? "";
+    expect(seen).toMatch(/A turn got an answer after the key was laid at the proxy/);
+    expect(seen).toMatch(
+      /as the sandbox's runner reported it: a good sign the swap works, not proof/,
     );
+    expect(seen).not.toMatch(/seen working/);
   });
 });
 
@@ -114,8 +117,14 @@ describe("the push window on the page (I-A)", () => {
   it("the limits say what the rule limits and what it doesn't, never 'only the own branch'", () => {
     renderWithClient(<SandboxLimitsSection />, createMockClient());
     const text = screen.getByTestId("sandbox-limits").textContent ?? "";
-    expect(text).toMatch(/the GitHub token works for any branch or tag of the repository/);
-    expect(text).toMatch(/holds the session with a security notice/);
+    expect(text).toMatch(/the GitHub token works for any ref of the repository/);
+    // The watch is detection after the fact, with its blind spots named (the fixes' review, F2).
+    expect(text).toMatch(/holds the session when its own pushes don't explain a change/);
+    expect(text).toMatch(/That is detection after the fact: it misses a change undone/);
+    expect(text).toMatch(/an agent can always get the longest window: 5 minutes/);
+    expect(text).toMatch(/a GitHub outage or rate limit refuses sandbox pushes/);
+    expect(text).toMatch(/until a person on this computer lifts it/);
+    expect(text).not.toMatch(/anything but the session's own branch changed/);
     expect(text).toMatch(/Rulesets on every branch and tag/);
     expect(text).toMatch(/can't be read, but it can be used/);
     expect(text).not.toMatch(/a few seconds later/);

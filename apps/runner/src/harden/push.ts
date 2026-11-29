@@ -91,11 +91,20 @@ export async function hardenPush(
 ): Promise<RunnerCommandResult<"harden.git.push">> {
   const { cwd, url, branch, credential } = command;
   const ref = `refs/heads/${branch}`;
-  const commit = await gitText(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).catch(
-    () => "",
-  );
+  // The commit the server named (F2: what it expects the branch to become), or the branch's own.
+  const commit = await gitText(cwd, [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    `${command.commit ?? ref}^{commit}`,
+  ]).catch(() => "");
   if (!COMMIT.test(commit)) {
-    throw new CommandError("git_failed", `The clone has no branch ${branch} to push`);
+    throw new CommandError(
+      "git_failed",
+      command.commit
+        ? `The clone has no commit ${command.commit} to push`
+        : `The clone has no branch ${branch} to push`,
+    );
   }
   const objects = await gitPath(cwd, "objects");
   const shallow = await gitPath(cwd, "shallow");

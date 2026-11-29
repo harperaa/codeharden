@@ -21,11 +21,13 @@ import type { AppServices } from "../../services/container";
 import { ServiceError } from "../../services/errors";
 import { hardenComputeRoutes } from "./compute-routes";
 import { hardenHandoffRoutes } from "./handoff/routes";
+import { hardenMustStopRoutes } from "./must-stop-routes";
 import { SandboxesPageLive } from "./page-live";
 import { SandboxesPageSettings } from "./page-settings";
 import { hardenPlacementRoutes } from "./placement-routes";
 import { hardenPublicLinkRoutes } from "./public-link-routes";
 import { readRunnerLog } from "./runner-log";
+import { hardenSecurityHoldRoutes } from "./security-hold-routes";
 import { hardenSignInRoutes, isSandboxBackend } from "./sign-in/routes";
 import { HardenSandboxService } from "./wrapper";
 
@@ -147,8 +149,10 @@ export function hardenSandboxRoutes(s: AppServices) {
     })
     .route("/", hardenPlacementRoutes(s))
     .route("/", hardenPublicLinkRoutes(s))
+    .route("/", hardenSecurityHoldRoutes(s))
     .route("/", hardenHandoffRoutes(s))
     .route("/", hardenComputeRoutes(s))
+    .route("/", hardenMustStopRoutes(s))
     .route(
       "/",
       hardenSignInRoutes(s, async (backend, name) => {

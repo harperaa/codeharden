@@ -5,6 +5,7 @@ import { SandboxLimitsSection } from "./limits-section";
 import { LiveSandboxesSection } from "./live-section";
 import { DefaultPlace, DockerSection, ProjectOverrides } from "./places";
 import { ProviderSignInSection } from "./provider-sign-in";
+import { SecurityHoldsSection } from "./security-holds-section";
 import { useSandboxSettings, useSandboxStatus, useSaveSandboxSettings } from "./use-sandboxes";
 
 /**
@@ -32,6 +33,7 @@ export function SandboxesPage() {
   return (
     <div data-testid="harden-sandboxes">
       <LedgerNotice ledger={status.data?.ledger} remote={view.remote} />
+      <SecurityHoldsSection />
       <DefaultPlace view={view} onChange={save.setDefault} />
       <DockerSection docker={status.data?.docker} />
       {view.backends.map((info) => (

@@ -118,13 +118,13 @@ export class SandboxLifecycle {
   }
 
   wake(sessionId: string, mode: WakeMode = "view"): Promise<void> | undefined {
-    // A security notice about refs changed during its push holds the session (I-A).
-    if (mode === "turn") this.deps.sandboxes.injection?.refNotices.assertNotHeld(sessionId);
+    // A security notice about its sandbox's push holds the session (I-A, F1).
+    if (mode === "turn") this.deps.sandboxes.holds?.assertNotHeld(sessionId);
     return this.waker.wake(sessionId, mode);
   }
 
   answer(sessionId: string, req?: RespondRequest, by?: Answerer): Promise<boolean> {
-    this.deps.sandboxes.injection?.refNotices.assertNotHeld(sessionId);
+    this.deps.sandboxes.holds?.assertNotHeld(sessionId);
     return this.waker.answer(sessionId, req, by);
   }
 
@@ -151,9 +151,7 @@ export class SandboxLifecycle {
   }
 
   turnRefusal(sessionId: string): string | null {
-    return (
-      this.deps.sandboxes.injection?.refNotices.held(sessionId) ?? this.waker.turnRefusal(sessionId)
-    );
+    return this.deps.sandboxes.holds?.refusal(sessionId) ?? this.waker.turnRefusal(sessionId);
   }
 
   private async pass(): Promise<void> {
@@ -292,7 +290,8 @@ export class SandboxLifecycle {
     session: Session,
   ): Promise<boolean> {
     if (this.state.marked(backend.id, s.name)) return false;
-    if (!TURN_OPEN.has(session.status)) {
+    // A held session's turn isn't continued (F1): its sandbox stays stopped.
+    if (!TURN_OPEN.has(session.status) || this.deps.sandboxes.holds?.refusal(session.id)) {
       await this.stop(backend, s.name, record, session, "run_cap_stopped");
       return true;
     }

@@ -11,6 +11,8 @@ import { MustStopBook } from "../must-stop";
 import { type OctokitLike, octokitProtectionApi, RepoProtectionReader } from "../protection";
 import { guardSandboxPush } from "../push-guard";
 import { registerSandboxRunnerHandlers } from "../runner-hooks";
+import { containHeldSession } from "../security-contain";
+import { SecurityHolds } from "../security-holds";
 import type { HardenSandboxService } from "../wrapper";
 import { CredentialDelivery } from "./delivery";
 
@@ -101,9 +103,22 @@ export function wireSandboxSignIn(opts: {
     })
     .catch(() => undefined);
   const keys = new ProxyKeys({ signIn: sandboxes.signIn, lanes });
-  // Refs around each push window, read with the server's own GitHub access (final review, I-A).
+  // Sessions held by a security notice (F1): held on the server until a person lifts it here.
+  const holds = new SecurityHolds({
+    file: join(sandboxes.home, "harden-sandboxes", "security-holds.json"),
+    inSandbox: (id) =>
+      sandboxes
+        .records()
+        .some((r) => r.sessionId === id && !!r.sandboxRef && r.state !== "deleted"),
+    contain: (id) => containHeldSession({ sandboxes, services, log }, id),
+    now: () => Date.now(),
+    log,
+  });
+  sandboxes.holds = holds;
+  // Refs around each push window, read with the server's own GitHub access (I-A, F2).
   const refNotices = new RefNotices({
     inbox: services.inbox,
+    holds,
     note: (sessionId, message) => opts.lifecycle?.securityNote(sessionId, message),
     now: () => Date.now(),
     log,
@@ -111,10 +126,14 @@ export function wireSandboxSignIn(opts: {
   const refs = new RefWatch({
     api: () => octokitRefsApi(run as unknown as Parameters<typeof octokitRefsApi>[0]),
     notices: refNotices,
+    session,
+    project,
+    now: () => Date.now(),
+    file: join(sandboxes.home, "harden-sandboxes", "ref-watch.json"),
     log,
   });
-  const broker = new GitTokenBroker({ sandboxes, lanes, session, project, refs, log });
-  sandboxes.injection = { lanes, keys, mustStop, refNotices };
+  const broker = new GitTokenBroker({ sandboxes, lanes, session, project, refs, holds, log });
+  sandboxes.injection = { lanes, keys, mustStop, refs };
   const delivery = new CredentialDelivery({ sandboxes, session, project, keys, log });
   sandboxes.delivery = delivery;
   sandboxes.cloud.delivered = (recordId) => delivery.settled(recordId);
