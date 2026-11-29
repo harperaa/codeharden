@@ -15,9 +15,17 @@ import { UsageSource } from "./usage";
  * - `estimated`: a finished run's reported usage × the price table;
  * - `estimated-live`: a run still going, from its wall time and memory (CPU unknown, unless the
  *   provider reports it live);
- * - `reported`: dollars the provider reported itself.
+ * - `reported`: dollars the provider reported itself;
+ * - `usage-unknown`: a run that ended without its usage being read (its sandbox was removed
+ *   while the provider couldn't say): its cost is the run's upper bound, every vCPU busy for its
+ *   whole wall time plus its memory, never zero.
  */
-export const ComputeCostSource = z.enum(["estimated", "estimated-live", "reported"]);
+export const ComputeCostSource = z.enum([
+  "estimated",
+  "estimated-live",
+  "reported",
+  "usage-unknown",
+]);
 export type ComputeCostSource = z.infer<typeof ComputeCostSource>;
 
 /**
@@ -51,6 +59,13 @@ export const ComputeUsageEntry = z.object({
   costSource: ComputeCostSource,
   /** The price table row's date the cost was figured with; null for a reported cost. */
   priceAsOf: z.iso.date().nullable(),
+  /**
+   * A run still going: the most its share can cost so far (every vCPU busy for its wall time,
+   * plus memory), which the spending cap counts in place of `costUsd`. Null for a finished run,
+   * and for a live one whose bound can't be told (no price and no estimate from its driver):
+   * the cap then can't count the backend's month at all.
+   */
+  boundUsd: z.number().nonnegative().nullable().default(null),
 });
 export type ComputeUsageEntry = z.infer<typeof ComputeUsageEntry>;
 
@@ -60,6 +75,11 @@ export type ComputeUsageEntry = z.infer<typeof ComputeUsageEntry>;
  */
 export const HardenSandboxPrice = z.object({
   backend: CloudBackendId,
+  /**
+   * The regions these rates are for; null for every region. A backend set to a region no row
+   * covers (the provider's default included, unless a row is for every region) has no price.
+   */
+  regions: z.array(z.string().min(1)).nullable(),
   /** The day the prices were read from `source`. */
   asOf: z.iso.date(),
   source: z.string().min(1),
@@ -83,6 +103,7 @@ export const HARDEN_SANDBOX_PRICES: readonly HardenSandboxPrice[] = [
   {
     // Not a real price: the scripted backend's, so tests and the dev preview show figures.
     backend: "fake-sandbox",
+    regions: null,
     asOf: "2026-11-28",
     source: "scripted (development and tests)",
     activeCpuHourUsd: 0.1,
@@ -96,8 +117,10 @@ export const HARDEN_SANDBOX_PRICES: readonly HardenSandboxPrice[] = [
     // 2026-11-28): Pro, region iad1. Active CPU $0.128 per hour; provisioned memory $0.0212 per
     // GB-hour; data transfer included in Pro's flat-rate CDN (Enterprise $0.15/GB); creations
     // $0.60 per million; snapshot storage $0.08 per GB-month. CPU, memory and transfer rates
-    // vary by region; phase C7 checks them against the account.
+    // vary by region, so the row is for iad1 only; phase C7 adds the others it checks against
+    // the account, and names the region its "provider's default" is.
     backend: "vercel-sandbox",
+    regions: ["iad1"],
     asOf: "2026-11-28",
     source: "https://vercel.com/docs/vercel-sandbox/pricing",
     activeCpuHourUsd: 0.128,
@@ -108,9 +131,21 @@ export const HARDEN_SANDBOX_PRICES: readonly HardenSandboxPrice[] = [
   },
 ];
 
-/** The bundled price of a backend, or null when the table has none. */
-export function hardenSandboxPrice(backend: CloudBackendId): HardenSandboxPrice | null {
-  return HARDEN_SANDBOX_PRICES.find((p) => p.backend === backend) ?? null;
+/**
+ * The bundled price of a backend's sandboxes in `region` (null: the provider's default), or
+ * null when the table has no row for that region. Sizes are priced by their vCPUs and memory.
+ */
+export function hardenSandboxPrice(
+  backend: CloudBackendId,
+  region: string | null,
+): HardenSandboxPrice | null {
+  return (
+    HARDEN_SANDBOX_PRICES.find(
+      (p) =>
+        p.backend === backend &&
+        (p.regions === null || (region !== null && p.regions.includes(region))),
+    ) ?? null
+  );
 }
 
 const HOUR_MS = 3_600_000;
@@ -176,6 +211,20 @@ export const HardenLedgerStatus = z.object({
 export type HardenLedgerStatus = z.infer<typeof HardenLedgerStatus>;
 
 /**
+ * `POST /api/harden/sandboxes/ledger/start-over`: the new ledger's state, and what of this
+ * month was carried into it from the file set aside. When that file can still be opened, each
+ * backend's spending this month in it is carried as opening rows (per day, runs still going at
+ * their upper bound), so the cap doesn't restart from $0; when it can't, nothing is carried
+ * (`readable` false) and the month's cap counts from $0 again.
+ */
+export const HardenLedgerStartOver = z.object({
+  ledger: HardenLedgerStatus,
+  readable: z.boolean(),
+  carried: z.array(z.object({ backend: CloudBackendId, monthUsd: z.number().nonnegative() })),
+});
+export type HardenLedgerStartOver = z.infer<typeof HardenLedgerStartOver>;
+
+/**
  * Where a backend's month stands against its spending cap: `ok`; `warning` (80% or more);
  * `reached` (no new sandbox starts, idle ones stop); `unknown` (the ledger can't be read or the
  * backend has no price: treated as reached); `off` (no cap).
@@ -188,8 +237,13 @@ export const HardenBackendSpend = z.object({
   backend: CloudBackendId,
   /** The month's first day, `YYYY-MM-01`. */
   month: z.iso.date(),
-  /** Null when it can't be counted. */
+  /**
+   * Null when it can't be counted. Runs still going are counted at their upper bound
+   * (`ComputeUsageEntry.boundUsd`), so the cap is checked against the most they can have cost.
+   */
   monthUsd: z.number().nonnegative().nullable(),
+  /** Some of `monthUsd` is the upper bound of runs still going (it is an estimate either way). */
+  liveBound: z.boolean().default(false),
   capUsd: z.number().positive().nullable(),
   state: HardenSpendState,
   /** Why new sandboxes are refused, or the warning; null when `ok` or `off`. */

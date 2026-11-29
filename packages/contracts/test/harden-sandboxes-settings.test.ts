@@ -87,6 +87,7 @@ describe("the settings file", () => {
       runCapMinutes: null,
       concurrency: 4,
       idleStopMinutes: 15,
+      waitingStopMinutes: 60,
       network: "restricted",
       extraHosts: [],
       monthlyCapUsd: 20,

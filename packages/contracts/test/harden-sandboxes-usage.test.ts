@@ -4,10 +4,12 @@ import {
   ComputeUsageEntry,
   computeCostUsd,
   HARDEN_DEFAULT_MONTHLY_CAP_USD,
+  HARDEN_DEFAULT_WAITING_STOP_MINUTES,
   HARDEN_SANDBOX_PRICES,
   HardenBackendSpend,
   HardenComputeReport,
   HardenLedgerMarkerFile,
+  HardenLedgerStartOver,
   HardenPlacementCode,
   HardenSandboxPrice,
   HardenSandboxStats,
@@ -43,11 +45,54 @@ describe("the compute ledger's rows", () => {
       costUsd: 0.12,
       costSource: "estimated",
       priceAsOf: "2026-11-28",
+      boundUsd: null,
     };
     expect(ComputeUsageEntry.parse(JSON.parse(JSON.stringify(entry)))).toEqual(entry);
-    const open = { ...entry, runEndedAt: null, activeCpuMs: null, costSource: "estimated-live" };
+    const open = {
+      ...entry,
+      runEndedAt: null,
+      activeCpuMs: null,
+      costSource: "estimated-live",
+      boundUsd: 0.3,
+    };
     expect(ComputeUsageEntry.parse(open)).toEqual(open);
+    const unknown = { ...entry, activeCpuMs: null, costSource: "usage-unknown", costUsd: 0.3 };
+    expect(ComputeUsageEntry.parse(unknown)).toEqual(unknown);
     expect(ComputeUsageEntry.safeParse({ ...entry, costUsd: -1 }).success).toBe(false);
+  });
+
+  it("reads a row written before the review fixes (no bound): its bound is null", () => {
+    const { boundUsd: _bound, ...before } = ComputeUsageEntry.parse({
+      id: "r@2026-11-28",
+      runId: "r",
+      day: "2026-11-28",
+      backend: "fake-sandbox",
+      sandbox: "ch-abc",
+      recordId: null,
+      sessionId: null,
+      projectId: null,
+      source: null,
+      runStartedAt: "2026-11-28T10:00:00.000Z",
+      runEndedAt: null,
+      wallMs: 0,
+      activeCpuMs: null,
+      memoryGbHours: 0,
+      ingressBytes: null,
+      egressBytes: null,
+      costUsd: 0,
+      costSource: "estimated-live",
+      priceAsOf: null,
+    });
+    expect(ComputeUsageEntry.parse(before).boundUsd).toBeNull();
+  });
+
+  it("the start-over answer round-trips", () => {
+    const answer = {
+      ledger: { state: "ok" as const, reason: null },
+      readable: true,
+      carried: [{ backend: "fake-sandbox" as const, monthUsd: 4.2 }],
+    };
+    expect(HardenLedgerStartOver.parse(JSON.parse(JSON.stringify(answer)))).toEqual(answer);
   });
 });
 
@@ -56,11 +101,19 @@ describe("the price table", () => {
     for (const row of HARDEN_SANDBOX_PRICES) expect(HardenSandboxPrice.parse(row)).toEqual(row);
     const backends = HARDEN_SANDBOX_PRICES.map((p) => p.backend);
     expect(new Set(backends).size).toBe(backends.length);
-    expect(hardenSandboxPrice("cloudflare-sandbox")).toBeNull();
+    expect(hardenSandboxPrice("cloudflare-sandbox", null)).toBeNull();
+  });
+
+  it("is per region: a region no row covers has no price, the provider's default included", () => {
+    expect(hardenSandboxPrice("fake-sandbox", null)).not.toBeNull();
+    expect(hardenSandboxPrice("fake-sandbox", "anywhere")).not.toBeNull();
+    expect(hardenSandboxPrice("vercel-sandbox", "iad1")?.regions).toEqual(["iad1"]);
+    expect(hardenSandboxPrice("vercel-sandbox", "fra1")).toBeNull();
+    expect(hardenSandboxPrice("vercel-sandbox", null)).toBeNull();
   });
 
   it("prices usage: active CPU, memory GB-hours, transfer and a creation", () => {
-    const price = { ...(hardenSandboxPrice("fake-sandbox") as HardenSandboxPrice) };
+    const price = { ...(hardenSandboxPrice("fake-sandbox", null) as HardenSandboxPrice) };
     const gbHours = memoryGbHours(4096, 30 * 60_000);
     expect(gbHours).toBe(2);
     const usage = { activeCpuMs: 36 * 60_000, ingressBytes: 1e9, egressBytes: 1e9 };
@@ -74,7 +127,7 @@ describe("the price table", () => {
   });
 
   it("estimates a working hour: every vCPU busy, plus memory", () => {
-    const price = hardenSandboxPrice("vercel-sandbox") as HardenSandboxPrice;
+    const price = hardenSandboxPrice("vercel-sandbox", "iad1") as HardenSandboxPrice;
     const size = { id: "2", vcpus: 2, memoryMb: 4096, label: "2 vCPU, 4 GB" };
     expect(hourlyEstimateUsd(size, price)).toBeCloseTo(2 * 0.128 + 4 * 0.0212, 4);
   });
@@ -97,6 +150,11 @@ describe("the spending cap", () => {
     expect(HARDEN_DEFAULT_MONTHLY_CAP_USD).toBe(20);
     expect(CloudBackendSettings.parse({ ...before, monthlyCapUsd: null }).monthlyCapUsd).toBeNull();
     expect(CloudBackendSettings.safeParse({ ...before, monthlyCapUsd: 0 }).success).toBe(false);
+    // The waiting stop came with the review fixes: an older file gets its default.
+    expect(parsed.waitingStopMinutes).toBe(HARDEN_DEFAULT_WAITING_STOP_MINUTES);
+    expect(CloudBackendSettings.safeParse({ ...before, waitingStopMinutes: 2 }).success).toBe(
+      false,
+    );
   });
 
   it("states and reasons round-trip; the picker has a code for it", () => {
@@ -104,11 +162,14 @@ describe("the spending cap", () => {
       backend: "fake-sandbox",
       month: "2026-11-01",
       monthUsd: null,
+      liveBound: false,
       capUsd: 20,
       state: "unknown",
       reason: "The compute ledger can't be read",
     };
     expect(HardenBackendSpend.parse(JSON.parse(JSON.stringify(spend)))).toEqual(spend);
+    const { liveBound: _l, ...older } = spend;
+    expect(HardenBackendSpend.parse(older).liveBound).toBe(false);
     expect(HardenPlacementCode.options).toContain("spending_cap");
     const report: HardenComputeReport = {
       query: { from: "2026-11-01", to: "2026-11-28" },
@@ -143,5 +204,22 @@ describe("harden.stats", () => {
     expect(RunnerCommandResults["harden.stats"].parse(stats)).toEqual(stats);
     const view = { sessionId: "s1", stats, reason: null };
     expect(HardenSandboxStats.parse(JSON.parse(JSON.stringify(view)))).toEqual(view);
+  });
+
+  it("bounds the runner's own words", () => {
+    const stats = RunnerCommandResults["harden.stats"];
+    const base = {
+      available: false,
+      cpuUsageUsec: null,
+      cpuLimit: null,
+      memoryBytes: null,
+      memoryLimitBytes: null,
+      diskUsedBytes: null,
+      diskTotalBytes: null,
+      load1: null,
+      at: "2026-11-28T10:00:00.000Z",
+    };
+    expect(stats.safeParse({ ...base, reason: "x".repeat(2000) }).success).toBe(true);
+    expect(stats.safeParse({ ...base, reason: "x".repeat(2001) }).success).toBe(false);
   });
 });

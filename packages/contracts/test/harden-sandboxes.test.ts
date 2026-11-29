@@ -51,6 +51,7 @@ const summary: CloudSandboxSummary = {
   costUsd: 0.01,
   costSource: "estimated",
   version: "0.7.10",
+  installId: "install-1",
 };
 
 const roundTrip = <T>(schema: { parse: (v: unknown) => T }, value: T) =>
@@ -95,6 +96,36 @@ describe("cloud sandbox contracts", () => {
         fix: null,
       }).success,
     ).toBe(false);
+  });
+
+  it("a summary without an install label reads as none (never this install's)", () => {
+    const { installId: _i, ...unlabelled } = summary;
+    expect(CloudSandboxSummary.parse(unlabelled).installId).toBeNull();
+  });
+
+  it("pin the fork's own backend ids, which upstream's enum tests only spread", () => {
+    // Upstream's `execution.test.ts` and `runners.test.ts` spread this list, so they can't
+    // catch a change to it: this does. Adding or renaming a backend changes this line on purpose.
+    expect(HARDEN_SANDBOX_BACKEND_IDS).toEqual([
+      "fake-sandbox",
+      "vercel-sandbox",
+      "cloudflare-sandbox",
+    ]);
+    expect(ProjectExecutionBackend.options).toEqual([
+      "local",
+      "docker",
+      "fake-sandbox",
+      "vercel-sandbox",
+      "cloudflare-sandbox",
+    ]);
+    expect(RunnerBackendId.options).toEqual([
+      "local",
+      "docker",
+      "upstash-box",
+      "fake-sandbox",
+      "vercel-sandbox",
+      "cloudflare-sandbox",
+    ]);
   });
 
   it("widen upstream's backends and make SandboxRef a union", () => {

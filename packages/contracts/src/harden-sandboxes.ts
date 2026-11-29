@@ -151,6 +151,12 @@ export const CloudSandboxSummary = z.object({
   costSource: z.enum(["estimated", "reported"]),
   /** The CodeHarden version that made it. */
   version: z.string().nullable(),
+  /**
+   * The install label it carries (`codeharden.install`); null when it has none. The generic
+   * layer keeps only sandboxes whose label is this install's id (`CloudExecutionBackend.listOwn`),
+   * whatever a driver's `list` returns: an unlabelled one is never this install's.
+   */
+  installId: z.string().max(200).nullable().default(null),
 });
 export type CloudSandboxSummary = z.infer<typeof CloudSandboxSummary>;
 

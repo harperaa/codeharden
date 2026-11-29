@@ -12,8 +12,8 @@ import { HardenPreviewRunnerCommandResults, HardenPreviewRunnerCommands } from "
 export const RunnerStats = z.object({
   /** False when none of the figures could be read (not Linux, no cgroup or `/proc`). */
   available: z.boolean(),
-  /** Why figures are missing; null when every one was read. */
-  reason: z.string().nullable(),
+  /** Why figures are missing; null when every one was read. The runner's words: bounded. */
+  reason: z.string().max(2000).nullable(),
   /** CPU time the runner's cgroup used since it started, in microseconds. */
   cpuUsageUsec: z.int().nonnegative().nullable(),
   /** The cgroup's CPU limit in CPUs (`cpu.max`); null when unlimited or unknown. */
@@ -53,6 +53,6 @@ export const HardenRunnerCommandResults = {
 export const HardenSandboxStats = z.object({
   sessionId: Id,
   stats: RunnerStats.nullable(),
-  reason: z.string().nullable(),
+  reason: z.string().max(4000).nullable(),
 });
 export type HardenSandboxStats = z.infer<typeof HardenSandboxStats>;

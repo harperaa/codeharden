@@ -95,9 +95,14 @@ export const HARDEN_DEFAULT_MONTHLY_CAP_USD = 20;
 /** The per-session hourly cost a backend warns at before anyone set one, in US dollars. */
 export const HARDEN_DEFAULT_HOURLY_WARN_USD = 0.5;
 
+/** How long a sandbox that only waits on a person keeps running before anyone set it. */
+export const HARDEN_DEFAULT_WAITING_STOP_MINUTES = 60;
+
 /**
  * One cloud backend's settings. Region and size apply to sandboxes made after a change; the
- * lifecycle (run cap, concurrency, idle stop) and the spending cap apply at once.
+ * lifecycle (run cap, concurrency, idle and waiting stops) and the spending cap apply at once.
+ * Raising the run cap, concurrency, the idle or waiting stop, the spending cap or the warning
+ * (or clearing one) is this computer only; lowering is open to any signed-in device.
  */
 export const CloudBackendSettings = z.object({
   /** Offered for new sessions. Turning a backend on is this computer only. */
@@ -119,6 +124,17 @@ export const CloudBackendSettings = z.object({
     .int()
     .min(1)
     .max(24 * 60),
+  /**
+   * The most a sandbox keeps running while it only waits on a person: a question or approval
+   * left unanswered, or an open terminal nobody types in. Counted from the last turn, message,
+   * keystroke or viewer; never less than `idleStopMinutes`. Stopping keeps the disk, and
+   * answering, a message or a new terminal wakes it. Raising it is this computer only.
+   */
+  waitingStopMinutes: z
+    .int()
+    .min(5)
+    .max(24 * 60)
+    .default(HARDEN_DEFAULT_WAITING_STOP_MINUTES),
   /** Outbound network for its sandboxes; a project can override it. This computer only. */
   network: SandboxNetworkMode,
   /** Hosts added to the restricted list. This computer only. */
@@ -156,6 +172,7 @@ export function defaultCloudBackendSettings(enabled = false): CloudBackendSettin
     runCapMinutes: null,
     concurrency: 4,
     idleStopMinutes: 15,
+    waitingStopMinutes: HARDEN_DEFAULT_WAITING_STOP_MINUTES,
     network: "restricted",
     extraHosts: [],
     monthlyCapUsd: HARDEN_DEFAULT_MONTHLY_CAP_USD,
