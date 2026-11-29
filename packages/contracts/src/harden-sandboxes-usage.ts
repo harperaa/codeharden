@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
 import { CloudBackendId, type CloudUsage, type SandboxSize } from "./harden-sandboxes";
+import { VERCEL_DEFAULT_REGION, VERCEL_REGION_RATES } from "./harden-sandboxes-vercel";
 import { UsageSource } from "./usage";
 
 /**
@@ -112,24 +113,31 @@ export const HARDEN_SANDBOX_PRICES: readonly HardenSandboxPrice[] = [
     creationUsd: 0,
     snapshotGbMonthUsd: 0,
   },
-  {
-    // https://vercel.com/docs/vercel-sandbox/pricing (page updated 2026-09-10, read
-    // 2026-11-28): Pro, region iad1. Active CPU $0.128 per hour; provisioned memory $0.0212 per
-    // GB-hour; data transfer included in Pro's flat-rate CDN (Enterprise $0.15/GB); creations
-    // $0.60 per million; snapshot storage $0.08 per GB-month. CPU, memory and transfer rates
-    // vary by region, so the row is for iad1 only; phase C7 adds the others it checks against
-    // the account, and names the region its "provider's default" is.
-    backend: "vercel-sandbox",
-    regions: ["iad1"],
-    asOf: "2026-11-28",
-    source: "https://vercel.com/docs/vercel-sandbox/pricing",
-    activeCpuHourUsd: 0.128,
-    memoryGbHourUsd: 0.0212,
-    networkGbUsd: 0,
-    creationUsd: 0.6 / 1_000_000,
-    snapshotGbMonthUsd: 0.08,
-  },
+  // https://vercel.com/docs/sandbox/pricing (page updated 2026-09-10, read 2026-11-28): Pro,
+  // one row per region of its regional table (`VERCEL_REGION_RATES`). Active CPU and provisioned
+  // memory vary by region; data transfer is included in Pro's flat-rate CDN (so 0 here;
+  // Enterprise pays the region's rate); creations ($0.60 per million) and snapshot storage
+  // ($0.08 per GB-month) are the same everywhere. The provider's default region is iad1, so a
+  // backend set to "the provider's default" is priced as iad1 (`hardenSandboxPrice`).
+  ...VERCEL_REGION_RATES.map(
+    (rate): HardenSandboxPrice => ({
+      backend: "vercel-sandbox",
+      regions: [rate.id],
+      asOf: "2026-11-28",
+      source: "https://vercel.com/docs/sandbox/pricing",
+      activeCpuHourUsd: rate.cpuHour,
+      memoryGbHourUsd: rate.memoryGbHour,
+      networkGbUsd: 0,
+      creationUsd: 0.6 / 1_000_000,
+      snapshotGbMonthUsd: 0.08,
+    }),
+  ),
 ];
+
+/** The region a backend's sandboxes run in when its settings leave it to the provider. */
+const PROVIDER_DEFAULT_REGION: Partial<Record<CloudBackendId, string>> = {
+  "vercel-sandbox": VERCEL_DEFAULT_REGION,
+};
 
 /**
  * The bundled price of a backend's sandboxes in `region` (null: the provider's default), or
@@ -139,11 +147,12 @@ export function hardenSandboxPrice(
   backend: CloudBackendId,
   region: string | null,
 ): HardenSandboxPrice | null {
+  const where = region ?? PROVIDER_DEFAULT_REGION[backend] ?? null;
   return (
     HARDEN_SANDBOX_PRICES.find(
       (p) =>
         p.backend === backend &&
-        (p.regions === null || (region !== null && p.regions.includes(region))),
+        (p.regions === null || (where !== null && p.regions.includes(where))),
     ) ?? null
   );
 }

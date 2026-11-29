@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ProviderId, Timestamp } from "./common";
+import { HardenNetworkCommand, HardenNetworkResult } from "./harden-sandboxes-network";
 
 /**
  * Provider sign-in for sandboxes (`docs/codeharden-cloud-sandboxes.md` §9.2, cloud sandboxes
@@ -69,6 +70,11 @@ export interface HardenProviderSignInSpec {
   /** In order of preference: the first stored one is the default (§9.2, the owner's decision). */
   options: readonly HardenSignInOption[];
   check: HardenSignInCheck;
+  /**
+   * The hosts its CLI talks to for inference, which a restricted sandbox of one of its sessions
+   * allows (§9.3). Exact names; the CLI's telemetry and update hosts are left out on purpose.
+   */
+  apiHosts: readonly string[];
 }
 
 const ANTHROPIC_KEYS = "Create one at console.anthropic.com › API keys.";
@@ -104,6 +110,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
       },
     ],
     check: { version: ["claude", "--version"], auth: ["claude", "auth", "status"] },
+    apiHosts: ["api.anthropic.com"],
   },
   {
     provider: "codex",
@@ -118,6 +125,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
       },
     ],
     check: { version: ["codex", "--version"], auth: ["codex", "login", "status"] },
+    apiHosts: ["api.openai.com"],
   },
   {
     provider: "opencode",
@@ -139,6 +147,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
       },
     ],
     check: { version: ["opencode", "--version"], auth: ["opencode", "auth", "list"] },
+    apiHosts: ["api.anthropic.com", "api.openai.com"],
   },
   {
     provider: "cursor",
@@ -153,6 +162,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
       },
     ],
     check: { version: ["cursor-agent", "--version"], auth: ["cursor-agent", "status"] },
+    apiHosts: ["api2.cursor.sh"],
   },
   {
     provider: "gemini",
@@ -167,6 +177,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
       },
     ],
     check: { version: ["gemini", "--version"], auth: null },
+    apiHosts: ["generativelanguage.googleapis.com"],
   },
   {
     provider: "fake-keyed",
@@ -181,6 +192,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
       },
     ],
     check: { version: null, auth: null, scripted: true },
+    apiHosts: [],
   },
 ];
 
@@ -330,9 +342,12 @@ export const HardenSandboxRunnerCommands = [
   HardenInstallScriptsCommand,
   HardenSignInCheckCommand,
   HardenGitInspectCommand,
+  HardenNetworkCommand,
 ] as const;
 
 export const HardenSandboxRunnerCommandResults = {
+  /** Whether the runner holds a restricted-network notice for its sessions now (C7). */
+  "harden.network": HardenNetworkResult,
   /** The providers whose credentials it holds now (names only). */
   "harden.credentials": z.object({ providers: z.array(ProviderId).max(64) }),
   /** The settings files it changed, relative to the user's home; `skipped` without one. */

@@ -2,7 +2,9 @@ import { z } from "zod";
 import { Id, Timestamp } from "./common";
 import { ProjectExecutionBackend } from "./execution";
 import { CloudBackendId } from "./harden-sandboxes";
+import { SandboxHostname } from "./harden-sandboxes-network";
 import { HARDEN_PROVIDER_SECRET_KEYS } from "./harden-sandboxes-sign-in";
+import { HARDEN_VERCEL_SECRET_KEYS } from "./harden-sandboxes-vercel";
 
 /**
  * Settings › Sandboxes (`docs/codeharden-cloud-sandboxes.md` §7): what a person sets for the
@@ -15,13 +17,15 @@ import { HARDEN_PROVIDER_SECRET_KEYS } from "./harden-sandboxes-sign-in";
  * The keychain entries the cloud backends' credentials use, spread into upstream's `SecretKey`
  * so the server's `SecretStore` keeps them. Upstream's own `/api/secrets` routes refuse these
  * keys: they are set and removed only through `/api/harden/sandboxes/settings/credentials`, on
- * this computer. Each backend's phase adds its own (`harden.vercel.*` in C7).
+ * this computer. Each backend's phase adds its own.
  * - `harden.fake-sandbox.token`: the scripted backend's test credential (development and tests).
+ * - `harden.vercel.*`: Vercel Sandbox's access token, team id and project id (C7).
  * - the provider credentials for sandboxes (`HARDEN_PROVIDER_SECRET_KEYS`, C6), set and removed
  *   only through `/api/harden/sandboxes/sign-in`, on this computer.
  */
 export const HARDEN_SANDBOX_SECRET_KEYS = [
   "harden.fake-sandbox.token",
+  ...HARDEN_VERCEL_SECRET_KEYS,
   ...HARDEN_PROVIDER_SECRET_KEYS,
 ] as const;
 
@@ -55,31 +59,6 @@ export type SandboxNetworkMode = z.infer<typeof SandboxNetworkMode>;
 
 /** At most this many hosts a person adds to a backend's restricted list. */
 export const HARDEN_SANDBOX_EXTRA_HOSTS_MAX = 64;
-
-/** Labels of letters, digits and inner hyphens, at least two of them, 253 characters at most. */
-const HOSTNAME =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-
-/** Whether `host` is a plain hostname: no scheme, port, path, wildcard or IP address. */
-export function isPlainHostname(host: string): boolean {
-  if (!HOSTNAME.test(host)) return false;
-  // An all-digit last label is an IPv4 address, not a name.
-  return !/^\d+$/.test(host.slice(host.lastIndexOf(".") + 1));
-}
-
-/**
- * A host added to the restricted list: a plain hostname, matched exactly (no wildcards, which
- * would match more than they say). Spaces around it and capitals are taken off.
- */
-export const SandboxHostname = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .refine(isPlainHostname, {
-    error: (issue) =>
-      `"${String(issue.input)}" isn't a plain hostname: give a name like registry.example.com, without a scheme, port, path or wildcard`,
-  });
-export type SandboxHostname = z.infer<typeof SandboxHostname>;
 
 /** The hosts added to a backend's restricted list: plain hostnames, each once, at most 64. */
 export const SandboxExtraHosts = z
