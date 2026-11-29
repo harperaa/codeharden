@@ -12,10 +12,13 @@ import { errorMessage, ServiceError } from "../../services/errors";
 import { type Answerer, formatAnswers } from "../../services/sessions/questions";
 import type { CloudExecutionBackend } from "./backend";
 import { TURN_OPEN } from "./lifecycle-activity";
+import { mustNotRun } from "./lifecycle-kept";
 import {
   answerCarried,
   answerWoke,
   carriedContinueMessage,
+  SANDBOX_KEPT,
+  SANDBOX_KEPT_CODE,
   SANDBOX_STOPPED,
   wokenMessage,
 } from "./lifecycle-messages";
@@ -67,7 +70,15 @@ export class SandboxWaker {
     const linked = !!this.deps.sandboxes.hub.client(place.record.id);
     const marked = !!this.state.marked(place.record.backend, place.record.sandboxRef as string);
     if (linked && !marked && !this.state.stopping.has(place.key)) return null;
-    return SANDBOX_STOPPED;
+    return this.kept(place.record, place.session) ? SANDBOX_KEPT : SANDBOX_STOPPED;
+  }
+
+  /**
+   * The archive rule keeps the session's sandbox (archived, continued elsewhere, gone): the
+   * tick's own rule (`mustNotRun`), so a wake and the tick never disagree (the verification, B1).
+   */
+  private kept(record: RunnerRecord, session: Session): boolean {
+    return mustNotRun(this.deps.sandboxes, record, session) === "kept_stop";
   }
 
   /**
@@ -85,12 +96,18 @@ export class SandboxWaker {
    * panel reaches it (`WakeMode`). A no-op for a session that isn't in a cloud sandbox, or whose
    * sandbox is linked and running with no stop in progress. A wake during a stop waits for it,
    * then resumes. Refused with the reason by the gate (the spending cap, the concurrency cap);
-   * a new turn is refused at the spending cap even while the sandbox runs.
+   * a new turn is refused at the spending cap even while the sandbox runs. A kept sandbox
+   * (`mustNotRun`'s `kept_stop`) is never woken: 409 `sandbox_kept`.
    */
   wake(sessionId: string, mode: WakeMode = "view"): Promise<void> | undefined {
     const place = this.state.cloudPlace(sessionId);
     if (!place) return undefined;
     const { session, record, key } = place;
+    // A kept sandbox is never started by viewing, a terminal, a preview or a message (B1): only
+    // the archive rule's own check and Delete start it, through `CloudSandboxes.admit`.
+    const kept = this.kept(record, session);
+    const refuseKept = () => Promise.reject(new ServiceError(409, SANDBOX_KEPT_CODE, SANDBOX_KEPT));
+    if (kept && mode === "turn") return refuseKept();
     if (mode !== "view") this.state.touch(session.id, key);
     const backend = this.state.known.get(record.backend);
     if (mode === "turn") {
@@ -102,6 +119,8 @@ export class SandboxWaker {
     if (inFlight) return inFlight;
     const stopping = this.state.stopping.get(key);
     if (!stopping && this.linked(record)) return undefined;
+    // Still running before the tick stops it, a kept sandbox can be read; stopped, it stays so.
+    if (kept) return refuseKept();
     // A held session's sandbox stays stopped: no viewer, panel or terminal wakes it (N3).
     const held = this.deps.sandboxes.holds?.refusal(sessionId);
     if (held) return Promise.reject(new ServiceError(409, HARDEN_SECURITY_HOLD_CODE, held));
@@ -167,6 +186,10 @@ export class SandboxWaker {
       this.state.stopping.has(place.key) ||
       !!this.state.marked(place.record.backend, place.record.sandboxRef as string) ||
       !this.deps.sandboxes.hub.client(place.record.id);
+    // Asked before an answer is carried, which holds the session's slot (B1).
+    if (stopped && this.kept(place.record, place.session)) {
+      throw new ServiceError(409, SANDBOX_KEPT_CODE, SANDBOX_KEPT);
+    }
     if (!stopped) {
       const waking = this.wake(sessionId, "answer");
       if (waking) await waking;

@@ -15,6 +15,16 @@ export const PREVIEW_ROLLED_OVER =
 export const SANDBOX_STOPPED =
   "This session's sandbox is stopped (its disk is kept). Send a message, or open its files, to wake it.";
 
+/**
+ * What a panel, a terminal, a preview or a message says of a session whose sandbox is kept
+ * (archived, continued elsewhere, or gone: `mustNotRun`'s `kept_stop`). Viewing never starts it.
+ */
+export const SANDBOX_KEPT =
+  "This session's sandbox is kept, stopped: the session is archived or continues elsewhere, so nothing here starts it again. Delete it in Settings › Sandboxes (by the archive rule), or continue the work elsewhere (unarchive this session, or open the session it continues in).";
+
+/** The error code of `SANDBOX_KEPT` (409). */
+export const SANDBOX_KEPT_CODE = "sandbox_kept";
+
 export const runCapInterrupted = () =>
   "The sandbox reached its run cap during a turn and its provider stopped it. It was resumed, and the turn continues where it was cut off.";
 
