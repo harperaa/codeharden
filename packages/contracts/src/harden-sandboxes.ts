@@ -188,6 +188,16 @@ export const CloudSandboxSpec = z.object({
    * isn't `none`. Left out, nothing is allowed: a sandbox is never opened by omission.
    */
   network: CloudNetworkPolicy.default(NO_NETWORK),
+  /**
+   * The person's git name and email on this computer (not secrets), which commits made in the
+   * sandbox carry, as upstream gives Docker containers; left out, the image's own identity.
+   */
+  gitIdentity: z
+    .object({
+      name: z.string().max(200).nullable(),
+      email: z.string().max(320).nullable(),
+    })
+    .optional(),
 });
 export type CloudSandboxSpec = z.infer<typeof CloudSandboxSpec>;
 /** A spec as a caller gives it: `fake` and `network` may be left out (no network then). */

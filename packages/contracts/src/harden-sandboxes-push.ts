@@ -21,7 +21,8 @@ export const HardenPushBranch = z
   .string()
   .min(1)
   .max(255)
-  .regex(/^[A-Za-z0-9._][A-Za-z0-9._/-]*$/)
+  // Not starting with a dot, which git refuses anyway (review of C7, M9).
+  .regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/)
   .refine(
     (b) =>
       !b.includes("..") &&
