@@ -42,7 +42,11 @@ export const SANDBOX_LIMITS: { title: string; text: string }[] = [
   },
   {
     title: "A public link is an inbound door into the sandbox.",
-    text: "The agent runs as the same user as the gate and can serve anything on its port. Whoever opens the link first gets in (a chat app's link preview counts), and sees what the dev server shows a browser on the sandbox itself. The link's close is confirmed by the provider's routes, not by trying the address.",
+    text: "The agent runs as the same user as the gate and can serve anything on its port. Whoever opens the link first gets in (a chat app's link preview counts), and sees what the dev server shows a browser on the sandbox itself. The link's close is confirmed by the provider's routes, not by trying the address. Behind the provider's edge all visitors may share one address, so the gate's connection cap (256) is effectively one total.",
+  },
+  {
+    title: "A public link can keep a paid sandbox running for its whole lifetime.",
+    text: "Only requests from outside the sandbox count as use, but the sandbox's runner reports that: an agent with root there can make it report anything, or serve a page that polls from a visitor's open tab. Either way a link keeps a sandbox running at most for its lifetime (60 minutes by default, up to 24 hours if raised on this computer), never past the spending cap.",
   },
   {
     title: "Continue on … moves an agent's work across places.",
