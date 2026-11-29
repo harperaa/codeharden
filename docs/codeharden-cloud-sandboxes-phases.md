@@ -1,6 +1,6 @@
 # Cloud sandbox runners: phased plan
 
-> Status: **in progress**. **Built: C1, C2, C3, C4, C5, the review fixes of C1–C4** ("Review fixes" below), **C6, the 5-minute stops, C7 and the second review's fixes** ("Review fixes 2"). The phases of [codeharden-cloud-sandboxes.md](codeharden-cloud-sandboxes.md) (the design; section numbers below are its own), written as issue drafts. The owner asked for the whole feature to be reviewed working in one place, so the phases are built in order on one integration branch, `feature/cloud-sandboxes`, with one pull request into `harden` that stays a draft until the owner's review; each phase is its own commits there, well under 5,000 changed lines. C1–C5 need no account and no owner decision; everything testable runs in `pnpm test` with the Fake provider and the scripted fake driver, no network and no real timers.
+> Status: **in progress**. **Built: C1, C2, C3, C4, C5, the review fixes of C1–C4** ("Review fixes" below), **C6, the 5-minute stops, C7, the second review's fixes and C8** ("Review fixes 2"). The phases of [codeharden-cloud-sandboxes.md](codeharden-cloud-sandboxes.md) (the design; section numbers below are its own), written as issue drafts. The owner asked for the whole feature to be reviewed working in one place, so the phases are built in order on one integration branch, `feature/cloud-sandboxes`, with one pull request into `harden` that stays a draft until the owner's review; each phase is its own commits there, well under 5,000 changed lines. C1–C5 need no account and no owner decision; everything testable runs in `pnpm test` with the Fake provider and the scripted fake driver, no network and no real timers.
 
 Every phase also: adds its `CALL_SITES` entries in `scripts/harden/upstream-drift.test.mjs` for each upstream file it touches; adds a changelog fragment (`changes/<issue>-<slug>.md`) when users see it; keeps tokens and keys out of logs, events and the journal with a test that greps them; updates the design's status line and adds "Built in" notes to it.
 
@@ -290,7 +290,7 @@ The owner: "any sandbox that is waiting for anything more than a few mins should
 - **Not in this phase:** the user's git name and email in the sandbox's git config (the image's system identity is "CodeHarden"); the runner log view (C8's scope). `lifecycle.ts` was 434 lines (423 before), over the ~400 guideline; "Review fixes 2" moved the run cap to `lifecycle-run-cap.ts`, which leaves it at 370.
 - **Call sites:** `contracts/src/index.ts` (two exports), `runner/src/commands.ts` (the `case`), each a `CALL_SITES` entry.
 
-**What C8 should know.** See the design's §13 ("For C8").
+**What C8 should know.** See the design's §13 ("For C8"). Done in C8 (below).
 
 **Size.** About 2,500–3,500 lines. **Depends on:** C4, C6. **Needs the owner:** a Vercel account, team and project, and an access token for the manual check (Hobby is enough to try).
 
@@ -326,11 +326,24 @@ A second independent review of C5, the first review's fixes and C6 found the cre
 - The runner log view on the Sandboxes page.
 
 **Acceptance criteria.**
-- [ ] Unit tests against the fake SDK client: the policy for a clone and a push carries the placeholder rule only for the operation's duration; a failed removal is retried and then reported; two operations on one sandbox never overlap; placeholders, never the token or keys, reach the runner.
-- [ ] Switching key delivery back to "over the link" removes the rules.
-- [ ] Manual: a real clone and push, and a real CLI turn with an injected key (the owner's account).
+- [x] Unit tests against the fake SDK client: the policy for a clone and a push carries the placeholder rule only for the operation's duration; a failed removal is retried and then reported; two operations on one sandbox never overlap; placeholders, never the token or keys, reach the runner.
+- [x] Switching key delivery back to "over the link" removes the rules.
+- [x] (Added with the brief) Only the right hosts get a rule; the base policy is the same before and after; a failed removal that can't be confirmed stops the sandbox; an update that fails leaves no rule assumed absent; live host-list edits reach running sandboxes; the runner log view redacts a secret.
+- [x] (Added with the brief) The live mechanism check with fake values (§13, "C8's live check").
+- [ ] Manual: a real clone and push, and a real CLI turn with an injected key (the owner's account; steps in PR #67's description).
 
 **Size.** About 1,000–1,800 lines. **Depends on:** C7. **Needs the owner:** nothing more (question 2 decided).
+
+**Built in C8** (on `feature/cloud-sandboxes`, PR #67). Tests: `packages/contracts/test/harden-sandboxes-proxy.test.ts` (round trips, an older sign-in file, the key table against the sign-in table); `apps/server/test/harden-vercel-proxy.test.ts` (over the scripted SDK with its proxy, `test/support/fake-vercel-proxy.ts`: a clone's and a push's rule, its hosts, paths and methods, the base policy unchanged after, writes to the session only, the token and keys only in policy updates, a removal retried, one that can't be confirmed stopping the sandbox, a failed add treated as live, two operations serialised, a backend that can't inject, the hooks carrying a push through the rule and the broker, keys at the proxy and back, a subscription token never injected, live host edits running and stopped, narrower and wider failures, the runner log bounded and redacted and never waking a sandbox); `harden-sandbox-sign-in.test.ts` (the delivery switch is this computer only and refused where nothing injects); `apps/web/test/harden-proxy.test.tsx` (the stories). Where it differs from the scope above:
+- **Design.** `apps/server/src/harden/sandboxes/injection/`: `lanes.ts` (one writer per sandbox's policy, built from the server's own copy; removal confirmed by behaviour, three tries, then fail closed through the lifecycle's stop, `policy_stop`), `github.ts` (the token per operation), `keys.ts` (keys at the proxy, the page's view), `apply.ts` (a delivery switch and a network edit applied to sandboxes). The driver interface gained `setPolicy`, `probe` and `runnerLog` (deadlined like every call); the Vercel driver's API plumbing moved to `drivers/vercel/api.ts` and the policy mapping and the probe to `proxy.ts`, which brings `driver.ts` back under 400 lines.
+- **The token's rule is on the running session only** (`Session.update`), never saved, so neither a stop nor a crash can carry it into the next run; every link rewrites the whole policy (saved), which also clears a rule left by an operation the server didn't see end. Only `github.com` gets a rule: a traced clone contacts no other host (§9.5 "Built in C8").
+- **The hook returns a result.** The C6 hook only replaced a command; C8 needs the operation's end, so `RunnerClient.request` now returns the hook's result when it carries a command (one changed line in `runner/client.ts`, its `CALL_SITES` entry updated); the hook sends what it carries through `request` again, marked so it passes once.
+- **Keys**: confirmed for Claude Code's, Codex's and OpenCode's API keys (the live check); the runner gets placeholders and the CA variables. The view says what injection means and shows the live check's note (Codex's slower first request: its WebSocket is refused at the proxy).
+- **Live policy changes** apply on save (`page-settings.ts`); the settings and sign-in answers carry `applied` (`HardenPolicyApplied`), which the page shows. A stricter change that fails stops the running sandbox; the first write since a server start counts as stricter (what was there isn't known).
+- **The runner log** reads `logs()` of the runner's command for 2 s when the person opens it; `HardenLiveSandbox.runnerLog` says which rows have one.
+- **Call sites:** `contracts/src/index.ts` (the proxy contract), `server/src/runner/client.ts` (the hook's result), each a `CALL_SITES` entry.
+
+**What C9 and C10 should know.** C9: Vercel's proxy terminates TLS only for domains with rules, so a public port URL is unaffected by them; a preview's token gate should not reuse the placeholder format (`HARDEN_PLACEHOLDER`). `driver.setPolicy` replaces the whole policy, so anything C9 adds to a sandbox's network must go through `PolicyLanes` (`sandboxes.injection.lanes`) and its server-side copy, never a separate `update`; `Sandbox.update({ ports })` doesn't touch the policy. C10: the handover's push is `harden.git.push` through the runner hook, so on Vercel it gets the token at the proxy, holds the sandbox's lane for its duration and fails closed like any push; a handover to Vercel clones through `workspace.prepare` the same way. Nothing in C10 should send a credential to a sandbox runner other than through those two commands.
 
 ## C9. Public preview URLs
 
