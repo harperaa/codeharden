@@ -662,6 +662,8 @@ Legend: ✓ works as today · ≈ works differently (how) · ✗ not possible (w
 
 ## 13. Manual checks (later, with the owner's account)
 
+**What is still owed to a live account** after the final review is the checklist in `docs/sandboxes.md`, "Checking a new backend yourself" (the push window against a repository with rulesets, where the proxy sends a request, the swap on a real turn, a rule across a stop, the provider's API failing mid-operation, public links switched off and unused, the edge's logs, a handoff with a credential file, snapshot ids per day). PR #67's description carries the same list as "The owner's live pass".
+
 **Run on 2026-11-28** (an agent, with the owner's own CLI sign-in on this machine, under the owner's limits: the owner's Vercel team only, one throwaway project made for it and deleted after, the smallest size, the Fake provider only, no GitHub or provider credential, no long-lived token: the script took a 12-hour OIDC token through `vercel link` and `vercel env pull` into a 0700 folder, read it once and deleted it). Run twice (the second after two fixes to what it printed); both passed every step. Figures from the second run unless both are given.
 
 | Measurement | Result |

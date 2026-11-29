@@ -65,7 +65,7 @@ export const HARDEN_REF_NOTICE_TITLE = "Security notice: refs changed during a s
 
 /** The warning for a default branch without protection (§9.5). */
 export const HARDEN_UNPROTECTED_WARNING =
-  "Default branch not protected: protect it before running sessions in sandboxes. Branch protection is the real boundary: a session in a sandbox pushes only its own branch, but that rule lives in the app, beside the agent.";
+  "Default branch not protected: protect it before running sessions in sandboxes. Branch protection is the real boundary: the app pushes only a session's own branch, but that rule lives in the app, beside the agent, and while a push runs the token works for any branch or tag of the repository.";
 
 /** The warning before a sandbox session starts in a repository that requires signed commits. */
 export const HARDEN_SIGNATURES_WARNING =
