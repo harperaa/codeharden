@@ -25,7 +25,8 @@ const NAMED_ID = /"(?:from|to)"\s*:\s*"([^"\\]{1,200})"/g;
  * A file that exists but can't be read (cut off, not JSON, a wrong shape) fails closed (final
  * review of the fixes, minor 11): it is never written over, no handoff starts, and every session
  * id found in its text is held read-only (`suspect`), until it is fixed or removed on the
- * computer running the app and the app restarts.
+ * computer running the app and the app restarts. One that can't be opened at all (no permission)
+ * or names nobody is `blind`: every session that could be a handed-off one is held instead.
  */
 export class HandoffBook {
   private readonly file: string;
@@ -35,6 +36,11 @@ export class HandoffBook {
   readonly unreadable: boolean;
   /** The session ids an unreadable file names. */
   private readonly named = new Set<string>();
+  /**
+   * The file exists and names no session that can be read out of it (it couldn't be opened at
+   * all, or its text names none): every handed-off or sandbox session is held (`HardenHandoffs`).
+   */
+  readonly blind: boolean = false;
 
   constructor(home: string, log?: (message: string) => void) {
     this.file = join(home, HARDEN_HANDOFFS_FILE);
@@ -57,6 +63,9 @@ export class HandoffBook {
       for (const match of (text ?? "").matchAll(NAMED_ID)) {
         if (match[1]) this.named.add(match[1]);
       }
+      // Nothing could be read (no permission, an I/O error) or it names nobody: which sessions
+      // it held can't be known, so every session that could be one is held (N11).
+      this.blind = this.named.size === 0;
       log?.(
         `sandboxes: ${HARDEN_HANDOFFS_FILE} couldn't be read; no handoff starts and the ${this.named.size} session(s) it names are held read-only until it is fixed or removed`,
       );

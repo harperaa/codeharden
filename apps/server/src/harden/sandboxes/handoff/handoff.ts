@@ -107,10 +107,29 @@ export class HardenHandoffs {
       return { code: "handing_over", message: HARDEN_HANDOFF_TEXT.handingOver };
     }
     // An unreadable book fails closed for every session it names (final review of the fixes).
-    if (this.book.suspect(sessionId)) {
+    if (this.book.suspect(sessionId) || (this.book.blind && this.mayBeHandedOff(sessionId))) {
       return { code: "handoffs_unreadable", message: HARDEN_HANDOFF_TEXT.bookUnreadable };
     }
     return null;
+  }
+
+  /**
+   * With a record that names nobody it can be read for (N11): a session that runs in a sandbox
+   * (Docker or cloud), and an archived one (what a finished handoff leaves its old session as),
+   * could each be a handed-off session, so each is held. Fails closed when it can't be told.
+   */
+  private mayBeHandedOff(sessionId: string): boolean {
+    try {
+      const session = this.deps.services.sessionRepo.find(sessionId)?.session;
+      if (!session) return false;
+      if (session.archivedAt) return true;
+      const record = session.runnerId
+        ? this.deps.sandboxes.runnerRecord(session.runnerId)
+        : undefined;
+      return !!record?.sandboxRef && record.state !== "deleted";
+    } catch {
+      return true;
+    }
   }
 
   /** Refused for a session that continues elsewhere or is being handed over (409). */

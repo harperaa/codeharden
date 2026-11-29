@@ -12,13 +12,14 @@ const PANELS = /\/sessions\/[^/]+\/(files\/content|diff|checkpoints|restore|git\
 /**
  * The session routes that change its workspace, its git or what runs for it: a restore (the
  * workbench's discard), the workbench's commit and push, a message, a steer, an answer, a
- * compaction, a queued message sent now or edited, a fork, upstream's handoff (which carries the
+ * compaction, a queued message sent now or edited, a fork, a review (a new session on the
+ * session's own runner and work, the fixes' verification, N8), upstream's handoff (which carries the
  * session's text on), an unarchive, and the browser panel's actions. A session that continues
  * elsewhere (C10) is read-only, and one a security notice holds (F1) takes none of them (final
  * review, minor 15; the fixes' review, minor 10b).
  */
 const WRITES =
-  /\/sessions\/[^/]+\/(restore|git\/(commit|push)|messages|steer|respond|compact|fork|handoff|unarchive|queue\/[^/]+|browser\/(open|close|tabs|navigate|history|dev-server))(\/|$)/;
+  /\/sessions\/[^/]+\/(restore|git\/(commit|push)|messages|steer|respond|compact|fork|review|handoff|unarchive|queue\/[^/]+|browser\/(open|close|tabs|navigate|history|dev-server))(\/|$)/;
 
 /** The session itself (`PATCH /sessions/:id`: its model, effort, autonomy and plan mode). */
 const SESSION = /\/sessions\/[^/]+\/?$/;
