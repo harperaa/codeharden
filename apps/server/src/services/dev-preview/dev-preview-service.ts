@@ -29,6 +29,7 @@ import { isListening, PortAllocator, portIsFree } from "./ports";
 import { Preview, type PreviewDeps, type PreviewHandle, type PreviewTarget } from "./preview";
 import { type SpawnPreview, spawnPreview } from "./process";
 import { type SandboxPreviewPort, SandboxPreviews } from "./sandbox-port";
+import { SandboxPreview } from "./sandbox-preview";
 import { notConfigured, PreviewStarter } from "./starter";
 import { forgettable, previewState, stopReason } from "./state";
 import type { DevPreviewStore } from "./store";
@@ -87,6 +88,8 @@ export class DevPreviewService {
   private serverPort: number | null = null;
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
+  /** Sandbox previews whose poll or stop is still out (`besideTheLoop`). */
+  private readonly sandboxWork = new Set<SandboxPreview>();
   private readonly onExit = () => {
     for (const preview of this.previews.values()) preview.killNow();
   };
@@ -187,6 +190,7 @@ export class DevPreviewService {
   async tick(): Promise<void> {
     if (this.ticking) return;
     this.ticking = true;
+    const aside: Promise<void>[] = [];
     try {
       for (const [key, preview] of [...this.previews]) {
         if (!preview.active) {
@@ -194,6 +198,13 @@ export class DevPreviewService {
           continue;
         }
         const gone = this.noLongerAllowed(preview);
+        // A sandbox's preview asks its runner, which may be slow or never answer: it is looked
+        // at beside the loop, so no other preview (a local one least of all) waits on it.
+        if (preview instanceof SandboxPreview) {
+          const work = this.besideTheLoop(preview, gone);
+          if (work) aside.push(work);
+          continue;
+        }
         if (gone) await preview.stop("stopped", gone);
         else await preview.poll();
       }
@@ -201,6 +212,24 @@ export class DevPreviewService {
     } finally {
       this.ticking = false;
     }
+    // This tick's own looks at sandboxes; a later tick isn't held by them.
+    await Promise.all(aside);
+  }
+
+  /**
+   * A sandbox preview's poll or stop, one at a time per preview (review fixes 2, F8); null while
+   * the last one is still out, so a runner that never answers holds only its own preview. Each
+   * ask is bounded by its own request deadline (`sandbox-preview.ts`).
+   */
+  private besideTheLoop(preview: SandboxPreview, gone: string | null): Promise<void> | null {
+    if (this.sandboxWork.has(preview)) return null;
+    const work = (gone ? preview.stop("stopped", gone) : preview.poll())
+      .catch((error: unknown) =>
+        this.deps.log?.(`dev preview: a sandbox's preview: ${(error as Error).message}`),
+      )
+      .finally(() => this.sandboxWork.delete(preview));
+    this.sandboxWork.add(preview);
+    return work;
   }
 
   /** Resolves when the base-branch work under way is done. For tests. */

@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { conflict } from "../src/services/errors";
 import { SETTINGS } from "./support/dev-preview-env";
+import { waitUntil } from "./support/harness";
 import {
   createSandboxPreviewEnv,
   type SandboxPreviewEnv,
@@ -152,6 +153,38 @@ describe("a session in a sandbox", () => {
     await env.service.startSession("local");
     expect(env.service.sessionState("s1", false).status).toBe("starting");
     expect(env.service.sessionState("local", false).status).toBe("starting");
+  });
+});
+
+describe("a sandbox's runner that never answers (review fixes 2, F8)", () => {
+  it("holds only its own preview: the next tick runs and looks at the others", async () => {
+    env.store.confirm("p1", SETTINGS, confirmedAt, "main");
+    const other = env.addSandboxed("s2", "p1", "Scripted sandboxes");
+    env.addSession("local", "p1");
+    await env.service.startSession("s1");
+    await env.service.startSession("s2");
+    await env.service.startSession("local");
+    const looks = (r: ScriptedPreviewRunner) =>
+      r.sent.filter((c) => c.name === "harden.preview.status").length;
+    let answer: (value: unknown) => void = () => undefined;
+    runner.onStatus = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    const first = env.service.tick();
+    env.clock.now += 60_000;
+    // The first tick's look at s1 is still out; the next ticks aren't held by it (each one
+    // resolves), and they look at s2 again.
+    await waitUntil(async () => {
+      await env.service.tick();
+      return looks(other) >= 2;
+    });
+    expect(looks(runner)).toBe(1);
+    expect(looks(other)).toBe(2);
+    expect(env.service.sessionState("local", false).status).toBe("starting");
+    answer(state(lastRun(), {}));
+    await first;
+    expect(env.service.sessionState("s1", false).status).toBe("starting");
   });
 });
 

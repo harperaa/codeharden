@@ -34,7 +34,8 @@ export interface SandboxPreviewDeps {
 
 const ACTIVE: ReadonlySet<DevPreviewStatus> = new Set(["preparing", "starting", "running"]);
 const START_TIMEOUT_MS = 30_000;
-const STATUS_TIMEOUT_MS = 10_000;
+/** A look at a run asks its runner for at most this long (it is asked again at the next tick). */
+const STATUS_TIMEOUT_MS = 5_000;
 const STOP_TIMEOUT_MS = 10_000;
 
 /** A runner's words, as one line of plain text of a bounded length. */
