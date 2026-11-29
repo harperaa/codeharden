@@ -5,6 +5,7 @@ import { errorMessage, ServiceError } from "../../../services/errors";
 import { writeJsonAtomic } from "../atomic-file";
 import type { DeadlineTimer } from "../driver-deadline";
 import type { RefNotices } from "./ref-notices";
+import { namesSession, wellFormedMark } from "./ref-watch-shape";
 import type { RefsApi } from "./refs-api";
 
 export { type NoticeInbox, RefNotices } from "./ref-notices";
@@ -169,6 +170,11 @@ export class RefWatch {
       if (!Array.isArray(parsed.pending) || !Array.isArray(parsed.marks)) {
         throw new Error("not the ref watch's file");
       }
+      // An entry of the wrong shape can't be pinned on a session (the second verification, B4):
+      // the whole record is unreadable. A check that names its session but is damaged otherwise
+      // holds that session when it runs (`holdBroken`).
+      if (!parsed.pending.every(namesSession)) throw new Error("an owed check names no session");
+      if (!parsed.marks.every(wellFormedMark)) throw new Error("a push window is damaged");
     } catch (error) {
       this.unreadable = true;
       this.deps.log?.(
