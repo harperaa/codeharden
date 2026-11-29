@@ -9,8 +9,11 @@ import {
   CloudSandboxSpec,
   type CloudSandboxSummary,
   CODEDEN_VERSION,
+  hardenSandboxPrice,
+  hourlyEstimateUsd,
   NO_CLOUD_USAGE,
   RunnerBackendId,
+  type SandboxSize,
 } from "@codeden/contracts";
 import { FakeKeyedProvider } from "@codeden/providers";
 import { startRunner } from "@codeden/runner";
@@ -140,8 +143,11 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
     return this.cloud.capabilities;
   }
 
-  hourlyEstimateUsd(): number | null {
-    return this.cloud.hourlyUsd;
+  /** The scripted figure when a test set one, else the price table's (every region has one). */
+  hourlyEstimateUsd(size: SandboxSize, region: string | null): number | null {
+    if (this.cloud.hourlyUsd !== null) return this.cloud.hourlyUsd;
+    const price = hardenSandboxPrice(FAKE_SANDBOX_BACKEND, region);
+    return price ? hourlyEstimateUsd(size, price) : null;
   }
 
   async test(): Promise<CloudBackendStatus> {
@@ -189,6 +195,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
 
   async get(name: string): Promise<CloudSandboxSummary | null> {
     this.cloud.calls.push(`get ${name}`);
+    await this.cloud.hung("get");
     if (this.cloud.failGet) throw this.cloud.failGet;
     const box = this.load(name);
     return box ? summary(box) : null;
@@ -206,6 +213,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
   /** A run's cap grows by `ms`, up to the backend's `maxRunMs`. */
   async extend(name: string, ms: number): Promise<void> {
     this.cloud.calls.push(`extend ${name}`);
+    await this.cloud.hung("extend");
     const box = this.find(name);
     const max = this.cloud.capabilities.maxRunMs;
     if (box.state !== "running" || box.runTimeoutMs === null || max === null) return;
@@ -218,6 +226,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
 
   async stop(name: string): Promise<void> {
     this.cloud.calls.push(`stop ${name}`);
+    await this.cloud.hung("stop");
     this.find(name);
     await this.cloud.halt(name);
   }
@@ -233,6 +242,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
   }
 
   async list(): Promise<CloudSandboxSummary[]> {
+    await this.cloud.hung("list");
     const names = existsSync(this.root)
       ? readdirSync(this.root)
           .filter((file) => file.endsWith(".json"))

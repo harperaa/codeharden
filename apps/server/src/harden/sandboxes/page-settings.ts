@@ -1,6 +1,7 @@
 import {
   type CloudBackendId,
   type CloudBackendSettings,
+  type HardenBackendSpend,
   type HardenLedgerStartOver,
   type HardenSandboxBackendInfo,
   type HardenSandboxBackendStatus,
@@ -8,6 +9,7 @@ import {
   type HardenSandboxesStatus,
   type HardenSandboxPlaceChoice,
   type HardenSandboxSecretKey,
+  type HardenSettleRun,
   isHardenSandboxSecretKey,
   type Project,
   type SetHardenSandboxesSettings,
@@ -223,6 +225,24 @@ export class SandboxesPageSettings {
       spend: sandboxes.caps.spend(backend),
       running: sandboxes.capacity.runningCount(backend.id),
     };
+  }
+
+  /**
+   * Book a finished run whose cost can't be bounded at the figure the person read from the
+   * provider's bill (review fixes 2, F3): the way out of a month that can't be counted. This
+   * computer only, and only for such a run (`ComputeLedger.settleRun`).
+   */
+  async settleRun(remote: boolean, req: HardenSettleRun): Promise<HardenBackendSpend> {
+    if (remote) throw thisComputerOnly("entering what a run cost");
+    const { sandboxes } = this.deps;
+    const backend = await sandboxes.cloud.backend(req.backend);
+    if (!backend) throw new ServiceError(404, "not_found", "No such backend");
+    const settled = sandboxes.ledger.settleRun(req.backend, req.runId, req.amountUsd);
+    if (!settled.ok) throw new ServiceError(409, "run_not_settled", settled.reason);
+    this.deps.log?.(
+      `sandboxes: a run of ${req.backend} was booked at $${req.amountUsd.toFixed(2)}, entered on this computer`,
+    );
+    return sandboxes.caps.spend(backend);
   }
 
   /**

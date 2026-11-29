@@ -22,6 +22,10 @@ export const runCapInterrupted = () =>
 export const runCapHeld = (why: string) =>
   `The sandbox reached its run cap during a turn and its provider stopped it. It wasn't resumed: ${why}. Its disk is kept; the turn continues where it was cut off once the next message wakes it.`;
 
+/** At the spending cap a running turn's run isn't extended (F5): it ends at its expiry. */
+export const capNotExtended = (why: string, expiresAt: number) =>
+  `The sandbox's run isn't extended while spending is refused (${why}). The run ends at ${new Date(expiresAt).toISOString().slice(11, 16)} UTC, when its provider stops it even if the turn hasn't finished; the sandbox and its disk are then kept stopped, and the turn continues once the next message wakes it after the cap allows.`;
+
 /** A sandbox reattach left stopped after a restart, and why. */
 export const reattachHeld = (why: string) =>
   `After the restart the sandbox was left stopped: ${why}. Its disk is kept; the next message wakes it once that allows.`;

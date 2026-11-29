@@ -90,8 +90,11 @@ export interface CloudSandboxDriver {
    */
   runs?(name: string): Promise<CloudRunReport[]>;
   /**
-   * An estimate of an hour of work in a sandbox of `size` in `region`, in US dollars, for the
-   * picker; null or absent when the driver can't say. Never asks the provider.
+   * The most an hour in a sandbox of `size` in `region` can cost, in US dollars (every vCPU
+   * busy, plus its memory), for the picker and for the spending cap's bound of a run whose
+   * usage wasn't read. Required (review fixes 2, F3): the driver contract test asks it for every
+   * size and region the driver offers, and for `null` (the provider's default), and wants a
+   * number. Null only for a region the driver doesn't offer. Never asks the provider.
    */
-  hourlyEstimateUsd?(size: SandboxSize, region: string | null): number | null;
+  hourlyEstimateUsd(size: SandboxSize, region: string | null): number | null;
 }

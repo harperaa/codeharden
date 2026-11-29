@@ -17,6 +17,7 @@ export type SandboxNoteEvent =
   | "rolled_over"
   | "run_cap_interrupted"
   | "run_cap_stopped"
+  | "cap_not_extended"
   | "orphan_stop"
   | "page_stop"
   | "hourly_warning";

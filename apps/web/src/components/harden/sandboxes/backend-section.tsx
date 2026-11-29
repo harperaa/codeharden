@@ -201,7 +201,13 @@ export function BackendSection({
             data-testid="sandbox-waiting-stop"
           />
         </SettingRow>
-        <SpendRows settings={settings} spend={status?.spend} remote={remote} onChange={onChange} />
+        <SpendRows
+          settings={settings}
+          spend={status?.spend}
+          label={info.label}
+          remote={remote}
+          onChange={onChange}
+        />
         <NetworkRows
           policy={capabilities.networkPolicy}
           network={settings.network}

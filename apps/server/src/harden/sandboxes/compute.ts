@@ -6,6 +6,7 @@ import {
   type HardenComputeLine,
   type HardenComputeQuery,
   type HardenComputeReport,
+  type HardenUncountableRun,
   hardenSandboxPrice,
   memoryGbHours,
   type UsageSource,
@@ -222,26 +223,66 @@ export class ComputeLedger {
   capMonth(backend: CloudBackendId): {
     usd: number;
     liveBound: boolean;
-    uncountable: string | null;
+    uncountable: (HardenUncountableRun & { live: boolean }) | null;
   } {
     const { month } = this.today();
     let usd = 0;
     let liveBound = false;
-    let uncountable: string | null = null;
+    let uncountable: (HardenUncountableRun & { live: boolean }) | null = null;
     for (const r of this.deps.db.rows({ fromDay: month, backend })) {
-      const bounded = r.costSource !== "reported" && (r.runEndedAt === null || isUnknown(r));
+      const bounded =
+        r.costSource !== "reported" &&
+        r.costSource !== "entered" &&
+        (r.runEndedAt === null || isUnknown(r));
       if (!bounded) {
         usd += r.costUsd;
         continue;
       }
       if (r.boundUsd === null) {
-        uncountable ??= r.sandbox;
+        // A live run without a bound has no figure to enter yet (`live`): only once it ended.
+        uncountable ??= {
+          runId: r.runId,
+          sandbox: r.sandbox,
+          startedAt: r.runStartedAt,
+          endedAt: r.runEndedAt ?? new Date(this.deps.now()).toISOString(),
+          live: r.runEndedAt === null,
+        };
         continue;
       }
       liveBound ||= r.runEndedAt === null;
       usd += Math.max(r.costUsd, r.boundUsd);
     }
     return { usd: round6(usd), liveBound, uncountable };
+  }
+
+  /**
+   * Book a finished run whose cost couldn't be bounded at `amountUsd`, the figure a person read
+   * from the provider's bill (F3): its rows keep their days and times, share the amount by wall
+   * time, and become `entered`. Only a finished run with an unbounded row is settled; anything
+   * else is refused, so a known cost is never overwritten. Throws `LedgerUnavailable`.
+   */
+  settleRun(
+    backend: CloudBackendId,
+    runId: string,
+    amountUsd: number,
+  ): { ok: true } | { ok: false; reason: string } {
+    const rows = this.deps.db.rows({ backend }).filter((r) => r.runId === runId);
+    if (rows.length === 0) return { ok: false, reason: "The ledger has no such run" };
+    if (rows.some((r) => r.runEndedAt === null)) {
+      return { ok: false, reason: "The run is still going: its cost is entered once it ends" };
+    }
+    if (!rows.some((r) => r.boundUsd === null && r.costSource === "usage-unknown")) {
+      return { ok: false, reason: "The run's cost is already counted: nothing to enter" };
+    }
+    const wall = rows.reduce((a, r) => a + r.wallMs, 0);
+    const settled = rows.map((r, i) => ({
+      ...r,
+      costUsd: round6(wall > 0 ? (amountUsd * r.wallMs) / wall : i === 0 ? amountUsd : 0),
+      costSource: "entered" as const,
+      boundUsd: null,
+    }));
+    this.deps.db.replaceRuns([runId], settled);
+    return { ok: true };
   }
 
   /** Totals of one sandbox (all its runs). Throws `LedgerUnavailable`. */

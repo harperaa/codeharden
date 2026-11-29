@@ -53,7 +53,13 @@ export class SpendingCaps {
     const { month } = this.deps.ledger.today();
     const cap = this.deps.settings(backend).monthlyCapUsd;
     const label = backend.driver.label;
-    const base = { backend: backend.id as CloudBackendId, month, capUsd: cap, liveBound: false };
+    const base = {
+      backend: backend.id as CloudBackendId,
+      month,
+      capUsd: cap,
+      liveBound: false,
+      uncountableRun: null,
+    };
     const unknown = (reason: string): HardenBackendSpend => ({
       ...base,
       monthUsd: null,
@@ -68,10 +74,20 @@ export class SpendingCaps {
     } catch (error) {
       return unknown(errorMessage(error));
     }
-    if (counted.uncountable) {
-      return unknown(
-        `A run of ${counted.uncountable} on ${label} can't be priced or bounded, so this month's spending can't be counted. It counts again next month, or start a new ledger in ${ON_THE_PAGE}`,
-      );
+    const run = counted.uncountable;
+    if (run) {
+      if (run.live) {
+        return unknown(
+          `A run of ${run.sandbox} on ${label} that is still going can't be priced or bounded, so this month's spending can't be counted until it ends`,
+        );
+      }
+      const { live: _live, ...named } = run;
+      return {
+        ...unknown(
+          `A run of ${run.sandbox} on ${label} can't be priced or bounded, so this month's spending can't be counted. Enter what ${label} billed for it in ${ON_THE_PAGE} (on this computer), and the month counts again`,
+        ),
+        uncountableRun: named,
+      };
     }
     const monthUsd = counted.usd;
     const spent = { ...base, monthUsd, liveBound: counted.liveBound };

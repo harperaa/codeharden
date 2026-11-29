@@ -1,12 +1,14 @@
 import {
+  type HardenBackendSpend,
   HardenComputeQuery,
   type HardenComputeReport,
   type HardenLedgerStartOver,
   type HardenSandboxStats,
+  HardenSettleRun,
   type UsageSource,
 } from "@codeden/contracts";
 import { Hono } from "hono";
-import { queryOf } from "../../routes/validate";
+import { jsonBody, queryOf } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { badRequest, errorMessage, notFound } from "../../services/errors";
@@ -91,5 +93,14 @@ export function hardenComputeRoutes(s: AppServices) {
         log: (message) => sandboxes().note(message),
       });
       return c.json<HardenLedgerStartOver>(page.startNewLedger(isRemoteRequest(c)));
+    })
+    .post("/ledger/settle", jsonBody(HardenSettleRun), async (c) => {
+      const page = new SandboxesPageSettings({
+        sandboxes: sandboxes(),
+        projects: () => s.projects.list(),
+        log: (message) => sandboxes().note(message),
+      });
+      const spend = await page.settleRun(isRemoteRequest(c), c.req.valid("json"));
+      return c.json<HardenBackendSpend>(spend);
     });
 }

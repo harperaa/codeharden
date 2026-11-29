@@ -113,6 +113,47 @@ describe("the spending cap", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("names a run that can't be counted, and books it at the figure entered on this computer", async () => {
+    const base = mockHardenSandboxesApi();
+    const run = {
+      runId: "old-box:run",
+      sandbox: "old-box",
+      startedAt: "2026-11-02T09:00:00.000Z",
+      endedAt: "2026-11-02T10:00:00.000Z",
+    };
+    const status: Api["status"] = async () => {
+      const s = await base.status();
+      return {
+        ...s,
+        backends: s.backends.map((b) => ({
+          ...b,
+          spend: {
+            ...mockSpend(20),
+            monthUsd: null,
+            state: "unknown" as const,
+            reason: "A run of old-box on Scripted sandboxes can't be priced or bounded",
+            uncountableRun: run,
+          },
+        })),
+      };
+    };
+    const settleRun = vi.fn<Api["settleRun"]>(async () => mockSpend(20));
+    await page(clientWith({ ...base, status, settleRun }));
+    const backend = within(await screen.findByTestId("sandbox-backend-fake-sandbox"));
+    const row = within(await backend.findByTestId("sandbox-settle-run"));
+    const field = row.getByLabelText("What the run of old-box cost in dollars") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "1.25" } });
+    fireEvent.blur(field);
+    fireEvent.click(row.getByRole("button", { name: "Book it" }));
+    await waitFor(() =>
+      expect(settleRun).toHaveBeenCalledWith({
+        backend: "fake-sandbox",
+        runId: "old-box:run",
+        amountUsd: 1.25,
+      }),
+    );
+  });
+
   it("reports a ledger that can't be read, and starts a new one from this computer", async () => {
     const base = mockHardenSandboxesApi();
     const startNewLedger = vi.fn<Api["startNewLedger"]>(async () => ({

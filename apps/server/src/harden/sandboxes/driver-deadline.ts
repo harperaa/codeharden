@@ -1,0 +1,134 @@
+import { BackendError } from "../../execution/backend";
+import type { CloudSandboxDriver } from "./driver";
+
+/**
+ * A deadline on every call the generic layer makes to a cloud driver (review fixes 2, F4). A
+ * provider request that never answers (a half-open connection) would otherwise hold whatever
+ * awaits it for good: the lifecycle's tick, a stop, and a message waiting on that stop. With
+ * this, the call fails with a reason after its deadline, and its caller goes on (the tick with
+ * the next sandbox and the next backend, a wake with an answer). The provider's own request may
+ * still be going; whatever it does later is seen at the next tick.
+ *
+ * `CloudExecutionBackend` wraps its driver in this, so everything generic (the lifecycle, the
+ * sweep, the Sandboxes page, booking) reaches a driver only through it.
+ */
+
+const SECOND = 1000;
+
+/** The most each call may take. Making a sandbox or its image is slower than reading one. */
+export const DRIVER_DEADLINES_MS = {
+  test: 30 * SECOND,
+  get: 30 * SECOND,
+  list: 30 * SECOND,
+  runs: 30 * SECOND,
+  extend: 30 * SECOND,
+  stop: 60 * SECOND,
+  remove: 60 * SECOND,
+  resume: 120 * SECOND,
+  start: 120 * SECOND,
+  create: 120 * SECOND,
+  prepare: 30 * 60 * SECOND,
+} as const;
+
+export type DriverCall = keyof typeof DRIVER_DEADLINES_MS;
+
+/** How a deadline waits: real timers by default, a test's own clock in tests. */
+export interface DeadlineTimer {
+  set(fire: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+export const REAL_TIMER: DeadlineTimer = {
+  set: (fire, ms) => setTimeout(fire, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+let processTimer: DeadlineTimer = REAL_TIMER;
+
+/**
+ * The timer of backends made without one: real timers, unless a test swapped in its own clock
+ * (`useHardenDeadlineTimer`). Read at each call, so a swap applies to backends made before it.
+ */
+export function hardenDeadlineTimer(): DeadlineTimer {
+  return {
+    set: (fire, ms) => {
+      const timer = processTimer;
+      return { timer, handle: timer.set(fire, ms) };
+    },
+    clear: (held) => {
+      const { timer, handle } = held as { timer: DeadlineTimer; handle: unknown };
+      timer.clear(handle);
+    },
+  };
+}
+
+/** Tests: the clock every backend's deadlines wait on from now; null for real timers again. */
+export function useHardenDeadlineTimer(timer: DeadlineTimer | null): void {
+  processTimer = timer ?? REAL_TIMER;
+}
+
+/** `work`, or a `BackendError` naming the call once its deadline passed. */
+export function withDeadline<T>(
+  label: string,
+  call: DriverCall,
+  work: Promise<T>,
+  timer: DeadlineTimer,
+  deadlines: Readonly<Record<DriverCall, number>> = DRIVER_DEADLINES_MS,
+): Promise<T> {
+  const ms = deadlines[call];
+  return new Promise<T>((resolve, reject) => {
+    const handle = timer.set(() => {
+      reject(
+        new BackendError(
+          `${label} didn't answer ${call} within ${Math.round(ms / SECOND)} s; it is tried again later`,
+        ),
+      );
+    }, ms);
+    work.then(
+      (value) => {
+        timer.clear(handle);
+        resolve(value);
+      },
+      (error: unknown) => {
+        timer.clear(handle);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** `driver` with every provider call bounded by its deadline; everything else passes through. */
+export function deadlineDriver(
+  driver: CloudSandboxDriver,
+  timer: DeadlineTimer = REAL_TIMER,
+  deadlines: Readonly<Record<DriverCall, number>> = DRIVER_DEADLINES_MS,
+): CloudSandboxDriver {
+  const bound = <T>(call: DriverCall, work: () => Promise<T>) =>
+    withDeadline(driver.label, call, Promise.resolve().then(work), timer, deadlines);
+  const { extend, runs, logs } = driver;
+  return {
+    id: driver.id,
+    label: driver.label,
+    description: driver.description,
+    credentials: driver.credentials,
+    defaultEnabled: driver.defaultEnabled,
+    capabilities: () => driver.capabilities(),
+    test: () => bound("test", () => driver.test()),
+    prepare: (onProgress) => bound("prepare", () => driver.prepare(onProgress)),
+    create: (spec) => bound("create", () => driver.create(spec)),
+    get: (name) => bound("get", () => driver.get(name)),
+    resume: (name) => bound("resume", () => driver.resume(name)),
+    stop: (name) => bound("stop", () => driver.stop(name)),
+    remove: (name) => bound("remove", () => driver.remove(name)),
+    list: () => bound("list", () => driver.list()),
+    start: (name, cmd, opts) => bound("start", () => driver.start(name, cmd, opts)),
+    exec: (name, cmd) => driver.exec(name, cmd),
+    runnerHome: (name) => driver.runnerHome(name),
+    hourlyEstimateUsd: (size, region) => driver.hourlyEstimateUsd(size, region),
+    ...(logs ? { logs: (name, id, signal) => logs.call(driver, name, id, signal) } : {}),
+    ...(extend
+      ? { extend: (name, ms) => bound("extend", () => extend.call(driver, name, ms)) }
+      : {}),
+    ...(runs ? { runs: (name) => bound("runs", () => runs.call(driver, name)) } : {}),
+  };
+}

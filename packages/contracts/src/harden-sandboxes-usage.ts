@@ -18,13 +18,16 @@ import { UsageSource } from "./usage";
  * - `reported`: dollars the provider reported itself;
  * - `usage-unknown`: a run that ended without its usage being read (its sandbox was removed
  *   while the provider couldn't say): its cost is the run's upper bound, every vCPU busy for its
- *   whole wall time plus its memory, never zero.
+ *   whole wall time plus its memory, never zero;
+ * - `entered`: a run whose cost couldn't be bounded, booked at the figure a person entered from
+ *   the provider's bill on this computer (`HardenSettleRun`).
  */
 export const ComputeCostSource = z.enum([
   "estimated",
   "estimated-live",
   "reported",
   "usage-unknown",
+  "entered",
 ]);
 export type ComputeCostSource = z.infer<typeof ComputeCostSource>;
 
@@ -232,6 +235,15 @@ export type HardenLedgerStartOver = z.infer<typeof HardenLedgerStartOver>;
 export const HardenSpendState = z.enum(["ok", "warning", "reached", "unknown", "off"]);
 export type HardenSpendState = z.infer<typeof HardenSpendState>;
 
+/** The run that makes a backend's month uncountable, as the page names it. */
+export const HardenUncountableRun = z.object({
+  runId: z.string().min(1).max(512),
+  sandbox: z.string().min(1).max(256),
+  startedAt: Timestamp,
+  endedAt: Timestamp,
+});
+export type HardenUncountableRun = z.infer<typeof HardenUncountableRun>;
+
 /** A backend's spending this month (the usage settings' timezone) against its cap. */
 export const HardenBackendSpend = z.object({
   backend: CloudBackendId,
@@ -248,8 +260,26 @@ export const HardenBackendSpend = z.object({
   state: HardenSpendState,
   /** Why new sandboxes are refused, or the warning; null when `ok` or `off`. */
   reason: z.string().nullable(),
+  /**
+   * A finished run this month whose cost can't be priced or bounded, so the month is `unknown`;
+   * null when there is none. The page offers to book it at the figure from the provider's bill
+   * (`HardenSettleRun`, this computer only); it is never counted as zero.
+   */
+  uncountableRun: HardenUncountableRun.nullable().default(null),
 });
 export type HardenBackendSpend = z.infer<typeof HardenBackendSpend>;
+
+/**
+ * `POST /api/harden/sandboxes/ledger/settle` (this computer only): book a finished run whose cost
+ * can't be bounded at what the provider billed for it, as the person read it from their bill.
+ * Its rows become `entered`, and the month counts again.
+ */
+export const HardenSettleRun = z.object({
+  backend: CloudBackendId,
+  runId: z.string().min(1).max(512),
+  amountUsd: z.number().nonnegative().max(100_000),
+});
+export type HardenSettleRun = z.infer<typeof HardenSettleRun>;
 
 /** `GET /api/harden/sandboxes/compute`: inclusive local days, optionally one project. */
 export const HardenComputeQuery = z.object({

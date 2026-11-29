@@ -113,6 +113,19 @@ export class FakeSandboxCloud {
   listEveryInstall = false;
   /** `get` throws, as a provider that can't be reached does. */
   failGet: Error | null = null;
+  /**
+   * Calls that never answer, as over a half-open connection: each entry (`list`, `get`, `stop`,
+   * `extend`) makes the next call of that method hang for good, once.
+   */
+  hangs: string[] = [];
+
+  /** Never settles when the next `method` call is to hang (`hangs`); at once otherwise. */
+  hung(method: string): Promise<void> {
+    const at = this.hangs.indexOf(method);
+    if (at < 0) return Promise.resolve();
+    this.hangs.splice(at, 1);
+    return new Promise(() => undefined);
+  }
   readonly sandboxes = new Map<string, FakeSandbox>();
   /** Every driver call, as `<method> <name>`. */
   calls: string[] = [];
@@ -160,6 +173,7 @@ export class FakeSandboxCloud {
     for (const name of [...this.sandboxes.keys()]) await this.halt(name);
     this.sandboxes.clear();
     this.calls = [];
+    this.hangs = [];
     this.capabilities = DEFAULT_FAKE_CAPABILITIES;
     this.status = FAKE_AVAILABLE;
     this.failCreate = null;

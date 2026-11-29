@@ -2,6 +2,7 @@ import type { CloudBackendSettings, HardenBackendSpend } from "@codeden/contract
 import { NumberField } from "@/components/common/number-field";
 import { SettingRow } from "@/components/settings/settings-ui";
 import { cn } from "@/lib/utils";
+import { SettleRun } from "./settle-run";
 
 const field = { wrapperClassName: "w-24", className: "h-8 text-xs" };
 
@@ -26,11 +27,14 @@ export function spendText(spend: HardenBackendSpend): string {
 export function SpendRows({
   settings,
   spend,
+  label,
   remote,
   onChange,
 }: {
   settings: CloudBackendSettings;
   spend: HardenBackendSpend | undefined;
+  /** The backend's name, for the uncountable run's row. */
+  label: string;
   remote: boolean;
   onChange: (patch: Partial<CloudBackendSettings>) => void;
 }) {
@@ -60,6 +64,7 @@ export function SpendRows({
           {spend ? spendText(spend) : "Checking…"}
         </span>
       </SettingRow>
+      {spend?.uncountableRun && <SettleRun spend={spend} label={label} remote={remote} />}
       <SettingRow
         label="Monthly spending cap ($)"
         help={`At the cap no new sandbox or turn starts, and every sandbox stops except one running a turn, which stops once the turn ends. A session waiting on you keeps its place and resumes when the cap allows. Empty: no cap.${onlyLower}`}

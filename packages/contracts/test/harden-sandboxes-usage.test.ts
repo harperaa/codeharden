@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CloudBackendSettings,
+  ComputeCostSource,
   ComputeUsageEntry,
   computeCostUsd,
   HARDEN_DEFAULT_MONTHLY_CAP_USD,
@@ -13,6 +14,7 @@ import {
   HardenPlacementCode,
   HardenSandboxPrice,
   HardenSandboxStats,
+  HardenSettleRun,
   hardenSandboxPrice,
   hourlyEstimateUsd,
   memoryGbHours,
@@ -166,10 +168,28 @@ describe("the spending cap", () => {
       capUsd: 20,
       state: "unknown",
       reason: "The compute ledger can't be read",
+      uncountableRun: null,
     };
     expect(HardenBackendSpend.parse(JSON.parse(JSON.stringify(spend)))).toEqual(spend);
-    const { liveBound: _l, ...older } = spend;
+    const { liveBound: _l, uncountableRun: _u, ...older } = spend;
     expect(HardenBackendSpend.parse(older).liveBound).toBe(false);
+    expect(HardenBackendSpend.parse(older).uncountableRun).toBeNull();
+    // Review fixes 2 (F3): the run that makes a month uncountable, and entering its cost.
+    const named = {
+      ...spend,
+      uncountableRun: {
+        runId: "box-1:2026-11-02T09:00:00.000Z",
+        sandbox: "box-1",
+        startedAt: "2026-11-02T09:00:00.000Z",
+        endedAt: "2026-11-02T10:00:00.000Z",
+      },
+    };
+    expect(HardenBackendSpend.parse(JSON.parse(JSON.stringify(named)))).toEqual(named);
+    const settle = { backend: "fake-sandbox" as const, runId: "box-1:run", amountUsd: 0.42 };
+    expect(HardenSettleRun.parse(JSON.parse(JSON.stringify(settle)))).toEqual(settle);
+    expect(HardenSettleRun.safeParse({ ...settle, amountUsd: -1 }).success).toBe(false);
+    expect(HardenSettleRun.safeParse({ ...settle, amountUsd: 1e6 }).success).toBe(false);
+    expect(ComputeCostSource.options).toContain("entered");
     expect(HardenPlacementCode.options).toContain("spending_cap");
     const report: HardenComputeReport = {
       query: { from: "2026-11-01", to: "2026-11-28" },

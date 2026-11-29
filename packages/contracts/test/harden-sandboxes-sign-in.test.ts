@@ -132,8 +132,49 @@ describe("the runner commands", () => {
     const inspect = {
       config: [{ scope: "local", key: "remote.origin.url", value: "https://github.com/a/b.git" }],
       hooks: [],
+      truncated: false,
     };
     expect(RunnerCommandResults["harden.git.inspect"].parse(inspect)).toEqual(inspect);
+    // A runner that doesn't say whether its listing is whole isn't believed (review fixes 2).
+    const { truncated: _t, ...unsaid } = inspect;
+    expect(RunnerCommandResults["harden.git.inspect"].safeParse(unsaid).success).toBe(false);
+  });
+
+  it("push from a sandbox only as the server names it: URL, branch, nothing else (F1)", () => {
+    const push = {
+      name: "harden.git.push" as const,
+      cwd: "/ws/s1",
+      url: "https://github.com/acme/widgets.git",
+      branch: "codeden/fix-login-a1b2",
+      setUpstream: true,
+      credential: { scope: "https://github.com", username: "x-access-token", password: KEY },
+    };
+    expect(RunnerCommand.parse(JSON.parse(JSON.stringify(push)))).toEqual(push);
+    expect(
+      RunnerCommandResults["harden.git.push"].parse({ remote: "origin", branch: push.branch }),
+    ).toEqual({ remote: "origin", branch: push.branch });
+    for (const branch of [
+      "HEAD",
+      "-f",
+      "a..b",
+      "x:main",
+      "+x",
+      "refs/heads/x",
+      "a b",
+      "x.lock",
+      "",
+    ]) {
+      expect(RunnerCommand.safeParse({ ...push, branch }).success, branch).toBe(false);
+    }
+    for (const url of [
+      "--receive-pack=x",
+      "ssh://github.com/a/b",
+      "git@github.com:a/b.git",
+      "https://a b",
+    ]) {
+      expect(RunnerCommand.safeParse({ ...push, url }).success, url).toBe(false);
+    }
+    expect(RunnerCommand.safeParse({ ...push, url: "file:///tmp/origin.git" }).success).toBe(true);
   });
 
   it("can't be asked for by a runner: nothing it sends is a command or a request for one", () => {

@@ -1,6 +1,7 @@
 import {
   type CloudBackendId,
   DeleteHardenSandboxResult,
+  HardenBackendSpend,
   type HardenComputeQuery,
   HardenComputeReport,
   HardenLedgerStartOver,
@@ -15,6 +16,7 @@ import {
   type HardenSandboxSecretKey,
   HardenSandboxStats,
   HardenSessionPlacement,
+  type HardenSettleRun,
   HardenSignInStopped,
   HardenSignInTest,
   HardenSignInView,
@@ -56,6 +58,12 @@ export interface HardenSandboxesApi {
    * month's spending over when the old file still opens. This computer only.
    */
   startNewLedger(): Promise<HardenLedgerStartOver>;
+  /**
+   * Book a finished run whose cost can't be bounded at what the provider billed for it, as the
+   * person read it from their bill: the way out of a month that can't be counted. This
+   * computer only.
+   */
+  settleRun(req: HardenSettleRun): Promise<HardenBackendSpend>;
   /** Provider sign-in for sandboxes (§9.2, C6): what is stored (never a value) and used. */
   signIn(): Promise<HardenSignInView>;
   /** Keep a provider's credential for sandboxes in the keychain. This computer only. */
@@ -117,6 +125,7 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
       ),
     startNewLedger: () =>
       http.post(`${base}/ledger/start-over`, {}, (v) => HardenLedgerStartOver.parse(v)),
+    settleRun: (req) => http.post(`${base}/ledger/settle`, req, (v) => HardenBackendSpend.parse(v)),
     signIn: () => http.get(`${base}/sign-in`, signIn),
     setSignIn: (provider, option, value) =>
       http.call("PUT", signInOption(provider, option), { value }, signIn),

@@ -4,7 +4,7 @@ import {
   type RunnerRecord,
   type Session,
 } from "@codeden/contracts";
-import { ServiceError } from "../../services/errors";
+import { errorMessage, ServiceError } from "../../services/errors";
 import type { CloudExecutionBackend } from "./backend";
 import { answerWoke, SANDBOX_STOPPED, wokenMessage } from "./lifecycle-messages";
 import type { LifecycleState } from "./lifecycle-state";
@@ -91,14 +91,28 @@ export class SandboxWaker {
     const stopping = this.state.stopping.get(key);
     if (!stopping && this.linked(record)) return undefined;
     const work = (async () => {
+      let stopFailed: string | null = null;
       if (stopping) {
-        await stopping.catch(() => undefined);
+        // A stop that failed (its provider call past its deadline, F4) is said in the answer.
+        await stopping.catch((error: unknown) => {
+          stopFailed = errorMessage(error);
+        });
         // A rollover ends running and linked again: nothing to wake.
         if (this.linked(record)) return;
       }
       const found = backend ?? (await this.state.cloud.backend(record.backend as CloudBackendId));
       if (!found) return;
-      await this.wakeRecord(found, record, session, { admitted: false, note: true });
+      try {
+        await this.wakeRecord(found, record, session, { admitted: false, note: true });
+      } catch (error) {
+        if (error instanceof ServiceError) throw error;
+        const earlier = stopFailed ? ` (its stop didn't finish either: ${stopFailed})` : "";
+        throw new ServiceError(
+          503,
+          "sandbox_unavailable",
+          `This session's sandbox couldn't be woken: ${errorMessage(error)}${earlier}. Try again in a minute.`,
+        );
+      }
     })().finally(() => this.state.waking.delete(sessionId));
     this.state.waking.set(sessionId, work);
     return work;

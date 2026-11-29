@@ -49,6 +49,9 @@ driverContract("the scripted driver", async () => {
     careless(on) {
       cloud.listEveryInstall = on;
     },
+    hang(method) {
+      cloud.hangs.push(method);
+    },
     async cleanup() {
       await cloud.reset();
       rmSync(root, { recursive: true, force: true });

@@ -141,7 +141,10 @@ export class LifecycleState {
     this.deps.notes?.add(session.id, {
       event,
       message: message(),
-      level: event === "spending_stop" || event === "resume_held" ? "warning" : "info",
+      level:
+        event === "spending_stop" || event === "resume_held" || event === "cap_not_extended"
+          ? "warning"
+          : "info",
     });
   }
 }

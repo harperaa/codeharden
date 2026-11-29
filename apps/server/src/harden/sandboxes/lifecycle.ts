@@ -16,6 +16,7 @@ import {
   TURN_RUNNING,
 } from "./lifecycle-activity";
 import {
+  capNotExtended,
   PREVIEW_ROLLED_OVER,
   PREVIEW_STOPPED,
   reattachHeld,
@@ -58,6 +59,8 @@ export class SandboxLifecycle {
   private readonly waker: SandboxWaker;
   private readonly booking: UsageBooking;
   private ticking: Promise<void> | null = null;
+  /** Runs whose timeline was told they aren't extended at the spending cap (once each). */
+  private readonly notExtended = new Set<string>();
   /** Tests drive `tick` and `sweep` themselves: the server's timers skip them. */
   manual = false;
 
@@ -147,7 +150,13 @@ export class SandboxLifecycle {
   private async pass(): Promise<void> {
     let stopped = false;
     let booked = false;
-    const all = await this.cloud.all();
+    let all: CloudExecutionBackend[];
+    try {
+      all = await this.cloud.all();
+    } catch (error) {
+      this.deps.log?.(`sandboxes: lifecycle: ${errorMessage(error)}`);
+      return;
+    }
     this.state.learn(all);
     for (const backend of all) {
       try {
@@ -173,19 +182,33 @@ export class SandboxLifecycle {
     );
     const settings = sandboxes.config.settings(backend.driver);
     for (const s of list) {
-      const record = this.state.recordOf(backend, s.name);
-      const session = record?.sessionId ? this.deps.session(record.sessionId) : undefined;
-      out.booked = (await this.booking.book(backend, s, record, session)) || out.booked;
-      const live = !!record && !!session && !session.archivedAt;
-      if (!live || !record || !session) continue;
-      // Asked per sandbox, after booking it: what was just booked counts.
-      const refusal = sandboxes.caps.refusal(backend);
-      if (await this.tickSandbox(backend, s, record, session, settings, refusal)) {
-        out.stopped = true;
+      // One sandbox's failure (a provider call past its deadline, F4) ends its own step only.
+      try {
+        await this.tickOne(backend, s, settings, out);
+      } catch (error) {
+        this.deps.log?.(`sandboxes: lifecycle on ${s.name}: ${errorMessage(error)}`);
       }
-      if (s.state === "running") this.booking.warnHourly(s, session, settings);
     }
     return out;
+  }
+
+  private async tickOne(
+    backend: CloudExecutionBackend,
+    s: CloudSandboxSummary,
+    settings: CloudBackendSettings,
+    out: { stopped: boolean; booked: boolean },
+  ): Promise<void> {
+    const record = this.state.recordOf(backend, s.name);
+    const session = record?.sessionId ? this.deps.session(record.sessionId) : undefined;
+    out.booked = (await this.booking.book(backend, s, record, session)) || out.booked;
+    const live = !!record && !!session && !session.archivedAt;
+    if (!live || !record || !session) return;
+    // Asked per sandbox, after booking it: what was just booked counts.
+    const refusal = this.deps.sandboxes.caps.refusal(backend);
+    if (await this.tickSandbox(backend, s, record, session, settings, refusal)) {
+      out.stopped = true;
+    }
+    if (s.state === "running") this.booking.warnHourly(s, session, settings);
   }
 
   /** One live session's sandbox; true when it was stopped. */
@@ -216,7 +239,7 @@ export class SandboxLifecycle {
     if (event) {
       return this.stopUnlessTouched(backend, s.name, record, session.id, touched, event, refusal);
     }
-    await this.runCap(backend, s, record, session, settings, activity !== null);
+    await this.runCap(backend, s, record, session, settings, activity !== null, refusal);
     return false;
   }
 
@@ -275,7 +298,12 @@ export class SandboxLifecycle {
     return true;
   }
 
-  /** The run's cap: extend it while active when the backend can, else roll over between turns. */
+  /**
+   * The run's cap: extend it while active when the backend can, else roll over between turns.
+   * Never extended while the spending cap refuses work (F5): the run ends at its current expiry,
+   * its provider stops it, and the sandbox is held (`stoppedByProvider`, `resume_held`); the
+   * timeline says so once per run.
+   */
   private async runCap(
     backend: CloudExecutionBackend,
     s: CloudSandboxSummary,
@@ -283,6 +311,7 @@ export class SandboxLifecycle {
     session: Session,
     settings: CloudBackendSettings,
     active: boolean,
+    refusal: string | null,
   ): Promise<void> {
     const capabilities = backend.driver.capabilities();
     const caps = [
@@ -301,6 +330,14 @@ export class SandboxLifecycle {
       expires < end &&
       expires - now < EXTEND_AHEAD_MS
     ) {
+      if (refusal) {
+        const runId = `${backend.id}/${s.name}/${s.runStartedAt}`;
+        if (!this.notExtended.has(runId)) {
+          this.notExtended.add(runId);
+          this.state.note(session, "cap_not_extended", () => capNotExtended(refusal, expires));
+        }
+        return;
+      }
       await backend.driver.extend(s.name, Math.min(EXTEND_BY_MS, end - expires));
       return;
     }

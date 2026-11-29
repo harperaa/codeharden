@@ -213,7 +213,11 @@ describe("a run's rows", () => {
       run({ ...unpriced, runId: "cf-2:run", sandbox: "cf-2", endedAt: null, boundHourlyUsd: null }),
     );
     expect(unknown).toMatchObject({ costUsd: 0, boundUsd: null });
-    expect(ledger.capMonth("cloudflare-sandbox").uncountable).toBe("cf-2");
+    expect(ledger.capMonth("cloudflare-sandbox").uncountable).toMatchObject({
+      runId: "cf-2:run",
+      sandbox: "cf-2",
+      live: true,
+    });
   });
 
   it("of a run whose usage went unread are booked at the bound, labelled usage-unknown (I5)", () => {

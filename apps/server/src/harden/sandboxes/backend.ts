@@ -7,6 +7,7 @@ import {
   type CloudSandboxSummary,
   CODEDEN_VERSION,
   HARDEN_APP_SLUG,
+  HARDEN_SANDBOX_PRICES,
   type HardenSandboxRef,
   hardenSandboxPrice,
   hardenSandboxRefFor,
@@ -19,6 +20,7 @@ import {
 import { BackendError, type ExecutionBackend } from "../../execution/backend";
 import type { ExecLinkConfig } from "../../runner/transport-exec";
 import type { CloudSandboxDriver } from "./driver";
+import { type DeadlineTimer, deadlineDriver, hardenDeadlineTimer } from "./driver-deadline";
 
 /** Labels every cloud sandbox gets, so this install finds its sandboxes again. */
 export const SANDBOX_LABELS = {
@@ -67,9 +69,11 @@ function sandboxState(summary: CloudSandboxSummary | null): SandboxSummary["stat
  */
 export class CloudExecutionBackend implements ExecutionBackend {
   readonly id: CloudBackendId;
+  /** The driver, with a deadline on every provider call (`driver-deadline.ts`, F4). */
+  readonly driver: CloudSandboxDriver;
 
   constructor(
-    readonly driver: CloudSandboxDriver,
+    driver: CloudSandboxDriver,
     private readonly opts: {
       fake: boolean;
       /** This install's id, labelled on every sandbox it makes. */
@@ -77,9 +81,12 @@ export class CloudExecutionBackend implements ExecutionBackend {
       log?: (message: string) => void;
       /** The backend's settings from the Sandboxes page (region and size of new sandboxes). */
       settings?: () => Pick<CloudBackendSettings, "region" | "sizeId">;
+      /** How the per-call deadlines wait (tests give their own clock); real timers by default. */
+      timer?: DeadlineTimer;
     },
   ) {
     this.id = driver.id;
+    this.driver = deadlineDriver(driver, opts.timer ?? hardenDeadlineTimer());
   }
 
   /**
@@ -214,13 +221,27 @@ export class CloudExecutionBackend implements ExecutionBackend {
 
   /**
    * The most an hour of a sandbox of `size` can cost in `region` (every vCPU busy, plus its
-   * memory): the price table's, else the driver's own estimate; null when neither can say.
+   * memory): the price table's, else the driver's own estimate, else (review fixes 2, F3) the
+   * highest of those for any region the backend has, so a run whose region isn't known is still
+   * bounded. Null only when neither the table nor the driver can say for any region.
    */
   hourlyUpperUsd(size: Pick<SandboxSize, "vcpus" | "memoryMb">, region: string | null) {
+    const exact = this.hourlyFor(size, region);
+    if (exact !== null) return exact;
+    const regions = [
+      ...this.driver.capabilities().regions.map((r) => r.id),
+      ...HARDEN_SANDBOX_PRICES.filter((p) => p.backend === this.id).flatMap((p) => p.regions ?? []),
+    ];
+    const all = regions.map((r) => this.hourlyFor(size, r)).filter((n): n is number => n !== null);
+    return all.length > 0 ? Math.max(...all) : null;
+  }
+
+  private hourlyFor(size: Pick<SandboxSize, "vcpus" | "memoryMb">, region: string | null) {
     const full = { ...size, id: "-", label: "-" };
     const price = hardenSandboxPrice(this.id, region);
     if (price) return hourlyEstimateUsd(full, price);
-    return this.driver.hourlyEstimateUsd?.(full, region) ?? null;
+    const own = this.driver.hourlyEstimateUsd(full, region);
+    return typeof own === "number" && Number.isFinite(own) && own >= 0 ? own : null;
   }
 
   async list(): Promise<SandboxSummary[]> {

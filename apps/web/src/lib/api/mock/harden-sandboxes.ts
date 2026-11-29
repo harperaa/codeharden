@@ -355,6 +355,7 @@ export function mockHardenSandboxesApi(
       readable: true,
       carried: [{ backend: "fake-sandbox", monthUsd: MOCK_MONTH_USD }],
     }),
+    settleRun: async ({ amountUsd }) => mockSpend(20, MOCK_MONTH_USD + amountUsd),
   };
 }
 

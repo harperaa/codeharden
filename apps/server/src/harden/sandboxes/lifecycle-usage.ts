@@ -54,6 +54,8 @@ export class UsageBooking {
   private readonly warned = new Set<string>();
   /** Live runs of drivers that report no finished runs: finished from here when they stop. */
   private readonly open = new Map<string, RunBooking>();
+  /** The region each sandbox reported last, by name (the ledger's rows don't keep one). */
+  private readonly regions = new Map<string, string>();
 
   constructor(private readonly deps: UsageBookingDeps) {}
 
@@ -97,6 +99,7 @@ export class UsageBooking {
     session: Session | undefined,
   ): Promise<boolean> {
     const { driver } = backend;
+    if (s.region) this.regions.set(s.name, s.region);
     const size =
       s.vcpus !== null && s.memoryMb !== null
         ? { vcpus: s.vcpus, memoryMb: s.memoryMb }
@@ -200,6 +203,9 @@ export class UsageBooking {
     for (const r of rows) {
       if (r.runEndedAt === null) open.set(r.runId, Date.parse(r.runStartedAt));
     }
+    // The run's own region (F3): its live row's, else where the backend puts new sandboxes.
+    // Booking it with no region left a backend priced by region without a bound.
+    const region = this.regions.get(name) ?? backend.placement(1, 1).region;
     if (open.size === 0) {
       // Nothing booked as going. A sandbox the lifecycle stopped had its last run booked then.
       if (opts.stoppedOnPurpose) return;
@@ -220,8 +226,8 @@ export class UsageBooking {
         startedAt,
         endedAt: Math.max(startedAt, now),
         memoryMb: size.memoryMb,
-        region: null,
-        boundHourlyUsd: backend.hourlyUpperUsd(size, null),
+        region,
+        boundHourlyUsd: backend.hourlyUpperUsd(size, region),
         usageUnknown: true,
         usage: { activeCpuMs: null, wallMs: null, ingressBytes: null, egressBytes: null },
         reportedCostUsd: null,
