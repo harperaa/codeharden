@@ -66,6 +66,24 @@ export interface CloudProbe {
   headers: Record<string, string>;
 }
 
+/**
+ * A snapshot the provider stores for this install, which it bills by size and time (review of
+ * C7, I3): a stopped sandbox's disk, or a region's runner image.
+ */
+export interface CloudStoredSnapshot {
+  /** The provider's id of the snapshot. */
+  id: string;
+  /** The sandbox whose disk it keeps; null for a runner image. */
+  sandbox: string | null;
+  region: string | null;
+  /** Its size as the provider reports it; null when it didn't say. */
+  bytes: number | null;
+  /** The most it can be (the sandbox's disk), booked when `bytes` is null: never zero. */
+  boundBytes: number;
+  /** When it was made (ms). */
+  createdAt: number;
+}
+
 /** A driver's env before it is given one: no credential is set. */
 export const NO_DRIVER_ENV: CloudDriverEnv = { secret: async () => null };
 
@@ -90,10 +108,22 @@ export interface CloudSandboxDriver {
   capabilities(): CloudCapabilities;
   /** Signed in, reachable, plan limits. Never calls a model and never creates a sandbox. */
   test(): Promise<CloudBackendStatus>;
-  /** Make the runner image or snapshot for this version and bundle; slow the first time. */
-  prepare(onProgress: (line: string) => void): Promise<{ image: string }>;
+  /**
+   * Make the runner image or snapshot for this version and bundle; slow the first time.
+   * `beforeRemove` is awaited with a builder sandbox's name just before the driver removes it,
+   * so its run is booked like any other (review of C7, M5).
+   */
+  prepare(
+    onProgress: (line: string) => void,
+    hooks?: { beforeRemove?: (name: string) => Promise<void> },
+  ): Promise<{ image: string }>;
   /** Make a sandbox (labels, size, region); its processes are started with `start`. */
   create(spec: CloudSandboxSpecInit): Promise<{ name: string }>;
+  /**
+   * The name `create` gives the sandbox of a record, known before it is asked, so a create that
+   * fails or outlives its deadline can be found and removed (review of C7, I2).
+   */
+  nameFor?(recordId: string): string;
   /** The sandbox, or null when it no longer exists. */
   get(name: string): Promise<CloudSandboxSummary | null>;
   /** Start a run of a stopped sandbox: its disk comes back, its processes don't. */
@@ -133,6 +163,17 @@ export interface CloudSandboxDriver {
    * default), and wants a number every time.
    */
   hourlyEstimateUsd?(size: SandboxSize, region: string | null): number | null;
+  /**
+   * What data transfer costs this account per GB in `region`, when it differs by plan (Vercel:
+   * included on Hobby and Pro, charged on Enterprise; review of C7, M6); null: the price
+   * table's. A plan it can't tell is priced at the charged rate, never at zero.
+   */
+  transferGbUsd?(region: string | null): number | null;
+  /**
+   * The snapshots it stores for this install's sandboxes (`sandboxes`, their names) and runner
+   * images, with their sizes: snapshot storage is billed (review of C7, I3).
+   */
+  storage?(sandboxes: string[]): Promise<CloudStoredSnapshot[]>;
   /**
    * Replace the sandbox's whole outbound policy (capabilities `allow-list-live` or
    * `credentialInjection`). `save`: also its saved configuration, which its next runs start

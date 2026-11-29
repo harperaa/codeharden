@@ -18,7 +18,7 @@ import { DEFAULT_SANDBOX_LIMITS, type SandboxHub } from "../../execution/sandbox
 import { errorMessage, ServiceError } from "../../services/errors";
 import { asBackendStatus, type CloudExecutionBackend } from "./backend";
 import type { SandboxCapacity } from "./capacity";
-import { reattachCloud, releaseCloud } from "./cloud-paths";
+import { reattachCloud, reclaimCreate, releaseCloud } from "./cloud-paths";
 import type { ComputeLedgerDb } from "./ledger-db";
 import { sandboxNetwork } from "./network";
 import type { BackendReadiness } from "./readiness";
@@ -263,18 +263,16 @@ export class CloudSandboxes {
     const limits = this.deps.limits ?? DEFAULT_SANDBOX_LIMITS;
     const recordId = `${session.id.slice(0, 8)}-${randomBytes(3).toString("hex")}`;
     const since = Date.now();
-    const ref = await backend.provision(
-      {
-        recordId,
-        sessionId: session.id,
-        projectId: project.id,
-        image,
-        cpus: limits.cpus,
-        memoryMb: limits.memoryMb,
-        fake: this.deps.fake,
-      },
-      { network: this.networkFor(backend, session, project) },
-    );
+    const spec = { recordId, sessionId: session.id, projectId: project.id, image };
+    const ref = await backend
+      .provision(
+        { ...spec, cpus: limits.cpus, memoryMb: limits.memoryMb, fake: this.deps.fake },
+        { network: this.networkFor(backend, session, project) },
+      )
+      .catch(async (error: unknown) => {
+        await reclaimCreate(this, backend, recordId, session, since);
+        throw error;
+      });
     try {
       const client = this.addRunner(backend, recordId, ref, {
         sessionId: session.id,

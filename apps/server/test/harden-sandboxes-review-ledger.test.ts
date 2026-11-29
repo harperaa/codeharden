@@ -158,6 +158,7 @@ describe("I5: every removal books the sandbox's last run", () => {
       labels: { [SANDBOX_LABELS.install]: installId(env.home) },
       fake: true,
     });
+    found.created?.add(name);
     await env.lifecycle.tick();
     env.advance(30 * MIN);
     const res = await env.call("POST", `/sandboxes/${name}/delete`, { backend: FAKE, force: true });

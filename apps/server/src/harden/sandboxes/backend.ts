@@ -21,8 +21,10 @@ import {
 } from "@codeden/contracts";
 import { BackendError, type ExecutionBackend } from "../../execution/backend";
 import type { ExecLinkConfig } from "../../runner/transport-exec";
+import type { CreatedBook } from "./created-book";
 import type { CloudSandboxDriver } from "./driver";
 import { type DeadlineTimer, deadlineDriver, hardenDeadlineTimer } from "./driver-deadline";
+import { readGitIdentity } from "./git-identity";
 import { PrepareTracker } from "./prepare-tracker";
 
 /** Labels every cloud sandbox gets, so this install finds its sandboxes again. */
@@ -94,6 +96,11 @@ export class CloudExecutionBackend implements ExecutionBackend {
       settings?: () => Pick<CloudBackendSettings, "region" | "sizeId">;
       /** How the per-call deadlines wait (tests give their own clock); real timers by default. */
       timer?: DeadlineTimer;
+      /**
+       * The sandboxes this install made (review of C7, I2, M7): labels count only with it. Left
+       * out (some unit tests), the install label alone decides, as before.
+       */
+      created?: CreatedBook;
     },
   ) {
     this.id = driver.id;
@@ -136,13 +143,24 @@ export class CloudExecutionBackend implements ExecutionBackend {
    * page (`preparation`), whoever asked for it.
    */
   prepare(onProgress?: (line: string) => void): Promise<{ image: string }> {
+    const since = Date.now();
+    const book = this.bookBuilder;
     return this.preparation.run((line) =>
-      this.driver.prepare((text) => {
-        line(text);
-        onProgress?.(text);
-      }),
+      this.driver.prepare(
+        (text) => {
+          line(text);
+          onProgress?.(text);
+        },
+        book ? { beforeRemove: (name) => book(name, since) } : undefined,
+      ),
     );
   }
+
+  /**
+   * Books a runner image builder's run before it is removed (set with the lifecycle, which owns
+   * booking; review of C7, M5): a preparation bills a short run like any sandbox.
+   */
+  bookBuilder: ((name: string, since: number) => Promise<void>) | null = null;
 
   /**
    * The runner's command line in a sandbox: its home there and this backend's id. Under the
@@ -170,6 +188,10 @@ export class CloudExecutionBackend implements ExecutionBackend {
     extra?: { network?: CloudNetworkPolicy },
   ): Promise<SandboxRef> {
     const { size, region } = this.placement(spec.cpus, spec.memoryMb);
+    // Its name is booked before the provider is asked, so a create that fails or outlives its
+    // deadline can still be found and removed (`CloudSandboxes.make` reclaims it, the sweep too).
+    const planned = this.driver.nameFor?.(spec.recordId);
+    if (planned) this.created?.add(planned);
     const { name } = await this.driver.create({
       recordId: spec.recordId,
       sessionId: spec.sessionId,
@@ -186,7 +208,10 @@ export class CloudExecutionBackend implements ExecutionBackend {
       },
       fake: spec.fake,
       network: extra?.network ?? NO_NETWORK,
+      // Commits in it carry the person's git identity, as in a Docker container (C7's report).
+      gitIdentity: await readGitIdentity(),
     });
+    if (!planned) this.created?.add(name);
     try {
       await this.driver.start(name, this.runnerCommand(name, spec.fake));
     } catch (error) {
@@ -232,7 +257,15 @@ export class CloudExecutionBackend implements ExecutionBackend {
   async remove(ref: SandboxRef): Promise<void> {
     const { container: name } = this.ref(ref);
     await this.driver.remove(name);
+    // An abandoned name stays booked: its create may still finish after this, and the sweep
+    // removes whatever shows up by it.
+    if (!this.created?.isAbandoned(name)) this.created?.delete(name);
     this.opts.log?.(`${this.id}: removed ${name}`);
+  }
+
+  /** The sandboxes this install made, when the server keeps the book. */
+  get created(): CreatedBook | undefined {
+    return this.opts.created;
   }
 
   /**
@@ -245,7 +278,13 @@ export class CloudExecutionBackend implements ExecutionBackend {
   async listOwn(): Promise<CloudSandboxSummary[]> {
     const mine = this.opts.installId;
     if (!mine) return [];
-    return (await this.driver.list()).filter((s) => s.installId === mine);
+    const labelled = (await this.driver.list()).filter((s) => s.installId === mine);
+    const book = this.opts.created;
+    if (!book) return labelled;
+    // A label is a tag anyone with the provider's project can set: only together with the
+    // server's own book of what it made (review of C7, M7).
+    book.adoptOnce(labelled.map((s) => s.name));
+    return labelled.filter((s) => book.has(s.name));
   }
 
   /**

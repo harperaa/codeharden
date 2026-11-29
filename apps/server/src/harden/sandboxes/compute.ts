@@ -12,6 +12,7 @@ import {
   type UsageSource,
 } from "@codeden/contracts";
 import { dayKey } from "../../services/usage/aggregate";
+import { daySpans, share } from "./compute-days";
 import type { ComputeLedgerDb } from "./ledger-db";
 
 /**
@@ -49,6 +50,8 @@ export interface RunBooking {
   created: boolean;
   /** A run still going is booked up to this instant (the lifecycle's clock); default now. */
   asOf?: number;
+  /** Data transfer's rate for this account, in place of the price table's; null: the table's. */
+  transferGbUsd?: number | null;
 }
 
 export interface ComputeLedgerDeps {
@@ -58,47 +61,9 @@ export interface ComputeLedgerDeps {
   now: () => number;
 }
 
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
+const HOUR = 3_600_000;
 
-/**
- * The start of the local day after the one `from` falls on: its midnight, which is on a whole
- * minute in every timezone. Steps by hours, then by minutes.
- */
-function nextDayStart(from: number, tz: string): number {
-  const day = dayKey(from, tz);
-  let t = Math.floor(from / MINUTE) * MINUTE;
-  while (dayKey(t + HOUR, tz) === day) t += HOUR;
-  while (dayKey(t + MINUTE, tz) === day) t += MINUTE;
-  return t + MINUTE;
-}
-
-/** The run's span cut at local midnights: each day and its milliseconds. */
-export function daySpans(start: number, end: number, tz: string): { day: string; ms: number }[] {
-  const spans: { day: string; ms: number }[] = [];
-  let at = start;
-  while (at < end) {
-    const next = Math.min(end, nextDayStart(at, tz));
-    spans.push({ day: dayKey(at, tz), ms: next - at });
-    at = next;
-  }
-  if (spans.length === 0) spans.push({ day: dayKey(start, tz), ms: 0 });
-  return spans;
-}
-
-/** `total` shared out by `weights`, whole numbers that add up to it; null stays null. */
-function share(total: number | null, weights: number[]): (number | null)[] {
-  if (total === null) return weights.map(() => null);
-  const sum = weights.reduce((a, w) => a + w, 0);
-  if (sum === 0) return weights.map((_, i) => (i === 0 ? total : 0));
-  let left = total;
-  return weights.map((w, i) => {
-    if (i === weights.length - 1) return left;
-    const part = Math.round((total * w) / sum);
-    left -= part;
-    return part;
-  });
-}
+export { daySpans };
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
@@ -139,7 +104,10 @@ export class ComputeLedger {
     const ingress = share(run.usage.ingressBytes, weights);
     const egress = share(run.usage.egressBytes, weights);
     const wallTotal = end - run.startedAt;
-    const price = run.usageUnknown ? null : hardenSandboxPrice(run.backend, run.region);
+    const listed = run.usageUnknown ? null : hardenSandboxPrice(run.backend, run.region);
+    const transfer = run.transferGbUsd;
+    const price =
+      listed && typeof transfer === "number" ? { ...listed, networkGbUsd: transfer } : listed;
     const live = run.endedAt === null;
     const reported = run.usageUnknown ? null : run.reportedCostUsd;
     return spans.map((span, i) => {

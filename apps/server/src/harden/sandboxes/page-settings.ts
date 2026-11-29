@@ -261,7 +261,9 @@ export class SandboxesPageSettings {
    * `prepareStatus`. It bills a short run on a paid backend, so it passes the readiness check and
    * the spending cap first, as a start does.
    */
-  async prepare(id: CloudBackendId): Promise<HardenPrepareStatus> {
+  async prepare(id: CloudBackendId, remote = false): Promise<HardenPrepareStatus> {
+    // It bills a builder's run: this computer only (review of C7, M5).
+    if (remote) throw thisComputerOnly("preparing a backend's runner image");
     const backend = await this.backend(id);
     const status = await this.deps.sandboxes.readiness.check(backend);
     if (!status.available) {

@@ -100,7 +100,9 @@ export function hardenSandboxRoutes(s: AppServices) {
       return c.json<HardenPrepareStatus>(await page().settings.prepareStatus(backend.data));
     })
     .post("/prepare", jsonBody(PrepareHardenSandboxBackend), async (c) =>
-      c.json<HardenPrepareStatus>(await page().settings.prepare(c.req.valid("json").backend)),
+      c.json<HardenPrepareStatus>(
+        await page().settings.prepare(c.req.valid("json").backend, isRemoteRequest(c)),
+      ),
     )
     .get("/sandboxes", async (c) =>
       c.json<HardenLiveSandboxes>(await page().live.list(isRemoteRequest(c))),

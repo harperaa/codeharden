@@ -15,6 +15,7 @@ import {
 } from "../src/harden/sandboxes/drivers/vercel/seam";
 import { FakeVercel } from "./support/fake-vercel";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
+import { PHONE } from "./support/harden-sandboxes-env";
 import { waitUntil } from "./support/harness";
 
 /**
@@ -117,6 +118,18 @@ describe("a Fake session in a Vercel sandbox", () => {
     expect(prepared).toMatchObject({ state: "done", image: snapshotId });
     // The runner was told its network is restricted.
     expect(env.logs.join("\n")).toMatch(/network restricted/);
+    // The runner image's builder ran on the account: its run is in the ledger (review of C7, M5).
+    const builder = [...fake.calls]
+      .filter((c) => c.op === "create")
+      .map((c) => (JSON.parse(c.args) as { name: string }).name)
+      .find((n) => n.startsWith("ch-build-"));
+    expect(builder).toBeDefined();
+    expect(env.sandboxes.ledger.db.rows({ sandbox: builder }).length).toBeGreaterThan(0);
+  });
+
+  it("prepares the runner image from this computer only (review of C7, M5)", async () => {
+    const res = await env.call("POST", "/prepare", { backend: VERCEL }, PHONE);
+    expect(res.status).toBe(403);
   });
 
   it("stops after 5 idle minutes, books the run, and a message resumes it with the runner started again", async () => {
@@ -153,6 +166,7 @@ describe("a Fake session in a Vercel sandbox", () => {
       recordId: "orphan1",
       labels: { [SANDBOX_LABELS.install]: installId(env.home) },
     });
+    backend.created?.add(orphan);
     const { name: other } = await backend.driver.create({
       ...base,
       recordId: "other1",

@@ -30,6 +30,8 @@ export interface PrepareInput {
   progress: (line: string) => void;
   /** Cleans a line of anything secret before it is shown (the driver's scrub). */
   scrub: (text: string) => string;
+  /** Books the builder's run before it is deleted (review of C7, M5). */
+  beforeRemove?: (name: string) => Promise<void>;
 }
 
 /**
@@ -81,6 +83,8 @@ export async function prepareRunnerSnapshot(
     progress(`Snapshot ${snap.snapshotId} saved`);
     return snap;
   } finally {
+    // Its run is booked first (the snapshot stopped it; a failed one is stopped by the booking).
+    await input.beforeRemove?.(name).catch(() => undefined);
     // Without its snapshots: the one just made is the runner snapshot.
     await deadline(builder.delete({ snapshots: !snapshotted }), "Deleting the builder").catch(
       (error: unknown) => {

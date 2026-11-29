@@ -191,17 +191,25 @@ describe("the orphan sweep", () => {
       fake: true,
     });
     const orphan = await driver.create(spec("orphan-1", { "codeharden.install": install }));
+    // This install made it (a provision books the name first), and lost its session since.
+    (await env.sandboxes.cloud.backend(FAKE))?.created?.add(orphan.name);
     const other = await driver.create(spec("other-1", { "codeharden.install": "0123456789ab" }));
+    // Labelled as this install's by someone else: not in the book, so not this install's (M7).
+    const forged = await driver.create(spec("forged-1", { "codeharden.install": install }));
     env.advance(30 * MIN);
 
     fakeSandboxCloud.calls = [];
     expect(await env.lifecycle.sweep()).toEqual([orphan.name]);
     expect(fakeSandboxCloud.sandboxes.get(orphan.name)?.state).toBe("stopped");
     expect(fakeSandboxCloud.sandboxes.get(other.name)?.state).toBe("running");
+    expect(fakeSandboxCloud.sandboxes.get(forged.name)?.state).toBe("running");
     expect(env.boxOf(live).state).toBe("running");
     expect(fakeSandboxCloud.calls.filter((c) => c.startsWith("remove"))).toEqual([]);
     expect((await driver.list()).map((s) => s.name).sort()).toEqual(
-      [env.boxOf(live).name, orphan.name].sort(),
+      [env.boxOf(live).name, orphan.name, forged.name].sort(),
     );
+    // Nor is it on the page or counted: the backend lists what its book names.
+    const own = await (await env.sandboxes.cloud.backend(FAKE))?.listOwn();
+    expect(own?.map((s) => s.name)).not.toContain(forged.name);
   });
 });

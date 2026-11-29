@@ -170,6 +170,19 @@ describe("waiting on you", () => {
     expect(env.notes(id)).toEqual(["waiting_stop", "woken", "answer_carried"]);
   });
 
+  it("a question the project manager answered says so to the agent (review of C7, M2)", async () => {
+    const id = await env.started();
+    await env.send(id, "[approval] pick a colour");
+    await waitUntil(() => env.status(id) === "waiting");
+    ask(id, "req-pm", false);
+    await after(5);
+    await env.server.services.sessions.respond(id, answerOf("req-pm", "green"), "pm");
+    const carried = carriedContinueMessage("Q: Which colour?\nA: green", "pm");
+    expect(carried).toContain("The project manager answered your question");
+    await waitUntil(() => userTexts(id).includes(carried));
+    expect(userTexts(id).some((t) => t.includes("The user answered"))).toBe(false);
+  });
+
   it("a question CodeDen asked that outlived its turn: the answer is a message, which wakes the sandbox", async () => {
     const id = await env.started();
     const box = env.boxOf(id);

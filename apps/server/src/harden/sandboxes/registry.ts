@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { CloudBackendId, CloudBackendSettings, CloudRunnerSnapshot } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
 import { CloudExecutionBackend } from "./backend";
+import { CreatedBook } from "./created-book";
 import type { CloudDriverEnv, CloudSandboxDriver } from "./driver";
 
 /** The cloud backends this server can drive, by id; a backend not in it is never offered. */
@@ -61,7 +62,8 @@ async function vercelDriver(
     clients:
       seam.clients ??
       vercelSdkClients({
-        depsDir: join(opts.home, "deps"),
+        // A folder of its own: the install is an `npm ci` of a shipped lock (review of C7, M4).
+        depsDir: join(opts.home, "deps", "vercel-sdk"),
         onProgress: (line) => opts.log?.(`vercel: ${line}`),
       }),
     snapshots: opts.snapshots ?? none,
@@ -70,6 +72,11 @@ async function vercelDriver(
     recipe: seam.recipe ?? undefined,
     now: seam.now ?? undefined,
   });
+}
+
+/** The book of sandboxes this install made on a backend (`created-book.ts`). */
+export function createdBookFile(home: string, backend: string): string {
+  return join(home, "harden-sandboxes", `${backend}-created.json`);
 }
 
 /** Where the fake backend keeps its sandboxes' disks, in the server's home. */
@@ -121,6 +128,7 @@ export async function loadCloudBackends(opts: CloudRegistryOptions): Promise<Clo
         installId: opts.installId,
         log: opts.log,
         settings: settings ? () => settings(driver) : undefined,
+        created: new CreatedBook(createdBookFile(opts.home, driver.id), opts.log),
       }),
     ]),
   );

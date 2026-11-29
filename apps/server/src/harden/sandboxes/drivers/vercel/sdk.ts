@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,8 +14,10 @@ import {
   type VercelRun,
   type VercelSandbox,
   type VercelSandboxInfo,
+  type VercelSnapshotInfo,
   type VercelStatus,
 } from "./port";
+import SDK_LOCK from "./sdk-lock.json";
 
 /**
  * The real `@vercel/sandbox`, installed on demand into `<home>/deps` and pinned (design §9.1,
@@ -59,24 +61,23 @@ async function runInstall(depsDir: string, progress: (line: string) => void): Pr
   });
   try {
     if (installedVercelSdkVersion(depsDir) === VERCEL_SANDBOX_SDK_VERSION) return;
-    const manifest = join(depsDir, "package.json");
-    try {
-      readFileSync(manifest);
-    } catch {
-      writeFileSync(
-        manifest,
-        `${JSON.stringify({ name: "codeden-deps", private: true }, null, 2)}\n`,
-      );
-    }
+    // Every package pinned with its integrity (the shipped lock), and no install script run:
+    // none of them has one (review of C7, M4). This folder is the SDK's alone, since `npm ci`
+    // replaces whatever its folder held.
+    const lock = sdkLock();
+    writeFileSync(join(depsDir, "package.json"), `${JSON.stringify(lock.manifest, null, 2)}\n`);
+    writeFileSync(join(depsDir, "package-lock.json"), `${JSON.stringify(lock.lock, null, 2)}\n`);
     const npm = resolveNpm(process.env);
     if (!npm) throw new Error("npm was not found; install Node.js with npm to use Vercel Sandbox");
     const spec = `${VERCEL_SDK_PACKAGE}@${VERCEL_SANDBOX_SDK_VERSION}`;
-    progress(`Downloading ${spec} from npm`);
-    await runNpm(
-      npm,
-      ["install", spec, "--no-audit", "--no-fund", "--save-exact", "--prefix", depsDir],
-      { cwd: depsDir, timeoutMs: 300_000, onLine: progress },
-    );
+    progress(`Downloading ${spec} and its pinned dependencies from npm`);
+    // In the folder itself, by its real path: a `--prefix` that differs from the working
+    // directory only by a symlink (macOS's /tmp, /var) makes npm see two projects.
+    await runNpm(npm, ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
+      cwd: realpathSync(depsDir),
+      timeoutMs: 300_000,
+      onLine: progress,
+    });
     if (installedVercelSdkVersion(depsDir) !== VERCEL_SANDBOX_SDK_VERSION) {
       throw new Error(`npm finished but ${spec} is not in ${depsDir}`);
     }
@@ -84,6 +85,19 @@ async function runInstall(depsDir: string, progress: (line: string) => void): Pr
   } finally {
     release();
   }
+}
+
+/**
+ * The shipped lockfile (`sdk-lock.json`, made with `npm install --package-lock-only
+ * --ignore-scripts` for exactly `@vercel/sandbox@5.0.0`) and the manifest it was made from. A
+ * test holds it to the pinned version.
+ */
+export function sdkLock(): { manifest: object; lock: typeof SDK_LOCK } {
+  const root = SDK_LOCK.packages[""];
+  return {
+    manifest: { name: root.name, private: true, dependencies: root.dependencies },
+    lock: SDK_LOCK,
+  };
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: the SDK is loaded at run time, untyped here.
@@ -147,19 +161,26 @@ function run(r: Sdk): VercelRun {
   };
 }
 
-function sandbox(s: Sdk): VercelSandbox {
+/**
+ * A handle over the SDK's `Sandbox`. Commands, files, extension and the snapshot go through its
+ * current session (`currentSession()`), whose methods fail on a stopped sandbox: the `Sandbox`
+ * methods of the same name resume a stopped one and try again (`withResume`), which would start
+ * a paid run outside `CloudSandboxes.admit` (review of C7, M1). Only `resume` starts a run.
+ */
+export function sandbox(s: Sdk): VercelSandbox {
+  const session = () => s.currentSession();
   return {
     ...info(s),
-    runCommand: async (p) => command(await s.runCommand({ ...p, detached: true })),
-    getCommand: async (id) => command(await s.getCommand(id)),
-    writeFiles: (files) => s.writeFiles(files),
+    runCommand: async (p) => command(await session().runCommand({ ...p, detached: true })),
+    getCommand: async (id) => command(await session().getCommand(id)),
+    writeFiles: (files) => session().writeFiles(files),
     stop: async () => {
       await s.stop();
     },
     delete: (opts) => s.delete({ deleteOrphanSnapshots: opts.snapshots }),
-    extendTimeout: (duration) => s.extendTimeout(duration),
+    extendTimeout: (duration) => session().extendTimeout(duration),
     snapshot: async (expiration) => {
-      const snap = await s.snapshot({ expiration });
+      const snap = await session().snapshot({ expiration });
       return { snapshotId: String(snap.snapshotId), sizeBytes: num(snap.sizeBytes) };
     },
     runs: async () => {
@@ -231,6 +252,20 @@ function client(sdk: Sdk, credential: VercelCredential, fetcher: typeof fetch): 
         if (notFound(error)) return null;
         throw error;
       }
+    },
+    async snapshots(name) {
+      const out: VercelSnapshotInfo[] = [];
+      for await (const s of await sdk.Snapshot.list({ ...creds, name })) {
+        out.push({
+          id: String(s.id ?? s.snapshotId),
+          status: s.status,
+          sizeBytes: num(s.sizeBytes),
+          expiresAt: ms(s.expiresAt),
+          region: str(s.region),
+          createdAt: ms(s.createdAt),
+        });
+      }
+      return out;
     },
     async deleteSnapshot(id) {
       try {

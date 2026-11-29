@@ -196,7 +196,8 @@ export class SandboxWaker {
     if (backend) this.state.cloud.assertAdmitted(backend, session.id);
     const item = request.item as ItemOf<"user_question">;
     try {
-      this.state.carried.set(session.id, carriedContinueMessage(formatAnswers(item, answers)));
+      // Who answered, truthfully: a project manager's answer isn't the person's (review of C7, M2).
+      this.state.carried.set(session.id, carriedContinueMessage(formatAnswers(item, answers), by));
       this.deps.requests?.answer(request, answers, by);
       const waking = this.wake(session.id, "answer");
       if (waking) await waking;

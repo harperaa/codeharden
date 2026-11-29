@@ -25,11 +25,13 @@ export interface VercelLogLine {
 export interface VercelCommand {
   readonly cmdId: string;
   /**
-   * Write to its stdin: delivered in call order, resolving once the process accepted it. The
+   * Write bytes to its stdin (the SDK takes a `Uint8Array` as it is; a string it would encode, so
+   * a batch is never cut as text inside a UTF-8 character): delivered in call order, resolving
+   * once the process accepted it. The
    * SDK sends the byte offset with each request, so it resends safely across a dropped
    * connection and retries a rate-limited one; after a failure every later write is refused.
    */
-  writeStdin(data: string): Promise<void>;
+  writeStdin(data: Uint8Array): Promise<void>;
   closeStdin(): Promise<void>;
   kill(signal?: "SIGTERM" | "SIGKILL"): Promise<void>;
   /** Its output from the start, then live until it ends or `signal` aborts. */
@@ -164,6 +166,8 @@ export interface VercelSnapshotInfo {
   sizeBytes: number | null;
   expiresAt: number | null;
   region: string | null;
+  /** When it was made (ms); null when not reported. */
+  createdAt?: number | null;
 }
 
 /** The team's plan, read from the REST API (`GET /v2/teams/:id`, `billing.plan`). */
@@ -179,6 +183,8 @@ export interface VercelClient {
   /** Every sandbox of the project carrying this tag (one tag filter, as the API allows). */
   list(tag: { key: string; value: string }): Promise<VercelSandboxInfo[]>;
   snapshot(id: string): Promise<VercelSnapshotInfo | null>;
+  /** The snapshots of one sandbox (`Snapshot.list({ name })`), for the storage they bill. */
+  snapshots(sandbox: string): Promise<VercelSnapshotInfo[]>;
   deleteSnapshot(id: string): Promise<void>;
   /** The team's plan; null when the token may not read it (a project-scoped token). */
   plan(): Promise<VercelPlan>;

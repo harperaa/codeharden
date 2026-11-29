@@ -6,6 +6,9 @@ import type { VercelCommand } from "./port";
 /** The most one `writeStdin` request carries; a bigger burst goes in several, in order. */
 export const STDIN_BATCH_MAX = 1024 * 1024;
 
+/** The most that may wait to be written before the link gives up (review of C7, M8). */
+export const PENDING_MAX = 64 * 1024 * 1024;
+
 /**
  * The link to a runner in a Vercel sandbox (`docs/codeharden-cloud-sandboxes.md` §4): a detached
  * `codeden runner-link` with its stdin held open. Frames to the runner go through `writeStdin`,
@@ -69,7 +72,9 @@ export function vercelLink(opts: {
     pending = rest.length > 0 ? [rest] : [];
     pendingBytes = rest.length;
     writing = true;
-    deadline(command.writeStdin(batch.toString("utf8")), "A write to the runner")
+    // Bytes, never text: a cut at the batch's edge can fall inside a UTF-8 character, which the
+    // runner reassembles from the bytes as they arrive (review of C7, I1).
+    deadline(command.writeStdin(new Uint8Array(batch)), "A write to the runner")
       .then(() => {
         writing = false;
         pump();
@@ -86,6 +91,11 @@ export function vercelLink(opts: {
     const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
     pending.push(buffer);
     pendingBytes += buffer.length;
+    // Bounded: a link that can't keep up is ended; the runner resumes by sequence on the next.
+    if (pendingBytes > PENDING_MAX) {
+      kill("vercel link: more than 64 MiB waiting to be written; linking again");
+      return;
+    }
     pump();
   });
   stdin.on("error", () => undefined);

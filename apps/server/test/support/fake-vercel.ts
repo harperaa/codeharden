@@ -38,6 +38,8 @@ export interface FakeVercelCommand extends VercelCommand {
   readonly sudo: boolean;
   /** Each `writeStdin` request's data, in order. */
   readonly writes: string[];
+  /** Each request's bytes as sent (the link sends bytes, C7 review I1). */
+  readonly bytes: Buffer[];
   killed: boolean;
   ended: boolean;
 }
@@ -73,6 +75,10 @@ export class FakeVercel {
   /** Gate each `writeStdin` until a test lets it through (to see batching). */
   holdWrites: Array<() => void> | null = null;
   now: () => number = () => Date.now();
+  /** `create` waits for this before the sandbox exists (a create slower than its deadline). */
+  gateCreate: Promise<void> | null = null;
+  /** `kill` of a command fails (a previous link that can't be ended). */
+  failKill = false;
   /** Lines the runner command prints when it starts (its log, C8). */
   runnerOutput: string[] = [];
   /** The network proxy: policies, header rules and the probe's answers (C8). */
@@ -116,7 +122,7 @@ export class FakeVercel {
   async halt(name: string, reason = "requested"): Promise<void> {
     const box = this.boxes.get(name);
     if (box?.status !== "running") return;
-    for (const cmd of box.commands.values()) cmd.kill("SIGKILL");
+    for (const cmd of box.commands.values()) void cmd.kill("SIGKILL").catch(() => undefined);
     const runner = box.runner;
     box.runner = null;
     await runner?.close().catch(() => undefined);
@@ -150,6 +156,8 @@ export class FakeVercel {
     return {
       create: async (params) => {
         this.record("create", params);
+        // A slow API: the sandbox appears only once the test lets it (review of C7, I2).
+        if (this.gateCreate) await this.gateCreate;
         const at = this.now();
         const box: Box = {
           name: params.name,
@@ -199,6 +207,12 @@ export class FakeVercel {
         this.record("snapshot.get", { id });
         const snap = this.snapshots.get(id);
         return snap ? { ...snap } : null;
+      },
+      snapshots: async (sandbox) => {
+        this.record("snapshot.list", { sandbox });
+        return [...this.snapshots.values()]
+          .filter((s) => s.sandbox === sandbox)
+          .map(({ sandbox: _, ...s }) => ({ ...s }));
       },
       deleteSnapshot: async (id) => {
         this.record("snapshot.delete", { id });
@@ -324,6 +338,7 @@ export class FakeVercel {
       args: params.args,
       sudo: params.sudo ?? false,
       writes: [],
+      bytes: [],
       killed: false,
       ended: false,
       async writeStdin(data) {
@@ -334,13 +349,15 @@ export class FakeVercel {
           throw new Error("stdin write failed");
         }
         if (command.ended) throw new Error("the command has exited");
-        command.writes.push(data);
-        stdin.write(data);
+        command.writes.push(Buffer.from(data).toString("utf8"));
+        command.bytes.push(Buffer.from(data));
+        stdin.write(Buffer.from(data));
       },
       async closeStdin() {
         stdin.end();
       },
       async kill() {
+        if (fake.failKill) throw new Error("kill failed");
         if (command.ended) return;
         command.killed = true;
         abort.abort();

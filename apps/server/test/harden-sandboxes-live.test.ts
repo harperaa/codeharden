@@ -10,6 +10,7 @@ import { installId } from "../src/execution/docker/backend";
 import { SANDBOX_LABELS } from "../src/harden/sandboxes/backend";
 import { FakeSandboxDriver, fakeSandboxCloud } from "../src/harden/sandboxes/drivers/fake";
 import { fakeSandboxesRoot } from "../src/harden/sandboxes/registry";
+import type { HardenSandboxService } from "../src/harden/sandboxes/wrapper";
 import { createSandboxesEnv, FAKE, PHONE, type SandboxesEnv } from "./support/harden-sandboxes-env";
 import { waitUntil } from "./support/harness";
 
@@ -153,6 +154,9 @@ describe("the live sandboxes", () => {
       labels: { [SANDBOX_LABELS.install]: installId(env.home) },
       fake: true,
     });
+    // This install made it (a provision books its name first; review of C7, M7).
+    const sandboxes = env.server.services.sandboxes as unknown as HardenSandboxService;
+    (await sandboxes.cloud.backend(FAKE))?.created?.add(name);
     expect((await list()).sandboxes[0]).toMatchObject({ name, orphan: true, sessionId: null });
     expect(await remove(name)).toEqual({
       status: "failed",

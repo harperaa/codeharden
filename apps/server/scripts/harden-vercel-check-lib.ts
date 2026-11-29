@@ -90,7 +90,7 @@ export function recordingClients(real: VercelClientFactory, calls: string[]): Ve
     ...c,
     cmdId: c.cmdId,
     writeStdin: (data) => {
-      note("writeStdin", data);
+      note("writeStdin", Buffer.from(data).toString("utf8"));
       return c.writeStdin(data);
     },
   });

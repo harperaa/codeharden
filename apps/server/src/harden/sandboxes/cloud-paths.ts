@@ -23,6 +23,32 @@ import type { CloudSandboxes } from "./cloud-sandboxes";
 const unavailable = (backend: string) => `The ${backend} backend isn't available on this server`;
 
 /**
+ * A create that failed or outlived its deadline (review of C7, I2): the provider may have made
+ * the sandbox anyway, or still be making it. Its name is marked abandoned in the backend's book,
+ * then whatever exists by it is booked (its run, never as zero) and removed now; the sweep removes
+ * it again if it shows up later. Never throws.
+ */
+export async function reclaimCreate(
+  cloud: CloudSandboxes,
+  backend: CloudExecutionBackend,
+  recordId: string,
+  session: Session,
+  since: number,
+): Promise<void> {
+  const name = backend.driver.nameFor?.(recordId);
+  if (!name) return;
+  backend.created?.abandon(name);
+  try {
+    await cloud.finish(backend, name, undefined, session, { since });
+    await backend.driver.remove(name);
+  } catch (error) {
+    cloud.deps.log?.(
+      `sandboxes: ${name} (a failed create) not removed yet: ${errorMessage(error)}`,
+    );
+  }
+}
+
+/**
  * After a server restart: link again to every cloud sandbox that wasn't deleted. A running one
  * is linked and counted against its backend's concurrency cap at once. A stopped one is resumed
  * (with its runner) only through the gate: never one the lifecycle stopped on purpose, none at

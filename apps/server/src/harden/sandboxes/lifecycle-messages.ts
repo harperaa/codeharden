@@ -45,8 +45,8 @@ export const answerCarried = () =>
  * What a turn cut off by a stop to save cost continues with once its sandbox is back, when the
  * person answered its question meanwhile (`answers`: the question and answer lines).
  */
-export const carriedContinueMessage = (answers: string) =>
-  `Your sandbox was stopped to save cost while it waited for an answer, and it is running again. The user answered your question:\n${answers}\nContinue where you left off with this answer; don't ask the question again.`;
+export const carriedContinueMessage = (answers: string, by: "user" | "pm" = "user") =>
+  `Your sandbox was stopped to save cost while it waited for an answer, and it is running again. ${by === "pm" ? "The project manager" : "The user"} answered your question:\n${answers}\nContinue where you left off with this answer; don't ask the question again.`;
 
 export function stoppedMessage(
   event: SandboxNoteEvent,

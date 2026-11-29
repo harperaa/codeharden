@@ -171,9 +171,13 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
     return { image: `fake-runner:${CODEDEN_VERSION}` };
   }
 
+  nameFor(recordId: string): string {
+    return `ch-${recordId}`;
+  }
+
   async create(init: CloudSandboxSpecInit): Promise<{ name: string }> {
     const spec = CloudSandboxSpec.parse(init);
-    const name = `ch-${spec.recordId}`;
+    const name = this.nameFor(spec.recordId);
     this.cloud.calls.push(`create ${name}`);
     if (this.cloud.failCreate) throw this.cloud.failCreate;
     const home = join(this.root, name);

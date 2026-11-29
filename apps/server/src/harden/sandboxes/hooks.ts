@@ -14,6 +14,7 @@ import { SandboxLifecycle, type WakeMode } from "./lifecycle";
 import { sandboxRequests } from "./lifecycle-requests";
 import { SandboxNotes } from "./notes";
 import { wireSandboxSignIn } from "./sign-in/wire";
+import { bookStorage } from "./storage-booking";
 import { HardenSandboxService } from "./wrapper";
 
 /**
@@ -107,18 +108,37 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
   void sandboxes.cloud
     .all()
     .then((all) => {
-      for (const backend of all) entry.labels.set(backend.id, backend.driver.label);
+      for (const backend of all) {
+        entry.labels.set(backend.id, backend.driver.label);
+        // A runner image builder's run is booked before it is removed (review of C7, M5).
+        backend.bookBuilder = (name, since) =>
+          sandboxes.cloud.finish(backend, name, undefined, undefined, { since });
+      }
     })
     .catch((error: unknown) => log?.(`sandboxes: backends: ${errorMessage(error)}`));
+  // Snapshot storage, booked hourly beside the sweep (review of C7, I3).
+  const storage = () =>
+    void sandboxes.cloud.all().then(async (all) => {
+      for (const backend of all) {
+        await bookStorage({ ledger: sandboxes.ledger, now: () => Date.now(), log }, backend);
+      }
+    });
   const tick = setInterval(() => lifecycle.manual || void lifecycle.tick(), MINUTE);
-  const sweep = setInterval(() => lifecycle.manual || void lifecycle.sweep(), HOUR);
+  const sweep = setInterval(() => {
+    if (lifecycle.manual) return;
+    void lifecycle.sweep();
+    storage();
+  }, HOUR);
   tick.unref?.();
   sweep.unref?.();
   void sandboxes.reattached.then(() => {
     if (stopped) return;
     // Sandboxes reattach left stopped (the gate refused them) say why in their timeline.
     lifecycle.noteHeld();
-    if (!lifecycle.manual) void lifecycle.sweep();
+    if (!lifecycle.manual) {
+      void lifecycle.sweep();
+      storage();
+    }
   });
   return {
     stop() {

@@ -49,6 +49,15 @@ export async function sweepOrphans(deps: SweepDeps): Promise<string[]> {
     }
     const records = sandboxes.records();
     for (const s of list) {
+      // A create that failed or outlived its deadline (review of C7, I2): removed whenever it
+      // shows up, its run booked first; nobody's work is in it.
+      if (backend.created?.isAbandoned(s.name)) {
+        if (await removeSignInSandbox(deps, backend, s)) {
+          backend.created.delete(s.name);
+          removed.push(s.name);
+        }
+        continue;
+      }
       if (deps.now() - Date.parse(s.createdAt) < GRACE_MS) continue;
       if (s.projectId === SIGN_IN_TEST_PROJECT) {
         if (await removeSignInSandbox(deps, backend, s)) removed.push(s.name);

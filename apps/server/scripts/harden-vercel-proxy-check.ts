@@ -15,6 +15,7 @@
  * per-sandbox CA; (e) how long an update takes to apply and to be removed; (f) that a whole-policy
  * replace keeps the allow-list. Whatever happens, the sandbox is deleted and what is left listed.
  */
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,7 +50,7 @@ const secrets: string[] = [];
 const scrub = (text: string) => secrets.reduce((t, s) => t.split(s).join("***"), text);
 const say = (line: string) => console.log(scrub(line));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const rand = () => Math.random().toString(36).slice(2, 12);
+const rand = () => randomBytes(5).toString("hex");
 const b64 = (text: string) => Buffer.from(text).toString("base64");
 
 async function step<T>(name: string, fn: () => Promise<T>): Promise<T | undefined> {
@@ -131,7 +132,17 @@ const home = mkdtempSync(join(tmpdir(), "codeharden-vercel-proxy-check-"));
 const checkId = `proxycheck-${rand()}`;
 const name = `ch-${checkId}`;
 results.scope = "the owner's Vercel team";
-const { credential, dispose } = shortLivedCredential(scope, project);
+// The clean-up exists before the token is taken (review of C7, M3): `shortLivedCredential`
+// removes its own folder when it fails, and the home goes with it; the SDK is installed, and
+// the sandbox made, only inside the `try` whose `finally` deletes them.
+let taken: ReturnType<typeof shortLivedCredential>;
+try {
+  taken = shortLivedCredential(scope, project);
+} catch (error) {
+  rmSync(home, { recursive: true, force: true });
+  throw error;
+}
+const { credential, dispose } = taken;
 secrets.push(credential.token);
 const clients = vercelSdkClients({
   depsDir: join(home, "deps"),

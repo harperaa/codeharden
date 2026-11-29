@@ -32,6 +32,8 @@ export const DRIVER_DEADLINES_MS = {
   setPolicy: 60 * SECOND,
   /** A command in the sandbox that makes one request, with its own 20 s limit. */
   probe: 60 * SECOND,
+  /** One listing per sandbox and runner image (the hourly storage booking). */
+  storage: 5 * 60 * SECOND,
 } as const;
 
 export type DriverCall = keyof typeof DRIVER_DEADLINES_MS;
@@ -109,7 +111,8 @@ export function deadlineDriver(
 ): CloudSandboxDriver {
   const bound = <T>(call: DriverCall, work: () => Promise<T>) =>
     withDeadline(driver.label, call, Promise.resolve().then(work), timer, deadlines);
-  const { extend, runs, logs, hourlyEstimateUsd, setPolicy, probe, runnerLog } = driver;
+  const { extend, runs, logs, hourlyEstimateUsd, setPolicy, probe, runnerLog, nameFor } = driver;
+  const { transferGbUsd, storage } = driver;
   return {
     // Read through, not copied: a driver may work them out each time (its credentials).
     get id() {
@@ -129,7 +132,7 @@ export function deadlineDriver(
     },
     capabilities: () => driver.capabilities(),
     test: () => bound("test", () => driver.test()),
-    prepare: (onProgress) => bound("prepare", () => driver.prepare(onProgress)),
+    prepare: (onProgress, hooks) => bound("prepare", () => driver.prepare(onProgress, hooks)),
     create: (spec) => bound("create", () => driver.create(spec)),
     get: (name) => bound("get", () => driver.get(name)),
     resume: (name) => bound("resume", () => driver.resume(name)),
@@ -139,6 +142,9 @@ export function deadlineDriver(
     start: (name, cmd, opts) => bound("start", () => driver.start(name, cmd, opts)),
     exec: (name, cmd) => driver.exec(name, cmd),
     runnerHome: (name) => driver.runnerHome(name),
+    ...(nameFor ? { nameFor: (recordId) => nameFor.call(driver, recordId) } : {}),
+    ...(transferGbUsd ? { transferGbUsd: (region) => transferGbUsd.call(driver, region) } : {}),
+    ...(storage ? { storage: (names) => bound("storage", () => storage.call(driver, names)) } : {}),
     ...(hourlyEstimateUsd
       ? { hourlyEstimateUsd: (size, region) => hourlyEstimateUsd.call(driver, size, region) }
       : {}),

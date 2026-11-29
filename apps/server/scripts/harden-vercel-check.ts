@@ -104,9 +104,30 @@ const tools: Exec = (command, args, opts) =>
       });
 
 const home = mkdtempSync(join(tmpdir(), "codeharden-vercel-check-home-"));
-results.whoami = vercel(["whoami", "--scope", scope]);
+// The clean-up exists before anything else is made (review of C7, M3): a failure while taking
+// the token, starting the server or installing the SDK still removes the folders and the server.
+let dispose: () => void = () => undefined;
+let early: { close(): Promise<void> } | null = null;
+const cleanUpEarly = async () => {
+  await early?.close().catch(() => undefined);
+  dispose();
+  rmSync(home, { recursive: true, force: true });
+};
+/** `work`, or the early clean-up and the error. */
+async function orCleanUp<T>(work: () => T | Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    await cleanUpEarly();
+    throw error;
+  }
+}
+results.whoami = await orCleanUp(() => vercel(["whoami", "--scope", scope]));
 results.scope = scope;
-const { credential, dispose } = shortLivedCredential(scope, project);
+// It removes its own folder when it fails.
+const taken = await orCleanUp(() => shortLivedCredential(scope, project));
+const credential = taken.credential;
+dispose = taken.dispose;
 secrets.push(credential.token);
 const real = vercelSdkClients({
   depsDir: join(home, "deps"),
@@ -114,24 +135,27 @@ const real = vercelSdkClients({
 });
 Object.assign(vercelDriverSeam, { load: true, clients: recordingClients(real, calls) });
 
-const server = await startServer({
-  port: 0,
-  dataDir: home,
-  token: "f".repeat(64),
-  runner: false,
-  enableFakeProvider: true,
-  secrets: new MemorySecretStore(),
-  checkSetupOnStart: false,
-  userHome: home,
-  exec: tools,
-  github: { sync: false },
-  gitBroker: {
-    cloneUrl: async () => values.repo ?? null,
-    credentialFor: async () => undefined,
-    credentialForProject: async () => undefined,
-  },
-  log: (message) => serverLog.push(message),
-});
+const server = await orCleanUp(() =>
+  startServer({
+    port: 0,
+    dataDir: home,
+    token: "f".repeat(64),
+    runner: false,
+    enableFakeProvider: true,
+    secrets: new MemorySecretStore(),
+    checkSetupOnStart: false,
+    userHome: home,
+    exec: tools,
+    github: { sync: false },
+    gitBroker: {
+      cloneUrl: async () => values.repo ?? null,
+      credentialFor: async () => undefined,
+      credentialForProject: async () => undefined,
+    },
+    log: (message) => serverLog.push(message),
+  }),
+);
+early = server;
 const app = new Hono()
   .onError((e, c) => errorResponse(e, c))
   .route("/", hardenSandboxRoutes(server.services));
@@ -166,7 +190,7 @@ const settings = (over: Record<string, unknown> = {}) =>
     },
     projects: {},
   });
-const client = await real(credential);
+const client = await orCleanUp(() => real(credential));
 
 try {
   await step("credentials and settings", async () => {
@@ -213,7 +237,9 @@ try {
   });
 
   const work = join(home, "project");
-  execFileSync("git", ["clone", "--depth", "1", values.repo ?? "", work], { stdio: "ignore" });
+  execFileSync("git", ["clone", "--depth", "1", "--", values.repo ?? "", work], {
+    stdio: "ignore",
+  });
   const { project: made } = await services.projects.create({
     source: { type: "local", path: work },
   });

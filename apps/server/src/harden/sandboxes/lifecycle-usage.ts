@@ -109,6 +109,8 @@ export class UsageBooking {
       memoryMb: s.memoryMb ?? size.memoryMb,
       region: s.region,
       boundHourlyUsd: backend.hourlyUpperUsd(size, s.region),
+      // Data transfer at the account's own rate when its plan charges for it (review of C7, M6).
+      transferGbUsd: driver.transferGbUsd?.(s.region) ?? null,
     };
     let wrote = false;
     const finished = driver.runs ? await driver.runs(s.name) : [];

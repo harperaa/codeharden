@@ -18,6 +18,7 @@ import type {
   CloudProxyPolicy,
   CloudRunReport,
   CloudSandboxDriver,
+  CloudStoredSnapshot,
 } from "../../driver";
 import {
   NOT_SET_UP,
@@ -29,12 +30,15 @@ import {
   vercelHourlyUsd,
 } from "./account";
 import { VercelApi } from "./api";
+import { setGitIdentity } from "./identity";
 import { vercelLink } from "./link";
 import { LinkBook } from "./link-book";
+import { LinkOpener } from "./link-open";
 import { httpStatusOf, type VercelClientFactory, type VercelPlan } from "./port";
 import { prepareRunnerSnapshot } from "./prepare";
 import { policySecrets, runProbe, vercelPolicy } from "./proxy";
 import { runnerRecipe, VERCEL_RUNNER_HOME } from "./recipe";
+import { vercelStorage, vercelTransferGbUsd } from "./storage";
 import { policyOf, runReports, summaryOf } from "./summary";
 
 const ID = "vercel-sandbox" as const;
@@ -43,6 +47,8 @@ const MINUTE = 60_000;
 const FIRST_RUN_MS = 60 * MINUTE;
 /** A snapshot within a day of expiring is prepared again rather than used. */
 const SNAPSHOT_MARGIN_MS = 24 * 3_600_000;
+/** A create's whole budget, under the generic layer's 120 s deadline for `create`. */
+const CREATE_BUDGET_MS = 100_000;
 
 /** Where the driver keeps its own small state (the link commands), in the server's home. */
 export function vercelRoot(home: string): string {
@@ -99,7 +105,14 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
   constructor(private readonly opts: VercelDriverOptions) {
     super(opts);
     this.links = new LinkBook(opts.root, opts.log);
+    this.opener = new LinkOpener({
+      links: this.links,
+      running: (name) => this.running(name),
+      within: (work, what) => this.within(work, what),
+    });
   }
+
+  private readonly opener: LinkOpener;
 
   private now(): number {
     return this.opts.now?.() ?? Date.now();
@@ -134,17 +147,26 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
     return this.opts.region?.() ?? VERCEL_DEFAULT_REGION;
   }
 
-  async prepare(onProgress: (line: string) => void): Promise<{ image: string }> {
+  async prepare(
+    onProgress: (line: string) => void,
+    hooks?: { beforeRemove?: (name: string) => Promise<void> },
+  ): Promise<{ image: string }> {
     const region = this.region();
     let running = this.preparing.get(region);
     if (!running) {
-      running = this.prepareIn(region, onProgress).finally(() => this.preparing.delete(region));
+      running = this.prepareIn(region, onProgress, hooks?.beforeRemove).finally(() =>
+        this.preparing.delete(region),
+      );
       this.preparing.set(region, running);
     }
     return running;
   }
 
-  private async prepareIn(region: string, progress: (line: string) => void) {
+  private async prepareIn(
+    region: string,
+    progress: (line: string) => void,
+    beforeRemove?: (name: string) => Promise<void>,
+  ) {
     const recipe = (this.opts.recipe ?? (() => runnerRecipe(CODEDEN_VERSION)))();
     if (!recipe)
       throw new Error(
@@ -170,6 +192,7 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
       digest: recipe.digest,
       progress: (line) => progress(this.scrub(line)),
       scrub: (text) => this.scrub(text),
+      beforeRemove,
     }).catch((error: unknown) => this.fail(error));
     // One runner snapshot per region: the others there are deleted.
     for (const old of stored.filter((s) => s.region === region && s.image !== made.snapshotId)) {
@@ -191,9 +214,12 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
 
   async create(init: CloudSandboxSpecInit): Promise<{ name: string }> {
     const spec = CloudSandboxSpec.parse(init);
-    const name = `ch-${spec.recordId}`.toLowerCase();
+    const name = this.nameFor(spec.recordId);
     const tags = Object.fromEntries(Object.entries(spec.labels).slice(0, 5));
     const maxRun = this.capabilities().maxRunMs ?? FIRST_RUN_MS;
+    // The whole create stays inside the generic 120 s deadline (review of C7, I2): waiting for
+    // the run to start uses only what is left of the budget.
+    const until = this.now() + CREATE_BUDGET_MS;
     try {
       await this.call((c) =>
         c.create({
@@ -209,7 +235,13 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
         }),
       );
       this.log(`vercel: made ${name} (${spec.size.label}, ${spec.network.mode} network)`);
-      await this.untilRunning(name);
+      await this.untilRunning(name, until);
+      await this.within(
+        this.running(name).then((box) => setGitIdentity(box, spec.gitIdentity)),
+        `Setting git's identity in ${name}`,
+      ).catch((error: unknown) =>
+        this.log(`vercel: ${name} keeps the image's git identity: ${String(error)}`),
+      );
     } catch (error) {
       // Vercel may have made it (a create past its deadline, a run that never started): nothing
       // is left behind for the caller, which has no name to remove.
@@ -221,9 +253,14 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
     return { name };
   }
 
-  /** Wait (a minute at most) for the sandbox's run to start. */
-  private async untilRunning(name: string): Promise<void> {
-    for (let i = 0; i < 60; i++) {
+  /** The sandbox name of a runner record (lower case, as Vercel's names are). */
+  nameFor(recordId: string): string {
+    return `ch-${recordId}`.toLowerCase();
+  }
+
+  /** Wait (a minute at most, and never past `until`) for the sandbox's run to start. */
+  private async untilRunning(name: string, until = Number.POSITIVE_INFINITY): Promise<void> {
+    for (let i = 0; i < 60 && this.now() < until; i++) {
       const box = await this.box(name);
       if (box?.status === "running") return;
       if (!box || box.status === "failed" || box.status === "aborted") break;
@@ -286,25 +323,8 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
     const [command, ...args] = cmd;
     return vercelLink({
       log: (line) => this.log(`${name}: ${line}`),
-      open: async () => {
-        if (!command) throw new Error("No link command");
-        const box = await this.running(name);
-        // The link before this one may still be running with its stdin open: it goes first.
-        const previous = this.links.link(name);
-        if (previous) {
-          await this.within(
-            box.getCommand(previous).then((old) => old.kill("SIGKILL")),
-            `Ending ${name}'s last link`,
-          ).catch(() => undefined);
-          this.links.setLink(name, null);
-        }
-        const link = await this.within(
-          box.runCommand({ cmd: command, args, stdin: true }),
-          `Linking to ${name}`,
-        );
-        this.links.setLink(name, link.cmdId);
-        return link;
-      },
+      // The previous link goes first, confirmed gone (`LinkOpener`, review of C7, M8).
+      open: () => this.opener.open(name, command, args),
     });
   }
 
@@ -342,6 +362,16 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
       box.updatePolicy(vercelPolicy(policy), opts),
       `Updating ${name}'s network policy`,
     );
+  }
+
+  /** Snapshot storage of these sandboxes and of the runner images (review of C7, I3). */
+  storage(sandboxes: string[]): Promise<CloudStoredSnapshot[]> {
+    return this.call((c) => vercelStorage(c, sandboxes, this.opts.snapshots(ID).list()));
+  }
+
+  /** Transfer's rate on the team's plan (review of C7, M6). */
+  transferGbUsd(region: string | null): number {
+    return vercelTransferGbUsd(this.plan, region);
   }
 
   async probe(name: string, request: CloudProbe): Promise<number | null> {
