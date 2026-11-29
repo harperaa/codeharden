@@ -1,4 +1,4 @@
-import type { RunnerRecord, Session } from "@codeden/contracts";
+import type { CloudBackendId, RunnerRecord, Session } from "@codeden/contracts";
 import type { SandboxNoteEvent } from "./notes";
 import type { HardenSandboxService } from "./wrapper";
 
@@ -13,13 +13,17 @@ import type { HardenSandboxService } from "./wrapper";
  * - `hold_stop`: a security hold is on its session. A hold refuses everything the agent asks
  *   the app for; stopping the sandbox ends what the agent left running there too, and a person
  *   reading the notice (a viewer) doesn't keep it awake.
- * The tick stops such a sandbox at once, even with a turn running, and never deletes it.
+ * The tick stops such a sandbox at once, even with a turn running, and never deletes it. A record
+ * that names no session (a sign-in test's throwaway) or whose start still holds a slot is left to
+ * its own owner and to the hourly sweep, which knows those.
  */
 export function mustNotRun(
-  sandboxes: Pick<HardenSandboxService, "holds" | "handoffs">,
+  sandboxes: Pick<HardenSandboxService, "holds" | "handoffs" | "capacity">,
   record: RunnerRecord,
   session: Session | undefined,
 ): SandboxNoteEvent | null {
+  if (!record.sessionId) return null;
+  if (sandboxes.capacity.holding(record.backend as CloudBackendId, record.sessionId)) return null;
   if (!session || session.archivedAt) return "kept_stop";
   if (sandboxes.handoffs?.holds(session.id)?.code === "handed_off") return "kept_stop";
   if (record.sessionId && sandboxes.holds?.refusal(record.sessionId)) return "hold_stop";

@@ -1,10 +1,11 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HardenLiveSandboxes } from "@codeden/contracts";
+import { HardenLiveSandboxes, type RunnerRecord } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeSandboxCloud } from "../src/harden/sandboxes/drivers/fake";
 import type { HardenHandoffs } from "../src/harden/sandboxes/handoff/handoff";
 import type { LifecycleDeps } from "../src/harden/sandboxes/lifecycle";
+import { mustNotRun } from "../src/harden/sandboxes/lifecycle-kept";
 import type { SecurityHolds } from "../src/harden/sandboxes/security-holds";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
 import { SANDBOX_TOKEN } from "./support/harden-sandboxes-env";
@@ -102,6 +103,19 @@ describe("N0: a kept sandbox of an archived or handed-off session", () => {
     expect(box(name)?.state).toBe("stopped");
     expect(fakeSandboxCloud.sandboxes.has(name)).toBe(true);
     expect(env.notes(id)).toContain("kept_stop");
+  });
+
+  it("leaves a record without a session (a sign-in test's) and a start holding its slot to the sweep", () => {
+    const sandboxes = {
+      holds: null,
+      handoffs: null,
+      capacity: { holding: (_b: string, key: string) => key === "starting" },
+    } as unknown as Parameters<typeof mustNotRun>[0];
+    const record = (sessionId: string | null) =>
+      ({ id: "r", backend: "fake-sandbox", sessionId, sandboxRef: "box" }) as RunnerRecord;
+    expect(mustNotRun(sandboxes, record(null), undefined)).toBeNull();
+    expect(mustNotRun(sandboxes, record("starting"), undefined)).toBeNull();
+    expect(mustNotRun(sandboxes, record("gone"), undefined)).toBe("kept_stop");
   });
 
   it("a live session's sandbox is left alone", async () => {
