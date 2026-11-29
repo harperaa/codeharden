@@ -32,6 +32,10 @@ describe("security holds (F1)", () => {
     expect(HardenSecurityHold.parse(JSON.parse(JSON.stringify(hold)))).toEqual(hold);
     const view = { holds: [hold], unreadable: true, remote: false };
     expect(HardenSecurityHolds.parse(JSON.parse(JSON.stringify(view)))).toEqual(view);
+    // The ref watch's record (the verification, N1); an older server leaves it out.
+    const refs = { ...view, unreadable: false, refWatchUnreadable: true };
+    expect(HardenSecurityHolds.parse(JSON.parse(JSON.stringify(refs)))).toEqual(refs);
+    expect(HardenSecurityHolds.parse(view).refWatchUnreadable).toBeUndefined();
   });
 
   it("refuses an unknown reason, a negative count and too many listed changes", () => {

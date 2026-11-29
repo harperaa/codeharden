@@ -100,6 +100,20 @@ describe("the spending cap", () => {
     );
   });
 
+  it("takes a cap below $1, in cents, as the settings contract does (the verification, N6)", async () => {
+    const base = mockHardenSandboxesApi();
+    const saveSettings = vi.fn<Api["saveSettings"]>(base.saveSettings);
+    await page(clientWith({ ...base, saveSettings }));
+    const backend = within(await screen.findByTestId("sandbox-backend-fake-sandbox"));
+    const cap = backend.getByLabelText("Monthly spending cap in dollars") as HTMLInputElement;
+    fireEvent.change(cap, { target: { value: "0.01" } });
+    fireEvent.blur(cap);
+    await waitFor(() => expect(saveSettings).toHaveBeenCalled());
+    const sent = saveSettings.mock.calls.at(-1)?.[0] as SetHardenSandboxesSettings;
+    expect(sent.backends["fake-sandbox"]?.monthlyCapUsd).toBe(0.01);
+    expect(cap.value).toBe("0.01");
+  });
+
   it("says another device can only lower it", async () => {
     const base = mockHardenSandboxesApi();
     const settings = async (): Promise<HardenSandboxesSettingsView> => ({

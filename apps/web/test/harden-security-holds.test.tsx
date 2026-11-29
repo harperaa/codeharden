@@ -101,6 +101,34 @@ describe("security holds on the Sandboxes page (F1)", () => {
     await waitFor(() => expect(repairSecurityHolds).toHaveBeenCalledTimes(1));
   });
 
+  it("an unreadable record of owed ref checks shows the section and its repair (the verification, N1)", async () => {
+    const repairSecurityHolds = vi.fn(async () => ({
+      holds: [],
+      unreadable: false,
+      refWatchUnreadable: false,
+      remote: false,
+    }));
+    renderWithClient(
+      <SecurityHoldsSection />,
+      clientWith({
+        securityHolds: async () => ({
+          holds: [],
+          unreadable: false,
+          refWatchUnreadable: true,
+          remote: false,
+        }),
+        repairSecurityHolds,
+      }),
+      { withRouter: true },
+    );
+    const notice = await screen.findByTestId("sandbox-security-holds-unreadable");
+    expect(notice.getAttribute("data-refs")).toBe("unreadable");
+    expect(notice.textContent).toContain(HARDEN_SECURITY_HOLD_TEXT.refWatchUnreadable);
+    expect(notice.textContent).not.toContain(HARDEN_SECURITY_HOLD_TEXT.unreadable);
+    fireEvent.click(screen.getByTestId("sandbox-security-holds-repair"));
+    await waitFor(() => expect(repairSecurityHolds).toHaveBeenCalledTimes(1));
+  });
+
   it("nothing held: no section", async () => {
     const securityHolds = vi.fn(async () => ({ holds: [], unreadable: false, remote: false }));
     renderWithClient(<SecurityHoldsSection />, clientWith({ securityHolds }), { withRouter: true });
