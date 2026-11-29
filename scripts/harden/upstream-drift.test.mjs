@@ -541,6 +541,7 @@ const CALL_SITES = [
   // --- Vercel Sandbox and the restricted network (design §5, §9.3, phase C7); apps/server/test/harden-vercel-*.test.ts, apps/runner/test/harden-sandbox.test.ts and apps/web/test/harden-vercel.test.tsx run them
   ["packages/contracts/src/index.ts", "exports the restricted network's and Vercel Sandbox's contracts", /export \* from "\.\/harden-sandboxes-network"/, /export \* from "\.\/harden-sandboxes-vercel"/],
   ["apps/runner/src/commands.ts", "the runner adds the restricted network's notice to its sessions' system prompt (`harden.network`)", holds('case "harden.network":')],
+  ["apps/server/test/execution-api.test.ts", "upstream's list of backends on a server without the Fake provider names Vercel Sandbox too (listed, off until turned on)", holds('expect.objectContaining({ backend: "vercel-sandbox", available: false }),')],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];
