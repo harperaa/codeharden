@@ -1,7 +1,10 @@
 import { execFileSync } from "node:child_process";
-import type { HardenGitConfigEntry } from "@codeden/contracts";
+import type { HardenGitConfigEntry, RunnerRecord } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { guardSandboxPush } from "../src/harden/sandboxes/push-guard";
 import { type GitPush, pushRule } from "../src/harden/sandboxes/push-rule";
+import { hardenRunnerHooks } from "../src/harden/sandboxes/runner-hooks";
+import { hardenClonedBranch, sessionBranchProblem } from "../src/harden/sandboxes/session-branch";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
 
 /**
@@ -25,23 +28,50 @@ const push = (over: Partial<GitPush> = {}): GitPush => ({
   setUpstream: true,
   ...over,
 });
-const rule = (command: GitPush, config = cleanConfig, hooks: string[] = []) =>
+const rule = (
+  command: GitPush,
+  config = cleanConfig,
+  hooks: string[] = [],
+  over: Partial<Parameters<typeof pushRule>[0]> = {},
+) =>
   pushRule({
     command,
     sessionBranch: OWN,
     defaultBranches: ["trunk", null],
     expectedUrl: URL,
-    inspect: { config, hooks },
+    inspect: { config, hooks, truncated: false },
+    ...over,
   });
 
 describe("the push rule's table", () => {
-  it("lets the session's own branch through, to origin", () => {
-    expect(rule(push())).toEqual({ ok: true, command: { ...push(), remote: "origin" } });
+  it("lets the session's own branch through", () => {
+    expect(rule(push())).toEqual({ ok: true, branch: OWN });
     // A push that names no branch is the session's own.
-    expect(rule(push({ branch: undefined }))).toEqual({
-      ok: true,
-      command: { ...push(), remote: "origin", branch: OWN },
+    expect(rule(push({ branch: undefined }))).toEqual({ ok: true, branch: OWN });
+  });
+
+  it("refuses a listing the runner couldn't give whole (P2)", () => {
+    const result = rule(push(), cleanConfig, [], {
+      inspect: { config: cleanConfig, hooks: [], truncated: true },
     });
+    expect(result).toEqual({
+      ok: false,
+      reason: expect.stringContaining("too large to check whole"),
+    });
+  });
+
+  it("refuses a session whose branch the runner reported differently (F10)", () => {
+    const result = rule(push(), cleanConfig, [], {
+      branchProblem: "the sandbox's runner reported the branch release/1.0",
+    });
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining("release/1.0") });
+  });
+
+  it("refuses a session branch named like the default in another case, or main itself", () => {
+    for (const sessionBranch of ["Trunk", "MAIN", "Master", "main"]) {
+      const result = rule(push({ branch: sessionBranch }), cleanConfig, [], { sessionBranch });
+      expect(result.ok).toBe(false);
+    }
   });
 
   const refused: [string, GitPush, HardenGitConfigEntry[]?, string[]?][] = [
@@ -132,6 +162,39 @@ describe("the push rule's table", () => {
       [...cleanConfig, { scope: "local", key: "core.hookspath", value: "/tmp/h" }],
     ],
     ["a pre-push hook", push(), cleanConfig, ["pre-push"]],
+    // P1: git's own push mappings, which a colon-less refspec in the clone would follow.
+    [
+      "a push mapping onto main (remote.origin.push)",
+      push(),
+      [
+        ...cleanConfig,
+        { scope: "local", key: "remote.origin.push", value: `+refs/heads/${OWN}:refs/heads/main` },
+      ],
+    ],
+    [
+      "push.default=upstream",
+      push(),
+      [
+        ...cleanConfig,
+        { scope: "local", key: "push.default", value: "upstream" },
+        { scope: "local", key: `branch.${OWN}.merge`, value: "refs/heads/main" },
+      ],
+    ],
+    [
+      "push.default=tracking",
+      push(),
+      [...cleanConfig, { scope: "global", key: "push.default", value: "Tracking" }],
+    ],
+    [
+      "a remote helper (remote.origin.vcs)",
+      push(),
+      [...cleanConfig, { scope: "local", key: "remote.origin.vcs", value: "evil" }],
+    ],
+    [
+      "another receive-pack program",
+      push(),
+      [...cleanConfig, { scope: "local", key: "remote.origin.receivepack", value: "/tmp/x" }],
+    ],
   ];
   it.each(refused)("refuses %s, with a reason", (_name, command, config, hooks) => {
     const result = rule(command, config, hooks);
@@ -164,8 +227,35 @@ describe("the push rule in front of a sandbox's push", () => {
     git(session.cwd, "config", "user.name", "Test");
     git(session.cwd, "config", "user.email", "test@example.com");
     git(session.cwd, "commit", "-q", "--allow-empty", "-m", "work");
+    const origin = git(session.cwd, "remote", "get-url", "origin");
+    const mainBefore = git(origin, "rev-parse", "refs/heads/main");
     const pushed = await env.server.services.workbench.push(id, {});
     expect(pushed).toEqual({ remote: "origin", branch: session.branch });
+    // The session's branch arrived, from the isolated push; main didn't move.
+    expect(git(origin, "rev-parse", `refs/heads/${session.branch}`)).toBe(
+      git(session.cwd, "rev-parse", "HEAD"),
+    );
+    expect(git(origin, "rev-parse", "refs/heads/main")).toBe(mainBefore);
+    // P1 through the server: the rule refuses a push mapping onto main before anything is sent.
+    git(
+      session.cwd,
+      "config",
+      "remote.origin.push",
+      `+refs/heads/${session.branch}:refs/heads/main`,
+    );
+    await expect(env.server.services.workbench.push(id, {})).rejects.toMatchObject({
+      code: "sandbox_push_refused",
+      message: expect.stringContaining("remote.origin.push"),
+    });
+    git(session.cwd, "config", "--unset", "remote.origin.push");
+    // F10: a runner that reported another branch than the server assigned gets no push.
+    hardenClonedBranch(id, session.branch, "release/1.0");
+    await expect(env.server.services.workbench.push(id, {})).rejects.toMatchObject({
+      code: "sandbox_push_refused",
+      message: expect.stringContaining("release/1.0"),
+    });
+    hardenClonedBranch(id, session.branch, session.branch);
+    expect(git(origin, "rev-parse", "refs/heads/main")).toBe(mainBefore);
 
     await expect(
       env.server.services.workbench.push(id, { forceWithLease: true }),
@@ -190,5 +280,33 @@ describe("the push rule in front of a sandbox's push", () => {
       message: expect.stringContaining("rewrites URLs"),
     });
     expect(env.logs.some((l) => l.includes("push refused"))).toBe(true);
+  });
+
+  it("records the branch the server assigned, not the one the runner reported (F10)", () => {
+    expect(hardenClonedBranch("s-f10", "codeden/x-1a2b", "codeden/x-1a2b")).toBe("codeden/x-1a2b");
+    expect(sessionBranchProblem("s-f10")).toBeNull();
+    expect(hardenClonedBranch("s-f10", "codeden/x-1a2b", "release/1.0")).toBe("codeden/x-1a2b");
+    expect(sessionBranchProblem("s-f10")).toContain("release/1.0");
+    expect(hardenClonedBranch("s-f10b", undefined, "codeden/chosen")).toBe("codeden/chosen");
+    expect(sessionBranchProblem("s-f10b")).toContain("named no branch");
+  });
+});
+
+describe("a runner that isn't a sandbox's", () => {
+  it("keeps upstream's push, unchanged and uninspected", async () => {
+    const command: GitPush = { name: "git.push", cwd: "/home/me/widgets", branch: "main" };
+    const client = {
+      request: async () => {
+        throw new Error("the home runner's push is never inspected");
+      },
+    };
+    const deps = {
+      session: () => undefined,
+      project: () => undefined,
+      githubDefault: () => null,
+    };
+    const record = { id: "home", home: true, sandboxRef: null } as unknown as RunnerRecord;
+    await expect(guardSandboxPush(deps, record, command, client)).resolves.toBe(command);
+    expect(hardenRunnerHooks({}, record)).toBeUndefined();
   });
 });

@@ -253,10 +253,33 @@ describe("harden.git.inspect", () => {
     });
     expect(parsed.hooks).toContain("pre-push");
     expect(parsed.hooks.some((h) => h.endsWith(".sample"))).toBe(false);
-    expect(parseGitConfig("local\0core.bare\nfalse\0global\0core.flag\0")).toEqual([
-      { scope: "local", key: "core.bare", value: "false" },
-      { scope: "global", key: "core.flag", value: "" },
-    ]);
+    expect(parsed.truncated).toBe(false);
+    expect(parseGitConfig("local\0core.bare\nfalse\0global\0core.flag\0")).toEqual({
+      config: [
+        { scope: "local", key: "core.bare", value: "false" },
+        { scope: "global", key: "core.flag", value: "" },
+      ],
+      truncated: false,
+    });
+    // A listing that stops part way, or a value cut short, is marked incomplete.
+    expect(parseGitConfig("local\0core.bare\nfalse\0global").truncated).toBe(true);
+    expect(parseGitConfig(`local\0core.x\n${"v".repeat(5000)}\0`).truncated).toBe(true);
+  });
+
+  it("marks a configuration padded past the limit as truncated (P2)", async () => {
+    const repo = join(dir, "padded");
+    mkdirSync(repo);
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    const pad = Array.from({ length: 4001 }, (_, i) => `\tpad${i} = x`).join("\n");
+    const config = join(repo, ".git", "config");
+    writeFileSync(
+      config,
+      `${readFileSync(config, "utf8")}[alias]\n${pad}\n[remote "origin"]\n\tpushurl = https://github.com/other/repo.git\n`,
+    );
+    const result = await executeHardenSandbox(core, { name: "harden.git.inspect", cwd: repo });
+    const parsed = RunnerCommandResults["harden.git.inspect"].parse(result);
+    expect(parsed.config.some((e) => e.key === "remote.origin.pushurl")).toBe(false);
+    expect(parsed.truncated).toBe(true);
   });
 });
 

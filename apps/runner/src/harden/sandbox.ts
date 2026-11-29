@@ -8,6 +8,7 @@ import {
 import type { RunnerCore } from "../commands";
 import { checkSignIn, inspectGit } from "./checks";
 import { applyInstallScripts } from "./install-scripts";
+import { hardenPush } from "./push";
 
 /**
  * What a runner in a sandbox keeps for its sessions (`docs/codeharden-cloud-sandboxes.md` §9.2,
@@ -71,7 +72,11 @@ function heldValues(state: SandboxState): string[] {
 }
 
 type HardenSandboxCommand = RunnerCommandOf<
-  "harden.credentials" | "harden.installScripts" | "harden.signIn.check" | "harden.git.inspect"
+  | "harden.credentials"
+  | "harden.installScripts"
+  | "harden.signIn.check"
+  | "harden.git.inspect"
+  | "harden.git.push"
 >;
 
 /** The fork's sandbox commands (one `case` group in `commands.ts`). */
@@ -103,6 +108,8 @@ export async function executeHardenSandbox(
     }
     case "harden.git.inspect":
       return inspectGit(command);
+    case "harden.git.push":
+      return hardenPush(command);
   }
 }
 

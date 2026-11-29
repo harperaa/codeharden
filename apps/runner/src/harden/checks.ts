@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
+  HARDEN_GIT_CONFIG_MAX,
   type HardenGitConfigEntry,
   hardenSignInSpec,
   type RunnerCommandOf,
@@ -92,21 +93,34 @@ export async function checkSignIn(
   };
 }
 
-const MAX_ENTRIES = 4000;
-
-/** `git config --list --show-scope -z` output: `scope\0key\nvalue\0` per entry. */
-export function parseGitConfig(raw: string): HardenGitConfigEntry[] {
+/**
+ * `git config --list --show-scope -z` output: `scope\0key\nvalue\0` per entry. `truncated` is
+ * true when anything was left out or cut short (more than `HARDEN_GIT_CONFIG_MAX` entries, a
+ * scope, key or value over its length, or a listing that doesn't end where an entry does): the
+ * push rule refuses such a listing, since padding ahead of a key would otherwise hide it.
+ */
+export function parseGitConfig(raw: string): {
+  config: HardenGitConfigEntry[];
+  truncated: boolean;
+} {
   const parts = raw.split("\0");
+  // A complete listing ends with a NUL, so its last part is empty and the rest come in pairs.
+  let truncated = parts.at(-1) !== "" || (parts.length - 1) % 2 !== 0;
   const out: HardenGitConfigEntry[] = [];
-  for (let i = 0; i + 1 < parts.length && out.length < MAX_ENTRIES; i += 2) {
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    if (out.length >= HARDEN_GIT_CONFIG_MAX) {
+      truncated = true;
+      break;
+    }
     const scope = parts[i] as string;
     const pair = parts[i + 1] as string;
     const nl = pair.indexOf("\n");
     const key = (nl < 0 ? pair : pair.slice(0, nl)).toLowerCase();
     const value = nl < 0 ? "" : pair.slice(nl + 1);
+    if (scope.length > 32 || key.length > 512 || value.length > 4096) truncated = true;
     out.push({ scope: scope.slice(0, 32), key: key.slice(0, 512), value: value.slice(0, 4096) });
   }
-  return out;
+  return { config: out, truncated };
 }
 
 /**
@@ -119,14 +133,17 @@ export async function inspectGit(
   const listed = await git(command.cwd, ["config", "--list", "--show-scope", "-z"], {
     okCodes: [0, 1],
   });
-  const config = parseGitConfig(listed.stdout.toString("utf8"));
+  const parsed = parseGitConfig(listed.stdout.toString("utf8"));
+  // Exit 1 with output is a listing git gave up on part way (an unreadable include): incomplete.
+  const config = parsed.config;
+  let truncated = parsed.truncated || (listed.code !== 0 && listed.stdout.length > 0);
   const hooksPath = (await git(command.cwd, ["rev-parse", "--git-path", "hooks"])).stdout
     .toString("utf8")
     .trim();
   const dir = isAbsolute(hooksPath) ? hooksPath : join(command.cwd, hooksPath);
   let hooks: string[] = [];
   try {
-    hooks = readdirSync(dir)
+    const found = readdirSync(dir)
       .filter((name) => !name.endsWith(".sample"))
       .filter((name) => {
         try {
@@ -134,11 +151,11 @@ export async function inspectGit(
         } catch {
           return false;
         }
-      })
-      .slice(0, 64)
-      .map((name) => name.slice(0, 256));
+      });
+    if (found.length > 64 || found.some((name) => name.length > 256)) truncated = true;
+    hooks = found.slice(0, 64).map((name) => name.slice(0, 256));
   } catch {
     // No hooks folder: no hooks.
   }
-  return { config, hooks };
+  return { config, hooks, truncated };
 }

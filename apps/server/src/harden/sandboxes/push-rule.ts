@@ -5,12 +5,18 @@ import type {
 } from "@codeden/contracts";
 
 /**
- * The push rule for a sandbox's runner (`docs/codeharden-cloud-sandboxes.md` §9.5, phase C6): a
- * push the server sends a runner in a sandbox goes out only for the session's own branch, never
- * the default branch (nor `main` or `master` in any case), with no force, no tag, no delete and
- * no other refspec, to `origin` only, and only while `origin` is the project's own URL with no
- * rewrite in the clone's git configuration. A pure function: `push-guard.ts` gathers its input.
- * It is a second layer: the push shares its sandbox with the agent, so branch protection on
+ * The push rule for a sandbox's runner (`docs/codeharden-cloud-sandboxes.md` §9.5, phase C6,
+ * review fixes 2): a push the server sends a runner in a sandbox goes out only for the session's
+ * own branch, never the default branch (nor `main` or `master` in any case), with no force, no
+ * tag, no delete and no other refspec, to `origin` only, and only while `origin` is the
+ * project's own URL with nothing in the clone's git configuration that would send it elsewhere.
+ * A pure function: `push-guard.ts` gathers its input.
+ *
+ * The rule is never the only thing between a configuration key and the default branch: what it
+ * allows is sent as `harden.git.push`, which pushes `<commit>:refs/heads/<own branch>` to the
+ * literal URL from a git folder that reads none of the clone's configuration or hooks
+ * (`apps/runner/src/harden/push.ts`). A listing the runner couldn't give whole is refused. It
+ * is still a second layer: the push shares its sandbox with the agent, so branch protection on
  * GitHub is the real boundary.
  */
 
@@ -19,8 +25,10 @@ export type GitInspect = RunnerCommandResult<"harden.git.inspect">;
 
 export interface PushRuleInput {
   command: GitPush;
-  /** The session's own branch, the one it was created with; null when it has none. */
+  /** The session's own branch, as the server assigned it; null when it has none. */
   sessionBranch: string | null;
+  /** Why the session's branch can't be trusted (the runner reported another one), or null. */
+  branchProblem?: string | null;
   /** Every name the default branch goes by (the project's, the session's base, GitHub's). */
   defaultBranches: readonly (string | null | undefined)[];
   /** The project's URL, as the server cloned it: `https://github.com/<owner>/<repo>.git`. */
@@ -28,7 +36,8 @@ export interface PushRuleInput {
   inspect: GitInspect;
 }
 
-export type PushRuleResult = { ok: true; command: GitPush } | { ok: false; reason: string };
+/** The branch to push (the session's own, always), or why nothing is pushed. */
+export type PushRuleResult = { ok: true; branch: string } | { ok: false; reason: string };
 
 /** Always refused, whatever the default branch is called. */
 const ALWAYS_REFUSED = ["main", "master"];
@@ -84,6 +93,18 @@ function configProblem(
   if (get("remote.origin.pushurl").length > 0) {
     return "the clone's git config gives origin a different push URL";
   }
+  if (get("remote.origin.push").length > 0) {
+    return "the clone's git config maps what origin is pushed to (remote.origin.push)";
+  }
+  if (get("remote.origin.vcs").length > 0) {
+    return "the clone's git config hands origin to another program (remote.origin.vcs)";
+  }
+  if (get("remote.origin.receivepack").length > 0) {
+    return "the clone's git config runs another program for origin (remote.origin.receivepack)";
+  }
+  if (get("push.default").some((e) => /^(upstream|tracking)$/i.test(e.value.trim()))) {
+    return "the clone's git config pushes to each branch's upstream (push.default)";
+  }
   const urls = get("remote.origin.url").map((e) => e.value);
   if (urls.length !== 1 || urls[0] !== expectedUrl) {
     return "origin isn't the project's own URL in the clone's git config";
@@ -120,17 +141,16 @@ export function pushRule(input: PushRuleInput): PushRuleResult {
     return refuse(`Pushes from a sandbox go to origin only, not ${command.remote}`);
   }
   if (command.forceWithLease) return refuse("Force pushes from a sandbox are refused");
+  if (input.branchProblem) return refuse(`Refused to push from a sandbox: ${input.branchProblem}`);
   const own = input.sessionBranch;
   if (!own) return refuse("This session has no branch of its own to push from a sandbox");
+  if (refspecProblem(own) || defaultsOf(input).has(own.toLowerCase())) {
+    return refuse(`A sandbox never pushes ${own}: it isn't a branch of the session's own`);
+  }
   const branch = command.branch ?? own;
   const shape = refspecProblem(branch);
   if (shape) return refuse(`Refused to push "${branch}" from a sandbox: ${shape}`);
-  const defaults = new Set(
-    [...input.defaultBranches, ...ALWAYS_REFUSED]
-      .filter((b): b is string => typeof b === "string" && b.length > 0)
-      .map((b) => b.toLowerCase()),
-  );
-  if (defaults.has(branch.toLowerCase())) {
+  if (defaultsOf(input).has(branch.toLowerCase())) {
     return refuse(
       `A sandbox never pushes ${branch}: it is the default branch (or main or master). Push the session's own branch and open a pull request`,
     );
@@ -138,9 +158,23 @@ export function pushRule(input: PushRuleInput): PushRuleResult {
   if (branch !== own) {
     return refuse(`Only the session's own branch ${own} is pushed from a sandbox, not ${branch}`);
   }
+  if (input.inspect.truncated) {
+    return refuse(
+      "Refused to push from a sandbox: the clone's git config is too large to check whole",
+    );
+  }
   const hook = input.inspect.hooks.find((h) => PUSH_HOOKS.has(h));
   if (hook) return refuse(`Refused to push from a sandbox: the clone has a ${hook} hook`);
   const config = configProblem(input.inspect.config, input.expectedUrl);
   if (config) return refuse(`Refused to push from a sandbox: ${config}`);
-  return { ok: true, command: { ...command, remote: "origin", branch } };
+  return { ok: true, branch: own };
+}
+
+/** Every name the default branch goes by, lower case, with `main` and `master`. */
+function defaultsOf(input: PushRuleInput): Set<string> {
+  return new Set(
+    [...input.defaultBranches, ...ALWAYS_REFUSED]
+      .filter((b): b is string => typeof b === "string" && b.length > 0)
+      .map((b) => b.toLowerCase()),
+  );
 }

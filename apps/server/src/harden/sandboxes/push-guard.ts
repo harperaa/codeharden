@@ -1,9 +1,19 @@
-import type { Project, RunnerCommand, RunnerRecord, Session } from "@codeden/contracts";
+import { isAbsolute } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  type HardenGitPushCommand,
+  HardenPushUrl,
+  type Project,
+  type RunnerCommand,
+  type RunnerRecord,
+  type Session,
+} from "@codeden/contracts";
 import type { RunnerClient } from "../../runner/client";
 import { ServiceError } from "../../services/errors";
 import { githubCloneUrl } from "../../services/git-broker";
 import { sessionWorkdir } from "../../services/sessions/workdir";
 import { type GitPush, pushRule } from "./push-rule";
+import { sessionBranchProblem } from "./session-branch";
 
 export interface PushGuardDeps {
   session(id: string): Session | undefined;
@@ -25,8 +35,11 @@ function refused(reason: string): ServiceError {
  * brokered push of `create_pull_request`, the workbench's push, and any later one, since it sits
  * where every command to that runner passes (`runner-hooks.ts`). It reads the session and the
  * project from the server's own records (the runner record says whose sandbox it is), asks the
- * runner for the clone's git configuration and hooks, and sends the push only when `pushRule`
- * allows it, naming the session's branch. A runner that isn't a session's sandbox gets no push.
+ * runner for the clone's git configuration and hooks, and only when `pushRule` allows it sends
+ * `harden.git.push` in its place: the project's literal URL, the session's own branch as the
+ * server assigned it (`session-branch.ts`) and `<commit>:refs/heads/<that branch>`, pushed from a
+ * git folder that reads nothing of the clone's (`apps/runner/src/harden/push.ts`). A runner that
+ * isn't a session's sandbox gets no push.
  */
 export async function guardSandboxPush(
   deps: PushGuardDeps,
@@ -47,10 +60,13 @@ export async function guardSandboxPush(
   }
   const expectedUrl =
     (await deps.cloneUrl?.(project)) ?? githubCloneUrl(project.github.owner, project.github.repo);
+  const url = pushUrl(expectedUrl);
+  if (!url) throw refused("The project's URL isn't one a sandbox pushes to");
   const inspect = await client.request({ name: "harden.git.inspect", cwd: command.cwd }, 30_000);
   const result = pushRule({
     command,
     sessionBranch: session.branch,
+    branchProblem: sessionBranchProblem(session.id),
     defaultBranches: [
       project.defaultBranch,
       project.github.defaultBranch,
@@ -64,5 +80,21 @@ export async function guardSandboxPush(
     deps.log?.(`sandboxes: [${record.id}] push refused: ${result.reason}`);
     throw refused(result.reason);
   }
-  return result.command;
+  // Everything named by the server: the literal URL, the session's own branch as the remote's
+  // ref, the brokered credential; nothing of the clone's configuration is read for it.
+  const push: HardenGitPushCommand = {
+    name: "harden.git.push",
+    cwd: command.cwd,
+    url,
+    branch: result.branch,
+    ...(command.setUpstream !== undefined ? { setUpstream: command.setUpstream } : {}),
+    ...(command.credential ? { credential: command.credential } : {}),
+  };
+  return push;
+}
+
+/** The URL `harden.git.push` takes: the clone URL as it is, a local folder as a `file://` URL. */
+function pushUrl(cloneUrl: string): string | null {
+  const url = isAbsolute(cloneUrl) ? pathToFileURL(cloneUrl).href : cloneUrl;
+  return HardenPushUrl.safeParse(url).success ? url : null;
 }

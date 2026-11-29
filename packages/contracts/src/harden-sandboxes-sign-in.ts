@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ProviderId, Timestamp } from "./common";
+import { HardenGitPushCommand, HardenGitPushResult } from "./harden-sandboxes-push";
 
 /**
  * Provider sign-in for sandboxes (`docs/codeharden-cloud-sandboxes.md` §9.2, cloud sandboxes
@@ -296,6 +297,7 @@ export const HARDEN_CREDENTIAL_MAX = 10_000;
  *   runner's own copy of `HARDEN_PROVIDER_SIGN_IN` (the server names only the provider).
  * - `harden.git.inspect` reads a clone's effective git configuration and its hooks, for the
  *   server's push rule (§9.5).
+ * - `harden.git.push` is the only push a sandbox's runner is sent (`harden-sandboxes-push.ts`).
  */
 export const HardenCredentialsCommand = z.object({
   name: z.literal("harden.credentials"),
@@ -325,11 +327,15 @@ export const HardenGitConfigEntry = z.object({
 });
 export type HardenGitConfigEntry = z.infer<typeof HardenGitConfigEntry>;
 
+/** The most configuration entries `harden.git.inspect` lists; more is a truncated listing. */
+export const HARDEN_GIT_CONFIG_MAX = 4000;
+
 export const HardenSandboxRunnerCommands = [
   HardenCredentialsCommand,
   HardenInstallScriptsCommand,
   HardenSignInCheckCommand,
   HardenGitInspectCommand,
+  HardenGitPushCommand,
 ] as const;
 
 export const HardenSandboxRunnerCommandResults = {
@@ -346,10 +352,17 @@ export const HardenSandboxRunnerCommandResults = {
     detail: z.string().max(2000).nullable(),
   }),
   "harden.git.inspect": z.object({
-    config: z.array(HardenGitConfigEntry).max(4000),
+    config: z.array(HardenGitConfigEntry).max(HARDEN_GIT_CONFIG_MAX),
     /** Hook files git would run (not `.sample`), by name. */
     hooks: z.array(z.string().max(256)).max(64),
+    /**
+     * True when the listing isn't the whole configuration: more entries than
+     * `HARDEN_GIT_CONFIG_MAX`, a key or value cut short, more than 64 hooks, or a listing git
+     * couldn't finish. The push rule refuses then: what it couldn't read can't be checked.
+     */
+    truncated: z.boolean(),
   }),
+  "harden.git.push": HardenGitPushResult,
 } as const;
 
 /** The setup failure's hint when install scripts are off in the sandbox (§9.6). */
