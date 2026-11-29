@@ -160,7 +160,7 @@ A session that runs in a sandbox (Docker, or a cloud backend from **Settings**, 
 
 | | |
 |---|---|
-| The switch | The same switch at the top of the session. The strip says **in Docker** (or the sandbox's name) beside the status. A cloud sandbox that was stopped while idle is woken first; if it can't be woken (its spending cap, its concurrency cap), the switch says why and nothing starts. |
+| The switch | The same switch at the top of the session. The strip says **in Docker** (or the sandbox's name) beside the status. A cloud sandbox that was stopped while idle is woken first; if it can't be woken (its spending cap, its concurrency cap), the switch says why and nothing starts. At the backend's spending cap a preview doesn't start even in a running sandbox: it is new paid work. |
 | The question | When the project has nothing stored yet, the switch of such a session asks **Run these commands in this session's sandbox?** instead of **on this computer?**, and says that once saved they are the project's commands everywhere. |
 | The link | The address is the sandbox's own `localhost`, which this computer's browser can't reach. Clicking it opens the session's **Browser** panel, whose browser runs in the sandbox, at that address. It works from another device too, since the panel shows the sandbox's browser. If the session's browser is open in the desktop app's own window (pages of this computer), close it first. |
 | **Log** | The prepare and dev commands' output, as the sandbox's runner reports it. |
