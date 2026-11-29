@@ -67,7 +67,7 @@ export function SpendRows({
       {spend?.uncountableRun && <SettleRun spend={spend} label={label} remote={remote} />}
       <SettingRow
         label="Monthly spending cap ($)"
-        help={`At the cap no new sandbox or turn starts, and every sandbox stops except one running a turn, which stops once the turn ends. A session waiting on you keeps its place and resumes when the cap allows. Empty: no cap.${onlyLower}`}
+        help={`At the cap no new sandbox or turn starts, and at the next minute's tick every running sandbox stops except one running a turn, which stops once the turn ends (or at its run's expiry). A session waiting on you keeps its place and resumes when the cap allows. Any amount in dollars and cents; empty: no cap.${onlyLower}`}
       >
         <NumberField
           {...field}

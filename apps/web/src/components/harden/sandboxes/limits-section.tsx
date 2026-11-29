@@ -22,7 +22,7 @@ export const SANDBOX_LIMITS: { title: string; text: string }[] = [
   {
     title:
       "A security hold stops what goes through the app, until a person on this computer lifts it.",
-    text: "The held session's turn is interrupted, and no turn, answer, push, pull request, handoff, dev preview, public link or other tool of the session goes through from any device. A process the agent left running in the sandbox keeps running until the sandbox stops. An unreadable holds file holds every session in a cloud sandbox until it is repaired here, which lifts the holds it held.",
+    text: "The held session's turn is interrupted and its sandbox stopped by the app (disk kept), and no turn, answer, push, pull request, handoff, dev preview, public link or other tool of the session goes through from any device, nor does anything wake its sandbox. If that stop fails, a process the agent left in the sandbox keeps running until a later stop succeeds. An unreadable holds file, or record of owed ref checks, holds every session in a cloud sandbox until it is repaired here; repairing ends what the damaged file held and keeps holds raised since.",
   },
   {
     title: "A key at the proxy can't be read, but it can be used.",

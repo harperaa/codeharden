@@ -367,7 +367,7 @@ export const HARDEN_HANDOFF_TEXT = {
   wipConverted:
     "would have been committed with other bytes than it has on disk (a line-ending, ident or encoding conversion of the repository's), so the wip: commit was undone and nothing was pushed. Commit it in the session itself, or leave it out.",
   bookUnreadable:
-    "The handoffs file (harden-handoffs.json in the app's home) couldn't be read, so no handoff starts and every session it names is held read-only until it is fixed or removed on the computer running the app and the app is restarted.",
+    "The handoffs file (harden-handoffs.json in the app's home) couldn't be read, so no handoff starts and every session it names is held read-only (every session in a sandbox and every archived one, when it can't be opened or names none) until it is fixed or removed on the computer running the app and the app is restarted.",
   abandoned:
     "The new session didn't start within 30 minutes, so it was stopped and this session stays usable.",
   fromSandbox:
