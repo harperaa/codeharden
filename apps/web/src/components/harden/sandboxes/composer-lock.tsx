@@ -3,6 +3,7 @@ import {
   HARDEN_SECURITY_HOLD_TEXT,
   type HardenHandoffOptions,
   type HardenSecurityHolds,
+  isCloudBackendId,
   type Session,
 } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
@@ -15,11 +16,11 @@ import { securityHoldsKey } from "./security-holds-section";
 
 /** Why a session's composer takes nothing now, and where its work continues; null when it does. */
 export function composerLock(
-  sessionId: string,
+  session: Pick<Session, "id" | "archivedAt">,
   handoff: HardenHandoffOptions | undefined,
   holds: HardenSecurityHolds | undefined,
 ): { reason: string; held: boolean; link: HardenHandoffOptions["continuedAs"] } | null {
-  if (holds?.holds.some((h) => h.sessionId === sessionId)) {
+  if (holds?.holds.some((h) => h.sessionId === session.id)) {
     return { reason: HARDEN_SECURITY_HOLD_TEXT.held, held: true, link: null };
   }
   if (handoff?.continuedAs) {
@@ -27,20 +28,35 @@ export function composerLock(
   }
   if (handoff?.inFlight)
     return { reason: HARDEN_HANDOFF_TEXT.handingOver, held: false, link: null };
+  // Where it runs now: a sandbox (the server holds every one while a holds record can't be read),
+  // and a cloud sandbox (kept, stopped and never woken while its session is archived).
+  const backend = handoff?.from?.backend;
+  if (backend && backend !== "local") {
+    if (holds?.unreadable) {
+      return { reason: HARDEN_SECURITY_HOLD_TEXT.unreadable, held: true, link: null };
+    }
+    if (holds?.refWatchUnreadable) {
+      return { reason: HARDEN_SECURITY_HOLD_TEXT.refWatchUnreadable, held: true, link: null };
+    }
+  }
+  if (backend && isCloudBackendId(backend) && session.archivedAt) {
+    return { reason: HARDEN_HANDOFF_TEXT.archivedKept, held: false, link: null };
+  }
   return null;
 }
 
 /**
  * The session's composer, disabled with the reason when the server would refuse what it sends
  * (the second verification, N12): a session that continues elsewhere (with the link to where),
- * one being handed over, and one a security notice holds. The server's own refusal stays; this
- * only stops typing into a composer that can't send.
+ * one being handed over, one a security notice holds, a sandbox's session while a holds record
+ * can't be read, and an archived session whose cloud sandbox is kept (the third verification's
+ * nit). The server's own refusal stays; this only stops typing into a composer that can't send.
  */
 export function HardenComposerLock({
   session,
   children,
 }: {
-  session: Pick<Session, "id" | "role">;
+  session: Pick<Session, "id" | "role" | "archivedAt">;
   children: ReactNode;
 }) {
   const client = useClient();
@@ -51,7 +67,7 @@ export function HardenComposerLock({
     refetchInterval: 15_000,
     retry: false,
   }).data;
-  const lock = composerLock(session.id, handoff, holds);
+  const lock = composerLock(session, handoff, holds);
   if (!lock) return <>{children}</>;
   const Icon = lock.held ? ShieldAlert : Lock;
   return (

@@ -339,6 +339,8 @@ export const HARDEN_HANDOFF_TEXT = {
     "This isn't a move: the agent's own conversation doesn't come along. The new session gets a brief of this one (what was asked, what is done, what is open) and the pushed branch.",
   lost: "Lost: this chat's live context, open terminals, the browser tab and the dev preview. Kept: every commit, the branch, this transcript (read-only).",
   readOnly: "This session continues elsewhere and is read-only.",
+  archivedKept:
+    "This session is archived: its sandbox is kept, stopped, and takes no messages. Unarchive the session to continue it.",
   locked: "The orchestrator and PM chats can't be handed over.",
   notGithub:
     "Only a project on GitHub can continue elsewhere; this one can only stay on this computer.",

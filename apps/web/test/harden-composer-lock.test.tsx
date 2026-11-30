@@ -40,10 +40,10 @@ const options = (extra: Partial<HardenHandoffOptions> = {}): HardenHandoffOption
 });
 const noHolds: HardenSecurityHolds = { holds: [], unreadable: false, remote: false };
 
-function render(api: Partial<Api>) {
+function render(api: Partial<Api>, archivedAt: string | null = null) {
   const client = createMockClient();
   renderWithClient(
-    <HardenComposerLock session={{ id: ID, role: "agent" }}>
+    <HardenComposerLock session={{ id: ID, role: "agent", archivedAt }}>
       <textarea aria-label="Message" />
       <button type="button">Send</button>
     </HardenComposerLock>,
@@ -123,5 +123,47 @@ describe("N12: a composer that can't send is disabled, with the reason", () => {
     await waitFor(() => expect(securityHolds).toHaveBeenCalled());
     expect(screen.queryByTestId("harden-composer-lock")).toBeNull();
     expect((await screen.findByLabelText("Message")).matches(":disabled")).toBe(false);
+  });
+});
+
+const inSandbox = options({ from: { backend: "fake-sandbox", label: "Sandbox", stopped: true } });
+const onThisComputer = options({
+  from: { backend: "local", label: "This computer", stopped: false },
+});
+
+describe("the third verification's nit: what the server refuses for every sandbox session", () => {
+  for (const [label, holds, text] of [
+    ["the holds file", { ...noHolds, unreadable: true }, HARDEN_SECURITY_HOLD_TEXT.unreadable],
+    [
+      "the ref checks' record",
+      { ...noHolds, refWatchUnreadable: true },
+      HARDEN_SECURITY_HOLD_TEXT.refWatchUnreadable,
+    ],
+  ] as const) {
+    it(`${label} can't be read: a sandbox's session is locked, this computer's isn't`, async () => {
+      render({ handoffOptions: async () => inSandbox, securityHolds: async () => holds });
+      const lock = await screen.findByTestId("harden-composer-lock");
+      expect(lock.getAttribute("data-held")).toBe("held");
+      expect(lock.textContent).toContain(text);
+    });
+
+    it(`${label} can't be read: a session on this computer keeps its composer`, async () => {
+      const securityHolds = vi.fn(async () => holds);
+      render({ handoffOptions: async () => onThisComputer, securityHolds });
+      await waitFor(() => expect(securityHolds).toHaveBeenCalled());
+      expect(screen.queryByTestId("harden-composer-lock")).toBeNull();
+    });
+  }
+
+  it("an archived session whose cloud sandbox is kept: locked, says to unarchive", async () => {
+    render(
+      { handoffOptions: async () => inSandbox, securityHolds: async () => noHolds },
+      "2026-11-30T10:00:00.000Z",
+    );
+    const lock = await screen.findByTestId("harden-composer-lock");
+    expect(lock.textContent).toContain(HARDEN_HANDOFF_TEXT.archivedKept);
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).matches(":disabled")).toBe(
+      true,
+    );
   });
 });
