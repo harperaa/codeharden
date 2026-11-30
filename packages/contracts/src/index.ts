@@ -42,6 +42,7 @@ export * from "./form-answers";
 export * from "./github";
 export * from "./harden-brand";
 export * from "./harden-channel";
+export * from "./harden-decision-style";
 export * from "./harden-defaults";
 export * from "./harden-handoff";
 export * from "./harden-mark";
