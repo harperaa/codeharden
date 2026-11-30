@@ -1,0 +1,176 @@
+import {
+  type DashboardItem,
+  type DashboardItemKind,
+  type DashboardItemState,
+  type DashboardProjectLine,
+  dashboardStatsOf,
+} from "@codeden/contracts";
+import type { DashboardStatFilter, DashboardView, DashboardViewState } from "./view-state";
+
+/**
+ * The Dashboard page's pure parts: filtering, grouping and words. Unit-tested, so the page only
+ * draws what these say.
+ */
+
+export const KIND_LABELS: Record<DashboardItemKind, string> = {
+  pull_request: "Pull request",
+  sync_pull_request: "Upstream sync",
+  question: "Question",
+  approval: "Approval",
+  failed_run: "Failed run",
+  factory_stopped: "Factory stopped",
+  spec: "Spec",
+  setup_change: "Setup change",
+  conflict: "Start conflict",
+  triage: "Triage",
+  blocker: "Blocker",
+  held_issue: "Held issue",
+};
+
+export const STATE_LABELS: Record<DashboardItemState, string> = {
+  ready: "Ready",
+  failing: "Failing",
+  conflicts: "Conflicts",
+  changes_requested: "Changes requested",
+  review_required: "Needs review",
+  checks_pending: "Checks running",
+  in_progress: "In progress",
+  draft: "Draft",
+  waiting: "Waiting on you",
+  failed: "Failed",
+  held: "Held",
+};
+
+export const STAT_LABELS: Record<DashboardStatFilter | "running", string> = {
+  running: "Running",
+  openPrs: "PRs",
+  ready: "Ready",
+  failing: "Failing",
+  blockers: "Blockers",
+  questions: "Questions",
+  approvals: "Approvals",
+  failures: "Failures",
+  needsYou: "Needs you",
+};
+
+/** The figures a project line shows, in order. */
+export const LINE_STATS: readonly DashboardStatFilter[] = [
+  "openPrs",
+  "ready",
+  "failing",
+  "blockers",
+  "questions",
+  "approvals",
+  "failures",
+];
+
+export const VIEW_LABELS: Record<DashboardView, string> = {
+  project: "By project",
+  all: "All",
+  priority: "By priority",
+  type: "By type",
+  age: "By age",
+};
+
+/** Items that pass the page-wide filters (search, type, state, needs you only). */
+export function filterItems(
+  items: readonly DashboardItem[],
+  f: Pick<DashboardViewState, "search" | "types" | "states" | "needsYouOnly">,
+  projectName: (id: string) => string = () => "",
+): DashboardItem[] {
+  const words = f.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((item) => {
+    if (f.needsYouOnly && !item.needsYou) return false;
+    if (f.types.length && !f.types.includes(item.kind)) return false;
+    if (f.states.length && !f.states.includes(item.state)) return false;
+    if (!words.length) return true;
+    const text = [
+      item.title,
+      item.need ?? "",
+      projectName(item.projectId),
+      item.pr ? `#${item.pr.number} ${item.pr.headBranch} ${item.pr.author ?? ""}` : "",
+      KIND_LABELS[item.kind],
+    ]
+      .join(" ")
+      .toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+/** A project's items, narrowed to the figure clicked on its line. */
+export function projectItems(
+  items: readonly DashboardItem[],
+  projectId: string,
+  stat: DashboardStatFilter | null | undefined,
+): DashboardItem[] {
+  return items.filter(
+    (i) => i.projectId === projectId && (!stat || dashboardStatsOf(i).includes(stat)),
+  );
+}
+
+export interface ItemGroup {
+  key: string;
+  label: string;
+  items: DashboardItem[];
+}
+
+const HOUR = 3_600_000;
+const AGE_GROUPS: Array<{ key: string; label: string; max: number }> = [
+  { key: "today", label: "Last 24 hours", max: 24 * HOUR },
+  { key: "week", label: "This week", max: 7 * 24 * HOUR },
+  { key: "month", label: "This month", max: 30 * 24 * HOUR },
+  { key: "older", label: "Older", max: Number.POSITIVE_INFINITY },
+];
+
+/** The groups of the flat views ("All" is one group). By project is drawn by project lines. */
+export function groupItems(
+  items: readonly DashboardItem[],
+  view: DashboardView,
+  now: number,
+): ItemGroup[] {
+  if (view === "all" || view === "project")
+    return [{ key: "all", label: "All items", items: [...items] }];
+  if (view === "priority") {
+    return (["high", "normal", "low"] as const)
+      .map((p) => ({
+        key: p,
+        label: `${p[0]?.toUpperCase()}${p.slice(1)} priority`,
+        items: items.filter((i) => i.priority === p),
+      }))
+      .filter((g) => g.items.length > 0);
+  }
+  if (view === "type") {
+    return (Object.keys(KIND_LABELS) as DashboardItemKind[])
+      .map((k) => ({ key: k, label: KIND_LABELS[k], items: items.filter((i) => i.kind === k) }))
+      .filter((g) => g.items.length > 0);
+  }
+  const sorted = [...items].sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+  let from = 0;
+  return AGE_GROUPS.map((g) => {
+    const group = sorted.filter((i) => {
+      const age = now - Date.parse(i.createdAt);
+      return age >= from && age < g.max;
+    });
+    from = g.max;
+    return { key: g.key, label: g.label, items: group };
+  }).filter((g) => g.items.length > 0);
+}
+
+/** "5m", "3h", "2d", "6w". */
+export function ageLabel(fromIso: string, now: number): string {
+  const ms = Math.max(0, now - Date.parse(fromIso));
+  const m = Math.floor(ms / 60_000);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h`;
+  const d = Math.floor(h / 24);
+  return d < 28 ? `${d}d` : `${Math.floor(d / 7)}w`;
+}
+
+/** Projects in their order, the ones with items needing you first. */
+export function orderedLines(lines: readonly DashboardProjectLine[]): DashboardProjectLine[] {
+  return [...lines].sort((a, b) => Number(b.stats.needsYou > 0) - Number(a.stats.needsYou > 0));
+}
+
+/** How many rows a group shows before "Show more". */
+export const PAGE_ROWS = { project: 50, flat: 100 } as const;

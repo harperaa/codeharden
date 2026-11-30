@@ -1,0 +1,235 @@
+import type { DashboardActionKind, DashboardItem } from "@codeden/contracts";
+import { hardenDocsUrl } from "@codeden/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { platform } from "@/lib/platform";
+import { ScoreGauge } from "./gauge";
+import { STATE_LABELS } from "./logic";
+import { useDashboardAction } from "./use-dashboard";
+
+/** What the confirm button says for each action. */
+const GO: Partial<Record<DashboardActionKind, string>> = {
+  merge: "Merge",
+  take_recommendation: "Answer",
+  approve: "Approve once",
+  deny: "Deny",
+  dismiss: "Dismiss",
+  approve_spec: "Approve the spec",
+  release_hold: "Release the hold",
+  run_setup: "Run them",
+};
+
+const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : "unknown");
+
+/** What the dialog states before an action runs: exactly what will happen, to what. */
+function Body({ item, action }: { item: DashboardItem; action: DashboardActionKind }) {
+  const pr = item.pr;
+  switch (action) {
+    case "merge":
+      return (
+        <div className="space-y-3 text-sm" data-testid="merge-confirm">
+          <p>
+            Squash-merge <strong>PR #{pr?.number}</strong> ({pr?.headBranch} into {pr?.baseBranch})
+            at head{" "}
+            <code className="rounded bg-muted px-1 font-mono text-xs">{short(pr?.headSha)}</code>.
+            If anyone pushed since this page loaded, nothing is merged.
+          </p>
+          <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <li>
+              Checks: {pr?.checks.passed} of {pr?.checks.total} passed
+              {pr?.checks.failed ? `, ${pr.checks.failed} failed` : ""}
+              {pr?.checks.pending ? `, ${pr.checks.pending} running` : ""}
+            </li>
+            <li>Review: {pr?.reviewDecision.replace("_", " ")}</li>
+            <li>State: {STATE_LABELS[item.state]}</li>
+            <li>Mergeable: {pr?.mergeable}</li>
+          </ul>
+          <div className="flex gap-4">
+            <ScoreGauge kind="confidence" value={item.assessment.confidence?.value ?? null} />
+            <ScoreGauge kind="risk" value={item.assessment.risk?.value ?? null} />
+            <p className="flex-1 text-xs text-muted-foreground">
+              The scores are advice: they decide nothing. You do.
+            </p>
+          </div>
+        </div>
+      );
+    case "take_recommendation":
+      return (
+        <div className="space-y-2 text-sm" data-testid="recommendation-confirm">
+          <p className="whitespace-pre-wrap">{item.question?.text}</p>
+          <p>
+            Answer with the recommended option: <strong>{item.recommendation?.option}</strong>
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {item.recommendation?.why === "labelled"
+              ? "The asker marked this option as recommended."
+              : "The project manager put this option first, as its recommendation."}
+          </p>
+        </div>
+      );
+    case "approve":
+    case "deny":
+      return (
+        <div className="space-y-2 text-sm">
+          <p className="whitespace-pre-wrap rounded bg-muted p-2 font-mono text-xs">
+            {item.question?.text ?? item.title}
+          </p>
+          <p>{action === "approve" ? "Allow it this once." : "Refuse it; the agent is told."}</p>
+        </div>
+      );
+    case "approve_spec":
+      return (
+        <p className="text-sm">
+          Approve the spec of <strong>{item.title}</strong> as it stands now; the builder implements
+          it. A spec revised since this page loaded is not approved. Read it first from the item's
+          link.
+        </p>
+      );
+    case "release_hold":
+      return (
+        <p className="text-sm">
+          Take the hold label off issue #{item.refs.issueNumber}; the factory may take it up again.{" "}
+          {item.need}
+        </p>
+      );
+    case "run_setup":
+      return (
+        <p className="text-sm">
+          New worktrees of this project run the changed setup commands from now on.
+        </p>
+      );
+    default:
+      return <p className="text-sm">{item.title}</p>;
+  }
+}
+
+/** The confirm dialog for an action that asks first. */
+export function ActionDialog({
+  item,
+  action,
+  onClose,
+}: {
+  item: DashboardItem | null;
+  action: DashboardActionKind | null;
+  onClose: () => void;
+}) {
+  const run = useDashboardAction();
+  const open = item !== null && action !== null;
+  const go = () => {
+    if (!item || !action) return;
+    run.mutate({
+      itemId: item.id,
+      action,
+      ...(action === "merge" && item.pr?.headSha ? { head: item.pr.headSha } : {}),
+      ...(action === "take_recommendation" && item.recommendation
+        ? { recommendation: item.recommendation.option }
+        : {}),
+      ...(action === "approve_spec" && item.refs.specVersion
+        ? { specVersion: item.refs.specVersion }
+        : {}),
+    });
+    onClose();
+  };
+  return (
+    <AlertDialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <AlertDialogContent className="sm:max-w-lg">
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {action ? `${GO[action] ?? "Confirm"}: ${item?.title ?? ""}` : ""}
+          </AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div>{item && action && <Body item={item} action={action} />}</div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={go}
+            variant={action === "deny" || action === "dismiss" ? "destructive" : "default"}
+          >
+            {action ? (GO[action] ?? "Confirm") : "Confirm"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** An upstream sync's "Decide": the owner's decision, as the sync rule defines it. No merge here. */
+export function SyncDecisionDialog({
+  item,
+  onClose,
+}: {
+  item: DashboardItem | null;
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const decision = item?.links.find((l) => l.kind === "inbox");
+  return (
+    <AlertDialog open={item !== null} onOpenChange={(o) => !o && onClose()}>
+      <AlertDialogContent className="sm:max-w-lg" data-testid="sync-decision">
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            Upstream sync PR #{item?.pr?.number}: the owner's decision
+          </AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="space-y-2 text-sm">
+              <p>
+                A sync is never merged from the dashboard. The second review asks the owner one
+                question in CodeHarden: merge this pull request at head{" "}
+                <code className="rounded bg-muted px-1 font-mono text-xs">
+                  {short(item?.pr?.headSha)}
+                </code>
+                , yes or no. On a yes, a session merges it with the sync merge script, which checks
+                the approval, the quarantine, the head and every check again.
+              </p>
+              <p>
+                {decision
+                  ? "That question is waiting in the inbox."
+                  : "No decision question is waiting for this head yet: the reviews ask it once they are done."}
+              </p>
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter className="flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() =>
+              platform.openExternal(
+                `${hardenDocsUrl("codeharden-sync-cooldown.md")}#the-owners-decision`,
+              )
+            }
+          >
+            How a sync is decided
+          </Button>
+          {item?.pr && (
+            <Button variant="outline" onClick={() => item.pr && platform.openExternal(item.pr.url)}>
+              Open the PR
+            </Button>
+          )}
+          {decision?.to && (
+            <Button
+              onClick={() => {
+                onClose();
+                void navigate({ href: decision.to as string });
+              }}
+            >
+              Answer the question
+            </Button>
+          )}
+          <AlertDialogCancel>Close</AlertDialogCancel>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

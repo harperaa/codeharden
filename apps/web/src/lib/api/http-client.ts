@@ -50,6 +50,7 @@ import { httpAutomationsApi } from "./automations-api";
 import type { CodeDenClient, SendMode } from "./client";
 import { httpDevPreviewApi } from "./dev-preview-api";
 import { httpFactoryApi } from "./factory-api";
+import { httpDashboardApi } from "./harden-dashboard-api";
 import { httpHardenSandboxesApi } from "./harden-sandboxes-api";
 import { createFetcher } from "./http";
 import {
@@ -238,6 +239,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     secureFoundation: httpSecureFoundationApi(http),
     devPreview: httpDevPreviewApi(http),
     hardenSandboxes: httpHardenSandboxesApi(http),
+    dashboard: httpDashboardApi(http),
     async completeSetup() {
       await post("/setup/complete");
     },

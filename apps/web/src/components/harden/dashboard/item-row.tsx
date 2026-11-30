@@ -1,0 +1,234 @@
+import type { DashboardActionKind, DashboardItem, DashboardItemKind } from "@codeden/contracts";
+import {
+  ChevronRight,
+  CircleCheck,
+  CirclePause,
+  CircleX,
+  Ellipsis,
+  Factory,
+  FileText,
+  GitBranch,
+  GitCompareArrows,
+  GitPullRequest,
+  ListFilter,
+  type LucideIcon,
+  MessageCircleQuestion,
+  OctagonAlert,
+  ShieldQuestion,
+  SquareTerminal,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import { ScoreGauge } from "./gauge";
+import { ItemDetails } from "./item-details";
+import { ageLabel, KIND_LABELS, STATE_LABELS } from "./logic";
+
+const ICONS: Record<DashboardItemKind, LucideIcon> = {
+  pull_request: GitPullRequest,
+  sync_pull_request: GitBranch,
+  question: MessageCircleQuestion,
+  approval: ShieldQuestion,
+  failed_run: CircleX,
+  factory_stopped: Factory,
+  spec: FileText,
+  setup_change: SquareTerminal,
+  conflict: GitCompareArrows,
+  triage: ListFilter,
+  blocker: OctagonAlert,
+  held_issue: CirclePause,
+};
+
+function Chip({ children, tone }: { children: React.ReactNode; tone?: "bad" | "good" | "warn" }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full border px-1.5 text-[10.5px] whitespace-nowrap",
+        tone === "bad" && "border-status-failed/40 text-status-failed",
+        tone === "good" && "border-status-done/40 text-status-done",
+        tone === "warn" && "border-status-waiting/50 text-foreground",
+        !tone && "border-border text-muted-foreground",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** The state chips: checks, review, conflicts, and where it stands. */
+function Chips({ item }: { item: DashboardItem }) {
+  const pr = item.pr;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1">
+      {pr && (
+        <Chip
+          tone={
+            pr.checks.failed ? "bad" : pr.checks.pending || !pr.checks.total ? undefined : "good"
+          }
+        >
+          {pr.checks.failed ? <CircleX className="size-3" /> : <CircleCheck className="size-3" />}
+          {pr.checks.total ? `${pr.checks.passed}/${pr.checks.total}` : "no checks"}
+        </Chip>
+      )}
+      {pr && pr.reviewDecision !== "none" && (
+        <Chip
+          tone={
+            pr.reviewDecision === "approved"
+              ? "good"
+              : pr.reviewDecision === "changes_requested"
+                ? "bad"
+                : undefined
+          }
+        >
+          {pr.reviewDecision === "approved"
+            ? "Approved"
+            : pr.reviewDecision === "changes_requested"
+              ? "Changes requested"
+              : "Review required"}
+        </Chip>
+      )}
+      {pr?.mergeable === "conflicting" && <Chip tone="bad">Conflicts</Chip>}
+      {pr && pr.protectedPaths.length > 0 && <Chip tone="warn">Protected path</Chip>}
+      {/* The state, unless a chip above already says it. */}
+      {!(item.state === "conflicts" && pr?.mergeable === "conflicting") &&
+        !(item.state === "changes_requested" && pr?.reviewDecision === "changes_requested") && (
+          <Chip
+            tone={
+              item.state === "failed" || item.state === "failing" || item.state === "conflicts"
+                ? "bad"
+                : item.needsYou
+                  ? "warn"
+                  : undefined
+            }
+          >
+            {STATE_LABELS[item.state]}
+          </Chip>
+        )}
+    </span>
+  );
+}
+
+/**
+ * One item on one line: icon and title, project (flat views), age, chips, both gauges, the
+ * primary action and a menu with the others. The title unfolds the brief and the breakdowns.
+ */
+export function ItemRow({
+  item,
+  projectName,
+  now,
+  expanded,
+  onToggle,
+  onAction,
+  onRefresh,
+  busy,
+}: {
+  item: DashboardItem;
+  projectName: string | null;
+  now: number;
+  expanded: boolean;
+  onToggle: () => void;
+  onAction: (item: DashboardItem, action: DashboardActionKind) => void;
+  onRefresh: (itemId: string) => void;
+  busy: boolean;
+}) {
+  const Icon = ICONS[item.kind];
+  const primary = item.actions.find((a) => a.primary);
+  const others = item.actions.filter((a) => !a.primary);
+  const detailsId = `dashboard-item-${item.id.replace(/[^a-zA-Z0-9-]/g, "-")}`;
+  return (
+    <li
+      className="border-b border-border/60 last:border-b-0"
+      data-testid="dashboard-row"
+      data-item={item.id}
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 sm:flex-nowrap">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          className="flex min-w-0 flex-1 items-start gap-2 rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <ChevronRight
+            className={cn(
+              "mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform",
+              expanded && "rotate-90",
+            )}
+          />
+          <Icon
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+            aria-label={KIND_LABELS[item.kind]}
+          />
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-baseline gap-1.5">
+              <span className="truncate text-[13px] font-medium">{item.title}</span>
+              {item.pr && (
+                <span className="shrink-0 text-xs text-muted-foreground">#{item.pr.number}</span>
+              )}
+            </span>
+            <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              {projectName && <span className="font-medium text-foreground/80">{projectName}</span>}
+              <span title={`Opened ${new Date(item.createdAt).toLocaleString()}`}>
+                {ageLabel(item.createdAt, now)}
+              </span>
+              {item.need && <span className="truncate">{item.need}</span>}
+              <Chips item={item} />
+              {item.pending && <span className="text-2xs italic">brief on its way…</span>}
+            </span>
+          </span>
+        </button>
+        <div className="flex items-center gap-1">
+          <ScoreGauge kind="confidence" value={item.assessment.confidence?.value ?? null} />
+          <ScoreGauge kind="risk" value={item.assessment.risk?.value ?? null} />
+        </div>
+        <div className="ml-auto flex w-[164px] shrink-0 items-center justify-end gap-1">
+          {primary && (
+            <Button
+              size="sm"
+              variant={primary.kind === "open" || primary.kind === "answer" ? "outline" : "default"}
+              disabled={busy}
+              onClick={() => onAction(item, primary.kind)}
+            >
+              {primary.label}
+            </Button>
+          )}
+          {others.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={`More actions for ${item.title}`}
+                >
+                  <Ellipsis />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {others.map((a) => (
+                  <DropdownMenuItem
+                    key={a.kind}
+                    disabled={busy}
+                    onSelect={() => onAction(item, a.kind)}
+                  >
+                    {a.label}
+                    {a.confirm ? "…" : ""}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      </div>
+      {expanded && (
+        <div id={detailsId}>
+          <ItemDetails item={item} now={now} onRefresh={onRefresh} />
+        </div>
+      )}
+    </li>
+  );
+}

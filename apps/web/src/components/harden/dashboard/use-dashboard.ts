@@ -1,0 +1,120 @@
+import type {
+  DashboardActionRequest,
+  DashboardHistoryDays,
+  DashboardRollup,
+  DashboardSettings,
+} from "@codeden/contracts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { toast } from "sonner";
+import { useClient } from "@/lib/api";
+import { onLiveEvent } from "@/lib/realtime";
+
+export const dashboardKey = ["harden-dashboard"] as const;
+
+/** Events after which what waits on you may have changed. */
+export function dashboardEventMatters(type: string): boolean {
+  return (
+    type.startsWith("inbox.") ||
+    type.startsWith("pr.") ||
+    type.startsWith("factory.") ||
+    type === "review.submitted" ||
+    type === "github.synced" ||
+    type === "session.created" ||
+    type === "session.updated" ||
+    type === "project.created" ||
+    type === "project.updated"
+  );
+}
+
+/** Ask again soon after the events that matter, at most once every `waitMs`. */
+export function useDashboardLive(waitMs = 3_000): void {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = onLiveEvent((env) => {
+      if (!dashboardEventMatters(env.type) || timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void queryClient.invalidateQueries({ queryKey: dashboardKey });
+      }, waitMs);
+    });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
+  }, [queryClient, waitMs]);
+}
+
+/** The rollup: asked again every 5 s while a brief is on its way, otherwise every minute. */
+export function useDashboardRollup() {
+  const client = useClient();
+  return useQuery({
+    queryKey: [...dashboardKey, "rollup"],
+    queryFn: () => client.dashboard.rollup(),
+    refetchInterval: (query) =>
+      (query.state.data as DashboardRollup | undefined)?.items.some((i) => i.pending)
+        ? 5_000
+        : 60_000,
+    retry: false,
+  });
+}
+
+/** The sidebar's count: cheap, every minute and after the events that matter. */
+export function useDashboardCount() {
+  const client = useClient();
+  return useQuery({
+    queryKey: [...dashboardKey, "count"],
+    queryFn: () => client.dashboard.count(),
+    refetchInterval: 60_000,
+    retry: false,
+  });
+}
+
+export function useDashboardHistory(days: DashboardHistoryDays, enabled: boolean) {
+  const client = useClient();
+  return useQuery({
+    queryKey: [...dashboardKey, "history", days],
+    queryFn: () => client.dashboard.history(days),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Run one action; the list is asked again whatever the answer. */
+export function useDashboardAction() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (req: DashboardActionRequest) => client.dashboard.act(req),
+    onSuccess: (res) => toast.success(res.message),
+    onError: (error) => toast.error("Not done", { description: reason(error) }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: dashboardKey }),
+  });
+}
+
+/** Summaries on or off, and the daily cap. */
+export function useDashboardSettings() {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const settings = useQuery({
+    queryKey: [...dashboardKey, "settings"],
+    queryFn: () => client.dashboard.settings(),
+    retry: false,
+  });
+  const save = useMutation({
+    mutationFn: (next: DashboardSettings) => client.dashboard.setSettings(next),
+    onError: (error) => toast.error("Settings not saved", { description: reason(error) }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: dashboardKey }),
+  });
+  const refresh = useMutation({
+    mutationFn: (itemId?: string) => client.dashboard.refresh(itemId),
+    onSuccess: () => toast.success("The brief will be written again"),
+    onError: (error) => toast.error("Couldn't refresh", { description: reason(error) }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: dashboardKey }),
+  });
+  return { settings, save, refresh };
+}
