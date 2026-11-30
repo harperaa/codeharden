@@ -109,10 +109,7 @@ export const DashboardHistoryDays = z.union([z.literal(7), z.literal(30), z.lite
 export type DashboardHistoryDays = z.infer<typeof DashboardHistoryDays>;
 
 export const DashboardHistoryQuery = z.object({
-  days: z.coerce
-    .number()
-    .pipe(DashboardHistoryDays)
-    .default(30),
+  days: z.coerce.number().pipe(DashboardHistoryDays).default(30),
 });
 export type DashboardHistoryQuery = z.infer<typeof DashboardHistoryQuery>;
 

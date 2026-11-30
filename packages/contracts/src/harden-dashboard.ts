@@ -127,7 +127,10 @@ export const DashboardPrFacts = z.object({
 });
 export type DashboardPrFacts = z.infer<typeof DashboardPrFacts>;
 
-/** A question's text and options, for the dialog (redacted). */
+/**
+ * A question's text and options, or an approval request's title and command, for the dialog
+ * (redacted). For an approval `options` are the decisions and `questionId` is its request id.
+ */
 export const DashboardQuestionFacts = z.object({
   questionId: Id,
   text: z.string().max(4000),
@@ -221,6 +224,42 @@ export const DashboardProjectStats = z.object({
 });
 export type DashboardProjectStats = z.infer<typeof DashboardProjectStats>;
 export type DashboardStatKey = keyof DashboardProjectStats;
+
+const BLOCKER_KINDS: ReadonlySet<DashboardItemKind> = new Set([
+  "failed_run",
+  "factory_stopped",
+  "spec",
+  "setup_change",
+  "conflict",
+  "triage",
+  "blocker",
+  "held_issue",
+]);
+
+/**
+ * The project-line figures an item counts towards (`running` is sessions, never items). The
+ * server counts with it and the page filters with it, so a figure and its filter always agree.
+ */
+export function dashboardStatsOf(
+  item: Pick<DashboardItem, "kind" | "state" | "needsYou">,
+): Exclude<DashboardStatKey, "running">[] {
+  const out: Exclude<DashboardStatKey, "running">[] = [];
+  const pr = item.kind === "pull_request" || item.kind === "sync_pull_request";
+  if (pr) out.push("openPrs");
+  if (pr && item.state === "ready") out.push("ready");
+  if (
+    pr &&
+    (item.state === "failing" || item.state === "conflicts" || item.state === "changes_requested")
+  ) {
+    out.push("failing");
+  }
+  if (BLOCKER_KINDS.has(item.kind)) out.push("blockers");
+  if (item.kind === "question") out.push("questions");
+  if (item.kind === "approval") out.push("approvals");
+  if (item.kind === "failed_run" || item.kind === "factory_stopped") out.push("failures");
+  if (item.needsYou) out.push("needsYou");
+  return out;
+}
 
 export const DashboardProjectLine = z.object({
   projectId: Id,

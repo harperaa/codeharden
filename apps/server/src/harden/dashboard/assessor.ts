@@ -1,0 +1,203 @@
+import { localDay } from "../../services/factory/policy";
+import type { DashboardDeps } from "./deps";
+import { changedPathsOf } from "./files";
+import type { DashboardStore } from "./store";
+import { BRIEF_SYSTEM, type BriefInput, briefPrompt, parseBrief } from "./summary";
+
+/**
+ * The background work behind the rows (`docs/codeharden-dashboard.md`, "Performance"): reading a
+ * new head's changed files, and writing model briefs. One job at a time, with a gap between
+ * jobs, file reads limited per ten minutes and briefs per local day; the page never waits on it.
+ */
+
+export interface AssessorOptions {
+  /** Run `fn` after `ms`; the default is an unref'd timer. Tests drive `drain()` instead. */
+  schedule?: (fn: () => void, ms: number) => void;
+  fileGapMs?: number;
+  briefGapMs?: number;
+  /** File reads allowed per `fileWindowMs`. */
+  fileReadsPerWindow?: number;
+  fileWindowMs?: number;
+}
+
+interface FileJob {
+  key: string;
+  projectId: string;
+  number: number;
+}
+
+interface BriefJob {
+  itemId: string;
+  hash: string;
+  input: BriefInput;
+}
+
+/** After no model answered, how long until briefs are tried again. */
+export const MODEL_RETRY_MS = 10 * 60_000;
+
+const defaultSchedule = (fn: () => void, ms: number) => {
+  setTimeout(fn, ms).unref?.();
+};
+
+export class Assessor {
+  private readonly files = new Map<string, FileJob>();
+  private readonly briefs = new Map<string, BriefJob>();
+  private readonly fileReads: number[] = [];
+  private running = false;
+  private scheduled = false;
+  /** When the last brief call got no answer from any model; asked again after `MODEL_RETRY_MS`. */
+  private modelFailedAt: number | null = null;
+
+  constructor(
+    private readonly deps: DashboardDeps,
+    private readonly store: DashboardStore,
+    private readonly opts: AssessorOptions = {},
+  ) {}
+
+  /** Read this head's changed files when the turn comes (once per key). */
+  wantFiles(job: FileJob): void {
+    if (this.store.files(job.key) || this.files.has(job.key)) return;
+    this.files.set(job.key, job);
+    this.kick();
+  }
+
+  /** Write this item's brief for this hash, unless one is cached or briefs can't be written now. */
+  wantBrief(job: BriefJob): boolean {
+    if (this.store.assessment(job.itemId)?.hash === job.hash) return false;
+    if (this.modelStatus() !== "available") return false;
+    this.briefs.set(job.itemId, job);
+    this.kick();
+    return true;
+  }
+
+  /** Whether this head's files are queued to be read. */
+  filesPending(key: string): boolean {
+    return this.files.has(key);
+  }
+
+  /** Whether a brief for this item and hash is queued. */
+  pending(itemId: string, hash: string): boolean {
+    return this.briefs.get(itemId)?.hash === hash;
+  }
+
+  modelStatus(): "available" | "none" | "capped" | "off" {
+    const { summaries } = this.store.settings();
+    if (!summaries.enabled) return "off";
+    if (this.store.usedOn(this.today()) >= summaries.dailyCap) return "capped";
+    const failed =
+      this.modelFailedAt !== null &&
+      this.deps.now().getTime() - this.modelFailedAt < MODEL_RETRY_MS;
+    if (!this.deps.modelAvailable() || failed) return "none";
+    return "available";
+  }
+
+  /** Forget every queued brief (switched off). */
+  clearBriefs(): void {
+    this.briefs.clear();
+  }
+
+  /** Run every queued job now, without the gaps (tests, and nothing else). */
+  async drain(): Promise<void> {
+    for (let guard = 0; guard < 10_000; guard++) {
+      const ran = await this.step(true);
+      if (!ran) return;
+    }
+  }
+
+  private today(): string {
+    return localDay(this.deps.now());
+  }
+
+  private kick(): void {
+    if (this.running || this.scheduled) return;
+    this.later(0);
+  }
+
+  private later(ms: number): void {
+    this.scheduled = true;
+    (this.opts.schedule ?? defaultSchedule)(() => {
+      this.scheduled = false;
+      void this.step(false).then((ran) => {
+        if (ran)
+          this.later(
+            ran === "file" ? (this.opts.fileGapMs ?? 2_000) : (this.opts.briefGapMs ?? 3_000),
+          );
+      });
+    }, ms);
+  }
+
+  /** Run one job; returns what ran, or false when nothing could. */
+  private async step(ignoreLimits: boolean): Promise<"file" | "brief" | false> {
+    if (this.running) return false;
+    this.running = true;
+    try {
+      const file = this.nextFile(ignoreLimits);
+      if (file) {
+        await this.readFiles(file);
+        return "file";
+      }
+      const brief = this.briefs.values().next().value as BriefJob | undefined;
+      if (!brief) return false;
+      this.briefs.delete(brief.itemId);
+      if (this.modelStatus() !== "available") {
+        this.briefs.clear();
+        return false;
+      }
+      await this.writeBrief(brief);
+      return "brief";
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private nextFile(ignoreLimits: boolean): FileJob | undefined {
+    const job = this.files.values().next().value as FileJob | undefined;
+    if (!job) return undefined;
+    const now = this.deps.now().getTime();
+    const window = this.opts.fileWindowMs ?? 10 * 60_000;
+    while (this.fileReads.length && (this.fileReads[0] ?? 0) <= now - window)
+      this.fileReads.shift();
+    if (!ignoreLimits && this.fileReads.length >= (this.opts.fileReadsPerWindow ?? 20)) {
+      // Asked again when the oldest read leaves the window.
+      this.later(Math.max(1_000, (this.fileReads[0] ?? now) + window - now));
+      return undefined;
+    }
+    this.files.delete(job.key);
+    this.fileReads.push(now);
+    return job;
+  }
+
+  private async readFiles(job: FileJob): Promise<void> {
+    try {
+      const { files } = await this.deps.prFiles(job.projectId, job.number);
+      this.store.putFiles(job.key, {
+        at: this.deps.now().toISOString(),
+        ...changedPathsOf(files),
+      });
+    } catch (error) {
+      this.deps.log(`couldn't read the files of #${job.number}: ${(error as Error).message}`);
+    }
+  }
+
+  private async writeBrief(job: BriefJob): Promise<void> {
+    const day = this.today();
+    this.store.countUse(day);
+    const reply = await this.deps.complete("dashboard brief", BRIEF_SYSTEM, briefPrompt(job.input));
+    this.modelFailedAt = reply === null ? this.deps.now().getTime() : null;
+    const parsed = parseBrief(reply);
+    if (reply !== null && !parsed)
+      this.deps.log(`the brief for ${job.itemId} wasn't valid JSON; using the facts`);
+    this.store.putAssessment(job.itemId, {
+      hash: job.hash,
+      at: this.deps.now().toISOString(),
+      model: parsed
+        ? {
+            summary: parsed.summary,
+            confidenceDelta: parsed.adjust.confidenceDelta,
+            riskDelta: parsed.adjust.riskDelta,
+            note: parsed.adjust.note,
+          }
+        : null,
+    });
+  }
+}

@@ -133,7 +133,12 @@ describe("dashboard contracts", () => {
       series: [
         {
           projectId: "p1",
-          values: { openPrs: [null, 2], blockers: [null, 0], questions: [null, 1], approvals: [null, 0] },
+          values: {
+            openPrs: [null, 2],
+            blockers: [null, 0],
+            questions: [null, 1],
+            approvals: [null, 0],
+          },
           sources: ["none", "snapshot"],
         },
       ],
@@ -147,7 +152,9 @@ describe("dashboard contracts", () => {
   });
 
   it("keeps the model's delta inside its band", () => {
-    expect(() => DashboardScore.parse({ ...score(50), modelDelta: DASHBOARD_MODEL_BAND + 1 })).toThrow();
+    expect(() =>
+      DashboardScore.parse({ ...score(50), modelDelta: DASHBOARD_MODEL_BAND + 1 }),
+    ).toThrow();
     expect(() => DashboardScore.parse({ ...score(101) })).toThrow();
   });
 
@@ -170,7 +177,8 @@ describe("dashboardBand", () => {
       [80, "red"],
       [100, "red"],
     ];
-    for (const [value, band] of cases) expect([value, dashboardBand("risk", value)]).toEqual([value, band]);
+    for (const [value, band] of cases)
+      expect([value, dashboardBand("risk", value)]).toEqual([value, band]);
   });
 
   it("bands confidence the other way: high is blue, low is red", () => {

@@ -1,0 +1,53 @@
+import {
+  DashboardActionRequest,
+  type DashboardActionResult,
+  type DashboardCount,
+  type DashboardHistory,
+  DashboardHistoryQuery,
+  DashboardRefreshRequest,
+  type DashboardRollup,
+  DashboardSettings,
+} from "@codeden/contracts";
+import { Hono } from "hono";
+import { jsonBody, queryOf } from "../../routes/validate";
+import { isRemoteRequest } from "../../security";
+import type { AppServices } from "../../services/container";
+import { DashboardService } from "./service";
+import { servicesDeps } from "./services-deps";
+
+/** One dashboard per running app, made on first use. */
+const services = new WeakMap<AppServices, DashboardService>();
+
+export function dashboardOf(s: AppServices): DashboardService {
+  let dashboard = services.get(s);
+  if (!dashboard) {
+    dashboard = new DashboardService(servicesDeps(s));
+    services.set(s, dashboard);
+  }
+  return dashboard;
+}
+
+/**
+ * `/api/harden/dashboard` (`docs/codeharden-dashboard.md`, "API"). Behind the same sign-in as the
+ * rest of `/api`, which takes the install token or a person's sign-in and never a session's MCP
+ * token, so no agent can reach it; no MCP tool calls it either.
+ */
+export function hardenDashboardRoutes(s: AppServices) {
+  const dashboard = () => dashboardOf(s);
+  return new Hono()
+    .get("/", async (c) => c.json<DashboardRollup>(await dashboard().rollup()))
+    .get("/count", async (c) => c.json<DashboardCount>(await dashboard().count()))
+    .get("/history", queryOf(DashboardHistoryQuery), (c) =>
+      c.json<DashboardHistory>(dashboard().history(c.req.valid("query").days)),
+    )
+    .post("/actions", jsonBody(DashboardActionRequest), async (c) =>
+      c.json<DashboardActionResult>(await dashboard().act(c.req.valid("json"), isRemoteRequest(c))),
+    )
+    .post("/refresh", jsonBody(DashboardRefreshRequest), (c) =>
+      c.json(dashboard().refresh(c.req.valid("json").itemId)),
+    )
+    .get("/settings", (c) => c.json<DashboardSettings>(dashboard().settings()))
+    .put("/settings", jsonBody(DashboardSettings), (c) =>
+      c.json<DashboardSettings>(dashboard().setSettings(c.req.valid("json"))),
+    );
+}
