@@ -1,0 +1,310 @@
+import { z } from "zod";
+import { Id, Timestamp } from "./common";
+import { GithubChecksSummary, Mergeable, ReviewDecision } from "./github";
+import { DashboardScore } from "./harden-dashboard-scores";
+
+/**
+ * The Dashboard (`docs/codeharden-dashboard.md`): one list, across every project, of what waits
+ * on a person, with a brief, two scores and the action that moves each item on. A fork-only
+ * feature (`/api/harden/dashboard`). Text in these shapes that came from GitHub or an agent is
+ * redacted by the server and is only ever shown, never followed.
+ */
+
+/** What an item is. The page reads this, never which source the item came from. */
+export const DashboardItemKind = z.enum([
+  "pull_request",
+  /** An upstream-sync pull request: the owner's decision, never a plain merge. */
+  "sync_pull_request",
+  "question",
+  "approval",
+  "failed_run",
+  /** Factory work that stopped without a pull request (Retry or Dismiss). */
+  "factory_stopped",
+  "spec",
+  "setup_change",
+  "conflict",
+  "triage",
+  /** Anything else the inbox holds that waits on a person (a paused loop, a regression, ...). */
+  "blocker",
+  "held_issue",
+]);
+export type DashboardItemKind = z.infer<typeof DashboardItemKind>;
+
+/** Where an item stands, for its chips and the state filter. */
+export const DashboardItemState = z.enum([
+  "ready",
+  "failing",
+  "conflicts",
+  "changes_requested",
+  "review_required",
+  "checks_pending",
+  "in_progress",
+  "draft",
+  "waiting",
+  "failed",
+  "held",
+]);
+export type DashboardItemState = z.infer<typeof DashboardItemState>;
+
+export const DashboardPriority = z.enum(["high", "normal", "low"]);
+export type DashboardPriority = z.infer<typeof DashboardPriority>;
+
+/** What a person can do with an item from the dashboard (`docs/codeharden-dashboard.md`, "Actions"). */
+export const DashboardActionKind = z.enum([
+  "merge",
+  "sync_decision",
+  "answer",
+  "take_recommendation",
+  "approve",
+  "deny",
+  "retry",
+  "dismiss",
+  "approve_spec",
+  "release_hold",
+  "run_setup",
+  "open",
+]);
+export type DashboardActionKind = z.infer<typeof DashboardActionKind>;
+
+/**
+ * Actions that are answered on this computer only, because they are elsewhere. None of the
+ * actions the dashboard offers is today; the route refuses any listed here from another device.
+ */
+export const DASHBOARD_LOCAL_ONLY_ACTIONS: readonly DashboardActionKind[] = [];
+
+/** Actions the page runs itself (navigation), never sent to the action route. */
+export const DASHBOARD_NAVIGATION_ACTIONS: readonly DashboardActionKind[] = [
+  "open",
+  "answer",
+  "sync_decision",
+];
+
+/** One action an item offers now. */
+export const DashboardAction = z.object({
+  kind: DashboardActionKind,
+  label: z.string().max(60),
+  /** The row's button; the others go in its menu. At most one per item. */
+  primary: z.boolean(),
+  /** Asks before it runs, with what it will do. */
+  confirm: z.boolean(),
+});
+export type DashboardAction = z.infer<typeof DashboardAction>;
+
+/** Where an item leads. `to` is a path inside the app; `url` a page outside it. */
+export const DashboardLink = z.object({
+  kind: z.enum(["pr", "issue", "session", "inbox", "factory_item", "project", "docs"]),
+  label: z.string().max(120),
+  to: z.string().max(400).optional(),
+  url: z.url({ protocol: /^https?$/ }).optional(),
+});
+export type DashboardLink = z.infer<typeof DashboardLink>;
+
+/** What the server knows about an item's pull request, read from its own projection. */
+export const DashboardPrFacts = z.object({
+  number: z.int().positive(),
+  url: z.url({ protocol: /^https?$/ }),
+  headSha: z.string().nullable(),
+  headBranch: z.string(),
+  baseBranch: z.string(),
+  author: z.string().nullable(),
+  draft: z.boolean(),
+  checks: GithubChecksSummary.pick({ total: true, passed: true, failed: true, pending: true }),
+  /** The names of the checks that failed. */
+  failingChecks: z.array(z.string()).max(20),
+  reviewDecision: ReviewDecision,
+  /** Reviewers whose latest verdict is an approval and who have write access. */
+  approvals: z.int().nonnegative(),
+  mergeable: Mergeable,
+  /** Lines and files, once the changed files were read for this head; null until then. */
+  additions: z.int().nonnegative().nullable(),
+  deletions: z.int().nonnegative().nullable(),
+  changedFiles: z.int().nonnegative().nullable(),
+  /** Sensitive areas the files touch ("CI and release", "Dependencies", ...). */
+  sensitive: z.array(z.string()).max(10),
+  /** Protected paths it changes (at most 10 listed). */
+  protectedPaths: z.array(z.string()).max(10),
+  openedAt: Timestamp.nullable(),
+});
+export type DashboardPrFacts = z.infer<typeof DashboardPrFacts>;
+
+/** A question's text and options, for the dialog (redacted). */
+export const DashboardQuestionFacts = z.object({
+  questionId: Id,
+  text: z.string().max(4000),
+  options: z.array(z.string().max(300)).max(20),
+  /** More than one question, several answers or free text only: answered in the inbox. */
+  needsInbox: z.boolean(),
+  /** Asked by a project manager or the orchestrator. */
+  fromRole: z.enum(["orchestrator", "pm", "agent"]),
+});
+export type DashboardQuestionFacts = z.infer<typeof DashboardQuestionFacts>;
+
+/** The option "Take the recommendation" answers with, exactly as shown. */
+export const DashboardRecommendation = z.object({
+  questionId: Id,
+  option: z.string().max(300),
+  /** Why it counts as the recommendation. */
+  why: z.enum(["labelled", "first_option_from_manager"]),
+});
+export type DashboardRecommendation = z.infer<typeof DashboardRecommendation>;
+
+/** The brief: a few sentences, then the five bullets. */
+export const DashboardSummary = z.object({
+  /** `model`: written by the utility model; `facts`: written by code from the facts. */
+  source: z.enum(["model", "facts"]),
+  text: z.string().max(1200),
+  objective: z.string().max(400),
+  impact: z.string().max(400),
+  risk: z.string().max(400),
+  confidence: z.string().max(400),
+  concerns: z.string().max(400),
+});
+export type DashboardSummary = z.infer<typeof DashboardSummary>;
+
+/** The brief and the scores, and what they were made for. */
+export const DashboardAssessment = z.object({
+  /** Null for items that aren't a merge decision. */
+  confidence: DashboardScore.nullable(),
+  risk: DashboardScore.nullable(),
+  summary: DashboardSummary,
+  /** The head commit the scores were made for. */
+  head: z.string().nullable(),
+  computedAt: Timestamp,
+});
+export type DashboardAssessment = z.infer<typeof DashboardAssessment>;
+
+/** One row. */
+export const DashboardItem = z.object({
+  /** Stable key: `pr:<project>:<n>`, `inbox:<id>`, `factory:<project>:<item>`, `held:<project>:<n>`. */
+  id: z.string().min(1).max(300),
+  kind: DashboardItemKind,
+  projectId: Id,
+  title: z.string().max(400),
+  priority: DashboardPriority,
+  /** It waits on a person (the sidebar badge counts these). */
+  needsYou: z.boolean(),
+  state: DashboardItemState,
+  /** The factory's or inbox's words for what is needed ("Review and merge PR #12"). */
+  need: z.string().max(200).nullable(),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+  pr: DashboardPrFacts.nullable(),
+  links: z.array(DashboardLink),
+  actions: z.array(DashboardAction),
+  question: DashboardQuestionFacts.nullable(),
+  recommendation: DashboardRecommendation.nullable(),
+  assessment: DashboardAssessment,
+  /** A model brief is on its way; the page asks again shortly. */
+  pending: z.boolean(),
+  refs: z.object({
+    inboxItemId: Id.nullable(),
+    factoryItemId: Id.nullable(),
+    sessionId: Id.nullable(),
+    issueNumber: z.int().positive().nullable(),
+    /** The spec version an `approve_spec` approves. */
+    specVersion: Timestamp.nullable(),
+  }),
+});
+export type DashboardItem = z.infer<typeof DashboardItem>;
+
+/** A project line's figures. Each but `running` filters the project's list to those items. */
+export const DashboardProjectStats = z.object({
+  running: z.int().nonnegative(),
+  openPrs: z.int().nonnegative(),
+  ready: z.int().nonnegative(),
+  failing: z.int().nonnegative(),
+  blockers: z.int().nonnegative(),
+  questions: z.int().nonnegative(),
+  approvals: z.int().nonnegative(),
+  failures: z.int().nonnegative(),
+  needsYou: z.int().nonnegative(),
+});
+export type DashboardProjectStats = z.infer<typeof DashboardProjectStats>;
+export type DashboardStatKey = keyof DashboardProjectStats;
+
+export const DashboardProjectLine = z.object({
+  projectId: Id,
+  name: z.string(),
+  stats: DashboardProjectStats,
+});
+export type DashboardProjectLine = z.infer<typeof DashboardProjectLine>;
+
+/** Where model briefs stand today. */
+export const DashboardSummariesStatus = z.object({
+  enabled: z.boolean(),
+  usedToday: z.int().nonnegative(),
+  dailyCap: z.int().nonnegative(),
+  /** `available`: briefs are written; `none`: no provider can; `capped`: today's cap is used; `off`. */
+  model: z.enum(["available", "none", "capped", "off"]),
+});
+export type DashboardSummariesStatus = z.infer<typeof DashboardSummariesStatus>;
+
+/** `GET /api/harden/dashboard`. */
+export const DashboardRollup = z.object({
+  generatedAt: Timestamp,
+  projects: z.array(DashboardProjectLine),
+  items: z.array(DashboardItem),
+  summaries: DashboardSummariesStatus,
+  /** False when the dashboard's file couldn't be read; `message` says what that means. */
+  storage: z.object({ ok: z.boolean(), message: z.string().nullable() }),
+});
+export type DashboardRollup = z.infer<typeof DashboardRollup>;
+
+/** `GET /api/harden/dashboard/count`: the sidebar badge. */
+export const DashboardCount = z.object({
+  needsYou: z.int().nonnegative(),
+  total: z.int().nonnegative(),
+});
+export type DashboardCount = z.infer<typeof DashboardCount>;
+
+/** `POST /api/harden/dashboard/actions`. */
+export const DashboardActionRequest = z.object({
+  itemId: z.string().min(1).max(300),
+  action: DashboardActionKind,
+  /** Merge: the head the person saw; a different head is refused. */
+  head: z.string().min(7).max(64).optional(),
+  /** Take the recommendation: the option the person saw; a different one is refused. */
+  recommendation: z.string().max(300).optional(),
+  /** Approve the spec: the version the person saw. */
+  specVersion: Timestamp.optional(),
+});
+export type DashboardActionRequest = z.infer<typeof DashboardActionRequest>;
+
+export const DashboardActionResult = z.object({
+  ok: z.literal(true),
+  message: z.string(),
+});
+export type DashboardActionResult = z.infer<typeof DashboardActionResult>;
+
+/** Why an action was refused (the 409's `code`). */
+export const DashboardActionRefusal = z.enum([
+  "not_found",
+  "not_offered",
+  "head_changed",
+  "head_required",
+  "sync_no_merge",
+  "recommendation_changed",
+  "spec_changed",
+  "this_computer_only",
+]);
+export type DashboardActionRefusal = z.infer<typeof DashboardActionRefusal>;
+
+/** The most model briefs a day a person can allow. */
+export const DASHBOARD_DAILY_CAP_MAX = 500;
+
+/** `GET|PUT /api/harden/dashboard/settings`. */
+export const DashboardSettings = z.object({
+  summaries: z
+    .object({
+      /** Write briefs and score adjustments with the utility model. */
+      enabled: z.boolean().default(true),
+      /** At most this many model briefs per local day. */
+      dailyCap: z.int().min(0).max(DASHBOARD_DAILY_CAP_MAX).default(40),
+    })
+    .prefault({}),
+});
+export type DashboardSettings = z.infer<typeof DashboardSettings>;
+
+/** `POST /api/harden/dashboard/refresh`: write one item's brief again (or every item's). */
+export const DashboardRefreshRequest = z.object({ itemId: z.string().min(1).max(300).optional() });
+export type DashboardRefreshRequest = z.infer<typeof DashboardRefreshRequest>;
