@@ -81,7 +81,8 @@ export function project(id: string, patch: Partial<Project> = {}): Project {
     execution: { backend: "local" },
     pinned: false,
     sortOrder: 0,
-    createdAt: T0.toISOString(),
+    // Added long before the tests' days, so the trend never treats a test day as before it existed.
+    createdAt: new Date(2026, 0, 1, 9, 0).toISOString(),
     updatedAt: T0.toISOString(),
     archivedAt: null,
     ...patch,

@@ -9,6 +9,7 @@ import {
   type DashboardItem,
   type DashboardProjectLine,
   type DashboardProjectStats,
+  type DashboardRefreshResult,
   type DashboardRollup,
   type DashboardSettings,
   dashboardStatsOf,
@@ -55,18 +56,22 @@ export class DashboardService {
   /** Everything that waits on a person, across projects. `assess: false` starts no background work. */
   async rollup(opts: { assess?: boolean } = {}): Promise<DashboardRollup> {
     const assessNow = opts.assess !== false;
+    // The one wait comes first, so every read below is of the same moment.
+    const viewer = await this.deps.viewerLogin().catch(() => null);
     const projects = this.deps.projects().filter((p) => p.archivedAt === null);
     const byId = new Map(projects.map((p) => [p.id, p]));
     const factory = new Map<string, DashboardFactoryView>();
+    /** Projects whose factory state couldn't be read: shown without it, never snapshotted. */
+    const unread = new Set<string>();
     for (const p of projects) {
       try {
         factory.set(p.id, this.deps.factory(p.id));
       } catch (error) {
         this.deps.log(`factory state of ${p.name} unavailable: ${(error as Error).message}`);
         factory.set(p.id, EMPTY_FACTORY_VIEW);
+        unread.add(p.id);
       }
     }
-    const viewer = await this.deps.viewerLogin().catch(() => null);
     const drafts = collectDrafts({ deps: this.deps, projects: byId, factory });
     const questions = new Map(drafts.map((d) => [d.key, this.questionFor(d)]));
     const owners = new Map<string, Owner>(projects.map((p) => [p.id, { id: p.id, name: p.name }]));
@@ -94,7 +99,8 @@ export class DashboardService {
     const lines = [...owners.values()].map((p) => this.line(p, items, active));
     this.trend.recordSnapshot(
       lines
-        .filter((l) => l.projectId !== DASHBOARD_NO_PROJECT)
+        // An undercount (factory state unread) never replaces the day's last good snapshot.
+        .filter((l) => l.projectId !== DASHBOARD_NO_PROJECT && !unread.has(l.projectId))
         .map((l) => ({
           projectId: l.projectId,
           counts: {
@@ -125,7 +131,9 @@ export class DashboardService {
     return { needsYou: items.filter((i) => i.needsYou).length, total: items.length };
   }
 
-  history(days: DashboardHistoryDays): DashboardHistory {
+  /** The trend. Today's point is refreshed from the live rollup first, so it is never stale. */
+  async history(days: DashboardHistoryDays): Promise<DashboardHistory> {
+    await this.rollup({ assess: false });
     return this.trend.history(
       days,
       this.deps.projects().filter((p) => p.archivedAt === null),
@@ -143,7 +151,9 @@ export class DashboardService {
   }
 
   /** Write a brief again: one item's, or every item's. */
-  refresh(itemId?: string): { forgotten: number } {
+  refresh(itemId?: string): DashboardRefreshResult {
+    // A brief already being written for it is from before the Refresh: it isn't kept.
+    this.assessor.supersede(itemId);
     return { forgotten: this.store.forget(itemId) };
   }
 
@@ -151,6 +161,7 @@ export class DashboardService {
     return this.store.settings();
   }
 
+  /** Save the settings; throws when they couldn't be saved, so the page never shows a false yes. */
   setSettings(settings: DashboardSettings): DashboardSettings {
     const saved = this.store.setSettings(settings);
     if (!saved.summaries.enabled) this.assessor.clearBriefs();

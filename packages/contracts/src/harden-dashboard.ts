@@ -354,3 +354,7 @@ export type DashboardSettings = z.infer<typeof DashboardSettings>;
 /** `POST /api/harden/dashboard/refresh`: write one item's brief again (or every item's). */
 export const DashboardRefreshRequest = z.object({ itemId: z.string().min(1).max(300).optional() });
 export type DashboardRefreshRequest = z.infer<typeof DashboardRefreshRequest>;
+
+/** Its answer: how many cached briefs were forgotten. */
+export const DashboardRefreshResult = z.object({ forgotten: z.int().nonnegative() });
+export type DashboardRefreshResult = z.infer<typeof DashboardRefreshResult>;

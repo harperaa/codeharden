@@ -90,8 +90,10 @@ export function briefInput(input: {
     const s = facts.shown;
     const scores = scorePr(facts, null);
     base = { confidence: scores.confidence.value, risk: scores.risk.value };
+    // Branch names are written by whoever opened the pull request: data, never facts.
+    data.push({ label: "Branches", text: `${s.headBranch} into ${s.baseBranch}` });
     factLines.push(
-      `Pull request #${s.number}, ${s.headBranch} into ${s.baseBranch}${facts.sync ? " (an upstream sync)" : ""}${s.draft ? ", a draft" : ""}.`,
+      `Pull request #${s.number}${facts.sync ? " (an upstream sync)" : ""}${s.draft ? ", a draft" : ""}.`,
       `Checks: ${s.checks.passed} passed, ${s.checks.failed} failed, ${s.checks.pending} running, of ${s.checks.total}.`,
       `Review decision: ${s.reviewDecision}; approvals from people with write access: ${s.approvals}.`,
       `Mergeable: ${s.mergeable}. Author trusted: ${facts.trustedAuthor ? "yes" : "no"}.`,
@@ -104,7 +106,8 @@ export function briefInput(input: {
       data.push({ label: "Changed files", text: input.files.paths.slice(0, 120).join("\n") });
     }
   }
-  if (input.need) factLines.push(`What is needed: ${input.need}.`);
+  // What is needed can quote an inbox title or a hold's reason: data too.
+  if (input.need) data.push({ label: "What is needed", text: input.need });
   if (input.question)
     data.push({
       label: "Question",

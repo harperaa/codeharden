@@ -218,7 +218,7 @@ All under `/api/harden/dashboard`, behind the same sign-in as the rest of `/api`
 |---|---|
 | `GET /` | The rollup (`DashboardRollup`). Computed from projections; never calls GitHub. Starts the background reads it needs (files of a new head, a model brief) without waiting for them. |
 | `GET /count` | `{ needsYou, total }` for the sidebar badge: the same rollup, counted. |
-| `GET /history?days=7|30|90` | The trend series (`DashboardHistory`). |
+| `GET /history?days=N` (7, 30 or 90) | The trend series (`DashboardHistory`); today's point is refreshed from the live rollup first. |
 | `POST /actions` | `DashboardActionRequest` → `{ ok, message }`. Refusals are 409 with a code (`head_changed`, `not_offered`, `recommendation_changed`, `sync_no_merge`, …). |
 | `POST /refresh` | `{ itemId? }`: forget the cached brief of one item (or all) so it is written again, within the cap. |
 | `GET /settings`, `PUT /settings` | `{ summaries: { enabled, dailyCap } }`. |
@@ -268,7 +268,7 @@ Phone width: rows wrap into two lines (title and chips; gauges and action), the 
 | Dismiss | inbox-sourced items; `factory_stopped` | `InboxService.resolve` dismissed / `FactoryService.dismiss` | the inbox's and factory's own | no | yes |
 | Approve the spec | `spec` | `FactoryService.decideSpec` (`POST …/items/:item/spec`) with the spec version shown | the factory refuses a spec that is no longer pending or another version | no | yes, with a link to read it |
 | Release the hold | `held_issue` | `GithubService.labelIssue` (`POST /api/projects/:id/github/issues/:n/labels`), removing `factory:hold` | the label route's own | no | yes |
-| Run them | `setup_change` | `InboxService.resolve` resolved | the inbox's own | no | yes |
+| Allow changed setup commands | `setup_change` | not here: the row opens the inbox item, which shows the exact command list, and the consent is given there (`run_setup` is refused, `not_offered`) | — | no | the inbox's |
 | Open | everything | navigation only | | | |
 
 The action route always rebuilds the item from the current data and refuses an action the item doesn't offer now (`not_offered`). No MCP tool reaches any of it.
@@ -279,7 +279,7 @@ The action route always rebuilds the item from the current data and refuses an a
 
 **From the event log, for the past**: `github.synced`, `pr.*` and `inbox.created` / `inbox.updated` events are replayed in order with SQLite's `json_extract` (only the fields needed), keeping the open pull requests and open inbox items per project, and the count at the end of each local day is recorded. The replay is kept in memory and continued from the last sequence number. A project's pull request counts start at its first `github.synced`; inbox counts at the first inbox event. Before those: gaps.
 
-**From snapshots, from now on**: whenever the rollup is computed (page, badge), the counts per project are stored for the local day: at once when they changed or the day did, unchanged ones at most every 15 minutes (the last one of the day wins), at most 120 days kept. Without a timer: a day nobody opened the app has no snapshot and falls back to the event log. A day with a snapshot uses it, which adds factory stops and held issues to blockers; a day without one uses the derived counts; a day with neither is a gap. The response says which days are snapshots.
+**From snapshots, from now on**: whenever the rollup is computed (page, badge), the counts per project are stored for the local day: at once when they changed or the day did, unchanged ones at most every 15 minutes (the last one of the day wins), at most 120 days kept. Without a timer: a day nobody opened the app has no snapshot and falls back to the event log. A day with a snapshot uses it, which adds factory stops and held issues to blockers; a day without one uses the derived counts; a day with neither, and any day before the project was added, is a gap. Today's point is refreshed from the live rollup whenever the trend is asked for, and a project whose factory state couldn't be read is never snapshotted (an undercount would replace a good point). The response says which days are snapshots.
 
 **What can be shown for the past**: open pull requests, questions, approvals and inbox blockers, as far back as the log goes. **Only from the first snapshot on**: factory stops and held issues in blockers.
 
@@ -327,4 +327,5 @@ Every gauge is an `svg` with `role="img"` and an `aria-label` ("Merge confidence
 | A recommendation | An option labelled "(Recommended)"; failing that (no option is labelled), the first option of a question from a project manager or the orchestrator, whose instructions put the recommendation first. Agent sessions' other questions get none. Offered only when the option shown is exactly the agent's option (redaction and the 300-character limit change nothing), so what is sent is what was shown; otherwise it is answered in the inbox. |
 | Questions without a project | The orchestrator's questions and approvals (and anything else the inbox raises without a project) get a line of their own, "Orchestrator and other work without a project", so an orchestrator waiting on an answer never reads as all clear. |
 | When is a PR "Ready"? | Only with at least one check, all passed, no changes requested and GitHub saying it merges cleanly. A PR nothing verified (no checks, or mergeability unknown) waits on you as "Waiting on you", with Open as its button and Merge in the menu. |
-| When is a brief written again? | Its cache key is the hash of exactly what the model is given, so a change to trust, protected paths, branches, size or text writes it again. A call no model answered is not cached and is asked again after a 10-minute pause; a reply that isn't a brief is kept as "facts" (Refresh asks again). A file list read at a head other than the one queued is not kept. |
+| When is a brief written again? | Its cache key is the hash of exactly what the model is given, so a change to trust, protected paths, branches, size or text writes it again. A call no model answered is not cached and is asked again after a 10-minute pause; a reply that isn't a brief is kept as "facts" (Refresh asks again). A file list read at a head other than the one queued is not kept. A brief that was being written when Refresh was pressed, or when briefs were switched off, is not kept either. Settings that can't be saved are refused and the old ones stay. |
+| Changed setup commands | Allowed only in the inbox, which shows the exact command list: the Dashboard's row opens it and never records that consent itself. |

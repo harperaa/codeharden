@@ -225,10 +225,12 @@ describe("dashboard actions: failures, specs, holds, setup", () => {
     );
     env.inbox.push(inboxItem("s1", { kind: "setup_change" }));
     await act({ itemId: "held:p1:8", action: "release_hold" });
-    await act({ itemId: "inbox:s1", action: "run_setup" });
+    // Changed setup commands are allowed in the inbox, which shows the list: never from here.
+    expect(await refusal({ itemId: "inbox:s1", action: "run_setup" })).toBe("409 not_offered");
+    await act({ itemId: "inbox:s1", action: "dismiss" });
     expect(env.calls).toEqual([
       { name: "releaseHold", args: ["p1", 8] },
-      { name: "resolveInbox", args: ["s1", { status: "resolved" }] },
+      { name: "resolveInbox", args: ["s1", { status: "dismissed" }] },
     ]);
   });
 });

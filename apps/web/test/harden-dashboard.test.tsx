@@ -1,5 +1,5 @@
 import { type DashboardHistory, type DashboardItem, dashboardBand } from "@codeden/contracts";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BAND_HEX, CARD_HEX, contrastRatio } from "@/components/harden/dashboard/colors";
 import { ScoreGauge } from "@/components/harden/dashboard/gauge";
@@ -368,9 +368,16 @@ describe("the sidebar entry", () => {
   });
 
   it("shows no badge when nothing waits", async () => {
-    renderWithClient(<DashboardNavRow />, clientWith("clear"), { withRouter: true });
+    // The count is answered when the test says so, inside React's update boundary: no sleeping.
+    let answer: (count: { needsYou: number; total: number }) => void = () => {};
+    const api = mockDashboardApi(dashboardScenario("clear"));
+    api.count = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    renderWithClient(<DashboardNavRow />, clientWith(api), { withRouter: true });
     await screen.findByText("Dashboard");
-    await new Promise((r) => setTimeout(r, 200));
+    await act(async () => answer({ needsYou: 0, total: 0 }));
     expect(screen.queryByTestId("dashboard-count")).toBeNull();
   });
 });

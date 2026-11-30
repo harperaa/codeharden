@@ -107,6 +107,8 @@ export function useDashboardSettings() {
   });
   const save = useMutation({
     mutationFn: (next: DashboardSettings) => client.dashboard.setSettings(next),
+    // The saved settings are what the next change starts from, not the copy read before.
+    onSuccess: (saved) => queryClient.setQueryData([...dashboardKey, "settings"], saved),
     onError: (error) => toast.error("Settings not saved", { description: reason(error) }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: dashboardKey }),
   });

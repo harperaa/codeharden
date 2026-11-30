@@ -160,7 +160,8 @@ export function groupItems(
   let from = 0;
   return AGE_GROUPS.map((g) => {
     const group = sorted.filter((i) => {
-      const age = now - Date.parse(i.createdAt);
+      // A clock a little behind the server's never drops an item: negative ages count as 0.
+      const age = Math.max(0, now - Date.parse(i.createdAt));
       return age >= from && age < g.max;
     });
     from = g.max;

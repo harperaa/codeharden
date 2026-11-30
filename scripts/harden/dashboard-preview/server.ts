@@ -11,7 +11,7 @@
  * Run: `DASHBOARD_PREVIEW_HOME=.codeden-dev/dashboard-preview pnpm exec tsx scripts/harden/dashboard-preview/server.ts`,
  * then Vite with `CODEDEN_SERVER_URL=http://127.0.0.1:4391 CODEDEN_HOME=<same home>`.
  */
-import { mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { ensureHome } from "../../../apps/server/src/paths";
 import { startServer } from "../../../apps/server/src/server";
@@ -39,7 +39,23 @@ if (
 }
 const port = Number(process.env.DASHBOARD_PREVIEW_PORT ?? 4391);
 const webPort = Number(process.env.DASHBOARD_PREVIEW_WEB_PORT ?? 5292);
+// The check above is on the path as written; a link on the way could still lead elsewhere. So
+// no folder from the checkout down to the home may be a symbolic link, and the real path of the
+// home must be inside the real path of `.codeden-dev`.
+for (let at = allowed; ; ) {
+  if (existsSync(at) && lstatSync(at).isSymbolicLink()) {
+    throw new Error(`${at} is a symbolic link; refusing to start the preview through it.`);
+  }
+  if (at === home) break;
+  const next = relative(at, home).split(sep)[0];
+  if (!next) break;
+  at = join(at, next);
+}
 mkdirSync(home, { recursive: true });
+const realInside = relative(realpathSync(allowed), realpathSync(home));
+if (realInside === "" || realInside.startsWith("..")) {
+  throw new Error(`The preview home resolves outside ${allowed}; refusing ${home}.`);
+}
 
 const gh = new FakeGithub();
 /** No CLI exists here; `gh auth token` gives the scripted GitHub's test token. */

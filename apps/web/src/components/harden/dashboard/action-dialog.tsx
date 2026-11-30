@@ -142,7 +142,8 @@ export function ActionDialog({
   };
   return (
     <AlertDialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <AlertDialogContent className="sm:max-w-lg">
+      {/* Long request text scrolls inside the dialog; Cancel and confirm stay in reach. */}
+      <AlertDialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <AlertDialogHeader>
           <AlertDialogTitle>
             {action ? `${GO[action] ?? "Confirm"}: ${item?.title ?? ""}` : ""}

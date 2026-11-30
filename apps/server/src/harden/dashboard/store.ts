@@ -87,10 +87,16 @@ export class DashboardStore {
     return this.read().settings;
   }
 
+  /** Save new settings; when they can't be written, the old ones stay and this throws. */
   setSettings(settings: DashboardSettings): DashboardSettings {
-    this.read().settings = DashboardSettings.parse(settings);
-    this.save();
-    return this.read().settings;
+    const data = this.read();
+    const before = data.settings;
+    data.settings = DashboardSettings.parse(settings);
+    if (!this.save()) {
+      data.settings = before;
+      throw new Error("The dashboard's settings couldn't be saved; nothing changed.");
+    }
+    return data.settings;
   }
 
   /** Model briefs written on `day` (a local day, `YYYY-MM-DD`). */
@@ -181,12 +187,15 @@ export class DashboardStore {
     return this.data;
   }
 
-  private save(): void {
+  /** Write the file; false (and the problem noted) when it couldn't be written. */
+  private save(): boolean {
     try {
       writeJsonFile(this.file, this.read());
+      return true;
     } catch (error) {
       this.problem = "The dashboard's state couldn't be saved; it is kept until the app restarts.";
       this.log(`couldn't write ${this.file}: ${(error as Error).message}`);
+      return false;
     }
   }
 }

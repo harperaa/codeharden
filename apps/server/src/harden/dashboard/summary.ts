@@ -115,11 +115,14 @@ export function prFactsSummary(
   title: string,
 ): DashboardSummary {
   const s = f.shown;
+  // Branch, check, author and path names are written by other people: redacted, and every field
+  // kept within the contract's lengths.
+  const r = (text: string) => redactSecrets(text);
   const checks =
     s.checks.total === 0
       ? "no checks ran"
       : s.checks.failed > 0
-        ? `${s.checks.failed} of ${s.checks.total} checks failed (${s.failingChecks.slice(0, 3).join(", ") || "unnamed"})`
+        ? `${s.checks.failed} of ${s.checks.total} checks failed (${r(s.failingChecks.slice(0, 3).join(", ")) || "unnamed"})`
         : s.checks.pending > 0
           ? `${s.checks.pending} of ${s.checks.total} checks are still running`
           : `all ${s.checks.total} checks passed`;
@@ -134,21 +137,26 @@ export function prFactsSummary(
     : "its changed files are not read yet";
   const lead = f.sync
     ? `PR #${s.number} is an upstream sync: the owner decides it, and it is merged only by the documented procedure.`
-    : `PR #${s.number} "${redactSecrets(title)}" by ${s.author ?? "an unknown author"}: ${checks}, ${review}.`;
+    : `PR #${s.number} "${r(title)}" by ${r(s.author ?? "an unknown author")}: ${checks}, ${review}.`;
   const merge =
     s.mergeable === "conflicting" ? "It conflicts with its base." : s.draft ? "It is a draft." : "";
+  const cut = (text: string) => text.slice(0, 400);
   return {
     source: "facts",
     text: [lead, `It changes ${size}.`, merge].filter(Boolean).join(" ").slice(0, 1200),
-    objective: `Merge ${s.headBranch} into ${s.baseBranch}.`,
-    impact: s.sensitive.length
-      ? `Touches ${s.sensitive.join(", ")}.`
-      : f.filesRead
-        ? "No sensitive area is touched."
-        : "Not known until the files are read.",
-    risk: `Risk ${scores.risk}/100${s.protectedPaths.length ? `; it changes protected paths (${s.protectedPaths.slice(0, 3).join(", ")})` : ""}.`,
-    confidence: `Merge confidence ${scores.confidence}/100: ${checks}.`,
-    concerns:
+    objective: cut(`Merge ${r(s.headBranch)} into ${r(s.baseBranch)}.`),
+    impact: cut(
+      s.sensitive.length
+        ? `Touches ${s.sensitive.join(", ")}.`
+        : f.filesRead
+          ? "No sensitive area is touched."
+          : "Not known until the files are read.",
+    ),
+    risk: cut(
+      `Risk ${scores.risk}/100${s.protectedPaths.length ? `; it changes protected paths (${r(s.protectedPaths.slice(0, 3).join(", "))})` : ""}.`,
+    ),
+    confidence: cut(`Merge confidence ${scores.confidence}/100: ${checks}.`),
+    concerns: cut(
       [
         f.trustedAuthor ? "" : "The author is not trusted.",
         f.held ? "A linked issue is on hold." : "",
@@ -156,6 +164,7 @@ export function prFactsSummary(
       ]
         .filter(Boolean)
         .join(" ") || "None found in the facts.",
+    ),
   };
 }
 
@@ -186,8 +195,8 @@ export function itemFactsSummary(input: {
       .filter(Boolean)
       .join(" ")
       .slice(0, 1200),
-    objective: input.need ?? "Decide what happens next.",
-    impact: `Work in ${input.project} waits until it is decided.`,
+    objective: redactSecrets(input.need ?? "Decide what happens next.").slice(0, 400),
+    impact: `Work in ${redactSecrets(input.project)} waits until it is decided.`.slice(0, 400),
     risk: "Not scored: it is not a merge.",
     confidence: "Not scored: it is not a merge.",
     concerns: "Read it before acting.",

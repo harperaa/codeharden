@@ -4,6 +4,7 @@ import {
   DashboardCount,
   DashboardHistory,
   type DashboardHistoryDays,
+  DashboardRefreshResult,
   DashboardRollup,
   DashboardSettings,
 } from "@codeden/contracts";
@@ -17,7 +18,7 @@ export interface DashboardApi {
   /** One action on one item; refusals come back as `ApiRequestError` with the server's code. */
   act(req: DashboardActionRequest): Promise<DashboardActionResult>;
   /** Write a brief again: one item's, or every item's. */
-  refresh(itemId?: string): Promise<{ forgotten: number }>;
+  refresh(itemId?: string): Promise<DashboardRefreshResult>;
   settings(): Promise<DashboardSettings>;
   setSettings(settings: DashboardSettings): Promise<DashboardSettings>;
 }
@@ -30,7 +31,9 @@ export function httpDashboardApi(http: Fetcher): DashboardApi {
     history: (days) => http.get(`${base}/history?days=${days}`, (v) => DashboardHistory.parse(v)),
     act: (req) => http.post(`${base}/actions`, req, (v) => DashboardActionResult.parse(v)),
     refresh: (itemId) =>
-      http.post(`${base}/refresh`, itemId ? { itemId } : {}, (v) => v as { forgotten: number }),
+      http.post(`${base}/refresh`, itemId ? { itemId } : {}, (v) =>
+        DashboardRefreshResult.parse(v),
+      ),
     settings: () => http.get(`${base}/settings`, (v) => DashboardSettings.parse(v)),
     setSettings: (settings) =>
       http.call("PUT", `${base}/settings`, settings, (v) => DashboardSettings.parse(v)),

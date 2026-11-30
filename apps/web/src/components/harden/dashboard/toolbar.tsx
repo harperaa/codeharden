@@ -62,7 +62,7 @@ function SummariesControl({ status }: { status: DashboardSummariesStatus | undef
           <Switch
             id="dashboard-briefs-on"
             checked={current?.summaries.enabled ?? true}
-            disabled={!current}
+            disabled={!current || save.isPending}
             onCheckedChange={(enabled) =>
               current && save.mutate({ summaries: { ...current.summaries, enabled } })
             }
@@ -76,7 +76,7 @@ function SummariesControl({ status }: { status: DashboardSummariesStatus | undef
             min={0}
             max={DASHBOARD_DAILY_CAP_MAX}
             className="h-7 w-20"
-            disabled={!current}
+            disabled={!current || save.isPending}
             defaultValue={current?.summaries.dailyCap ?? 40}
             key={current?.summaries.dailyCap ?? "loading"}
             onBlur={(e) => {

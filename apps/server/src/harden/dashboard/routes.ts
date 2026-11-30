@@ -5,6 +5,7 @@ import {
   type DashboardHistory,
   DashboardHistoryQuery,
   DashboardRefreshRequest,
+  type DashboardRefreshResult,
   type DashboardRollup,
   DashboardSettings,
 } from "@codeden/contracts";
@@ -37,14 +38,14 @@ export function hardenDashboardRoutes(s: AppServices) {
   return new Hono()
     .get("/", async (c) => c.json<DashboardRollup>(await dashboard().rollup()))
     .get("/count", async (c) => c.json<DashboardCount>(await dashboard().count()))
-    .get("/history", queryOf(DashboardHistoryQuery), (c) =>
-      c.json<DashboardHistory>(dashboard().history(c.req.valid("query").days)),
+    .get("/history", queryOf(DashboardHistoryQuery), async (c) =>
+      c.json<DashboardHistory>(await dashboard().history(c.req.valid("query").days)),
     )
     .post("/actions", jsonBody(DashboardActionRequest), async (c) =>
       c.json<DashboardActionResult>(await dashboard().act(c.req.valid("json"), isRemoteRequest(c))),
     )
     .post("/refresh", jsonBody(DashboardRefreshRequest), (c) =>
-      c.json(dashboard().refresh(c.req.valid("json").itemId)),
+      c.json<DashboardRefreshResult>(dashboard().refresh(c.req.valid("json").itemId)),
     )
     .get("/settings", (c) => c.json<DashboardSettings>(dashboard().settings()))
     .put("/settings", jsonBody(DashboardSettings), (c) =>

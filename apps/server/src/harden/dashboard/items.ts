@@ -311,8 +311,10 @@ export function otherShape(
       return {
         ...base,
         state: "waiting",
-        need: "Allow the changed setup commands",
-        actions: actions(["run_setup", "dismiss", "open"], "run_setup"),
+        // Allowing them is decided in the inbox, which shows the exact command list; the
+        // dashboard never records that consent from a summary (`run_setup` is not offered).
+        need: "Read the changed setup commands, then allow them or not",
+        actions: actions(["answer", "dismiss", "open"], "answer"),
       };
     case "conflict":
     case "triage":

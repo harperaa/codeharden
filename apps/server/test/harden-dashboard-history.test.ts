@@ -66,7 +66,7 @@ const inboxEvent = (day: number, id: string, kind: string, status: string): Hist
 const series = (h: DashboardHistory) => h.series.find((s) => s.projectId === "p1");
 
 describe("dashboard trend", () => {
-  it("replays the event log by local day, carries quiet days forward, and leaves earlier days as gaps", () => {
+  it("replays the event log by local day, carries quiet days forward, and leaves earlier days as gaps", async () => {
     env.now = new Date(2026, 10, 30, 10, 0);
     env.events.push(
       synced(24, [1, 2]),
@@ -79,7 +79,13 @@ describe("dashboard trend", () => {
       inboxEvent(27, "a1", "approval", "open"),
       inboxEvent(28, "f1", "run_failed", "open"),
     );
-    const h = DashboardHistory.parse(env.service.history(7));
+    // The live world agrees with the log: today's point comes from it.
+    env.prs.set("p1", [pr("p1", 2), pr("p1", 4, { state: "draft" })]);
+    env.inbox.push(
+      inboxItem("a1", { kind: "approval" }),
+      inboxItem("f1", { kind: "run_failed", notify: "needs_you" }),
+    );
+    const h = DashboardHistory.parse(await env.service.history(7));
     expect(h.days).toEqual([
       "2026-11-24",
       "2026-11-25",
@@ -103,26 +109,29 @@ describe("dashboard trend", () => {
       "derived",
       "derived",
       "derived",
-      "derived",
+      "snapshot",
     ]);
   });
 
-  it("draws nothing for a project the log knows nothing about", () => {
+  it("draws gaps for the past of a project the log knows nothing about; today is live", async () => {
     env.projects.push(project("p2"));
     env.now = new Date(2026, 10, 30, 10, 0);
-    const h = env.service.history(7);
+    const h = await env.service.history(7);
     const p2 = h.series.find((s) => s.projectId === "p2");
-    expect(p2?.values.openPrs.every((v) => v === null)).toBe(true);
-    expect(p2?.sources.every((x) => x === "none")).toBe(true);
-    expect(h.firstSnapshotDay).toBeNull();
+    expect(p2?.values.openPrs.slice(0, 6).every((v) => v === null)).toBe(true);
+    expect(p2?.sources.slice(0, 6).every((x) => x === "none")).toBe(true);
+    expect(p2?.values.openPrs.at(-1)).toBe(0);
+    expect(p2?.sources.at(-1)).toBe("snapshot");
   });
 
-  it("continues the replay from where it stopped", () => {
+  it("continues the replay from where it stopped", async () => {
     env.now = new Date(2026, 10, 30, 10, 0);
     env.events.push(synced(29, [1]));
-    expect(series(env.service.history(7))?.values.openPrs.at(-1)).toBe(1);
+    env.prs.set("p1", [pr("p1", 1)]);
+    expect(series(await env.service.history(7))?.values.openPrs.slice(-2)).toEqual([1, 1]);
     env.events.push(prEvent(30, "pr.opened", 2, "open"));
-    expect(series(env.service.history(7))?.values.openPrs.at(-1)).toBe(2);
+    env.prs.set("p1", [pr("p1", 1), pr("p1", 2)]);
+    expect(series(await env.service.history(7))?.values.openPrs.slice(-2)).toEqual([1, 2]);
   });
 
   it("records a snapshot at 23:50 for that day and another at 00:05 for the next", async () => {
@@ -141,7 +150,7 @@ describe("dashboard trend", () => {
       ["2026-11-29", 1, 1],
       ["2026-11-30", 0, 1],
     ]);
-    const h = env.service.history(7);
+    const h = await env.service.history(7);
     expect(h.firstSnapshotDay).toBe("2026-11-29");
     expect(series(h)?.sources.slice(-2)).toEqual(["snapshot", "snapshot"]);
     expect(series(h)?.values.openPrs.slice(-2)).toEqual([1, 1]);

@@ -51,6 +51,9 @@ export class Assessor {
   private modelFailedAt: number | null = null;
   /** The brief being written now (its item and hash), so it isn't queued a second time. */
   private writing: { itemId: string; hash: string } | null = null;
+  /** Bumped by Refresh, per item and for all; a brief started before a bump isn't kept. */
+  private readonly generations = new Map<string, number>();
+  private allGeneration = 0;
 
   constructor(
     private readonly deps: DashboardDeps,
@@ -102,6 +105,21 @@ export class Assessor {
     this.briefs.clear();
   }
 
+  /**
+   * Refresh: a brief being written now for this item (or for any, without an id) is from before
+   * it and isn't kept, so the next rollup asks for a fresh one.
+   */
+  supersede(itemId?: string): void {
+    if (itemId === undefined) this.allGeneration++;
+    else this.generations.set(itemId, (this.generations.get(itemId) ?? 0) + 1);
+    if (itemId === undefined) this.briefs.clear();
+    else this.briefs.delete(itemId);
+  }
+
+  private generation(itemId: string): string {
+    return `${this.allGeneration}:${this.generations.get(itemId) ?? 0}`;
+  }
+
   /** Run every queued job now, without the gaps (tests, and nothing else). */
   async drain(): Promise<void> {
     for (let guard = 0; guard < 10_000; guard++) {
@@ -123,12 +141,20 @@ export class Assessor {
     this.scheduled = true;
     (this.opts.schedule ?? defaultSchedule)(() => {
       this.scheduled = false;
-      void this.step(false).then((ran) => {
-        if (ran)
-          this.later(
-            ran === "file" ? (this.opts.fileGapMs ?? 2_000) : (this.opts.briefGapMs ?? 3_000),
-          );
-      });
+      this.step(false).then(
+        (ran) => {
+          if (ran)
+            this.later(
+              ran === "file" ? (this.opts.fileGapMs ?? 2_000) : (this.opts.briefGapMs ?? 3_000),
+            );
+        },
+        (error: unknown) => {
+          // A step that threw is logged and the queue goes on after the usual gap; the job
+          // itself was already taken off the queue, so it can't loop.
+          this.deps.log(`background step failed: ${(error as Error).message}`);
+          this.later(this.opts.briefGapMs ?? 3_000);
+        },
+      );
     }, ms);
   }
 
@@ -200,6 +226,7 @@ export class Assessor {
 
   private async writeBrief(job: BriefJob): Promise<void> {
     const day = this.today();
+    const generation = this.generation(job.itemId);
     this.store.countUse(day);
     const reply = await this.deps.complete("dashboard brief", BRIEF_SYSTEM, briefPrompt(job.input));
     this.modelFailedAt = reply === null ? this.deps.now().getTime() : null;
@@ -207,9 +234,11 @@ export class Assessor {
     // a failure (`MODEL_RETRY_MS`) is over. A reply that isn't a brief is kept (as "facts"),
     // since asking again with the same input would likely get the same; Refresh asks anyway.
     if (reply === null) return;
+    // Refreshed, or briefs switched off, while it was being written: not kept.
+    if (this.generation(job.itemId) !== generation) return;
+    if (!this.store.settings().summaries.enabled) return;
     const parsed = parseBrief(reply);
-    if (reply !== null && !parsed)
-      this.deps.log(`the brief for ${job.itemId} wasn't valid JSON; using the facts`);
+    if (!parsed) this.deps.log(`the brief for ${job.itemId} wasn't valid JSON; using the facts`);
     this.store.putAssessment(job.itemId, {
       hash: job.hash,
       at: this.deps.now().toISOString(),

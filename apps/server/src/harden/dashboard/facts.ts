@@ -126,10 +126,13 @@ export function prFacts(input: {
 export function prState(f: PrFacts, factoryWorking: boolean): DashboardItemState {
   const s = f.shown;
   if (s.draft) return "draft";
+  // The factory is still on it (building, verifying, watching): a failing check, a conflict or
+  // requested changes are what it is working through, not yet a person's (the factory raises its
+  // own need when it stops). The row's chips still show them.
+  if (factoryWorking) return "in_progress";
   if (s.mergeable === "conflicting") return "conflicts";
   if (s.checks.failed > 0) return "failing";
   if (s.reviewDecision === "changes_requested") return "changes_requested";
-  if (factoryWorking) return "in_progress";
   if (s.checks.pending > 0) return "checks_pending";
   if (s.reviewDecision === "review_required") return "review_required";
   // Ready only with checks that ran and passed and a clean merge GitHub has confirmed; without

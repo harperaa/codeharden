@@ -108,14 +108,22 @@ export class DashboardTrend {
       (min, s) => (min === null || s.day < min ? s.day : min),
       null,
     );
+    const byKey = new Map(snapshots.map((s) => [`${s.projectId}\n${s.day}`, s]));
     const series: DashboardSeries[] = projects.map((project) => {
       const values = Object.fromEntries(
         MEASURES.map((m) => [m, [] as Array<number | null>]),
       ) as Record<DashboardMeasure, Array<number | null>>;
       const sources: DashboardDaySource[] = [];
+      // Before the project was added nothing is known about it: gaps, never zeros.
+      const born = localDay(new Date(project.createdAt));
       for (const day of range) {
-        const snap = snapshots.find((s) => s.day === day && s.projectId === project.id);
-        const derived = day === today ? this.current(project) : this.endOf(day, project);
+        const snap = byKey.get(`${project.id}\n${day}`);
+        const derived =
+          snap || day < born
+            ? null
+            : day === today
+              ? this.current(project)
+              : this.endOf(day, project);
         for (const m of MEASURES) values[m].push(snap ? snap.counts[m] : (derived?.[m] ?? null));
         sources.push(
           snap
