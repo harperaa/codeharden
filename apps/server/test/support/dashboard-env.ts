@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   FactoryLimits,
+  type GithubIssue,
   type GithubPr,
   type GithubPrFile,
   type InboxItem,
@@ -51,6 +52,10 @@ export interface DashboardEnv {
   sandboxes: DashboardSandboxView | null;
   /** What the sandbox Delete answers (the archive rule's outcome). */
   deleteOutcome: WorktreeCleanupOutcome;
+  /** A pull request's labels, by `<project>:<number>`. */
+  labels: Map<string, string[]>;
+  /** Open issues per project. */
+  issues: Map<string, GithubIssue[]>;
   deps: DashboardDeps;
   service: DashboardService;
   /** A fresh service over the same port and file (a restart). */
@@ -195,6 +200,39 @@ export function questionItem(
   } as unknown as Item;
 }
 
+/** An approval request transcript item: a plain command with every decision, unless patched. */
+export function approvalItem(id: string, patch: object = {}): Item {
+  return {
+    id,
+    kind: "approval_request",
+    status: "in_progress",
+    requestId: `req-${id}`,
+    action: "command",
+    title: "Run a command",
+    command: "pnpm test",
+    options: ["allow_once", "allow_session", "deny"],
+    ...patch,
+  } as unknown as Item;
+}
+
+/**
+ * Give a pull request changed files (a source file and its test by default) and let the
+ * background read them, as the page would see it a moment after loading.
+ */
+export async function withFiles(
+  env: DashboardEnv,
+  projectId: string,
+  number: number,
+  paths: string[] = ["src/a.ts", "src/a.test.ts"],
+): Promise<void> {
+  env.files.set(
+    `${projectId}:${number}`,
+    paths.map((path) => ({ path, status: "modified", additions: 5, deletions: 1 })),
+  );
+  await env.service.rollup();
+  await env.service.assessor.drain();
+}
+
 export function session(id: string, patch: Partial<Session> = {}): Session {
   return { ...sampleSession, id, projectId: "p1", ...patch };
 }
@@ -221,6 +259,8 @@ export function createDashboardEnv(): DashboardEnv {
     mergeRefuses: false,
     sandboxes: null,
     deleteOutcome: { status: "removed", message: null },
+    labels: new Map<string, string[]>(),
+    issues: new Map<string, GithubIssue[]>(),
   } as DashboardEnv;
   const record =
     (name: string) =>
@@ -247,8 +287,10 @@ export function createDashboardEnv(): DashboardEnv {
       return {
         headSha: found?.headSha ?? null,
         files: env.files.get(`${projectId}:${number}`) ?? [],
+        labels: env.labels.get(`${projectId}:${number}`) ?? [],
       };
     },
+    openIssues: (projectId) => env.issues.get(projectId) ?? [],
     complete: async (job, system, prompt) => {
       env.prompts.push(prompt);
       env.calls.push({ name: "complete", args: [job, system] });

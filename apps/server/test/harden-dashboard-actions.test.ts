@@ -2,6 +2,7 @@ import type { DashboardActionRequest } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ServiceError } from "../src/services/errors";
 import {
+  approvalItem,
   createDashboardEnv,
   type DashboardEnv,
   factoryView,
@@ -9,6 +10,7 @@ import {
   pr,
   questionItem,
   session,
+  withFiles,
 } from "./support/dashboard-env";
 
 let env: DashboardEnv;
@@ -31,13 +33,20 @@ async function refusal(req: DashboardActionRequest, remote = false): Promise<str
 
 const HEAD = "12".padEnd(40, "a");
 
+/** The fingerprint of what the page shows for the pull request now. */
+const seenOf = async (id: string) =>
+  (await env.service.rollup()).items.find((i) => i.id === id)?.pr?.fingerprint;
+
 describe("dashboard actions: merge", () => {
-  beforeEach(() => {
+  let SEEN: string | undefined;
+  beforeEach(async () => {
     env.prs.set("p1", [pr("p1", 12)]);
+    await withFiles(env, "p1", 12);
+    SEEN = await seenOf("pr:p1:12");
   });
 
-  it("merges with the head the person saw", async () => {
-    expect(await act({ itemId: "pr:p1:12", action: "merge", head: HEAD })).toEqual({
+  it("merges with the head and the facts the person saw", async () => {
+    expect(await act({ itemId: "pr:p1:12", action: "merge", head: HEAD, seen: SEEN })).toEqual({
       ok: true,
       message: "Merged PR #12.",
     });
@@ -45,16 +54,16 @@ describe("dashboard actions: merge", () => {
   });
 
   it("refuses a head that changed, and a merge without one", async () => {
-    expect(await refusal({ itemId: "pr:p1:12", action: "merge", head: "b".repeat(40) })).toBe(
-      "409 head_changed",
-    );
+    expect(
+      await refusal({ itemId: "pr:p1:12", action: "merge", head: "b".repeat(40), seen: SEEN }),
+    ).toBe("409 head_changed");
     expect(await refusal({ itemId: "pr:p1:12", action: "merge" })).toBe("409 head_required");
     expect(env.calls.filter((c) => c.name === "merge")).toEqual([]);
   });
 
   it("says so when GitHub doesn't merge", async () => {
     env.mergeRefuses = true;
-    expect(await refusal({ itemId: "pr:p1:12", action: "merge", head: HEAD })).toBe(
+    expect(await refusal({ itemId: "pr:p1:12", action: "merge", head: HEAD, seen: SEEN })).toBe(
       "409 not_merged",
     );
   });
@@ -79,10 +88,10 @@ describe("dashboard actions: merge", () => {
     );
   });
 
-  it("lets another device do what it may do elsewhere (no action is this computer only)", async () => {
-    expect(await act({ itemId: "pr:p1:12", action: "merge", head: HEAD }, true)).toMatchObject({
-      ok: true,
-    });
+  it("lets another device merge, as the pull request page does", async () => {
+    expect(
+      await act({ itemId: "pr:p1:12", action: "merge", head: HEAD, seen: SEEN }, true),
+    ).toMatchObject({ ok: true });
   });
 });
 
@@ -92,8 +101,14 @@ describe("dashboard actions: questions and approvals", () => {
     env.transcript.set("s-pm/i1", questionItem("i1", "Ship it now?", ["Ship now", "Wait"]));
     env.inbox.push(
       inboxItem("q1", { kind: "question", sessionId: "s-pm", itemId: "i1" }),
-      inboxItem("a1", { kind: "approval", sessionId: "s-agent", requestId: "req-a" }),
+      inboxItem("a1", {
+        kind: "approval",
+        sessionId: "s-agent",
+        itemId: "ap1",
+        requestId: "req-ap1",
+      }),
     );
+    env.transcript.set("s-agent/ap1", approvalItem("ap1"));
   });
 
   it("applies exactly the recommendation shown", async () => {

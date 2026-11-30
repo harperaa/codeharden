@@ -1,4 +1,6 @@
 import {
+  DASHBOARD_LINE_ISSUES_MAX,
+  DASHBOARD_LOCAL_ONLY_ACTIONS,
   DASHBOARD_NO_PROJECT,
   DASHBOARD_NO_PROJECT_NAME,
   type DashboardActionRequest,
@@ -13,6 +15,7 @@ import {
   type DashboardRollup,
   type DashboardSettings,
   dashboardStatsOf,
+  type GithubIssue,
   redactSecrets,
   type Session,
 } from "@codeden/contracts";
@@ -24,8 +27,9 @@ import { Assessor, type AssessorOptions } from "./assessor";
 import { type DashboardDeps, type DashboardFactoryView, EMPTY_FACTORY_VIEW } from "./deps";
 import { type PrFacts, prFacts } from "./facts";
 import { filesKey } from "./files";
-import { DashboardTrend } from "./history";
-import { isSyncDecisionQuestion, otherShape, prShape, questionOf } from "./items";
+import { DashboardTrend, trendCounts } from "./history";
+import { otherShape, prShape } from "./items";
+import { isSyncDecisionQuestion, type QuestionInfo, questionOf } from "./questions";
 import { collectDrafts, type Draft } from "./sources";
 import { DashboardStore } from "./store";
 
@@ -53,8 +57,12 @@ export class DashboardService {
     this.trend = new DashboardTrend(deps, this.store);
   }
 
-  /** Everything that waits on a person, across projects. `assess: false` starts no background work. */
-  async rollup(opts: { assess?: boolean } = {}): Promise<DashboardRollup> {
+  /**
+   * Everything that waits on a person, across projects. `assess: false` starts no background
+   * work; `remote` (another device) leaves out the actions that are this computer's only and
+   * says so on the row.
+   */
+  async rollup(opts: { assess?: boolean; remote?: boolean } = {}): Promise<DashboardRollup> {
     const assessNow = opts.assess !== false;
     // The waits come first, so every read below is of the same moment.
     const [viewer, sandboxes] = await Promise.all([
@@ -70,17 +78,17 @@ export class DashboardService {
     const projects = this.deps.projects().filter((p) => p.archivedAt === null);
     const byId = new Map(projects.map((p) => [p.id, p]));
     const factory = new Map<string, DashboardFactoryView>();
-    /** Projects whose factory state couldn't be read: shown without it, never snapshotted. */
-    const unread = new Set<string>();
     for (const p of projects) {
       try {
         factory.set(p.id, this.deps.factory(p.id));
       } catch (error) {
+        // Shown without its factory state; the trend doesn't depend on it.
         this.deps.log(`factory state of ${p.name} unavailable: ${(error as Error).message}`);
         factory.set(p.id, EMPTY_FACTORY_VIEW);
-        unread.add(p.id);
       }
     }
+    const issues = new Map(projects.map((p) => [p.id, this.deps.openIssues(p.id)]));
+    const held = new Set((sandboxes?.holds ?? []).map((h) => h.sessionId));
     const drafts = collectDrafts({ deps: this.deps, projects: byId, factory, sandboxes });
     const questions = new Map(drafts.map((d) => [d.key, this.questionFor(d)]));
     const owners = new Map<string, Owner>(projects.map((p) => [p.id, { id: p.id, name: p.name }]));
@@ -95,8 +103,8 @@ export class DashboardService {
       const owner = owners.get(draft.projectId);
       if (!owner) continue;
       const view = factory.get(owner.id) ?? EMPTY_FACTORY_VIEW;
-      const item = this.finish(draft, owner, view, viewer, questions, drafts, assessNow);
-      if (item) items.push(item);
+      const item = this.finish(draft, owner, view, viewer, questions, drafts, assessNow, held);
+      if (item) items.push(opts.remote ? forRemote(item) : item);
     }
     items.sort(
       (a, b) =>
@@ -105,32 +113,21 @@ export class DashboardService {
         (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0),
     );
     const active = this.deps.activeSessions();
-    const lines = [...owners.values()].map((p) => this.line(p, items, active));
-    const today = localDay(this.deps.now());
-    const earlier = new Map(
-      this.store
-        .snapshots()
-        .filter((s) => s.day === today)
-        .map((s) => [s.projectId, s.counts]),
+    const lines = [...owners.values()].map((p) =>
+      this.line(p, items, active, issues.get(p.id) ?? []),
     );
+    // Today's point, by the trend's own definitions (`trendCounts`): what the event log can tell
+    // too, so a snapshot day and a derived day mean the same.
+    const inbox = this.deps.openInbox();
     this.trend.recordSnapshot(
-      lines.flatMap((l) => {
-        if (l.projectId === DASHBOARD_NO_PROJECT) return [];
-        const counts = {
-          openPrs: l.stats.openPrs,
-          blockers: l.stats.blockers,
-          questions: l.stats.questions,
-          approvals: l.stats.approvals,
-        };
-        if (!unread.has(l.projectId)) return [{ projectId: l.projectId, counts }];
-        // Factory state unread: blockers (factory stops and held issues among them) would be an
-        // undercount, so they keep the day's last good figure; the rest are read fresh. Without
-        // a snapshot today, nothing is written and the day comes from the log.
-        const before = earlier.get(l.projectId);
-        return before
-          ? [{ projectId: l.projectId, counts: { ...counts, blockers: before.blockers } }]
-          : [];
-      }),
+      projects.map((p) => ({
+        projectId: p.id,
+        counts: trendCounts({
+          prs: this.deps.openPrs(p.id),
+          issues: issues.get(p.id) ?? [],
+          inbox: inbox.filter((i) => i.projectId === p.id),
+        }),
+      })),
     );
     const settings = this.store.settings();
     return {
@@ -155,7 +152,7 @@ export class DashboardService {
   /** The trend. Today's point is refreshed from the live rollup first, so it is never stale. */
   async history(days: DashboardHistoryDays): Promise<DashboardHistory> {
     await this.rollup({ assess: false });
-    return this.trend.history(
+    return await this.trend.history(
       days,
       this.deps.projects().filter((p) => p.archivedAt === null),
     );
@@ -189,26 +186,28 @@ export class DashboardService {
     return saved;
   }
 
-  private questionFor(draft: Draft) {
+  private questionFor(draft: Draft): QuestionInfo {
     const inbox = draft.inbox;
     const asks = inbox?.kind === "question" || inbox?.kind === "approval";
     if (!asks || !inbox?.sessionId || !inbox.itemId) {
-      return { question: null, recommendation: null };
+      return { question: null, recommendation: null, approval: null };
     }
     const item = this.deps.transcriptItem(inbox.sessionId, inbox.itemId);
     return questionOf(draft, item, this.deps.session(inbox.sessionId));
   }
 
   private finish(
-    draft: Draft,
+    from: Draft,
     project: Owner,
     view: DashboardFactoryView,
     viewer: string | null,
-    questions: Map<string, ReturnType<DashboardService["questionFor"]>>,
+    questions: Map<string, QuestionInfo>,
     drafts: Draft[],
     assessNow: boolean,
+    heldSessions: ReadonlySet<string>,
   ): DashboardItem | null {
-    const isPr = draft.kind === "pull_request" || draft.kind === "sync_pull_request";
+    const isPr = from.kind === "pull_request" || from.kind === "sync_pull_request";
+    let draft = from;
     // Drafts are left out unless the inbox or the factory names them.
     if (isPr && draft.pr?.state === "draft" && !draft.inbox && !draft.factory) return null;
     let facts: PrFacts | null = null;
@@ -231,10 +230,15 @@ export class DashboardService {
         trusted: trustedLogins({ trustedAuthors: view.trustedAuthors }, viewer),
         now: this.deps.now(),
       });
+      // A label or the sync rule's own status can mark a sync on any branch: never a plain merge.
+      if (facts.sync && draft.kind !== "sync_pull_request") {
+        draft = { ...draft, kind: "sync_pull_request" };
+      }
     }
-    const { question, recommendation } = questions.get(draft.key) ?? {
+    const { question, recommendation, approval } = questions.get(draft.key) ?? {
       question: null,
       recommendation: null,
+      approval: null,
     };
     const number = draft.pr?.number ?? null;
     const syncQuestion =
@@ -252,8 +256,14 @@ export class DashboardService {
           })?.inbox?.id ?? null)
         : null;
     const shape = isPr
-      ? prShape(draft, facts, number !== null && view.activePrs.has(number), syncQuestion)
-      : otherShape(draft, question, recommendation);
+      ? prShape(
+          draft,
+          facts,
+          number !== null && view.activePrs.has(number),
+          syncQuestion,
+          draft.sessionId !== null && heldSessions.has(draft.sessionId),
+        )
+      : otherShape(draft, question, recommendation, approval);
     const id = draft.key;
     const input = briefInput({
       draft,
@@ -301,6 +311,7 @@ export class DashboardService {
           draft.pr !== null &&
           head !== null &&
           this.assessor.filesPending(filesKey(project.id, draft.pr.number, head))),
+      note: shape.note ?? null,
       refs: {
         inboxItemId: draft.inbox?.id ?? null,
         factoryItemId: draft.factory?.itemId ?? null,
@@ -312,9 +323,15 @@ export class DashboardService {
     };
   }
 
-  private line(project: Owner, items: DashboardItem[], active: Session[]): DashboardProjectLine {
+  private line(
+    project: Owner,
+    items: DashboardItem[],
+    active: Session[],
+    openIssues: readonly GithubIssue[],
+  ): DashboardProjectLine {
     const own = (projectId: string | null) =>
       project.id === DASHBOARD_NO_PROJECT ? projectId === null : projectId === project.id;
+    const open = openIssues.filter((i) => i.state === "open");
     const stats: DashboardProjectStats = {
       running: active.filter((s) => own(s.projectId) && RUNNING.has(s.status)).length,
       openPrs: 0,
@@ -325,11 +342,40 @@ export class DashboardService {
       approvals: 0,
       failures: 0,
       needsYou: 0,
+      held: 0,
+      issues: open.length,
     };
     for (const item of items) {
       if (item.projectId !== project.id) continue;
       for (const key of dashboardStatsOf(item)) stats[key]++;
     }
-    return { projectId: project.id, name: project.name, stats };
+    const issues = [...open]
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+      .slice(0, DASHBOARD_LINE_ISSUES_MAX)
+      .map((i) => ({
+        number: i.number,
+        title: redactSecrets(i.title).slice(0, 400),
+        url: i.url,
+        updatedAt: i.updatedAt,
+      }));
+    return { projectId: project.id, name: project.name, stats, issues };
   }
+}
+
+/**
+ * An item as another device gets it: actions this computer keeps (`DASHBOARD_LOCAL_ONLY_ACTIONS`)
+ * are left out, and the row says where they are.
+ */
+function forRemote(item: DashboardItem): DashboardItem {
+  const local = item.actions.filter((a) => DASHBOARD_LOCAL_ONLY_ACTIONS.includes(a.kind));
+  if (local.length === 0) return item;
+  const kept = item.actions.filter((a) => !DASHBOARD_LOCAL_ONLY_ACTIONS.includes(a.kind));
+  const primary = kept.some((a) => a.primary);
+  const actions = kept.map((a, i) => ({ ...a, primary: primary ? a.primary : i === 0 }));
+  const names = local.map((a) => a.label).join(", ");
+  return {
+    ...item,
+    actions,
+    note: `${names} is done on the computer running the app, not from this device.`,
+  };
 }

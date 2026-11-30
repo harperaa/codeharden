@@ -15,7 +15,17 @@ export const SENSITIVE_AREAS: ReadonlyArray<{ id: string; label: string; globs: 
   {
     id: "security",
     label: "Security checks",
-    globs: ["**/policy/**", "**/*security*", "**/redact*", "**/*risk*.ts", "**/content-security*"],
+    // A name pattern matches a file's base name only (`*` never crosses `/`), so each one has
+    // its folder form too: `src/security/check.ts` is as sensitive as `src/security.ts`.
+    globs: [
+      "**/policy/**",
+      "**/*security*",
+      "**/*security*/**",
+      "**/redact*",
+      "**/redact*/**",
+      "**/*risk*.ts",
+      "**/content-security*",
+    ],
   },
   {
     id: "auth",
@@ -28,11 +38,17 @@ export const SENSITIVE_AREAS: ReadonlyArray<{ id: string; label: string; globs: 
       "**/*-auth*",
       "**/*_auth*",
       "**/oauth*",
+      "**/oauth*/**",
       "**/*token*",
+      "**/*token*/**",
       "**/*secret*",
+      "**/*secret*/**",
       "**/*keychain*",
+      "**/*keychain*/**",
       "**/*credential*",
+      "**/*credential*/**",
       "**/*password*",
+      "**/*password*/**",
     ],
   },
   {

@@ -45,11 +45,23 @@ export function confidenceFactors(f: PrFacts): DashboardScoreFactor[] {
     }
   };
   const c = f.shown.checks;
+  const skipped = c.skipped ?? 0;
   if (c.failed > 0) add("checks_failed", `${c.failed} of ${c.total} checks failed`, -30);
-  else if (c.total === 0) add("checks_none", "No checks ran", -10);
   else if (c.pending > 0)
     add("checks_pending", `${c.pending} of ${c.total} checks still running`, 0);
-  else add("checks_passed", `${c.passed} of ${c.total} checks passed`, 25);
+  else if (c.passed === 0)
+    // Skipped and neutral checks verified nothing: no pass, as if none ran.
+    add(
+      "checks_none",
+      c.total === 0 ? "No checks ran" : `No check passed (${skipped} skipped or neutral)`,
+      -10,
+    );
+  else
+    add(
+      "checks_passed",
+      `${c.passed} of ${c.total} checks passed${skipped ? ` (${skipped} skipped or neutral)` : ""}`,
+      25,
+    );
 
   if (f.shown.reviewDecision === "changes_requested")
     add("review_changes", "Changes requested", -30);
@@ -172,8 +184,8 @@ export const CAPS: readonly Cap[] = [
   },
   {
     id: "checks_missing",
-    label: "No checks ran, or checks still running",
-    when: (f) => f.shown.checks.total === 0 || f.shown.checks.pending > 0,
+    label: "No check passed, or checks still running",
+    when: (f) => f.shown.checks.passed === 0 || f.shown.checks.pending > 0,
     confidence: 40,
   },
   {

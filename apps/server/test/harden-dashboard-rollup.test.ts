@@ -11,6 +11,7 @@ import {
   project,
   questionItem,
   session,
+  withFiles,
 } from "./support/dashboard-env";
 
 let env: DashboardEnv;
@@ -59,6 +60,7 @@ describe("dashboard rollup: sources", () => {
         ],
       }),
     );
+    await withFiles(env, "p1", 12);
     const r = await rollup();
     const prs = r.items.filter((i) => i.pr?.number === 12);
     expect(prs).toHaveLength(1);
@@ -167,7 +169,9 @@ describe("dashboard rollup: sources", () => {
       needsYou: false,
       priority: "low",
     });
-    expect(r.projects[0]?.stats).toMatchObject({ blockers: 3, failures: 1, needsYou: 2 });
+    // The factory stop is a Blocker; the spec and the held issue are Held, so Blockers never
+    // exceed Needs you.
+    expect(r.projects[0]?.stats).toMatchObject({ blockers: 1, held: 2, failures: 1, needsYou: 2 });
     expect(await env.service.count()).toEqual({ needsYou: 2, total: 3 });
   });
 

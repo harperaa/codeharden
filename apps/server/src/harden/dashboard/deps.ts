@@ -2,6 +2,7 @@ import type {
   FactoryHeldIssue,
   FactoryNeedKind,
   GitHubIssueRef,
+  GithubIssue,
   GithubPr,
   GithubPrFile,
   HardenBackendSpend,
@@ -39,11 +40,16 @@ export interface DashboardDeps {
   transcriptItem(sessionId: string, itemId: string): Item | null;
   /** The GitHub login the app uses (cached by the factory); null when unknown. */
   viewerLogin(): Promise<string | null>;
-  /** A pull request's changed files at its current head (one GitHub read, cached by head). */
+  /**
+   * A pull request's changed files at its current head (one GitHub read, cached by head), and
+   * its labels (null when they couldn't be read).
+   */
   prFiles(
     projectId: string,
     number: number,
-  ): Promise<{ headSha: string | null; files: GithubPrFile[] }>;
+  ): Promise<{ headSha: string | null; files: GithubPrFile[]; labels: string[] | null }>;
+  /** A project's open issues from the `github_issues` projection (no GitHub call). */
+  openIssues(projectId: string): GithubIssue[];
   /** A one-shot answer from the utility model; null when none answered. */
   complete(job: string, system: string, prompt: string): Promise<string | null>;
   /** Whether a provider that can run one-shots is connected now. */
@@ -157,9 +163,14 @@ export interface HistoryEventRow {
   prProjectId: string | null;
   prNumber: number | null;
   prState: string | null;
-  /** `github.synced`: the project and its open pull request numbers. */
+  /** `github.synced`: the project, its open pull request numbers and open issue numbers. */
   syncedProjectId: string | null;
   syncedOpen: number[] | null;
+  syncedIssuesOpen?: number[] | null;
+  /** `issue.*`: the issue's project, number and state. */
+  issueProjectId?: string | null;
+  issueNumber?: number | null;
+  issueState?: string | null;
   /** `inbox.*`: the item. */
   inboxId: string | null;
   inboxKind: string | null;

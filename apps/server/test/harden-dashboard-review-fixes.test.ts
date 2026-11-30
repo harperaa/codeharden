@@ -11,6 +11,7 @@ import {
   pr,
   questionItem,
   session,
+  withFiles,
 } from "./support/dashboard-env";
 
 /** Regressions for the first review of the Dashboard (PR #71). */
@@ -163,13 +164,20 @@ describe("dashboard review fixes", () => {
       }),
       pr("p1", 2, { mergeable: "unknown" }),
     ]);
+    await withFiles(env, "p1", 1);
+    await withFiles(env, "p1", 2);
     const r = await rollup();
     for (const item of r.items) {
       expect(item.state).toBe("waiting");
       expect(item.needsYou).toBe(true);
-      expect(item.actions[0]?.kind).toBe("open");
-      expect(item.actions.map((a) => a.kind)).toContain("merge");
     }
+    const kinds = (n: number) =>
+      r.items.find((i) => i.pr?.number === n)?.actions.map((a) => a.kind);
+    // No check ran: the missing-checks cap applies, so no Merge here at all, and the row says why.
+    expect(kinds(1)).not.toContain("merge");
+    expect(r.items.find((i) => i.pr?.number === 1)?.note).toMatch(/no check passed/i);
+    // Checks passed, GitHub just hasn't said: Merge stays on offer (GitHub refuses a conflict).
+    expect(kinds(2)).toContain("merge");
     expect(r.projects[0]?.stats.ready).toBe(0);
   });
 

@@ -94,11 +94,17 @@ export function dashboardBandWord(kind: DashboardScoreKind, value: number): stri
 // ---------------------------------------------------------------- the trend
 
 /** What the trend strip counts. */
-export const DashboardMeasure = z.enum(["openPrs", "blockers", "questions", "approvals"]);
+export const DashboardMeasure = z.enum(["openPrs", "issues", "blockers", "questions", "approvals"]);
 export type DashboardMeasure = z.infer<typeof DashboardMeasure>;
 
+/**
+ * One definition per measure, the same on derived and snapshot days (both read only what the
+ * event log can tell): open pull requests that aren't drafts, open GitHub issues, inbox items
+ * that block (`inboxMeasure`), open questions and open approvals.
+ */
 export const DASHBOARD_MEASURE_LABELS: Record<DashboardMeasure, string> = {
   openPrs: "Open PRs",
+  issues: "Open issues",
   blockers: "Blockers",
   questions: "Questions",
   approvals: "Approvals",
@@ -129,7 +135,7 @@ export type DashboardSeries = z.infer<typeof DashboardSeries>;
 export const DashboardHistory = z.object({
   days: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
   series: z.array(DashboardSeries),
-  /** The first day a snapshot was recorded (factory stops and held issues count from then). */
+  /** The first day a snapshot was recorded. */
   firstSnapshotDay: z.string().nullable(),
   generatedAt: Timestamp,
 });

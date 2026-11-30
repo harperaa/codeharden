@@ -4,7 +4,10 @@ import {
   type DashboardHistoryDays,
   type DashboardMeasure,
   type DashboardSeries,
+  type GithubIssue,
+  type GithubPr,
   INBOX_ANSWER_KINDS,
+  type InboxItem,
   type Project,
 } from "@codeden/contracts";
 import { localDay } from "../../services/factory/policy";
@@ -12,21 +15,31 @@ import type { DashboardDeps, HistoryEventRow } from "./deps";
 import type { DashboardCounts, DashboardStore } from "./store";
 
 /**
- * The trend (`docs/codeharden-dashboard.md`, "History and storage"). Open pull requests,
- * questions, approvals and inbox blockers are replayed from the event log, the end of each local
- * day kept; snapshots of the whole rollup are stored from the first time it is computed. A day
- * with a snapshot uses it, a day after the first event uses the replay, and anything else is a
- * gap: nothing is drawn that wasn't known.
+ * The trend (`docs/codeharden-dashboard.md`, "History and storage"). One definition per measure,
+ * the same on every day: open pull requests that aren't drafts, open GitHub issues, inbox items
+ * that block, open questions and open approvals. The event log can tell all of them, so past days
+ * are replayed from it; a snapshot of the same counts is stored whenever the rollup is computed,
+ * and a day with one uses it. A day with neither is a gap: nothing is drawn that wasn't known.
+ * (The page's own Blockers figure also counts factory stops, held issues and sandbox rows; the
+ * trend's doesn't, so a day never changes meaning with where its count came from.)
  */
 
 /** How often unchanged counts are stored again at most (changed counts or a new day: at once). */
 export const SNAPSHOT_EVERY_MS = 15 * 60_000;
-const BATCH = 5_000;
-const MEASURES: readonly DashboardMeasure[] = ["openPrs", "blockers", "questions", "approvals"];
+/** Events replayed per step; the replay yields to other work between steps. */
+export const REPLAY_BATCH = 2_000;
+const MEASURES: readonly DashboardMeasure[] = [
+  "openPrs",
+  "issues",
+  "blockers",
+  "questions",
+  "approvals",
+];
+type Counted = Exclude<DashboardMeasure, "issues" | "openPrs">;
 
 interface OpenInbox {
   projectId: string;
-  measure: DashboardMeasure;
+  measure: Counted;
 }
 
 /**
@@ -35,7 +48,7 @@ interface OpenInbox {
  */
 export function inboxMeasure(
   row: Pick<HistoryEventRow, "inboxKind" | "inboxNotify" | "inboxPriority">,
-): DashboardMeasure | null {
+): Counted | null {
   const kind = row.inboxKind ?? "";
   if (kind === "question") return "questions";
   if (kind === "approval") return "approvals";
@@ -48,6 +61,31 @@ export function inboxMeasure(
   return row.inboxPriority === "high" && acts ? "blockers" : null;
 }
 
+/** Today's counts of one project, by the same definitions the replay uses. */
+export function trendCounts(input: {
+  prs: readonly GithubPr[];
+  issues: readonly GithubIssue[];
+  inbox: readonly InboxItem[];
+}): DashboardCounts {
+  const counts: DashboardCounts = {
+    openPrs: input.prs.filter((p) => p.state === "open").length,
+    issues: input.issues.filter((i) => i.state === "open").length,
+    blockers: 0,
+    questions: 0,
+    approvals: 0,
+  };
+  for (const item of input.inbox) {
+    if (item.status !== "open") continue;
+    const m = inboxMeasure({
+      inboxKind: item.kind,
+      inboxNotify: item.notify,
+      inboxPriority: item.priority,
+    });
+    if (m) counts[m]++;
+  }
+  return counts;
+}
+
 /** Local days ending today, oldest first. */
 export function lastDays(now: Date, days: number): string[] {
   const out: string[] = [];
@@ -58,19 +96,25 @@ export function lastDays(now: Date, days: number): string[] {
   return out;
 }
 
+const yieldNow = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 export class DashboardTrend {
   private seq = 0;
   /** Open pull request numbers per project, from its first `github.synced` on. */
   private readonly prs = new Map<string, Set<number>>();
+  /** Open issue numbers per project, from its first `github.synced` on. */
+  private readonly issues = new Map<string, Set<number>>();
   private readonly inbox = new Map<string, OpenInbox>();
   private firstInboxDay: string | null = null;
   private readonly prSince = new Map<string, string>();
+  private readonly issueSince = new Map<string, string>();
   /** The counts at the end of each day that had events, per project. */
   private readonly ends = new Map<string, Map<string, DashboardCounts>>();
   private day: string | null = null;
   private lastSnapshotAt: number | null = null;
   private lastSnapshotDay: string | null = null;
   private lastSnapshotKey: string | null = null;
+  private replaying: Promise<void> | null = null;
 
   constructor(
     private readonly deps: DashboardDeps,
@@ -78,8 +122,8 @@ export class DashboardTrend {
   ) {}
 
   /**
-   * Store a snapshot of the rollup's counts for today: at once when they changed or the day
-   * did, and otherwise at most every `SNAPSHOT_EVERY_MS`, so today's point is never stale.
+   * Store a snapshot of today's counts: at once when they changed or the day did, and otherwise
+   * at most every `SNAPSHOT_EVERY_MS`, so today's point is never stale.
    */
   recordSnapshot(rows: Array<{ projectId: string; counts: DashboardCounts }>): boolean {
     const now = this.deps.now();
@@ -98,8 +142,33 @@ export class DashboardTrend {
     return true;
   }
 
-  history(days: DashboardHistoryDays, projects: readonly Project[]): DashboardHistory {
-    this.replay();
+  /**
+   * Replay the events not seen yet, `REPLAY_BATCH` at a time, yielding between batches so a long
+   * log never holds the server up. Concurrent callers share one replay. Started in the
+   * background when the server starts, so the first trend request usually finds it done.
+   */
+  catchUp(): Promise<void> {
+    if (this.replaying) return this.replaying;
+    this.replaying = (async () => {
+      try {
+        for (;;) {
+          const rows = this.deps.historyEvents(this.seq, REPLAY_BATCH);
+          for (const row of rows) this.apply(row);
+          if (rows.length < REPLAY_BATCH) return;
+          await yieldNow();
+        }
+      } finally {
+        this.replaying = null;
+      }
+    })();
+    return this.replaying;
+  }
+
+  async history(
+    days: DashboardHistoryDays,
+    projects: readonly Project[],
+  ): Promise<DashboardHistory> {
+    await this.catchUp();
     const now = this.deps.now();
     const range = lastDays(now, days);
     const today = localDay(now);
@@ -122,9 +191,12 @@ export class DashboardTrend {
           snap || day < born
             ? null
             : day === today
-              ? this.current(project)
+              ? this.endOf(today, project)
               : this.endOf(day, project);
-        for (const m of MEASURES) values[m].push(snap ? snap.counts[m] : (derived?.[m] ?? null));
+        for (const m of MEASURES) {
+          const fromSnap = snap ? (snap.counts[m] ?? null) : null;
+          values[m].push(snap ? fromSnap : (derived?.[m] ?? null));
+        }
         sources.push(
           snap
             ? "snapshot"
@@ -138,15 +210,6 @@ export class DashboardTrend {
     return { days: range, series, firstSnapshotDay, generatedAt: now.toISOString() };
   }
 
-  /** Replay events not seen yet. */
-  private replay(): void {
-    for (;;) {
-      const rows = this.deps.historyEvents(this.seq, BATCH);
-      for (const row of rows) this.apply(row);
-      if (rows.length < BATCH) return;
-    }
-  }
-
   private apply(row: HistoryEventRow): void {
     this.seq = row.seq;
     // The log is in order; a clock that stepped back never reopens a closed day.
@@ -155,8 +218,20 @@ export class DashboardTrend {
     if (this.day !== null && day > this.day) this.closeDay(this.day);
     this.day = day;
     if (row.type === "github.synced" && row.syncedProjectId) {
-      this.prs.set(row.syncedProjectId, new Set(row.syncedOpen ?? []));
-      if (!this.prSince.has(row.syncedProjectId)) this.prSince.set(row.syncedProjectId, day);
+      const id = row.syncedProjectId;
+      this.prs.set(id, new Set(row.syncedOpen ?? []));
+      if (!this.prSince.has(id)) this.prSince.set(id, day);
+      if (row.syncedIssuesOpen) {
+        this.issues.set(id, new Set(row.syncedIssuesOpen));
+        if (!this.issueSince.has(id)) this.issueSince.set(id, day);
+      }
+      return;
+    }
+    if (row.type.startsWith("issue.")) {
+      const open = row.issueProjectId ? this.issues.get(row.issueProjectId) : undefined;
+      if (!open || row.issueNumber === null || row.issueNumber === undefined) return;
+      if (row.issueState === "open") open.add(row.issueNumber);
+      else open.delete(row.issueNumber);
       return;
     }
     if (row.type.startsWith("pr.") || row.type === "review.submitted") {
@@ -180,48 +255,56 @@ export class DashboardTrend {
   /** Keep every project's counts at the end of a day that had events. */
   private closeDay(day: string): void {
     const ends = new Map<string, DashboardCounts>();
-    const ids = new Set([...this.prs.keys(), ...[...this.inbox.values()].map((i) => i.projectId)]);
-    for (const id of ids) ends.set(id, this.countsOf(id, true));
+    const ids = new Set([
+      ...this.prs.keys(),
+      ...this.issues.keys(),
+      ...[...this.inbox.values()].map((i) => i.projectId),
+    ]);
+    for (const id of ids) ends.set(id, this.countsOf(id));
     this.ends.set(day, ends);
   }
 
-  private countsOf(projectId: string, githubKnown: boolean): DashboardCounts {
-    const counts: DashboardCounts = { openPrs: 0, blockers: 0, questions: 0, approvals: 0 };
-    counts.openPrs = githubKnown ? (this.prs.get(projectId)?.size ?? 0) : 0;
+  private countsOf(projectId: string): DashboardCounts {
+    const counts: DashboardCounts = {
+      openPrs: this.prs.get(projectId)?.size ?? 0,
+      issues: this.issues.get(projectId)?.size ?? 0,
+      blockers: 0,
+      questions: 0,
+      approvals: 0,
+    };
     for (const item of this.inbox.values())
       if (item.projectId === projectId) counts[item.measure]++;
     return counts;
   }
 
-  /** What is known for a project at the end of a past day; null measures are unknown. */
+  /** What is known for a project at the end of a day; null measures are unknown. */
   private endOf(day: string, project: Project): Record<DashboardMeasure, number | null> | null {
     const inboxKnown = this.firstInboxDay !== null && day >= this.firstInboxDay;
     const prSince = this.prSince.get(project.id);
+    const issueSince = this.issueSince.get(project.id);
     const prsKnown =
       project.kind === "local" ? inboxKnown : prSince !== undefined && day >= prSince;
-    if (!inboxKnown && !prsKnown) return null;
+    const issuesKnown = project.kind !== "local" && issueSince !== undefined && day >= issueSince;
+    if (!inboxKnown && !prsKnown && !issuesKnown) return null;
     // The latest day with events at or before this one carries forward.
     let found: DashboardCounts | null = null;
     let foundDay = "";
     for (const [d, ends] of this.ends) {
       if (d <= day && d >= foundDay) {
         foundDay = d;
-        found = ends.get(project.id) ?? { openPrs: 0, blockers: 0, questions: 0, approvals: 0 };
+        found = ends.get(project.id) ?? null;
       }
     }
     if (this.day !== null && this.day <= day && foundDay < this.day) {
-      found = this.countsOf(project.id, true);
+      found = this.countsOf(project.id);
     }
-    const c = found ?? { openPrs: 0, blockers: 0, questions: 0, approvals: 0 };
+    const c = found ?? { openPrs: 0, issues: 0, blockers: 0, questions: 0, approvals: 0 };
     return {
       openPrs: prsKnown ? c.openPrs : null,
+      issues: issuesKnown ? (c.issues ?? 0) : null,
       blockers: inboxKnown ? c.blockers : null,
       questions: inboxKnown ? c.questions : null,
       approvals: inboxKnown ? c.approvals : null,
     };
-  }
-
-  private current(project: Project): Record<DashboardMeasure, number | null> | null {
-    return this.endOf(localDay(this.deps.now()), project);
   }
 }

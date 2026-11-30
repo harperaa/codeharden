@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
-import { DashboardMeasure, DashboardSettings, DashboardSummary } from "@codeden/contracts";
+import { DashboardSettings, DashboardSummary } from "@codeden/contracts";
 import { z } from "zod";
 import { writeJsonFile } from "../../json-file";
 
@@ -36,10 +36,23 @@ const StoredFiles = z.object({
   /** Every path the change touches (renames' old paths too), at most `FILE_PATHS_MAX`. */
   paths: z.array(z.string()),
   truncated: z.boolean(),
+  /**
+   * The pull request's labels when its files were read (a `sync-*` label marks an upstream
+   * sync); absent when they couldn't be read.
+   */
+  labels: z.array(z.string().max(100)).max(100).optional(),
 });
 export type StoredFiles = z.infer<typeof StoredFiles>;
 
-const Counts = z.record(DashboardMeasure, z.int().nonnegative());
+const n = z.int().nonnegative();
+/** A day's counts; `issues` is absent from snapshots stored before it was counted (a gap). */
+const Counts = z.object({
+  openPrs: n,
+  blockers: n,
+  questions: n,
+  approvals: n,
+  issues: n.optional(),
+});
 export type DashboardCounts = z.infer<typeof Counts>;
 
 const StoredSnapshot = z.object({

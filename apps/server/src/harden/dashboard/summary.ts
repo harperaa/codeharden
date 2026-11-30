@@ -68,8 +68,10 @@ const Reply = z.object({
   risk: text(400),
   confidence: text(400),
   concerns: text(400),
-  confidenceDelta: z.unknown(),
-  riskDelta: z.unknown(),
+  // Optional: a reply without them (an item that isn't a merge) is still a brief, with no
+  // adjustment (`bandDelta` makes anything missing or odd 0).
+  confidenceDelta: z.unknown().optional(),
+  riskDelta: z.unknown().optional(),
   reasons: text(600),
 });
 
@@ -113,19 +115,23 @@ export function prFactsSummary(
   f: PrFacts,
   scores: { confidence: number; risk: number },
   title: string,
+  issue: { number: number; title: string | null } | null = null,
 ): DashboardSummary {
   const s = f.shown;
   // Branch, check, author and path names are written by other people: redacted, and every field
   // kept within the contract's lengths.
   const r = (text: string) => redactSecrets(text);
+  const failing = r(s.failingChecks.slice(0, 3).join(", ")) || "unnamed";
   const checks =
     s.checks.total === 0
       ? "no checks ran"
       : s.checks.failed > 0
-        ? `${s.checks.failed} of ${s.checks.total} checks failed (${r(s.failingChecks.slice(0, 3).join(", ")) || "unnamed"})`
+        ? `${s.checks.failed} of ${s.checks.total} checks failed (${failing})`
         : s.checks.pending > 0
           ? `${s.checks.pending} of ${s.checks.total} checks are still running`
-          : `all ${s.checks.total} checks passed`;
+          : s.checks.passed === 0
+            ? `no check passed (${s.checks.skipped ?? 0} skipped or neutral)`
+            : `${s.checks.passed} of ${s.checks.total} checks passed`;
   const review =
     s.reviewDecision === "changes_requested"
       ? "changes were requested"
@@ -144,7 +150,12 @@ export function prFactsSummary(
   return {
     source: "facts",
     text: [lead, `It changes ${size}.`, merge].filter(Boolean).join(" ").slice(0, 1200),
-    objective: cut(`Merge ${r(s.headBranch)} into ${r(s.baseBranch)}.`),
+    // What the change is for, in its own and its issue's words (not "merge branch X").
+    objective: cut(
+      issue
+        ? `${r(title)}: closes #${issue.number}${issue.title ? ` (${r(issue.title)})` : ""}.`
+        : `${r(title)}.`,
+    ),
     impact: cut(
       s.sensitive.length
         ? `Touches ${s.sensitive.join(", ")}.`
@@ -156,11 +167,22 @@ export function prFactsSummary(
       `Risk ${scores.risk}/100${s.protectedPaths.length ? `; it changes protected paths (${r(s.protectedPaths.slice(0, 3).join(", "))})` : ""}.`,
     ),
     confidence: cut(`Merge confidence ${scores.confidence}/100: ${checks}.`),
+    // Every concern the facts show, most serious first.
     concerns: cut(
       [
-        f.trustedAuthor ? "" : "The author is not trusted.",
+        s.checks.failed > 0 ? `Failing: ${failing}.` : "",
+        s.protectedPaths.length
+          ? `Changes protected paths: ${r(s.protectedPaths.slice(0, 3).join(", "))}.`
+          : "",
+        s.sensitive.length ? `Touches ${s.sensitive.join(", ")}.` : "",
+        s.mergeable === "conflicting" ? "Conflicts with its base." : "",
+        s.reviewDecision === "changes_requested" ? "Changes were requested." : "",
+        f.trustedAuthor ? "" : `The author (${r(s.author ?? "unknown")}) is not trusted.`,
         f.held ? "A linked issue is on hold." : "",
         f.filesRead && f.source > 0 && f.tests === 0 ? "Source changes come without tests." : "",
+        s.checks.total > 0 && s.checks.passed === 0 && s.checks.pending === 0
+          ? "No check passed."
+          : "",
       ]
         .filter(Boolean)
         .join(" ") || "None found in the facts.",

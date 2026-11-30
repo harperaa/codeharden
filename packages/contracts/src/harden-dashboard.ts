@@ -140,7 +140,16 @@ export const DashboardPrFacts = z.object({
   baseBranch: z.string(),
   author: z.string().nullable(),
   draft: z.boolean(),
-  checks: GithubChecksSummary.pick({ total: true, passed: true, failed: true, pending: true }),
+  /**
+   * The head's checks as the dashboard counts them: `passed` is real successes only; skipped and
+   * neutral ones (`skipped`) are neither passed nor failed, so they never make a pull request Ready.
+   */
+  checks: GithubChecksSummary.pick({
+    total: true,
+    passed: true,
+    failed: true,
+    pending: true,
+  }).extend({ skipped: z.int().nonnegative().optional() }),
   /** The names of the checks that failed. */
   failingChecks: z.array(z.string()).max(20),
   reviewDecision: ReviewDecision,
@@ -156,6 +165,11 @@ export const DashboardPrFacts = z.object({
   /** Protected paths it changes (at most 10 listed). */
   protectedPaths: z.array(z.string()).max(10),
   openedAt: Timestamp.nullable(),
+  /**
+   * A hash of what a merge is decided on (head, checks, review, mergeability, the scores' head).
+   * A merge sends the one the person saw; the server refuses it (`state_changed`) when it differs.
+   */
+  fingerprint: z.string().min(1).max(64),
 });
 export type DashboardPrFacts = z.infer<typeof DashboardPrFacts>;
 
@@ -235,6 +249,11 @@ export const DashboardItem = z.object({
   assessment: DashboardAssessment,
   /** A model brief is on its way; the page asks again shortly. */
   pending: z.boolean(),
+  /**
+   * Why an action the person might expect isn't offered here ("Merge isn't offered here: a check
+   * failed"; "Revoke link is on the computer running the app"), shown on the row.
+   */
+  note: z.string().max(400).nullable().optional(),
   refs: z.object({
     inboxItemId: Id.nullable(),
     factoryItemId: Id.nullable(),
@@ -262,19 +281,28 @@ export const DashboardProjectStats = z.object({
   approvals: z.int().nonnegative(),
   failures: z.int().nonnegative(),
   needsYou: z.int().nonnegative(),
+  /**
+   * Held: issues held out of the factory and specs waiting for approval (a person's choice or a
+   * planned stop, not something broken), kept apart from Blockers.
+   */
+  held: z.int().nonnegative(),
+  /** The project's open GitHub issues the app knows (`DashboardProjectLine.issues`). */
+  issues: z.int().nonnegative(),
 });
 export type DashboardProjectStats = z.infer<typeof DashboardProjectStats>;
 export type DashboardStatKey = keyof DashboardProjectStats;
 
+/** Held kinds: shown as "Held", never as Blockers. */
+const HELD_KINDS: ReadonlySet<DashboardItemKind> = new Set(["held_issue", "spec"]);
+
+/** Blocker kinds: a Blocker only while it waits on a person, so Blockers never exceed Needs you. */
 const BLOCKER_KINDS: ReadonlySet<DashboardItemKind> = new Set([
   "failed_run",
   "factory_stopped",
-  "spec",
   "setup_change",
   "conflict",
   "triage",
   "blocker",
-  "held_issue",
   "security_hold",
   "sandbox_must_stop",
   "sandbox_kept",
@@ -287,8 +315,8 @@ const BLOCKER_KINDS: ReadonlySet<DashboardItemKind> = new Set([
  */
 export function dashboardStatsOf(
   item: Pick<DashboardItem, "kind" | "state" | "needsYou">,
-): Exclude<DashboardStatKey, "running">[] {
-  const out: Exclude<DashboardStatKey, "running">[] = [];
+): Exclude<DashboardStatKey, "running" | "issues">[] {
+  const out: Exclude<DashboardStatKey, "running" | "issues">[] = [];
   const pr = item.kind === "pull_request" || item.kind === "sync_pull_request";
   if (pr) out.push("openPrs");
   if (pr && item.state === "ready") out.push("ready");
@@ -298,7 +326,8 @@ export function dashboardStatsOf(
   ) {
     out.push("failing");
   }
-  if (BLOCKER_KINDS.has(item.kind)) out.push("blockers");
+  if (BLOCKER_KINDS.has(item.kind) && item.needsYou) out.push("blockers");
+  if (HELD_KINDS.has(item.kind)) out.push("held");
   if (item.kind === "question") out.push("questions");
   if (item.kind === "approval") out.push("approvals");
   if (item.kind === "failed_run" || item.kind === "factory_stopped") out.push("failures");
@@ -306,10 +335,24 @@ export function dashboardStatsOf(
   return out;
 }
 
+/** One open GitHub issue on a project line, from the app's own sync (redacted title). */
+export const DashboardIssue = z.object({
+  number: z.int().positive(),
+  title: z.string().max(400),
+  url: z.url({ protocol: /^https?$/ }),
+  updatedAt: Timestamp,
+});
+export type DashboardIssue = z.infer<typeof DashboardIssue>;
+
+/** At most this many open issues are listed on a line (`stats.issues` counts them all). */
+export const DASHBOARD_LINE_ISSUES_MAX = 50;
+
 export const DashboardProjectLine = z.object({
   projectId: Id,
   name: z.string(),
   stats: DashboardProjectStats,
+  /** Its open issues, most recently updated first, for the "Open issues" figure's list. */
+  issues: z.array(DashboardIssue).max(DASHBOARD_LINE_ISSUES_MAX),
 });
 export type DashboardProjectLine = z.infer<typeof DashboardProjectLine>;
 
@@ -347,6 +390,8 @@ export const DashboardActionRequest = z.object({
   action: DashboardActionKind,
   /** Merge: the head the person saw; a different head is refused. */
   head: z.string().min(7).max(64).optional(),
+  /** Merge: the facts' fingerprint the person saw (`DashboardPrFacts.fingerprint`). */
+  seen: z.string().min(1).max(64).optional(),
   /** Take the recommendation: the option the person saw; a different one is refused. */
   recommendation: z.string().max(300).optional(),
   /** Approve the spec: the version the person saw. */
@@ -370,6 +415,12 @@ export const DashboardActionRefusal = z.enum([
   "recommendation_changed",
   "spec_changed",
   "this_computer_only",
+  /** What a merge is decided on changed since the person looked (`seen`). */
+  "state_changed",
+  /** A merge with a failed or missing check, changes requested or conflicts. */
+  "merge_blocked",
+  "not_merged",
+  "not_deleted",
 ]);
 export type DashboardActionRefusal = z.infer<typeof DashboardActionRefusal>;
 

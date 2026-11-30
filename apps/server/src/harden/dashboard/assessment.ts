@@ -51,6 +51,7 @@ export function assess(input: {
           facts,
           { confidence: scores.confidence.value, risk: scores.risk.value },
           draft.title,
+          draft.issue ? { number: draft.issue.number, title: draft.issue.title ?? null } : null,
         ),
       head: facts.shown.headSha,
       computedAt,

@@ -9,13 +9,11 @@ import {
   type DashboardQuestionFacts,
   type DashboardRecommendation,
   hardenDocsUrl,
-  type Item,
-  redactSecrets,
-  type Session,
 } from "@codeden/contracts";
+import type { Draft } from "./draft";
 import type { PrFacts } from "./facts";
 import { prNeedsYou, prState } from "./facts";
-import type { Draft } from "./sources";
+import { mergeBlockers, mergeNote } from "./merge-rule";
 
 /**
  * A draft's state, need, priority, actions, links and question (`docs/codeharden-dashboard.md`,
@@ -31,6 +29,8 @@ export interface Shape {
   links: DashboardLink[];
   question: DashboardQuestionFacts | null;
   recommendation: DashboardRecommendation | null;
+  /** Why an expected action isn't offered (`DashboardItem.note`). */
+  note?: string | null;
 }
 
 const LABELS: Record<DashboardActionKind, string> = {
@@ -62,84 +62,31 @@ const CONFIRMS: ReadonlySet<DashboardActionKind> = new Set([
   "run_setup",
 ]);
 
-/** Actions in order; the first one marked primary is the row's button. */
+/**
+ * Actions in order; the first one marked primary is the row's button. `labels` renames one where
+ * the row needs other words ("Open pull request", "Open in Inbox").
+ */
 function actions(
   kinds: Array<DashboardActionKind | null | false>,
   primary: DashboardActionKind | null,
+  labels: Partial<Record<DashboardActionKind, string>> = {},
 ) {
   const seen = new Set<DashboardActionKind>();
   const out: DashboardAction[] = [];
   for (const kind of kinds) {
     if (!kind || seen.has(kind)) continue;
     seen.add(kind);
-    out.push({ kind, label: LABELS[kind], primary: kind === primary, confirm: CONFIRMS.has(kind) });
+    out.push({
+      kind,
+      label: labels[kind] ?? LABELS[kind],
+      primary: kind === primary,
+      confirm: CONFIRMS.has(kind),
+    });
   }
   return out.sort((a, b) => Number(b.primary) - Number(a.primary));
 }
 
-/** A question asking the owner to merge an upstream sync: answered in the inbox, never by a shortcut. */
-export function isSyncDecisionQuestion(text: string): boolean {
-  return /\bsync\b/i.test(text) && /\bmerge\b/i.test(text) && /#\d+/.test(text);
-}
-
-/** The question (or approval request) an inbox item mirrors, and the recommendation it carries. */
-export function questionOf(
-  draft: Draft,
-  item: Item | null,
-  asker: Session | null,
-): { question: DashboardQuestionFacts | null; recommendation: DashboardRecommendation | null } {
-  const role = asker?.role ?? "agent";
-  if (item?.kind === "approval_request") {
-    const text = [item.title, item.reason, item.command].filter(Boolean).join("\n");
-    return {
-      question: {
-        questionId: item.requestId,
-        text: redactSecrets(text).slice(0, 4000),
-        options: ["Allow once", "Deny"],
-        needsInbox: false,
-        fromRole: role,
-      },
-      recommendation: null,
-    };
-  }
-  if (item?.kind !== "user_question") return { question: null, recommendation: null };
-  const first = item.questions[0];
-  if (!first) return { question: null, recommendation: null };
-  const options = first.options.map((o) => redactSecrets(o.label).slice(0, 300));
-  const text = redactSecrets(first.question).slice(0, 4000);
-  const needsInbox = item.questions.length > 1 || first.multiSelect || options.length === 0;
-  const question = {
-    questionId: first.id,
-    text,
-    options: options.slice(0, 20),
-    needsInbox,
-    fromRole: role,
-  };
-  if (needsInbox || isSyncDecisionQuestion(text) || draft.kind !== "question") {
-    return { question, recommendation: null };
-  }
-  // The answer sent is the agent's own option. It is offered only when what is shown is exactly
-  // that option: one that redaction or the length limit would change is answered in the inbox.
-  const raw = first.options.map((o) => o.label);
-  const exact = (label: string | undefined) =>
-    label !== undefined && redactSecrets(label).slice(0, 300) === label ? label : null;
-  const marked = raw.find((o) => /\(recommended\)/i.test(o));
-  if (marked !== undefined) {
-    const labelled = exact(marked);
-    return {
-      question,
-      recommendation: labelled ? { questionId: first.id, option: labelled, why: "labelled" } : null,
-    };
-  }
-  const first0 = exact(raw[0]);
-  if ((role === "pm" || role === "orchestrator") && first0) {
-    return {
-      question,
-      recommendation: { questionId: first.id, option: first0, why: "first_option_from_manager" },
-    };
-  }
-  return { question, recommendation: null };
-}
+export { isSyncDecisionQuestion, questionOf } from "./questions";
 
 /** Where a sandbox's hold is lifted and its records repaired (this computer only). */
 export const SANDBOX_SETTINGS_PATH = "/settings/sandboxes";
@@ -210,6 +157,7 @@ export function prShape(
   facts: PrFacts | null,
   factoryWorking: boolean,
   syncQuestion: string | null,
+  securityHold = false,
 ): Shape {
   const need = draft.factory?.label ?? null;
   const factoryRetry = draft.factory?.need === "retry";
@@ -239,13 +187,11 @@ export function prShape(
       recommendation: null,
     };
   }
-  const mayMerge =
-    !facts.shown.draft && facts.shown.headSha !== null && facts.shown.mergeable !== "conflicting";
-  const primary: DashboardActionKind = factoryRetry
-    ? "retry"
-    : state === "ready" && mayMerge
-      ? "merge"
-      : "open";
+  // Merge only where no hard cap with teeth applies (`merge-rule.ts`); otherwise the row leads
+  // to the pull request and says why. The action route enforces the same, from the same item.
+  const blockers = mergeBlockers(facts, state, { securityHold });
+  const mayMerge = blockers.length === 0;
+  const primary: DashboardActionKind = factoryRetry ? "retry" : mayMerge ? "merge" : "open";
   return {
     state,
     needsYou,
@@ -255,17 +201,19 @@ export function prShape(
       (state === "ready"
         ? `Review and merge PR #${facts.shown.number}`
         : state === "waiting"
-          ? facts.shown.checks.total === 0
-            ? "No checks ran: review it yourself"
+          ? facts.shown.checks.passed === 0
+            ? "No check passed: review it yourself"
             : "GitHub hasn't said it merges cleanly yet"
           : null),
     actions: actions(
       [factoryRetry && "retry", mayMerge && "merge", "open", draft.inbox ? "dismiss" : null],
       primary,
+      { open: "Open pull request" },
     ),
     links: links(draft, null),
     question: null,
     recommendation: null,
+    note: mergeNote(blockers),
   };
 }
 
@@ -280,6 +228,7 @@ export function otherShape(
   draft: Draft,
   question: DashboardQuestionFacts | null,
   recommendation: DashboardRecommendation | null,
+  approval: { approve: boolean; deny: boolean } | null = null,
 ): Shape {
   const fromInbox = draft.inbox !== null;
   const unreadableRecord = draft.key.startsWith(SANDBOX_RECORDS_KEY);
@@ -302,13 +251,26 @@ export function otherShape(
           recommendation ? "take_recommendation" : "answer",
         ),
       };
-    case "approval":
+    case "approval": {
+      // Approve and Deny only for a plain command approval whose own options offer them; any
+      // other request (a file write, a link to open, a tool's input) is decided on the inbox's
+      // full card.
+      const approve = approval?.approve === true;
+      const deny = approval?.deny === true;
       return {
         ...base,
         state: "waiting",
-        need: "Approve or deny what the agent asks",
-        actions: actions(["approve", "deny", "answer", "open"], "approve"),
+        need: approve ? "Approve or deny what the agent asks" : "Decide it in the inbox",
+        actions: actions(
+          [approve && "approve", deny && "deny", "answer", "open"],
+          approve ? "approve" : "answer",
+          { answer: "Open in Inbox" },
+        ),
+        note: approve
+          ? null
+          : "Not approved from here: the request isn't a plain command, or its options don't offer Allow once.",
       };
+    }
     case "failed_run":
       return {
         ...base,

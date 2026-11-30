@@ -35,8 +35,19 @@ export function dashboardOf(s: AppServices): DashboardService {
  */
 export function hardenDashboardRoutes(s: AppServices) {
   const dashboard = () => dashboardOf(s);
+  // The trend's first replay of the event log runs in the background shortly after start, in
+  // steps that yield, so the first trend request doesn't replay the whole log itself.
+  setTimeout(() => {
+    void dashboard()
+      .trend.catchUp()
+      .catch((error: unknown) =>
+        console.warn(`[codeharden] dashboard: trend replay: ${(error as Error).message}`),
+      );
+  }, 5_000).unref?.();
   return new Hono()
-    .get("/", async (c) => c.json<DashboardRollup>(await dashboard().rollup()))
+    .get("/", async (c) =>
+      c.json<DashboardRollup>(await dashboard().rollup({ remote: isRemoteRequest(c) })),
+    )
     .get("/count", async (c) => c.json<DashboardCount>(await dashboard().count()))
     .get("/history", queryOf(DashboardHistoryQuery), async (c) =>
       c.json<DashboardHistory>(await dashboard().history(c.req.valid("query").days)),

@@ -120,8 +120,10 @@ describe("/api/harden/dashboard", () => {
       method: "POST",
       body: JSON.stringify({ itemId: "pr:p1:12", action: "merge", head: "f".repeat(40) }),
     });
+    // No GitHub sign-in here, so the author isn't trusted: Merge isn't offered for #12 at all
+    // (the server enforces the offer rule, not only the menu), whatever head is sent.
     expect(moved.status).toBe(409);
-    expect(await moved.json()).toMatchObject({ error: { code: "head_changed" } });
+    expect(await moved.json()).toMatchObject({ error: { code: "not_offered" } });
     const gone = await api("/actions", {
       method: "POST",
       body: JSON.stringify({ itemId: "pr:p1:99", action: "open" }),

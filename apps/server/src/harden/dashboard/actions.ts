@@ -52,6 +52,29 @@ export async function runAction(
           "head_changed",
         );
       }
+      // What the merge was decided on (checks, review, mergeability) must be what the person
+      // saw: a check that went red or a review asking for changes at the same head stops it.
+      if (!req.seen || req.seen !== pr.fingerprint) {
+        throw conflict(
+          `PR #${pr.number} changed since you looked (its checks, reviews or mergeability). Nothing was merged; look again.`,
+          "state_changed",
+        );
+      }
+      // Never merged from here with a failed or missing check, changes requested or conflicts,
+      // whatever the page offered.
+      const why =
+        pr.checks.failed > 0
+          ? "a check failed"
+          : pr.checks.passed === 0 || pr.checks.pending > 0
+            ? "no check has passed, or checks are still running"
+            : pr.reviewDecision === "changes_requested"
+              ? "changes were requested"
+              : pr.mergeable === "conflicting"
+                ? "it conflicts with its base"
+                : null;
+      if (why) {
+        throw conflict(`PR #${pr.number} isn't merged from here: ${why}.`, "merge_blocked");
+      }
       // GitHub refuses too when the head moved after this check (`sha`).
       const res = await act.merge(item.projectId, pr.number, req.head);
       if (!res.merged) throw conflict("GitHub did not merge the pull request.", "not_merged");

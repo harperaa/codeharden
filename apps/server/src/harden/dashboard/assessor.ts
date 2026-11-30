@@ -211,7 +211,7 @@ export class Assessor {
 
   private async readFiles(job: FileJob): Promise<void> {
     try {
-      const { headSha, files } = await this.deps.prFiles(job.projectId, job.number);
+      const { headSha, files, labels } = await this.deps.prFiles(job.projectId, job.number);
       if (headSha !== job.head) {
         // Pushed since it was queued: these files belong to another head. The next rollup
         // sees the new head in the projection and asks for its files.
@@ -221,6 +221,7 @@ export class Assessor {
       this.store.putFiles(job.key, {
         at: this.deps.now().toISOString(),
         ...changedPathsOf(files),
+        ...(labels ? { labels } : {}),
       });
     } catch (error) {
       this.deps.log(`couldn't read the files of #${job.number}: ${(error as Error).message}`);

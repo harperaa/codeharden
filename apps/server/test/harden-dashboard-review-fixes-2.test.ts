@@ -86,17 +86,6 @@ describe("dashboard second review fixes", () => {
     expect(h.series[0]?.values.questions.at(-1)).toBe(1);
   });
 
-  it("never snapshots a project whose factory state couldn't be read", async () => {
-    env.projects.push(project("p2"));
-    const read = env.deps.factory;
-    env.deps.factory = (id) => {
-      if (id === "p2") throw new Error("factory store unavailable");
-      return read(id);
-    };
-    await env.service.rollup();
-    expect(env.service.store.snapshots().map((s) => s.projectId)).toEqual(["p1"]);
-  });
-
   it("keeps no brief written before a Refresh, or after briefs were switched off", async () => {
     env.inbox.push(inboxItem("q1", { kind: "question" }), inboxItem("q2", { kind: "question" }));
     env.model = (prompt) => {
@@ -120,7 +109,7 @@ describe("dashboard second review fixes", () => {
     rmSync(env.file, { recursive: true });
   });
 
-  it("keeps today's counts fresh while a project's factory state can't be read", async () => {
+  it("keeps the trend's counts independent of factory state, so a snapshot never undercounts", async () => {
     env.now = new Date(2026, 10, 30, 10, 0);
     const at = env.now.toISOString();
     env.factory.set(
@@ -144,14 +133,18 @@ describe("dashboard second review fixes", () => {
       }),
     );
     env.inbox.push(inboxItem("q", { kind: "question" }));
-    await env.service.rollup(); // today's snapshot: one question, one blocker
+    const page = await env.service.rollup();
+    // The page's Blockers count the factory's stop; the trend's measures are what the event log
+    // can tell too (L6), so the stop isn't in the trend on any day.
+    expect(page.projects[0]?.stats.blockers).toBe(1);
+    expect(env.service.store.snapshots()[0]?.counts).toMatchObject({ questions: 1, blockers: 0 });
     env.inbox.splice(0, 1); // the question was answered
     env.deps.factory = () => {
       throw new Error("factory store unavailable");
     };
     const values = (await env.service.history(7)).series[0]?.values;
     expect(values?.questions.at(-1)).toBe(0);
-    expect(values?.blockers.at(-1)).toBe(1); // the factory's stop isn't forgotten
+    expect(values?.blockers.at(-1)).toBe(0);
   });
 
   it("keeps no brief that was being written when briefs were switched off and on again", async () => {

@@ -36,6 +36,10 @@ export const HISTORY_EVENT_TYPES = [
   "pr.checks_failed",
   "pr.review_requested",
   "review.submitted",
+  "issue.opened",
+  "issue.labeled",
+  "issue.updated",
+  "issue.commented",
   "inbox.created",
   "inbox.updated",
 ];
@@ -129,8 +133,11 @@ export function servicesDeps(s: AppServices): DashboardDeps {
       return {
         headSha: diff.headSha,
         files: diff.files.map(({ patch: _patch, ...file }) => file),
+        labels: await prLabels(s, projectId, number),
       };
     },
+    openIssues: (projectId) =>
+      ctx.github.isGithubProject(projectId) ? ctx.github.openIssues(projectId) : [],
     complete: (job, system, prompt) => s.utility.complete(job, system, prompt),
     modelAvailable: () => s.runner.isConnected() && s.runner.providers().length > 0,
     historyEvents: (afterSeq, limit) => historyRows(s, afterSeq, limit),
@@ -173,6 +180,27 @@ export function servicesDeps(s: AppServices): DashboardDeps {
   };
 }
 
+/**
+ * A pull request's labels (a `sync-*` label marks an upstream sync whatever its branch is
+ * called), read once per head with its files, in the background; null when they couldn't be.
+ */
+async function prLabels(s: AppServices, projectId: string, number: number) {
+  try {
+    const repo = s.github.githubRepo(projectId);
+    const res = await s.github.client.run((octokit) =>
+      octokit.rest.issues.listLabelsOnIssue({
+        owner: repo.owner,
+        repo: repo.repo,
+        issue_number: number,
+        per_page: 100,
+      }),
+    );
+    return res.data.map((l) => l.name).slice(0, 100);
+  } catch {
+    return null;
+  }
+}
+
 /** The trend's event rows, with SQLite reading only the fields it needs from each payload. */
 function historyRows(s: AppServices, afterSeq: number, limit: number): HistoryEventRow[] {
   // `mapWith` keeps drizzle from decoding the extracted text with the payload column's JSON reader.
@@ -195,6 +223,16 @@ function historyRows(s: AppServices, afterSeq: number, limit: number): HistoryEv
       >`case when ${events.type} = 'github.synced' then (select json_group_array(json_extract(value, '$.number')) from json_each(${events.payload}, '$.prs') where json_extract(value, '$.state') = 'open') end`.mapWith(
         text,
       ),
+      syncedIssues: sql<
+        string | null
+      >`case when ${events.type} = 'github.synced' then (select json_group_array(json_extract(value, '$.number')) from json_each(${events.payload}, '$.issues') where json_extract(value, '$.state') = 'open') end`.mapWith(
+        text,
+      ),
+      issueProjectId: field("$.issue.projectId"),
+      issueNumber: sql<number | null>`json_extract(${events.payload}, '$.issue.number')`.mapWith(
+        (value: unknown) => (value === null || value === undefined ? null : Number(value)),
+      ),
+      issueState: field("$.issue.state"),
       inboxId: field("$.item.id"),
       inboxKind: field("$.item.kind"),
       inboxStatus: field("$.item.status"),
@@ -207,8 +245,9 @@ function historyRows(s: AppServices, afterSeq: number, limit: number): HistoryEv
     .orderBy(asc(events.seq))
     .limit(limit)
     .all();
-  return rows.map(({ syncedPrs, ...row }) => ({
+  return rows.map(({ syncedPrs, syncedIssues, ...row }) => ({
     ...row,
     syncedOpen: syncedPrs ? (JSON.parse(syncedPrs) as number[]) : null,
+    syncedIssuesOpen: syncedIssues ? (JSON.parse(syncedIssues) as number[]) : null,
   }));
 }
