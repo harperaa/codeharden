@@ -368,6 +368,13 @@ const CALL_SITES = [
   ["packages/contracts/src/settings.ts", "the default of `providers.autoSwitchOnLimit` is the fork's, not upstream's `true`", /autoSwitchOnLimit: z\.boolean\(\)\.default\(HARDEN_AUTO_SWITCH_ON_LIMIT_DEFAULT\),/],
   ["apps/cli/src/update-command.ts", "the update command it prints, and the product's name in every message of the update command", "HARDEN_UPDATE_COMMAND", productNameOnlyByConstant],
   ["apps/cli/src/restart.ts", "the product's name in the messages of the restart into an updated version", productNameOnlyByConstant],
+  // --- the decision style: the PM's and the orchestrator's prompt get the fork's block, a setting in Settings › General
+  ["packages/contracts/src/index.ts", "exports the decision style setting", /export \* from "\.\/harden-decision-style"/],
+  ["packages/contracts/src/settings.ts", "the fork's own settings, the decision style among them", /harden: HardenSettings\.prefault\(\{\}\),/],
+  ["apps/server/src/services/sessions/launcher.ts", "the PM's and the orchestrator's system prompt get the decision style's block after upstream's role prompt", "withDecisionGuidance", /withDecisionGuidance\(\s*codedenSystemPrompt\(session, project\),\s*session\.role,\s*this\.deps\.decisionStyle\?\.\(\),?\s*\)/],
+  ["apps/server/src/services/container.ts", "the launcher reads the decision style from the settings", /decisionStyle: \(\) => opts\.settings\.get\(\)\.harden\.decisionStyle,/],
+  ["apps/server/src/services/harden/pm-guidance.ts", "the guidance itself, on unless Report everything is chosen", "PM_DECISION_GUIDANCE", "ORCHESTRATOR_DECISION_GUIDANCE", "withDecisionGuidance", /if \(style !== "resolve"\) return null;/],
+  ["apps/web/src/components/settings/sections-core.tsx", "the Decision style section in Settings › General", /<DecisionStyleSettingsSection \/>/],
   // --- the sandbox in Docker: one Docker is shared by every product on the machine
   ["apps/server/src/execution/docker/args.ts", "the sandbox image's name and the labels on images, containers and volumes", /`\$\{HARDEN_APP_SLUG\}-runner:\$\{version\}`/, /install: `\$\{HARDEN_APP_SLUG\}\.install`/, /build: `\$\{HARDEN_APP_SLUG\}\.build`/],
   ["apps/server/src/execution/docker/backend.ts", "the names of sandbox containers (and through them their volumes)", /`\$\{HARDEN_APP_SLUG\}-\$\{recordId\}`/],

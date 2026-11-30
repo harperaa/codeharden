@@ -44,6 +44,7 @@ export * from "./harden-brand";
 export * from "./harden-channel";
 export * from "./harden-dashboard";
 export * from "./harden-dashboard-scores";
+export * from "./harden-decision-style";
 export * from "./harden-defaults";
 export * from "./harden-handoff";
 export * from "./harden-mark";
