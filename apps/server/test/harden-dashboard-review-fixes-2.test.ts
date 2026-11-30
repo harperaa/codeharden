@@ -120,6 +120,52 @@ describe("dashboard second review fixes", () => {
     rmSync(env.file, { recursive: true });
   });
 
+  it("keeps today's counts fresh while a project's factory state can't be read", async () => {
+    env.now = new Date(2026, 10, 30, 10, 0);
+    const at = env.now.toISOString();
+    env.factory.set(
+      "p1",
+      factoryView({
+        needs: [
+          {
+            itemId: "f1",
+            title: "Stopped",
+            need: "retry_or_dismiss",
+            label: "Retry or dismiss",
+            prNumber: null,
+            issue: null,
+            sessionId: null,
+            createdAt: at,
+            updatedAt: at,
+            reason: null,
+            specVersion: null,
+          },
+        ],
+      }),
+    );
+    env.inbox.push(inboxItem("q", { kind: "question" }));
+    await env.service.rollup(); // today's snapshot: one question, one blocker
+    env.inbox.splice(0, 1); // the question was answered
+    env.deps.factory = () => {
+      throw new Error("factory store unavailable");
+    };
+    const values = (await env.service.history(7)).series[0]?.values;
+    expect(values?.questions.at(-1)).toBe(0);
+    expect(values?.blockers.at(-1)).toBe(1); // the factory's stop isn't forgotten
+  });
+
+  it("keeps no brief that was being written when briefs were switched off and on again", async () => {
+    env.inbox.push(inboxItem("q1", { kind: "question" }));
+    env.model = () => {
+      env.service.setSettings({ summaries: { enabled: false, dailyCap: 40 } });
+      env.service.setSettings({ summaries: { enabled: true, dailyCap: 40 } });
+      return modelReply();
+    };
+    await env.service.rollup();
+    await env.service.assessor.drain();
+    expect(env.service.store.assessment("inbox:q1")).toBeNull();
+  });
+
   it("asks a model again only after the pause, not before", async () => {
     env.model = null;
     env.inbox.push(inboxItem("q1", { kind: "question" }));

@@ -100,9 +100,12 @@ export class Assessor {
     return "available";
   }
 
-  /** Forget every queued brief (switched off). */
+  /**
+   * Switched off: every queued brief is forgotten, and one being written isn't kept, even when
+   * briefs are switched on again before it finishes.
+   */
   clearBriefs(): void {
-    this.briefs.clear();
+    this.supersede();
   }
 
   /**

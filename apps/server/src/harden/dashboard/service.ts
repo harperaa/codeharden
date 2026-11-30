@@ -108,19 +108,31 @@ export class DashboardService {
     );
     const active = this.deps.activeSessions();
     const lines = [...owners.values()].map((p) => this.line(p, items, active));
+    const today = localDay(this.deps.now());
+    const earlier = new Map(
+      this.store
+        .snapshots()
+        .filter((s) => s.day === today)
+        .map((s) => [s.projectId, s.counts]),
+    );
     this.trend.recordSnapshot(
-      lines
-        // An undercount (factory state unread) never replaces the day's last good snapshot.
-        .filter((l) => l.projectId !== DASHBOARD_NO_PROJECT && !unread.has(l.projectId))
-        .map((l) => ({
-          projectId: l.projectId,
-          counts: {
-            openPrs: l.stats.openPrs,
-            blockers: l.stats.blockers,
-            questions: l.stats.questions,
-            approvals: l.stats.approvals,
-          },
-        })),
+      lines.flatMap((l) => {
+        if (l.projectId === DASHBOARD_NO_PROJECT) return [];
+        const counts = {
+          openPrs: l.stats.openPrs,
+          blockers: l.stats.blockers,
+          questions: l.stats.questions,
+          approvals: l.stats.approvals,
+        };
+        if (!unread.has(l.projectId)) return [{ projectId: l.projectId, counts }];
+        // Factory state unread: blockers (factory stops and held issues among them) would be an
+        // undercount, so they keep the day's last good figure; the rest are read fresh. Without
+        // a snapshot today, nothing is written and the day comes from the log.
+        const before = earlier.get(l.projectId);
+        return before
+          ? [{ projectId: l.projectId, counts: { ...counts, blockers: before.blockers } }]
+          : [];
+      }),
     );
     const settings = this.store.settings();
     return {
