@@ -524,6 +524,7 @@ const CALL_SITES = [
   ["apps/server/src/realtime/terminals.ts", "a new terminal wakes a stopped sandbox, and typing in a terminal counts as activity for its sandbox", holds("await hardenTerminalOpened(this.deps.runners, query.sessionId, ptyId);"), holds('if (msg.type === "input") hardenTerminalInput(this.deps.runners, ptyId);')],
   ["apps/server/src/routes/api.ts", "a session panel of a stopped cloud sandbox (a file's content, git, the diff, the browser) answers 409 `sandbox_stopped` instead of a runner error", holds('.use("/sessions/:id/*", hardenStoppedSandboxGuard(s))')],
   ["apps/server/src/routes/session-files.ts", "the files panel wakes a stopped sandbox", holds('await hardenWake(s.sandboxes, c.req.param("id"));')],
+  ["apps/server/src/realtime/browser-routes.ts", "the browser panel's socket of a stopped or kept cloud sandbox says why instead of the runner's connection error, and starts no viewer", holds("hardenBrowserViewer(services, query.data.sessionId, () => bridge.handlers(query.data)),")],
   ["apps/server/src/services/usage/usage-service.ts", "budgets and factory limits count sandbox compute with tokens", holds("hardenComputeUsd(this.opts.db, { fromDay: start, projectId: b.projectId });"), holds("usd: t.costUsd + hardenComputeUsd(this.opts.db, { fromDay: day, projectId, sessionIds }),")],
   ["apps/web/src/routes/reports/index.tsx", "the Usage page's compute section", holds("<HardenComputeSection query={query} />")],
   // --- provider sign-in, the push rule and install scripts in sandboxes (design §9.2, §9.5, §9.6, phase C6); apps/server/test/harden-sandbox-sign-in*.test.ts, -push-rule.test.ts, apps/runner/test/harden-sandbox.test.ts and apps/web/test/harden-sign-in.test.tsx run them
@@ -557,6 +558,9 @@ const CALL_SITES = [
   // --- security holds after a sandbox's push (the fixes' review, F1); apps/server/test/harden-fixes-f1-hold.test.ts runs them
   ["packages/contracts/src/index.ts", "exports the contracts of a session's security hold (F1)", /export \* from "\.\/harden-security-hold"/],
   ["apps/server/src/mcp/registry.ts", "a session a security notice holds, or one being handed over, gets no MCP tool call (create_pull_request included)", holds("const hardenRefused = hardenMcpRefusal(this.services.sandboxes, caller.sessionId);"), holds("if (hardenRefused) return { text: hardenRefused, isError: true };")],
+  // --- a sandbox's runner speaks only for what is still open in its session; apps/server/test/harden-ingest-guard.test.ts runs them. When upstream ships the same rules in ingest.ts and those tests still pass, take upstream's form and remove these two entries (the Fake's with them when upstream's Fake gives a resumed session ids of its own)
+  ["apps/server/src/events/ingest.ts", "an untrusted runner's event that would change a turn or an item that finished is refused, inside the routing check's transaction", holds("return hardenFinishedHistoryRefusal(reader, sessionId, event);")],
+  ["packages/providers/src/fake/session.ts", "a resumed Fake session counts its ids from a point of its own, so a woken sandbox's new turns never reuse the earlier turns' ids", holds("this.counter = fakeCounterStart(opts.resumeToken);")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

@@ -10,6 +10,7 @@ import type {
 } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { AsyncQueue } from "../async-queue";
+import { fakeCounterStart } from "../harden/fake-ids";
 import type { FakeProviderOptions } from "./adapter";
 import { compactFailureIn, type FakeCompactFailure, runCompaction } from "./compact";
 import { fakeMcpInput, fakeMcpResult } from "./mcp-result";
@@ -46,6 +47,7 @@ export class FakeSession implements ProviderSession {
     this.autonomy = opts.autonomy;
     this.planMode = opts.planMode;
     this.token = opts.resumeToken ?? `fake-${opts.sessionId}`;
+    this.counter = fakeCounterStart(opts.resumeToken);
     this.rootThreadId = `${opts.sessionId}:thread-root`;
     this.events.push({ type: "thread.started", thread: { id: this.rootThreadId } });
     this.events.push({
