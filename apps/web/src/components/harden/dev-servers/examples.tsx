@@ -85,6 +85,7 @@ const exampleApi: DevPreviewApi = {
   session: async () => exampleState(OFF),
   startSession: async () => exampleState(OFF),
   stopSession: async () => exampleState(OFF),
+  openInSandbox: async () => ({ cdpUrl: null, tabs: [], engine: "runner" }),
   base: async (id) => exampleState(id),
   setPm: async (id) => exampleState(id),
   updateBase: async (id) => exampleState(id),

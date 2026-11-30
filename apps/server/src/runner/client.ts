@@ -21,6 +21,7 @@ import type { Db } from "../db/client";
 import { runnerState } from "../db/schema";
 import { ingestRunnerEvent } from "../events/ingest";
 import type { EventStore } from "../events/store";
+import type { HardenRunnerHooks } from "../harden/sandboxes/runner-hooks";
 import type { McpHandler } from "../mcp/endpoint";
 import { journalIdRefusal } from "./identity";
 import type { RunnerLaunchConfig, RunnerStartTimeouts } from "./launcher";
@@ -95,6 +96,8 @@ export interface RunnerClientOptions {
    * e.g. to resume sessions interrupted by a runner restart.
    */
   onReady?: (runnerId: string) => void;
+  /** CodeHarden: a sandbox runner's credentials and push rule (`harden/sandboxes/runner-hooks.ts`). */
+  harden?: HardenRunnerHooks;
 }
 
 /** Where a runner runs, as its `welcome` reported it (each part absent from older runners). */
@@ -216,6 +219,8 @@ export class RunnerClient {
     command: RunnerCommandOf<N>,
     timeoutMs = 30_000,
   ): Promise<RunnerCommandResult<N>> {
+    const held = this.opts.harden?.command(command as RunnerCommand, this, timeoutMs);
+    if (held) return (await held) as RunnerCommandResult<N>;
     const transport = this.transport;
     if (!transport || this.current.state !== "connected") {
       throw this.unavailable("is not connected");
@@ -527,7 +532,7 @@ export class RunnerClient {
     const mismatch = msg.runnerVersion !== CODEDEN_VERSION && this.opts.launch !== null;
     // The proxy tunnels over this connection, or forwards to the server's loopback `/mcp`.
     const mcpUpstreamUrl = this.opts.mcpLink ? null : this.opts.mcpUpstreamUrl;
-    const configured =
+    const configure = () =>
       mcpUpstreamUrl !== undefined
         ? this.request({
             name: "runner.configure",
@@ -539,6 +544,9 @@ export class RunnerClient {
             })
             .catch((error: unknown) => log?.(`runner: configure failed: ${String(error)}`))
         : Promise.resolve();
+    // CodeHarden: a sandbox runner's credentials go first, before anything can start a session.
+    const hardenFirst = this.opts.harden?.handshake(this);
+    const configured = hardenFirst ? hardenFirst.then(configure) : configure();
     if (!mismatch && !msg.draining) {
       void configured.then(() => {
         if (this.runnerId === msg.runnerId && this.current.state === "connected") {

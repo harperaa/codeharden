@@ -11,6 +11,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { canSendDraft, draftInput } from "@/components/composer/composer-box";
+import { resetPlacementDraft } from "@/components/harden/sandboxes/placement-draft";
 import { type CodeDenClient, useClient } from "@/lib/api";
 import {
   buildStartRequest,
@@ -72,6 +73,7 @@ export function useStartDraft(projectId: string, resolved: ResolvedDraft, workKe
     if (input) useNewSessionStore.getState().setFirstMessage(sessionId, input);
     useComposerStore.getState().clear(draftKey);
     useNewSessionStore.getState().reset(projectId);
+    resetPlacementDraft(projectId);
     setConflict(null);
     void navigate({ to: "/sessions/$sessionId", params: { sessionId }, replace });
   };

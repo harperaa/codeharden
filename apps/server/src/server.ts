@@ -14,7 +14,8 @@ import { type Database, openDatabase } from "./db/client";
 import { EventStore } from "./events/store";
 import type { ExecutionBackend } from "./execution/backend";
 import { DockerBackend } from "./execution/docker/backend";
-import { SandboxService } from "./execution/sandboxes";
+import { startHardenSandboxLifecycle } from "./harden/sandboxes/hooks";
+import { hardenSandboxes } from "./harden/sandboxes/wrapper";
 import { writeJsonFile } from "./json-file";
 import { createMcpHandler } from "./mcp/endpoint";
 import { NetworkAccess } from "./network/access";
@@ -227,7 +228,9 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       : (opts.secrets ?? (await createSecretStore(log)));
   const builtin = opts.builtinProviders ?? process.env.CODEDEN_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
-  const sandboxes = new SandboxService({
+  const sandboxes = hardenSandboxes({
+    hardenHome: paths.home,
+    hardenSecrets: secrets,
     db: database.db,
     hub: runners,
     docker:
@@ -376,6 +379,14 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     return upgradeWebSocket(() => terminals.handlers(query.data))(c, next);
   });
   const browserBridge = mountBrowserSockets(app, services, log);
+  const hardenLifecycle = startHardenSandboxLifecycle({
+    sandboxes,
+    services,
+    store,
+    viewers: (sessionId) => browserBridge.viewerCount(sessionId),
+    cloneUrl: opts.gitBroker?.cloneUrl,
+    log,
+  });
   mountWeb(app, findWebDir(opts.webDir));
 
   if (network.store.enabled && !network.store.passwordSet) {
@@ -454,6 +465,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       services.checksLoop.stop();
       services.inboxSettler.stop();
       services.updates.stop();
+      hardenLifecycle.stop();
       await services.devPreview.stop();
       await searchBackfill.stop();
       await services.localStt.stop();

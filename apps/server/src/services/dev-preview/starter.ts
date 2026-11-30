@@ -6,14 +6,14 @@ import {
 } from "@codeden/contracts";
 import { conflict } from "../errors";
 import type { PortAllocator } from "./ports";
-import type { Preview } from "./preview";
+import type { PreviewHandle } from "./preview";
 import { makeRoom } from "./room";
 import type { DevPreviewStore } from "./store";
 
 export interface StarterDeps {
   store: DevPreviewStore;
   allocator: PortAllocator;
-  previews: () => Preview[];
+  previews: () => PreviewHandle[];
   session: (id: string) => Session | undefined;
   /** The port the app itself listens on, once known. */
   serverPort: () => number | null;
@@ -33,6 +33,10 @@ export const notConfigured = () =>
  * read here, never passed in, and read again after the waits (making room, finding ports):
  * a start that was under way while a person changed or removed the commands runs the new
  * ones or nothing, never the old.
+ *
+ * A preview in a session's sandbox starts here too, with the same settings from the store; its
+ * runner picks the ports there, and it uses none of this computer's, so it neither counts
+ * against nor is stopped by the limits of previews on this computer.
  */
 export class PreviewStarter {
   private queue: Promise<unknown> = Promise.resolve();
@@ -66,7 +70,7 @@ export class PreviewStarter {
    * make room; one the app starts by itself never stops anyone's. With `restart` a preview
    * that already runs is started again; without it, it is left as it is.
    */
-  begin(preview: Preview, opts: { byPerson: boolean; restart?: boolean }): Promise<void> {
+  begin(preview: PreviewHandle, opts: { byPerson: boolean; restart?: boolean }): Promise<void> {
     preview.claimed++;
     const epoch = this.epoch;
     const run = this.queue
@@ -79,7 +83,7 @@ export class PreviewStarter {
   }
 
   private async start(
-    preview: Preview,
+    preview: PreviewHandle,
     opts: { byPerson: boolean; restart?: boolean },
     epoch: number,
   ): Promise<void> {
@@ -92,6 +96,11 @@ export class PreviewStarter {
       const settings = store.config(projectId);
       if (!settings) throw notConfigured();
       if (preview.active && !opts.restart) return;
+      if (preview.where === "sandbox") {
+        // Nothing to wait for here: the settings just read are the ones it starts with.
+        await preview.start(settings, []);
+        return;
+      }
       await makeRoom({
         previews: this.deps.previews(),
         preview,
@@ -102,7 +111,9 @@ export class PreviewStarter {
       const limits = store.limits();
       const taken = this.reserved();
       for (const other of this.deps.previews()) {
-        if (other !== preview && other.active) for (const port of other.ports) taken.add(port);
+        // A sandbox's ports are the sandbox's: they take nothing on this computer.
+        if (other === preview || !other.active || other.where === "sandbox") continue;
+        for (const port of other.ports) taken.add(port);
       }
       const ports = await this.deps.allocator.next(
         devPreviewPortCount(settings),

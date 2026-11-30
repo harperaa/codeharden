@@ -5,6 +5,7 @@
  */
 import { parseArgs } from "node:util";
 import { RunnerBackendId } from "@codeden/contracts";
+import { hardenMainOptions } from "./harden/main-options";
 import { startRunner } from "./runner";
 
 const { values } = parseArgs({
@@ -47,6 +48,7 @@ try {
     openCodeExecutable: values.opencode,
     mcpUpstreamUrl: values["mcp-upstream"],
     sweepDescendants: true,
+    ...hardenMainOptions(backend.data),
     log,
     onShutdown: (exitCode) => process.exit(exitCode),
   });

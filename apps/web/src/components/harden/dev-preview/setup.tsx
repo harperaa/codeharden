@@ -161,6 +161,7 @@ export function useDevPreviewSetup(target: PreviewTarget, state: DevPreviewState
       <DevPreviewConfirmDialog
         asking={asking}
         baseBranch={view.data?.baseBranch ?? null}
+        sandbox={sessionId ? (state?.sandbox ?? null) : null}
         saving={save.isPending}
         onConfirm={(settings) => save.mutate(settings)}
         onCancel={() => setAsking(null)}

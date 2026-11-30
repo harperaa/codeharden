@@ -15,6 +15,8 @@ import { InboxItem, InboxItemKind, InboxItemStatus } from "./entities/inbox";
 import { GitHubRepo, Project } from "./entities/project";
 import { ItemRecord, Session, SessionStatus, Thread, Turn } from "./entities/session";
 import { ProjectExecutionBackend } from "./execution";
+import { HARDEN_SANDBOX_SECRET_KEYS } from "./harden-sandboxes-settings";
+import { HARDEN_START_SESSION_FIELDS } from "./harden-sandboxes-start";
 import { UserInput } from "./input";
 import { FollowupsItem } from "./items";
 import { BrokenExecutable, ProjectModels, ProviderInfo, RuntimeResponse } from "./provider";
@@ -208,6 +210,7 @@ export const StartSessionRequest = z.object({
    * a conflict that is closed already or belongs to another project is left alone.
    */
   replacesConflict: Id.optional(),
+  ...HARDEN_START_SESSION_FIELDS,
 });
 export type StartSessionRequest = z.infer<typeof StartSessionRequest>;
 export type StartSessionRequestInit = z.input<typeof StartSessionRequest>;
@@ -796,6 +799,7 @@ export const SecretKey = z.enum([
   "anthropic.apiKey",
   /** Fallback GitHub token when `gh auth token` is unavailable (§9). */
   "github.token",
+  ...HARDEN_SANDBOX_SECRET_KEYS,
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 

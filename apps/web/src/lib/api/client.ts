@@ -77,6 +77,7 @@ import type {
   SecretsApi,
   VoiceApi,
 } from "./feature-apis";
+import type { HardenSandboxesApi } from "./harden-sandboxes-api";
 import type { AuthApi, NetworkApi } from "./network-api";
 import type { QueueApi } from "./queue-api";
 import type { SecureFoundationApi } from "./secure-foundation-api";
@@ -281,6 +282,8 @@ export interface CodeDenClient {
   /** The "Secure Foundation" add-project option. */
   readonly secureFoundation: SecureFoundationApi;
   readonly devPreview: DevPreviewApi;
+  /** Settings › Sandboxes (CodeHarden). */
+  readonly hardenSandboxes: HardenSandboxesApi;
   loginCommand(tool: LoginToolId): Promise<LoginCommandResponse>;
   /** Ask a provider for its models again (a model was released, the CLI was updated). */
   refreshModels(providerId: string): Promise<RefreshModelsResponse>;

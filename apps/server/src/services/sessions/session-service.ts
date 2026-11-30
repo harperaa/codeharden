@@ -25,6 +25,8 @@ import type {
   WorkspaceRequest,
 } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
+import { hardenAnswerWake, hardenTurnHeld, hardenWake } from "../../harden/sandboxes/hooks";
+import { hardenStartPlacement } from "../../harden/sandboxes/start";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
@@ -206,6 +208,7 @@ export class SessionService {
     if (!project && req.role !== "orchestrator") {
       throw badRequest("projectId is required for this role", "project_required");
     }
+    const placed = await hardenStartPlacement(this.deps.sandboxes, req, project);
     // Refused before the conflict check: a worktree that can't be made is never queued either.
     const workspace = startWorkspace(req.workspace, project);
     const purpose = derivePurpose(req.purpose, req.input?.text);
@@ -244,8 +247,8 @@ export class SessionService {
       }
     }
 
-    const queued = queuedBehind.length > 0;
-    const session = this.buildSession(req, project, { purpose, workKey, scope, queued });
+    const queued = queuedBehind.length > 0 || placed.queued;
+    const session = this.buildSession(req, placed.project, { purpose, workKey, scope, queued });
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
       workspaceFallback: null,
@@ -261,6 +264,7 @@ export class SessionService {
       }),
     };
     repo.create(session, meta);
+    placed.keep(session.id);
     if (queued) {
       return { status: "queued", sessionId: session.id, behind: queuedBehind };
     }
@@ -343,6 +347,8 @@ export class SessionService {
     // A newer session holds the role: this one stays archived (§8.1).
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);
     if (NOT_STARTED.has(session.status)) return this.enqueue(id, req.input, from);
+    const waking = hardenWake(this.deps.sandboxes, id, "turn");
+    if (waking) await waking;
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
     // So does a session being retired: the message moves on with its queue (`stopKeepingQueue`).
     const delivering = this.delivering.has(id) || this.retiring.has(id);
@@ -443,6 +449,7 @@ export class SessionService {
   /** Answer a question or approval; `by` is who answered a question (the user or the PM). */
   async respond(id: string, req: RespondRequest, by: Answerer = "user"): Promise<void> {
     this.deps.repo.get(id);
+    if (await hardenAnswerWake(this.deps.sandboxes, id, req, by)) return;
     // Questions asked through CodeDen's ask_user tool are answered here, not by the provider.
     if (await this.deps.questions.respond(id, req.requestId, req.response, by)) return;
     await this.runnerOf(id)
@@ -542,6 +549,7 @@ export class SessionService {
     if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
     // Its project was archived while the message waited: it stays queued, undelivered.
     if (inArchivedProject(this.deps.projects, session)) return;
+    if (hardenTurnHeld(this.deps.sandboxes, id)) return;
     this.deps.outbox.remove(next, "sent");
     try {
       await this.sendNow(session, next.input, next.from);

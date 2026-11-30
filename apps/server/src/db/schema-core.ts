@@ -10,6 +10,7 @@ import type {
   Item,
   JsonValue,
   McpServerState,
+  ProjectExecutionBackend,
   ProjectRemoteWarning,
   QueueSender,
   SessionChecks,
@@ -76,6 +77,7 @@ export const projects = sqliteTable(
     agentCiEnv: integer("agent_ci_env", { mode: "boolean" }).notNull().default(true),
     /** Where new agent sessions run (`Project.execution.backend`); `local` for older projects. */
     executionBackend: text("execution_backend", { enum: ["local", "docker"] })
+      .$type<ProjectExecutionBackend>()
       .notNull()
       .default("local"),
     pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),

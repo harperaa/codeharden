@@ -19,12 +19,14 @@ export function sessionIsBusy(session: Session | undefined): boolean {
 
 /**
  * Why this session can't have a preview, or null when it can. A preview runs in the session's
- * own worktree on this computer, so a session without one has nowhere to run it.
+ * own worktree on this computer, so a session without one has nowhere to run it. A session in a
+ * sandbox the app manages (`inSandbox`) runs it there instead, in its clone, through its runner
+ * (`sandbox-preview.ts`); a session on another runner (`sandboxed` alone) has none.
  */
 export function sessionUnavailable(
   session: Session | undefined,
   project: Project | undefined,
-  opts: { sandboxed: boolean; exists?: (path: string) => boolean },
+  opts: { sandboxed: boolean; inSandbox?: boolean; exists?: (path: string) => boolean },
 ): string | null {
   if (!session) return "The session no longer exists.";
   if (session.role !== "agent") return "Only agent sessions have a preview of their own.";
@@ -35,6 +37,13 @@ export function sessionUnavailable(
   if (session.autonomy === "read_only") {
     return "Read-only sessions don't run a preview: it would install and build in their folder.";
   }
+  if (opts.inSandbox) {
+    // Its clone is in the sandbox, at the path its runner chose: nothing on this disk to check.
+    return session.cwd ? null : "The session's workspace in its sandbox isn't there yet.";
+  }
+  if (opts.sandboxed) {
+    return "This session runs on another runner, not in a sandbox the app manages, so it has no preview.";
+  }
   if (!project.isGitRepo) {
     return "The project folder isn't a git repository, so sessions have no worktree of their own.";
   }
@@ -43,9 +52,6 @@ export function sessionUnavailable(
   }
   if (session.worktreeRemovedAt) {
     return "The session's worktree was cleaned up. Send it a message to bring it back.";
-  }
-  if (opts.sandboxed) {
-    return "This session runs in a sandbox. Previews run only for sessions on this computer.";
   }
   if (!(opts.exists ?? existsSync)(session.worktreePath)) {
     return "The session's worktree isn't there yet.";

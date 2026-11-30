@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { EmptyState } from "@/components/common/bits";
 import { SessionComposer } from "@/components/composer/composer";
 import { DevPreviewBar } from "@/components/harden/dev-preview/bar";
+import { HardenComposerLock } from "@/components/harden/sandboxes/composer-lock";
 import { ArchivedRoleNotice, isArchivedRole } from "@/components/orchestration/start-fresh";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
@@ -169,7 +170,9 @@ export function ThreadView({
             <FollowupChips sessionId={sessionId} suggestions={followups} />
           )}
           <QueuedMessages session={session} running={running} />
-          <SessionComposer session={session} running={running} checking={checking} />
+          <HardenComposerLock session={session}>
+            <SessionComposer session={session} running={running} checking={checking} />
+          </HardenComposerLock>
         </>
       )}
     </div>

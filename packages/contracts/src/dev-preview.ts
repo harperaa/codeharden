@@ -258,6 +258,18 @@ export const DevPreviewBase = z.object({
 });
 export type DevPreviewBase = z.infer<typeof DevPreviewBase>;
 
+/**
+ * Where a session's preview runs when that isn't this computer: the session's own sandbox
+ * (Docker or a cloud backend), whose runner starts the confirmed commands there
+ * (`harden-preview.ts`). Its link is that sandbox's `localhost`, opened in the session's browser
+ * panel, never on this computer.
+ */
+export const DevPreviewSandbox = z.object({
+  /** The place's name, as the session's header shows it ("Docker", "Scripted sandboxes"). */
+  label: z.string().min(1).max(80),
+});
+export type DevPreviewSandbox = z.infer<typeof DevPreviewSandbox>;
+
 /** One preview, as the top of a thread shows it. */
 export const DevPreviewState = z.object({
   /** `session:<id>` or `base:<projectId>`. */
@@ -289,6 +301,11 @@ export const DevPreviewState = z.object({
   remote: z.boolean(),
   /** Only on the PM thread's preview. */
   base: DevPreviewBase.nullable(),
+  /**
+   * Set for a session that runs in a sandbox: the preview runs there, and `url` is the
+   * sandbox's `localhost`. Null or absent on this computer (the PM thread's preview always is).
+   */
+  sandbox: DevPreviewSandbox.nullable().optional(),
 });
 export type DevPreviewState = z.infer<typeof DevPreviewState>;
 

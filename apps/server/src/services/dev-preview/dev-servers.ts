@@ -10,12 +10,12 @@ import {
   sortDevPreviewServers,
 } from "@codeden/contracts";
 import { errorMessage, ServiceError } from "../errors";
-import type { Preview } from "./preview";
+import type { PreviewHandle } from "./preview";
 
 /** What the list and the stops need from the service: its previews and its own off paths. */
 export interface DevServersHost {
   /** Every preview the service holds, whatever its state. */
-  previews: () => Preview[];
+  previews: () => PreviewHandle[];
   baseState: (projectId: string, remote: boolean) => DevPreviewState;
   sessionState: (sessionId: string, remote: boolean) => DevPreviewState;
   project: (id: string) => Project | undefined;
@@ -120,7 +120,7 @@ export class DevServers {
     results.forEach((result, i) => {
       if (result.status === "fulfilled") return;
       failed.push({
-        key: (running[i] as Preview).target.key,
+        key: (running[i] as PreviewHandle).target.key,
         message: errorMessage(result.reason),
       });
     });

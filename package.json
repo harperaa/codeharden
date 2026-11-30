@@ -20,6 +20,7 @@
     "desktop:build": "pnpm build && pnpm --filter @codeden/desktop package --dir",
     "desktop:dist": "pnpm build && pnpm --filter @codeden/desktop package",
     "e2e:desktop": "pnpm desktop:build && pnpm --filter @codeden/desktop e2e",
+    "harden:try-sandboxes": "node scripts/harden/try-sandboxes/run.mjs",
     "db:generate": "pnpm --filter @codeden/server run db:generate",
     "changelog:preview": "node scripts/release/bump-version.mjs patch --dry-run"
   },

@@ -19,6 +19,7 @@ import { startFactoryDemo } from "./factory-demo";
 import { mockFeatureApis } from "./feature-apis";
 import { makeSession } from "./fixtures/helpers";
 import { setupChecks } from "./fixtures/ops";
+import { MOCK_SANDBOXED_SESSION, mockHardenSandboxesApi } from "./harden-sandboxes";
 import { mockInboxBulkApi } from "./inbox-bulk";
 import { type Script, scriptedTurn, uid } from "./live";
 import { mockOrchestration } from "./orchestration";
@@ -99,6 +100,7 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
   const client: CodeDenClient = {
     kind: "mock",
     secureFoundation: mockSecureFoundationApi(),
+    hardenSandboxes: mockHardenSandboxesApi(world),
     devPreview: mockDevPreviewApi({
       projectOf: (sessionId) =>
         world.snapshot.sessions.find((s) => s.id === sessionId)?.projectId ?? null,
@@ -110,6 +112,8 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
         const session = world.snapshot.sessions.find((s) => s.id === sessionId);
         return session ? (session.title ?? session.purpose) : undefined;
       },
+      sandboxOf: (sessionId) =>
+        sessionId === MOCK_SANDBOXED_SESSION ? { label: "Scripted sandboxes" } : null,
     }),
     getSnapshot: () => delay(world.snapshot, 150),
     // The mock's sessions are short: it always answers with the whole session.

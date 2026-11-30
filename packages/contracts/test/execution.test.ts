@@ -3,6 +3,7 @@ import {
   BackendStatus,
   describeUnpushedWork,
   ExecutionBackendsResponse,
+  HARDEN_SANDBOX_BACKEND_IDS,
   hasUnpushedWork,
   Project,
   ProjectExecutionBackend,
@@ -40,7 +41,11 @@ describe("execution backends", () => {
     expect(Project.safeParse({ ...sampleProject, execution: { backend: "vm" } }).success).toBe(
       false,
     );
-    expect(ProjectExecutionBackend.options).toEqual(["local", "docker"]);
+    expect(ProjectExecutionBackend.options).toEqual([
+      "local",
+      "docker",
+      ...HARDEN_SANDBOX_BACKEND_IDS,
+    ]);
   });
 
   it("is changed through the project update request", () => {

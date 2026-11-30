@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { DevPreviewLimitsSettings } from "@/components/harden/dev-preview/limits-settings";
+import { hardenSandboxesSection } from "@/components/harden/sandboxes/section";
 import {
   AutonomySettings,
   GeneralSettings,
@@ -94,6 +95,7 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => Rea
     icon: MonitorPlay,
     render: () => <DevPreviewLimitsSettings />,
   },
+  hardenSandboxesSection,
   ...(platform.capabilities.osIntegration
     ? [{ id: "desktop", label: "App", icon: AppWindow, render: () => <DesktopSettings /> }]
     : []),
