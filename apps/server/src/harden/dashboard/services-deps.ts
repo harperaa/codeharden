@@ -53,10 +53,14 @@ export function servicesDeps(s: AppServices): DashboardDeps {
 
   const factory = (projectId: string): DashboardFactoryView => {
     const project = s.projects.get(projectId);
+    // What waits on a person is read by stage, without the view's limit (as the digest's
+    // `needsYouItems` does): an old escalation or pending spec never falls off. The capped list
+    // only serves the held issues (as the factory panel) and the count of recent reverts.
     const all = ctx.store.items(projectId, undefined, { limit: VIEW_ITEMS });
     const at = now().getTime();
-    const specs = all.filter((i) => i.stage === "building" && specPending(i));
-    const owned = all.filter((i) => OWNED_STAGES.includes(i.stage));
+    const specs = ctx.store.items(projectId, ["building"]).filter(specPending);
+    const owned = ctx.store.items(projectId, OWNED_STAGES);
+    const active = ctx.store.items(projectId, ACTIVE_STAGES);
     const needs: FactoryNeedRecord[] = [...owned, ...specs].flatMap((item: FactoryItem) => {
       const open = ownedPr(ctx, item);
       const kind = factoryNeed(item, {
@@ -93,9 +97,7 @@ export function servicesDeps(s: AppServices): DashboardDeps {
     return {
       needs,
       held: openIssues.length ? heldIssues(ctx, projectId, loop, all, (i) => takenIn(loop, i)) : [],
-      activePrs: new Set(
-        all.filter((i) => ACTIVE_STAGES.includes(i.stage) && i.pr).map((i) => i.pr?.number ?? 0),
-      ),
+      activePrs: new Set(active.flatMap((i) => (i.pr ? [i.pr.number] : []))),
       heldIssueNumbers: new Set(openIssues.filter(issueHeld).map((i) => i.number)),
       recentReverts: all.filter(
         (i) => i.source === "revert" && at - Date.parse(i.createdAt) < 30 * DAY_MS,

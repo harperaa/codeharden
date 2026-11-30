@@ -182,6 +182,13 @@ export const CAPS: readonly Cap[] = [
     when: (f) => !f.filesRead,
     confidence: 50,
   },
+  {
+    id: "files_truncated",
+    label: "More files than were read: a protected path can't be ruled out",
+    when: (f) => f.truncated,
+    confidence: 30,
+    risk: 70,
+  },
 ];
 
 /** Keep a model delta inside the band; anything that isn't a finite number counts as 0. */

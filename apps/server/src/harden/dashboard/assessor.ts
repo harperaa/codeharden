@@ -24,6 +24,8 @@ interface FileJob {
   key: string;
   projectId: string;
   number: number;
+  /** The head the files are wanted for; a read at another head is not stored. */
+  head: string;
 }
 
 interface BriefJob {
@@ -47,6 +49,8 @@ export class Assessor {
   private scheduled = false;
   /** When the last brief call got no answer from any model; asked again after `MODEL_RETRY_MS`. */
   private modelFailedAt: number | null = null;
+  /** The brief being written now (its item and hash), so it isn't queued a second time. */
+  private writing: { itemId: string; hash: string } | null = null;
 
   constructor(
     private readonly deps: DashboardDeps,
@@ -64,6 +68,7 @@ export class Assessor {
   /** Write this item's brief for this hash, unless one is cached or briefs can't be written now. */
   wantBrief(job: BriefJob): boolean {
     if (this.store.assessment(job.itemId)?.hash === job.hash) return false;
+    if (this.writing?.itemId === job.itemId && this.writing.hash === job.hash) return false;
     if (this.modelStatus() !== "available") return false;
     this.briefs.set(job.itemId, job);
     this.kick();
@@ -75,9 +80,10 @@ export class Assessor {
     return this.files.has(key);
   }
 
-  /** Whether a brief for this item and hash is queued. */
+  /** Whether a brief for this item and hash is queued or being written. */
   pending(itemId: string, hash: string): boolean {
-    return this.briefs.get(itemId)?.hash === hash;
+    const writingIt = this.writing?.itemId === itemId && this.writing.hash === hash;
+    return writingIt || this.briefs.get(itemId)?.hash === hash;
   }
 
   modelStatus(): "available" | "none" | "capped" | "off" {
@@ -143,7 +149,14 @@ export class Assessor {
         this.briefs.clear();
         return false;
       }
-      await this.writeBrief(brief);
+      // Written meanwhile (a queued copy of a brief that just finished): nothing to do.
+      if (this.store.assessment(brief.itemId)?.hash === brief.hash) return "brief";
+      this.writing = { itemId: brief.itemId, hash: brief.hash };
+      try {
+        await this.writeBrief(brief);
+      } finally {
+        this.writing = null;
+      }
       return "brief";
     } finally {
       this.running = false;
@@ -169,7 +182,13 @@ export class Assessor {
 
   private async readFiles(job: FileJob): Promise<void> {
     try {
-      const { files } = await this.deps.prFiles(job.projectId, job.number);
+      const { headSha, files } = await this.deps.prFiles(job.projectId, job.number);
+      if (headSha !== job.head) {
+        // Pushed since it was queued: these files belong to another head. The next rollup
+        // sees the new head in the projection and asks for its files.
+        this.deps.log(`#${job.number} moved from ${job.head} to ${headSha}; files not kept`);
+        return;
+      }
       this.store.putFiles(job.key, {
         at: this.deps.now().toISOString(),
         ...changedPathsOf(files),
@@ -184,6 +203,10 @@ export class Assessor {
     this.store.countUse(day);
     const reply = await this.deps.complete("dashboard brief", BRIEF_SYSTEM, briefPrompt(job.input));
     this.modelFailedAt = reply === null ? this.deps.now().getTime() : null;
+    // No model answered: nothing is cached, so the brief is asked again once the pause after
+    // a failure (`MODEL_RETRY_MS`) is over. A reply that isn't a brief is kept (as "facts"),
+    // since asking again with the same input would likely get the same; Refresh asks anyway.
+    if (reply === null) return;
     const parsed = parseBrief(reply);
     if (reply !== null && !parsed)
       this.deps.log(`the brief for ${job.itemId} wasn't valid JSON; using the facts`);

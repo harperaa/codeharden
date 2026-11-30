@@ -197,6 +197,7 @@ describe("dashboard scoring: hard caps", () => {
         null,
       ],
       ["files_unread", facts({}, null), 50, null],
+      ["files_truncated", facts({}, { ...SMALL, truncated: true }), 30, 70],
     ];
     for (const [id, f, maxConfidence, minRisk] of cases) {
       const s = capped(f);

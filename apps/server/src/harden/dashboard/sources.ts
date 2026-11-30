@@ -7,7 +7,7 @@ import type {
   InboxItem,
   Project,
 } from "@codeden/contracts";
-import { inboxWaitsOnYou } from "@codeden/contracts";
+import { DASHBOARD_NO_PROJECT, inboxWaitsOnYou } from "@codeden/contracts";
 import type { DashboardDeps, DashboardFactoryView, FactoryNeedRecord } from "./deps";
 import { isSyncPr } from "./facts";
 
@@ -116,8 +116,12 @@ export function inboxOnDashboard(item: InboxItem): boolean {
 const inbox: DashboardSource = {
   id: "inbox",
   collect: ({ deps, projects }) =>
-    deps.openInbox().flatMap((item) => {
-      if (!item.projectId || !projects.has(item.projectId) || !inboxOnDashboard(item)) return [];
+    deps.openInbox().flatMap((raw) => {
+      // An archived project's items stay out; items without a project (the orchestrator's) get
+      // a line of their own, so an orchestrator waiting on an answer is never "all clear".
+      if (raw.projectId && !projects.has(raw.projectId)) return [];
+      if (!inboxOnDashboard(raw)) return [];
+      const item = { ...raw, projectId: raw.projectId ?? DASHBOARD_NO_PROJECT };
       const base = {
         inbox: item,
         issue: item.issue,

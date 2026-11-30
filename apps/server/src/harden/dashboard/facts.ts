@@ -22,6 +22,8 @@ export interface PrFacts {
   approvedByOthersOnly: boolean;
   /** The changed files were read for this head. */
   filesRead: boolean;
+  /** More paths than were kept: a protected path past the cut can't be ruled out. */
+  truncated: boolean;
   /** More than 50 files, or more paths than were kept. */
   manyFiles: boolean;
   tests: number;
@@ -108,6 +110,7 @@ export function prFacts(input: {
     trustedAuthor: isTrustedAuthor(pr.author, input.trusted),
     approvedByOthersOnly: anyApproval && approvals === 0,
     filesRead: files !== null,
+    truncated: files?.truncated ?? false,
     manyFiles: (files?.changedFiles ?? 0) > 50 || (files?.truncated ?? false),
     tests: shape.tests,
     source: shape.source,
@@ -129,18 +132,23 @@ export function prState(f: PrFacts, factoryWorking: boolean): DashboardItemState
   if (factoryWorking) return "in_progress";
   if (s.checks.pending > 0) return "checks_pending";
   if (s.reviewDecision === "review_required") return "review_required";
+  // Ready only with checks that ran and passed and a clean merge GitHub has confirmed; without
+  // either it waits on a person to look, never offered as a one-click merge.
+  if (s.checks.total === 0 || s.mergeable !== "mergeable") return "waiting";
   return "ready";
 }
 
 /**
  * Whether a pull request waits on a person: a sync always does (the owner's decision); a draft or
  * one the factory is still working on doesn't; otherwise one that is ready, needs a review, has
- * changes requested, a failing check or conflicts does. Checks still running wait on CI.
+ * changes requested, a failing check or conflicts, or that nothing verified, does. Checks still
+ * running wait on CI.
  */
 export function prNeedsYou(f: PrFacts, state: DashboardItemState): boolean {
   if (f.sync) return true;
   return (
     state === "ready" ||
+    state === "waiting" ||
     state === "review_required" ||
     state === "changes_requested" ||
     state === "failing" ||

@@ -25,7 +25,7 @@ Every source is a function in `apps/server/src/harden/dashboard/sources/` that r
 
 | Source | What it reads | Becomes | Key | Needs you when |
 |---|---|---|---|---|
-| Open pull requests | `github_prs` (state `open`; drafts only when another source names them) for every project that isn't archived | `pull_request` | `pr:<project>:<number>` | every check passed and it is mergeable, or a review is required, or changes were requested, or a check failed, or it conflicts (a person has to merge it or get it fixed) and no factory item is still working on it |
+| Open pull requests | `github_prs` (state `open`; drafts only when another source names them) for every project that isn't archived | `pull_request` | `pr:<project>:<number>` | every check passed and it is mergeable, or nothing verified it (no checks, mergeability unknown), or a review is required, or changes were requested, or a check failed, or it conflicts (a person has to merge it or get it fixed) and no factory item is still working on it |
 | Upstream-sync pull requests | the same rows, head branch `sync/…` (a title naming an upstream sync only adds caution) | `sync_pull_request` | `pr:<project>:<number>` | always (the owner's decision) |
 | Inbox `pr_review` | open inbox items | merged into the PR's item (or a `pull_request` from the item's ref when the projection doesn't have it) | `pr:<project>:<number>` | as the PR |
 | Inbox `question` | open inbox items; the question's text and options from its transcript item | `question` | `inbox:<id>` | always (`inboxWaitsOnYou`) |
@@ -200,6 +200,7 @@ A pull request's brief waits until its head's changed files are read, so it is w
 | A protected path | 30 | 70 |
 | No checks ran, or checks pending | 40 | |
 | Changed files not read yet | 50 | |
+| More changed paths than were kept (1,000; sensitive and always-protected ones are kept first) | 30 | 70 |
 
 The breakdown shows every factor with its points, the model's delta and note, each cap with whether it applied, the head the score was made for and when.
 
@@ -323,4 +324,7 @@ Every gauge is an `svg` with `role="img"` and an `aria-label` ("Merge confidence
 | Summaries on by default? | On, 40 a day, switchable on the page. Each is one small one-shot on the configured utility model. |
 | Usage accounting | The one-shot path returns no token figures (true of every utility job), so the dashboard counts its calls per day and shows them; they don't appear in the Usage report. |
 | Linking a sync's decision question to its pull request | By the pull request's number and head named in the question; it only decides where the row's "Decide" leads, never what is answered. |
-| A recommendation | An option labelled "(Recommended)"; failing that, the first option of a question from a project manager or the orchestrator, whose instructions put the recommendation first. Agent sessions' other questions get none. |
+| A recommendation | An option labelled "(Recommended)"; failing that (no option is labelled), the first option of a question from a project manager or the orchestrator, whose instructions put the recommendation first. Agent sessions' other questions get none. Offered only when the option shown is exactly the agent's option (redaction and the 300-character limit change nothing), so what is sent is what was shown; otherwise it is answered in the inbox. |
+| Questions without a project | The orchestrator's questions and approvals (and anything else the inbox raises without a project) get a line of their own, "Orchestrator and other work without a project", so an orchestrator waiting on an answer never reads as all clear. |
+| When is a PR "Ready"? | Only with at least one check, all passed, no changes requested and GitHub saying it merges cleanly. A PR nothing verified (no checks, or mergeability unknown) waits on you as "Waiting on you", with Open as its button and Merge in the menu. |
+| When is a brief written again? | Its cache key is the hash of exactly what the model is given, so a change to trust, protected paths, branches, size or text writes it again. A call no model answered is not cached and is asked again after a 10-minute pause; a reply that isn't a brief is kept as "facts" (Refresh asks again). A file list read at a head other than the one queued is not kept. |

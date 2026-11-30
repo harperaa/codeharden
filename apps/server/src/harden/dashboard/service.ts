@@ -1,4 +1,6 @@
 import {
+  DASHBOARD_NO_PROJECT,
+  DASHBOARD_NO_PROJECT_NAME,
   type DashboardActionRequest,
   type DashboardActionResult,
   type DashboardCount,
@@ -10,7 +12,6 @@ import {
   type DashboardRollup,
   type DashboardSettings,
   dashboardStatsOf,
-  type Project,
   redactSecrets,
   type Session,
 } from "@codeden/contracts";
@@ -28,6 +29,12 @@ import { collectDrafts, type Draft } from "./sources";
 import { DashboardStore } from "./store";
 
 const PRIORITY: Record<DashboardItem["priority"], number> = { high: 0, normal: 1, low: 2 };
+
+/** What a line belongs to: a project, or the line for work without one. */
+interface Owner {
+  id: string;
+  name: string;
+}
 const RUNNING = new Set(["created", "queued", "starting", "running"]);
 
 /** The Dashboard (`docs/codeharden-dashboard.md`): the rollup, its count, the trend and the actions. */
@@ -62,12 +69,19 @@ export class DashboardService {
     const viewer = await this.deps.viewerLogin().catch(() => null);
     const drafts = collectDrafts({ deps: this.deps, projects: byId, factory });
     const questions = new Map(drafts.map((d) => [d.key, this.questionFor(d)]));
+    const owners = new Map<string, Owner>(projects.map((p) => [p.id, { id: p.id, name: p.name }]));
+    if (drafts.some((d) => d.projectId === DASHBOARD_NO_PROJECT)) {
+      owners.set(DASHBOARD_NO_PROJECT, {
+        id: DASHBOARD_NO_PROJECT,
+        name: DASHBOARD_NO_PROJECT_NAME,
+      });
+    }
     const items: DashboardItem[] = [];
     for (const draft of drafts) {
-      const project = byId.get(draft.projectId);
-      if (!project) continue;
-      const view = factory.get(project.id) ?? EMPTY_FACTORY_VIEW;
-      const item = this.finish(draft, project, view, viewer, questions, drafts, assessNow);
+      const owner = owners.get(draft.projectId);
+      if (!owner) continue;
+      const view = factory.get(owner.id) ?? EMPTY_FACTORY_VIEW;
+      const item = this.finish(draft, owner, view, viewer, questions, drafts, assessNow);
       if (item) items.push(item);
     }
     items.sort(
@@ -77,17 +91,19 @@ export class DashboardService {
         (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0),
     );
     const active = this.deps.activeSessions();
-    const lines = projects.map((p) => this.line(p, items, active));
+    const lines = [...owners.values()].map((p) => this.line(p, items, active));
     this.trend.recordSnapshot(
-      lines.map((l) => ({
-        projectId: l.projectId,
-        counts: {
-          openPrs: l.stats.openPrs,
-          blockers: l.stats.blockers,
-          questions: l.stats.questions,
-          approvals: l.stats.approvals,
-        },
-      })),
+      lines
+        .filter((l) => l.projectId !== DASHBOARD_NO_PROJECT)
+        .map((l) => ({
+          projectId: l.projectId,
+          counts: {
+            openPrs: l.stats.openPrs,
+            blockers: l.stats.blockers,
+            questions: l.stats.questions,
+            approvals: l.stats.approvals,
+          },
+        })),
     );
     const settings = this.store.settings();
     return {
@@ -153,7 +169,7 @@ export class DashboardService {
 
   private finish(
     draft: Draft,
-    project: Project,
+    project: Owner,
     view: DashboardFactoryView,
     viewer: string | null,
     questions: Map<string, ReturnType<DashboardService["questionFor"]>>,
@@ -173,6 +189,7 @@ export class DashboardService {
           key: filesKey(project.id, draft.pr.number, head),
           projectId: project.id,
           number: draft.pr.number,
+          head,
         });
       }
       facts = prFacts({
@@ -206,23 +223,20 @@ export class DashboardService {
       ? prShape(draft, facts, number !== null && view.activePrs.has(number), syncQuestion)
       : otherShape(draft, question, recommendation);
     const id = draft.key;
-    const hash = contentHash(draft, facts, question);
+    const input = briefInput({
+      draft,
+      facts,
+      files,
+      question,
+      project: project.name,
+      need: shape.need,
+    });
+    const hash = contentHash(input, head);
     const stored = this.store.assessment(id);
     // A pull request's brief waits for its head's files, so it is written once, with them.
     const filesComing = isPr && draft.pr !== null && head !== null && files === null;
     if (assessNow && stored?.hash !== hash && !filesComing) {
-      this.assessor.wantBrief({
-        itemId: id,
-        hash,
-        input: briefInput({
-          draft,
-          facts,
-          files,
-          question,
-          project: project.name,
-          need: shape.need,
-        }),
-      });
+      this.assessor.wantBrief({ itemId: id, hash, input });
     }
     return {
       id,
@@ -265,9 +279,11 @@ export class DashboardService {
     };
   }
 
-  private line(project: Project, items: DashboardItem[], active: Session[]): DashboardProjectLine {
+  private line(project: Owner, items: DashboardItem[], active: Session[]): DashboardProjectLine {
+    const own = (projectId: string | null) =>
+      project.id === DASHBOARD_NO_PROJECT ? projectId === null : projectId === project.id;
     const stats: DashboardProjectStats = {
-      running: active.filter((s) => s.projectId === project.id && RUNNING.has(s.status)).length,
+      running: active.filter((s) => own(s.projectId) && RUNNING.has(s.status)).length,
       openPrs: 0,
       ready: 0,
       failing: 0,

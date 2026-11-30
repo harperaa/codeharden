@@ -13,36 +13,13 @@ import { type BriefInput, itemFactsSummary, prFactsSummary } from "./summary";
  * changed (a new head, checks, review state, the question's text) or on Refresh.
  */
 
-/** The hash of what an item's brief describes. */
-export function contentHash(
-  draft: Draft,
-  facts: PrFacts | null,
-  question: DashboardQuestionFacts | null,
-): string {
-  const s = facts?.shown;
-  const what = {
-    kind: draft.kind,
-    title: draft.title,
-    pr: s
-      ? [
-          s.headSha,
-          s.checks,
-          s.failingChecks,
-          s.reviewDecision,
-          s.approvals,
-          s.mergeable,
-          s.draft,
-          facts?.filesRead,
-        ]
-      : null,
-    inbox: draft.inbox ? [draft.inbox.title, draft.inbox.body, draft.inbox.attempts ?? 1] : null,
-    factory: draft.factory
-      ? [draft.factory.need, draft.factory.reason, draft.factory.specVersion]
-      : null,
-    held: draft.held ? [draft.held.reason] : null,
-    question: question ? [question.text, question.options] : null,
-  };
-  return createHash("sha256").update(JSON.stringify(what)).digest("hex").slice(0, 32);
+/**
+ * The hash of what an item's brief is made from: exactly what the model is given
+ * (`briefInput`), so any change to it (head, checks, review, trust, protected paths, branches,
+ * sizes, the text) writes the brief again, and nothing else does.
+ */
+export function contentHash(input: BriefInput, head: string | null): string {
+  return createHash("sha256").update(JSON.stringify({ input, head })).digest("hex").slice(0, 32);
 }
 
 /** The assessment shown now: the model's part when cached for this hash, the facts otherwise. */

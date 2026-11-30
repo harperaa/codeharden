@@ -10,6 +10,13 @@ import { DashboardScore } from "./harden-dashboard-scores";
  * redacted by the server and is only ever shown, never followed.
  */
 
+/**
+ * The `projectId` of items that belong to no project: the orchestrator's questions and
+ * approvals, and anything else the inbox raises without one. They get a line of their own.
+ */
+export const DASHBOARD_NO_PROJECT = "no-project";
+export const DASHBOARD_NO_PROJECT_NAME = "Orchestrator and other work without a project";
+
 /** What an item is. The page reads this, never which source the item came from. */
 export const DashboardItemKind = z.enum([
   "pull_request",

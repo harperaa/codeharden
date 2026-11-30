@@ -1,4 +1,5 @@
 import {
+  DASHBOARD_NO_PROJECT,
   type DashboardAction,
   type DashboardActionKind,
   type DashboardItemState,
@@ -112,13 +113,20 @@ export function questionOf(
   if (needsInbox || isSyncDecisionQuestion(text) || draft.kind !== "question") {
     return { question, recommendation: null };
   }
-  const labelled = options.find((o) => /\(recommended\)/i.test(o));
-  if (labelled)
+  // The answer sent is the agent's own option. It is offered only when what is shown is exactly
+  // that option: one that redaction or the length limit would change is answered in the inbox.
+  const raw = first.options.map((o) => o.label);
+  const exact = (label: string | undefined) =>
+    label !== undefined && redactSecrets(label).slice(0, 300) === label ? label : null;
+  const marked = raw.find((o) => /\(recommended\)/i.test(o));
+  if (marked !== undefined) {
+    const labelled = exact(marked);
     return {
       question,
-      recommendation: { questionId: first.id, option: labelled, why: "labelled" },
+      recommendation: labelled ? { questionId: first.id, option: labelled, why: "labelled" } : null,
     };
-  const first0 = options[0];
+  }
+  const first0 = exact(raw[0]);
   if ((role === "pm" || role === "orchestrator") && first0) {
     return {
       question,
@@ -160,7 +168,9 @@ function links(draft: Draft, syncQuestion: string | null): DashboardLink[] {
       url: `${hardenDocsUrl("codeharden-sync-cooldown.md")}#the-owners-decision`,
     });
   }
-  out.push({ kind: "project", label: "Project", to: `/projects/${draft.projectId}` });
+  if (draft.projectId !== DASHBOARD_NO_PROJECT) {
+    out.push({ kind: "project", label: "Project", to: `/projects/${draft.projectId}` });
+  }
   return out;
 }
 
@@ -169,6 +179,7 @@ const PR_PRIORITY: Partial<Record<DashboardItemState, DashboardPriority>> = {
   conflicts: "high",
   changes_requested: "high",
   ready: "normal",
+  waiting: "normal",
 };
 
 /** The shape of a pull request item. `facts` is null when only its reference is known. */
@@ -217,7 +228,15 @@ export function prShape(
     state,
     needsYou,
     priority: draft.priority ?? (needsYou ? (PR_PRIORITY[state] ?? "low") : "low"),
-    need: need ?? (state === "ready" ? `Review and merge PR #${facts.shown.number}` : null),
+    need:
+      need ??
+      (state === "ready"
+        ? `Review and merge PR #${facts.shown.number}`
+        : state === "waiting"
+          ? facts.shown.checks.total === 0
+            ? "No checks ran: review it yourself"
+            : "GitHub hasn't said it merges cleanly yet"
+          : null),
     actions: actions(
       [factoryRetry && "retry", mayMerge && "merge", "open", draft.inbox ? "dismiss" : null],
       primary,

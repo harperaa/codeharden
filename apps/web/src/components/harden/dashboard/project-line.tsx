@@ -1,4 +1,4 @@
-import type { DashboardProjectLine } from "@codeden/contracts";
+import { DASHBOARD_NO_PROJECT, type DashboardProjectLine } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -62,7 +62,9 @@ export function ProjectLine({
         <button
           type="button"
           onClick={() =>
-            void navigate({ to: "/projects/$projectId", params: { projectId: line.projectId } })
+            line.projectId === DASHBOARD_NO_PROJECT
+              ? void navigate({ to: "/" })
+              : void navigate({ to: "/projects/$projectId", params: { projectId: line.projectId } })
           }
           className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-muted"
           title="Sessions working now; opens the project"
