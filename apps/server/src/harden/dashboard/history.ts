@@ -19,7 +19,7 @@ import type { DashboardCounts, DashboardStore } from "./store";
  * gap: nothing is drawn that wasn't known.
  */
 
-/** How often a snapshot is stored at most, unless the local day changed. */
+/** How often unchanged counts are stored again at most (changed counts or a new day: at once). */
 export const SNAPSHOT_EVERY_MS = 15 * 60_000;
 const BATCH = 5_000;
 const MEASURES: readonly DashboardMeasure[] = ["openPrs", "blockers", "questions", "approvals"];
@@ -70,24 +70,31 @@ export class DashboardTrend {
   private day: string | null = null;
   private lastSnapshotAt: number | null = null;
   private lastSnapshotDay: string | null = null;
+  private lastSnapshotKey: string | null = null;
 
   constructor(
     private readonly deps: DashboardDeps,
     private readonly store: DashboardStore,
   ) {}
 
-  /** Store a snapshot of the rollup's counts, at most every `SNAPSHOT_EVERY_MS` within a day. */
+  /**
+   * Store a snapshot of the rollup's counts for today: at once when they changed or the day
+   * did, and otherwise at most every `SNAPSHOT_EVERY_MS`, so today's point is never stale.
+   */
   recordSnapshot(rows: Array<{ projectId: string; counts: DashboardCounts }>): boolean {
     const now = this.deps.now();
     const day = localDay(now);
+    const key = JSON.stringify(rows);
     const recent =
       this.lastSnapshotAt !== null &&
       this.lastSnapshotDay === day &&
+      this.lastSnapshotKey === key &&
       now.getTime() - this.lastSnapshotAt < SNAPSHOT_EVERY_MS;
     if (recent || rows.length === 0) return false;
     this.store.putSnapshots(day, now.toISOString(), rows);
     this.lastSnapshotAt = now.getTime();
     this.lastSnapshotDay = day;
+    this.lastSnapshotKey = key;
     return true;
   }
 

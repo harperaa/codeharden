@@ -183,6 +183,7 @@ export function DashboardPage() {
               folded={Boolean(v.folded[line.projectId])}
               stat={v.stat[line.projectId] ?? null}
               shown={list.length}
+              total={data.items.filter((i) => i.projectId === line.projectId).length}
               onToggle={() => v.toggleFold(line.projectId)}
               onStat={(stat) => v.toggleStat(line.projectId, stat)}
             />

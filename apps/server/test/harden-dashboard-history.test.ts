@@ -132,13 +132,14 @@ describe("dashboard trend", () => {
     await env.service.rollup();
     env.now = new Date(2026, 10, 29, 23, 58);
     env.inbox.push(inboxItem("a", { kind: "approval" }));
-    await env.service.rollup(); // within 15 minutes of the last on the same day: not stored
+    await env.service.rollup(); // the counts changed: today's snapshot is replaced at once
     env.now = new Date(2026, 10, 30, 0, 5);
-    await env.service.rollup(); // a new day: stored at once
+    env.inbox.splice(0, 1);
+    await env.service.rollup(); // a new day: stored at once, the 29th keeps its last
     const snaps = env.service.store.snapshots();
     expect(snaps.map((s) => [s.day, s.counts.questions, s.counts.approvals])).toEqual([
-      ["2026-11-29", 1, 0],
-      ["2026-11-30", 1, 1],
+      ["2026-11-29", 1, 1],
+      ["2026-11-30", 0, 1],
     ]);
     const h = env.service.history(7);
     expect(h.firstSnapshotDay).toBe("2026-11-29");
@@ -147,13 +148,19 @@ describe("dashboard trend", () => {
     expect(series(h)?.values.openPrs.slice(0, 5)).toEqual([null, null, null, null, null]);
   });
 
-  it("keeps the last snapshot of a day, 15 minutes apart", async () => {
+  it("keeps one snapshot a day, the last, rewriting unchanged counts at most every 15 minutes", async () => {
+    const writes = () => env.service.store.snapshots()[0]?.at;
     env.now = new Date(2026, 10, 30, 10, 0);
     await env.service.rollup();
+    const first = writes();
+    env.now = new Date(2026, 10, 30, 10, 10);
+    await env.service.rollup(); // nothing changed, within 15 minutes: not written
+    expect(writes()).toBe(first);
     env.inbox.push(inboxItem("q", { kind: "question" }));
-    env.now = new Date(2026, 10, 30, 10, 16);
-    await env.service.rollup();
+    env.now = new Date(2026, 10, 30, 10, 11);
+    await env.service.rollup(); // changed: written at once
     expect(env.service.store.snapshots().map((s) => s.counts.questions)).toEqual([1]);
+    expect(writes()).not.toBe(first);
   });
 
   it("counts inbox items in the right measure", () => {

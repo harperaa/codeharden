@@ -152,7 +152,8 @@ export function ItemRow({
           onClick={onToggle}
           aria-expanded={expanded}
           aria-controls={detailsId}
-          className="flex min-w-0 flex-1 items-start gap-2 rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          // A phone gives the title the whole first line; the gauges and actions go under it.
+          className="flex min-w-0 flex-[1_1_100%] items-start gap-2 rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:flex-1"
         >
           <ChevronRight
             className={cn(
@@ -182,7 +183,7 @@ export function ItemRow({
             </span>
           </span>
         </button>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 pl-10 sm:pl-0">
           <ScoreGauge kind="confidence" value={item.assessment.confidence?.value ?? null} />
           <ScoreGauge kind="risk" value={item.assessment.risk?.value ?? null} />
         </div>

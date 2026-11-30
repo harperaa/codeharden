@@ -53,6 +53,18 @@ export const STAT_LABELS: Record<DashboardStatFilter | "running", string> = {
   needsYou: "Needs you",
 };
 
+/** A figure's word for exactly one. */
+export const STAT_ONE: Record<DashboardStatFilter, string> = {
+  openPrs: "PR",
+  ready: "Ready",
+  failing: "Failing",
+  blockers: "Blocker",
+  questions: "Question",
+  approvals: "Approval",
+  failures: "Failure",
+  needsYou: "Needs you",
+};
+
 /** The figures a project line shows, in order. */
 export const LINE_STATS: readonly DashboardStatFilter[] = [
   "openPrs",

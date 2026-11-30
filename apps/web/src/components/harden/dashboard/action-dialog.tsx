@@ -98,8 +98,8 @@ function Body({ item, action }: { item: DashboardItem; action: DashboardActionKi
     case "release_hold":
       return (
         <p className="text-sm">
-          Take the hold label off issue #{item.refs.issueNumber}; the factory may take it up again.{" "}
-          {item.need}
+          Take the hold label off issue #{item.refs.issueNumber}; the factory may take it up again.
+          {item.need ? ` Why it was held: ${item.need}.` : ""}
         </p>
       );
     case "run_setup":

@@ -269,7 +269,8 @@ function otherItem(s: OtherSpec): DashboardItem {
       inboxItemId: s.id.startsWith("inbox:") ? s.id.slice(6) : null,
       factoryItemId: s.id.startsWith("factory:") ? (s.id.split(":")[2] ?? null) : null,
       sessionId: null,
-      issueNumber: null,
+      // A held issue's number is the last part of its id (`held:<project>:<n>`).
+      issueNumber: s.id.startsWith("held:") ? Number(s.id.split(":")[2]) || null : null,
       specVersion: s.specVersion ?? null,
     },
   };

@@ -184,10 +184,22 @@ export function DashboardToolbar({
         <label htmlFor="dashboard-needs-you">Needs you only</label>
       </div>
       <div className="ml-auto flex flex-wrap items-center gap-1">
-        <Button size="sm" variant="ghost" onClick={() => v.collapseAll(projectIds)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => v.collapseAll(projectIds)}
+          disabled={v.view !== "project"}
+          title={v.view === "project" ? undefined : "Projects fold in the By project view"}
+        >
           <ChevronsDownUp /> Collapse all
         </Button>
-        <Button size="sm" variant="ghost" onClick={v.expandAll}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={v.expandAll}
+          disabled={v.view !== "project"}
+          title={v.view === "project" ? undefined : "Projects fold in the By project view"}
+        >
           <ChevronsUpDown /> Expand all
         </Button>
         <Button size="sm" variant="ghost" onClick={v.resetFilters} disabled={!active}>
