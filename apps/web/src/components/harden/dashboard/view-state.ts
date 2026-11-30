@@ -55,6 +55,13 @@ const toggled = <T>(list: T[], value: T) =>
 
 export const DASHBOARD_VIEW_STORAGE_KEY = "codeharden.dashboard.view.v1";
 
+/** A phone-width screen (below Tailwind's `sm`). */
+function narrowScreen(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(max-width: 639px)").matches
+    : false;
+}
+
 /** The page's view, filters, folds and trend, kept per browser. */
 export const useDashboardView = create<DashboardViewState>()(
   persist(
@@ -66,7 +73,9 @@ export const useDashboardView = create<DashboardViewState>()(
       needsYouOnly: false,
       folded: {},
       stat: {},
-      trendOpen: true,
+      // Open on a desktop; on a phone the trend starts folded, so the first row is on the first
+      // screen (the person's own choice is kept after that).
+      trendOpen: !narrowScreen(),
       trendDays: 30,
       trendProject: null,
       trendMeasure: "openPrs",

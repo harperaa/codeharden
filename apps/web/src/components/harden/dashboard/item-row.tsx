@@ -191,12 +191,27 @@ export function ItemRow({
               <Chips item={item} />
               {item.pending && <span className="text-2xs italic">brief on its way…</span>}
             </span>
+            {item.note && (
+              <span className="mt-0.5 block text-xs text-muted-foreground" data-testid="row-note">
+                {item.note}
+              </span>
+            )}
           </span>
         </button>
-        <div className="flex items-center gap-1 pl-10 sm:pl-0">
-          <ScoreGauge kind="confidence" value={item.assessment.confidence?.value ?? null} />
-          <ScoreGauge kind="risk" value={item.assessment.risk?.value ?? null} />
-        </div>
+        {item.assessment.confidence || item.assessment.risk ? (
+          <div className="flex items-center gap-1 pl-10 sm:pl-0">
+            <ScoreGauge kind="confidence" value={item.assessment.confidence?.value ?? null} />
+            <ScoreGauge kind="risk" value={item.assessment.risk?.value ?? null} />
+          </div>
+        ) : (
+          // Not a merge decision: one quiet cell the gauges' size, so the columns line up.
+          <div
+            className="hidden h-[62px] w-[132px] shrink-0 items-center justify-center text-center text-2xs text-muted-foreground/80 sm:flex"
+            data-testid="not-a-merge"
+          >
+            Not a merge decision
+          </div>
+        )}
         <div className="ml-auto flex w-[164px] shrink-0 items-center justify-end gap-1">
           {primary && (
             <Button

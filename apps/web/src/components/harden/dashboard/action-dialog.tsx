@@ -44,13 +44,15 @@ function Body({ item, action }: { item: DashboardItem; action: DashboardActionKi
             Squash-merge <strong>PR #{pr?.number}</strong> ({pr?.headBranch} into {pr?.baseBranch})
             at head{" "}
             <code className="rounded bg-muted px-1 font-mono text-xs">{short(pr?.headSha)}</code>.
-            If anyone pushed since this page loaded, nothing is merged.
+            If anything below changes before the server merges it (a push, a check, a review),
+            nothing is merged.
           </p>
           <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground">
             <li>
               Checks: {pr?.checks.passed} of {pr?.checks.total} passed
               {pr?.checks.failed ? `, ${pr.checks.failed} failed` : ""}
               {pr?.checks.pending ? `, ${pr.checks.pending} running` : ""}
+              {pr?.checks.skipped ? `, ${pr.checks.skipped} skipped` : ""}
             </li>
             <li>Review: {pr?.reviewDecision.replace("_", " ")}</li>
             <li>State: {STATE_LABELS[item.state]}</li>
@@ -69,9 +71,25 @@ function Body({ item, action }: { item: DashboardItem; action: DashboardActionKi
       return (
         <div className="space-y-2 text-sm" data-testid="recommendation-confirm">
           <p className="whitespace-pre-wrap">{item.question?.text}</p>
-          <p>
-            Answer with the recommended option: <strong>{item.recommendation?.option}</strong>
-          </p>
+          {/* Every option, so what is declined is in view too. */}
+          <ul className="space-y-1" aria-label="The options">
+            {(item.question?.options ?? []).map((option) => {
+              const chosen = option === item.recommendation?.option;
+              return (
+                <li
+                  key={option}
+                  className={
+                    chosen
+                      ? "rounded border border-primary bg-primary/10 px-2 py-1 font-medium"
+                      : "rounded border border-border px-2 py-1 text-muted-foreground"
+                  }
+                >
+                  {option}
+                  {chosen ? " — recommended, this is sent" : ""}
+                </li>
+              );
+            })}
+          </ul>
           <p className="text-xs text-muted-foreground">
             {item.recommendation?.why === "labelled"
               ? "The asker marked this option as recommended."
@@ -82,10 +100,16 @@ function Body({ item, action }: { item: DashboardItem; action: DashboardActionKi
     case "approve":
     case "deny":
       return (
-        <div className="space-y-2 text-sm">
+        <div className="space-y-2 text-sm" data-testid="approval-confirm">
+          {/* What the inbox card shows: command, folder, paths, tool and input, link. */}
           <p className="whitespace-pre-wrap rounded bg-muted p-2 font-mono text-xs">
             {item.question?.text ?? item.title}
           </p>
+          {item.question?.options.length ? (
+            <p className="text-xs text-muted-foreground">
+              The request offers: {item.question.options.join(", ")}.
+            </p>
+          ) : null}
           <p>{action === "approve" ? "Allow it this once." : "Refuse it; the agent is told."}</p>
         </div>
       );
@@ -147,7 +171,10 @@ export function ActionDialog({
     run.mutate({
       itemId: item.id,
       action,
-      ...(action === "merge" && item.pr?.headSha ? { head: item.pr.headSha } : {}),
+      // The head and the facts shown in this dialog: the server refuses either when it moved.
+      ...(action === "merge" && item.pr?.headSha
+        ? { head: item.pr.headSha, seen: item.pr.fingerprint }
+        : {}),
       ...(action === "take_recommendation" && item.recommendation
         ? { recommendation: item.recommendation.option }
         : {}),

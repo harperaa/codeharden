@@ -25,6 +25,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
+import { ScaleLegend } from "./legend";
 import { KIND_LABELS, STATE_LABELS, VIEW_LABELS } from "./logic";
 import { useDashboardSettings } from "./use-dashboard";
 import { type DashboardView, filtersActive, useDashboardView } from "./view-state";
@@ -45,10 +46,13 @@ function SummariesControl({ status }: { status: DashboardSummariesStatus | undef
       <PopoverTrigger asChild>
         <Button size="sm" variant="ghost" className="text-muted-foreground">
           <Settings2 />
-          Briefs:{" "}
-          {status
-            ? `${status.usedToday} of ${status.dailyCap} today · ${SUMMARY_WORDS[status.model]}`
-            : "…"}
+          Briefs
+          <span className="hidden sm:inline">
+            :{" "}
+            {status
+              ? `${status.usedToday} of ${status.dailyCap} today · ${SUMMARY_WORDS[status.model]}`
+              : "…"}
+          </span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 space-y-3 text-sm">
@@ -106,7 +110,7 @@ export function DashboardToolbar({
   const v = useDashboardView();
   const active = filtersActive(v);
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2 sm:px-4">
+    <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1.5 sm:gap-1.5 sm:px-4 sm:py-2">
       <div className="relative w-full sm:w-56">
         <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input
@@ -183,27 +187,35 @@ export function DashboardToolbar({
         />
         <label htmlFor="dashboard-needs-you">Needs you only</label>
       </div>
+      <ScaleLegend />
+      {/* On a phone the three buttons are icons (their words stay for screen readers). */}
       <div className="ml-auto flex flex-wrap items-center gap-1">
         <Button
           size="sm"
           variant="ghost"
           onClick={() => v.collapseAll(projectIds)}
           disabled={v.view !== "project"}
-          title={v.view === "project" ? undefined : "Projects fold in the By project view"}
+          title={v.view === "project" ? "Collapse all" : "Projects fold in the By project view"}
         >
-          <ChevronsDownUp /> Collapse all
+          <ChevronsDownUp /> <span className="sr-only sm:not-sr-only">Collapse all</span>
         </Button>
         <Button
           size="sm"
           variant="ghost"
           onClick={v.expandAll}
           disabled={v.view !== "project"}
-          title={v.view === "project" ? undefined : "Projects fold in the By project view"}
+          title={v.view === "project" ? "Expand all" : "Projects fold in the By project view"}
         >
-          <ChevronsUpDown /> Expand all
+          <ChevronsUpDown /> <span className="sr-only sm:not-sr-only">Expand all</span>
         </Button>
-        <Button size="sm" variant="ghost" onClick={v.resetFilters} disabled={!active}>
-          <FilterX /> Reset filters
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={v.resetFilters}
+          disabled={!active}
+          title="Reset filters"
+        >
+          <FilterX /> <span className="sr-only sm:not-sr-only">Reset filters</span>
         </Button>
         <SummariesControl status={summaries} />
       </div>

@@ -49,7 +49,7 @@ function sampleItem(patch: Partial<DashboardItem> = {}): DashboardItem {
       baseBranch: "main",
       author: "dev",
       draft: false,
-      checks: { total: 6, passed: 6, failed: 0, pending: 0 },
+      checks: { total: 7, passed: 6, failed: 0, pending: 0, skipped: 1 },
       failingChecks: [],
       reviewDecision: "approved",
       approvals: 1,
@@ -60,7 +60,9 @@ function sampleItem(patch: Partial<DashboardItem> = {}): DashboardItem {
       sensitive: [],
       protectedPaths: [],
       openedAt: at,
+      fingerprint: "f".repeat(32),
     },
+    note: null,
     links: [{ kind: "pr", label: "PR #42", url: "https://github.com/acme/api/pull/42" }],
     actions: [{ kind: "merge", label: "Merge", primary: true, confirm: true }],
     question: null,
@@ -110,7 +112,17 @@ describe("dashboard contracts", () => {
             approvals: 0,
             failures: 0,
             needsYou: 1,
+            held: 0,
+            issues: 1,
           },
+          issues: [
+            {
+              number: 7,
+              title: "Retry webhooks",
+              url: "https://github.com/acme/api/issues/7",
+              updatedAt: at,
+            },
+          ],
         },
       ],
       items: [
@@ -120,6 +132,7 @@ describe("dashboard contracts", () => {
           kind: "security_hold",
           state: "held",
           pr: null,
+          note: "Revoke link is done on the computer running the app, not from this device.",
           links: [{ kind: "settings", label: "Settings › Sandboxes", to: "/settings/sandboxes" }],
           actions: [{ kind: "open", label: "Open", primary: true, confirm: false }],
         }),
@@ -128,6 +141,19 @@ describe("dashboard contracts", () => {
       storage: { ok: true, message: null },
     };
     expect(roundTrip(DashboardRollup, rollup)).toEqual(rollup);
+  });
+
+  it("keeps Blockers within Needs you, and held issues and specs as Held", () => {
+    expect(dashboardStatsOf({ kind: "held_issue", state: "held", needsYou: false })).toEqual([
+      "held",
+    ]);
+    expect(dashboardStatsOf({ kind: "spec", state: "waiting", needsYou: true })).toEqual([
+      "held",
+      "needsYou",
+    ]);
+    expect(
+      dashboardStatsOf({ kind: "sandbox_must_stop", state: "in_progress", needsYou: false }),
+    ).toEqual([]);
   });
 
   it("counts the cloud sandboxes' rows as blockers, and a public link as none", () => {
@@ -150,7 +176,7 @@ describe("dashboard contracts", () => {
 
   it("round-trips the count, an action request and the settings, with defaults", () => {
     expect(roundTrip(DashboardCount, { needsYou: 3, total: 7 })).toEqual({ needsYou: 3, total: 7 });
-    const req = { itemId: "pr:p1:42", action: "merge", head: "a".repeat(40) };
+    const req = { itemId: "pr:p1:42", action: "merge", head: "a".repeat(40), seen: "f".repeat(32) };
     expect(roundTrip(DashboardActionRequest, req)).toEqual(req);
     expect(DashboardSettings.parse({})).toEqual({ summaries: { enabled: true, dailyCap: 40 } });
     expect(() => DashboardSettings.parse({ summaries: { dailyCap: 501 } })).toThrow();
@@ -164,6 +190,7 @@ describe("dashboard contracts", () => {
           projectId: "p1",
           values: {
             openPrs: [null, 2],
+            issues: [null, 4],
             blockers: [null, 0],
             questions: [null, 1],
             approvals: [null, 0],

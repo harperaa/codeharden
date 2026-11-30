@@ -16,62 +16,133 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { TrendChart, type TrendSeries } from "./trend-chart";
+import { TrendChart, type TrendLine, type TrendSeries } from "./trend-chart";
 import { useDashboardHistory } from "./use-dashboard";
 import { useDashboardView } from "./view-state";
 
-const MEASURES: DashboardMeasure[] = ["openPrs", "blockers", "questions", "approvals"];
+export const TREND_MEASURES: DashboardMeasure[] = [
+  "openPrs",
+  "issues",
+  "blockers",
+  "questions",
+  "approvals",
+];
 const RANGES: DashboardHistoryDays[] = [7, 30, 90];
 
+/** The most projects drawn as lines of their own; the rest are added up as "Others". */
+export const TREND_LINES_MAX = 5;
+
+/** Each project's colour, by its place in the list, so it is the same in every chart. */
+const PROJECT_COLORS = [
+  "text-[#2563eb] dark:text-[#60a5fa]",
+  "text-[#c026d3] dark:text-[#e879f9]",
+  "text-[#0d9488] dark:text-[#2dd4bf]",
+  "text-[#d97706] dark:text-[#fbbf24]",
+  "text-[#7c3aed] dark:text-[#a78bfa]",
+  "text-[#e11d48] dark:text-[#fb7185]",
+  "text-[#0891b2] dark:text-[#22d3ee]",
+  "text-[#65a30d] dark:text-[#a3e635]",
+];
+const OTHERS_COLOR = "text-[#6b7280] dark:text-[#9ca3af]";
+
+const add = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : a + b);
+
 /**
- * One measure for the chosen scope: one project's values, or every project's added up (a day
- * nobody knows anything about stays a gap). Exported for tests.
+ * Which projects get a line of their own: the chosen one, or the busiest (by everything they
+ * counted over the range), at most `TREND_LINES_MAX`; the others are added up. Exported for tests.
  */
+export function trendProjects(
+  history: DashboardHistory,
+  projects: readonly { projectId: string; name: string }[],
+  scope: string | null,
+): { drawn: Array<{ projectId: string; name: string; colorClass: string }>; others: string[] } {
+  const colorOf = (id: string) => {
+    const i = projects.findIndex((p) => p.projectId === id);
+    return PROJECT_COLORS[Math.max(i, 0) % PROJECT_COLORS.length] ?? OTHERS_COLOR;
+  };
+  if (scope) {
+    const p = projects.find((x) => x.projectId === scope);
+    return p
+      ? { drawn: [{ ...p, colorClass: colorOf(p.projectId) }], others: [] }
+      : { drawn: [], others: [] };
+  }
+  const weight = (id: string) => {
+    const s = history.series.find((x) => x.projectId === id);
+    if (!s) return 0;
+    return TREND_MEASURES.reduce(
+      (sum, m) => sum + (s.values[m] ?? []).reduce<number>((a, v) => a + (v ?? 0), 0),
+      0,
+    );
+  };
+  const ranked = [...projects].sort(
+    (a, b) => weight(b.projectId) - weight(a.projectId) || a.name.localeCompare(b.name),
+  );
+  const drawn = ranked
+    .slice(0, TREND_LINES_MAX)
+    .map((p) => ({ ...p, colorClass: colorOf(p.projectId) }));
+  // Keep the list's own order, so a project doesn't change place from chart to chart.
+  drawn.sort(
+    (a, b) =>
+      projects.findIndex((p) => p.projectId === a.projectId) -
+      projects.findIndex((p) => p.projectId === b.projectId),
+  );
+  return { drawn, others: ranked.slice(TREND_LINES_MAX).map((p) => p.projectId) };
+}
+
+/** One measure's chart: a line per drawn project, "Others" added up, and the total. Exported for tests. */
 export function trendSeries(
   history: DashboardHistory,
   measure: DashboardMeasure,
-  projectId: string | null,
-  names: ReadonlyMap<string, string>,
+  picked: ReturnType<typeof trendProjects>,
 ): TrendSeries {
-  const label = DASHBOARD_MEASURE_LABELS[measure];
-  if (projectId) {
-    const s = history.series.find((x) => x.projectId === projectId);
-    return {
-      label,
-      days: history.days,
-      values: s?.values[measure] ?? history.days.map(() => null),
-    };
+  const valuesOf = (id: string) =>
+    history.series.find((s) => s.projectId === id)?.values[measure] ?? history.days.map(() => null);
+  const lines: TrendLine[] = picked.drawn.map((p) => ({
+    id: p.projectId,
+    name: p.name,
+    colorClass: p.colorClass,
+    values: valuesOf(p.projectId),
+  }));
+  if (picked.others.length) {
+    lines.push({
+      id: "others",
+      name: `Others (${picked.others.length})`,
+      colorClass: OTHERS_COLOR,
+      values: history.days.map((_, d) =>
+        picked.others.reduce<number | null>((sum, id) => add(sum, valuesOf(id)[d] ?? null), null),
+      ),
+    });
   }
-  const values = history.days.map((_, d) => {
-    const known = history.series
-      .map((s) => s.values[measure][d])
-      .filter((v): v is number => v !== null && v !== undefined);
-    return known.length ? known.reduce((a, b) => a + b, 0) : null;
-  });
-  const parts = history.days.map((_, d) =>
-    history.series
-      .map((s) => ({
-        name: names.get(s.projectId) ?? s.projectId,
-        value: s.values[measure][d] ?? 0,
-      }))
-      .filter((p) => p.value > 0)
-      .sort((a, b) => b.value - a.value),
+  const total = history.days.map((_, d) =>
+    lines.reduce<number | null>((sum, l) => add(sum, l.values[d] ?? null), null),
   );
-  return { label, days: history.days, values, parts };
+  return { label: DASHBOARD_MEASURE_LABELS[measure], days: history.days, lines, total };
 }
 
-/** The flat strip at the top: open PRs, blockers, questions and approvals over time. */
+/** Days with anything known: under two, there is no history to draw yet. */
+export function knownDays(history: DashboardHistory): number {
+  return history.days.filter((_, d) =>
+    history.series.some((s) => TREND_MEASURES.some((m) => (s.values[m]?.[d] ?? null) !== null)),
+  ).length;
+}
+
+/**
+ * The flat strip at the top: open PRs, open issues, blockers, questions and approvals over time,
+ * one line per project in each chart with a shared legend; the selector narrows it to one.
+ */
 export function TrendStrip({ projects }: { projects: DashboardProjectLine[] }) {
   const v = useDashboardView();
   const history = useDashboardHistory(v.trendDays, v.trendOpen);
   const names = new Map(projects.map((p) => [p.projectId, p.name]));
   const scope = v.trendProject && names.has(v.trendProject) ? v.trendProject : null;
   const data = history.data;
-  const series = data ? MEASURES.map((m) => trendSeries(data, m, scope, names)) : [];
+  const picked = data ? trendProjects(data, projects, scope) : null;
+  const series = data && picked ? TREND_MEASURES.map((m) => trendSeries(data, m, picked)) : [];
+  const startsToday = data ? knownDays(data) < 2 : false;
   return (
     <section
       aria-label="Trend"
-      className="border-b border-border px-3 py-2 sm:px-4"
+      className="border-b border-border px-3 py-1.5 sm:px-4"
       data-testid="trend-strip"
     >
       <div className="flex flex-wrap items-center gap-1.5">
@@ -123,9 +194,9 @@ export function TrendStrip({ projects }: { projects: DashboardProjectLine[] }) {
                 </button>
               ))}
             </fieldset>
-            <fieldset className="m-0 flex min-w-0 rounded-md border border-border p-0 sm:hidden">
+            <fieldset className="m-0 flex min-w-0 flex-wrap rounded-md border border-border p-0 sm:hidden">
               <legend className="sr-only">Measure</legend>
-              {MEASURES.map((m) => (
+              {TREND_MEASURES.map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -140,59 +211,80 @@ export function TrendStrip({ projects }: { projects: DashboardProjectLine[] }) {
                 </button>
               ))}
             </fieldset>
-            {history.data?.firstSnapshotDay && (
-              <span className="ml-auto hidden text-2xs text-muted-foreground md:inline">
-                Gaps are days with no record. Factory stops and held issues count from{" "}
-                {history.data.firstSnapshotDay}.
+            {data && (
+              <span
+                className="ml-auto hidden text-2xs text-muted-foreground md:inline"
+                data-testid="trend-note"
+              >
+                {startsToday
+                  ? "History starts today: the lines grow from here."
+                  : "Gaps are days with no record."}
               </span>
             )}
           </>
         )}
       </div>
       {v.trendOpen && (
-        <div className="mt-2">
+        <div className="mt-1.5">
           {history.isError ? (
             <p className="text-xs text-muted-foreground">The trend couldn't be loaded.</p>
-          ) : !data ? (
-            <Skeleton className="h-[92px] w-full" />
+          ) : !data || !picked ? (
+            <Skeleton className="h-[84px] w-full" />
           ) : (
             <>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {MEASURES.map((m, i) => (
+              {startsToday && (
+                <p className="mb-1 text-2xs text-muted-foreground md:hidden">
+                  History starts today: the lines grow from here.
+                </p>
+              )}
+              <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                {TREND_MEASURES.map((m, i) => (
                   <div key={m} className={cn(m !== v.trendMeasure && "hidden sm:block")}>
                     {series[i] && <TrendChart series={series[i]} />}
                   </div>
                 ))}
               </div>
-              <details className="mt-1 text-xs text-muted-foreground">
-                <summary className="cursor-pointer">Data table</summary>
-                <div className="max-h-48 overflow-auto">
-                  <table className="mt-1 w-full tabular-nums">
-                    <thead>
-                      <tr>
-                        <th className="text-left font-medium">Day</th>
-                        {MEASURES.map((m) => (
-                          <th key={m} className="text-right font-medium">
-                            {DASHBOARD_MEASURE_LABELS[m]}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.days.map((day, d) => (
-                        <tr key={day}>
-                          <td>{day}</td>
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
+                <ul className="flex flex-wrap gap-x-3" aria-label="Projects in the charts">
+                  {(series[0]?.lines ?? []).map((l) => (
+                    <li key={l.id} className="flex items-center gap-1">
+                      <span
+                        className={`inline-block size-2 rounded-full bg-current ${l.colorClass}`}
+                      />
+                      {l.name}
+                    </li>
+                  ))}
+                </ul>
+                <details className="ml-auto">
+                  <summary className="cursor-pointer">Data table</summary>
+                  <div className="max-h-48 overflow-auto">
+                    <table className="mt-1 w-full tabular-nums">
+                      <thead>
+                        <tr>
+                          <th className="text-left font-medium">Day</th>
                           {series.map((s) => (
-                            <td key={s.label} className="text-right">
-                              {s.values[d] ?? "–"}
-                            </td>
+                            <th key={s.label} className="px-1 text-right font-medium">
+                              {s.label}
+                            </th>
                           ))}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
+                      </thead>
+                      <tbody>
+                        {data.days.map((day, d) => (
+                          <tr key={day}>
+                            <td>{day}</td>
+                            {series.map((s) => (
+                              <td key={s.label} className="px-1 text-right">
+                                {s.total[d] ?? "–"}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              </div>
             </>
           )}
         </div>

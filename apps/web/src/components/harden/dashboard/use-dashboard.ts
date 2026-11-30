@@ -17,6 +17,7 @@ export function dashboardEventMatters(type: string): boolean {
   return (
     type.startsWith("inbox.") ||
     type.startsWith("pr.") ||
+    type.startsWith("issue.") ||
     type.startsWith("factory.") ||
     type === "review.submitted" ||
     type === "github.synced" ||
@@ -27,6 +28,12 @@ export function dashboardEventMatters(type: string): boolean {
   );
 }
 
+/** What a live event asks for again: the list and the count, never the trend (days, not seconds). */
+export const LIVE_KEYS = [
+  [...dashboardKey, "rollup"],
+  [...dashboardKey, "count"],
+] as const;
+
 /** Ask again soon after the events that matter, at most once every `waitMs`. */
 export function useDashboardLive(waitMs = 3_000): void {
   const queryClient = useQueryClient();
@@ -36,7 +43,7 @@ export function useDashboardLive(waitMs = 3_000): void {
       if (!dashboardEventMatters(env.type) || timer) return;
       timer = setTimeout(() => {
         timer = null;
-        void queryClient.invalidateQueries({ queryKey: dashboardKey });
+        for (const queryKey of LIVE_KEYS) void queryClient.invalidateQueries({ queryKey });
       }, waitMs);
     });
     return () => {
@@ -77,7 +84,9 @@ export function useDashboardHistory(days: DashboardHistoryDays, enabled: boolean
     queryKey: [...dashboardKey, "history", days],
     queryFn: () => client.dashboard.history(days),
     enabled,
+    // Days, not seconds: asked again every five minutes, not on every live event.
     staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
     retry: false,
   });
 }

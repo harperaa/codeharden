@@ -8,13 +8,26 @@ import { platform } from "@/lib/platform";
 import { PageHeader } from "@/routes/page-header";
 import { useUiStore } from "@/stores/ui";
 import { ActionDialog, SyncDecisionDialog } from "./action-dialog";
+import { IssueRows } from "./issue-rows";
 import { ItemRow } from "./item-row";
-import { filterItems, groupItems, orderedLines, PAGE_ROWS, projectItems } from "./logic";
+import {
+  filterItems,
+  groupItems,
+  orderedLines,
+  PAGE_ROWS,
+  projectItems,
+  STAT_LABELS,
+} from "./logic";
 import { ProjectLine } from "./project-line";
 import { DashboardToolbar } from "./toolbar";
 import { TrendStrip } from "./trend-strip";
 import { useDashboardAction, useDashboardRollup, useDashboardSettings } from "./use-dashboard";
-import { filtersActive, useDashboardView } from "./view-state";
+import {
+  type DashboardStatFilter,
+  type DashboardViewState,
+  filtersActive,
+  useDashboardView,
+} from "./view-state";
 
 /** Rows of one list, a page at a time. */
 function Rows({
@@ -63,6 +76,19 @@ function State({
 }
 
 /**
+ * Why a project shows nothing: its own figure's filter, the page-wide filters, or nothing waits.
+ * Another project's figure never makes this one say "no items match".
+ */
+function emptyText(
+  v: Pick<DashboardViewState, "search" | "types" | "states" | "needsYouOnly">,
+  stat: DashboardStatFilter | null,
+): string {
+  if (filtersActive({ ...v, stat: {} })) return "No items match the filters.";
+  if (stat) return `No ${STAT_LABELS[stat].toLowerCase()} here.`;
+  return "Nothing waits on you here.";
+}
+
+/**
  * The Dashboard (`docs/codeharden-dashboard.md`): every project's work that waits on you, with
  * a brief, merge confidence and risk, and the action that moves each item on.
  */
@@ -74,8 +100,10 @@ export function DashboardPage() {
   const action = useDashboardAction();
   const { refresh } = useDashboardSettings();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  // The confirm keeps only which item: it always shows (and acts on) the item as the server
+  // answers now, never a copy from when the button was pressed.
   const [confirm, setConfirm] = useState<{
-    item: DashboardItem;
+    itemId: string;
     action: DashboardActionKind;
   } | null>(null);
   const [sync, setSync] = useState<DashboardItem | null>(null);
@@ -121,7 +149,7 @@ export function DashboardPage() {
       return target ? go(target) : undefined;
     }
     if (item.actions.find((a) => a.kind === kind)?.confirm)
-      return setConfirm({ item, action: kind });
+      return setConfirm({ itemId: item.id, action: kind });
     action.mutate({ itemId: item.id, action: kind });
   };
   const row = (item: DashboardItem, flat: boolean) => (
@@ -190,11 +218,13 @@ export function DashboardPage() {
               onStat={(stat) => v.toggleStat(line.projectId, stat)}
             />
             {!v.folded[line.projectId] &&
-              (list.length ? (
+              (v.stat[line.projectId] === "issues" ? (
+                <IssueRows issues={line.issues} total={line.stats.issues} now={now} />
+              ) : list.length ? (
                 <Rows items={list} limit={PAGE_ROWS.project} render={(i) => row(i, false)} />
               ) : (
                 <p className="border-b border-border/60 px-10 py-2 text-xs text-muted-foreground">
-                  {filtersActive(v) ? "No items match the filters." : "Nothing waits on you here."}
+                  {emptyText(v, v.stat[line.projectId] ?? null)}
                 </p>
               ))}
           </section>
@@ -252,7 +282,7 @@ export function DashboardPage() {
         {body}
       </div>
       <ActionDialog
-        item={confirm?.item ?? null}
+        item={confirm ? (data?.items.find((i) => i.id === confirm.itemId) ?? null) : null}
         action={confirm?.action ?? null}
         onClose={() => setConfirm(null)}
       />

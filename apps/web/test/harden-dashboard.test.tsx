@@ -1,7 +1,12 @@
 import { type DashboardHistory, type DashboardItem, dashboardBand } from "@codeden/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BAND_HEX, CARD_HEX, contrastRatio } from "@/components/harden/dashboard/colors";
+import {
+  BAND_HEX,
+  CARD_HEX,
+  contrastRatio,
+  hueOf,
+} from "@/components/harden/dashboard/colors";
 import { ScoreGauge } from "@/components/harden/dashboard/gauge";
 import {
   ageLabel,
@@ -12,7 +17,11 @@ import {
 import { DashboardNavRow } from "@/components/harden/dashboard/nav-row";
 import { DashboardPage } from "@/components/harden/dashboard/page";
 import { segments } from "@/components/harden/dashboard/trend-chart";
-import { trendSeries } from "@/components/harden/dashboard/trend-strip";
+import {
+  knownDays,
+  trendProjects,
+  trendSeries,
+} from "@/components/harden/dashboard/trend-strip";
 import {
   DASHBOARD_VIEW_STORAGE_KEY,
   useDashboardView,
@@ -103,6 +112,14 @@ describe("the gauge", () => {
       expect([band, contrastRatio(hex.dark, CARD_HEX.dark) >= 3]).toEqual([band, true]);
     }
   });
+
+  it("keeps the light theme's yellow a yellow, well apart from orange", () => {
+    const yellow = hueOf(BAND_HEX.yellow.light);
+    const orange = hueOf(BAND_HEX.orange.light);
+    expect(yellow).toBeGreaterThanOrEqual(40);
+    expect(yellow).toBeLessThanOrEqual(60);
+    expect(yellow - orange).toBeGreaterThanOrEqual(15);
+  });
 });
 
 describe("filtering and grouping", () => {
@@ -168,46 +185,59 @@ describe("filtering and grouping", () => {
 });
 
 describe("the trend", () => {
-  const history: DashboardHistory = {
+  const values = (openPrs: Array<number | null>, issues: Array<number | null>) => ({
+    openPrs,
+    issues,
+    blockers: [null, 0, 0, 0],
+    questions: [null, null, null, null],
+    approvals: [null, 0, 0, 1],
+  });
+  const history = (n = 2): DashboardHistory => ({
     days: ["2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"],
-    series: [
-      {
-        projectId: "a",
-        values: {
-          openPrs: [null, 1, null, 3],
-          blockers: [null, 0, 0, 0],
-          questions: [null, null, null, null],
-          approvals: [null, 0, 0, 1],
-        },
-        sources: ["none", "derived", "none", "snapshot"],
-      },
-      {
-        projectId: "b",
-        values: {
-          openPrs: [null, 2, null, 1],
-          blockers: [null, 0, 1, 0],
-          questions: [null, null, null, null],
-          approvals: [null, 0, 0, 0],
-        },
-        sources: ["none", "derived", "derived", "snapshot"],
-      },
-    ],
+    series: Array.from({ length: n }, (_, i) => ({
+      projectId: `p${i}`,
+      values: values([null, i + 1, null, i + 2], [null, 1, 1, i]),
+      sources: ["none", "derived", "none", "snapshot"],
+    })),
     firstSnapshotDay: "2026-11-30",
     generatedAt: "2026-11-30T12:00:00.000Z",
-  };
-  const names = new Map([
-    ["a", "Alpha"],
-    ["b", "Beta"],
-  ]);
+  });
+  const projects = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ projectId: `p${i}`, name: `Project ${i}` }));
 
-  it("adds projects up and keeps days nobody knows about as gaps", () => {
-    expect(trendSeries(history, "openPrs", null, names).values).toEqual([null, 3, null, 4]);
-    expect(trendSeries(history, "questions", null, names).values).toEqual([null, null, null, null]);
-    expect(trendSeries(history, "openPrs", "a", names).values).toEqual([null, 1, null, 3]);
-    expect(trendSeries(history, "openPrs", null, names).parts?.[3]).toEqual([
-      { name: "Alpha", value: 3 },
-      { name: "Beta", value: 1 },
+  it("draws a line per project, with the total, and keeps unknown days as gaps", () => {
+    const h = history(2);
+    const s = trendSeries(h, "openPrs", trendProjects(h, projects(2), null));
+    expect(s.lines.map((l) => [l.name, l.values])).toEqual([
+      ["Project 0", [null, 1, null, 2]],
+      ["Project 1", [null, 2, null, 3]],
     ]);
+    expect(s.total).toEqual([null, 3, null, 5]);
+    expect(trendSeries(h, "issues", trendProjects(h, projects(2), null)).total).toEqual([
+      null,
+      2,
+      2,
+      1,
+    ]);
+  });
+
+  it("narrows to the chosen project, and adds up the rest as Others past five", () => {
+    const h = history(8);
+    const one = trendSeries(h, "openPrs", trendProjects(h, projects(8), "p3"));
+    expect(one.lines.map((l) => l.id)).toEqual(["p3"]);
+    const all = trendSeries(h, "openPrs", trendProjects(h, projects(8), null));
+    expect(all.lines).toHaveLength(6);
+    expect(all.lines.at(-1)?.name).toBe("Others (3)");
+    // The busiest five get lines of their own, in the list's order; colours stay with projects.
+    expect(all.lines.slice(0, 5).map((l) => l.id)).toEqual(["p3", "p4", "p5", "p6", "p7"]);
+    const again = trendSeries(h, "issues", trendProjects(h, projects(8), null));
+    expect(again.lines.map((l) => l.colorClass)).toEqual(all.lines.map((l) => l.colorClass));
+  });
+
+  it("knows when history starts today", () => {
+    const fresh = dashboardScenario("fresh").history(30);
+    expect(knownDays(fresh)).toBe(1);
+    expect(knownDays(history(2))).toBe(3);
   });
 
   it("breaks the line at a gap", () => {
@@ -220,13 +250,54 @@ describe("the trend", () => {
 });
 
 describe("the page", () => {
+  it("keeps every item's key unique in the seeded scenario", () => {
+    const ids = rich().map((i) => i.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("lists every project with its figures and every item, gauges on each row", async () => {
     await page();
     await waitFor(() => expect(rows()).toHaveLength(rich().length));
     // Five projects, and the line for work without a project (a backend's spending cap).
     expect(screen.getAllByTestId("project-line")).toHaveLength(6);
-    expect(screen.getAllByRole("img", { name: /^Merge confidence/ }).length).toBe(rich().length);
+    // Gauges only on merge decisions; the other rows get one quiet cell of the same size.
+    const merges = rich().filter((i) => i.assessment.confidence !== null).length;
+    expect(screen.getAllByRole("img", { name: /^Merge confidence/ }).length).toBe(merges);
+    expect(screen.getAllByTestId("not-a-merge")).toHaveLength(rich().length - merges);
     expect(screen.getByTestId("trend-strip")).toBeTruthy();
+    expect(screen.getByTestId("scale-legend").textContent).toContain("Safe");
+  });
+
+  it("lists a project's open issues from its figure, and leaves the others as they were", async () => {
+    await page();
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    const line = (id: string) =>
+      screen
+        .getAllByTestId("project-line")
+        .find((l) => l.getAttribute("data-project") === id) as HTMLElement;
+    fireEvent.click(within(line("p-storefront")).getByRole("button", { name: /Open issues/ }));
+    const issues = await screen.findByTestId("issue-rows");
+    expect(within(issues).getAllByRole("listitem")).toHaveLength(3);
+    expect(issues.textContent).toContain("Checkout button jumps on slow networks");
+    // Another project's figure never makes this one say "no items match".
+    expect(screen.queryByText("No items match the filters.")).toBeNull();
+    expect(
+      rows().some((r) => r.getAttribute("data-item")?.startsWith("pr:p-billing")),
+    ).toBe(true);
+  });
+
+  it("sends an approval it can't decide to the inbox, and says why", async () => {
+    await page();
+    const row = (await screen.findByText(/Write ~\/.ssh\/config/)).closest("li") as HTMLElement;
+    expect(within(row).queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(within(row).getByRole("button", { name: "Open in Inbox" })).toBeTruthy();
+    expect(within(row).getByTestId("row-note").textContent).toMatch(/Not approved from here/);
+  });
+
+  it("says history starts today on a fresh install", async () => {
+    await page("fresh");
+    // Once beside the controls (wide) and once above the charts (narrow).
+    expect((await screen.findAllByText(/History starts today/)).length).toBeGreaterThan(0);
   });
 
   it("filters a project by a figure, and clears it with a second click", async () => {
@@ -301,6 +372,8 @@ describe("the page", () => {
         itemId: "pr:p-storefront:142",
         action: "merge",
         head: item.pr?.headSha,
+        // What the dialog showed: the server refuses the merge if it moved.
+        seen: item.pr?.fingerprint,
       }),
     );
   });
@@ -322,7 +395,10 @@ describe("the page", () => {
     const row = (await screen.findByText(/Ship the holiday banner/)).closest("li") as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: "Take recommendation" }));
     const dialog = await screen.findByTestId("recommendation-confirm");
-    expect(dialog.textContent).toContain("Ship now (Recommended)");
+    // Every option, the recommended one marked, so what is declined is in view.
+    const options = within(dialog).getAllByRole("listitem").map((li) => li.textContent);
+    expect(options.length).toBeGreaterThan(1);
+    expect(options.find((o) => o?.includes("Ship now (Recommended)"))).toContain("this is sent");
     fireEvent.click(screen.getByRole("button", { name: "Answer" }));
     await waitFor(() =>
       expect(act).toHaveBeenCalledWith({

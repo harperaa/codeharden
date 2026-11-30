@@ -52,6 +52,8 @@ export const STAT_LABELS: Record<DashboardStatFilter | "running", string> = {
   ready: "Ready",
   failing: "Failing",
   blockers: "Blockers",
+  held: "Held",
+  issues: "Open issues",
   questions: "Questions",
   approvals: "Approvals",
   failures: "Failures",
@@ -64,21 +66,28 @@ export const STAT_ONE: Record<DashboardStatFilter, string> = {
   ready: "Ready",
   failing: "Failing",
   blockers: "Blocker",
+  held: "Held",
+  issues: "Open issue",
   questions: "Question",
   approvals: "Approval",
   failures: "Failure",
   needsYou: "Needs you",
 };
 
-/** The figures a project line shows, in order. */
+/**
+ * The figures a project line shows, in order. Blockers are only what waits on you; held issues
+ * and specs are Held; Open issues lists the project's open GitHub issues.
+ */
 export const LINE_STATS: readonly DashboardStatFilter[] = [
   "openPrs",
   "ready",
   "failing",
   "blockers",
+  "held",
   "questions",
   "approvals",
   "failures",
+  "issues",
 ];
 
 export const VIEW_LABELS: Record<DashboardView, string> = {
@@ -114,12 +123,16 @@ export function filterItems(
   });
 }
 
-/** A project's items, narrowed to the figure clicked on its line. */
+/**
+ * A project's items, narrowed to the figure clicked on its line. "Open issues" lists issues, not
+ * items, so it narrows the items to none (the line shows its issues instead).
+ */
 export function projectItems(
   items: readonly DashboardItem[],
   projectId: string,
   stat: DashboardStatFilter | null | undefined,
 ): DashboardItem[] {
+  if (stat === "issues") return [];
   return items.filter(
     (i) => i.projectId === projectId && (!stat || dashboardStatsOf(i).includes(stat)),
   );
