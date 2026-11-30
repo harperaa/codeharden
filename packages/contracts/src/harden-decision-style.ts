@@ -19,7 +19,10 @@ export const HARDEN_DECISION_STYLE_DEFAULT: HardenDecisionStyle = "resolve";
  * has a default, so a settings file written before this existed gets the defaults.
  */
 export const HardenSettings = z.object({
-  /** See `HardenDecisionStyle`. Read when a PM's or the orchestrator's session starts. */
+  /**
+   * See `HardenDecisionStyle`. Read when a PM's or the orchestrator's session is opened; a
+   * resumed ACP session (Cursor, Gemini CLI) keeps the instructions it was first given.
+   */
   decisionStyle: HardenDecisionStyle.default(HARDEN_DECISION_STYLE_DEFAULT),
 });
 export type HardenSettings = z.infer<typeof HardenSettings>;

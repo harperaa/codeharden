@@ -27,7 +27,7 @@ export function DecisionStyleSettingsSection() {
   return (
     <SettingsSection
       title="Decision style"
-      description="What project managers and the orchestrator bring to you. Either way they still ask before merges, releases, spending money and other steps that are yours. Applies to their conversations started or resumed after a change."
+      description="What project managers and the orchestrator bring to you. Either way they still ask before merges, releases, spending money and other steps that are yours. A change applies to conversations started after it, and to resumed ones on Claude Code, Codex and OpenCode; Start fresh applies it at once."
     >
       <fieldset className="space-y-2 px-4 py-3.5">
         <legend className="sr-only">Decision style</legend>
