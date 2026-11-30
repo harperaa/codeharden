@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
+import { trialPathDirs, writeTrialShell } from "./trial-shell.mjs";
 
 /** The repository the bare one stands in for. */
 export const TRIAL_REMOTE = "https://github.com/acme/widgets.git";
@@ -38,6 +39,10 @@ export function trialPaths(root) {
     bare: join(root, "origin", "widgets.git"),
     gitconfig: join(root, "gitconfig"),
     bin: join(root, "bin"),
+    /** Shims that make credentialed tools say they aren't available (`trial-shell.mjs`). */
+    shims: join(root, "shims"),
+    /** The shell terminals, dev previews and setup commands run (`trial-shell.mjs`). */
+    shell: join(root, "shell", "trial-shell"),
     control: join(root, "control.json"),
   };
 }
@@ -49,8 +54,9 @@ const TOOLS = ["git", "node", "npm", "npx", "pnpm", "corepack"];
  * The environment of the trial's server and runner: the person's, without anything that signs
  * in somewhere (tokens, keys, the ssh agent, git's own variables), with git pointed at the private
  * configuration only (no system file, no credential helper, no prompt), the trial's user home,
- * and a PATH with only the tools above (no `gh`, `vercel` or `docker`). npm's update check and
- * corepack's downloads are off.
+ * and a PATH with only the tools above (no `gh`, `vercel` or `docker`; shims in front make those
+ * say so), and the trial's own shell for terminals, dev previews and setup commands (never a
+ * login shell, `trial-shell.mjs`). npm's update check and corepack's downloads are off.
  */
 export function trialEnv(paths, base = process.env) {
   const env = {};
@@ -60,13 +66,14 @@ export function trialEnv(paths, base = process.env) {
     if (/(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|_KEY|AUTH_SOCK)$/i.test(key)) continue;
     env[key] = value;
   }
-  const systemDirs = process.platform === "win32" ? [] : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+  const posix = process.platform !== "win32";
   return {
     ...env,
     HOME: paths.user,
     USERPROFILE: paths.user,
-    PATH:
-      process.platform === "win32" ? (base.PATH ?? "") : [paths.bin, ...systemDirs].join(delimiter),
+    PATH: posix ? trialPathDirs(paths).join(delimiter) : (base.PATH ?? ""),
+    // Terminals, dev previews and setup commands: the trial's shell, never a login shell (T2).
+    ...(posix ? { SHELL: paths.shell } : {}),
     GIT_CONFIG_GLOBAL: paths.gitconfig,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
@@ -156,6 +163,7 @@ export function prepareTrial(paths, env) {
   }
   writeGitconfig(paths);
   makeBin(paths);
+  writeTrialShell(paths);
   const git = (cwd, ...args) =>
     execFileSync("git", args, { cwd, env, encoding: "utf8", windowsHide: true, stdio: "pipe" });
   if (!existsSync(paths.bare)) {

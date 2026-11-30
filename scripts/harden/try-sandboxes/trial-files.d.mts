@@ -11,6 +11,8 @@ export interface TrialPaths {
   bare: string;
   gitconfig: string;
   bin: string;
+  shims: string;
+  shell: string;
   control: string;
 }
 
