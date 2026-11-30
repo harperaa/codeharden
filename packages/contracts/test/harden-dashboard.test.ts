@@ -12,6 +12,7 @@ import {
   DashboardSettings,
   dashboardBand,
   dashboardBandWord,
+  dashboardStatsOf,
 } from "../src/index";
 
 const roundTrip = <T>(schema: { parse: (v: unknown) => T }, value: unknown): T =>
@@ -112,11 +113,30 @@ describe("dashboard contracts", () => {
           },
         },
       ],
-      items: [sampleItem()],
+      items: [
+        sampleItem(),
+        sampleItem({
+          id: "sandbox-hold:s1",
+          kind: "security_hold",
+          state: "held",
+          pr: null,
+          links: [{ kind: "settings", label: "Settings › Sandboxes", to: "/settings/sandboxes" }],
+          actions: [{ kind: "open", label: "Open", primary: true, confirm: false }],
+        }),
+      ],
       summaries: { enabled: true, usedToday: 3, dailyCap: 40, model: "available" },
       storage: { ok: true, message: null },
     };
     expect(roundTrip(DashboardRollup, rollup)).toEqual(rollup);
+  });
+
+  it("counts a security hold and a sandbox that didn't stop as blockers that need you", () => {
+    for (const kind of ["security_hold", "sandbox_stop_failed"] as const) {
+      expect(dashboardStatsOf({ kind, state: "held", needsYou: true })).toEqual([
+        "blockers",
+        "needsYou",
+      ]);
+    }
   });
 
   it("round-trips the count, an action request and the settings, with defaults", () => {

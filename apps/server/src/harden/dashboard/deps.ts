@@ -4,6 +4,7 @@ import type {
   GitHubIssueRef,
   GithubPr,
   GithubPrFile,
+  HardenSecurityHold,
   InboxItem,
   Item,
   Project,
@@ -46,6 +47,11 @@ export interface DashboardDeps {
   modelAvailable(): boolean;
   /** Event rows for the trend, after `afterSeq`, in order (`history.ts`). */
   historyEvents(afterSeq: number, limit: number): HistoryEventRow[];
+  /**
+   * What the cloud sandboxes hold for a person (security holds, sandboxes whose stop failed);
+   * null when sandboxes aren't running in this server.
+   */
+  sandboxes(): DashboardSandboxView | null;
   /** The actions, each the same function the existing route calls. */
   act: DashboardActPort;
   /** The dashboard's own file under the home. */
@@ -95,6 +101,30 @@ export const EMPTY_FACTORY_VIEW: DashboardFactoryView = {
   trustedAuthors: [],
   protectedPaths: [],
 };
+
+/** A cloud sandbox that must stop and whose stop failed (`MustStopBook`). */
+export interface DashboardUnstoppedSandbox {
+  backend: string;
+  name: string;
+  /** Why it must stop (names only, never a credential). */
+  reason: string;
+  since: string;
+  attempts: number;
+  lastError: string;
+  /** The session and project its runner record names, when it names them. */
+  sessionId: string | null;
+  projectId: string | null;
+}
+
+/** What the sandboxes hold for a person, read from their own records (`harden/sandboxes/`). */
+export interface DashboardSandboxView {
+  holds: HardenSecurityHold[];
+  /** The holds record (or the ref checks' record) can't be read: every sandbox session is held. */
+  holdsUnreadable: boolean;
+  unstopped: DashboardUnstoppedSandbox[];
+  /** The record of sandboxes that must stop can't be read: a person repairs it on this computer. */
+  mustStopUnreadable: boolean;
+}
 
 /** One event the trend replays, with only the fields it reads. */
 export interface HistoryEventRow {

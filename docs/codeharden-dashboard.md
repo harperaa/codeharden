@@ -36,11 +36,14 @@ Every source is a function in `apps/server/src/harden/dashboard/sources/` that r
 | Other inbox items | open items that `inboxWaitsOnYou` (paused loop, regression, stuck work, `needsHuman` decisions, budget alerts), `cleanup_failed` | `blocker` | `inbox:<id>` | always |
 | Factory "Needs you" | `needsYouItems(ctx, project)`: escalations, failures with an open PR, failures without one (24 h), specs pending | merged into the PR's item (`merge`, `retry`), `factory_stopped` (`retry_or_dismiss`), `spec` (`approve_spec`) | PR key, or `factory:<project>:<item>` | always (that is the definition) |
 | Held issues | the factory's `heldIssues` (issues with `factory:hold`) | `held_issue` | `held:<project>:<issue>` | no (a hold is a person's choice; shown, not counted) |
+| Security holds | the cloud sandboxes' own record (`SecurityHolds.view`); the session's security notice in the inbox joins it while the hold stands | `security_hold` (Open leads to Settings › Sandboxes, where it is lifted on this computer; nothing here lifts it, and the notice's Dismiss isn't offered) | `sandbox-hold:<session>` | always, until lifted (dismissing the notice doesn't remove the row) |
+| Sandboxes whose stop failed | the record of sandboxes that must stop (`MustStopBook`), entries with a failed stop; session and project from the runner record | `sandbox_stop_failed` | `sandbox-stop:<backend>:<name>` | always |
+| Unreadable sandbox records | the holds record (or the ref checks' record) or the must-stop record can't be read | `security_hold` / `sandbox_stop_failed` on the line without a project ("Repair the record") | `sandbox-records:security-holds`, `sandbox-records:must-stop` | always |
 | Running work | active sessions of the project | the project line's "running" figure, not an item | | |
 
 Not shown: notices nobody has to act on (factory activity, digests, automation results), which stay in the inbox. Automation changes that wait to be switched back on don't exist on `harden` today; the registry is where such a source plugs in ("Later").
 
-Priority: `high` for questions, approvals, failing or conflicting pull requests a person has to fix, sync decisions and items the inbox raised as high; `normal` for ready-to-merge pull requests, failed runs, specs, setup changes; `low` for held issues and pull requests that wait on someone else's review.
+Priority: `high` for questions, approvals, failing or conflicting pull requests a person has to fix, sync decisions, security holds, sandboxes whose stop failed and items the inbox raised as high; `normal` for ready-to-merge pull requests, failed runs, specs, setup changes; `low` for held issues and pull requests that wait on someone else's review.
 
 ## Contracts
 
@@ -48,7 +51,8 @@ Priority: `high` for questions, approvals, failing or conflicting pull requests 
 
 ```ts
 type DashboardItemKind = "pull_request" | "sync_pull_request" | "question" | "approval" | "failed_run"
-  | "factory_stopped" | "spec" | "setup_change" | "conflict" | "triage" | "blocker" | "held_issue";
+  | "factory_stopped" | "spec" | "setup_change" | "conflict" | "triage" | "blocker" | "held_issue"
+  | "security_hold" | "sandbox_stop_failed";
 type DashboardItemState = "ready" | "failing" | "conflicts" | "changes_requested" | "review_required"
   | "checks_pending" | "in_progress" | "draft" | "waiting" | "failed" | "held";
 
@@ -63,7 +67,7 @@ interface DashboardItem {
   need: string | null;              // "Review and merge PR #12", from factoryNeedLabel when it applies
   createdAt: string; updatedAt: string;
   pr: DashboardPrFacts | null;      // number, url, head, branches, author, checks, review, mergeable, size
-  links: DashboardLink[];           // pr, issue, session, inbox item, factory item, docs
+  links: DashboardLink[];           // pr, issue, session, inbox item, factory item, docs, settings
   actions: DashboardAction[];       // the first `primary` one is the row's button
   recommendation: DashboardRecommendation | null;   // a question's recommended option
   question: DashboardQuestionFacts | null;          // its text and options, for the dialog
@@ -312,7 +316,7 @@ Every gauge is an `svg` with `role="img"` and an `aria-label` ("Merge confidence
 
 **Threshold auto-merge, per project.** A separate feature, not built now. A `DashboardMergePolicy` per project: `{ enabled, minConfidence, maxRisk, kinds: ["pull_request"], requireChecks: true, excludeProtected: true }`, off by default and never for sync pull requests or untrusted authors (the caps already make those fail any useful threshold). The factory's merge step would ask the policy after its own checks, with the score computed for the exact head it is about to merge, and write an audit record for every decision, merged or not: `{ at, projectId, pr, head, confidence, risk, policy, decision, reasons }`, append-only, in the event log as its own event type. A person can switch the policy off at once from the project line. The contract here already carries what that needs: the score's head and computation time, its factors and caps.
 
-**More sources.** Cloud sandboxes reached `harden` while this was built (2026-11-30). Today their items arrive through the inbox source: a security hold raises a high-priority "needs you" notice (a Blocker here, whose Dismiss only dismisses the notice, as the inbox's own does), and a stopped sandbox's questions and approvals stay ordinary questions and approvals. Lifting a hold stays in Settings › Sandboxes on the computer running the app and is not offered here. A dedicated security-hold source (its refs, the session, a link to the setting) and automations waiting to be switched back on plug in as new entries of `DASHBOARD_SOURCES` returning drafts with their own kinds; the page reads kinds, states and actions from the items and needs no change beyond an icon. Items in the registry are a `Draft` merged on its `key`, so a new source can also enrich an existing row (a pull request's sandbox, say) instead of adding one.
+**More sources.** Cloud sandboxes reached `harden` while this was built (2026-11-30) and have their source (`sandboxes` in `DASHBOARD_SOURCES`: security holds, sandboxes whose stop failed, unreadable records); a stopped sandbox's questions and approvals stay ordinary questions and approvals through the inbox. Lifting a hold and repairing a record stay in Settings › Sandboxes on the computer running the app and are not offered here. Automations waiting to be switched back on plug in the same way, as a new entry returning drafts with their own kind; the page reads kinds, states and actions from the items and needs no change beyond a label and an icon. Items in the registry are a `Draft` merged on its `key`, so a new source can also enrich an existing row (a pull request's sandbox, say) instead of adding one.
 
 ## Open questions, and what was chosen
 

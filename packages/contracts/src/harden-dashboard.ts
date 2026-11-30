@@ -34,6 +34,14 @@ export const DashboardItemKind = z.enum([
   /** Anything else the inbox holds that waits on a person (a paused loop, a regression, ...). */
   "blocker",
   "held_issue",
+  /**
+   * A session held by a security notice about its sandbox's push (`HardenSecurityHold`), or
+   * every sandbox session held because the holds record can't be read. Lifted only in
+   * Settings › Sandboxes on the computer running the app.
+   */
+  "security_hold",
+  /** A cloud sandbox that must stop and whose stop failed, or the record of them can't be read. */
+  "sandbox_stop_failed",
 ]);
 export type DashboardItemKind = z.infer<typeof DashboardItemKind>;
 
@@ -99,7 +107,8 @@ export type DashboardAction = z.infer<typeof DashboardAction>;
 
 /** Where an item leads. `to` is a path inside the app; `url` a page outside it. */
 export const DashboardLink = z.object({
-  kind: z.enum(["pr", "issue", "session", "inbox", "factory_item", "project", "docs"]),
+  /** `settings`: the settings page where it is decided (a security hold is lifted there). */
+  kind: z.enum(["pr", "issue", "session", "inbox", "factory_item", "project", "docs", "settings"]),
   label: z.string().max(120),
   to: z.string().max(400).optional(),
   url: z.url({ protocol: /^https?$/ }).optional(),
@@ -185,7 +194,10 @@ export type DashboardAssessment = z.infer<typeof DashboardAssessment>;
 
 /** One row. */
 export const DashboardItem = z.object({
-  /** Stable key: `pr:<project>:<n>`, `inbox:<id>`, `factory:<project>:<item>`, `held:<project>:<n>`. */
+  /**
+   * Stable key: `pr:<project>:<n>`, `inbox:<id>`, `factory:<project>:<item>`, `held:<project>:<n>`,
+   * `sandbox-hold:<session>`, `sandbox-stop:<backend>:<name>`, `sandbox-records:<which>`.
+   */
   id: z.string().min(1).max(300),
   kind: DashboardItemKind,
   projectId: Id,
@@ -241,6 +253,8 @@ const BLOCKER_KINDS: ReadonlySet<DashboardItemKind> = new Set([
   "triage",
   "blocker",
   "held_issue",
+  "security_hold",
+  "sandbox_stop_failed",
 ]);
 
 /**

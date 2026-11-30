@@ -4,12 +4,24 @@ import type {
   FactoryHeldIssue,
   GitHubIssueRef,
   GithubPr,
+  HardenSecurityHold,
   InboxItem,
   Project,
 } from "@codeden/contracts";
-import { DASHBOARD_NO_PROJECT, inboxWaitsOnYou } from "@codeden/contracts";
-import type { DashboardDeps, DashboardFactoryView, FactoryNeedRecord } from "./deps";
+import {
+  DASHBOARD_NO_PROJECT,
+  HARDEN_SECURITY_HOLD_TEXT,
+  inboxWaitsOnYou,
+} from "@codeden/contracts";
+import { HARDEN_REF_NOTICE_KEY } from "../sandboxes/injection/ref-notices";
+import type {
+  DashboardDeps,
+  DashboardFactoryView,
+  DashboardSandboxView,
+  FactoryNeedRecord,
+} from "./deps";
 import { isSyncPr } from "./facts";
+import { SANDBOX_RECORDS_KEY } from "./items";
 
 /**
  * The registry of item sources (`docs/codeharden-dashboard.md`, "Item model and sources"). Each
@@ -35,12 +47,21 @@ export interface Draft {
   held: FactoryHeldIssue | null;
   issue: GitHubIssueRef | null;
   sessionId: string | null;
+  /** What a source read about it in its own words (a sandbox's finding); data for the brief. */
+  detail: string | null;
 }
 
 export interface SourceInput {
   deps: DashboardDeps;
   projects: ReadonlyMap<string, Project>;
   factory: ReadonlyMap<string, DashboardFactoryView>;
+  /** The sandboxes' holds and failed stops, read once per rollup; null without sandboxes. */
+  sandboxes: DashboardSandboxView | null;
+}
+
+/** The text an item's brief describes: the inbox's, the factory's, the hold's or the source's. */
+export function draftBody(d: Draft): string | null {
+  return d.inbox?.body ?? d.factory?.reason ?? d.held?.reason ?? d.detail ?? null;
 }
 
 export interface DashboardSource {
@@ -69,6 +90,7 @@ const blank = (
   held: null,
   issue: null,
   sessionId: null,
+  detail: null,
 });
 
 export const prKey = (projectId: string, number: number) => `pr:${projectId}:${number}`;
@@ -115,8 +137,9 @@ export function inboxOnDashboard(item: InboxItem): boolean {
 /** Open inbox items that wait on a person; `pr_review` joins its pull request's item. */
 const inbox: DashboardSource = {
   id: "inbox",
-  collect: ({ deps, projects }) =>
-    deps.openInbox().flatMap((raw) => {
+  collect: ({ deps, projects, sandboxes }) => {
+    const held = new Set((sandboxes?.holds ?? []).map((h) => h.sessionId));
+    return deps.openInbox().flatMap((raw) => {
       // An archived project's items stay out; items without a project (the orchestrator's) get
       // a line of their own, so an orchestrator waiting on an answer is never "all clear".
       if (raw.projectId && !projects.has(raw.projectId)) return [];
@@ -144,6 +167,23 @@ const inbox: DashboardSource = {
           },
         ];
       }
+      // A security notice joins its session's hold while the hold stands: one row, which stays
+      // until the hold is lifted (dismissing the notice lifts nothing).
+      if (isHoldNotice(item, held)) {
+        return [
+          {
+            ...blank(
+              holdKey(item.sessionId ?? ""),
+              "security_hold",
+              item.projectId,
+              item.title,
+              item.createdAt,
+            ),
+            ...base,
+            updatedAt: item.updatedAt,
+          },
+        ];
+      }
       // A spec joins its factory item's key, so the factory's need and the inbox item are one row.
       const specItem =
         item.kind === "spec_approval" ? item.id.replace(/^inbox:factory-spec:/, "") : null;
@@ -164,8 +204,19 @@ const inbox: DashboardSource = {
           updatedAt: item.updatedAt,
         },
       ];
-    }),
+    });
+  },
 };
+
+export const holdKey = (sessionId: string) => `sandbox-hold:${sessionId}`;
+
+/** A security notice (`RefNotices`) about a session that is held now. */
+function isHoldNotice(item: InboxItem, held: ReadonlySet<string>): boolean {
+  const sid = item.sessionId;
+  return (
+    sid !== null && held.has(sid) && item.id.startsWith(`inbox:${sid}:${HARDEN_REF_NOTICE_KEY}:`)
+  );
+}
 
 /** The factory's "Needs you" (`factoryNeed`): a PR's need joins the PR; the rest are their own rows. */
 const factoryNeeds: DashboardSource = {
@@ -215,12 +266,97 @@ const heldIssues: DashboardSource = {
     ),
 };
 
+/** What a hold found and stopped, in the app's own words (ref names stay out of the title). */
+function holdDetail(hold: HardenSecurityHold): string {
+  const count = hold.changes.length + hold.moreChanges;
+  const found =
+    hold.reason === "refs_changed"
+      ? `${count} ref${count === 1 ? "" : "s"} of ${hold.repo} changed in a way the app's own pushes don't explain: ${hold.changes
+          .slice(0, 5)
+          .map((c) => c.ref)
+          .join(", ")}${count > 5 ? ", ..." : ""}.`
+      : `The refs of ${hold.repo} couldn't be read after a push, so the check couldn't be completed${hold.detail ? ` (${hold.detail})` : ""}.`;
+  const stopped = hold.stopped.length ? ` Stopped: ${hold.stopped.join("; ")}.` : "";
+  return `${found}${stopped} ${HARDEN_SECURITY_HOLD_TEXT.howToLift}`;
+}
+
+/**
+ * The cloud sandboxes' own records: each security hold (one row per held session, which stays
+ * until a person lifts it in Settings › Sandboxes, whatever happens to its inbox notice), each
+ * sandbox whose required stop failed, and a row when either record can't be read. A project
+ * that is archived or unknown puts its row on the line for work without a project.
+ */
+const sandboxItems: DashboardSource = {
+  id: "sandboxes",
+  collect: ({ sandboxes, projects, deps }) => {
+    if (!sandboxes) return [];
+    const at = deps.now().toISOString();
+    const owner = (id: string | null) => (id && projects.has(id) ? id : DASHBOARD_NO_PROJECT);
+    const high = { priority: "high" as const };
+    const out: Draft[] = sandboxes.holds.map((hold) => ({
+      ...blank(
+        holdKey(hold.sessionId),
+        "security_hold",
+        owner(hold.projectId),
+        `A sandbox session of ${hold.repo} is held by a security notice`,
+        hold.raisedAt,
+      ),
+      ...high,
+      sessionId: hold.sessionId,
+      detail: holdDetail(hold),
+    }));
+    if (sandboxes.holdsUnreadable) {
+      out.push({
+        ...blank(
+          `${SANDBOX_RECORDS_KEY}security-holds`,
+          "security_hold",
+          DASHBOARD_NO_PROJECT,
+          "A sandbox security record can't be read: every sandbox session is held",
+          at,
+        ),
+        ...high,
+        detail:
+          "The security holds, or the record of the ref checks owed after sandbox pushes, couldn't be read, so every session in a cloud sandbox is held until it is repaired in Settings › Sandboxes › Security holds on the computer running the app.",
+      });
+    }
+    for (const u of sandboxes.unstopped) {
+      out.push({
+        ...blank(
+          `sandbox-stop:${u.backend}:${u.name}`,
+          "sandbox_stop_failed",
+          owner(u.projectId),
+          `Sandbox ${u.name} must stop, and its stop failed`,
+          u.since,
+        ),
+        ...high,
+        sessionId: u.sessionId,
+        detail: `Why it must stop: ${u.reason}. Stops tried: ${u.attempts}; the last failed: ${u.lastError}. The app tries again every minute and nothing reaches the sandbox meanwhile; if it keeps failing, stop it with the provider.`,
+      });
+    }
+    if (sandboxes.mustStopUnreadable) {
+      out.push({
+        ...blank(
+          `${SANDBOX_RECORDS_KEY}must-stop`,
+          "sandbox_stop_failed",
+          DASHBOARD_NO_PROJECT,
+          "The record of sandboxes that must stop can't be read",
+          at,
+        ),
+        ...high,
+        detail: `Every sandbox of this install is treated as one that must stop until the record is repaired in Settings › Sandboxes on the computer running the app.`,
+      });
+    }
+    return out;
+  },
+};
+
 /** Every source, in the order their drafts are merged. */
 export const DASHBOARD_SOURCES: readonly DashboardSource[] = [
   pullRequests,
   inbox,
   factoryNeeds,
   heldIssues,
+  sandboxItems,
 ];
 
 const KIND_RANK: Partial<Record<DashboardItemKind, number>> = {
@@ -253,6 +389,7 @@ export function mergeDrafts(a: Draft, b: Draft): Draft {
     held: a.held ?? b.held,
     issue: a.issue ?? b.issue,
     sessionId: a.sessionId ?? b.sessionId,
+    detail: a.detail ?? b.detail,
   };
 }
 

@@ -109,7 +109,9 @@ export function DashboardPage() {
       return go(inbox ?? "/inbox");
     }
     if (kind === "open") {
+      // A security hold or a sandbox record is decided in Settings, so that comes first.
       const target =
+        link("settings")?.to ??
         link("session")?.to ??
         link("factory_item")?.to ??
         link("pr")?.url ??

@@ -187,6 +187,9 @@ export function itemFactsSummary(input: {
     triage: "An issue waits for a triage decision.",
     blocker: "Something stopped and needs a person.",
     held_issue: "An issue is held out of the factory.",
+    security_hold:
+      "A cloud sandbox session is held by a security notice: nothing it would do goes through until a person lifts the hold.",
+    sandbox_stop_failed: "A cloud sandbox must stop, and its stop hasn't succeeded.",
   };
   const body = input.body ? redactSecrets(input.body).replace(/\s+/g, " ").slice(0, 400) : "";
   return {

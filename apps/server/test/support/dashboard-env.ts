@@ -13,6 +13,7 @@ import {
 import {
   type DashboardDeps,
   type DashboardFactoryView,
+  type DashboardSandboxView,
   EMPTY_FACTORY_VIEW,
   type HistoryEventRow,
 } from "../../src/harden/dashboard/deps";
@@ -45,6 +46,8 @@ export interface DashboardEnv {
   calls: Array<{ name: string; args: unknown[] }>;
   /** Make the next merge answer "not merged". */
   mergeRefuses: boolean;
+  /** What the sandboxes hold (null: no sandboxes in this server). */
+  sandboxes: DashboardSandboxView | null;
   deps: DashboardDeps;
   service: DashboardService;
   /** A fresh service over the same port and file (a restart). */
@@ -213,6 +216,7 @@ export function createDashboardEnv(): DashboardEnv {
     events: [] as HistoryEventRow[],
     calls: [] as DashboardEnv["calls"],
     mergeRefuses: false,
+    sandboxes: null,
   } as DashboardEnv;
   const record =
     (name: string) =>
@@ -248,6 +252,7 @@ export function createDashboardEnv(): DashboardEnv {
     },
     modelAvailable: () => env.modelAvailable,
     historyEvents: (afterSeq, limit) => env.events.filter((e) => e.seq > afterSeq).slice(0, limit),
+    sandboxes: () => env.sandboxes,
     act: {
       merge: async (projectId, number, sha) => {
         env.calls.push({ name: "merge", args: [projectId, number, sha] });

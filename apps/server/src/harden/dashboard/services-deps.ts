@@ -17,9 +17,11 @@ import { recoverable } from "../../services/factory/recover";
 import { specPending } from "../../services/factory/spec-approval";
 import { ACTIVE_STAGES, OWNED_STAGES, VIEW_ITEMS } from "../../services/factory/store";
 import { retryRunFailed } from "../../services/inbox-retry";
+import { HardenSandboxService } from "../sandboxes/wrapper";
 import type {
   DashboardDeps,
   DashboardFactoryView,
+  DashboardSandboxView,
   FactoryNeedRecord,
   HistoryEventRow,
 } from "./deps";
@@ -133,6 +135,7 @@ export function servicesDeps(s: AppServices): DashboardDeps {
     complete: (job, system, prompt) => s.utility.complete(job, system, prompt),
     modelAvailable: () => s.runner.isConnected() && s.runner.providers().length > 0,
     historyEvents: (afterSeq, limit) => historyRows(s, afterSeq, limit),
+    sandboxes: () => sandboxView(s),
     act: {
       merge: async (projectId, number, sha) =>
         s.github.mergePr(githubPrId(projectId, number), { method: "squash", sha }),
@@ -166,6 +169,44 @@ export function servicesDeps(s: AppServices): DashboardDeps {
     },
     file: dashboardFile(s.paths.home),
     log: (message) => console.warn(`[codeharden] dashboard: ${message}`),
+  };
+}
+
+/**
+ * What the sandboxes hold for a person, from their own in-memory records: the security holds
+ * (`SecurityHolds.view`) and the sandboxes whose stop failed (`MustStopBook`). Null before the
+ * sandbox lifecycle has started (no holds or book yet) and in a server without sandboxes.
+ */
+function sandboxView(s: AppServices): DashboardSandboxView | null {
+  const sandboxes = s.sandboxes;
+  if (!(sandboxes instanceof HardenSandboxService)) return null;
+  const holds = sandboxes.holds;
+  const book = sandboxes.injection?.mustStop ?? null;
+  if (!holds && !book) return null;
+  const view = holds?.view(false);
+  const records = book ? sandboxes.records() : [];
+  return {
+    holds: view?.holds ?? [],
+    holdsUnreadable: view ? view.unreadable || view.refWatchUnreadable === true : false,
+    unstopped: (book?.all() ?? []).flatMap((entry) => {
+      if (entry.attempts === 0 || entry.lastError === null) return [];
+      const record = records.find(
+        (r) => r.backend === entry.backend && r.sandboxRef === entry.name && r.state !== "deleted",
+      );
+      return [
+        {
+          backend: entry.backend,
+          name: entry.name,
+          reason: entry.reason,
+          since: entry.since,
+          attempts: entry.attempts,
+          lastError: entry.lastError,
+          sessionId: record?.sessionId ?? null,
+          projectId: record?.projectId ?? null,
+        },
+      ];
+    }),
+    mustStopUnreadable: book?.state()?.state === "unreadable",
   };
 }
 

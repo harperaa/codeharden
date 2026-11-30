@@ -14,6 +14,8 @@ import {
   type LucideIcon,
   MessageCircleQuestion,
   OctagonAlert,
+  PowerOff,
+  ShieldAlert,
   ShieldQuestion,
   SquareTerminal,
 } from "lucide-react";
@@ -42,6 +44,8 @@ const ICONS: Record<DashboardItemKind, LucideIcon> = {
   triage: ListFilter,
   blocker: OctagonAlert,
   held_issue: CirclePause,
+  security_hold: ShieldAlert,
+  sandbox_stop_failed: PowerOff,
 };
 
 function Chip({ children, tone }: { children: React.ReactNode; tone?: "bad" | "good" | "warn" }) {

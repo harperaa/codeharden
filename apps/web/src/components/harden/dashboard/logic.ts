@@ -25,6 +25,8 @@ export const KIND_LABELS: Record<DashboardItemKind, string> = {
   triage: "Triage",
   blocker: "Blocker",
   held_issue: "Held issue",
+  security_hold: "Security hold",
+  sandbox_stop_failed: "Sandbox not stopped",
 };
 
 export const STATE_LABELS: Record<DashboardItemState, string> = {

@@ -3,7 +3,7 @@ import type { DashboardAssessment, DashboardQuestionFacts } from "@codeden/contr
 import { redactSecrets } from "@codeden/contracts";
 import type { PrFacts } from "./facts";
 import { scorePr } from "./scoring";
-import type { Draft } from "./sources";
+import { type Draft, draftBody } from "./sources";
 import type { StoredAssessment, StoredFiles } from "./store";
 import { type BriefInput, itemFactsSummary, prFactsSummary } from "./summary";
 
@@ -65,7 +65,7 @@ export function assess(input: {
         kind: draft.kind,
         title: draft.title,
         need: input.need,
-        body: draft.inbox?.body ?? draft.factory?.reason ?? draft.held?.reason ?? null,
+        body: draftBody(draft),
         project: input.project,
       }),
     head: null,
@@ -113,7 +113,7 @@ export function briefInput(input: {
       label: "Question",
       text: `${input.question.text}\nOptions: ${input.question.options.join(" | ")}`,
     });
-  const body = draft.inbox?.body ?? draft.factory?.reason ?? draft.held?.reason ?? null;
+  const body = draftBody(draft);
   if (body) data.push({ label: "Details", text: body });
   return {
     kind: draft.kind,

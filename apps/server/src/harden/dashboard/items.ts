@@ -136,8 +136,18 @@ export function questionOf(
   return { question, recommendation: null };
 }
 
+/** Where a sandbox's hold is lifted and its records repaired (this computer only). */
+export const SANDBOX_SETTINGS_PATH = "/settings/sandboxes";
+/** The key prefix of a row that says a sandbox record can't be read. */
+export const SANDBOX_RECORDS_KEY = "sandbox-records:";
+const REPAIR_NEED =
+  "Repair the record in Settings › Sandboxes on the computer running the app; until then sandbox sessions can't go on";
+
 function links(draft: Draft, syncQuestion: string | null): DashboardLink[] {
   const out: DashboardLink[] = [];
+  if (draft.kind === "security_hold" || draft.kind === "sandbox_stop_failed") {
+    out.push({ kind: "settings", label: "Settings › Sandboxes", to: SANDBOX_SETTINGS_PATH });
+  }
   const pr = draft.pr ?? null;
   const prUrl = pr?.url ?? draft.prRef?.url ?? null;
   const prNumber = pr?.number ?? draft.prRef?.number ?? null;
@@ -260,6 +270,7 @@ export function otherShape(
   recommendation: DashboardRecommendation | null,
 ): Shape {
   const fromInbox = draft.inbox !== null;
+  const unreadableRecord = draft.key.startsWith(SANDBOX_RECORDS_KEY);
   const base = {
     needsYou: draft.kind !== "held_issue",
     priority: draft.priority ?? OTHER_PRIORITY[draft.kind] ?? "normal",
@@ -330,6 +341,29 @@ export function otherShape(
         state: "held",
         need: draft.held?.reason ?? "Held out of the factory",
         actions: actions(["release_hold", "open"], "release_hold"),
+      };
+    // Lifting a hold and repairing the records are this computer's alone, in Settings: the
+    // dashboard leads there and offers nothing that would look like it lifts (not even the
+    // notice's dismiss, which lifts nothing).
+    case "security_hold":
+      return {
+        ...base,
+        state: "held",
+        priority: "high",
+        need: unreadableRecord
+          ? REPAIR_NEED
+          : "Check the refs on GitHub, then lift the hold in Settings › Sandboxes on the computer running the app",
+        actions: actions(["open"], "open"),
+      };
+    case "sandbox_stop_failed":
+      return {
+        ...base,
+        state: "failed",
+        priority: "high",
+        need: unreadableRecord
+          ? REPAIR_NEED
+          : "Make sure the sandbox stops: the app keeps trying; if it can't, stop it with the provider",
+        actions: actions(["open"], "open"),
       };
     default:
       return {

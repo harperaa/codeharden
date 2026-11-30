@@ -21,7 +21,12 @@ import { trustedLogins } from "../../services/factory/trust";
 import { runAction } from "./actions";
 import { assess, briefInput, contentHash } from "./assessment";
 import { Assessor, type AssessorOptions } from "./assessor";
-import { type DashboardDeps, type DashboardFactoryView, EMPTY_FACTORY_VIEW } from "./deps";
+import {
+  type DashboardDeps,
+  type DashboardFactoryView,
+  type DashboardSandboxView,
+  EMPTY_FACTORY_VIEW,
+} from "./deps";
 import { type PrFacts, prFacts } from "./facts";
 import { filesKey } from "./files";
 import { DashboardTrend } from "./history";
@@ -72,7 +77,13 @@ export class DashboardService {
         unread.add(p.id);
       }
     }
-    const drafts = collectDrafts({ deps: this.deps, projects: byId, factory });
+    let sandboxes: DashboardSandboxView | null = null;
+    try {
+      sandboxes = this.deps.sandboxes();
+    } catch (error) {
+      this.deps.log(`sandboxes' records unavailable: ${(error as Error).message}`);
+    }
+    const drafts = collectDrafts({ deps: this.deps, projects: byId, factory, sandboxes });
     const questions = new Map(drafts.map((d) => [d.key, this.questionFor(d)]));
     const owners = new Map<string, Owner>(projects.map((p) => [p.id, { id: p.id, name: p.name }]));
     if (drafts.some((d) => d.projectId === DASHBOARD_NO_PROJECT)) {
