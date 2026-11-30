@@ -28,7 +28,7 @@ CodeHarden is a hardened fork of CodeDen: the same tool for agentic coding, kept
 - Keep the public API stable
 
 How it earns the word "hardened"
-- Every upstream change is reviewed before it reaches users: dependencies and the lockfile, the risk classifier, permissions, tokens, network and auth, and CI and release workflows. Two agents from different providers review each sync, the second checks the first, and an approved change still waits 48 hours before it merges.
+- Every upstream change is reviewed before it reaches users: dependencies and the lockfile, the risk classifier, permissions, tokens, network and auth, and CI and release workflows. No upstream change is fetched, installed, built or tested until it has been public for 48 hours; then two independent agent sessions review each sync, the second checks the first, and nothing merges without the owner's yes in CodeHarden.
 - A guard test fails when a merge brings upstream's own names back or drops one of the fork's changes, so a sync cannot quietly undo the hardening.
 - Security findings stay private. They go to the owner, never into a pull request, an issue, a comment or a commit message. Weaknesses found in upstream's code are reported to upstream privately before a fix is made public here.
 - Fixes to upstream's code go to upstream. Only fork-only functionality lives here alone.
