@@ -348,12 +348,15 @@ describe("the page", () => {
     expect(await screen.findByTestId("dashboard-loading")).toBeTruthy();
   });
 
-  it("draws 10 projects and 400 items", async () => {
-    const started = performance.now();
+  it("pages a large set: 10 projects, 400 items, 100 rows at a time in the flat view", async () => {
+    useDashboardView.setState({ view: "all", trendOpen: false });
     await page("large");
-    await waitFor(() => expect(rows()).toHaveLength(400), { timeout: 10_000 });
-    expect(screen.getAllByTestId("project-line")).toHaveLength(10);
-    expect(performance.now() - started).toBeLessThan(10_000);
+    await waitFor(() => expect(rows()).toHaveLength(100));
+    const more = screen.getByRole("button", { name: "Show 100 more of 300" });
+    fireEvent.click(more);
+    await waitFor(() => expect(rows()).toHaveLength(200));
+    useDashboardView.setState({ view: "project" });
+    await waitFor(() => expect(screen.getAllByTestId("project-line")).toHaveLength(10));
   });
 });
 

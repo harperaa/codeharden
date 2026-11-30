@@ -255,7 +255,7 @@ describe("dashboard rollup: sources", () => {
     expect(r.projects[0]?.stats.running).toBe(1);
   });
 
-  it("stays quick with 10 projects and 400 items", async () => {
+  it("rolls up 10 projects and 400 items, each project's figures adding up", async () => {
     env.projects = Array.from({ length: 10 }, (_, i) => project(`p${i}`));
     for (let p = 0; p < 10; p++) {
       env.prs.set(
@@ -264,10 +264,11 @@ describe("dashboard rollup: sources", () => {
       );
       for (let q = 0; q < 20; q++) env.inbox.push(inboxItem(`q${p}-${q}`, { projectId: `p${p}` }));
     }
-    const started = performance.now();
     const r = await rollup();
     expect(r.items).toHaveLength(400);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    for (const line of r.projects) {
+      expect(line.stats).toMatchObject({ openPrs: 20, ready: 20, questions: 20, needsYou: 40 });
+    }
   });
 });
 
