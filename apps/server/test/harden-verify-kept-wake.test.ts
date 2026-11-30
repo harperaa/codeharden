@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import WebSocket from "ws";
 import { fakeSandboxCloud } from "../src/harden/sandboxes/drivers/fake";
 import type { HardenHandoffs } from "../src/harden/sandboxes/handoff/handoff";
 import { hardenTerminalOpened, hardenWake } from "../src/harden/sandboxes/hooks";
@@ -130,6 +131,42 @@ describe("B1: viewing a kept sandbox never starts it", () => {
     // The next tick stops it again.
     await env.lifecycle.tick();
     expect(box(name)?.state).toBe("stopped");
+  });
+
+  it("B8: a slot held under the session's id doesn't let a wake start its kept sandbox", async () => {
+    const { id, name } = await keptArchived();
+    const backend = await env.sandboxes.cloud.backend("fake-sandbox");
+    if (!backend) throw new Error("no backend");
+    // A start, a carry, a rollover or the tick's resume holds a slot under the session's id.
+    expect(env.sandboxes.cloud.admit(backend, id)).toBeNull();
+    try {
+      for (const mode of ["view", "terminal", "answer"] as const) {
+        await expect(
+          Promise.resolve().then(() => env.lifecycle.wake(id, mode)),
+          mode,
+        ).rejects.toMatchObject({ code: "sandbox_kept" });
+      }
+      expect(env.lifecycle.stoppedReason(id)).toBe(SANDBOX_KEPT);
+      expect(box(name)?.state).toBe("stopped");
+    } finally {
+      env.sandboxes.capacity.release(backend.id, id);
+    }
+  });
+
+  it("the browser panel's socket says the sandbox is kept, not the runner's connection error", async () => {
+    const { id, name } = await keptArchived();
+    const url = `${env.server.url.replace("http", "ws")}/ws/browser?sessionId=${id}`;
+    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${SANDBOX_TOKEN}` } });
+    try {
+      const first = await new Promise<unknown>((resolve, reject) => {
+        ws.once("message", (data) => resolve(JSON.parse(data.toString())));
+        ws.once("error", reject);
+      });
+      expect(first).toEqual({ type: "error", code: "sandbox_stopped", message: SANDBOX_KEPT });
+      expect(box(name)?.state).toBe("stopped");
+    } finally {
+      ws.close();
+    }
   });
 
   it("a live session's stopped sandbox still wakes for its files", async () => {

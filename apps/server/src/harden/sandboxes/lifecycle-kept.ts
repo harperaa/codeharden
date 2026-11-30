@@ -24,8 +24,21 @@ export function mustNotRun(
 ): SandboxNoteEvent | null {
   if (!record.sessionId) return null;
   if (sandboxes.capacity.holding(record.backend as CloudBackendId, record.sessionId)) return null;
-  if (!session || session.archivedAt) return "kept_stop";
-  if (sandboxes.handoffs?.holds(session.id)?.code === "handed_off") return "kept_stop";
+  if (keptByArchiveRule(sandboxes, session)) return "kept_stop";
   if (record.sessionId && sandboxes.holds?.refusal(record.sessionId)) return "hold_stop";
   return null;
+}
+
+/**
+ * The archive rule keeps the session's sandbox: its session is archived, continues elsewhere (a
+ * finished handoff), or is gone. Unlike `mustNotRun` it has no exemption for a held slot: the
+ * tick leaves a start in progress to its owner, but a wake must never start a kept sandbox,
+ * whoever holds a slot under its session's id (the third verification, B8).
+ */
+export function keptByArchiveRule(
+  sandboxes: Pick<HardenSandboxService, "handoffs">,
+  session: Session | undefined,
+): boolean {
+  if (!session || session.archivedAt) return true;
+  return sandboxes.handoffs?.holds(session.id)?.code === "handed_off";
 }

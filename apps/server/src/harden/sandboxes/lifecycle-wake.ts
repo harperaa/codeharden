@@ -12,7 +12,7 @@ import { errorMessage, ServiceError } from "../../services/errors";
 import { type Answerer, formatAnswers } from "../../services/sessions/questions";
 import type { CloudExecutionBackend } from "./backend";
 import { TURN_OPEN } from "./lifecycle-activity";
-import { mustNotRun } from "./lifecycle-kept";
+import { keptByArchiveRule } from "./lifecycle-kept";
 import {
   answerCarried,
   answerWoke,
@@ -75,10 +75,12 @@ export class SandboxWaker {
 
   /**
    * The archive rule keeps the session's sandbox (archived, continued elsewhere, gone): the
-   * tick's own rule (`mustNotRun`), so a wake and the tick never disagree (the verification, B1).
+   * tick's own condition (`keptByArchiveRule`, which `mustNotRun` asks too), so a wake and the
+   * tick never disagree (the verification, B1). Without the tick's exemption for a held slot: a
+   * slot held under the session's id never lets a wake start a kept sandbox (B8).
    */
   private kept(record: RunnerRecord, session: Session): boolean {
-    return mustNotRun(this.deps.sandboxes, record, session) === "kept_stop";
+    return !!record.sessionId && keptByArchiveRule(this.deps.sandboxes, session);
   }
 
   /**
