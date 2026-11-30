@@ -128,6 +128,22 @@ describe("dashboard contracts", () => {
       items: [
         sampleItem(),
         sampleItem({
+          id: "pr:p1:43",
+          actions: [{ kind: "merge", label: "Merge…", primary: true, confirm: true }],
+          mergeAcknowledgements: [
+            {
+              id: "protected_paths",
+              reason: "Changes protected paths: .github/workflows/ci.yml.",
+              confirm: "I reviewed the changes to .github/workflows/ci.yml",
+            },
+            {
+              id: "untrusted_author",
+              reason: "The author, dev, is not on the project's trusted list.",
+              confirm: "I trust dev for this change",
+            },
+          ],
+        }),
+        sampleItem({
           id: "sandbox-hold:s1",
           kind: "security_hold",
           state: "held",
@@ -178,6 +194,10 @@ describe("dashboard contracts", () => {
     expect(roundTrip(DashboardCount, { needsYou: 3, total: 7 })).toEqual({ needsYou: 3, total: 7 });
     const req = { itemId: "pr:p1:42", action: "merge", head: "a".repeat(40), seen: "f".repeat(32) };
     expect(roundTrip(DashboardActionRequest, req)).toEqual(req);
+    const acked = { ...req, acknowledged: ["protected_paths", "untrusted_author"] };
+    expect(roundTrip(DashboardActionRequest, acked)).toEqual(acked);
+    // Only the known reasons can be acknowledged.
+    expect(() => DashboardActionRequest.parse({ ...req, acknowledged: ["anything"] })).toThrow();
     expect(DashboardSettings.parse({})).toEqual({ summaries: { enabled: true, dailyCap: 40 } });
     expect(() => DashboardSettings.parse({ summaries: { dailyCap: 501 } })).toThrow();
   });

@@ -1,6 +1,7 @@
-import type { DashboardActionKind, DashboardItem } from "@codeden/contracts";
+import type { DashboardActionKind, DashboardItem, DashboardMergeAck } from "@codeden/contracts";
 import { hardenDocsUrl } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,9 +33,55 @@ const GO: Partial<Record<DashboardActionKind, string>> = {
 };
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : "unknown");
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * One checkbox per reason the scores cap a merge for (protected or sensitive paths, an untrusted
+ * author, a very large change, no tests), each with its specifics. Merge stays disabled until all
+ * are ticked, and the server refuses unless the ticked set is exactly the one it computes now.
+ */
+function Acknowledgements({
+  acks,
+  ticked,
+  onTick,
+}: {
+  acks: DashboardMergeAck[];
+  ticked: ReadonlySet<string>;
+  onTick: (id: string, on: boolean) => void;
+}) {
+  return (
+    <fieldset className="space-y-2 rounded border border-amber-500/50 p-2" data-testid="merge-acks">
+      <legend className="px-1 text-xs font-medium">Look before you merge</legend>
+      {acks.map((ack) => (
+        <div key={ack.id} className="space-y-1">
+          <p className="text-xs text-muted-foreground">{ack.reason}</p>
+          <label className="flex items-start gap-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={ticked.has(ack.id)}
+              onChange={(e) => onTick(ack.id, e.target.checked)}
+            />
+            <span>{ack.confirm}</span>
+          </label>
+        </div>
+      ))}
+    </fieldset>
+  );
+}
 
 /** What the dialog states before an action runs: exactly what will happen, to what. */
-function Body({ item, action }: { item: DashboardItem; action: DashboardActionKind }) {
+function Body({
+  item,
+  action,
+  ticked,
+  onTick,
+}: {
+  item: DashboardItem;
+  action: DashboardActionKind;
+  ticked: ReadonlySet<string>;
+  onTick: (id: string, on: boolean) => void;
+}) {
   const pr = item.pr;
   switch (action) {
     case "merge":
@@ -65,6 +112,9 @@ function Body({ item, action }: { item: DashboardItem; action: DashboardActionKi
               The scores are advice: they decide nothing. You do.
             </p>
           </div>
+          {item.mergeAcknowledgements?.length ? (
+            <Acknowledgements acks={item.mergeAcknowledgements} ticked={ticked} onTick={onTick} />
+          ) : null}
         </div>
       );
     case "take_recommendation":
@@ -166,8 +216,24 @@ export function ActionDialog({
 }) {
   const run = useDashboardAction();
   const open = item !== null && action !== null;
+  const acks = action === "merge" ? (item?.mergeAcknowledgements ?? []) : [];
+  // Ticks belong to what they were given for: a new item, head state or set of reasons clears
+  // them, so a reason that appears while the dialog is open is never pre-ticked.
+  const tickKey = `${item?.id}|${action}|${item?.pr?.fingerprint}|${acks.map((a) => a.id).join(",")}`;
+  const [ticks, setTicks] = useState<{ key: string; ids: ReadonlySet<string> }>({
+    key: "",
+    ids: new Set(),
+  });
+  const ticked = ticks.key === tickKey ? ticks.ids : NONE;
+  const onTick = (id: string, on: boolean) => {
+    const next = new Set(ticked);
+    if (on) next.add(id);
+    else next.delete(id);
+    setTicks({ key: tickKey, ids: next });
+  };
+  const allTicked = acks.every((a) => ticked.has(a.id));
   const go = () => {
-    if (!item || !action) return;
+    if (!item || !action || !allTicked) return;
     run.mutate({
       itemId: item.id,
       action,
@@ -175,6 +241,8 @@ export function ActionDialog({
       ...(action === "merge" && item.pr?.headSha
         ? { head: item.pr.headSha, seen: item.pr.fingerprint }
         : {}),
+      // Exactly the reasons acknowledged here; the server compares them with its own set.
+      ...(action === "merge" && acks.length ? { acknowledged: acks.map((a) => a.id) } : {}),
       ...(action === "take_recommendation" && item.recommendation
         ? { recommendation: item.recommendation.option }
         : {}),
@@ -193,13 +261,18 @@ export function ActionDialog({
             {action ? `${GO[action] ?? "Confirm"}: ${item?.title ?? ""}` : ""}
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
-            <div>{item && action && <Body item={item} action={action} />}</div>
+            <div>
+              {item && action && (
+                <Body item={item} action={action} ticked={ticked} onTick={onTick} />
+              )}
+            </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             onClick={go}
+            disabled={!allTicked}
             variant={action === "deny" || action === "dismiss" ? "destructive" : "default"}
           >
             {action ? (GO[action] ?? "Confirm") : "Confirm"}

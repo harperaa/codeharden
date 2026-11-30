@@ -5,6 +5,7 @@ import {
   type DashboardItemKind,
   type DashboardItemState,
   type DashboardLink,
+  type DashboardMergeAck,
   type DashboardPriority,
   type DashboardQuestionFacts,
   type DashboardRecommendation,
@@ -13,7 +14,7 @@ import {
 import type { Draft } from "./draft";
 import type { PrFacts } from "./facts";
 import { prNeedsYou, prState } from "./facts";
-import { mergeBlockers, mergeNote } from "./merge-rule";
+import { mergeAcknowledgements, mergeBlockers, mergeNote } from "./merge-rule";
 
 /**
  * A draft's state, need, priority, actions, links and question (`docs/codeharden-dashboard.md`,
@@ -31,6 +32,8 @@ export interface Shape {
   recommendation: DashboardRecommendation | null;
   /** Why an expected action isn't offered (`DashboardItem.note`). */
   note?: string | null;
+  /** What a merge asks the person to acknowledge (`DashboardItem.mergeAcknowledgements`). */
+  mergeAcknowledgements?: DashboardMergeAck[];
 }
 
 const LABELS: Record<DashboardActionKind, string> = {
@@ -187,10 +190,12 @@ export function prShape(
       recommendation: null,
     };
   }
-  // Merge only where no hard cap with teeth applies (`merge-rule.ts`); otherwise the row leads
-  // to the pull request and says why. The action route enforces the same, from the same item.
+  // Two tiers (`merge-rule.ts`): never offered (the row leads to the pull request and says why),
+  // or offered, behind an acknowledgement of each reason a person can judge. The action route
+  // enforces the same, from the same item.
   const blockers = mergeBlockers(facts, state, { securityHold });
   const mayMerge = blockers.length === 0;
+  const acks = mayMerge ? mergeAcknowledgements(facts) : [];
   const primary: DashboardActionKind = factoryRetry ? "retry" : mayMerge ? "merge" : "open";
   return {
     state,
@@ -208,12 +213,14 @@ export function prShape(
     actions: actions(
       [factoryRetry && "retry", mayMerge && "merge", "open", draft.inbox ? "dismiss" : null],
       primary,
-      { open: "Open pull request" },
+      // A merge that asks for acknowledgements says so on its button.
+      { open: "Open pull request", ...(acks.length ? { merge: "Merge…" } : {}) },
     ),
     links: links(draft, null),
     question: null,
     recommendation: null,
     note: mergeNote(blockers),
+    mergeAcknowledgements: acks,
   };
 }
 

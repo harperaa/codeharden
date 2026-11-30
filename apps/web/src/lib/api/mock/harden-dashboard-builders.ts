@@ -2,6 +2,7 @@ import type {
   DashboardAction,
   DashboardActionKind,
   DashboardItem,
+  DashboardMergeAck,
   DashboardScore,
   ReviewDecision,
 } from "@codeden/contracts";
@@ -120,6 +121,8 @@ export interface PrSpec {
   /** Why Merge isn't offered (the row's note). */
   rowNote?: string;
   skipped?: number;
+  /** What Merge asks the person to acknowledge first, worded as the server words it. */
+  acks?: DashboardMergeAck[];
 }
 
 export function prItem(s: PrSpec): DashboardItem {
@@ -174,8 +177,13 @@ export function prItem(s: PrSpec): DashboardItem {
       { kind: "project", label: "Project", to: `/projects/${s.project}` },
     ],
     // As the server words it: a pull request without Merge leads to itself.
-    actions: acts(s.actions, s.actions.includes("merge") ? {} : { open: "Open pull request" }),
+    // As the server words them: "Open pull request", and "Merge…" when Merge asks first.
+    actions: acts(s.actions, {
+      open: "Open pull request",
+      ...(s.acks?.length ? { merge: "Merge…" } : {}),
+    }),
     note: s.rowNote ?? null,
+    ...(s.acks?.length ? { mergeAcknowledgements: s.acks } : {}),
     question: null,
     recommendation: null,
     assessment: {

@@ -222,6 +222,30 @@ export const DashboardAssessment = z.object({
 });
 export type DashboardAssessment = z.infer<typeof DashboardAssessment>;
 
+/**
+ * A reason a merge asks the person to look first (`docs/codeharden-dashboard.md`, "Actions and
+ * their guards"): Merge stays offered, behind one checkbox per reason.
+ */
+export const DashboardMergeAckId = z.enum([
+  "protected_paths",
+  "sensitive_areas",
+  "untrusted_author",
+  "large_change",
+  "no_tests",
+  "files_truncated",
+]);
+export type DashboardMergeAckId = z.infer<typeof DashboardMergeAckId>;
+
+/** One reason to acknowledge, with its specifics and the checkbox's words. */
+export const DashboardMergeAck = z.object({
+  id: DashboardMergeAckId,
+  /** What it is, with the specifics: "Changes protected paths: .github/workflows/ci.yml". */
+  reason: z.string().max(400),
+  /** The checkbox: "I reviewed the changes to .github/workflows/ci.yml". */
+  confirm: z.string().max(300),
+});
+export type DashboardMergeAck = z.infer<typeof DashboardMergeAck>;
+
 /** One row. */
 export const DashboardItem = z.object({
   /**
@@ -254,6 +278,11 @@ export const DashboardItem = z.object({
    * failed"; "Revoke link is on the computer running the app"), shown on the row.
    */
   note: z.string().max(400).nullable().optional(),
+  /**
+   * What a merge of this pull request asks the person to acknowledge, one checkbox each; empty
+   * (or absent) when the plain confirm is enough. A merge must acknowledge exactly these.
+   */
+  mergeAcknowledgements: z.array(DashboardMergeAck).max(10).optional(),
   refs: z.object({
     inboxItemId: Id.nullable(),
     factoryItemId: Id.nullable(),
@@ -392,6 +421,8 @@ export const DashboardActionRequest = z.object({
   head: z.string().min(7).max(64).optional(),
   /** Merge: the facts' fingerprint the person saw (`DashboardPrFacts.fingerprint`). */
   seen: z.string().min(1).max(64).optional(),
+  /** Merge: the reasons the person ticked; must equal the item's `mergeAcknowledgements` now. */
+  acknowledged: z.array(DashboardMergeAckId).max(10).optional(),
   /** Take the recommendation: the option the person saw; a different one is refused. */
   recommendation: z.string().max(300).optional(),
   /** Approve the spec: the version the person saw. */
@@ -419,6 +450,8 @@ export const DashboardActionRefusal = z.enum([
   "state_changed",
   /** A merge with a failed or missing check, changes requested or conflicts. */
   "merge_blocked",
+  /** A merge that didn't acknowledge exactly the reasons the server computes now. */
+  "acknowledge_required",
   "not_merged",
   "not_deleted",
 ]);

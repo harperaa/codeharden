@@ -135,7 +135,7 @@ describe("M2: Merge only where no hard cap with teeth applies", () => {
     expect(await code(() => env.service.act(req, false))).toBe("409 not_offered");
   });
 
-  it("offers no Merge for a protected or sensitive path, unread files, or a held session", async () => {
+  it("asks to acknowledge a protected or sensitive path; never offers Merge for unread files or a held session", async () => {
     env.prs.set("p1", [pr("p1", 1), pr("p1", 2), pr("p1", 4, { sessionId: "s-held" })]);
     const file = (path: string) => ({ path, status: "modified", additions: 3, deletions: 1 });
     env.files.set("p1:1", [file(".github/workflows/ci.yml")]);
@@ -166,12 +166,16 @@ describe("M2: Merge only where no hard cap with teeth applies", () => {
       links: [],
     } satisfies DashboardSandboxView;
     const r = await rollup();
-    const note = (n: number) => r.items.find((i) => i.pr?.number === n)?.note ?? "";
-    for (const n of [1, 2, 3, 4]) {
-      expect(kinds(r.items.find((i) => i.pr?.number === n)), `#${n}`).not.toContain("merge");
-    }
-    expect(note(1)).toMatch(/protected path/);
-    expect(note(2)).toMatch(/Auth, tokens, secrets/);
+    const item = (n: number) => r.items.find((i) => i.pr?.number === n);
+    const note = (n: number) => item(n)?.note ?? "";
+    const acks = (n: number) => item(n)?.mergeAcknowledgements?.map((a) => a.id) ?? [];
+    // A person can judge these: Merge stays, behind an acknowledgement with the specifics.
+    expect(item(1)?.actions[0]).toMatchObject({ kind: "merge", label: "Merge…" });
+    expect(acks(1)).toContain("protected_paths");
+    expect(item(1)?.mergeAcknowledgements?.[0]?.confirm).toContain(".github/workflows/ci.yml");
+    expect(acks(2)).toEqual(["sensitive_areas"]);
+    // These aren't: never offered, and the row says why.
+    for (const n of [3, 4]) expect(kinds(item(n)), `#${n}`).not.toContain("merge");
     expect(note(3)).toMatch(/files aren't read yet/);
     expect(note(4)).toMatch(/security hold/);
   });

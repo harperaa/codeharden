@@ -16,6 +16,7 @@ export function richItems(make: {
       title: "Fix token refresh race in checkout",
       state: "ready",
       lines: [96, 24, 3],
+      sensitive: ["Auth, tokens, secrets"],
       confidence: [
         [
           ["checks_passed", "6 of 6 checks passed", 25],
@@ -23,12 +24,13 @@ export function richItems(make: {
           ["mergeable", "Mergeable", 10],
           ["size_0", "120 lines changed", 10],
           ["tests", "Source changes come with tests", 10],
+          ["sensitive", "Touches Auth, tokens, secrets", -8],
           ["author_trusted", "Author is trusted", 10],
         ],
         -5,
         [],
       ],
-      risk: [[], 0, []],
+      risk: [[["sensitive", "Touches Auth, tokens, secrets", 12]], 0, []],
       note: "It changes error handling on the payment path, so a little less than full confidence.",
       summary: [
         "Checkout sometimes refreshed the session token twice at once, and the second refresh logged the shopper out. This PR serialises the refresh behind one promise and adds a regression test. All six checks pass and a maintainer approved it.",
@@ -39,6 +41,13 @@ export function richItems(make: {
         "The retry path after a network error isn't covered by the new test.",
       ],
       actions: ["merge", "open"],
+      acks: [
+        {
+          id: "sensitive_areas",
+          reason: "Touches Auth, tokens, secrets.",
+          confirm: "I reviewed what it changes in Auth, tokens, secrets",
+        },
+      ],
       ageH: 26,
     }),
     prItem({

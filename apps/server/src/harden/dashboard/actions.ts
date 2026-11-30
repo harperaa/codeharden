@@ -75,6 +75,22 @@ export async function runAction(
       if (why) {
         throw conflict(`PR #${pr.number} isn't merged from here: ${why}.`, "merge_blocked");
       }
+      // Each reason a person can judge (protected or sensitive paths, an untrusted author, a
+      // very large change, no tests) must be acknowledged: exactly the set computed now for this
+      // head and fingerprint, not one more or one less.
+      const needed = [...new Set((item.mergeAcknowledgements ?? []).map((a) => a.id))].sort();
+      const given = [...new Set(req.acknowledged ?? [])].sort();
+      if (
+        needed.join(",") !== given.join(",") ||
+        (req.acknowledged ?? []).length !== given.length
+      ) {
+        throw conflict(
+          needed.length
+            ? `PR #${pr.number} needs you to acknowledge exactly: ${needed.join(", ")}. Nothing was merged; look again.`
+            : `PR #${pr.number} needs no acknowledgement now. Nothing was merged; look again.`,
+          "acknowledge_required",
+        );
+      }
       // GitHub refuses too when the head moved after this check (`sha`).
       const res = await act.merge(item.projectId, pr.number, req.head);
       if (!res.merged) throw conflict("GitHub did not merge the pull request.", "not_merged");

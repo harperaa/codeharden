@@ -315,6 +315,9 @@ export class DashboardService {
           head !== null &&
           this.assessor.filesPending(filesKey(project.id, draft.pr.number, head))),
       note: shape.note ?? null,
+      ...(shape.mergeAcknowledgements?.length
+        ? { mergeAcknowledgements: shape.mergeAcknowledgements }
+        : {}),
       refs: {
         inboxItemId: draft.inbox?.id ?? null,
         factoryItemId: draft.factory?.itemId ?? null,

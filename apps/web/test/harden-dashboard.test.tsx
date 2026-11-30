@@ -357,19 +357,21 @@ describe("the page", () => {
     const api = mockDashboardApi(dashboardScenario("rich"));
     const act = vi.spyOn(api, "act");
     await page(api);
-    const row = (await screen.findByText("Fix token refresh race in checkout")).closest(
+    const row = (await screen.findByText("Document the export command")).closest(
       "li",
     ) as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: "Merge" }));
     const dialog = await screen.findByTestId("merge-confirm");
-    const item = rich().find((i) => i.id === "pr:p-storefront:142") as DashboardItem;
+    const item = rich().find((i) => i.id === "pr:p-notes:15") as DashboardItem;
     expect(dialog.textContent).toContain(item.pr?.headSha?.slice(0, 12));
     expect(dialog.textContent).toContain("Checks: 6 of 6 passed");
-    expect(within(dialog).getByRole("img", { name: /Merge confidence 95/ })).toBeTruthy();
+    expect(within(dialog).getByRole("img", { name: /^Merge confidence \d+/ })).toBeTruthy();
+    // Nothing to acknowledge: the plain confirm.
+    expect(within(dialog).queryByTestId("merge-acks")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Merge" }));
     await waitFor(() =>
       expect(act).toHaveBeenCalledWith({
-        itemId: "pr:p-storefront:142",
+        itemId: "pr:p-notes:15",
         action: "merge",
         head: item.pr?.headSha,
         // What the dialog showed: the server refuses the merge if it moved.
@@ -377,6 +379,44 @@ describe("the page", () => {
       }),
     );
   });
+
+  it.each([
+    ["Fix token refresh race in checkout", "pr:p-storefront:142", ["sensitive_areas"]],
+    ["Add CSV export for invoices", "pr:p-billing:79", ["untrusted_author"]],
+  ])(
+    "asks %s's merge to acknowledge each reason first, and sends what was acknowledged",
+    async (title, id, ids) => {
+      const api = mockDashboardApi(dashboardScenario("rich"));
+      const act = vi.spyOn(api, "act");
+      await page(api);
+      const row = (await screen.findByText(title)).closest("li") as HTMLElement;
+      fireEvent.click(within(row).getByRole("button", { name: "Merge…" }));
+      const dialog = await screen.findByTestId("merge-confirm");
+      const item = rich().find((i) => i.id === id) as DashboardItem;
+      const boxes = within(within(dialog).getByTestId("merge-acks")).getAllByRole("checkbox");
+      expect(boxes).toHaveLength(ids.length);
+      for (const ack of item.mergeAcknowledgements ?? []) {
+        expect(dialog.textContent).toContain(ack.reason);
+        expect(within(dialog).getByLabelText(ack.confirm)).toBeTruthy();
+      }
+      const merge = screen.getByRole("button", { name: "Merge" }) as HTMLButtonElement;
+      expect(merge.disabled).toBe(true);
+      fireEvent.click(merge);
+      expect(act).not.toHaveBeenCalled();
+      for (const box of boxes) fireEvent.click(box);
+      expect(merge.disabled).toBe(false);
+      fireEvent.click(merge);
+      await waitFor(() =>
+        expect(act).toHaveBeenCalledWith({
+          itemId: id,
+          action: "merge",
+          head: item.pr?.headSha,
+          seen: item.pr?.fingerprint,
+          acknowledged: ids,
+        }),
+      );
+    },
+  );
 
   it("gives an upstream sync the owner's decision, never a merge", async () => {
     await page();

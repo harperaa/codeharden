@@ -65,6 +65,17 @@ export function mockDashboardApi(scenario: DashboardScenario = dashboardScenario
           `PR #${item.pr?.number} has a new head since you looked.`,
         );
       }
+      const needed = (item.mergeAcknowledgements ?? []).map((a) => a.id).sort();
+      if (
+        req.action === "merge" &&
+        needed.join(",") !== [...(req.acknowledged ?? [])].sort().join(",")
+      ) {
+        throw new ApiRequestError(
+          409,
+          "acknowledge_required",
+          `PR #${item.pr?.number} needs you to acknowledge exactly: ${needed.join(", ")}.`,
+        );
+      }
       rollup = { ...rollup, items: rollup.items.filter((i) => i.id !== req.itemId) };
       recount();
       return later(
