@@ -4,12 +4,15 @@ import type {
   GitHubIssueRef,
   GithubPr,
   GithubPrFile,
+  HardenBackendSpend,
+  HardenPublicLinkInfo,
   HardenSecurityHold,
   InboxItem,
   Item,
   Project,
   ResolveInboxRequest,
   Session,
+  WorktreeCleanupOutcome,
 } from "@codeden/contracts";
 
 /**
@@ -51,7 +54,7 @@ export interface DashboardDeps {
    * What the cloud sandboxes hold for a person (security holds, sandboxes whose stop failed);
    * null when sandboxes aren't running in this server.
    */
-  sandboxes(): DashboardSandboxView | null;
+  sandboxes(): Promise<DashboardSandboxView | null>;
   /** The actions, each the same function the existing route calls. */
   act: DashboardActPort;
   /** The dashboard's own file under the home. */
@@ -102,18 +105,32 @@ export const EMPTY_FACTORY_VIEW: DashboardFactoryView = {
   protectedPaths: [],
 };
 
-/** A cloud sandbox that must stop and whose stop failed (`MustStopBook`). */
-export interface DashboardUnstoppedSandbox {
+/** A cloud sandbox that must stop until its stop is confirmed (`MustStopBook`). */
+export interface DashboardMustStopSandbox {
   backend: string;
   name: string;
   /** Why it must stop (names only, never a credential). */
   reason: string;
   since: string;
   attempts: number;
-  lastError: string;
+  /** The last stop's error; null while no stop has failed. */
+  lastError: string | null;
   /** The session and project its runner record names, when it names them. */
   sessionId: string | null;
   projectId: string | null;
+}
+
+/** A cloud sandbox kept by the archive rule (`keptByArchiveRule`), from its runner record. */
+export interface DashboardKeptSandbox {
+  backend: string;
+  name: string;
+  sessionId: string | null;
+  projectId: string | null;
+  /** The session's title, when it still exists. */
+  sessionTitle: string | null;
+  /** Its session is archived, continues elsewhere (a finished handoff), or is gone. */
+  why: "archived" | "handed_off" | "gone";
+  since: string;
 }
 
 /** What the sandboxes hold for a person, read from their own records (`harden/sandboxes/`). */
@@ -121,9 +138,14 @@ export interface DashboardSandboxView {
   holds: HardenSecurityHold[];
   /** The holds record (or the ref checks' record) can't be read: every sandbox session is held. */
   holdsUnreadable: boolean;
-  unstopped: DashboardUnstoppedSandbox[];
+  mustStop: DashboardMustStopSandbox[];
   /** The record of sandboxes that must stop can't be read: a person repairs it on this computer. */
   mustStopUnreadable: boolean;
+  kept: DashboardKeptSandbox[];
+  /** Switched-on backends whose cap is reached or whose month can't be counted (`SpendingCaps`). */
+  spending: Array<{ label: string; spend: HardenBackendSpend }>;
+  /** Public preview links still open (`PublicLinks.list`; never the URL). */
+  links: HardenPublicLinkInfo[];
 }
 
 /** One event the trend replays, with only the fields it reads. */
@@ -162,4 +184,8 @@ export interface DashboardActPort {
   approveSpec(projectId: string, itemId: string, version: string): Promise<void>;
   /** `GithubService.labelIssue`, removing the hold label. */
   releaseHold(projectId: string, issueNumber: number): Promise<void>;
+  /** The Sandboxes page's Delete (`SandboxesPageLive.remove`), never forced. */
+  deleteSandbox(backend: string, name: string): Promise<WorktreeCleanupOutcome>;
+  /** The public link's Revoke (`PublicLinks.revoke`). */
+  revokeLink(sessionId: string, remote: boolean): Promise<void>;
 }

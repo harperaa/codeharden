@@ -127,7 +127,8 @@ describe("filtering and grouping", () => {
       { search: "billing", types: [], states: ["held"], needsYouOnly: false },
       (id) => (id === "p-billing" ? "Billing API" : ""),
     );
-    expect(named.map((i) => i.id)).toEqual(["held:p-billing:64"]);
+    // A held issue and a session on a security hold, both in Billing API.
+    expect(named.map((i) => i.id)).toEqual(["held:p-billing:64", "sandbox-hold:s-hold"]);
   });
 
   it("narrows a project to the figure clicked on its line", () => {
@@ -138,7 +139,11 @@ describe("filtering and grouping", () => {
     expect(projectItems(items, "p-storefront", "questions").map((i) => i.kind)).toEqual([
       "question",
     ]);
-    expect(projectItems(items, "p-storefront", null)).toHaveLength(4);
+    // Four from its work, plus a sandbox that must stop and an open public link.
+    expect(projectItems(items, "p-storefront", null)).toHaveLength(6);
+    expect(projectItems(items, "p-storefront", "blockers").map((i) => i.kind)).toContain(
+      "sandbox_must_stop",
+    );
   });
 
   it("groups by priority, type and age", () => {
@@ -218,7 +223,8 @@ describe("the page", () => {
   it("lists every project with its figures and every item, gauges on each row", async () => {
     await page();
     await waitFor(() => expect(rows()).toHaveLength(rich().length));
-    expect(screen.getAllByTestId("project-line")).toHaveLength(5);
+    // Five projects, and the line for work without a project (a backend's spending cap).
+    expect(screen.getAllByTestId("project-line")).toHaveLength(6);
     expect(screen.getAllByRole("img", { name: /^Merge confidence/ }).length).toBe(rich().length);
     expect(screen.getByTestId("trend-strip")).toBeTruthy();
   });

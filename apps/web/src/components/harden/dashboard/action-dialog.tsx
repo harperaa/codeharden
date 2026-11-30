@@ -27,6 +27,8 @@ const GO: Partial<Record<DashboardActionKind, string>> = {
   approve_spec: "Approve the spec",
   release_hold: "Release the hold",
   run_setup: "Run them",
+  delete_sandbox: "Delete by the archive rule",
+  revoke_link: "Revoke link",
 };
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : "unknown");
@@ -106,6 +108,21 @@ function Body({ item, action }: { item: DashboardItem; action: DashboardActionKi
       return (
         <p className="text-sm">
           New worktrees of this project run the changed setup commands from now on.
+        </p>
+      );
+    case "delete_sandbox":
+      return (
+        <p className="text-sm" data-testid="delete-sandbox-confirm">
+          Delete sandbox <strong>{item.refs.sandbox?.name}</strong> by the archive rule, as Settings
+          › Sandboxes does: its clone is checked first, and if it holds work that isn't pushed (or
+          can't be checked) the sandbox is kept and you are told. Nothing is forced from here.
+        </p>
+      );
+    case "revoke_link":
+      return (
+        <p className="text-sm" data-testid="revoke-link-confirm">
+          Close the public link to this session's preview now. Anyone who has it can't reach the
+          preview any more; a new link can be made later from the session, on this computer.
         </p>
       );
     default:

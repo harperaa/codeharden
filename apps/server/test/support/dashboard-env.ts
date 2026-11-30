@@ -9,6 +9,7 @@ import {
   type Item,
   Project,
   type Session,
+  type WorktreeCleanupOutcome,
 } from "@codeden/contracts";
 import {
   type DashboardDeps,
@@ -48,6 +49,8 @@ export interface DashboardEnv {
   mergeRefuses: boolean;
   /** What the sandboxes hold (null: no sandboxes in this server). */
   sandboxes: DashboardSandboxView | null;
+  /** What the sandbox Delete answers (the archive rule's outcome). */
+  deleteOutcome: WorktreeCleanupOutcome;
   deps: DashboardDeps;
   service: DashboardService;
   /** A fresh service over the same port and file (a restart). */
@@ -217,6 +220,7 @@ export function createDashboardEnv(): DashboardEnv {
     calls: [] as DashboardEnv["calls"],
     mergeRefuses: false,
     sandboxes: null,
+    deleteOutcome: { status: "removed", message: null },
   } as DashboardEnv;
   const record =
     (name: string) =>
@@ -252,7 +256,7 @@ export function createDashboardEnv(): DashboardEnv {
     },
     modelAvailable: () => env.modelAvailable,
     historyEvents: (afterSeq, limit) => env.events.filter((e) => e.seq > afterSeq).slice(0, limit),
-    sandboxes: () => env.sandboxes,
+    sandboxes: async () => env.sandboxes,
     act: {
       merge: async (projectId, number, sha) => {
         env.calls.push({ name: "merge", args: [projectId, number, sha] });
@@ -267,6 +271,11 @@ export function createDashboardEnv(): DashboardEnv {
       dismissFactory: record("dismissFactory"),
       approveSpec: record("approveSpec"),
       releaseHold: record("releaseHold"),
+      deleteSandbox: async (backend, name) => {
+        env.calls.push({ name: "deleteSandbox", args: [backend, name] });
+        return env.deleteOutcome;
+      },
+      revokeLink: record("revokeLink"),
     },
     file: env.file,
     log: () => {},

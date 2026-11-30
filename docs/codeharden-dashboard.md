@@ -17,7 +17,7 @@ This is CodeHarden's own feature (`harden` only). It is the plan the feature was
 | Colours | One scale for both gauges: colour means "how safe". Blue, green, yellow, orange, red from safest to least safe. Risk 0-19 is blue and 80-100 red; confidence 80-100 is blue and 0-19 red. The number and a word ("Low risk", "Confident") are always shown. Light theme `#2563eb #15803d #a16207 #ea580c #991b1b`, dark theme `#60a5fa #4ade80 #facc15 #fb923c #f87171` (`colors.ts`): every step reaches 3:1 against its card. A colour-vision check of five ordered hues can't separate yellow from orange for every reader under that contrast floor, so the arc's length, the number and the word carry the value; colour only repeats it. |
 | Actions | One fork route, `POST /api/harden/dashboard/actions`, that re-reads the item, checks the action is offered for it now, and calls the same service function the existing route calls, with the same guards. A merge pins the head the person saw. Upstream-sync pull requests never get a merge. |
 | History | Derived from the event log for open pull requests, questions, approvals and inbox blockers; a snapshot of the full rollup (factory blockers and held issues too) recorded from the first time the dashboard is computed: at once when the counts change or the day does, unchanged counts at most every 15 minutes, the last one of the local day wins. Days with neither are gaps. |
-| Remote devices, agents | No new MCP tool. The routes sit under `/api`, which takes the install token or a person's sign-in, never a session's MCP token. None of the actions offered is "this computer only" elsewhere; the action table records it per action and the route refuses any action marked so. |
+| Remote devices, agents | No new MCP tool. The routes sit under `/api`, which takes the install token or a person's sign-in, never a session's MCP token. The action table records per action whether it is "this computer only"; the route refuses any action marked so from another device (`DASHBOARD_LOCAL_ONLY_ACTIONS`: today Revoke link, as the owner asked). |
 
 ## Item model and sources
 
@@ -37,13 +37,16 @@ Every source is a function in `apps/server/src/harden/dashboard/sources/` that r
 | Factory "Needs you" | `needsYouItems(ctx, project)`: escalations, failures with an open PR, failures without one (24 h), specs pending | merged into the PR's item (`merge`, `retry`), `factory_stopped` (`retry_or_dismiss`), `spec` (`approve_spec`) | PR key, or `factory:<project>:<item>` | always (that is the definition) |
 | Held issues | the factory's `heldIssues` (issues with `factory:hold`) | `held_issue` | `held:<project>:<issue>` | no (a hold is a person's choice; shown, not counted) |
 | Security holds | the cloud sandboxes' own record (`SecurityHolds.view`); the session's security notice in the inbox joins it while the hold stands | `security_hold` (Open leads to Settings › Sandboxes, where it is lifted on this computer; nothing here lifts it, and the notice's Dismiss isn't offered) | `sandbox-hold:<session>` | always, until lifted (dismissing the notice doesn't remove the row) |
-| Sandboxes whose stop failed | the record of sandboxes that must stop (`MustStopBook`), entries with a failed stop; session and project from the runner record | `sandbox_stop_failed` | `sandbox-stop:<backend>:<name>` | always |
-| Unreadable sandbox records | the holds record (or the ref checks' record) or the must-stop record can't be read | `security_hold` / `sandbox_stop_failed` on the line without a project ("Repair the record") | `sandbox-records:security-holds`, `sandbox-records:must-stop` | always |
+| Sandboxes that must stop | the record of sandboxes that must stop (`MustStopBook`); session and project from the runner record | `sandbox_must_stop` (Open → Settings › Sandboxes) | `sandbox-stop:<backend>:<name>` | once a stop failed (while the first stop is in flight it is shown, not counted) |
+| Kept sandboxes | runner records of cloud sandboxes whose session is archived, continues elsewhere or is gone (`keptByArchiveRule`): kept because the clone may hold work that isn't pushed | `sandbox_kept` (Delete by the archive rule, Open) | `sandbox-kept:<backend>:<name>` | always |
+| Sandbox spending | each switched-on cloud backend whose cap is reached or whose month can't be counted (`SpendingCaps.spend`), in the product's own words | `sandbox_spending` on the line without a project (Open → Settings › Sandboxes) | `sandbox-spend:<backend>` | always |
+| Public preview links | links still open (`PublicLinks.list`; never the URL) | `public_link` (Revoke link, this computer only; Open → the session) | `public-link:<session>` | no (a person made it and it closes by itself; shown, not counted) |
+| Unreadable sandbox records | the holds record (or the ref checks' record) or the must-stop record can't be read | `security_hold` / `sandbox_must_stop` on the line without a project ("Repair the record") | `sandbox-records:security-holds`, `sandbox-records:must-stop` | always |
 | Running work | active sessions of the project | the project line's "running" figure, not an item | | |
 
 Not shown: notices nobody has to act on (factory activity, digests, automation results), which stay in the inbox. Automation changes that wait to be switched back on don't exist on `harden` today; the registry is where such a source plugs in ("Later").
 
-Priority: `high` for questions, approvals, failing or conflicting pull requests a person has to fix, sync decisions, security holds, sandboxes whose stop failed and items the inbox raised as high; `normal` for ready-to-merge pull requests, failed runs, specs, setup changes; `low` for held issues and pull requests that wait on someone else's review.
+Priority: `high` for questions, approvals, failing or conflicting pull requests a person has to fix, sync decisions, security holds, sandboxes whose stop failed, capped backends and items the inbox raised as high; `normal` for ready-to-merge pull requests, failed runs, specs, setup changes, kept sandboxes; `low` for held issues, open public links, a sandbox still being stopped and pull requests that wait on someone else's review.
 
 ## Contracts
 
@@ -52,7 +55,7 @@ Priority: `high` for questions, approvals, failing or conflicting pull requests 
 ```ts
 type DashboardItemKind = "pull_request" | "sync_pull_request" | "question" | "approval" | "failed_run"
   | "factory_stopped" | "spec" | "setup_change" | "conflict" | "triage" | "blocker" | "held_issue"
-  | "security_hold" | "sandbox_stop_failed";
+  | "security_hold" | "sandbox_must_stop" | "sandbox_kept" | "sandbox_spending" | "public_link";
 type DashboardItemState = "ready" | "failing" | "conflicts" | "changes_requested" | "review_required"
   | "checks_pending" | "in_progress" | "draft" | "waiting" | "failed" | "held";
 
@@ -109,7 +112,8 @@ interface DashboardRollup {
 }
 
 type DashboardActionKind = "merge" | "sync_decision" | "answer" | "take_recommendation" | "approve"
-  | "deny" | "retry" | "dismiss" | "approve_spec" | "release_hold" | "run_setup" | "open";
+  | "deny" | "retry" | "dismiss" | "approve_spec" | "release_hold" | "run_setup" | "open"
+  | "delete_sandbox" | "revoke_link";
 interface DashboardActionRequest { itemId: string; action: DashboardActionKind;
   head?: string; recommendation?: string; specVersion?: string }
 ```
@@ -273,7 +277,9 @@ Phone width: rows wrap into two lines (title and chips; gauges and action), the 
 | Approve the spec | `spec` | `FactoryService.decideSpec` (`POST …/items/:item/spec`) with the spec version shown | the factory refuses a spec that is no longer pending or another version | no | yes, with a link to read it |
 | Release the hold | `held_issue` | `GithubService.labelIssue` (`POST /api/projects/:id/github/issues/:n/labels`), removing `factory:hold` | the label route's own | no | yes |
 | Allow changed setup commands | `setup_change` | not here: the row opens the inbox item, which shows the exact command list, and the consent is given there (`run_setup` is refused, `not_offered`) | — | no | the inbox's |
-| Open | everything | navigation only | | | |
+| Delete by the archive rule | `sandbox_kept` | `SandboxesPageLive.remove` (`POST /api/harden/sandboxes/sandboxes/:name/delete`), never forced | the archive rule: a clone holding work that isn't pushed (or that can't be checked) is kept and the answer says so; only this install's sandboxes, by the backend's own list | no (the page lets another device delete) | yes: what is checked first |
+| Revoke link | `public_link` | `PublicLinks.revoke` (`DELETE /api/harden/sandboxes/sessions/:id/public-link`) | the link service's own (a close that can't be confirmed stops the sandbox) | no on the session strip; **yes here**, as the owner asked (`DASHBOARD_LOCAL_ONLY_ACTIONS`) | yes |
+| Open | everything | navigation only; a security hold, a must-stop or kept sandbox and a capped backend open Settings › Sandboxes, where lifting, repairing, raising a cap and settling a month happen (this computer only there) | | | |
 
 The action route always rebuilds the item from the current data and refuses an action the item doesn't offer now (`not_offered`). No MCP tool reaches any of it.
 
@@ -316,7 +322,7 @@ Every gauge is an `svg` with `role="img"` and an `aria-label` ("Merge confidence
 
 **Threshold auto-merge, per project.** A separate feature, not built now. A `DashboardMergePolicy` per project: `{ enabled, minConfidence, maxRisk, kinds: ["pull_request"], requireChecks: true, excludeProtected: true }`, off by default and never for sync pull requests or untrusted authors (the caps already make those fail any useful threshold). The factory's merge step would ask the policy after its own checks, with the score computed for the exact head it is about to merge, and write an audit record for every decision, merged or not: `{ at, projectId, pr, head, confidence, risk, policy, decision, reasons }`, append-only, in the event log as its own event type. A person can switch the policy off at once from the project line. The contract here already carries what that needs: the score's head and computation time, its factors and caps.
 
-**More sources.** Cloud sandboxes reached `harden` while this was built (2026-11-30) and have their source (`sandboxes` in `DASHBOARD_SOURCES`: security holds, sandboxes whose stop failed, unreadable records); a stopped sandbox's questions and approvals stay ordinary questions and approvals through the inbox. Lifting a hold and repairing a record stay in Settings › Sandboxes on the computer running the app and are not offered here. Automations waiting to be switched back on plug in the same way, as a new entry returning drafts with their own kind; the page reads kinds, states and actions from the items and needs no change beyond a label and an icon. Items in the registry are a `Draft` merged on its `key`, so a new source can also enrich an existing row (a pull request's sandbox, say) instead of adding one.
+**More sources.** Cloud sandboxes reached `harden` while this was built (2026-11-30) and have their source (`sandboxes` in `DASHBOARD_SOURCES`, `sources-sandboxes.ts`: security holds, sandboxes that must stop, kept sandboxes, capped or uncountable backends, open public links, unreadable records); a stopped sandbox's questions and approvals stay ordinary questions and approvals through the inbox. Lifting a hold, repairing a record, raising a cap and settling a month stay in Settings › Sandboxes on the computer running the app and are not offered here; Delete (by the archive rule, never forced) and Revoke link are, through the page's and the link's own functions. Automations waiting to be switched back on plug in the same way, as a new entry returning drafts with their own kind; the page reads kinds, states and actions from the items and needs no change beyond a label and an icon. Items in the registry are a `Draft` merged on its `key`, so a new source can also enrich an existing row (a pull request's sandbox, say) instead of adding one.
 
 ## Open questions, and what was chosen
 

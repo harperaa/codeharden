@@ -123,6 +123,32 @@ export async function runAction(
       await act.resolveInbox(inboxId, { status: "resolved" });
       return { ok: true, message: "New worktrees run these setup commands from now on." };
     }
+    case "delete_sandbox": {
+      const sandbox = item.refs.sandbox;
+      if (!sandbox) throw conflict("This item has no sandbox.", "not_offered");
+      // The Sandboxes page's Delete, never forced: a clone holding work that isn't pushed (or
+      // that can't be checked) is kept, and the answer says so.
+      const outcome = await act.deleteSandbox(sandbox.backend, sandbox.name);
+      if (outcome.status === "removed") return { ok: true, message: `Deleted ${sandbox.name}.` };
+      if (outcome.status === "none") {
+        return { ok: true, message: outcome.message ?? `${sandbox.name} has nothing to delete.` };
+      }
+      if (outcome.status === "kept_changes") {
+        return {
+          ok: true,
+          message:
+            outcome.message ??
+            `${sandbox.name} was kept: its clone may hold work that isn't pushed. Delete it from Settings › Sandboxes to force it.`,
+        };
+      }
+      throw conflict(outcome.message ?? `${sandbox.name} couldn't be deleted.`, "not_deleted");
+    }
+    case "revoke_link": {
+      const sessionId = item.refs.sessionId;
+      if (!sessionId) throw conflict("This item has no link.", "not_offered");
+      await act.revokeLink(sessionId, remote);
+      return { ok: true, message: "The public link is revoked." };
+    }
     default:
       throw conflict("That action isn't offered for this item now.", "not_offered");
   }

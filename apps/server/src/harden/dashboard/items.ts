@@ -2,6 +2,7 @@ import {
   DASHBOARD_NO_PROJECT,
   type DashboardAction,
   type DashboardActionKind,
+  type DashboardItemKind,
   type DashboardItemState,
   type DashboardLink,
   type DashboardPriority,
@@ -45,8 +46,12 @@ const LABELS: Record<DashboardActionKind, string> = {
   release_hold: "Release hold",
   run_setup: "Run them",
   open: "Open",
+  delete_sandbox: "Delete",
+  revoke_link: "Revoke link",
 };
 const CONFIRMS: ReadonlySet<DashboardActionKind> = new Set([
+  "delete_sandbox",
+  "revoke_link",
   "merge",
   "take_recommendation",
   "approve",
@@ -140,12 +145,19 @@ export function questionOf(
 export const SANDBOX_SETTINGS_PATH = "/settings/sandboxes";
 /** The key prefix of a row that says a sandbox record can't be read. */
 export const SANDBOX_RECORDS_KEY = "sandbox-records:";
+/** Items decided in Settings › Sandboxes: Open leads there. */
+const SETTINGS_KINDS: ReadonlySet<DashboardItemKind> = new Set([
+  "security_hold",
+  "sandbox_must_stop",
+  "sandbox_kept",
+  "sandbox_spending",
+]);
 const REPAIR_NEED =
   "Repair the record in Settings › Sandboxes on the computer running the app; until then sandbox sessions can't go on";
 
 function links(draft: Draft, syncQuestion: string | null): DashboardLink[] {
   const out: DashboardLink[] = [];
-  if (draft.kind === "security_hold" || draft.kind === "sandbox_stop_failed") {
+  if (SETTINGS_KINDS.has(draft.kind)) {
     out.push({ kind: "settings", label: "Settings › Sandboxes", to: SANDBOX_SETTINGS_PATH });
   }
   const pr = draft.pr ?? null;
@@ -355,15 +367,48 @@ export function otherShape(
           : "Check the refs on GitHub, then lift the hold in Settings › Sandboxes on the computer running the app",
         actions: actions(["open"], "open"),
       };
-    case "sandbox_stop_failed":
+    case "sandbox_must_stop": {
+      // A stop still in progress is the app's work; once one failed (or the record can't be
+      // read), it waits on a person.
+      const stuck = draft.priority === "high";
+      return {
+        ...base,
+        state: stuck ? "failed" : "in_progress",
+        needsYou: stuck,
+        priority: stuck ? "high" : "low",
+        need: unreadableRecord
+          ? REPAIR_NEED
+          : stuck
+            ? "Make sure the sandbox stops: the app keeps trying; if it can't, stop it with the provider"
+            : "The app is stopping it",
+        actions: actions(["open"], "open"),
+      };
+    }
+    case "sandbox_kept":
+      return {
+        ...base,
+        state: "waiting",
+        priority: "normal",
+        need: "Delete it, or recover the work its clone may hold",
+        actions: actions(["delete_sandbox", "open"], "delete_sandbox"),
+      };
+    case "sandbox_spending":
       return {
         ...base,
         state: "failed",
         priority: "high",
-        need: unreadableRecord
-          ? REPAIR_NEED
-          : "Make sure the sandbox stops: the app keeps trying; if it can't, stop it with the provider",
+        need: "Raise the cap or settle the month in Settings › Sandboxes; no new sandbox starts there until then",
         actions: actions(["open"], "open"),
+      };
+    case "public_link":
+      return {
+        ...base,
+        state: "in_progress",
+        // A link a person made, which closes by itself: shown, not counted.
+        needsYou: false,
+        priority: "low",
+        need: "Revoke it when nobody needs the preview any more",
+        actions: actions(["revoke_link", "open"], "revoke_link"),
       };
     default:
       return {

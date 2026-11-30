@@ -40,8 +40,20 @@ export const DashboardItemKind = z.enum([
    * Settings › Sandboxes on the computer running the app.
    */
   "security_hold",
-  /** A cloud sandbox that must stop and whose stop failed, or the record of them can't be read. */
-  "sandbox_stop_failed",
+  /**
+   * A cloud sandbox that must stop until its stop is confirmed (it needs a person once a stop
+   * failed), or the record of them can't be read.
+   */
+  "sandbox_must_stop",
+  /**
+   * A cloud sandbox kept by the archive rule: its session is archived, continues elsewhere or is
+   * gone, and its clone may hold work that isn't pushed. Delete follows the archive rule.
+   */
+  "sandbox_kept",
+  /** A cloud backend that reached its monthly spending cap, or whose month can't be counted. */
+  "sandbox_spending",
+  /** A public link to a sandbox preview that is still open. */
+  "public_link",
 ]);
 export type DashboardItemKind = z.infer<typeof DashboardItemKind>;
 
@@ -78,14 +90,18 @@ export const DashboardActionKind = z.enum([
   "release_hold",
   "run_setup",
   "open",
+  /** Delete a kept sandbox by the archive rule (the Sandboxes page's Delete, never forced). */
+  "delete_sandbox",
+  /** Revoke a public preview link (the session strip's Revoke). */
+  "revoke_link",
 ]);
 export type DashboardActionKind = z.infer<typeof DashboardActionKind>;
 
 /**
- * Actions that are answered on this computer only, because they are elsewhere. None of the
- * actions the dashboard offers is today; the route refuses any listed here from another device.
+ * Actions answered on this computer only; the route refuses any listed here from another device.
+ * Revoking a public link is kept to the computer that made it, as the owner asked.
  */
-export const DASHBOARD_LOCAL_ONLY_ACTIONS: readonly DashboardActionKind[] = [];
+export const DASHBOARD_LOCAL_ONLY_ACTIONS: readonly DashboardActionKind[] = ["revoke_link"];
 
 /** Actions the page runs itself (navigation), never sent to the action route. */
 export const DASHBOARD_NAVIGATION_ACTIONS: readonly DashboardActionKind[] = [
@@ -196,7 +212,8 @@ export type DashboardAssessment = z.infer<typeof DashboardAssessment>;
 export const DashboardItem = z.object({
   /**
    * Stable key: `pr:<project>:<n>`, `inbox:<id>`, `factory:<project>:<item>`, `held:<project>:<n>`,
-   * `sandbox-hold:<session>`, `sandbox-stop:<backend>:<name>`, `sandbox-records:<which>`.
+   * `sandbox-hold:<session>`, `sandbox-stop:<backend>:<name>`, `sandbox-kept:<backend>:<name>`,
+   * `sandbox-spend:<backend>`, `public-link:<session>`, `sandbox-records:<which>`.
    */
   id: z.string().min(1).max(300),
   kind: DashboardItemKind,
@@ -225,6 +242,11 @@ export const DashboardItem = z.object({
     issueNumber: z.int().positive().nullable(),
     /** The spec version an `approve_spec` approves. */
     specVersion: Timestamp.nullable(),
+    /** The cloud sandbox a `delete_sandbox` deletes. Absent for other items. */
+    sandbox: z
+      .object({ backend: z.string().min(1).max(64), name: z.string().min(1).max(200) })
+      .nullable()
+      .optional(),
   }),
 });
 export type DashboardItem = z.infer<typeof DashboardItem>;
@@ -254,7 +276,9 @@ const BLOCKER_KINDS: ReadonlySet<DashboardItemKind> = new Set([
   "blocker",
   "held_issue",
   "security_hold",
-  "sandbox_stop_failed",
+  "sandbox_must_stop",
+  "sandbox_kept",
+  "sandbox_spending",
 ]);
 
 /**

@@ -10,8 +10,13 @@ import type {
   DashboardSeries,
   ReviewDecision,
 } from "@codeden/contracts";
-import { dashboardStatsOf } from "@codeden/contracts";
+import {
+  DASHBOARD_NO_PROJECT,
+  DASHBOARD_NO_PROJECT_NAME,
+  dashboardStatsOf,
+} from "@codeden/contracts";
 import { richItems } from "./harden-dashboard-items";
+import { sandboxMockItems } from "./harden-dashboard-sandbox-items";
 
 /**
  * The mock client's dashboard (`VITE_CODEDEN_MOCK=1`): made-up projects with every kind of item,
@@ -85,8 +90,12 @@ const ACTION_LABEL: Record<DashboardActionKind, string> = {
   release_hold: "Release hold",
   run_setup: "Run them",
   open: "Open",
+  delete_sandbox: "Delete",
+  revoke_link: "Revoke link",
 };
 const CONFIRM = new Set<DashboardActionKind>([
+  "delete_sandbox",
+  "revoke_link",
   "merge",
   "take_recommendation",
   "approve",
@@ -278,7 +287,10 @@ function otherItem(s: OtherSpec): DashboardItem {
 
 function lines(projects: typeof PROJECTS, items: DashboardItem[]): DashboardRollup["projects"] {
   const running: Record<string, number> = { "p-storefront": 2, "p-billing": 1, "p-mobile": 3 };
-  return projects.map((p) => {
+  const owners = items.some((i) => i.projectId === DASHBOARD_NO_PROJECT)
+    ? [...projects, { id: DASHBOARD_NO_PROJECT, name: DASHBOARD_NO_PROJECT_NAME }]
+    : projects;
+  return owners.map((p) => {
     const stats = {
       running: running[p.id] ?? 0,
       openPrs: 0,
@@ -375,9 +387,11 @@ export function dashboardScenario(variant: DashboardVariant = "rich"): Dashboard
           : PROJECTS;
   const items =
     variant === "rich"
-      ? richItems({ prItem, otherItem })
+      ? [...richItems({ prItem, otherItem }), ...sandboxMockItems({ otherItem })]
       : variant === "one"
-        ? richItems({ prItem, otherItem }).filter((i) => i.projectId === "p-storefront")
+        ? [...richItems({ prItem, otherItem }), ...sandboxMockItems({ otherItem })].filter(
+            (i) => i.projectId === "p-storefront",
+          )
         : variant === "large"
           ? largeItems(projects)
           : [];

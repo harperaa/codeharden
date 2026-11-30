@@ -130,13 +130,22 @@ describe("dashboard contracts", () => {
     expect(roundTrip(DashboardRollup, rollup)).toEqual(rollup);
   });
 
-  it("counts a security hold and a sandbox that didn't stop as blockers that need you", () => {
-    for (const kind of ["security_hold", "sandbox_stop_failed"] as const) {
+  it("counts the cloud sandboxes' rows as blockers, and a public link as none", () => {
+    for (const kind of [
+      "security_hold",
+      "sandbox_must_stop",
+      "sandbox_kept",
+      "sandbox_spending",
+    ] as const) {
       expect(dashboardStatsOf({ kind, state: "held", needsYou: true })).toEqual([
         "blockers",
         "needsYou",
       ]);
     }
+    expect(
+      dashboardStatsOf({ kind: "public_link", state: "in_progress", needsYou: false }),
+    ).toEqual([]);
+    expect(DASHBOARD_LOCAL_ONLY_ACTIONS).toEqual(["revoke_link"]);
   });
 
   it("round-trips the count, an action request and the settings, with defaults", () => {
@@ -176,10 +185,6 @@ describe("dashboard contracts", () => {
       DashboardScore.parse({ ...score(50), modelDelta: DASHBOARD_MODEL_BAND + 1 }),
     ).toThrow();
     expect(() => DashboardScore.parse({ ...score(101) })).toThrow();
-  });
-
-  it("offers no action as this computer only today", () => {
-    expect(DASHBOARD_LOCAL_ONLY_ACTIONS).toEqual([]);
   });
 });
 

@@ -1,7 +1,9 @@
 import type { DashboardActionKind, DashboardItem, DashboardItemKind } from "@codeden/contracts";
 import {
+  Archive,
   ChevronRight,
   CircleCheck,
+  CircleDollarSign,
   CirclePause,
   CircleX,
   Ellipsis,
@@ -10,6 +12,7 @@ import {
   GitBranch,
   GitCompareArrows,
   GitPullRequest,
+  Link2,
   ListFilter,
   type LucideIcon,
   MessageCircleQuestion,
@@ -45,7 +48,10 @@ const ICONS: Record<DashboardItemKind, LucideIcon> = {
   blocker: OctagonAlert,
   held_issue: CirclePause,
   security_hold: ShieldAlert,
-  sandbox_stop_failed: PowerOff,
+  sandbox_must_stop: PowerOff,
+  sandbox_kept: Archive,
+  sandbox_spending: CircleDollarSign,
+  public_link: Link2,
 };
 
 function Chip({ children, tone }: { children: React.ReactNode; tone?: "bad" | "good" | "warn" }) {

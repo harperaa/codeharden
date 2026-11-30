@@ -189,7 +189,11 @@ export function itemFactsSummary(input: {
     held_issue: "An issue is held out of the factory.",
     security_hold:
       "A cloud sandbox session is held by a security notice: nothing it would do goes through until a person lifts the hold.",
-    sandbox_stop_failed: "A cloud sandbox must stop, and its stop hasn't succeeded.",
+    sandbox_must_stop: "A cloud sandbox must stop, and its stop isn't confirmed.",
+    sandbox_kept: "A stopped cloud sandbox is kept because its clone may hold unpushed work.",
+    sandbox_spending:
+      "A cloud backend can't start new sandboxes: its spending this month is capped or can't be counted.",
+    public_link: "A public link to a sandbox preview is open.",
   };
   const body = input.body ? redactSecrets(input.body).replace(/\s+/g, " ").slice(0, 400) : "";
   return {

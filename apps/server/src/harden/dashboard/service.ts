@@ -21,12 +21,7 @@ import { trustedLogins } from "../../services/factory/trust";
 import { runAction } from "./actions";
 import { assess, briefInput, contentHash } from "./assessment";
 import { Assessor, type AssessorOptions } from "./assessor";
-import {
-  type DashboardDeps,
-  type DashboardFactoryView,
-  type DashboardSandboxView,
-  EMPTY_FACTORY_VIEW,
-} from "./deps";
+import { type DashboardDeps, type DashboardFactoryView, EMPTY_FACTORY_VIEW } from "./deps";
 import { type PrFacts, prFacts } from "./facts";
 import { filesKey } from "./files";
 import { DashboardTrend } from "./history";
@@ -61,8 +56,17 @@ export class DashboardService {
   /** Everything that waits on a person, across projects. `assess: false` starts no background work. */
   async rollup(opts: { assess?: boolean } = {}): Promise<DashboardRollup> {
     const assessNow = opts.assess !== false;
-    // The one wait comes first, so every read below is of the same moment.
-    const viewer = await this.deps.viewerLogin().catch(() => null);
+    // The waits come first, so every read below is of the same moment.
+    const [viewer, sandboxes] = await Promise.all([
+      this.deps.viewerLogin().catch(() => null),
+      // Asked inside a promise, so even a reader that throws at once only loses these rows.
+      Promise.resolve()
+        .then(() => this.deps.sandboxes())
+        .catch((error: unknown) => {
+          this.deps.log(`sandboxes' records unavailable: ${(error as Error).message}`);
+          return null;
+        }),
+    ]);
     const projects = this.deps.projects().filter((p) => p.archivedAt === null);
     const byId = new Map(projects.map((p) => [p.id, p]));
     const factory = new Map<string, DashboardFactoryView>();
@@ -76,12 +80,6 @@ export class DashboardService {
         factory.set(p.id, EMPTY_FACTORY_VIEW);
         unread.add(p.id);
       }
-    }
-    let sandboxes: DashboardSandboxView | null = null;
-    try {
-      sandboxes = this.deps.sandboxes();
-    } catch (error) {
-      this.deps.log(`sandboxes' records unavailable: ${(error as Error).message}`);
     }
     const drafts = collectDrafts({ deps: this.deps, projects: byId, factory, sandboxes });
     const questions = new Map(drafts.map((d) => [d.key, this.questionFor(d)]));
@@ -309,6 +307,7 @@ export class DashboardService {
         sessionId: draft.sessionId,
         issueNumber: draft.issue?.number ?? draft.held?.issue.number ?? null,
         specVersion: draft.factory?.specVersion ?? null,
+        sandbox: draft.sandbox,
       },
     };
   }
