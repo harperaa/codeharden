@@ -272,6 +272,9 @@ export class DashboardService {
       question,
       project: project.name,
       need: shape.need,
+      note: shape.note ?? null,
+      needsYou: shape.needsYou,
+      priority: shape.priority,
     });
     const hash = contentHash(input, head);
     const stored = this.store.assessment(id);

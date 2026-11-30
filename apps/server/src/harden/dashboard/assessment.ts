@@ -82,11 +82,21 @@ export function briefInput(input: {
   question: DashboardQuestionFacts | null;
   project: string;
   need: string | null;
+  /** Code's own words on what the Dashboard offers for it ("Merge isn't offered here: …"). */
+  note?: string | null;
+  /** Whether it waits on the owner, and how pressing it is. */
+  needsYou?: boolean;
+  priority?: string;
 }): BriefInput {
   const { draft, facts } = input;
   const data: BriefInput["data"] = [{ label: "Title", text: draft.title }];
   const factLines: string[] = [];
   let base: BriefInput["base"] = null;
+  if (input.needsYou !== undefined) {
+    factLines.push(
+      `Waits on the owner: ${input.needsYou ? "yes" : "no"}${input.priority ? `; priority ${input.priority}` : ""}.`,
+    );
+  }
   if (facts) {
     const s = facts.shown;
     const scores = scorePr(facts, null);
@@ -95,18 +105,26 @@ export function briefInput(input: {
     data.push({ label: "Branches", text: `${s.headBranch} into ${s.baseBranch}` });
     factLines.push(
       `Pull request #${s.number}${facts.sync ? " (an upstream sync)" : ""}${s.draft ? ", a draft" : ""}.`,
-      `Checks: ${s.checks.passed} passed, ${s.checks.failed} failed, ${s.checks.pending} running, of ${s.checks.total}.`,
+      `Checks: ${s.checks.passed} passed, ${s.checks.failed} failed, ${s.checks.pending} running, ${s.checks.skipped ?? 0} skipped or neutral, of ${s.checks.total}.`,
       `Review decision: ${s.reviewDecision}; approvals from people with write access: ${s.approvals}.`,
       `Mergeable: ${s.mergeable}. Author trusted: ${facts.trustedAuthor ? "yes" : "no"}.`,
       facts.filesRead
-        ? `Size: +${s.additions} -${s.deletions} in ${s.changedFiles} files; ${facts.tests} test files, ${facts.source} source files.`
+        ? `Size: +${s.additions} -${s.deletions} in ${s.changedFiles} files; ${facts.tests} test files, ${facts.source} other files.`
         : "Changed files: not read yet.",
-      `Sensitive areas: ${s.sensitive.join(", ") || "none"}. Protected paths: ${s.protectedPaths.length}.`,
+      `Sensitive areas: ${s.sensitive.join(", ") || "none"}. Protected paths changed: ${s.protectedPaths.length}.`,
     );
+    // Check and path names are written in the project by others: data, never facts.
+    if (s.failingChecks.length) {
+      data.push({ label: "Failing checks", text: s.failingChecks.join("\n") });
+    }
+    if (s.protectedPaths.length) {
+      data.push({ label: "Protected paths changed", text: s.protectedPaths.join("\n") });
+    }
     if (input.files) {
       data.push({ label: "Changed files", text: input.files.paths.slice(0, 120).join("\n") });
     }
   }
+  if (input.note) factLines.push(`On the dashboard: ${input.note}`);
   // What is needed can quote an inbox title or a hold's reason: data too.
   if (input.need) data.push({ label: "What is needed", text: input.need });
   if (input.question)

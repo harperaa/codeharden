@@ -1,12 +1,7 @@
 import { type DashboardHistory, type DashboardItem, dashboardBand } from "@codeden/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  BAND_HEX,
-  CARD_HEX,
-  contrastRatio,
-  hueOf,
-} from "@/components/harden/dashboard/colors";
+import { BAND_HEX, CARD_HEX, contrastRatio, hueOf } from "@/components/harden/dashboard/colors";
 import { ScoreGauge } from "@/components/harden/dashboard/gauge";
 import {
   ageLabel,
@@ -17,11 +12,7 @@ import {
 import { DashboardNavRow } from "@/components/harden/dashboard/nav-row";
 import { DashboardPage } from "@/components/harden/dashboard/page";
 import { segments } from "@/components/harden/dashboard/trend-chart";
-import {
-  knownDays,
-  trendProjects,
-  trendSeries,
-} from "@/components/harden/dashboard/trend-strip";
+import { knownDays, trendProjects, trendSeries } from "@/components/harden/dashboard/trend-strip";
 import {
   DASHBOARD_VIEW_STORAGE_KEY,
   useDashboardView,
@@ -281,9 +272,7 @@ describe("the page", () => {
     expect(issues.textContent).toContain("Checkout button jumps on slow networks");
     // Another project's figure never makes this one say "no items match".
     expect(screen.queryByText("No items match the filters.")).toBeNull();
-    expect(
-      rows().some((r) => r.getAttribute("data-item")?.startsWith("pr:p-billing")),
-    ).toBe(true);
+    expect(rows().some((r) => r.getAttribute("data-item")?.startsWith("pr:p-billing"))).toBe(true);
   });
 
   it("sends an approval it can't decide to the inbox, and says why", async () => {
@@ -396,7 +385,9 @@ describe("the page", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Take recommendation" }));
     const dialog = await screen.findByTestId("recommendation-confirm");
     // Every option, the recommended one marked, so what is declined is in view.
-    const options = within(dialog).getAllByRole("listitem").map((li) => li.textContent);
+    const options = within(dialog)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
     expect(options.length).toBeGreaterThan(1);
     expect(options.find((o) => o?.includes("Ship now (Recommended)"))).toContain("this is sent");
     fireEvent.click(screen.getByRole("button", { name: "Answer" }));
