@@ -74,7 +74,9 @@ export function trendProjects(
       0,
     );
   };
-  const ranked = [...projects].sort(
+  // Only projects the trend has a series for (the line for work without a project has none).
+  const charted = projects.filter((p) => history.series.some((s) => s.projectId === p.projectId));
+  const ranked = [...charted].sort(
     (a, b) => weight(b.projectId) - weight(a.projectId) || a.name.localeCompare(b.name),
   );
   const drawn = ranked

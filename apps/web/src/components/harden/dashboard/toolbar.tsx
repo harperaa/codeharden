@@ -46,12 +46,16 @@ function SummariesControl({ status }: { status: DashboardSummariesStatus | undef
       <PopoverTrigger asChild>
         <Button size="sm" variant="ghost" className="text-muted-foreground">
           <Settings2 />
-          Briefs
-          <span className="hidden sm:inline">
-            :{" "}
-            {status
-              ? `${status.usedToday} of ${status.dailyCap} today · ${SUMMARY_WORDS[status.model]}`
-              : "…"}
+          {/* One text box, so the button's gap never falls between the word and its colon. */}
+          <span>
+            Briefs
+            <span className="hidden sm:inline">
+              {`: ${
+                status
+                  ? `${status.usedToday} of ${status.dailyCap} today · ${SUMMARY_WORDS[status.model]}`
+                  : "…"
+              }`}
+            </span>
           </span>
         </Button>
       </PopoverTrigger>

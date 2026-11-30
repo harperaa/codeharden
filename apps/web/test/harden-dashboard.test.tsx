@@ -225,6 +225,17 @@ describe("the trend", () => {
     expect(again.lines.map((l) => l.colorClass)).toEqual(all.lines.map((l) => l.colorClass));
   });
 
+  it("leaves a line without a trend series (work without a project) out of Others", () => {
+    const h = history(2);
+    const picked = trendProjects(
+      h,
+      [...projects(2), { projectId: "no-project", name: "Without a project" }],
+      null,
+    );
+    expect(picked.others).toEqual([]);
+    expect(picked.drawn.map((p) => p.projectId)).toEqual(["p0", "p1"]);
+  });
+
   it("knows when history starts today", () => {
     const fresh = dashboardScenario("fresh").history(30);
     expect(knownDays(fresh)).toBe(1);

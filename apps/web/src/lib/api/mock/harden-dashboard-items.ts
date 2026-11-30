@@ -243,7 +243,7 @@ export function richItems(make: {
       ],
       question: {
         questionId: "req-1",
-        text: "Run a command\nWhy it was flagged: writes to a shared database\nCommand: pnpm db:migrate --env staging\nWorking folder: /work/billing-api\nTool: Bash; input: {\"command\":\"pnpm db:migrate --env staging\"}",
+        text: 'Run a command\nWhy it was flagged: writes to a shared database\nCommand: pnpm db:migrate --env staging\nWorking folder: /work/billing-api\nTool: Bash; input: {"command":"pnpm db:migrate --env staging"}',
         options: ["Allow once", "Allow for the session", "Deny"],
         needsInbox: false,
         fromRole: "agent",

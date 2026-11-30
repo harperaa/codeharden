@@ -115,8 +115,9 @@ function history(
         ? fromEnd === 0
         : fromEnd < 45 - pi * 6 && !(pi === 1 && fromEnd >= 8 && fromEnd <= 10);
       for (const m of MEASURES) {
-        const wave = Math.sin((i + pi * 3) / (m === "openPrs" ? 5 : 3)) + 1;
-        values[m].push(known ? Math.round(wave * SCALE[m] + (m === "openPrs" ? pi % 3 : 0)) : null);
+        // A slow wave per project, offset so the lines stay apart, as real counts drift.
+        const wave = Math.sin((i + pi * 7) / (m === "openPrs" || m === "issues" ? 9 : 6)) + 1;
+        values[m].push(known ? Math.round(wave * SCALE[m] + (pi % 3)) : null);
       }
       sources.push(!known ? "none" : fromEnd < 10 ? "snapshot" : "derived");
     });
