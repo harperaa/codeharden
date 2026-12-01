@@ -26,11 +26,16 @@ function capturing(
   let output = "";
   let done = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const read = () => {
+  /**
+   * Reads what was kept. While the terminal runs, a token counts only once something that can't
+   * continue it has followed it (`settled`): output can pause in the middle of a token. Once the
+   * shell has exited (`final`), nothing more comes.
+   */
+  const read = (final: boolean) => {
     timer = undefined;
     if (done) return;
     const found = readTokenFromText(output, shape);
-    if (found.kind === "none") return;
+    if (found.kind === "none" || (!found.settled && !final)) return;
     if (found.kind === "invalid") return onCapture({ kind: "invalid" });
     done = true;
     output = "";
@@ -40,12 +45,12 @@ function capturing(
     if (done) return;
     output = (output + data).slice(-CAPTURE_KEEP_CHARS);
     if (timer) clearTimeout(timer);
-    timer = setTimeout(read, CAPTURE_QUIET_MS);
+    timer = setTimeout(() => read(false), CAPTURE_QUIET_MS);
   });
   const offEvent = channel.onEvent((event) => {
     if (event.type !== "exited") return;
     if (timer) clearTimeout(timer);
-    read();
+    read(true);
   });
   const stop = () => {
     if (timer) clearTimeout(timer);

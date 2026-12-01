@@ -221,4 +221,23 @@ describe("reading a terminal's output", () => {
     opened.kill();
     expect(channel.killed).toBe(true);
   });
+
+  it("waits through a pause in the middle of a token", () => {
+    vi.useFakeTimers();
+    const captures: TokenCapture[] = [];
+    const client = tokenCapturingClient(
+      { ...createMockClient(), openTerminal: () => channel },
+      { prefix: "sk-ant-oat" },
+      (c) => captures.push(c),
+    );
+    client.openTerminal({ sessionId: null });
+    const text = screenWith(TOKEN, 50);
+    const cut = text.indexOf(TOKEN.slice(50, 100)) + 20;
+    channel.emit(text.slice(0, cut));
+    vi.advanceTimersByTime(CAPTURE_QUIET_MS * 5);
+    expect(captures).toEqual([]);
+    channel.emit(text.slice(cut));
+    vi.advanceTimersByTime(CAPTURE_QUIET_MS);
+    expect(captures).toEqual([{ kind: "found", value: TOKEN }]);
+  });
 });

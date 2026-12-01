@@ -53,6 +53,7 @@ describe("reading the token from the terminal's output", () => {
     expect(readTokenFromText(output(SGR(33, TOKEN)), OAUTH)).toEqual({
       kind: "found",
       value: TOKEN,
+      settled: true,
     });
   });
 
@@ -60,10 +61,12 @@ describe("reading the token from the terminal's output", () => {
     expect(readTokenFromText(output(wrapped(TOKEN, 80)), OAUTH)).toEqual({
       kind: "found",
       value: TOKEN,
+      settled: true,
     });
     expect(readTokenFromText(output(wrapped(TOKEN, 40)), OAUTH)).toEqual({
       kind: "found",
       value: TOKEN,
+      settled: true,
     });
   });
 
@@ -104,24 +107,44 @@ describe("reading the token from the terminal's output", () => {
 
   it("takes the last of two tokens printed", () => {
     const text = `${output(wrapped(TOKEN, 80))}$ claude setup-token\n${output(wrapped(OTHER, 80))}`;
-    expect(readTokenFromText(text, OAUTH)).toEqual({ kind: "found", value: OTHER });
+    expect(readTokenFromText(text, OAUTH)).toEqual({ kind: "found", value: OTHER, settled: true });
   });
 
   it("refuses a truncated token instead of guessing, even after a whole one", () => {
-    expect(readTokenFromText(output(SGR(33, TOKEN.slice(0, 20))), OAUTH)).toEqual({
-      kind: "invalid",
-      reason: "length",
-    });
+    const invalid = { kind: "invalid", reason: "length", settled: true };
+    expect(readTokenFromText(output(SGR(33, TOKEN.slice(0, 20))), OAUTH)).toEqual(invalid);
     const text = `${output(SGR(33, TOKEN))}\n${output(SGR(33, OTHER.slice(0, 25)))}`;
-    expect(readTokenFromText(text, OAUTH)).toEqual({ kind: "invalid", reason: "length" });
+    expect(readTokenFromText(text, OAUTH)).toEqual(invalid);
   });
 
   it("refuses lines joined into something far too long", () => {
     const lines = Array.from({ length: 8 }, () => "A".repeat(80)).join("\n");
-    expect(readTokenFromText(`${TOKEN.slice(0, 80)}\n${lines}`, OAUTH)).toEqual({
+    expect(readTokenFromText(`${TOKEN.slice(0, 80)}\n${lines}\nDone.`, OAUTH)).toEqual({
       kind: "invalid",
       reason: "length",
+      settled: true,
     });
+  });
+
+  it("says a token isn't settled while more of it may still come", () => {
+    const head = `Your OAuth token (valid for 1 year):\r\n\r\n${SGR(33, TOKEN.slice(0, 60))}`;
+    // Output paused in the middle of the token, at a wrap, or right after its last line.
+    expect(readTokenFromText(head, OAUTH)).toMatchObject({ settled: false });
+    expect(readTokenFromText(`${head}\r\n`, OAUTH)).toMatchObject({ settled: false });
+    expect(readTokenFromText(`${head}\r\n${TOKEN.slice(60, 90)}`, OAUTH)).toMatchObject({
+      settled: false,
+    });
+    // A whole line after it, blank or not, ends it; so does an unfinished line of other text.
+    expect(readTokenFromText(`${head}\r\n${TOKEN.slice(60)}\r\n\r\n`, OAUTH)).toEqual({
+      kind: "found",
+      value: TOKEN,
+      settled: true,
+    });
+    expect(readTokenFromText(`${head}\r\n${TOKEN.slice(60)}\r\nStore th`, OAUTH)).toMatchObject({
+      value: TOKEN,
+      settled: true,
+    });
+    expect(readTokenFromText(`${TOKEN} and more`, OAUTH)).toMatchObject({ settled: true });
   });
 
   it("finds nothing where no token was printed", () => {
@@ -134,7 +157,11 @@ describe("reading the token from the terminal's output", () => {
 
   it("doesn't count text that merely contains the prefix", () => {
     const text = `Tokens look like sk-ant-oat01-… and xsk-ant-oat01-${"A".repeat(90)} isn't one\n`;
-    expect(readTokenFromText(text, OAUTH)).toEqual({ kind: "invalid", reason: "length" });
+    expect(readTokenFromText(text, OAUTH)).toEqual({
+      kind: "invalid",
+      reason: "length",
+      settled: true,
+    });
     expect(readTokenFromText(`notsk-ant-oat01-${"A".repeat(90)}`, OAUTH)).toEqual({
       kind: "none",
     });
@@ -142,7 +169,7 @@ describe("reading the token from the terminal's output", () => {
 
   it("doesn't join the words after a token that ends at its line's end", () => {
     const text = `${SGR(33, TOKEN)}\nStore this token securely.\n`;
-    expect(readTokenFromText(text, OAUTH)).toEqual({ kind: "found", value: TOKEN });
+    expect(readTokenFromText(text, OAUTH)).toEqual({ kind: "found", value: TOKEN, settled: true });
   });
 
   it("logs, throws and returns nothing of the token when it can't read one", () => {

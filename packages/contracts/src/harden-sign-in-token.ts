@@ -76,11 +76,16 @@ function bare(line: string): string {
   return line.replace(/^[\s─-╿|]+|[\s─-╿|]+$/g, "");
 }
 
-/** What `readTokenFromText` found. `invalid` says why, never what it read. */
+/**
+ * What `readTokenFromText` found. `invalid` says why, never what it read. `settled` is false
+ * while more of the token may still come: nothing that can't continue it follows it yet (it runs
+ * to the end of the text, or only a line break or an unfinished line follows). A terminal's
+ * output arrives in pieces, so a reader of live output waits for a settled answer.
+ */
 export type HardenTokenRead =
-  | { kind: "found"; value: string }
+  | { kind: "found"; value: string; settled: boolean }
   | { kind: "none" }
-  | { kind: "invalid"; reason: "length" };
+  | { kind: "invalid"; reason: "length"; settled: boolean };
 
 /**
  * The last token with the shape's prefix in `text`, joined across the lines it was wrapped
@@ -96,6 +101,7 @@ export function readTokenFromText(text: string, shape: HardenSecretShape): Harde
   if (!prefix) return { kind: "none" };
   const lines = stripTerminalControls(text).split("\n").map(bare);
   let last: string | undefined;
+  let settled = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
     for (const match of line.matchAll(TOKEN_RUN)) {
@@ -103,17 +109,23 @@ export function readTokenFromText(text: string, shape: HardenSecretShape): Harde
       const atEnd = (match.index ?? 0) + run.length === line.length;
       const begins = run.startsWith(prefix) || (atEnd && run.length >= 3 && prefix.startsWith(run));
       if (!begins) continue;
+      // Another character on its own line ends it for good.
+      let ended = !atEnd;
       if (atEnd) {
-        for (let j = i + 1; j < lines.length && WHOLE_RUN.test(lines[j] ?? ""); j++) {
-          run += lines[j];
-        }
+        let next = i + 1;
+        for (; next < lines.length && WHOLE_RUN.test(lines[next] ?? ""); next++) run += lines[next];
+        // Ended by a whole line after it, or by a line with a character no token has.
+        ended = next < lines.length - 1 || (next < lines.length && (lines[next] ?? "") !== "");
       }
-      if (run.startsWith(prefix)) last = run;
+      if (run.startsWith(prefix)) {
+        last = run;
+        settled = ended;
+      }
     }
   }
   if (last === undefined) return { kind: "none" };
-  if (tokenProblem(last, shape)) return { kind: "invalid", reason: "length" };
-  return { kind: "found", value: last };
+  if (tokenProblem(last, shape)) return { kind: "invalid", reason: "length", settled };
+  return { kind: "found", value: last, settled };
 }
 
 /**
