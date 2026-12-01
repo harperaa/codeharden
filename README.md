@@ -66,10 +66,9 @@ Open a project and start a session. You chat with an agent and watch it work. It
 - **Everything at hand.** The changes, the files, a terminal and a built-in browser sit next to the chat. The agent can open your app in the browser, click around and send you screenshots.
 - **Plan first if you like.** On providers that support it, the agent proposes a plan and only starts changing code once you approve it.
 
-<p>
-  <img src="docs/images/harden/browser-panel.png" width="49%" alt="The built-in browser beside a session's chat in a sample project, showing the project's page on localhost laid out at the panel's size">
-  <img src="docs/images/harden/terminal.png" width="49%" alt="The session's terminal in a sample project: the latest commit on the session's branch, then npm test with three passing tests">
-</p>
+| The built-in browser | The terminal |
+|---|---|
+| ![The built-in browser beside a session's chat in a sample project, showing the project's page on localhost laid out at the panel's size](docs/images/harden/browser-panel.png) | ![The session's terminal in a sample project: the latest commit on the session's branch, then npm test with three passing tests](docs/images/harden/terminal.png) |
 
 ### 2. Many stations, across providers and projects
 
@@ -81,10 +80,9 @@ Run as many sessions as you like, side by side, with different agents on differe
 - **No duplicate work.** If you start something that's already running, CodeHarden asks whether to wait, skip, join or start anyway.
 - **Hand off between providers.** When one agent hits its usage limit, carry on in another with the same code and a summary of the work so far.
 
-<p>
-  <img src="docs/images/harden/orchestrator-summary.png" width="49%" alt="The orchestrator answering &quot;What's going on across my projects?&quot; with sample projects: what each one is doing and what waits on you">
-  <img src="docs/images/readme/inbox.png" width="49%" alt="The inbox with two items waiting: an approval to run a command, with Approve, Always allow this session and Deny, and a failed run with Retry and Dismiss">
-</p>
+| The orchestrator | The inbox |
+|---|---|
+| ![The orchestrator answering "What's going on across my projects?" with sample projects: what each one is doing and what waits on you](docs/images/harden/orchestrator-summary.png) | ![The inbox with two items waiting: an approval to run a command, with Approve, Always allow this session and Deny, and a failed run with Retry and Dismiss](docs/images/readme/inbox.png) |
 
 ### 3. A software factory
 
@@ -140,10 +138,9 @@ Mix and match freely. Each session picks its own agent and model, and the factor
 - **Next-step suggestions.** When an agent finishes, CodeHarden suggests a few follow-up prompts you can send with one click.
 - **From your phone.** Turn on network access, scan a QR code, and check on your agents from your phone or tablet.
 
-<p>
-  <img src="docs/images/harden/automations.png" width="49%" alt="A sample project's automations: each with its schedule or trigger, Run and its switch, some on and some off, and the next runs with Skip">
-  <img src="docs/images/readme/usage.png" width="49%" alt="The usage report over 30 days, with sample figures: totals for spend, tokens, cache hit rate and cost per session, daily spend by model, and each model's share">
-</p>
+| Automations | Usage and cost |
+|---|---|
+| ![A sample project's automations: each with its schedule or trigger, Run and its switch, some on and some off, and the next runs with Skip](docs/images/harden/automations.png) | ![The usage report over 30 days, with sample figures: totals for spend, tokens, cache hit rate and cost per session, daily spend by model, and each model's share](docs/images/readme/usage.png) |
 
 ## The Dashboard: everything that needs you
 
@@ -157,10 +154,9 @@ One page, above the Inbox in the sidebar, for everything across all your project
 
 ![The Dashboard with sample projects: the trend charts on top, then each project's line with its counts, and rows with their confidence and risk gauges and the action that moves each one on](docs/images/readme/dashboard.png)
 
-<p>
-  <img src="docs/images/readme/dashboard-brief.png" width="49%" alt="An unfolded pull request row: the brief with its objective, impact, risk, confidence and concerns, and the reasons behind the merge confidence and risk scores">
-  <img src="docs/images/readme/dashboard-merge.png" width="49%" alt="The Merge confirmation for a sample pull request: checks, review and both scores, and one tick box each for a sensitive file and an untrusted author before Merge is enabled">
-</p>
+| A brief, with the scores' reasons | Merge, with each risk ticked off |
+|---|---|
+| ![An unfolded pull request row: the brief with its objective, impact, risk, confidence and concerns, and the reasons behind the merge confidence and risk scores](docs/images/readme/dashboard-brief.png) | ![The Merge confirmation for a sample pull request: checks, review and both scores, and one tick box each for a sensitive file and an untrusted author before Merge is enabled](docs/images/readme/dashboard-merge.png) |
 
 How it decides, item by item: [The Dashboard](docs/codeharden-dashboard.md).
 
@@ -173,10 +169,9 @@ A session can run its work in a cloud sandbox instead of on your computer. Choos
 - **Your app, live.** The dev preview runs in the sandbox. A public link, off until you allow it, lets you open it on your phone; it ends after its lifetime or when you revoke it.
 - **The same rules as local work.** The same approvals, the app pushes only the session's own branch, and the network is restricted by default.
 
-<p>
-  <img src="docs/images/readme/sandbox-runs-on.png" width="49%" alt="The Runs on picker in a new session's chat: This computer, Docker and a cloud sandbox backend (here the scripted one used for testing) with its size, hourly estimate and network access">
-  <img src="docs/images/readme/sandbox-live.png" width="49%" alt="Settings, Sandboxes, Live sandboxes with sample sessions: each sandbox's state, age, run left, usage and estimated cost, with Open, Stop and Delete">
-</p>
+| Runs on | Settings › Sandboxes |
+|---|---|
+| ![The Runs on picker in a new session's chat: This computer, Docker and a cloud sandbox backend (here the scripted one used for testing) with its size, hourly estimate and network access](docs/images/readme/sandbox-runs-on.png) | ![Settings, Sandboxes, Live sandboxes with sample sessions: each sandbox's state, age, run left, usage and estimated cost, with Open, Stop and Delete](docs/images/readme/sandbox-live.png) |
 
 Set it up with [Sandboxes](docs/sandboxes.md): the backend, the agents' sign-ins for sandboxes, and protecting your repository on GitHub first.
 
