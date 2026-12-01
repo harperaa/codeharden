@@ -117,7 +117,8 @@ function Chips({ item }: { item: DashboardItem }) {
                   : undefined
             }
           >
-            {STATE_LABELS[item.state]}
+            {/* Until its files are read, where it stands isn't decided: not "Ready" yet. */}
+            {item.filesReading ? "Reading…" : STATE_LABELS[item.state]}
           </Chip>
         )}
     </span>
@@ -211,7 +212,15 @@ export function ItemRow({
             )}
           </span>
         </button>
-        {item.assessment.confidence || item.assessment.risk ? (
+        {reading ? (
+          // Scores made without its files would be shown as if they were final: not yet.
+          <div
+            className="hidden h-[62px] w-[132px] shrink-0 items-center justify-center rounded-md border border-dashed border-border text-center text-2xs text-muted-foreground/80 sm:flex"
+            data-testid="scores-pending"
+          >
+            Scores once its files are read
+          </div>
+        ) : item.assessment.confidence || item.assessment.risk ? (
           <div className="flex items-center gap-1 pl-10 sm:pl-0">
             <ScoreGauge kind="confidence" value={item.assessment.confidence?.value ?? null} />
             <ScoreGauge kind="risk" value={item.assessment.risk?.value ?? null} />

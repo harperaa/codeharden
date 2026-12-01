@@ -155,16 +155,17 @@ describe("merge: offered with an acknowledgement", () => {
   it("offers Merge… with each reason and its specifics, and merges once all are acknowledged", async () => {
     const item = await itemOf(12);
     expect(item?.actions[0]).toMatchObject({ kind: "merge", label: "Merge…", primary: true });
+    // Protected and sensitive files are one tick, each file listed once with why.
     expect(item?.mergeAcknowledgements?.map((a) => a.id)).toEqual([
-      "protected_paths",
-      "sensitive_areas",
+      "protected_files",
       "untrusted_author",
       "no_tests",
     ]);
-    expect(item?.mergeAcknowledgements?.[0]?.confirm).toBe(
-      "I reviewed the changes to .github/workflows/ci.yml",
-    );
-    expect(item?.mergeAcknowledgements?.[2]?.confirm).toBe("I trust owner for this change");
+    expect(item?.mergeAcknowledgements?.[0]?.files).toEqual([
+      { path: ".github/workflows/ci.yml", why: ["protected", "CI and release"] },
+      { path: "src/auth/login.ts", why: ["Auth, tokens, secrets"] },
+    ]);
+    expect(item?.mergeAcknowledgements?.[1]?.confirm).toBe("I trust owner for this change");
     // The scores stay capped exactly as before: only the button changed.
     expect(item?.assessment.confidence?.value).toBeLessThanOrEqual(25);
     expect(await code(await mergeReq(12))).toBe("merged");

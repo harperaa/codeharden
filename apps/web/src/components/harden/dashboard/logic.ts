@@ -63,7 +63,7 @@ export const STAT_LABELS: Record<DashboardStatFilter | "running", string> = {
 /** What a figure counts, where its name alone could be read two ways. */
 export const STAT_HINTS: Partial<Record<DashboardStatFilter, string>> = {
   blockers:
-    "Rows that block work and need you now: failing or conflicting pull requests, holds, sandboxes, blocking notices. The trend's Inbox blockers counts only the inbox's notices, by day.",
+    "Notices and rows that stop work and need you: failed runs, a stopped factory, setup changes, start conflicts, triage and other blocking notices, security holds, and sandboxes that must stop, are kept or are capped. Failing pull requests are under Failing. The trend's Inbox blockers counts only the inbox's blocking notices, by day.",
   held: "Issues held out of the factory and specs waiting for approval.",
 };
 

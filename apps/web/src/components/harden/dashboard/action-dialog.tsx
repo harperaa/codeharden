@@ -1,7 +1,7 @@
-import type { DashboardActionKind, DashboardItem, DashboardMergeAck } from "@codeden/contracts";
+import type { DashboardActionKind, DashboardItem } from "@codeden/contracts";
 import { hardenDocsUrl } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { platform } from "@/lib/platform";
+import { Acknowledgements } from "./ack-list";
 import { useInDashboardDemo } from "./demo-state";
 import { ScoreGauge } from "./gauge";
 import { STATE_LABELS } from "./logic";
@@ -48,60 +49,12 @@ function DemoNote() {
 }
 const NONE: ReadonlySet<string> = new Set();
 
-/**
- * One checkbox per reason the scores cap a merge for (protected or sensitive paths, an untrusted
- * author, a very large change, no tests), each with its specifics. Merge stays disabled until all
- * are ticked, and the server refuses unless the ticked set is exactly the one it computes now.
- */
-function Acknowledgements({
-  acks,
-  ticked,
-  onTick,
-}: {
-  acks: DashboardMergeAck[];
-  ticked: ReadonlySet<string>;
-  onTick: (id: string, on: boolean) => void;
-}) {
-  return (
-    <fieldset className="space-y-2 rounded border border-amber-500/50 p-2" data-testid="merge-acks">
-      <legend className="px-1 text-xs font-medium">Look before you merge</legend>
-      {acks.map((ack) => (
-        <div key={ack.id} className="space-y-1">
-          <p className="text-xs text-muted-foreground">{ack.reason}</p>
-          {/* Everything the checkbox vouches for, in full: the server never cuts these lists. */}
-          {ack.lists?.map((list) => (
-            <div key={list.label} className="text-xs">
-              <p className="font-medium text-foreground/90">
-                {list.label} ({list.paths.length})
-              </p>
-              <ul
-                className="max-h-32 overflow-y-auto rounded bg-muted px-2 py-1 font-mono text-[11px] leading-5 break-all"
-                aria-label={`${list.label}: ${list.paths.length} paths`}
-                // A scrolled list is reachable by keyboard.
-                // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region needs focus to scroll by keyboard.
-                tabIndex={0}
-                data-testid="ack-list"
-              >
-                {list.paths.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            </div>
-          ))}
-          <label className="flex items-start gap-2 text-sm text-foreground">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={ticked.has(ack.id)}
-              onChange={(e) => onTick(ack.id, e.target.checked)}
-            />
-            <span>{ack.confirm}</span>
-          </label>
-        </div>
-      ))}
-    </fieldset>
-  );
-}
+/** How the merge lands, in the confirm's words. */
+const METHOD_WORDS: Record<NonNullable<NonNullable<DashboardItem["pr"]>["mergeMethod"]>, string> = {
+  merge: "a merge commit",
+  squash: "one squashed commit",
+  rebase: "its commits rebased",
+};
 
 /** What the dialog states before an action runs: exactly what will happen, to what. */
 function Body({
@@ -121,11 +74,11 @@ function Body({
       return (
         <div className="space-y-3 text-sm" data-testid="merge-confirm">
           <p>
-            Squash-merge <strong>PR #{pr?.number}</strong> ({pr?.headBranch} into {pr?.baseBranch})
-            at head{" "}
-            <code className="rounded bg-muted px-1 font-mono text-xs">{short(pr?.headSha)}</code>.
-            If anything below changes before the server merges it (a push, a check, a review),
-            nothing is merged.
+            Merge <strong>PR #{pr?.number}</strong> ({pr?.headBranch} into {pr?.baseBranch}) at head{" "}
+            <code className="rounded bg-muted px-1 font-mono text-xs">{short(pr?.headSha)}</code> as{" "}
+            <strong data-testid="merge-method">{METHOD_WORDS[pr?.mergeMethod ?? "merge"]}</strong>,
+            the way this repository lands pull requests. If anything below changes before the server
+            merges it (a push, a check, a review), nothing is merged.
           </p>
           <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground">
             <li>
@@ -257,8 +210,13 @@ export function ActionDialog({
     item?.id,
     action,
     item?.pr?.fingerprint,
-    acks.map((a) => [a.id, a.reason, a.confirm, a.lists ?? []]),
+    acks.map((a) => [a.id, a.reason, a.confirm, a.files ?? []]),
   ]);
+  // While it closes (after its action, the item may be gone), it keeps showing what it showed
+  // instead of flashing empty; nothing in it acts once it is closing.
+  const lastShown = useRef<{ item: DashboardItem; action: DashboardActionKind } | null>(null);
+  if (item && action) lastShown.current = { item, action };
+  const view = open && item && action ? { item, action } : lastShown.current;
   // The item as the server answers now: an action it no longer offers can't be confirmed.
   const offered = !!item && !!action && item.actions.some((a) => a.kind === action);
   const [ticks, setTicks] = useState<{ key: string; ids: ReadonlySet<string> }>({
@@ -299,13 +257,13 @@ export function ActionDialog({
       <AlertDialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {action ? `${GO[action] ?? "Confirm"}: ${item?.title ?? ""}` : ""}
+            {view ? `${GO[view.action] ?? "Confirm"}: ${view.item.title}` : ""}
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div>
               {demo && <DemoNote />}
-              {item && action && (
-                <Body item={item} action={action} ticked={ticked} onTick={onTick} />
+              {view && (
+                <Body item={view.item} action={view.action} ticked={ticked} onTick={onTick} />
               )}
               {item && action && !offered && (
                 <p className="mt-3 text-sm font-medium text-foreground" data-testid="not-offered">
@@ -320,10 +278,12 @@ export function ActionDialog({
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             onClick={go}
-            disabled={!allTicked || !offered}
-            variant={action === "deny" || action === "dismiss" ? "destructive" : "default"}
+            disabled={!open || !allTicked || !offered}
+            variant={
+              view?.action === "deny" || view?.action === "dismiss" ? "destructive" : "default"
+            }
           >
-            {action ? (GO[action] ?? "Confirm") : "Confirm"}
+            {view ? (GO[view.action] ?? "Confirm") : "Confirm"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

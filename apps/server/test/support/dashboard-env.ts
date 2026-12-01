@@ -54,6 +54,12 @@ export interface DashboardEnv {
   sandboxesThrow: boolean;
   /** The server runs with the Fake provider (the page may offer demo data); off by default. */
   fakeProvider: boolean;
+  /** Projects that are a hardened fork's checkout, with the branch the sync rule reports on. */
+  syncRuleBranches: Map<string, string>;
+  /** GitHub's own count of a pull request's changed files, by `<project>:<number>`. */
+  reportedFiles: Map<string, number>;
+  /** How the repository lets merges land (absent: not read). */
+  mergeMethod: "merge" | "squash" | "rebase" | undefined;
   /** What the sandbox Delete answers (the archive rule's outcome). */
   deleteOutcome: WorktreeCleanupOutcome;
   /** A pull request's labels, by `<project>:<number>` (null: the read fails); none by default. */
@@ -271,6 +277,9 @@ export function createDashboardEnv(): DashboardEnv {
     sandboxes: null,
     sandboxesThrow: false,
     fakeProvider: false,
+    syncRuleBranches: new Map<string, string>(),
+    reportedFiles: new Map<string, number>(),
+    mergeMethod: undefined,
     deleteOutcome: { status: "removed", message: null },
     labels: new Map<string, string[] | null>(),
     quarantine: new Map<string, string | null | undefined>(),
@@ -306,8 +315,11 @@ export function createDashboardEnv(): DashboardEnv {
         files: env.files.get(key) ?? [],
         labels: labels === undefined ? [] : labels,
         quarantine: env.quarantine.has(key) ? env.quarantine.get(key) : null,
+        ...(env.reportedFiles.has(key) ? { changedFiles: env.reportedFiles.get(key) } : {}),
+        ...(env.mergeMethod ? { mergeMethod: env.mergeMethod } : {}),
       };
     },
+    syncRuleBranch: (projectId) => env.syncRuleBranches.get(projectId) ?? null,
     refreshPr: async (projectId, number) => {
       env.calls.push({ name: "refreshPr", args: [projectId, number] });
       const found = (env.prs.get(projectId) ?? []).find((p) => p.number === number);
@@ -327,8 +339,8 @@ export function createDashboardEnv(): DashboardEnv {
       return env.sandboxes;
     },
     act: {
-      merge: async (projectId, number, sha) => {
-        env.calls.push({ name: "merge", args: [projectId, number, sha] });
+      merge: async (projectId, number, sha, method) => {
+        env.calls.push({ name: "merge", args: [projectId, number, sha, method] });
         return { merged: !env.mergeRefuses };
       },
       resolveInbox: async (id, req) => {

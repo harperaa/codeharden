@@ -5,6 +5,7 @@ import {
   isLicenseFile,
   isTestFile,
 } from "../../services/factory/policy";
+import { hasUnusualCharacters } from "../unusual-paths";
 
 /**
  * Which areas a change touches, by path only (`docs/codeharden-dashboard.md`, "Sensitive
@@ -115,13 +116,20 @@ export function sensitiveAreaPaths(
   });
 }
 
-/** The paths that are protected: the project's `protectedPaths`, the always-protected globs, license files. */
+/**
+ * The paths that are protected: the project's `protectedPaths`, the always-protected globs,
+ * license files, and any name with unusual characters.
+ */
 export function protectedPaths(
   paths: readonly string[],
   projectGlobs: readonly string[],
 ): string[] {
   const globs = [...ALWAYS_PROTECTED_GLOBS, ...projectGlobs];
-  return paths.filter((p) => isLicenseFile(p) || globs.some((g) => matchesGlob(p, g)));
+  // A name with unusual characters can slip past a pattern (`**` stops at a line break): it
+  // counts as protected (fail closed).
+  return paths.filter(
+    (p) => isLicenseFile(p) || hasUnusualCharacters(p) || globs.some((g) => matchesGlob(p, g)),
+  );
 }
 
 /** Test files, source files and whether the change is documentation only. */

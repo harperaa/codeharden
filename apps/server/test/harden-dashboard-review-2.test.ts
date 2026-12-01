@@ -208,30 +208,25 @@ describe("N5: no Merge until GitHub has said whether it merges cleanly (P13)", (
 });
 
 describe("N2: an acknowledgement lists everything it vouches for (P12)", () => {
-  it("names all 13 protected paths, counted exactly, and the files behind each area", async () => {
+  it("names all 13 protected files and the one behind an area, counted exactly", async () => {
     const workflows = Array.from({ length: 13 }, (_, i) => `.github/workflows/w${i}.yml`);
     env.prs.set("p1", [pr("p1", 12)]);
     await withFiles(env, "p1", 12, [...workflows, "src/auth/login.ts", "src/a.test.ts"]);
     const item = await itemOf(12);
     expect(item?.pr?.protectedPaths).toHaveLength(13);
-    const protectedAck = item?.mergeAcknowledgements?.find((a) => a.id === "protected_paths");
-    expect(protectedAck?.reason).toBe("Changes 13 protected paths.");
-    expect(protectedAck?.lists?.[0]?.paths).toEqual(workflows);
-    // The checkbox keeps the short form.
-    expect(protectedAck?.confirm).toMatch(/and 10 more$/);
-    const areas = item?.mergeAcknowledgements?.find((a) => a.id === "sensitive_areas");
-    expect(areas?.lists).toEqual(
-      expect.arrayContaining([{ label: "Auth, tokens, secrets", paths: ["src/auth/login.ts"] }]),
-    );
+    const ack = item?.mergeAcknowledgements?.find((a) => a.id === "protected_files");
+    expect(ack?.reason).toBe("Changes 14 protected or sensitive files.");
+    expect(ack?.files?.map((f) => f.path)).toEqual([...workflows, "src/auth/login.ts"]);
+    expect(ack?.confirm).toBe("I reviewed the changes to these 14 files");
   });
 
-  it("more than 200 in one list is never merged from here, and says where to review", async () => {
+  it("more than 200 in the list is never merged from here, and says where to review", async () => {
     const many = Array.from({ length: 201 }, (_, i) => `.github/workflows/w${i}.yml`);
     env.prs.set("p1", [pr("p1", 13)]);
     await withFiles(env, "p1", 13, [...many, "src/a.test.ts"]);
     const item = await itemOf(13);
     expect(item?.actions.map((a) => a.kind)).not.toContain("merge");
-    expect(item?.note).toMatch(/201 protected paths, more than can be listed here/);
+    expect(item?.note).toMatch(/201 protected or sensitive files, more than can be listed here/);
     expect(await code(await mergeReq(13))).toBe("409 not_offered");
   });
 });
@@ -242,7 +237,7 @@ describe("N3, N9: what was seen includes the reasons' words, check names and app
     env.prs.set("p1", [pr("p1", 12)]);
     await withFiles(env, "p1", 12, ["ci/deploy.sh", "scripts/release.sh", "src/a.test.ts"]);
     const seen = await mergeReq(12);
-    expect(seen.acknowledged).toEqual(["protected_paths"]);
+    expect(seen.acknowledged).toEqual(["protected_files"]);
     // A project setting changes: the same reason now names two paths.
     env.factory.set("p1", factoryView({ protectedPaths: ["ci/**", "scripts/**"] }));
     expect(await code(seen)).toBe("409 state_changed");

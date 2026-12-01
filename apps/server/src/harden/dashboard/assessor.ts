@@ -273,11 +273,14 @@ export class Assessor {
       const before = this.store.files(job.key);
       const labels = read.labels ?? before?.labels;
       const quarantine = read.quarantine !== undefined ? read.quarantine : before?.quarantine;
+      const mergeMethod = read.mergeMethod ?? before?.mergeMethod;
       this.store.putFiles(job.key, {
         at: this.deps.now().toISOString(),
         ...changedPathsOf(read.files),
         ...(labels ? { labels } : {}),
         ...(quarantine !== undefined ? { quarantine } : {}),
+        ...(read.changedFiles !== undefined ? { reported: read.changedFiles } : {}),
+        ...(mergeMethod ? { mergeMethod } : {}),
       });
     } catch (error) {
       this.deps.log(`couldn't read the files of #${job.number}: ${(error as Error).message}`);

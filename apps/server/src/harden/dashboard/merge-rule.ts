@@ -60,20 +60,22 @@ export function mergeBlockers(
   if (f.held) out.push("a linked issue is on hold");
   if (!f.filesRead) out.push("its changed files aren't read yet");
   else if (!f.labelsRead) out.push("its labels couldn't be read yet");
+  if (f.syncRuleMissing) out.push("the sync rule hasn't reported on it yet");
   if (f.truncated) {
     out.push("more files changed than the Dashboard reads: review it on the pull request");
   }
-  if (f.protectedCount > DASHBOARD_ACK_PATHS_MAX) {
+  if (f.filesMismatch) {
     out.push(
-      `it changes ${f.protectedCount} protected paths, more than can be listed here: review them on the pull request`,
+      `GitHub lists ${plural(f.filesMismatch.github, "changed file")} but ${f.filesMismatch.read} were read: review it on the pull request`,
     );
   }
-  for (const area of f.areaPaths) {
-    if (area.count > DASHBOARD_ACK_PATHS_MAX) {
-      out.push(
-        `it changes ${area.count} files in ${area.label}, more than can be listed here: review them on the pull request`,
-      );
-    }
+  if (f.unusualPaths > 0) {
+    out.push("a changed file's name has unusual characters: review it on the pull request");
+  }
+  if (f.ackFileCount > DASHBOARD_ACK_PATHS_MAX) {
+    out.push(
+      `it changes ${f.ackFileCount} protected or sensitive files, more than can be listed here: review them on the pull request`,
+    );
   }
   if (s.headSha === null) out.push("its head commit isn't known");
   if (out.length === 0 && !STATES.has(state)) {
@@ -88,36 +90,22 @@ export function mergeBlockers(
   return out;
 }
 
-/** "a, b, c and 10 more": the checkbox's short form; the dialog lists them all. */
-const short = (items: readonly string[], max = 3) =>
-  items.length > max
-    ? `${items.slice(0, max).join(", ")} and ${items.length - max} more`
-    : items.join(", ");
-
 /**
  * What a merge asks the person to acknowledge, with the specifics and everything they vouch for
  * listed in full, in a fixed order. Computed from the head's facts only, so the same head and
- * fingerprint give the same set.
+ * fingerprint give the same set. Protected and sensitive files are one acknowledgement, grouped by
+ * file (each once, with why): one tick, never the same file vouched for twice.
  */
 export function mergeAcknowledgements(f: PrFacts): DashboardMergeAck[] {
   const s = f.shown;
   const out: DashboardMergeAck[] = [];
-  if (f.protectedCount > 0) {
+  if (f.ackFileCount > 0) {
+    const n = f.ackFileCount;
     out.push({
-      id: "protected_paths",
-      reason: `Changes ${plural(f.protectedCount, "protected path")}.`,
-      confirm: `I reviewed the changes to ${short(s.protectedPaths)}`,
-      lists: [{ label: "Protected paths", paths: s.protectedPaths }],
-    });
-  }
-  if (f.areaPaths.length > 0) {
-    const files = f.areaPaths.reduce((sum, a) => sum + a.count, 0);
-    const labels = f.areaPaths.map((a) => a.label).join(", ");
-    out.push({
-      id: "sensitive_areas",
-      reason: `Touches ${labels}: ${plural(files, "file")}.`,
-      confirm: `I reviewed what it changes in ${labels}`,
-      lists: f.areaPaths.map((a) => ({ label: a.label, paths: a.paths })),
+      id: "protected_files",
+      reason: `Changes ${plural(n, "protected or sensitive file")}.`,
+      confirm: `I reviewed the changes to ${n === 1 ? "this file" : `these ${n} files`}`,
+      files: f.ackFiles,
     });
   }
   if (!f.trustedAuthor) {

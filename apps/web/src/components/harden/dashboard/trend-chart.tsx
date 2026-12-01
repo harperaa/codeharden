@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 /** One line of a chart: a project (or "Others"), its colour class and its daily values. */
 export interface TrendLine {
@@ -48,6 +48,19 @@ const W = 240;
 const H = 48;
 const PAD = 3;
 
+/**
+ * Where a tooltip `width` wide starts (viewport x): centred on `at`, kept 4 px inside the panel
+ * from `panelLeft` to `panelRight`. Exported for tests.
+ */
+export function tooltipLeft(
+  at: number,
+  width: number,
+  panelLeft: number,
+  panelRight: number,
+): number {
+  return Math.max(panelLeft + 4, Math.min(at - width / 2, panelRight - width - 4));
+}
+
 /** The scale's top: the named projects' highest value (Others only when nothing else is known). */
 export function chartMax(lines: readonly TrendLine[]): number {
   const valuesOf = (ls: readonly TrendLine[]) =>
@@ -68,6 +81,23 @@ export function TrendChart({
   highlight?: string | null;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const figRef = useRef<HTMLElement>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const [tipLeft, setTipLeft] = useState(0);
+  useLayoutEffect(() => {
+    const fig = figRef.current;
+    const tip = tipRef.current;
+    if (hover === null || !fig || !tip) return;
+    const box = fig.getBoundingClientRect();
+    const panel = (
+      fig.closest('[data-testid="dashboard-page"]') ?? document.documentElement
+    ).getBoundingClientRect();
+    const n = series.days.length;
+    const at = box.left + (n <= 1 ? 0 : (hover / (n - 1)) * box.width);
+    const left = tooltipLeft(at, tip.offsetWidth, panel.left, panel.right);
+    const next = Math.round(left - box.left);
+    setTipLeft((current) => (current === next ? current : next));
+  }, [hover, series.days.length]);
   const known = series.lines.flatMap((l) => l.values.filter((v): v is number => v !== null));
   const max = chartMax(series.lines);
   const n = series.days.length;
@@ -76,7 +106,7 @@ export function TrendChart({
   const last = [...series.total].reverse().find((v) => v !== null) ?? null;
   const summary = `${series.label}: ${known.length ? `latest ${last} in all, highest named project ${max}` : "no data"} over ${n} days, ${series.lines.length} line${series.lines.length === 1 ? "" : "s"}`;
   return (
-    <figure className="relative min-w-0" data-testid="trend-chart">
+    <figure ref={figRef} className="relative min-w-0" data-testid="trend-chart">
       <figcaption className="mb-0.5 flex items-baseline justify-between text-xs">
         <span className="font-medium" title={series.hint}>
           {series.label}
@@ -172,9 +202,11 @@ export function TrendChart({
       </div>
       {hover !== null && (
         <div
-          // On the side of the crosshair with room, so the first and last charts' tooltips
-          // stay on the page.
-          className={`pointer-events-none absolute top-5 z-20 rounded-md border border-border bg-popover px-2 py-1 text-xs whitespace-nowrap shadow-md ${hover < n / 2 ? "left-0" : "right-0"}`}
+          ref={tipRef}
+          // Centred on the crosshair, then kept inside the Dashboard's own panel (never under the
+          // sidebar or past the edge), whatever chart it belongs to and however wide it is.
+          className="pointer-events-none absolute top-5 z-20 rounded-md border border-border bg-popover px-2 py-1 text-xs whitespace-nowrap shadow-md"
+          style={{ left: tipLeft }}
           role="status"
         >
           <div className="font-medium">{series.days[hover]}</div>

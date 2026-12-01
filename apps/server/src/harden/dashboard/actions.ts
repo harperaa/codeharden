@@ -92,7 +92,8 @@ export async function runAction(
         );
       }
       // GitHub refuses too when the head moved after this check (`sha`).
-      const res = await act.merge(item.projectId, pr.number, req.head);
+      // As the confirm said: a merge commit unless the repository allows only another method.
+      const res = await act.merge(item.projectId, pr.number, req.head, pr.mergeMethod ?? "merge");
       if (!res.merged) throw conflict("GitHub did not merge the pull request.", "not_merged");
       return { ok: true, message: `Merged PR #${pr.number}.` };
     }

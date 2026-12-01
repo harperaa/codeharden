@@ -35,15 +35,16 @@ const RANGES: DashboardHistoryDays[] = [7, 30, 90];
 export const TREND_LINES_MAX = 5;
 
 /**
- * Each project's colour, by its place in the list, so it is the same in every chart. None is one
- * of the gauges' five band colours (blue, green, yellow, orange, red) or near one: every hue is
- * at least 15° from each band's (a test computes it), so a project line never reads as a score.
+ * The project lines' colours. None is one of the gauges' five band colours (blue, green, yellow,
+ * orange, red) or near one: every hue is at least 15° from each band's (a test computes it), so a
+ * project line never reads as a score; and only one is green-ish (teal), so two lines never both
+ * read as green in the light theme.
  */
 export const PROJECT_HEX: ReadonlyArray<{ light: string; dark: string }> = [
   { light: "#c026d3", dark: "#e879f9" }, // fuchsia
   { light: "#0f766e", dark: "#2dd4bf" }, // teal
   { light: "#7c3aed", dark: "#a78bfa" }, // violet
-  { light: "#4d7c0f", dark: "#a3e635" }, // lime
+  { light: "#4338ca", dark: "#818cf8" }, // indigo
   { light: "#be185d", dark: "#f472b6" }, // pink
   { light: "#0e7490", dark: "#67e8f9" }, // cyan
 ];
@@ -51,10 +52,20 @@ const PROJECT_COLORS = [
   "text-[#c026d3] dark:text-[#e879f9]",
   "text-[#0f766e] dark:text-[#2dd4bf]",
   "text-[#7c3aed] dark:text-[#a78bfa]",
-  "text-[#4d7c0f] dark:text-[#a3e635]",
+  "text-[#4338ca] dark:text-[#818cf8]",
   "text-[#be185d] dark:text-[#f472b6]",
   "text-[#0e7490] dark:text-[#67e8f9]",
 ];
+
+/**
+ * A project's colour, from its id: the same in every chart and on every visit, and it doesn't
+ * change when another project is added. Exported for tests.
+ */
+export function projectColorIndex(projectId: string): number {
+  let h = 0;
+  for (const c of projectId) h = (h * 31 + (c.codePointAt(0) ?? 0)) >>> 0;
+  return h % PROJECT_COLORS.length;
+}
 const OTHERS_COLOR = "text-[#6b7280] dark:text-[#9ca3af]";
 
 const add = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : a + b);
@@ -68,10 +79,7 @@ export function trendProjects(
   projects: readonly { projectId: string; name: string }[],
   scope: string | null,
 ): { drawn: Array<{ projectId: string; name: string; colorClass: string }>; others: string[] } {
-  const colorOf = (id: string) => {
-    const i = projects.findIndex((p) => p.projectId === id);
-    return PROJECT_COLORS[Math.max(i, 0) % PROJECT_COLORS.length] ?? OTHERS_COLOR;
-  };
+  const colorOf = (id: string) => PROJECT_COLORS[projectColorIndex(id)] ?? OTHERS_COLOR;
   if (scope) {
     const p = projects.find((x) => x.projectId === scope);
     return p

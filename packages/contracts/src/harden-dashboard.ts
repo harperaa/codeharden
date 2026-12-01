@@ -132,11 +132,15 @@ export const DashboardLink = z.object({
 export type DashboardLink = z.infer<typeof DashboardLink>;
 
 /**
- * The most paths an acknowledgement lists (and the facts keep). A pull request with more
- * protected paths, or more files in one sensitive area, isn't merged from the Dashboard: a person
- * can't vouch for what the dialog can't show.
+ * The most files an acknowledgement lists (and the facts keep). A pull request with more
+ * protected or sensitive files isn't merged from the Dashboard: a person can't vouch for what the
+ * dialog can't show.
  */
 export const DASHBOARD_ACK_PATHS_MAX = 200;
+
+/** How a merge from the Dashboard lands: a merge commit, a squash or a rebase. */
+export const DashboardMergeMethod = z.enum(["merge", "squash", "rebase"]);
+export type DashboardMergeMethod = z.infer<typeof DashboardMergeMethod>;
 
 /** What the server knows about an item's pull request, read from its own projection. */
 export const DashboardPrFacts = z.object({
@@ -174,6 +178,11 @@ export const DashboardPrFacts = z.object({
    * merged from here: the pull request is where they are reviewed).
    */
   protectedPaths: z.array(z.string()).max(DASHBOARD_ACK_PATHS_MAX),
+  /**
+   * How a merge from here lands: a merge commit wherever the repository allows one (how this
+   * fork's history is read), else the method it does allow. The confirm names it.
+   */
+  mergeMethod: DashboardMergeMethod.optional(),
   openedAt: Timestamp.nullable(),
   /**
    * A hash of what a merge is decided on: the head, the checks (counts and the names of those that
@@ -239,35 +248,40 @@ export type DashboardAssessment = z.infer<typeof DashboardAssessment>;
  * their guards"): Merge stays offered, behind one checkbox per reason.
  */
 export const DashboardMergeAckId = z.enum([
-  "protected_paths",
-  "sensitive_areas",
+  /** Protected and sensitive files, grouped by file: one tick for the lot. */
+  "protected_files",
   "untrusted_author",
   "large_change",
   "no_tests",
 ]);
 export type DashboardMergeAckId = z.infer<typeof DashboardMergeAckId>;
 
-/** A list of paths an acknowledgement vouches for, in full ("Protected paths", "Migrations"). */
-export const DashboardAckList = z.object({
-  label: z.string().max(120),
-  /** Every path (redacted), never cut: a longer list isn't offered Merge at all. */
-  paths: z.array(z.string().max(300)).max(DASHBOARD_ACK_PATHS_MAX),
+/**
+ * One file a "Protected and sensitive files" acknowledgement vouches for, listed once, with why
+ * ("protected", "CI and release", "Auth, tokens, secrets", "test", ...).
+ */
+export const DashboardAckFile = z.object({
+  /** The path as shown (redacted). */
+  path: z.string().max(300),
+  why: z.array(z.string().max(60)).min(1).max(10),
+  /** The path's name was hidden because it looks like a secret; two such paths may differ. */
+  hidden: z.literal(true).optional(),
 });
-export type DashboardAckList = z.infer<typeof DashboardAckList>;
+export type DashboardAckFile = z.infer<typeof DashboardAckFile>;
 
 /**
- * One reason to acknowledge, with its specifics and the checkbox's words. Its text and lists are
+ * One reason to acknowledge, with its specifics and the checkbox's words. Its text and files are
  * part of the pull request's fingerprint, so a reason that changes at the same head refuses a merge
  * ticked against the old one (`state_changed`).
  */
 export const DashboardMergeAck = z.object({
   id: DashboardMergeAckId,
-  /** What it is, with the specifics: "Changes 2 protected paths." */
+  /** What it is, with the specifics: "Changes 3 protected or sensitive files." */
   reason: z.string().max(400),
-  /** The checkbox: "I reviewed the changes to .github/workflows/ci.yml and scripts/x.sh". */
+  /** The checkbox: "I reviewed the changes to these 3 files". */
   confirm: z.string().max(300),
-  /** Everything the person vouches for, in full: protected paths, each sensitive area's files. */
-  lists: z.array(DashboardAckList).max(10).optional(),
+  /** Every file the person vouches for, each once with why, never cut (more blocks Merge). */
+  files: z.array(DashboardAckFile).max(DASHBOARD_ACK_PATHS_MAX).optional(),
 });
 export type DashboardMergeAck = z.infer<typeof DashboardMergeAck>;
 

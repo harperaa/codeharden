@@ -18,6 +18,15 @@ import { servicesDeps } from "./services-deps";
 
 /** One dashboard per running app, made on first use. */
 const services = new WeakMap<AppServices, DashboardService>();
+/** The trend's first replay, scheduled when the routes are made; cleared when the server closes. */
+const replays = new WeakMap<AppServices, ReturnType<typeof setTimeout>>();
+
+/** The server is closing: the trend's first replay, if it hasn't run yet, never runs. */
+export function stopHardenDashboard(s: AppServices): void {
+  const timer = replays.get(s);
+  if (timer) clearTimeout(timer);
+  replays.delete(s);
+}
 
 export function dashboardOf(s: AppServices): DashboardService {
   let dashboard = services.get(s);
@@ -37,13 +46,16 @@ export function hardenDashboardRoutes(s: AppServices) {
   const dashboard = () => dashboardOf(s);
   // The trend's first replay of the event log runs in the background shortly after start, in
   // steps that yield, so the first trend request doesn't replay the whole log itself.
-  setTimeout(() => {
+  const timer = setTimeout(() => {
+    replays.delete(s);
     void dashboard()
       .trend.catchUp()
       .catch((error: unknown) =>
         console.warn(`[codeharden] dashboard: trend replay: ${(error as Error).message}`),
       );
-  }, 5_000).unref?.();
+  }, 5_000);
+  timer.unref?.();
+  replays.set(s, timer);
   return new Hono()
     .get("/", async (c) =>
       c.json<DashboardRollup>(await dashboard().rollup({ remote: isRemoteRequest(c) })),

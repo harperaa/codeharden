@@ -171,9 +171,11 @@ describe("M2: Merge only where no hard cap with teeth applies", () => {
     const acks = (n: number) => item(n)?.mergeAcknowledgements?.map((a) => a.id) ?? [];
     // A person can judge these: Merge stays, behind an acknowledgement with the specifics.
     expect(item(1)?.actions[0]).toMatchObject({ kind: "merge", label: "Merge…" });
-    expect(acks(1)).toContain("protected_paths");
-    expect(item(1)?.mergeAcknowledgements?.[0]?.confirm).toContain(".github/workflows/ci.yml");
-    expect(acks(2)).toEqual(["sensitive_areas"]);
+    expect(acks(1)).toContain("protected_files");
+    expect(item(1)?.mergeAcknowledgements?.[0]?.files?.map((f) => f.path)).toContain(
+      ".github/workflows/ci.yml",
+    );
+    expect(acks(2)).toEqual(["protected_files"]);
     // These aren't: never offered, and the row says why.
     for (const n of [3, 4]) expect(kinds(item(n)), `#${n}`).not.toContain("merge");
     expect(note(3)).toMatch(/files aren't read yet/);

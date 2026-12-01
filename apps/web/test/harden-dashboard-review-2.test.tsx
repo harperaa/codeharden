@@ -2,6 +2,7 @@ import type { DashboardHistory, DashboardItem } from "@codeden/contracts";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { visiblePath } from "@/components/harden/dashboard/ack-list";
 import { ActionDialog } from "@/components/harden/dashboard/action-dialog";
 import { BAND_HEX, hueOf } from "@/components/harden/dashboard/colors";
 import { readingLabel } from "@/components/harden/dashboard/logic";
@@ -53,27 +54,54 @@ const mergeButton = () => screen.getByRole("button", { name: "Merge" }) as HTMLB
 const swap = () => fireEvent.click(screen.getByRole("button", { name: "swap", hidden: true }));
 
 describe("the merge confirm (N2, N3, N8)", () => {
-  it("N2: lists every path the checkbox vouches for, with the count", () => {
+  it("N2: lists every file the one tick vouches for, once each with why, and the count", () => {
     const paths = Array.from({ length: 13 }, (_, i) => `.github/workflows/w${i}.yml`);
     const item: DashboardItem = {
       ...itemNo(142),
+      pr: { ...(itemNo(142).pr as NonNullable<DashboardItem["pr"]>), mergeMethod: "merge" },
       mergeAcknowledgements: [
         {
-          id: "protected_paths",
-          reason: "Changes 13 protected paths.",
-          confirm: "I reviewed the changes to w0, w1, w2 and 10 more",
-          lists: [{ label: "Protected paths", paths }],
+          id: "protected_files",
+          reason: "Changes 13 protected or sensitive files.",
+          confirm: "I reviewed the changes to these 13 files",
+          files: paths.map((path) => ({ path, why: ["protected", "CI and release"] })),
         },
       ],
     };
     renderWithClient(<Swap first={item} then={item} />, createMockClient());
-    const list = screen.getByRole("list", { name: "Protected paths: 13 paths" });
-    expect(
-      within(list)
-        .getAllByRole("listitem")
-        .map((li) => li.textContent),
-    ).toEqual(paths);
-    expect(screen.getByText("Protected paths (13)")).toBeTruthy();
+    const list = screen.getByRole("list", { name: "Protected and sensitive files: 13" });
+    const rows = within(list).getAllByTestId("ack-file");
+    expect(rows.map((li) => li.textContent)).toEqual(
+      paths.map((p) => `${p}protected · CI and release`),
+    );
+    expect(screen.getByText("Protected and sensitive files (13)")).toBeTruthy();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    // D1: the confirm says how it lands.
+    expect(screen.getByTestId("merge-method").textContent).toBe("a merge commit");
+  });
+
+  it("L4: shows hidden characters, marks hidden names, and keeps look-alike rows apart", () => {
+    const item: DashboardItem = {
+      ...itemNo(142),
+      mergeAcknowledgements: [
+        {
+          id: "protected_files",
+          reason: "Changes 3 protected or sensitive files.",
+          confirm: "I reviewed the changes to these 3 files",
+          files: [
+            { path: ".github/workflows/***.yml", why: ["protected"], hidden: true },
+            { path: ".github/workflows/***.yml", why: ["protected"], hidden: true },
+            { path: "src/c​i.ts", why: ["unusual characters"] },
+          ],
+        },
+      ],
+    };
+    renderWithClient(<Swap first={item} then={item} />, createMockClient());
+    const rows = screen.getAllByTestId("ack-file");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]?.textContent).toContain("(name hidden: looks like a secret)");
+    expect(rows[2]?.textContent).toContain("src/c⟨U+200B⟩i.ts");
+    expect(visiblePath("a\nb‮.yml")).toBe("a⟨U+000A⟩b⟨U+202E⟩.yml");
   });
 
   it("N3: clears the ticks when a reason's words change, even with the same ids", () => {
@@ -83,7 +111,7 @@ describe("the merge confirm (N2, N3, N8)", () => {
     const grown: DashboardItem = {
       ...one,
       mergeAcknowledgements: [
-        { ...ack, reason: "Touches Auth, tokens, secrets: 3 files.", lists: [] },
+        { ...ack, reason: "Changes 3 protected or sensitive files.", files: [] },
       ],
     };
     renderWithClient(<Swap first={one} then={grown} />, createMockClient());
@@ -146,7 +174,7 @@ describe("the page (usability)", () => {
       within(line)
         .getByRole("button", { name: /Blocker/ })
         .getAttribute("title"),
-    ).toMatch(/The trend's Inbox blockers counts only the inbox's notices/);
+    ).toMatch(/The trend's Inbox blockers counts only the inbox's blocking notices/);
   });
 
   it("picks out a project's line in every chart from the legend, by hover, focus or tap", async () => {

@@ -246,6 +246,10 @@ const server = await startServer({
   log: (m) => console.log(`[dashboard-preview] ${m}`),
 });
 
+// The walk starts at the Dashboard, not at the first-time setup (whose install buttons mean
+// nothing here): the setup is marked done, as its last step would.
+server.services.setup.complete();
+
 const project = (id: string, name: string, github: boolean) =>
   Project.parse({
     id,

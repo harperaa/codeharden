@@ -4,6 +4,7 @@ import type {
   FactoryLimits,
   ProtectedAreas,
 } from "@codeden/contracts";
+import { unusualPathWhy } from "../../harden/unusual-paths";
 import { matchingGlobs } from "./globs";
 import { isTestFile } from "./test-files";
 import { DEPLOY_GLOBS, mentionsTopic } from "./vision";
@@ -220,7 +221,7 @@ export function protectedHits(input: {
         ? alwaysProtectedWhy(path)
         : isLicenseFile(path)
           ? LICENSE_WHY
-          : null;
+          : unusualPathWhy(path);
       return { path, globs: matched, ...(why ? { why } : {}) };
     })
     .filter((h) => h.globs.length > 0 || h.why);

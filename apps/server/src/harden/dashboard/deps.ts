@@ -1,4 +1,5 @@
 import type {
+  DashboardMergeMethod,
   FactoryHeldIssue,
   FactoryNeedKind,
   GitHubIssueRef,
@@ -53,7 +54,16 @@ export interface DashboardDeps {
     files: GithubPrFile[];
     labels: string[] | null;
     quarantine: string | null | undefined;
+    /** GitHub's own count of changed files at that head. */
+    changedFiles?: number;
+    /** How the repository lets a merge land, merge commit preferred; absent when unread. */
+    mergeMethod?: DashboardMergeMethod;
   }>;
+  /**
+   * The working branch the sync rule reports on, when the project is a hardened fork's checkout
+   * (`isHardenedForkCheckout`): its default branch. Null for any other project.
+   */
+  syncRuleBranch(projectId: string): string | null;
   /**
    * Read one pull request from GitHub again into the projection (`GithubService.getPrStatus`):
    * asking is what makes GitHub work out whether it merges cleanly.
@@ -203,8 +213,13 @@ export interface HistoryEventRow {
 }
 
 export interface DashboardActPort {
-  /** `GithubService.mergePr` with the head pinned. */
-  merge(projectId: string, number: number, sha: string): Promise<{ merged: boolean }>;
+  /** `GithubService.mergePr` with the head pinned, landing the way the repository lands them. */
+  merge(
+    projectId: string,
+    number: number,
+    sha: string,
+    method: DashboardMergeMethod,
+  ): Promise<{ merged: boolean }>;
   /** `InboxService.resolve`. */
   resolveInbox(id: string, req: ResolveInboxRequest): Promise<InboxItem>;
   /** `retryRunFailed`, as `POST /api/inbox/:id/retry`. */

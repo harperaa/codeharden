@@ -12,6 +12,7 @@ import {
   Search,
   Settings2,
 } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -112,6 +113,7 @@ export function DashboardToolbar({
   summaries: DashboardSummariesStatus | undefined;
 }) {
   const v = useDashboardView();
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const active = filtersActive(v);
   return (
     <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1.5 sm:gap-1.5 sm:px-4 sm:py-2">
@@ -125,7 +127,8 @@ export function DashboardToolbar({
           className="h-8 pl-7"
         />
       </div>
-      <DropdownMenu>
+      {/* Closes once a view is picked: one choice, nothing else to do in it. */}
+      <DropdownMenu open={viewMenuOpen} onOpenChange={setViewMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button size="sm" variant="outline">
             {VIEW_LABELS[v.view]} <ChevronDown />
@@ -135,7 +138,10 @@ export function DashboardToolbar({
           <DropdownMenuLabel>View</DropdownMenuLabel>
           <DropdownMenuRadioGroup
             value={v.view}
-            onValueChange={(view) => v.setView(view as DashboardView)}
+            onValueChange={(view) => {
+              v.setView(view as DashboardView);
+              setViewMenuOpen(false);
+            }}
           >
             {(Object.keys(VIEW_LABELS) as DashboardView[]).map((view) => (
               <DropdownMenuRadioItem key={view} value={view}>

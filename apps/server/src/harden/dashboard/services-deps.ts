@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import {
   ACTIVE_SESSION_STATUSES,
+  type DashboardMergeMethod,
   FACTORY_HOLD_LABEL,
   type FactoryItem,
   factoryNeed,
@@ -16,6 +17,7 @@ import { ownedPr } from "../../services/factory/pr-status";
 import { recoverable } from "../../services/factory/recover";
 import { specPending } from "../../services/factory/spec-approval";
 import { ACTIVE_STAGES, OWNED_STAGES, VIEW_ITEMS } from "../../services/factory/store";
+import { isHardenedForkCheckout } from "../../services/harden/checkout";
 import { retryRunFailed } from "../../services/inbox-retry";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import type {
@@ -137,7 +139,13 @@ export function servicesDeps(s: AppServices): DashboardDeps {
         files: diff.files.map(({ patch: _patch, ...file }) => file),
         labels: await prLabels(s, projectId, number),
         quarantine: diff.headSha ? await quarantineText(s, projectId, diff.headSha) : undefined,
+        changedFiles: diff.changedFiles,
+        mergeMethod: await repoMergeMethod(s, projectId),
       };
+    },
+    syncRuleBranch: (projectId) => {
+      const project = s.projects.list().find((p) => p.id === projectId);
+      return project && isHardenedForkCheckout(project.path) ? project.defaultBranch : null;
     },
     refreshPr: async (projectId, number) => {
       await s.github.getPrStatus(projectId, number);
@@ -151,8 +159,10 @@ export function servicesDeps(s: AppServices): DashboardDeps {
     // The server's own `enableFakeProvider`, as the sandboxes were given it at start.
     fakeProvider: () => s.sandboxes instanceof HardenSandboxService && s.sandboxes.fake,
     act: {
-      merge: async (projectId, number, sha) =>
-        s.github.mergePr(githubPrId(projectId, number), { method: "squash", sha }),
+      // The method the person saw in the confirm: a merge commit wherever the repository allows
+      // one (`repoMergeMethod`), as this fork lands pull requests; GitHub refuses one it doesn't.
+      merge: async (projectId, number, sha, method) =>
+        s.github.mergePr(githubPrId(projectId, number), { method, sha }),
       resolveInbox: (id, req) => s.inbox.resolve(id, req),
       retryInbox: async (id) => {
         await retryRunFailed(
@@ -231,6 +241,40 @@ async function quarantineText(s: AppServices, projectId: string, sha: string) {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * How the repository lets a pull request land, a merge commit preferred: this fork's history is
+ * read by merge commits (`scripts/harden/release.sh`), so a merge from the Dashboard lands as one
+ * wherever the repository allows it, else as the method it does allow. Undefined when the
+ * repository's settings couldn't be read (the merge then asks for a merge commit, and GitHub
+ * refuses it if that isn't allowed).
+ */
+async function repoMergeMethod(
+  s: AppServices,
+  projectId: string,
+): Promise<DashboardMergeMethod | undefined> {
+  try {
+    const repo = s.github.githubRepo(projectId);
+    const res = await s.github.client.run((octokit) =>
+      octokit.rest.repos.get({ owner: repo.owner, repo: repo.repo }),
+    );
+    return chooseMergeMethod(res.data);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Merge commit, else squash, else rebase, among what the repository allows. */
+export function chooseMergeMethod(allowed: {
+  allow_merge_commit?: boolean;
+  allow_squash_merge?: boolean;
+  allow_rebase_merge?: boolean;
+}): DashboardMergeMethod | undefined {
+  if (allowed.allow_merge_commit !== false) return "merge";
+  if (allowed.allow_squash_merge !== false) return "squash";
+  if (allowed.allow_rebase_merge !== false) return "rebase";
+  return undefined;
 }
 
 /** The trend's event rows, with SQLite reading only the fields it needs from each payload. */

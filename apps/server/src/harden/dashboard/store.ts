@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
-import { DashboardSettings, DashboardSummary } from "@codeden/contracts";
+import { DashboardMergeMethod, DashboardSettings, DashboardSummary } from "@codeden/contracts";
 import { z } from "zod";
 import { writeJsonFile } from "../../json-file";
 
@@ -47,6 +47,10 @@ const StoredFiles = z.object({
    * absent when it couldn't be read.
    */
   quarantine: z.string().max(300).nullable().optional(),
+  /** GitHub's own count of the head's changed files, to compare with the list read. */
+  reported: z.int().nonnegative().optional(),
+  /** How the repository lets a merge land, merge commit preferred (absent: not read). */
+  mergeMethod: DashboardMergeMethod.optional(),
 });
 export type StoredFiles = z.infer<typeof StoredFiles>;
 

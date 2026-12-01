@@ -43,14 +43,12 @@ export function richItems(make: {
       actions: ["merge", "open"],
       acks: [
         {
-          id: "sensitive_areas",
-          reason: "Touches Auth, tokens, secrets: 2 files.",
-          confirm: "I reviewed what it changes in Auth, tokens, secrets",
-          lists: [
-            {
-              label: "Auth, tokens, secrets",
-              paths: ["src/checkout/token-refresh.ts", "src/checkout/token-refresh.test.ts"],
-            },
+          id: "protected_files",
+          reason: "Changes 2 protected or sensitive files.",
+          confirm: "I reviewed the changes to these 2 files",
+          files: [
+            { path: "src/checkout/token-refresh.ts", why: ["Auth, tokens, secrets"] },
+            { path: "src/checkout/token-refresh.test.ts", why: ["Auth, tokens, secrets", "test"] },
           ],
         },
       ],

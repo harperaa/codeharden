@@ -50,7 +50,8 @@ describe("dashboard actions: merge", () => {
       ok: true,
       message: "Merged PR #12.",
     });
-    expect(env.calls).toContainEqual({ name: "merge", args: ["p1", 12, HEAD] });
+    // A merge commit: how this fork lands pull requests (D1).
+    expect(env.calls).toContainEqual({ name: "merge", args: ["p1", 12, HEAD, "merge"] });
   });
 
   it("refuses a head that changed, and a merge without one", async () => {

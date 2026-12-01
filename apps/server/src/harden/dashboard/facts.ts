@@ -1,14 +1,18 @@
 import { createHash } from "node:crypto";
 import {
   DASHBOARD_ACK_PATHS_MAX,
+  type DashboardAckFile,
   type DashboardItemState,
   type DashboardMergeAck,
+  type DashboardMergeMethod,
   type DashboardPrFacts,
   type GithubCheck,
   type GithubPr,
   redactSecrets,
 } from "@codeden/contracts";
 import { hasWriteAccess, isTrustedAuthor } from "../../services/factory/trust";
+import { hasUnusualCharacters } from "../unusual-paths";
+import { ackFilesOf } from "./ack-files";
 import type { DashboardFactoryView } from "./deps";
 import { mergeAcknowledgements } from "./merge-rule";
 import { protectedPaths, sensitiveAreaPaths, testShape } from "./sensitive";
@@ -39,10 +43,28 @@ export interface PrFacts {
   labelsRead: boolean;
   /** More paths than were kept: a protected path past the cut can't be ruled out. */
   truncated: boolean;
+  /**
+   * GitHub's own count of changed files differs from the list read (a short or lagging read):
+   * what wasn't listed can't be vouched for.
+   */
+  filesMismatch: { read: number; github: number } | null;
+  /** Changed paths whose names have unusual characters (`harden/unusual-paths.ts`). */
+  unusualPaths: number;
+  /**
+   * A pull request into a hardened fork's working branch on which the sync rule hasn't reported
+   * yet (no "Sync quarantine" status): it can't be told it brings no upstream commit.
+   */
+  syncRuleMissing: boolean;
+  /** How a merge from here lands (`DashboardPrFacts.mergeMethod`). */
+  mergeMethod: DashboardMergeMethod;
   /** How many protected paths it changes (`shown.protectedPaths` lists the first 200). */
   protectedCount: number;
-  /** Each sensitive area it touches, with how many files and the first 200 (redacted). */
-  areaPaths: Array<{ label: string; count: number; paths: string[] }>;
+  /**
+   * Every protected or sensitive file, once each, with why (the first 200), and how many in all:
+   * the one "Protected and sensitive files" acknowledgement lists them.
+   */
+  ackFiles: DashboardAckFile[];
+  ackFileCount: number;
   /** What a merge asks the person to acknowledge (`merge-rule.ts`), part of the fingerprint. */
   acks: DashboardMergeAck[];
   /** More than 50 files, or more paths than were kept. */
@@ -63,11 +85,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const SYNC_QUARANTINE_CHECK = "Sync quarantine";
 
 /**
- * The sync rule's own words for a pull request that brings no upstream commit
- * (`scripts/harden/sync-cooldown.sh`: "No new upstream commits: the quarantine does not apply.").
- * Any other text on the "Sync quarantine" status means the quarantine applies to it.
+ * The sync rule's own words, exactly, for a pull request that brings no upstream commit
+ * (`scripts/harden/sync-cooldown.sh`, `CD_SHORT` for not-a-sync). Any other text on the "Sync
+ * quarantine" status means the quarantine applies to it.
  */
-const QUARANTINE_DOES_NOT_APPLY = /\bdoes not apply\b/i;
+export const QUARANTINE_DOES_NOT_APPLY = "No new upstream commits: the quarantine does not apply.";
 
 /**
  * Is this an upstream-sync pull request? Any of: a `sync/` head branch, a title naming an
@@ -83,7 +105,7 @@ export function isSyncPr(
 ): boolean {
   if (pr.headBranch.startsWith("sync/") || /\bupstream[- ]sync\b/i.test(pr.title)) return true;
   if (labels.some((l) => l.toLowerCase().startsWith("sync-"))) return true;
-  if (quarantine !== null && !QUARANTINE_DOES_NOT_APPLY.test(quarantine)) return true;
+  if (quarantine !== null && quarantine.trim() !== QUARANTINE_DOES_NOT_APPLY) return true;
   return (pr.checks?.checks ?? []).some(
     (c) =>
       c.name === SYNC_QUARANTINE_CHECK &&
@@ -173,7 +195,8 @@ export function prFingerprint(
     extra.approvers,
     s.mergeable,
     s.draft,
-    extra.acks.map((a) => [a.id, a.reason, a.confirm, a.lists ?? []]),
+    s.mergeMethod ?? "merge",
+    extra.acks.map((a) => [a.id, a.reason, a.confirm, a.files ?? []]),
   ];
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex").slice(0, 32);
 }
@@ -184,6 +207,11 @@ export function prFacts(input: {
   factory: DashboardFactoryView;
   trusted: ReadonlySet<string>;
   now: Date;
+  /**
+   * The working branch the sync rule reports on, when the project is a hardened fork's checkout
+   * (`services/harden/checkout.ts`); null for any other project.
+   */
+  syncRuleBranch?: string | null;
 }): PrFacts {
   const { pr, files, factory, now } = input;
   const verdicts = latestVerdicts(pr);
@@ -207,6 +235,11 @@ export function prFacts(input: {
     files.quarantine !== undefined &&
     !(quarantineShown && files.quarantine === null);
   const opened = pr.createdAt ? Date.parse(pr.createdAt) : null;
+  const grouped = files
+    ? ackFilesOf(paths, factory.protectedPaths)
+    : { files: [] as DashboardAckFile[], count: 0 };
+  // A merge commit unless the repository allows only another method (read with the files).
+  const mergeMethod: DashboardMergeMethod = files?.mergeMethod ?? "merge";
   const shown: Omit<DashboardPrFacts, "fingerprint"> = {
     number: pr.number,
     url: pr.url,
@@ -228,6 +261,7 @@ export function prFacts(input: {
     changedFiles: files?.changedFiles ?? null,
     sensitive,
     protectedPaths: protectedHits.slice(0, DASHBOARD_ACK_PATHS_MAX).map((p) => shownText(p, 300)),
+    mergeMethod,
     openedAt: pr.createdAt,
   };
   const facts: PrFacts = {
@@ -239,12 +273,23 @@ export function prFacts(input: {
     filesRead: files !== null,
     labelsRead,
     truncated: files?.truncated ?? false,
+    filesMismatch:
+      files?.reported !== undefined && files.reported !== files.changedFiles
+        ? { read: files.changedFiles, github: files.reported }
+        : null,
+    unusualPaths: paths.filter(hasUnusualCharacters).length,
+    // Into the working branch of a hardened fork, the sync rule reports on every pull request at
+    // once; until it has, it can't be told this one brings no upstream commit.
+    syncRuleMissing:
+      files !== null &&
+      !!input.syncRuleBranch &&
+      pr.baseBranch === input.syncRuleBranch &&
+      !quarantineShown &&
+      (files.quarantine ?? null) === null,
+    mergeMethod,
     protectedCount: protectedHits.length,
-    areaPaths: areas.map((a) => ({
-      label: a.label,
-      count: a.paths.length,
-      paths: a.paths.slice(0, DASHBOARD_ACK_PATHS_MAX).map((p) => shownText(p, 300)),
-    })),
+    ackFiles: grouped.files,
+    ackFileCount: grouped.count,
     acks: [],
     manyFiles: (files?.changedFiles ?? 0) > 50 || (files?.truncated ?? false),
     tests: shape.tests,

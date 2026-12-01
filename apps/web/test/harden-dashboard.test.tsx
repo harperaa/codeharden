@@ -262,10 +262,15 @@ describe("the page", () => {
     await waitFor(() => expect(rows()).toHaveLength(rich().length));
     // Five projects, and the line for work without a project (a backend's spending cap).
     expect(screen.getAllByTestId("project-line")).toHaveLength(6);
-    // Gauges only on merge decisions; the other rows get one quiet cell of the same size.
-    const merges = rich().filter((i) => i.assessment.confidence !== null).length;
-    expect(screen.getAllByRole("img", { name: /^Merge confidence/ }).length).toBe(merges);
-    expect(screen.getAllByTestId("not-a-merge")).toHaveLength(rich().length - merges);
+    // Gauges only on merge decisions whose files are read; a row still reading shows a
+    // placeholder; the other rows get one quiet cell of the same size.
+    const merges = rich().filter((i) => i.assessment.confidence !== null);
+    const reading = merges.filter((i) => i.filesReading).length;
+    expect(screen.getAllByRole("img", { name: /^Merge confidence/ }).length).toBe(
+      merges.length - reading,
+    );
+    expect(screen.getAllByTestId("scores-pending")).toHaveLength(reading);
+    expect(screen.getAllByTestId("not-a-merge")).toHaveLength(rich().length - merges.length);
     expect(screen.getByTestId("trend-strip")).toBeTruthy();
     expect(screen.getByTestId("scale-legend").textContent).toContain("Safe");
   });
@@ -381,7 +386,7 @@ describe("the page", () => {
   });
 
   it.each([
-    ["Fix token refresh race in checkout", "pr:p-storefront:142", ["sensitive_areas"]],
+    ["Fix token refresh race in checkout", "pr:p-storefront:142", ["protected_files"]],
     ["Add CSV export for invoices", "pr:p-billing:79", ["untrusted_author"]],
   ])(
     "asks %s's merge to acknowledge each reason first, and sends what was acknowledged",

@@ -45,6 +45,8 @@ const PRIORITY: Record<DashboardItem["priority"], number> = { high: 0, normal: 1
 interface Owner {
   id: string;
   name: string;
+  /** The working branch the sync rule reports on (a hardened fork's checkout), else null. */
+  syncRuleBranch?: string | null;
 }
 const RUNNING = new Set(["created", "queued", "starting", "running"]);
 
@@ -101,7 +103,12 @@ export class DashboardService {
     const held = holdReader(sandboxes, sandboxesFailed);
     const drafts = collectDrafts({ deps: this.deps, projects: byId, factory, sandboxes });
     const questions = new Map(drafts.map((d) => [d.key, this.questionFor(d)]));
-    const owners = new Map<string, Owner>(projects.map((p) => [p.id, { id: p.id, name: p.name }]));
+    const owners = new Map<string, Owner>(
+      projects.map((p) => [
+        p.id,
+        { id: p.id, name: p.name, syncRuleBranch: this.syncBranch(p.id) },
+      ]),
+    );
     if (drafts.some((d) => d.projectId === DASHBOARD_NO_PROJECT)) {
       owners.set(DASHBOARD_NO_PROJECT, {
         id: DASHBOARD_NO_PROJECT,
@@ -176,7 +183,11 @@ export class DashboardService {
    * error for a merge that went through).
    */
   async act(req: DashboardActionRequest, remote: boolean): Promise<DashboardActionResult> {
-    const key = JSON.stringify([req, remote]);
+    // Identical whatever order the acknowledgements were listed in.
+    const key = JSON.stringify([
+      { ...req, ...(req.acknowledged ? { acknowledged: [...req.acknowledged].sort() } : {}) },
+      remote,
+    ]);
     const running = this.inFlight.get(key);
     if (running) return running;
     const run = (async () => {
@@ -212,6 +223,16 @@ export class DashboardService {
     const saved = this.store.setSettings(settings);
     if (!saved.summaries.enabled) this.assessor.clearBriefs();
     return saved;
+  }
+
+  /** The sync rule's working branch for a project; null when it can't be told (logged). */
+  private syncBranch(projectId: string): string | null {
+    try {
+      return this.deps.syncRuleBranch(projectId);
+    } catch (error) {
+      this.deps.log(`sync rule of ${projectId} unknown: ${(error as Error).message}`);
+      return null;
+    }
   }
 
   private questionFor(draft: Draft): QuestionInfo {
@@ -256,6 +277,7 @@ export class DashboardService {
         files,
         factory: view,
         trusted: trustedLogins({ trustedAuthors: view.trustedAuthors }, viewer),
+        syncRuleBranch: project.syncRuleBranch ?? null,
         now: this.deps.now(),
       });
       if (head && assessNow) {

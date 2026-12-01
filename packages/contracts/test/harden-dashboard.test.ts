@@ -60,6 +60,7 @@ function sampleItem(patch: Partial<DashboardItem> = {}): DashboardItem {
       sensitive: [],
       protectedPaths: [],
       openedAt: at,
+      mergeMethod: "merge",
       fingerprint: "f".repeat(32),
     },
     note: null,
@@ -132,10 +133,13 @@ describe("dashboard contracts", () => {
           actions: [{ kind: "merge", label: "Merge…", primary: true, confirm: true }],
           mergeAcknowledgements: [
             {
-              id: "protected_paths",
-              reason: "Changes 1 protected path.",
-              confirm: "I reviewed the changes to .github/workflows/ci.yml",
-              lists: [{ label: "Protected paths", paths: [".github/workflows/ci.yml"] }],
+              id: "protected_files",
+              reason: "Changes 2 protected or sensitive files.",
+              confirm: "I reviewed the changes to these 2 files",
+              files: [
+                { path: ".github/workflows/ci.yml", why: ["protected", "CI and release"] },
+                { path: ".github/workflows/***.yml", why: ["protected"], hidden: true },
+              ],
             },
             {
               id: "untrusted_author",
@@ -201,7 +205,11 @@ describe("dashboard contracts", () => {
     expect(roundTrip(DashboardCount, { needsYou: 3, total: 7 })).toEqual({ needsYou: 3, total: 7 });
     const req = { itemId: "pr:p1:42", action: "merge", head: "a".repeat(40), seen: "f".repeat(32) };
     expect(roundTrip(DashboardActionRequest, req)).toEqual(req);
-    const acked = { ...req, acknowledged: ["protected_paths", "untrusted_author"] };
+    const acked = { ...req, acknowledged: ["protected_files", "untrusted_author"] };
+    // The per-rule ids are gone: protected and sensitive files are one acknowledgement.
+    expect(() =>
+      DashboardActionRequest.parse({ ...req, acknowledged: ["protected_paths"] }),
+    ).toThrow();
     expect(roundTrip(DashboardActionRequest, acked)).toEqual(acked);
     // Only the known reasons can be acknowledged; a cut-short list is a block now, never a reason.
     expect(() => DashboardActionRequest.parse({ ...req, acknowledged: ["anything"] })).toThrow();

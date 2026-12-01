@@ -468,6 +468,9 @@ const CALL_SITES = [
   ["apps/web/src/lib/api/http-client.ts", "the web client's Dashboard calls", /dashboard: httpDashboardApi\(http\)/],
   ["apps/web/src/lib/api/mock/index.ts", "the mock client's Dashboard scenario, loaded on first use (kept out of the entry's chunks)", /dashboard: lazyMockDashboardApi\(\),/],
   ["apps/server/src/harden/dashboard/actions.ts", "an upstream sync is never merged from the dashboard, and a merge pins the head and the facts shown", /"sync_no_merge"/, /"head_changed"/, /"state_changed"/, /"merge_blocked"/],
+  ["apps/server/src/server.ts", "the Dashboard's trend replay doesn't outlive a server that closes", /stopHardenDashboard\(services\);/],
+  // --- Paths with unusual characters (a newline, zero-width, right-to-left override) are protected
+  ["apps/server/src/services/factory/policy.ts", "the factory's protected-path check treats paths with unusual characters as protected", /: unusualPathWhy\(path\);/, /import \{ unusualPathWhy \} from "\.\.\/\.\.\/harden\/unusual-paths";/],
   // --- A new project's scheduled starter automations: staggered start times, set where upstream creates the starter set
   ["apps/server/src/services/automations/definitions.ts", "a new starter automation is created with the next free start time among the active projects' copies (as part of its creation, not as an edit)", /const trigger = staggeredStarterTrigger\(template, project, this\.deps\.projects\.list\(\), /, /this\.create\(\{ templateId: template\.id, projectId, enabled: enable, trigger \}, \{ id \}\)/],
   ["apps/server/src/services/harden/starter-stagger.ts", "the rule itself: 10-minute steps, only plain minute and hour fields, never past midnight, archived projects and the project itself take no slot", "staggeredCron", "STAGGER_STEP_MINUTES = 10", "MINUTES_PER_DAY", /other\.id === project\.id \|\| other\.archivedAt !== null/],
