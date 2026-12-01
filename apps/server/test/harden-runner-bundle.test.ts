@@ -131,7 +131,7 @@ describe("finding the runner bundle", () => {
       upstream: () => null,
     });
     expect(unbuilt).toMatchObject({ source: null, build: "checkout" });
-    expect(unbuilt.problem).toMatch(/development checkout that has not been built/);
+    expect(unbuilt.problem).toMatch(/development checkout of \S+ that has not been built/);
     expect(unbuilt.problem).toMatch(/run `pnpm build`, or use an installed/);
 
     const app = join(tmp(), "app", "dist");
@@ -168,6 +168,9 @@ describe("finding the runner bundle", () => {
     const installed = join(other, "node_modules", "codeharden", "dist");
     expect(servingBuild({ here: installed, desktop: false })).toBe("package");
     expect(servingBuild({ here: installed, desktop: true })).toBe("desktop");
+    // Nor is the package installed inside a workspace that has all of a checkout's markers.
+    const inside = join(root, "node_modules", "codeharden", "dist");
+    expect(servingBuild({ here: inside, desktop: false })).toBe("package");
   });
 });
 

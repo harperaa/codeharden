@@ -61,18 +61,22 @@ export function RunnerImageRow({
       label="Runner image"
       help={
         blocked ? (
+          // The reason names the build serving the page.
           <span data-testid="sandbox-prepare-blocked">{blocked}</span>
         ) : (
-          "Made once for this build and region (the runner, its tools and the agent CLIs), then used by every new sandbox. Preparing bills a short run."
+          <>
+            Made once for this build and region (the runner, its tools and the agent CLIs), then
+            used by every new sandbox. Preparing bills a short run.
+            {servedBy && (
+              <span className="mt-1 block" data-testid="sandbox-served-by">
+                {`Served by ${hardenServingBuildLabel(servedBy.build, servedBy.version)}; the image is made from its runner bundle.`}
+              </span>
+            )}
+          </>
         )
       }
     >
       <div className="flex min-w-0 flex-col items-end gap-2" data-testid="sandbox-snapshot">
-        {servedBy && (
-          <span className="text-xs text-muted-foreground" data-testid="sandbox-served-by">
-            {`Served by ${hardenServingBuildLabel(servedBy.build, servedBy.version)}; the image is made from its runner bundle`}
-          </span>
-        )}
         <div className="flex items-center gap-3">
           <span className="text-xs text-muted-foreground" data-testid="sandbox-snapshot-latest">
             {latest
