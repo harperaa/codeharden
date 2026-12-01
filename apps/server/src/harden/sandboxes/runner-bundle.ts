@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import {
   HARDEN_PACKAGE_NAME,
   HARDEN_PRODUCT_NAME,
@@ -56,10 +56,12 @@ function packageLayout(distDir: string): ImageSource | null {
 
 /**
  * A CodeHarden checkout above `here`: the workspace file beside the CLI's and the server's
- * packages. Never an unrelated workspace the npm package happens to be installed in.
+ * packages. Never an installed package (anything under `node_modules`), whatever workspace it
+ * happens to be installed in.
  */
 function inCheckout(here: string): boolean {
   let dir = resolve(here);
+  if (dir.split(sep).includes("node_modules")) return false;
   for (let i = 0; i < 7; i++) {
     if (
       existsSync(join(dir, "pnpm-workspace.yaml")) &&

@@ -153,7 +153,7 @@ export type HardenServingBuild = z.infer<typeof HardenServingBuild>;
 export function hardenServingBuildLabel(build: HardenServingBuild, version: string): string {
   switch (build) {
     case "checkout":
-      return "a development checkout";
+      return `a development checkout of ${version}`;
     case "desktop":
       return `the ${HARDEN_PRODUCT_NAME} desktop app ${version}`;
     case "package":
