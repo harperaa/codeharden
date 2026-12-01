@@ -128,19 +128,27 @@ export async function fetchHardenReleaseNotes(
       : sources.changelog
         ? [sources.changelog]
         : [hardenChangelogUrl(hardenReleaseTag(version)), hardenChangelogUrl()];
-  let readOne = false;
+  const offered = hardenVersionOrNull(version);
+  let section: string | null = null;
   for (const url of urls) {
     const text = await readChangelog(url, doFetch);
     if (text === null) continue;
-    readOne = true;
-    const releases = releasesBetween(parseHardenChangelog(text), running, version);
+    const entries = parseHardenChangelog(text);
+    const releases = releasesBetween(entries, running, version);
     if (releases) {
       const body = releases.entries[0]?.body || null;
       return { version, body, url: hardenReleaseUrl(version), releases };
     }
+    // No list (the version asked for is not newer than the running one): its own entry still counts.
+    section ??= entries.find((e) => e.version === offered)?.body || null;
   }
-  // Today's notes; a changelog that was read has nothing for this version, so don't ask again.
-  return fetchReleaseNotes(version, readOne ? { ...sources, changelog: "" } : sources, doFetch);
+  if (section) return { version, body: section, url: hardenReleaseUrl(version) };
+  // Today's notes. The changelog was already asked for above, so it isn't asked for again.
+  return fetchReleaseNotes(
+    version,
+    urls.length > 0 ? { ...sources, changelog: "" } : sources,
+    doFetch,
+  );
 }
 
 async function readChangelog(url: string, doFetch: typeof fetch): Promise<string | null> {
