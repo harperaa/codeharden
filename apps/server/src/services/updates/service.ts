@@ -24,9 +24,10 @@ import {
 } from "./app-dir";
 import type { DesktopUpdater } from "./desktop";
 import { hardenUpdateBaseline } from "./harden-baseline";
+import { fetchHardenReleaseNotes, hardenRunningVersion } from "./harden-release-list";
 import { type InstallAppOptions, installAppVersion } from "./installer";
 import { takeUpdateResult } from "./last-result";
-import { fetchLatestVersion, fetchReleaseNotes, type NotesSources } from "./registry";
+import { fetchLatestVersion, type NotesSources } from "./registry";
 
 /** How the process hosting the server was started, and whether it can hand over (§16). */
 export interface SelfUpdateHost {
@@ -246,7 +247,8 @@ export class UpdateService {
   notes(version: string): Promise<ReleaseNotes> {
     let cached = this.notesCache.get(version);
     if (!cached) {
-      cached = fetchReleaseNotes(version, this.deps.notes, this.deps.fetch);
+      const running = hardenRunningVersion(this.host.source, this.current, version);
+      cached = fetchHardenReleaseNotes(version, running, this.deps.notes, this.deps.fetch);
       cached.catch(() => this.notesCache.delete(version));
       this.notesCache.set(version, cached);
     }

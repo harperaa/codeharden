@@ -78,7 +78,7 @@ Environment variables: `CODEDEN_HOME` (data directory), `CODEDEN_DEBUG=1` (serve
 
 ## Updating
 
-CodeDen checks npm for a new version when it starts and every 6 hours (only the package name is sent; turn it off under **Settings > General > Updates**). When one is out, a banner says so: **What's new** shows the release notes, **Update now** installs it and restarts CodeDen, and the page reconnects on its own. Running agents are drained and resumed, the same as after any runner restart.
+CodeDen checks npm for a new version when it starts and every 6 hours (only the package name is sent; turn it off under **Settings > General > Updates**). When one is out, a banner says so: **What's new** shows the release notes of every release after the version you run, up to the new one, newest first (from the CodeHarden changelog, with a link to the full changelog when more than 20 releases were skipped), **Update now** installs it and restarts CodeDen, and the page reconnects on its own. Running agents are drained and resumed, the same as after any runner restart.
 
 - **How it works.** New versions install side by side into `~/.codeharden/app/<version>/`, and `~/.codeharden/app/current.json` names the one to run. Whatever `codeharden` you start (`npx codeharden`, a global install) checks that file first and runs the newer installed version in its place, so there's nothing to reinstall by hand. The previous version is kept for rollback.
 - **Install automatically.** Set **Updates** to *Install automatically* to download new versions in the background; they start the next time you open CodeDen (or right away with **Restart now**).

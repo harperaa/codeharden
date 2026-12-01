@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Timestamp } from "./common";
+import { HardenReleaseList } from "./harden-release-notes";
 
 /**
  * `settings.updates.mode` (§16): `off` never asks the registry; `notify` checks and offers a
@@ -94,6 +95,8 @@ export const ReleaseNotes = z.object({
   body: z.string().nullable(),
   /** Where to read them in the browser. */
   url: z.string(),
+  /** Every release since the running one, from the changelog; absent or null: show `body`. */
+  releases: HardenReleaseList.nullable().optional(),
 });
 export type ReleaseNotes = z.infer<typeof ReleaseNotes>;
 

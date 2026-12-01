@@ -132,7 +132,7 @@ In the desktop app the browser panel is a real browser: each tab of a session's 
 
 The desktop app updates itself from GitHub Releases, following **Settings > General > Updates**:
 
-- **Notify me** (default): CodeDen checks on start and every 6 hours (only the release metadata is fetched). The update banner offers the new version with **What's new**, **Update now** and **Later**. **Update now** downloads it with progress, then stops the runner gracefully (as `codeharden stop` does), installs the update and starts the new version; running sessions resume where they left off.
+- **Notify me** (default): CodeDen checks on start and every 6 hours (only the release metadata is fetched). The update banner offers the new version with **What's new**, **Update now** and **Later**. **What's new** lists the notes of every release after the version you run, newest first, including releases that were published to npm only. **Update now** downloads it with progress, then stops the runner gracefully (as `codeharden stop` does), installs the update and starts the new version; running sessions resume where they left off.
 - **Install automatically**: new versions download in the background and install when you quit CodeDen (or right away with **Restart now** in the banner, or **Restart to update** in the tray).
 - **Off**: no checks.
 

@@ -11,7 +11,8 @@ import {
   type UpdateStatus,
 } from "@codeden/contracts";
 import { conflict, errorMessage } from "../errors";
-import { fetchReleaseNotes, type NotesSources } from "./registry";
+import { fetchHardenReleaseNotes, hardenRunningVersion } from "./harden-release-list";
+import type { NotesSources } from "./registry";
 
 /**
  * The desktop app's updater (§17), as the server sees it: the state mirrored from the main
@@ -180,7 +181,8 @@ export class DesktopUpdateService {
   notes(version: string): Promise<ReleaseNotes> {
     let cached = this.notesCache.get(version);
     if (!cached) {
-      cached = fetchReleaseNotes(version, this.deps.notes, this.deps.fetch);
+      const running = hardenRunningVersion("desktop", this.current, version);
+      cached = fetchHardenReleaseNotes(version, running, this.deps.notes, this.deps.fetch);
       cached.catch(() => this.notesCache.delete(version));
       this.notesCache.set(version, cached);
     }
