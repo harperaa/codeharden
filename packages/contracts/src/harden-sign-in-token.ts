@@ -55,7 +55,8 @@ const MOVES_LINE = new Set(["A", "B", "E", "F", "G", "H", "f", "d", "J", "S", "T
 /**
  * A terminal's output as plain lines: colour and other control sequences removed, a cursor move
  * to another line (a screen redraw) read as a line break, a move to the right as a space, and
- * carriage returns (CRLF or alone) as line breaks.
+ * carriage returns as line breaks: any run of them before a line feed is one line break (a
+ * terminal's line discipline turns a program's CRLF into CR CR LF), and one alone is a break too.
  */
 export function stripTerminalControls(text: string): string {
   return text
@@ -66,7 +67,7 @@ export function stripTerminalControls(text: string): string {
     )
     .replace(CHARSET, "")
     .replace(SHORT_ESC, "")
-    .replace(/\r\n?/g, "\n")
+    .replace(/\r+\n?/g, "\n")
     .replace(CONTROL, "");
 }
 

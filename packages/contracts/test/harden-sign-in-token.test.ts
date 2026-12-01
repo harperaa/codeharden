@@ -74,6 +74,10 @@ describe("reading the token from the terminal's output", () => {
     expect(readTokenFromText(output(wrapped(TOKEN, 60), "\r"), OAUTH)).toMatchObject({
       value: TOKEN,
     });
+    // A terminal's line discipline turns a program's CRLF into CR CR LF.
+    expect(readTokenFromText(output(wrapped(TOKEN, 50), "\r\r\n"), OAUTH)).toMatchObject({
+      value: TOKEN,
+    });
   });
 
   it("reads it with indentation and box-drawing characters around each line", () => {
