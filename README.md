@@ -155,7 +155,7 @@ How it decides, item by item: [The Dashboard](docs/codeharden-dashboard.md).
 
 A session can run its work in a cloud sandbox instead of on your computer. Choose where with the **Runs on** picker at the bottom of the chat: this computer, Docker or a cloud sandbox. In a sandbox the agent works on its own clone of the repository from GitHub, with its terminal, files, browser panel and dev preview there too; your computer keeps the conversation and the settings. A running session can also continue in another place. Vercel Sandbox is the first cloud backend, and more can be added the same way. Every cloud backend is off until you set it up in **Settings › Sandboxes**, because it bills your account.
 
-- **It runs only while there's work.** A sandbox stops after five minutes idle or five minutes waiting on you, keeps its disk, and wakes in seconds when you send a message, answer or open its files.
+- **It runs only while there's work.** By default a sandbox stops after five minutes idle or five minutes waiting on you (both can be changed), keeps its disk, and wakes in seconds when you send a message, answer or open its files.
 - **A monthly spending cap** for each backend ($20 unless you change it), a warning as you near it, and the compute next to your tokens in the usage report, estimated per session and project.
 - **Your app, live.** The dev preview runs in the sandbox. A public link, off until you allow it, lets you open it on your phone; it ends after its lifetime or when you revoke it.
 - **The same rules as local work.** The same approvals, the app pushes only the session's own branch, and the network is restricted by default.
@@ -212,7 +212,7 @@ CodeHarden updates itself: when a new version is out, a banner offers **Update n
 No. CodeHarden uses your agents' own logins, including Claude, ChatGPT, Cursor and Google subscriptions. API keys are only an optional extra for some image and voice features, and for agents in a cloud sandbox, which sign in with an API key (or, for Claude Code, your subscription token). Check your provider's terms for how your plan may be used.
 
 **Where does my data go?**
-Nowhere. It stays on your computer, in `~/.codeharden/`. The only network traffic is your agents talking to their providers, GitHub (if you use it), any optional image or voice services you turn on, and the cloud sandbox backend if you set one up and run sessions there.
+It stays on your computer, in `~/.codeharden/`. The only network traffic is your agents talking to their providers, GitHub (if you use it) and any optional image or voice services you turn on. The one exception is a session you run in a [cloud sandbox](#cloud-sandboxes): its sandbox, at the backend you set up, holds a clone of the repository and runs the agent there, while the conversation and your settings stay on your computer.
 
 **Is there telemetry?**
 No. CodeHarden sends no usage data anywhere.
