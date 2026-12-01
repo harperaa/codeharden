@@ -1,4 +1,10 @@
-import type { HardenSandboxCredentialView, HardenSandboxesSettingsView } from "@codeden/contracts";
+import {
+  type HardenSandboxCredentialView,
+  type HardenSandboxesSettingsView,
+  type HardenSecretShape,
+  type HardenTokenProblem,
+  tidyPastedSecret,
+} from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -96,17 +102,51 @@ export function CredentialRow({
   );
 }
 
-/** The value is typed once, sent, and cleared: nothing on the page holds it afterwards. */
+const WHITESPACE_NOTE = "Spaces and line breaks were removed from what you pasted.";
+
+/** What the field says when a value doesn't look like a token of its shape (never the value). */
+function problemNote(problem: HardenTokenProblem, prefix: string | undefined): string {
+  if (problem === "length") return "It looks cut short or too long: check you copied all of it.";
+  return `This doesn't look like one: it starts with ${prefix ?? "its prefix"} and has only letters, digits, - and _. Check you copied only the token.`;
+}
+
+/**
+ * The value is typed once, sent, and cleared: nothing on the page holds it afterwards. With a
+ * `shape`, a paste is tidied (`tidyPastedSecret`: spaces and line breaks inside removed, as the
+ * server does too), a note says so, and a value that doesn't look like a token of the shape is
+ * pointed out (it can still be saved). `initialValue` is one the page read for the person (the
+ * token from the "Make one…" terminal), shown masked like a typed one, with `notice` above it.
+ */
 export function CredentialDialog({
   title,
   onClose,
   onSave,
+  shape,
+  initialValue = "",
+  notice,
 }: {
   title: string;
   onClose: () => void;
   onSave: (value: string) => Promise<void>;
+  shape?: HardenSecretShape;
+  initialValue?: string;
+  notice?: string;
 }) {
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(initialValue);
+  const [pasteNote, setPasteNote] = useState<string | null>(null);
+  const change = (raw: string) => {
+    if (!shape) return setValue(raw);
+    const tidied = tidyPastedSecret(raw, shape);
+    setValue(tidied.value);
+    setPasteNote(
+      [
+        tidied.change === "whitespace" ? WHITESPACE_NOTE : null,
+        tidied.problem ? problemNote(tidied.problem, shape.prefix) : null,
+      ]
+        .filter(Boolean)
+        .join(" ") || null,
+    );
+  };
   const save = useMutation({
     mutationFn: () => onSave(value.trim()),
     onSuccess: () => {
@@ -131,15 +171,31 @@ export function CredentialDialog({
             if (value.trim()) save.mutate();
           }}
         >
+          {notice && (
+            <p
+              className="mb-2 rounded-md bg-primary/10 px-2.5 py-1.5 text-[13px] text-primary"
+              data-testid="sandbox-credential-notice"
+            >
+              {notice}
+            </p>
+          )}
           <Input
             type="password"
             autoComplete="off"
             spellCheck={false}
             aria-label="Value"
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => change(e.target.value)}
             data-testid="sandbox-credential-value"
           />
+          {pasteNote && (
+            <p
+              className="mt-1.5 text-2xs text-muted-foreground"
+              data-testid="sandbox-credential-paste-note"
+            >
+              {pasteNote}
+            </p>
+          )}
           <DialogFooter className="mt-4">
             <Button type="button" variant="ghost" onClick={onClose}>
               Cancel

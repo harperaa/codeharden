@@ -10,6 +10,7 @@ import {
   type HardenSignInUse,
   hardenSignInSpec,
   type ProviderInfo,
+  tidyPastedSecret,
 } from "@codeden/contracts";
 import { badRequest, notFound, ServiceError } from "../../../services/errors";
 import type { SecretStore } from "../../../services/secrets";
@@ -133,11 +134,17 @@ export class ProviderSignIn {
     return values.filter((v): v is string => typeof v === "string" && v.length > 0);
   }
 
-  /** Keep a credential for the provider's sandboxes. This computer only (the route checks). */
+  /**
+   * Keep a credential for the provider's sandboxes. This computer only (the route checks). A
+   * value of a known shape is tidied as the page tidies a paste (a token copied from a terminal
+   * with a line break inside still works); the error never quotes it.
+   */
   async set(provider: string, optionId: string, value: string): Promise<void> {
     const spec = this.spec(provider);
     const option = this.option(spec, optionId);
-    await this.deps.secrets.set(option.key, value);
+    const stored = option.shape ? tidyPastedSecret(value, option.shape).value : value;
+    if (!stored) throw badRequest(`The ${option.label} is empty once its spaces are removed`);
+    await this.deps.secrets.set(option.key, stored);
     this.deps.store.stored(provider, option.id, new Date(this.deps.now()).toISOString());
     this.deps.log?.(`sandboxes: ${spec.label}: ${option.label} for sandboxes set`);
   }

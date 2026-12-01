@@ -1,6 +1,11 @@
-import type { HardenProviderSignIn, HardenSignInOptionView } from "@codeden/contracts";
+import {
+  type HardenProviderSignIn,
+  type HardenSecretShape,
+  type HardenSignInOptionView,
+  hardenSignInSpec,
+} from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { TerminalView } from "@/components/on-demand";
 import { Button } from "@/components/ui/button";
@@ -12,8 +17,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useClient } from "@/lib/api";
+import { ClientProvider, useClient } from "@/lib/api";
 import { CredentialDialog } from "./credential-row";
+import { tokenCapturingClient } from "./token-capture";
 
 /** The sign-in section's query. */
 export const signInKey = ["harden-sandboxes", "sign-in"] as const;
@@ -51,6 +57,9 @@ export function SignInOptionRow({
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [making, setMaking] = useState(false);
+  /** The token read from the "Make one…" terminal, until the Set… dialog it fills closes. */
+  const [captured, setCaptured] = useState<string | null>(null);
+  const shape = hardenSignInSpec(provider.provider)?.options.find((o) => o.id === option.id)?.shape;
   const done = (view: Awaited<ReturnType<typeof client.hardenSandboxes.signIn>>) =>
     queryClient.setQueryData(signInKey, view);
   const remove = useMutation({
@@ -130,7 +139,13 @@ export function SignInOptionRow({
       {open && (
         <CredentialDialog
           title={`${option.set ? "Replace" : "Set"} the ${option.label} ${provider.label} uses in sandboxes`}
-          onClose={() => setOpen(false)}
+          shape={shape}
+          initialValue={captured ?? ""}
+          notice={captured ? capturedNotice(captured, shape?.prefix) : undefined}
+          onClose={() => {
+            setOpen(false);
+            setCaptured(null);
+          }}
           onSave={async (value) => {
             done(await client.hardenSandboxes.setSignIn(provider.provider, option.id, value));
             toast.success(`${option.label} saved in the keychain`);
@@ -141,6 +156,12 @@ export function SignInOptionRow({
         <MakeTokenDialog
           command={option.makeCommand}
           label={provider.label}
+          shape={shape}
+          onCaptured={(token) => {
+            setMaking(false);
+            setCaptured(token);
+            setOpen(true);
+          }}
           onClose={() => setMaking(false)}
         />
       )}
@@ -148,25 +169,52 @@ export function SignInOptionRow({
   );
 }
 
+/** What the Set… dialog says above a token read from the terminal (never any of the token). */
+function capturedNotice(token: string, prefix: string | undefined): string {
+  const starts = prefix && token.startsWith(prefix) ? `, starts with ${prefix}` : "";
+  return `Token captured from the terminal (${token.length} characters${starts}): check it and press Save. Then Test on this row checks it in a throwaway sandbox.`;
+}
+
 /**
  * The steps to make a subscription token, with a terminal of the app's own on this computer
- * running the command. The person runs it and approves in their browser; the app never reads the
- * terminal: the person copies the token it prints and pastes it into "Set…". The terminal is
- * killed when the dialog closes, and its output goes with it.
+ * running the command. The person runs it and approves in their browser. When the command has
+ * printed the token, the page reads it from the terminal's output it already draws
+ * (`token-capture.ts`, in memory only) and hands it to the Set… dialog: nothing to select or copy.
+ * If what was printed can't be read whole, it says so and the person pastes it by hand (Set…
+ * removes the line breaks). The terminal is killed when the dialog closes, and its output goes
+ * with it. The dialog is wide so the terminal is too, and the token usually fits on one line.
  */
 function MakeTokenDialog({
   command,
   label,
+  shape,
+  onCaptured,
   onClose,
 }: {
   command: string;
   label: string;
+  shape: HardenSecretShape | undefined;
+  onCaptured: (token: string) => void;
   onClose: () => void;
 }) {
+  const client = useClient();
   const [running, setRunning] = useState(false);
+  const [unreadable, setUnreadable] = useState(false);
+  const captured = useRef(onCaptured);
+  captured.current = onCaptured;
+  const terminalClient = useMemo(
+    () =>
+      shape?.prefix
+        ? tokenCapturingClient(client, shape, (capture) => {
+            if (capture.kind === "found") captured.current(capture.value);
+            else setUnreadable(true);
+          })
+        : client,
+    [client, shape],
+  );
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl" data-testid="sign-in-make-dialog">
+      <DialogContent className="sm:max-w-5xl" data-testid="sign-in-make-dialog">
         <DialogHeader>
           <DialogTitle>Make a subscription token for {label} in sandboxes</DialogTitle>
           <DialogDescription asChild>
@@ -176,17 +224,25 @@ function MakeTokenDialog({
                 (it runs on this computer, signed in as you are).
               </li>
               <li>Approve it in the browser window it opens, with your Claude subscription.</li>
-              <li>Copy the token it prints. It is shown once, and lasts a year.</li>
               <li>
-                Close this window, choose <strong>Set…</strong> beside "Subscription token" and
-                paste it. It goes into the keychain; the app never reads this terminal.
+                When it prints the token, the app reads it from this terminal and opens{" "}
+                <strong>Set…</strong> with it filled in: nothing to copy. Check it and press Save;
+                it goes into the keychain. The token lasts a year.
               </li>
             </ol>
           </DialogDescription>
         </DialogHeader>
+        {unreadable && (
+          <p className="text-[13px] text-status-waiting" data-testid="sign-in-make-unreadable">
+            A token was printed but couldn't be read whole. Copy it by hand, close this window and
+            paste it into <strong>Set…</strong>: line breaks and spaces are removed for you.
+          </p>
+        )}
         <div className="h-72 overflow-hidden rounded-md border border-border">
           {running ? (
-            <TerminalView sessionId={null} command={command} ephemeral />
+            <ClientProvider client={terminalClient}>
+              <TerminalView sessionId={null} command={command} ephemeral />
+            </ClientProvider>
           ) : (
             <div className="flex h-full items-center justify-center">
               <Button size="sm" onClick={() => setRunning(true)} data-testid="sign-in-make-run">

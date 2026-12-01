@@ -12,6 +12,7 @@ import {
   HardenGitPushResult,
   HardenPushBranch,
 } from "./harden-sandboxes-push";
+import type { HardenSecretShape } from "./harden-sign-in-token";
 
 /**
  * Provider sign-in for sandboxes (`docs/codeharden-cloud-sandboxes.md` §9.2, cloud sandboxes
@@ -59,9 +60,17 @@ export interface HardenSignInOption {
   lifetimeDays?: number;
   /**
    * The command a person runs on this computer to make one, shown on the page and opened in a
-   * terminal of the app when they ask; the app never runs it on its own or reads its output.
+   * terminal of the app when they ask; the app never runs it on its own. With a `shape` that has
+   * a prefix, the page reads the value it prints out of that terminal's output, in the page's
+   * memory only, and puts it into the option's field for the person to save
+   * (`harden-sign-in-token.ts`).
    */
   makeCommand?: string;
+  /**
+   * What a value looks like: a pasted one is tidied to it (spaces and line breaks inside
+   * removed, by the page and again by the server). Absent where any text is a value.
+   */
+  shape?: HardenSecretShape;
 }
 
 /**
@@ -90,6 +99,12 @@ export interface HardenProviderSignInSpec {
 
 const ANTHROPIC_KEYS = "Create one at console.anthropic.com › API keys.";
 const OPENAI_KEYS = "Create one at platform.openai.com › API keys.";
+/** A key or token with no spaces inside: a paste is only tidied of them. */
+const KEY: HardenSecretShape = {};
+/** Anthropic's API keys (`sk-ant-api03-…`, as its console shows them). */
+const ANTHROPIC_KEY: HardenSecretShape = { prefix: "sk-ant-api" };
+/** What `claude setup-token` prints (the prefix Claude Code itself checks an OAuth token by). */
+const OAUTH_TOKEN: HardenSecretShape = { prefix: "sk-ant-oat" };
 
 /**
  * Every provider whose sessions can sign in inside a sandbox, and how. Claude Code defaults to
@@ -111,6 +126,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
         help: "A one-year, inference-only token from your Claude subscription (Pro, Max, Team or Enterprise), made with `claude setup-token`. Your own sign-in on this computer isn't copied.",
         lifetimeDays: 365,
         makeCommand: "claude setup-token",
+        shape: OAUTH_TOKEN,
       },
       {
         id: "api-key",
@@ -118,6 +134,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
         env: ["ANTHROPIC_API_KEY"],
         key: "harden.claude.api-key",
         help: `${ANTHROPIC_KEYS} Billed per use to the key's organization.`,
+        shape: ANTHROPIC_KEY,
       },
     ],
     check: { version: ["claude", "--version"], auth: ["claude", "auth", "status"] },
@@ -133,6 +150,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
         env: ["CODEX_API_KEY", "OPENAI_API_KEY"],
         key: "harden.codex.api-key",
         help: `${OPENAI_KEYS} A copied ChatGPT sign-in isn't offered: its refresh token rotates.`,
+        shape: KEY,
       },
     ],
     check: { version: ["codex", "--version"], auth: ["codex", "login", "status"] },
@@ -148,6 +166,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
         env: ["ANTHROPIC_API_KEY"],
         key: "harden.opencode.anthropic-api-key",
         help: ANTHROPIC_KEYS,
+        shape: ANTHROPIC_KEY,
       },
       {
         id: "openai-api-key",
@@ -155,6 +174,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
         env: ["OPENAI_API_KEY"],
         key: "harden.opencode.openai-api-key",
         help: OPENAI_KEYS,
+        shape: KEY,
       },
     ],
     check: { version: ["opencode", "--version"], auth: ["opencode", "auth", "list"] },
@@ -170,6 +190,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
         env: ["CURSOR_API_KEY"],
         key: "harden.cursor.api-key",
         help: "Create one in Cursor's dashboard › Integrations › API keys.",
+        shape: KEY,
       },
     ],
     check: { version: ["cursor-agent", "--version"], auth: ["cursor-agent", "status"] },
@@ -185,6 +206,7 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
         env: ["GEMINI_API_KEY"],
         key: "harden.gemini.api-key",
         help: "Create one at aistudio.google.com › Get API key.",
+        shape: KEY,
       },
     ],
     check: { version: ["gemini", "--version"], auth: null },
