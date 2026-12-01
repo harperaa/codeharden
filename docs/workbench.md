@@ -34,7 +34,7 @@ Everything an agent touches sits next to its chat. Open the right panel with **C
 
 When a turn completes, two to four suggested next prompts appear as chips above the composer. The agent proposes them with `suggest_followups` as its last action; if it didn't, the [utility model](#the-utility-model) suggests some from the final message and the turn's changes. A click fills the composer so you can edit before sending; **Settings → General** can make a click send straight away, or turn chips off.
 
-![Follow-up chips after a turn, next to the per-turn diff](images/session.png)
+![A finished turn in a sample project: the Add tests and Open a PR chips above the composer, and the Diff panel with the files the turn changed](images/readme/session.png)
 
 ## Diffs and checkpoints
 
@@ -146,13 +146,15 @@ Ordinary words, file paths and hashes such as commit SHAs are left alone. Redact
 
 A tree of the worktree with a syntax-highlighted viewer. Binary files are detected and skipped.
 
+![The Files tab in a sample project: the worktree's tree with changed files marked M and A, and a test file open in the viewer](images/harden/files.png)
+
 ## Terminal
 
 Terminals are real PTYs (node-pty) owned by the **runner**, so they survive a server restart and keep their scrollback. Each session has a terminal in its worktree, and you can open more. **Ctrl/Cmd+J** toggles a bottom terminal drawer.
 
 The shell is PowerShell on Windows and your `$SHELL` elsewhere. Set `CODEDEN_SHELL` to use another (for example `pwsh.exe` or `C:\Program Files\Git\bin\bash.exe`). On macOS, zsh, bash, sh, ksh, dash, fish, tcsh and csh start as a login shell (`-l`), as in the system's Terminal, so what `~/.zprofile` or `~/.bash_profile` puts on your PATH (Homebrew, nvm and the like) is there. Everything else those files do happens in each terminal too, and a login bash reads `~/.bash_profile` (or `~/.bash_login`, or `~/.profile`) instead of `~/.bashrc`. Any other shell starts with no arguments, as on Linux and Windows.
 
-![A terminal in the session's worktree](images/terminal.png)
+![The Terminal tab in a sample project's session: the worktree's latest commit on the session's branch, then npm test with three passing tests](images/harden/terminal.png)
 
 ## Archiving and worktree cleanup
 
@@ -167,6 +169,8 @@ Nothing is lost unless you choose **Remove anyway**: the branch and the turn che
 ## Browser
 
 The runner launches one Chromium (your installed **Edge** or **Chrome**; Edge first on Windows, Chrome first elsewhere) and gives every session its own browser context, so cookies, storage and tabs never cross sessions.
+
+![The Browser tab beside a session's chat, showing a sample page on localhost laid out at the panel's size](images/harden/browser-panel.png)
 
 - **You see the page** live in the Browser tab, edge to edge. The page is laid out at the panel's own size and pixel density, so it is sharp and re-flows as you resize the panel (pick a fixed device size under **⋯ > Viewport** instead if you want one). Clicks, typing and scrolling always go straight to the page, even while an agent is using it; an **Agent is acting** chip shows when it is. Tabs, back, forward, reload and the address bar work as you'd expect.
 - **Several viewers** (say, your desktop and your phone) share one page size: the one you used or focused last decides it, and the others fit the page inside their panel.
@@ -191,8 +195,6 @@ The runner launches one Chromium (your installed **Edge** or **Chrome**; Edge fi
 - **Dev servers** running on your machine are discovered, so you and the agents can open them in one click.
 - Screenshots can be shared to the chat (`share_to_chat`) or attached to a PR or issue as [evidence](github.md#evidence).
 - `chrome://`, `edge://`, `devtools://` and `javascript:` URLs are refused.
-
-![The browser panel filling the right side, with the page laid out at the panel's size](images/browser-panel.png)
 
 ## Command palette and shortcuts
 

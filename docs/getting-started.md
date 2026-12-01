@@ -53,7 +53,7 @@ Anything that passes is never asked about. Anything missing gets one fix: the in
 
 CodeDen looks for Claude Code, Codex, OpenCode, the Cursor CLI, Gemini CLI and the GitHub CLI on your PATH, then in their installers' own folders, such as `~/.local/bin`, where the native Claude Code installer puts `claude` even when that folder isn't on your PATH. A copy that doesn't run (for example an npm shim left behind after its package was removed) is skipped and shown as **installed but broken**, with its path; see [Troubleshooting](troubleshooting.md#claude-code-codex-or-opencode-is-installed-but-broken). **Re-check** also picks up PATH changes you made after starting CodeDen.
 
-![The first-run setup checklist](images/setup.png)
+![The first-run setup checklist with sample results: each agent, the GitHub CLI, git and the browser with its status, one agent not signed in with its login command and a Sign in button, and an optional install for Claude Code support](images/harden/setup.png)
 
 You can re-open the checklist any time with **Run first-time setup again** at the bottom of the sidebar, or check from the terminal:
 
@@ -106,12 +106,14 @@ What happens next:
 4. When the turn ends you'll see the summary, the cost, and **follow-up chips** with suggested next prompts.
 5. Open the right panel (**Ctrl/Cmd+\\**) to review the **Diff**, browse **Files**, use the **Terminal** or watch the **Browser**. Commit and push from the git bar. In a GitHub project, **Open PR** in the git bar (or in the **Issue / PR** tab) asks the agent to open a pull request: it commits what's left, pushes and writes the description, and the PR then shows in the Issue / PR tab.
 
-![A finished turn: summary, follow-up chips and the diff](images/session.png)
+![A finished turn in a sample project: the reply and its to-do list, follow-up chips above the message box, and the Diff panel with the changed files](images/readme/session.png)
 
 ## 6. Talk to the orchestrator and your PM
 
 - **Orchestrator** (top of the sidebar): ask "What's going on across my projects?", "Create a project for ~/code/api", or "Ask the storefront PM to fix issue 12".
 - **Project manager** (under each project): it can triage issues, start sessions for you, follow them and report back.
+
+![The orchestrator's start screen with sample projects: suggested questions about all your projects, and the projects listed underneath](images/readme/orchestrator.png)
 
 See [Orchestration](orchestration.md).
 

@@ -4,14 +4,14 @@ Automations are background work you switch on per project: a weekly security aud
 
 **Everything starts off.** New, imported and PM-created automations, and the starter set a new project gets, are all off until you switch them on.
 
-![A project's automations with their schedules, last runs and the next occurrences](images/automations.png)
-
 ## Where to find them
 
 - **Sidebar → project → Automations** lists each automation with its switch, **Run**, the next occurrence and its last run.
 - The **Automations** page has three tabs: **Automations**, **Runs** (history with status and skip reasons) and **Templates** (the built-in and global templates, and the starter set). Its header has **New automation**, **Import** and **Export all**.
 - The project's **Now / Next** strip shows the upcoming runs, where you can skip the next one.
 - **Settings → General → Automations** is the master switch for all of them.
+
+![A sample project's Automations page: each automation with its schedule or trigger, Run and its switch, some on and some off, and the next runs on the right with Skip](images/harden/automations.png)
 
 An automation runs only when **all** of these are on: the master switch, the project's automations switch, and the automation's own switch. Automations that target all projects can also be switched on or off per project.
 

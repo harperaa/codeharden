@@ -55,7 +55,11 @@ The **Runs on** picker at the bottom of the chat, beside the model and permissio
 
 Your personal agent settings (user memory, skills, MCP servers in your home folder) don't come along to a sandbox; the repository's own (`AGENTS.md`, `.claude/`) do.
 
+![The Runs on picker in a new session's chat: This computer, Docker and a cloud sandbox backend (here the scripted one used for testing) with its size, hourly estimate and network access, and the note that personal agent settings don't come along](images/readme/sandbox-runs-on.png)
+
 ## Stops, wakes and cost
+
+![Settings, Sandboxes, Live sandboxes with sample sessions: each sandbox's state, age, run left, usage and estimated cost, one stopped while idle, with Open, Stop and Delete](images/readme/sandbox-live.png)
 
 - **Idle and waiting stops.** A cloud sandbox stops after 5 minutes without a turn, a terminal, a viewer or a dev preview in use (a request through its public link, or the browser panel open), and after 5 minutes waiting on you (an unanswered question or approval). Its disk is kept. The next message, an answer, a new terminal or the files panel wakes it in a few seconds; an answer to a question goes to the agent with the wake, an approval is asked again. A running turn is never stopped for either.
 - **Run caps.** A run is extended while the session works, up to the provider's cap; near it the sandbox is rolled over (stopped and resumed) between turns. A turn still running at the cap is cut off and continues after the resume.

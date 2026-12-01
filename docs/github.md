@@ -36,7 +36,7 @@ Sync produces events that the rest of CodeDen reacts to: `issue.opened`, `issue.
 
 **Files changed** lists every file the pull request changes, including PRs with hundreds of files (GitHub lists at most 3,000; past that, the view says so and links to the rest on GitHub). Click a file to read its diff, or use **Expand all** (offered up to 100 files) and **Collapse all**. The diff comes from GitHub, so you can review a PR whose session has been archived and its worktree removed, or one nobody opened from CodeDen. A file shows no diff when GitHub doesn't send one (binary, empty, or too large to show); **Open on GitHub** takes you to it there. When a commit is pushed to the PR, open files show the new diff.
 
-![A session's pull request: checks, reviews, changed files and a squash-merge button](images/pr-details.png)
+![A sample session's Issue / PR tab: the pull request with its checks, an approving review, the changed files, the description and a Squash and merge button](images/harden/pull-request.png)
 
 ## Traceability
 
