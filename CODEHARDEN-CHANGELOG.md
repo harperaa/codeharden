@@ -1,5 +1,10 @@
 # CodeHarden releases
 
+## 2026.1201.1514 — 2026-12-01 15:14
+
+### codeharden
+- fix(desktop): give the server five minutes to start under Rosetta
+
 ## 2026.1201.1417 — 2026-12-01 14:17
 
 ### upstream (leonvanzyl/codeden)
