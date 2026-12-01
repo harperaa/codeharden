@@ -18,6 +18,7 @@ import { PublicLinks } from "../src/harden/sandboxes/public-links";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
 import { PHONE } from "./support/harden-sandboxes-env";
 import { waitUntil } from "./support/harness";
+import { runThisMonth } from "./support/month-run";
 import {
   devPreviewCaller,
   type SandboxPreviewSeam,
@@ -201,7 +202,7 @@ describe("a public preview link", () => {
     const cookie = cookieOf(await get(made.url));
     const box = env.boxOf(id);
     // Over the cap: a preview (and its link) is no reason to keep paying.
-    const start = env.now() - 2 * MIN;
+    const { startedAt: start, endedAt: end } = runThisMonth(env.now(), 2 * MIN, MIN);
     env.sandboxes.ledger.book({
       runId: `elsewhere:${start}`,
       backend: "fake-sandbox",
@@ -211,7 +212,7 @@ describe("a public preview link", () => {
       projectId: null,
       source: null,
       startedAt: start,
-      endedAt: start + MIN,
+      endedAt: end,
       memoryMb: 1024,
       region: null,
       boundHourlyUsd: null,

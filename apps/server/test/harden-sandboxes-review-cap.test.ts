@@ -5,6 +5,7 @@ import { RESTART_CONTINUE_MESSAGE } from "../src/services/sessions/recovery";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
 import { FAKE } from "./support/harden-sandboxes-env";
 import { waitUntil } from "./support/harness";
+import { runThisMonth } from "./support/month-run";
 
 /**
  * The review of cloud sandboxes C1–C4, its findings on the spending cap and what keeps a paid
@@ -23,7 +24,7 @@ const userTexts = (id: string) =>
 
 /** Book eleven CPU hours on the scripted backend this month: over a $1 cap. */
 function bookSpend() {
-  const start = env.now() - 2 * MIN;
+  const { startedAt: start, endedAt: end } = runThisMonth(env.now(), 2 * MIN, MIN);
   env.sandboxes.ledger.book({
     runId: `elsewhere:${start}`,
     backend: "fake-sandbox",
@@ -33,7 +34,7 @@ function bookSpend() {
     projectId: null,
     source: null,
     startedAt: start,
-    endedAt: start + MIN,
+    endedAt: end,
     memoryMb: 1024,
     region: null,
     boundHourlyUsd: null,

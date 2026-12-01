@@ -19,6 +19,7 @@ import { hardenHandoffBrief } from "../src/harden/sandboxes/handoff/brief";
 import { HardenHandoffs } from "../src/harden/sandboxes/handoff/handoff";
 import type { AppServices } from "../src/services/container";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
+import { runThisMonth } from "./support/month-run";
 
 /**
  * Cloud sandboxes phase C10, the rules: every refusal comes before anything is committed, pushed
@@ -140,7 +141,7 @@ describe("refusals come before anything happens", () => {
       seenAs(() => ({})).start(sessionId, req("fake-sandbox", "commit")),
     ).rejects.toMatchObject({ status: 409 });
     await env.settings({ monthlyCapUsd: 1 });
-    const start = env.now() - 2 * MIN;
+    const { startedAt: start, endedAt: end } = runThisMonth(env.now(), 2 * MIN, MIN);
     env.sandboxes.ledger.book({
       runId: `elsewhere:${start}`,
       backend: "fake-sandbox",
@@ -150,7 +151,7 @@ describe("refusals come before anything happens", () => {
       projectId: null,
       source: null,
       startedAt: start,
-      endedAt: start + MIN,
+      endedAt: end,
       memoryMb: 1024,
       region: null,
       boundHourlyUsd: null,
