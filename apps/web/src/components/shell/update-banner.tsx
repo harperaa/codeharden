@@ -1,6 +1,7 @@
 import { HARDEN_PRODUCT_NAME, type UpdateStatus } from "@codeden/contracts";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, Loader2, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { WhatsNewDialog } from "@/components/harden/whats-new/whats-new-dialog";
 import { Button } from "@/components/ui/button";
 import {
   dismissUpdate,
@@ -12,7 +13,6 @@ import {
   useUpdates,
 } from "@/lib/updates";
 import { cn } from "@/lib/utils";
-import { WhatsNewDialog } from "./whats-new-dialog";
 
 type Tone = "info" | "busy" | "done" | "warn";
 

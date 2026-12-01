@@ -2,12 +2,12 @@ import {
   CODEDEN_VERSION,
   HARDEN_PRODUCT_NAME,
   HealthResponse,
-  hardenReleaseUrl,
   ReleaseNotes,
   type UpdateInstallRequest,
   UpdateStatus,
 } from "@codeden/contracts";
 import type { Fetcher } from "./http";
+import { hardenMockReleaseNotes } from "./mock/harden-release-notes";
 
 /** One-click self-update (§16): install, restart, roll back, release notes. */
 export interface UpdatesApi {
@@ -54,11 +54,7 @@ export function mockUpdatesApi(): UpdatesApi {
     install: unavailable,
     restart: unavailable,
     rollback: unavailable,
-    notes: async (version) => ({
-      version,
-      body: `### What's new in ${version}\n\n- Mock release notes.`,
-      url: hardenReleaseUrl(version),
-    }),
+    notes: async (version) => hardenMockReleaseNotes(version),
     serverVersion: async () => CODEDEN_VERSION,
   };
 }

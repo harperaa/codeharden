@@ -235,9 +235,17 @@ export function hardenLatestReleaseUrl(): string {
   return `${hardenRepositoryUrl()}/releases/latest`;
 }
 
-/** The raw CodeHarden changelog, whose sections are headed by CodeHarden versions. */
-export function hardenChangelogUrl(): string {
-  return `https://raw.githubusercontent.com/${HARDEN_REPOSITORY}/${HARDEN_BRANCH}/CODEHARDEN-CHANGELOG.md`;
+/**
+ * The raw CodeHarden changelog, whose sections are headed by CodeHarden versions: on the working
+ * branch, or as it was at `ref` (a release tag such as `v2026.1201.1514`).
+ */
+export function hardenChangelogUrl(ref: string = HARDEN_BRANCH): string {
+  return `https://raw.githubusercontent.com/${HARDEN_REPOSITORY}/${encodeURIComponent(ref).replaceAll("%2F", "/")}/CODEHARDEN-CHANGELOG.md`;
+}
+
+/** The changelog as GitHub shows it in the browser (every release's notes). */
+export function hardenChangelogPageUrl(): string {
+  return `${hardenRepositoryUrl()}/blob/${HARDEN_BRANCH}/CODEHARDEN-CHANGELOG.md`;
 }
 
 /** A file in `docs/` as GitHub shows it (`desktop.md`); without a file, the folder with a trailing slash. */
