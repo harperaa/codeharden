@@ -118,6 +118,11 @@ export interface CloudSandboxDriver {
     onProgress: (line: string) => void,
     hooks?: { beforeRemove?: (name: string) => Promise<void> },
   ): Promise<{ image: string }>;
+  /**
+   * Why this build can't prepare at all (a driver whose image is made from the runner bundle,
+   * in a build without one), safe to show; null when it can. Read without calling the provider.
+   */
+  prepareBlocked?(): string | null;
   /** Make a sandbox (labels, size, region); its processes are started with `start`. */
   create(spec: CloudSandboxSpecInit): Promise<{ name: string }>;
   /**

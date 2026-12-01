@@ -32,6 +32,7 @@ import {
 } from "../../../scripts/harden/channel-define.mjs";
 import { npmVersion } from "../../../scripts/harden/npm-release.mjs";
 import { readHardenVersion } from "../../../scripts/harden/version-define.mjs";
+import { stageDesktopRunnerBundle } from "./harden-runner-bundle.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const { values } = parseArgs({
@@ -94,6 +95,8 @@ for (const file of ["LICENSE"]) {
   const from = resolve(root, "..", "cli", file);
   if (existsSync(from)) cpSync(from, join(stage, file));
 }
+// The runner bundle cloud sandboxes are made from, as the npm package carries it (fork).
+stageDesktopRunnerBundle(root, stage, channel);
 
 // 2. Runtime dependencies (native modules are Node-API: the same binaries work in Electron).
 const npm = (args) => {

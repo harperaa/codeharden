@@ -70,6 +70,7 @@ async function vercelDriver(
     region,
     sleep: seam.sleep ?? undefined,
     recipe: seam.recipe ?? undefined,
+    bundle: seam.bundle ?? undefined,
     now: seam.now ?? undefined,
   });
 }

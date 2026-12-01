@@ -22,6 +22,12 @@ Region, size, how many may run at once, the run cap, the idle and waiting stops,
 
 **Docker** needs nothing but Docker running; it has fixed limits and no network restriction.
 
+### Where the runner image comes from
+
+A sandbox's runner image is made from the **runner bundle** of the CodeHarden that serves the page: its runner, its CLI and their files, the same in every build of one release. The `codeharden` npm package carries it, and so does the desktop app from the release that includes this change, so either can **Prepare** a Vercel Sandbox image; when the two have the same files they make the same image, and one prepared by either is used by both. The **Runner image** row says which build serves the page (the npm package, the desktop app or a development checkout, with its version). The desktop app and `npx codeharden` share a home and a port, so while the app runs, `npx codeharden` opens the app's page instead of starting its own; quit the app, or run `codeharden stop`, to use the package.
+
+A build without the bundle says so on that row, and **Prepare** stays off: an older desktop app (install the current release), or a development checkout that has not been built (run `pnpm build`, or use an installed CodeHarden). Docker sandboxes still need the npm package or a built checkout; the desktop app can't build the Docker image yet.
+
 ## Sign in the agents
 
 An agent that needs a sign-in needs one stored for sandboxes: **Settings › Sandboxes › Provider sign-in for sandboxes**. Nothing is copied from your own CLI logins.

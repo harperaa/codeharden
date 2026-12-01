@@ -1,4 +1,8 @@
-import type { HardenSandboxBackendInfo, HardenSandboxBackendStatus } from "@codeden/contracts";
+import {
+  type HardenSandboxBackendInfo,
+  type HardenSandboxBackendStatus,
+  hardenServingBuildLabel,
+} from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
@@ -49,12 +53,26 @@ export function RunnerImageRow({
   }, [made, latest?.image, queryClient]);
   const ready = status?.state === "available";
   const lines = progress.data?.lines.slice(-6) ?? [];
+  // A build without the runner bundle can't make the image: said before anyone presses Prepare.
+  const blocked = progress.data?.blocked ?? null;
+  const servedBy = progress.data?.servedBy;
   return (
     <SettingRow
       label="Runner image"
-      help="Made once for this build and region (the runner, its tools and the agent CLIs), then used by every new sandbox. Preparing bills a short run."
+      help={
+        blocked ? (
+          <span data-testid="sandbox-prepare-blocked">{blocked}</span>
+        ) : (
+          "Made once for this build and region (the runner, its tools and the agent CLIs), then used by every new sandbox. Preparing bills a short run."
+        )
+      }
     >
       <div className="flex min-w-0 flex-col items-end gap-2" data-testid="sandbox-snapshot">
+        {servedBy && (
+          <span className="text-xs text-muted-foreground" data-testid="sandbox-served-by">
+            {`Served by ${hardenServingBuildLabel(servedBy.build, servedBy.version)}; the image is made from its runner bundle`}
+          </span>
+        )}
         <div className="flex items-center gap-3">
           <span className="text-xs text-muted-foreground" data-testid="sandbox-snapshot-latest">
             {latest
@@ -64,7 +82,7 @@ export function RunnerImageRow({
           <Button
             size="sm"
             variant="outline"
-            disabled={!ready || state === "running" || prepare.isPending}
+            disabled={!ready || blocked !== null || state === "running" || prepare.isPending}
             onClick={() => prepare.mutate()}
             data-testid="sandbox-prepare"
           >

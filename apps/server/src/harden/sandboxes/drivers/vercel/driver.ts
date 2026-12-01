@@ -20,6 +20,7 @@ import type {
   CloudSandboxDriver,
   CloudStoredSnapshot,
 } from "../../driver";
+import { findRunnerBundle, type RunnerBundleLookup } from "../../runner-bundle";
 import {
   NOT_SET_UP,
   planDetail,
@@ -78,6 +79,8 @@ export interface VercelDriverOptions {
   now?: () => number;
   /** Builds the runner recipe (tests give a small one). */
   recipe?: () => ReturnType<typeof runnerRecipe>;
+  /** Finds the runner bundle (tests stand in for a build without one). */
+  bundle?: () => RunnerBundleLookup;
 }
 
 const CREDENTIALS = VERCEL_CREDENTIALS;
@@ -148,6 +151,17 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
     return this.opts.region?.() ?? VERCEL_DEFAULT_REGION;
   }
 
+  /** The runner bundle's lookup; none to ask when a test gives the recipe alone. */
+  private bundle(): RunnerBundleLookup | null {
+    if (this.opts.bundle) return this.opts.bundle();
+    return this.opts.recipe ? null : findRunnerBundle();
+  }
+
+  /** Why this build can't prepare the runner snapshot (it has no runner bundle); null if it can. */
+  prepareBlocked(): string | null {
+    return this.bundle()?.problem ?? null;
+  }
+
   async prepare(
     onProgress: (line: string) => void,
     hooks?: { beforeRemove?: (name: string) => Promise<void> },
@@ -168,11 +182,15 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
     progress: (line: string) => void,
     beforeRemove?: (name: string) => Promise<void>,
   ) {
-    const recipe = (this.opts.recipe ?? (() => runnerRecipe(CODEDEN_VERSION)))();
-    if (!recipe)
+    // The recipe and the reason it can't be made come from the one lookup.
+    const recipe = this.opts.recipe
+      ? this.opts.recipe()
+      : runnerRecipe(CODEDEN_VERSION, this.bundle()?.source ?? null);
+    if (!recipe) {
       throw new Error(
-        "This build has no runner bundle to put in a Vercel sandbox (run `pnpm build` first)",
+        this.bundle()?.problem ?? "This build has no runner bundle to put in a Vercel sandbox",
       );
+    }
     const book = this.opts.snapshots(ID);
     const stored = book.list();
     const same = stored.find((s) => s.region === region && s.digest === recipe.digest);
