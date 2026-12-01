@@ -21,13 +21,13 @@
 
 </div>
 
-![An agent session: the conversation on the left, the changes the agent made on the right](docs/images/session.png)
+![A CodeHarden session in a sample project: the conversation and a finished to-do list on the left, and the Diff panel with the three files the agent changed on the right](docs/images/readme/session.png)
 
 ```sh
 npx codeharden
 ```
 
-That's it. CodeHarden opens in your browser and uses the coding agents you already have installed and signed in. There's no account to create, no license key, no cloud service and no tracking. Everything stays on your computer.
+That's it. CodeHarden opens in your browser and uses the coding agents you already have installed and signed in. There's no account to create, no license key, no cloud service and no tracking. Everything stays on your computer, unless you choose to run a session in a [cloud sandbox](#cloud-sandboxes).
 
 Prefer an app? **[Download the desktop app](https://github.com/harperaa/codeharden/releases/latest)** for Windows, macOS or Linux. It's the same CodeHarden in its own window, with notifications and automatic updates, and you don't need Node.js.
 
@@ -39,6 +39,8 @@ Prefer an app? **[Download the desktop app](https://github.com/harperaa/codehard
 - [It grows with you: four levels](#it-grows-with-you-four-levels)
 - [Works with the agents you already use](#works-with-the-agents-you-already-use)
 - [Everything you need in one place](#everything-you-need-in-one-place)
+- [The Dashboard: everything that needs you](#the-dashboard-everything-that-needs-you)
+- [Cloud sandboxes](#cloud-sandboxes)
 - [Safe by default](#safe-by-default)
 - [Get started](#get-started)
 - [FAQ](#faq)
@@ -69,12 +71,12 @@ Open a project and start a session. You chat with an agent and watch it work. It
 Run as many sessions as you like, side by side, with different agents on different projects. Put Claude Code on one task and Codex on another, or ask a second agent to review the first one's work.
 
 - **An orchestrator** you can talk to about all your projects at once ("what's going on?", "start a session to fix the login bug").
-- **A project manager for each project.** It sorts incoming issues, starts sessions, keeps an eye on them and comes to you when it's unsure.
+- **A project manager for each project.** It sorts incoming issues, starts sessions and keeps an eye on them. It settles small things itself and brings you only what needs you: large decisions with a security or performance impact, and steps only you can take, each with one recommendation. Prefer to hear about everything? Switch **Settings › General › Decision style** to **Report everything**.
 - **One inbox** for everything that needs you: questions, approvals, pull requests ready for review, failed runs and budget alerts.
 - **No duplicate work.** If you start something that's already running, CodeHarden asks whether to wait, skip, join or start anyway.
 - **Hand off between providers.** When one agent hits its usage limit, carry on in another with the same code and a summary of the work so far.
 
-![Asking the orchestrator what's going on across projects](docs/images/orchestrator.png)
+![The orchestrator's start screen: suggested questions about all your projects, and the projects listed underneath](docs/images/readme/orchestrator.png)
 
 ### 3. A software factory
 
@@ -118,22 +120,61 @@ Mix and match freely. Each session picks its own agent and model, and the factor
 - **GitHub, built in.** Agents open pull requests that link the issue and include their evidence: screenshots and test output. Review and merge without leaving CodeHarden.
 - **Automations.** Switch on background jobs per project, like a security audit, dependency updates, a UI review or issue triage. They run on a schedule or when something happens. Write your own in a few lines of Markdown. Everything is off until you turn it on.
 - **Know what it costs.** A usage report shows tokens and cost across providers, models and projects, with daily charts, budgets and alerts. Subscription logins show what the same work would cost on the API.
-- **Your agents' setup, in one editor.** Edit memory files (`CLAUDE.md`, `AGENTS.md`), skills, subagents, MCP servers and hooks for each provider. Changes go into the provider's own files, so they work in the terminal too.
+- **Your app, running where the agent works.** Switch on **Dev preview** at the top of a session and CodeHarden runs your project's dev server in that session's own copy, with its address right there; the page reloads as the agent edits. Nothing runs until you have confirmed the commands, and the **Dev Servers** page lists every preview and stops them. See [Dev preview](docs/dev-preview.md).
+- **A new project on a Secure Foundation.** One form in the add-project dialog creates a project from the Secure Vibe Coding OS template (Next.js, Clerk, Convex, optionally Doppler), runs its install for you and starts the app. See [Secure Foundation](docs/secure-foundation.md).
+- **Your agents' setup, in one editor.** Edit memory files (`CLAUDE.md`, `AGENTS.md`), skills, subagents, MCP servers and hooks for each provider. A project's **Memory** page shows every instruction file its agents read, as a tree from the broadest to the most specific. Changes go into the provider's own files, so they work in the terminal too.
 - **Images for any agent.** Every agent can generate images, whatever its provider. A Claude agent building a landing page can make its own hero image.
 - **Talk instead of type.** Dictate with push-to-talk, and have an agent's reply read aloud when it's done.
 - **Next-step suggestions.** When an agent finishes, CodeHarden suggests a few follow-up prompts you can send with one click.
 - **From your phone.** Turn on network access, scan a QR code, and check on your agents from your phone or tablet.
 
-![The inbox with a conflict, an approval and a pull request ready for review](docs/images/inbox.png)
+![The inbox with two items waiting: an approval to run a command, with Approve, Always allow this session and Deny, and a failed run with Retry and Dismiss](docs/images/readme/inbox.png)
 
-![The usage report: totals, daily spend by model and a breakdown per model](docs/images/usage-reports.png)
+![The usage report over 30 days, with sample figures: totals for spend, tokens, cache hit rate and cost per session, daily spend by model, and each model's share](docs/images/readme/usage.png)
+
+## The Dashboard: everything that needs you
+
+One page, above the Inbox in the sidebar, for everything across all your projects that waits on you: pull requests to merge or fix, agents' questions and approvals, failed or stopped work, specs to approve, held issues and other blockers, and upstream syncs waiting for your decision.
+
+- **A brief for every item.** A few sentences on what it is, then its objective, impact, risk, confidence and concerns.
+- **Two gauges for every merge decision:** merge confidence and risk, from 0 to 100, coloured from safe (blue) to unsafe (red), with the reasons behind each score. They are advice: nothing merges because of a score.
+- **One click moves it on:** merge, take the recommendation, approve, retry. Some merges are never offered here (a failing or missing check, conflicts, changes requested, an upstream sync); others ask you to tick off each named risk first, such as protected or sensitive files, an untrusted author, a very large change or no tests.
+- **A line per project** with its counts (pull requests, ready, failing, blockers, questions, approvals, open issues). Click a count to see just those items.
+- **A trend** of open pull requests, open issues, blockers, questions and approvals over 7, 30 or 90 days, with a line per project.
+
+![The Dashboard with sample projects: the trend charts on top, then each project's line with its counts, and rows with their confidence and risk gauges and the action that moves each one on](docs/images/readme/dashboard.png)
+
+<p>
+  <img src="docs/images/readme/dashboard-brief.png" width="49%" alt="An unfolded pull request row: the brief with its objective, impact, risk, confidence and concerns, and the reasons behind the merge confidence and risk scores">
+  <img src="docs/images/readme/dashboard-merge.png" width="49%" alt="The Merge confirmation for a sample pull request: checks, review and both scores, and one tick box each for a sensitive file and an untrusted author before Merge is enabled">
+</p>
+
+How it decides, item by item: [The Dashboard](docs/codeharden-dashboard.md).
+
+## Cloud sandboxes
+
+A session can run its work in a cloud sandbox instead of on your computer. Choose where with the **Runs on** picker at the bottom of the chat: this computer, Docker or a cloud sandbox. In a sandbox the agent works on its own clone of the repository from GitHub, with its terminal, files, browser panel and dev preview there too; your computer keeps the conversation and the settings. A running session can also continue in another place. Vercel Sandbox is the first cloud backend, and more can be added the same way. Every cloud backend is off until you set it up in **Settings › Sandboxes**, because it bills your account.
+
+- **It runs only while there's work.** A sandbox stops after five minutes idle or five minutes waiting on you, keeps its disk, and wakes in seconds when you send a message, answer or open its files.
+- **A monthly spending cap** for each backend ($20 unless you change it), a warning as you near it, and the compute next to your tokens in the usage report, estimated per session and project.
+- **Your app, live.** The dev preview runs in the sandbox. A public link, off until you allow it, lets you open it on your phone; it ends after its lifetime or when you revoke it.
+- **The same rules as local work.** The same approvals, the app pushes only the session's own branch, and the network is restricted by default.
+
+<p>
+  <img src="docs/images/readme/sandbox-runs-on.png" width="49%" alt="The Runs on picker in a new session's chat: This computer, Docker and a cloud sandbox backend (here the scripted one used for testing) with its size, hourly estimate and network access">
+  <img src="docs/images/readme/sandbox-live.png" width="49%" alt="Settings, Sandboxes, Live sandboxes with sample sessions: each sandbox's state, age, run left, usage and estimated cost, with Open, Stop and Delete">
+</p>
+
+Set it up with [Sandboxes](docs/sandboxes.md): the backend, the agents' sign-ins for sandboxes, and protecting your repository on GitHub first.
 
 ## Safe by default
 
-- **Private.** CodeHarden runs on your computer. Your code and conversations stay there. No account, no cloud service, no tracking.
+- **Private.** CodeHarden runs on your computer. Your code and conversations stay there. No account, no cloud service, no tracking. A cloud sandbox is off until you set one up, and only the sessions you send there work in it.
 - **Locked to your machine.** Only your own computer can reach CodeHarden, and every request needs a secret key unique to your install. Phone access is opt-in and password protected.
 - **Risky actions ask first.** By default agents can edit and run ordinary commands in their own copy of the code. Anything risky comes to your inbox for approval first: changing files outside the project, force-pushing, deleting branches, installing software globally, or touching secrets.
 - **No stored logins.** CodeHarden uses your agents' and GitHub's own sign-ins and never stores them. Optional API keys go in your operating system's keychain.
+
+![A session waiting on you: an Approval needed card in the conversation asks before running a command, with Approve, Always allow this session and Deny, and the sidebar lists the session under Waiting on you](docs/images/readme/approval.png)
 
 Full details: [Security](docs/security.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -168,16 +209,16 @@ CodeHarden updates itself: when a new version is out, a banner offers **Update n
 ## FAQ
 
 **Do I need API keys?**
-No. CodeHarden uses your agents' own logins, including Claude, ChatGPT, Cursor and Google subscriptions. API keys are only an optional extra for some image and voice features. Check your provider's terms for how your plan may be used.
+No. CodeHarden uses your agents' own logins, including Claude, ChatGPT, Cursor and Google subscriptions. API keys are only an optional extra for some image and voice features, and for agents in a cloud sandbox, which sign in with an API key (or, for Claude Code, your subscription token). Check your provider's terms for how your plan may be used.
 
 **Where does my data go?**
-Nowhere. It stays on your computer, in `~/.codeharden/`. The only network traffic is your agents talking to their providers, GitHub (if you use it), and any optional image or voice services you turn on.
+Nowhere. It stays on your computer, in `~/.codeharden/`. The only network traffic is your agents talking to their providers, GitHub (if you use it), any optional image or voice services you turn on, and the cloud sandbox backend if you set one up and run sessions there.
 
 **Is there telemetry?**
 No. CodeHarden sends no usage data anywhere.
 
 **Does it work without GitHub?**
-Yes. Sessions, the workbench and automations all work on local folders. Issues, pull requests and the factories need GitHub.
+Yes. Sessions, the workbench and automations all work on local folders. Issues, pull requests, the factories and cloud sandboxes need GitHub.
 
 **Will it mess up my code?**
 No. Agents work in their own copies of your project on their own branches. Your own checkout and branch are never touched.
@@ -199,6 +240,8 @@ It's experimental. Start with the software factory on a test repository with aut
 | [The desktop app](docs/desktop.md) | Install, notifications, updates and where data lives |
 | [Secure Foundation](docs/secure-foundation.md) | A new project from the Secure Vibe Coding OS template, installed and started for you |
 | [Dev preview](docs/dev-preview.md) | Your project's dev server, started in a session's own worktree, with its address at the top of the session |
+| [The Dashboard](docs/codeharden-dashboard.md) | Everything that needs you across projects: briefs, scores, actions and the trend |
+| [Sandboxes](docs/sandboxes.md) | Running a session in Docker or a cloud sandbox: setup, sign-ins, stops, cost and previews |
 | [Orchestration](docs/orchestration.md) | The orchestrator, project managers and agent sessions |
 | [Workbench](docs/workbench.md) | Changes, comments, undo, forks, hand-offs, files, terminal, browser and search |
 | [GitHub](docs/github.md) | Issues, pull requests, checks, reviews and evidence |
