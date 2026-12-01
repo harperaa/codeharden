@@ -1,5 +1,183 @@
 # CodeHarden releases
 
+## 2026.1201.1417 — 2026-12-01 14:17
+
+### upstream (leonvanzyl/codeden)
+- chore(release): 0.7.11
+- feat(web): give each project a Memory page, laid out as a hierarchy (#689)
+- chore(release): 0.7.10
+- feat(web): show each agent's step on its Floor desk (#666)
+- fix(providers): wait for OpenCode's provider and model lists to settle (#660)
+- feat(desktop): crash recovery, exit diagnostics and Export Diagnostics (#664)
+- fix(providers): use the project's own OpenCode config for its models and sessions (#644)
+
+### codeharden
+- docs(harden): keep sync review records in the session report
+- docs(changes): note the cross-spawn security fix
+- chore(deps): minor updates
+- chore(deps): patch updates
+- fix(deps): update cross-spawn to 7.1.2 for GHSA-ghv9-86vm-4v8m
+- fix(harden): Dashboard says a development preview's buttons are real, sync rule keys on GitHub's own answer
+- fix(harden): Dashboard merges land as merge commits, one tick per file, unusual file names protected
+- feat(harden): Dashboard demo data in the Dev preview
+- fix(harden): Dashboard merge fails closed, acknowledgements list everything and are bound to their words
+- test(harden): sandbox spending suites count their runs in this month whatever the time of day
+- test(harden): public link suites take preview ports of their own
+- feat(harden): Dashboard merge in two tiers: never offered, or offered behind an acknowledgement of each reason
+- fix(harden): Dashboard trend leaves the no-project line out of Others, the briefs control reads cleanly, smoother mock trend
+- feat(harden): Dashboard briefs: fuller prompt facts, a tighter system prompt, and a test-only script that prints the exact prompts
+- feat(harden): Dashboard review: legend, golden yellow, quiet non-merge rows, per-project trend with Issues, Held and Open issues figures, fuller confirms
+- fix(harden): Dashboard review: merge checked against what was seen, offered only without hard caps, fuller approvals, real check passes
+- feat(harden): Dashboard rows for every cloud sandbox item: must-stop and kept sandboxes, spending caps, public links
+- fix(harden): Dashboard keeps today's trend fresh when factory state is unread, and drops a brief in flight when briefs are switched off and on
+- feat(harden): Dashboard source for cloud sandboxes: security holds and sandboxes whose stop failed
+- fix(harden): Dashboard second review fixes: setup consent in the inbox, fenced branch names, honest trend
+- fix(harden): Dashboard review fixes: orchestrator questions, every factory need, honest Ready, brief cache
+- docs(harden): the Dashboard and cloud sandboxes, now that both are on harden
+- test(harden): Dashboard large-set tests check paging and figures, not wall-clock time
+- feat(harden): Dashboard walk fixes, docs, changelog and a test-only real-server launcher
+- feat(harden): Dashboard page, gauges, trend strip and sidebar entry
+- feat(harden): Dashboard server: rollup, scores, briefs, trend and actions
+- feat(harden): Dashboard plan and contracts
+- fix(harden): keep the PM's escalation of failing agents, and say where a resumed conversation keeps its instructions
+- docs(sandboxes): review fixes 8, the trial without the replaced-turn limit, and the changelog note
+- fix(web): the composer says why it takes nothing while a holds record can't be read, and on an archived kept session
+- fix(harden): a kept sandbox never wakes while a slot is held under its session; its browser panel says why
+- fix(server): stricter handling of what sandbox runners report
+- feat(harden): decision style for the project managers and the orchestrator
+- docs: say what reviews an upstream sync today
+- docs(sandboxes): the trial's steps 5 to 7 as walked, and the second verification's fixes
+- fix(harden): the sandbox trial's terminals, previews and setup commands stay on its private PATH
+- fix(web): a handed-off or held session's composer is disabled, with the reason
+- fix(server): security holds and the ref watch's record keep failing closed
+- fix(server): viewing an archived or handed-off session never wakes its kept sandbox
+- docs(sandboxes): the phases doc records the local trial and what walking it found
+- docs(sandboxes): try it on this computer, step by step against the local trial
+- fix(web): the picker catches up with a session's start; the page says what wakes a stopped sandbox
+- feat(harden): pnpm harden:try-sandboxes, a local trial of sandboxes with fake services only
+- fix(server): a server over another home keeps its sandbox credentials apart from the installed app's
+- fix(server): the kept-sandbox stop leaves sign-in tests and starts to their owners
+- test(web): the cap takes cents; the holds section shows an unreadable ref-check record
+- docs(sandboxes): say what the hold, the cap, kept sandboxes, the records and the picker really do
+- fix(runner): a handoff's commit holds each ticked file's bytes on disk; more credential and odd names
+- fix(runner): the token gate forwards nothing past an upgrade request until a 101
+- fix(web): the spending cap takes any positive amount in cents
+- fix(server): a review is a write route; a handoffs record that names nobody holds every possible one
+- fix(server): the ref watch's record and the holds' repair fail closed
+- fix(server): the minute tick stops a kept or held sandbox; a hold stops its sandbox
+- docs(sandboxes): say exactly what the ref watch, the hold, the handoff and the links do
+- fix(runner): the token gate refuses ambiguous framing; link use counts only from outside
+- fix(server): a security hold holds the session on the server; the ref watch sees every ref
+- fix(handoff): no repository hook runs, wider credential names, a book that fails closed
+- fix(server): an unreadable must-stop record fails closed; honest swap and image wording
+- test(contracts): pick the proxy keys by their header, not a host substring
+- style(server): format the live list's answer
+- fix(web): the handoff list says nothing was committed after a wake; a must-stop sandbox in the mock UI
+- docs(contracts): the unprotected-branch warning says the token works for any ref while a push runs
+- docs: the final review's fixes, what sandboxes don't protect against, and a live checklist
+- fix(sandboxes): final review of C10: the wip commit takes only confirmed files, read-only covers every write
+- fix(sandboxes): final review of C9: links close when switched off, expire, and only use keeps a sandbox awake
+- fix(sandboxes): final review of C8: fail-closed stops retried, one lane, the push window watched and capped
+- fix(providers): parse ps lines field by field, without a backtracking pattern
+- docs: public preview links and Continue on … (C9, C10), and a user guide to sandboxes
+- feat: continue a running session on another place (C10)
+- feat: opt-in public preview links behind the runner's token gate (C9)
+- docs: review fixes 3 (review of C7), the restricted network's limits and what stays open
+- fix(web): say what sandboxes don't protect against, and that spending includes snapshot storage
+- fix(server): review of C7: link bytes, reclaimed creates, snapshot storage, labels with a book, no auto-resume
+- fix(contracts): a sandbox spec carries the person's git identity; a push branch can't start with a dot
+- fix(server): a fail-closed stop doesn't wait inside the link's own handshake
+- docs: C8 built, the live mechanism check's results, corrected Vercel facts
+- feat(web): key delivery per provider and the runner log on the Sandboxes page (C8)
+- feat(server): GitHub token and API keys at Vercel's proxy, live policy changes and the runner log (C8)
+- feat(contracts): credentials at the provider's proxy, key delivery and the runner log (C8)
+- docs: lifecycle.ts is back under the size guideline after the run cap moved out
+- fix(server): every Vercel driver call has a deadline, a failed create leaves no sandbox, and each region has an hourly estimate
+- docs: cloud sandboxes review fixes 2: the isolated push, install scripts, the cap and the sign-in test
+- refactor(server): a run's cap in its own lifecycle module
+- fix(server): one slow sandbox runner no longer stalls every dev preview
+- fix(server): the sign-in test removes its sandbox on every exit, runs from this computer only and is rate limited
+- test(server): upstream's backend list names Vercel Sandbox on a server without the Fake provider
+- fix(server): cloud sandboxes stay countable, never hang on a provider and don't extend at the cap
+- docs: cloud sandboxes C7, the Vercel live check and its results
+- fix(runner): install scripts stay off in a sandbox whatever the repository's settings say
+- fix(server,runner): a sandbox's push is named by the server and reads nothing of the clone's git config
+- feat(web): Vercel Sandbox on the Sandboxes page: its plan, the runner image's preparation and the restricted network's notice
+- feat(server): the Vercel Sandbox driver, its runner snapshot, the link over the API and the restricted network
+- feat(contracts): the restricted network policy, the runner's network notice and Vercel Sandbox's keys, regions and prices
+- feat(server): cloud sandboxes stop after 5 minutes of waiting; a question's answer goes with the resume
+- docs: cloud sandboxes C6, provider sign-in, the push rule and install scripts
+- fix(web): sign-in labels keep their case; the mock picker follows the sign-in rule
+- feat(web): provider sign-in for sandboxes, the picker's sign-in link and branch protection warnings
+- feat(server): provider credentials, the push rule and install scripts for sandboxed sessions
+- feat(contracts): provider sign-in, push inspection and branch protection for sandboxes
+- docs: cloud sandboxes review fixes, rollback notes and lifecycle wording
+- feat(web): waiting stop, live-run estimate and a plain confirm for a new compute ledger
+- fix(server): cloud sandboxes fail closed at the spending cap and on every resume
+- feat(contracts): waiting stop, live-run bounds, per-region prices and install labels for cloud sandboxes
+- docs: bring the vision's upstream-sync sentence in line with the single 48-hour quarantine
+- docs: dev previews in sandboxes; cloud sandboxes plan notes what C5 built; changelog fragment
+- feat(web): a sandbox session's preview strip, link and confirm dialog say where it runs
+- feat: dev previews for sessions that run in a sandbox
+- refactor(providers): the dev preview's engine in a shared fork module
+- style(server): format the wake hook
+- fix(server): a message to a session that needs no wake keeps its delivery order
+- feat(web): the mock app's sandboxed session shows the sandbox's stop and wake notes
+- docs: cloud sandboxes plan notes what C4 built; changelog fragment
+- refactor(server): the scripted provider's account in a file of its own
+- feat(web): sandbox usage, spending caps, live figures and the Usage page's compute section
+- test(server): lifecycle, compute ledger and spending caps on the scripted backend
+- feat(server): cloud sandbox lifecycle, compute ledger and spending caps
+- feat(runner): harden.stats reads the runner's cgroup, /proc and disk
+- feat(contracts): compute ledger, sandbox prices, spending caps and runner stats
+- docs: cloud sandboxes plan notes the C2 review fixes
+- fix(server): Delete of a live session's sandbox stops the session first
+- fix(server): keep an archived project's sandbox overrides when the page saves
+- fix(web): Sandboxes page saves one change at a time, never undoing a newer one
+- docs: cloud sandboxes plan records C3 as built, with a changelog note
+- feat(web): choose where a session runs from the composer
+- feat(server): check and keep where each session runs
+- feat(contracts): where a session can run, and a start's hardenPlacement
+- fix(web): live sandbox rows line up, and a fresh check reads "just now"
+- docs: cloud sandboxes plan records C2 as built, with a changelog note
+- fix(harden): sync-merge.sh waits for the checks the approval label started
+- test(server): the live-sandboxes suite narrows the start response
+- feat(web): Settings › Sandboxes page
+- feat(server): Settings › Sandboxes settings, credentials and live sandboxes
+- refactor(contracts): a checked backend has no untested state
+- feat(contracts): Sandboxes page settings, credentials and API shapes
+- docs: cloud sandboxes plan matches C1 as built
+- docs(harden): owner-reviewed merges, re-approval after a push, and when to waive
+- fix(harden): a waiver stands in for the quarantine only; an explicit path for owner-reviewed syncs
+- feat(harden): no sync merges by itself; the owner decides in CodeHarden
+- fix(server): fake sandboxes outlive the server's process; tighter gate and id-scan tests
+- fix(harden): judge every upstream merge base, and keep upstream's tip out of the release checkout
+- fix(server): a sandbox's runner loads the built-in adapters except under the Fake provider
+- feat(server): provider-neutral cloud sandbox layer with a scripted fake backend
+- fix(harden): switch OpenCode's use of a project's own config off in the fork
+- docs: record the owner's decisions on the sandbox plan's open questions
+- docs: Claude in sandboxes defaults to the user's subscription token
+- docs: sandbox runners load real providers; restores never rewind a journal
+- docs: plan for cloud sandbox runners (Vercel first)
+- feat(harden): one 48-hour wait for upstream changes, before they are processed
+- fix(harden): name the product in upstream's new recovery and diagnostics texts
+- fix(web): the dev preview confirmation fits a short window
+- test(server): say that the provider-restart test pins current behaviour
+- test(server): a reviewer's working turn does not reset an item's provider restarts
+- test: cover the running-server check, provider failures, skill switches and project config
+- test: cover the sandbox clone check, the diff parsers and the role fallback rules
+- fix(harden): the README's sync steps take nothing without a yes from the quarantine helper
+- feat(harden): quarantine upstream commits for 48 hours before a sync
+- fix(dev-preview): the Dev Servers page's Stop all switches every preview off
+- docs(vision): CodeHarden's guidance in the vision format
+- test(harden): the vision guard accepts the sentence under a heading
+- docs(vision): the fork's sentence first, CodeHarden's name throughout
+- feat(dev-preview): Dev Servers page to see every dev preview and stop them
+- fix(web): the mock client offers the prepare command for saved settings without one
+- fix(dev-preview): prepare again when the install is gone, and suggest a prepare command
+- docs: update the project vision
+- test(desktop): the update test expects the channel's own repository
+
 ## 2026.1124.2205 — 2026-11-24 22:05
 
 ### codeharden
