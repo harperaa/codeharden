@@ -113,4 +113,25 @@ describe("a credential that says where sandboxes are made", () => {
     expect((await env.call("PUT", PATH, { value: "prj_right" })).status).toBe(200);
     expect(await stored()).toBe("prj_right");
   });
+
+  it("waits for a runner image being prepared: its image would come back after being forgotten", async () => {
+    expect((await env.call("PUT", PATH, { value: "prj_first" })).status).toBe(200);
+    const backend = await sandboxes().cloud.backend(FAKE);
+    if (!backend) throw new Error("no scripted backend");
+    let finish: (made: { image: string }) => void = () => undefined;
+    const running = backend.preparation.run(
+      () => new Promise<{ image: string }>((resolve) => (finish = resolve)),
+    );
+
+    const change = await env.call("PUT", PATH, { value: "prj_second" });
+    expect(change.status).toBe(409);
+    expect(change.text).toContain("scope_preparing");
+    expect((await env.call("DELETE", PATH)).status).toBe(409);
+    expect(await stored()).toBe("prj_first");
+
+    finish({ image: "snap_made" });
+    await running;
+    expect((await env.call("PUT", PATH, { value: "prj_second" })).status).toBe(200);
+    expect(await stored()).toBe("prj_second");
+  });
 });

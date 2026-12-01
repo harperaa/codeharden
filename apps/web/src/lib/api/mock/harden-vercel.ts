@@ -101,6 +101,9 @@ export class MockVercel {
     const field = FIELDS.find((f) => f.key === key);
     const current = this.values.get(key);
     if (!field?.scope || current === undefined || next?.trim() === current) return null;
+    if (this.progress.state === "running") {
+      return `Vercel Sandbox is preparing its runner image under the ${field.label} now. Nothing was changed; change it once that has finished.`;
+    }
     if (sandboxes.length > 0) {
       return `${sandboxes.length} sandbox${sandboxes.length === 1 ? "" : "es"} of this install under the current ${field.label} (${sandboxes.join(", ")}). Delete them first in Live sandboxes on this page. Nothing was changed.`;
     }

@@ -14,7 +14,8 @@ import type { HardenSandboxesConfig } from "./config";
  *   worked, a typo), it goes ahead; some, a change is refused and a removal goes ahead (the way out
  *   when the old place can't be reached any more), and the log says what may be left there.
  * After the change the runner images prepared there are forgotten (`forgetImages`), so the next
- * preparation makes one under the new value.
+ * preparation makes one under the new value. While a preparation runs the change is refused: it
+ * would record its image (made under the old value) after they were forgotten.
  */
 
 export interface ScopeMove {
@@ -38,6 +39,15 @@ export async function checkScopeChange(opts: {
   if (current === null) return NO_MOVE;
   if (next !== null && next.trim() === current.trim()) return NO_MOVE;
   const what = `the ${field.label}`;
+  // A preparation running now builds under the current value and records its image when it ends,
+  // after `forgetImages` would have run: the change waits for it.
+  if (backend.preparation.view().state === "running") {
+    throw new ServiceError(
+      409,
+      "scope_preparing",
+      `${backend.driver.label} is preparing its runner image under ${what} now. Nothing was changed; change it once that has finished.`,
+    );
+  }
   let left: string[];
   try {
     left = (await backend.listOwn()).map((s) => s.name);
