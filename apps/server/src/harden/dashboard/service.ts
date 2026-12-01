@@ -151,6 +151,8 @@ export class DashboardService {
         model: this.assessor.modelStatus(),
       },
       storage: this.store.status(),
+      // Development only: the page may offer its demo data (never in a normal install).
+      ...(this.deps.fakeProvider() ? { devPreview: true as const } : {}),
     };
   }
 

@@ -369,3 +369,11 @@ describe("the brief (L9 and the prompt)", () => {
     expect(env.prompts.at(-1)).toMatch(/once the owner acknowledges each of: The author/);
   });
 });
+
+describe("the dev preview's demo data", () => {
+  it("is offered only when the server runs with the Fake provider", async () => {
+    expect((await env.service.rollup()).devPreview).toBeUndefined();
+    env.fakeProvider = true;
+    expect((await env.service.rollup()).devPreview).toBe(true);
+  });
+});

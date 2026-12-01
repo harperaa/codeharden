@@ -160,6 +160,10 @@ describe("dashboard contracts", () => {
       storage: { ok: true, message: null },
     };
     expect(roundTrip(DashboardRollup, rollup)).toEqual(rollup);
+    // The Dev preview's flag: only ever `true`, absent in a normal install.
+    const dev = { ...rollup, devPreview: true };
+    expect(roundTrip(DashboardRollup, dev)).toEqual(dev);
+    expect(() => DashboardRollup.parse({ ...rollup, devPreview: false })).toThrow();
   });
 
   it("keeps Blockers within Needs you, and held issues and specs as Held", () => {

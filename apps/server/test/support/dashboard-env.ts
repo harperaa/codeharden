@@ -52,6 +52,8 @@ export interface DashboardEnv {
   sandboxes: DashboardSandboxView | null;
   /** The sandboxes' view throws instead of answering. */
   sandboxesThrow: boolean;
+  /** The server runs with the Fake provider (the page may offer demo data); off by default. */
+  fakeProvider: boolean;
   /** What the sandbox Delete answers (the archive rule's outcome). */
   deleteOutcome: WorktreeCleanupOutcome;
   /** A pull request's labels, by `<project>:<number>` (null: the read fails); none by default. */
@@ -268,6 +270,7 @@ export function createDashboardEnv(): DashboardEnv {
     mergeRefuses: false,
     sandboxes: null,
     sandboxesThrow: false,
+    fakeProvider: false,
     deleteOutcome: { status: "removed", message: null },
     labels: new Map<string, string[] | null>(),
     quarantine: new Map<string, string | null | undefined>(),
@@ -318,6 +321,7 @@ export function createDashboardEnv(): DashboardEnv {
     },
     modelAvailable: () => env.modelAvailable,
     historyEvents: (afterSeq, limit) => env.events.filter((e) => e.seq > afterSeq).slice(0, limit),
+    fakeProvider: () => env.fakeProvider,
     sandboxes: async () => {
       if (env.sandboxesThrow) throw new Error("the sandboxes' records can't be read");
       return env.sandboxes;

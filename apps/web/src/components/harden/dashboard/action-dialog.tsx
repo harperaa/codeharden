@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { platform } from "@/lib/platform";
+import { useInDashboardDemo } from "./demo-state";
 import { ScoreGauge } from "./gauge";
 import { STATE_LABELS } from "./logic";
 import { useDashboardAction } from "./use-dashboard";
@@ -33,6 +34,18 @@ const GO: Partial<Record<DashboardActionKind, string>> = {
 };
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : "unknown");
+
+/** In the Dev preview's demo data, every confirm says first that nothing real changes. */
+function DemoNote() {
+  return (
+    <p
+      className="mb-3 rounded border border-primary/40 bg-primary/10 px-2 py-1 text-sm font-medium text-foreground"
+      data-testid="demo-note"
+    >
+      Demo data: nothing real will change.
+    </p>
+  );
+}
 const NONE: ReadonlySet<string> = new Set();
 
 /**
@@ -235,6 +248,7 @@ export function ActionDialog({
   onClose: () => void;
 }) {
   const run = useDashboardAction();
+  const demo = useInDashboardDemo();
   const open = item !== null && action !== null;
   const acks = action === "merge" ? (item?.mergeAcknowledgements ?? []) : [];
   // Ticks belong to what they were given for: a new item, head state or set of reasons clears
@@ -289,6 +303,7 @@ export function ActionDialog({
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div>
+              {demo && <DemoNote />}
               {item && action && (
                 <Body item={item} action={action} ticked={ticked} onTick={onTick} />
               )}
@@ -325,6 +340,7 @@ export function SyncDecisionDialog({
   onClose: () => void;
 }) {
   const navigate = useNavigate();
+  const demo = useInDashboardDemo();
   const decision = item?.links.find((l) => l.kind === "inbox");
   return (
     <AlertDialog open={item !== null} onOpenChange={(o) => !o && onClose()}>
@@ -335,6 +351,7 @@ export function SyncDecisionDialog({
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="space-y-2 text-sm">
+              {demo && <DemoNote />}
               <p>
                 A sync is never merged from the dashboard. The second review asks the owner one
                 question in CodeHarden: merge this pull request at head{" "}

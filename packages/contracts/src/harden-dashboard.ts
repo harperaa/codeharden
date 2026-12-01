@@ -434,6 +434,12 @@ export const DashboardRollup = z.object({
   summaries: DashboardSummariesStatus,
   /** False when the dashboard's file couldn't be read; `message` says what that means. */
   storage: z.object({ ok: z.boolean(), message: z.string().nullable() }),
+  /**
+   * The server runs with the scripted Fake provider: development, tests and the app's own Dev
+   * preview, never a normal install. Only then does the page offer demo data (a seeded scenario
+   * in the browser; nothing is sent to the server). Absent otherwise.
+   */
+  devPreview: z.literal(true).optional(),
 });
 export type DashboardRollup = z.infer<typeof DashboardRollup>;
 

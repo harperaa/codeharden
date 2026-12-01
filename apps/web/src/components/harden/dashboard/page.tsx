@@ -1,13 +1,14 @@
 import type { DashboardActionKind, DashboardItem } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { CircleCheckBig, FolderPlus, LayoutDashboard, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { platform } from "@/lib/platform";
 import { PageHeader } from "@/routes/page-header";
 import { useUiStore } from "@/stores/ui";
 import { ActionDialog, SyncDecisionDialog } from "./action-dialog";
+import { demoAskedInUrl, useDashboardDemo } from "./demo-state";
 import { IssueRows } from "./issue-rows";
 import { ItemRow } from "./item-row";
 import {
@@ -88,11 +89,66 @@ function emptyText(
   return "Nothing waits on you here.";
 }
 
+/** The demo view, with the seeded scenario: loaded only when demo data is asked for. */
+const DemoView = lazy(() => import("./demo-view"));
+
 /**
- * The Dashboard (`docs/codeharden-dashboard.md`): every project's work that waits on you, with
- * a brief, merge confidence and risk, and the action that moves each item on.
+ * The Dashboard (`docs/codeharden-dashboard.md`). On a server that runs with the Fake provider
+ * (development and the Dev preview only, `devPreview`), a banner offers demo data, and this
+ * browser may show the seeded scenario instead; everywhere else it is the real page.
  */
 export function DashboardPage() {
+  const { data } = useDashboardRollup();
+  const dev = data?.devPreview === true;
+  const demo = useDashboardDemo();
+  useEffect(() => {
+    if (dev && demoAskedInUrl()) demo.set(true);
+  }, [dev, demo.set]);
+  if (dev && demo.on) {
+    return (
+      <Suspense fallback={<Skeleton className="m-4 h-40" />}>
+        <DemoView onExit={() => demo.set(false)} />
+      </Suspense>
+    );
+  }
+  return (
+    <DashboardView
+      top={
+        dev ? (
+          <DevBanner empty={(data?.projects.length ?? 0) === 0} onShow={() => demo.set(true)} />
+        ) : null
+      }
+    />
+  );
+}
+
+/**
+ * The Dev preview's banner: shown only when the server runs with the Fake provider. It says
+ * "no real work here yet" only when that is true: a preview's home can hold projects.
+ */
+function DevBanner({ empty, onShow }: { empty: boolean; onShow: () => void }) {
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 border-b border-primary/40 bg-primary/10 px-4 py-2 text-sm"
+      role="note"
+      data-testid="dashboard-dev-banner"
+    >
+      <span className="font-medium">
+        {empty ? "Development preview: no real work here yet." : "Development preview."}
+      </span>
+      <Button size="xs" onClick={onShow}>
+        Show demo data
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * The page itself, over whichever client it is given (the server's, or the demo's in-browser
+ * one): every project's work that waits on you, with a brief, merge confidence and risk, and the
+ * action that moves each item on. `top` is a bar shown above everything (the Dev preview's).
+ */
+export function DashboardView({ top = null }: { top?: React.ReactNode }) {
   const { data, error, isLoading, refetch } = useDashboardRollup();
   const v = useDashboardView();
   const navigate = useNavigate();
@@ -264,6 +320,7 @@ export function DashboardPage() {
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto bg-card" data-testid="dashboard-page">
+        {top}
         {data && !data.storage.ok && (
           <p
             className="border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-2 text-xs"

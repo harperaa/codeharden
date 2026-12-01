@@ -19,8 +19,7 @@ import { startFactoryDemo } from "./factory-demo";
 import { mockFeatureApis } from "./feature-apis";
 import { makeSession } from "./fixtures/helpers";
 import { setupChecks } from "./fixtures/ops";
-import { mockDashboardApi } from "./harden-dashboard";
-import { dashboardScenario, dashboardVariantFromUrl } from "./harden-dashboard-scenario";
+import { lazyMockDashboardApi } from "./harden-dashboard-lazy";
 import { MOCK_SANDBOXED_SESSION, mockHardenSandboxesApi } from "./harden-sandboxes";
 import { mockInboxBulkApi } from "./inbox-bulk";
 import { type Script, scriptedTurn, uid } from "./live";
@@ -103,7 +102,7 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
     kind: "mock",
     secureFoundation: mockSecureFoundationApi(),
     hardenSandboxes: mockHardenSandboxesApi(world),
-    dashboard: mockDashboardApi(dashboardScenario(dashboardVariantFromUrl())),
+    dashboard: lazyMockDashboardApi(),
     devPreview: mockDevPreviewApi({
       projectOf: (sessionId) =>
         world.snapshot.sessions.find((s) => s.id === sessionId)?.projectId ?? null,

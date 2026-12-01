@@ -466,7 +466,7 @@ const CALL_SITES = [
   ["apps/web/src/router.tsx", "the Dashboard page, as a lazy route", /import\("@\/components\/harden\/dashboard\/page"\)/, /path: "\/dashboard", component: DashboardPage/],
   ["apps/web/src/lib/api/client.ts", "the web client has the Dashboard's calls", holds("readonly dashboard: DashboardApi;")],
   ["apps/web/src/lib/api/http-client.ts", "the web client's Dashboard calls", /dashboard: httpDashboardApi\(http\)/],
-  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Dashboard scenario", /dashboard: mockDashboardApi\(dashboardScenario\(dashboardVariantFromUrl\(\)\)\)/],
+  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Dashboard scenario, loaded on first use (kept out of the entry's chunks)", /dashboard: lazyMockDashboardApi\(\),/],
   ["apps/server/src/harden/dashboard/actions.ts", "an upstream sync is never merged from the dashboard, and a merge pins the head and the facts shown", /"sync_no_merge"/, /"head_changed"/, /"state_changed"/, /"merge_blocked"/],
   // --- A new project's scheduled starter automations: staggered start times, set where upstream creates the starter set
   ["apps/server/src/services/automations/definitions.ts", "a new starter automation is created with the next free start time among the active projects' copies (as part of its creation, not as an edit)", /const trigger = staggeredStarterTrigger\(template, project, this\.deps\.projects\.list\(\), /, /this\.create\(\{ templateId: template\.id, projectId, enabled: enable, trigger \}, \{ id \}\)/],

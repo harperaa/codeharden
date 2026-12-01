@@ -72,6 +72,11 @@ export interface DashboardDeps {
    * null when sandboxes aren't running in this server.
    */
   sandboxes(): Promise<DashboardSandboxView | null>;
+  /**
+   * Whether the server runs with the scripted Fake provider (`enableFakeProvider`: development,
+   * tests and the Dev preview, never a normal install). The page offers demo data only then.
+   */
+  fakeProvider(): boolean;
   /** The actions, each the same function the existing route calls. */
   act: DashboardActPort;
   /** The dashboard's own file under the home. */

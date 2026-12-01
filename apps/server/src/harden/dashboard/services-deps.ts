@@ -17,6 +17,7 @@ import { recoverable } from "../../services/factory/recover";
 import { specPending } from "../../services/factory/spec-approval";
 import { ACTIVE_STAGES, OWNED_STAGES, VIEW_ITEMS } from "../../services/factory/store";
 import { retryRunFailed } from "../../services/inbox-retry";
+import { HardenSandboxService } from "../sandboxes/wrapper";
 import type {
   DashboardDeps,
   DashboardFactoryView,
@@ -147,6 +148,8 @@ export function servicesDeps(s: AppServices): DashboardDeps {
     modelAvailable: () => s.runner.isConnected() && s.runner.providers().length > 0,
     historyEvents: (afterSeq, limit) => historyRows(s, afterSeq, limit),
     sandboxes: () => sandboxView(s),
+    // The server's own `enableFakeProvider`, as the sandboxes were given it at start.
+    fakeProvider: () => s.sandboxes instanceof HardenSandboxService && s.sandboxes.fake,
     act: {
       merge: async (projectId, number, sha) =>
         s.github.mergePr(githubPrId(projectId, number), { method: "squash", sha }),

@@ -93,6 +93,8 @@ describe("/api/harden/dashboard", () => {
     expect(rollup.items.find((i) => i.id === "pr:p1:61")?.kind).toBe("sync_pull_request");
     // No model and no GitHub sign-in here: briefs come from the facts, authors aren't trusted.
     expect(rollup.summaries.model).toBe("none");
+    // A server without the Fake provider never offers the dev preview's demo data.
+    expect(rollup.devPreview).toBeUndefined();
     expect(
       rollup.items.find((i) => i.id === "pr:p1:12")?.assessment.confidence?.caps,
     ).toContainEqual(expect.objectContaining({ id: "untrusted" }));
