@@ -216,11 +216,28 @@ describe("fetching the notes", () => {
   });
 
   it("never turns an unreachable changelog into an error", async () => {
-    const { fetch } = stubFetch({ [AT_TAG]: "offline", [ON_BRANCH]: "offline", [API]: "offline" });
+    const { fetch, calls } = stubFetch({
+      [AT_TAG]: "offline",
+      [ON_BRANCH]: "offline",
+      [API]: "offline",
+    });
     const notes = await fetchHardenReleaseNotes("2026.1201.1514", "2026.1124.2205", {}, fetch);
     expect(notes.body).toBeNull();
     expect(notes.releases).toBeUndefined();
     expect(notes.url).toBe("https://github.com/harperaa/codeharden/releases/tag/v2026.1201.1514");
+    // Each host is asked once: the branch's changelog isn't asked for a second time.
+    expect(calls).toEqual([AT_TAG, ON_BRANCH, API]);
+  });
+
+  it("keeps a version's own notes when there is no list (the running version asked for)", async () => {
+    const { fetch, calls } = stubFetch({ [AT_TAG]: { status: 200, body: CHANGELOG } });
+    const notes = await fetchHardenReleaseNotes("2026.1201.1514", "2026.1201.1514", {}, fetch);
+    expect(notes).toEqual({
+      version: "2026.1201.1514",
+      body: "### codeharden\n- fix(desktop): more time to start",
+      url: "https://github.com/harperaa/codeharden/releases/tag/v2026.1201.1514",
+    });
+    expect(calls).toEqual([AT_TAG, ON_BRANCH]);
   });
 
   it("skips the list when the test override turns the changelog off", async () => {
