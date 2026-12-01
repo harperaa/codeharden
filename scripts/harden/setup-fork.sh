@@ -352,7 +352,7 @@ echo "Desktop installers"
 release_code_doc='docs/codeharden-desktop-release.md, "The release code"'
 if [ "$(variable RELEASE_APPROVAL)" = "none" ]; then
   ok "RELEASE_APPROVAL is none: a run that nobody approves needs no release code"
-elif names=$(gh api "repos/${repo}/environments/release/secrets" --jq '.secrets[].name' 2> "$err_file"); then
+elif names=$(gh api --paginate "repos/${repo}/environments/release/secrets" --jq '.secrets[].name' 2> "$err_file"); then
   if printf '%s\n' "$names" | grep -qx 'RELEASE_TOTP_SECRET'; then
     ok "the environment release has the secret RELEASE_TOTP_SECRET (the release code's key)"
   else

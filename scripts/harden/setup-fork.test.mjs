@@ -241,9 +241,10 @@ describe("setup-fork.sh", () => {
     expect(found.out).toContain(
       "already set   the environment release has the secret RELEASE_TOTP_SECRET",
     );
-    // Only the names were asked for; no secret was set or read.
+    // Only the names were asked for, every page of them (GitHub lists 30 per page); no secret
+    // was set or read.
     expect(present.tools.ghCalls().filter((call) => /secret/.test(call))).toEqual([
-      "api repos/example/example-harden/environments/release/secrets --jq .secrets[].name",
+      "api --paginate repos/example/example-harden/environments/release/secrets --jq .secrets[].name",
     ]);
 
     const unapproved = world({ "release-secrets": "", vars: { RELEASE_APPROVAL: "none" } });
