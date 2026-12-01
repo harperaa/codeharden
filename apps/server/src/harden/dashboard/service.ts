@@ -1,6 +1,5 @@
 import {
   DASHBOARD_LINE_ISSUES_MAX,
-  DASHBOARD_LOCAL_ONLY_ACTIONS,
   DASHBOARD_NO_PROJECT,
   DASHBOARD_NO_PROJECT_NAME,
   type DashboardActionRequest,
@@ -29,7 +28,14 @@ import { type PrFacts, prFacts } from "./facts";
 import { filesKey } from "./files";
 import { DashboardTrend, trendCounts } from "./history";
 import { otherShape, prShape } from "./items";
-import { isSyncDecisionQuestion, type QuestionInfo, questionOf } from "./questions";
+import type { HoldState } from "./merge-rule";
+import {
+  isSyncDecisionQuestion,
+  namesPullRequest,
+  type QuestionInfo,
+  questionOf,
+} from "./questions";
+import { forRemote, holdReader, offerLine } from "./rollup-parts";
 import { collectDrafts, type Draft } from "./sources";
 import { DashboardStore } from "./store";
 
@@ -47,6 +53,8 @@ export class DashboardService {
   readonly store: DashboardStore;
   readonly assessor: Assessor;
   readonly trend: DashboardTrend;
+  /** Actions on their way, by the whole request and device kind (`act`). */
+  private readonly inFlight = new Map<string, Promise<DashboardActionResult>>();
 
   constructor(
     private readonly deps: DashboardDeps,
@@ -65,6 +73,7 @@ export class DashboardService {
   async rollup(opts: { assess?: boolean; remote?: boolean } = {}): Promise<DashboardRollup> {
     const assessNow = opts.assess !== false;
     // The waits come first, so every read below is of the same moment.
+    let sandboxesFailed = false;
     const [viewer, sandboxes] = await Promise.all([
       this.deps.viewerLogin().catch(() => null),
       // Asked inside a promise, so even a reader that throws at once only loses these rows.
@@ -72,6 +81,7 @@ export class DashboardService {
         .then(() => this.deps.sandboxes())
         .catch((error: unknown) => {
           this.deps.log(`sandboxes' records unavailable: ${(error as Error).message}`);
+          sandboxesFailed = true;
           return null;
         }),
     ]);
@@ -88,7 +98,7 @@ export class DashboardService {
       }
     }
     const issues = new Map(projects.map((p) => [p.id, this.deps.openIssues(p.id)]));
-    const held = new Set((sandboxes?.holds ?? []).map((h) => h.sessionId));
+    const held = holdReader(sandboxes, sandboxesFailed);
     const drafts = collectDrafts({ deps: this.deps, projects: byId, factory, sandboxes });
     const questions = new Map(drafts.map((d) => [d.key, this.questionFor(d)]));
     const owners = new Map<string, Owner>(projects.map((p) => [p.id, { id: p.id, name: p.name }]));
@@ -158,14 +168,30 @@ export class DashboardService {
     );
   }
 
+  /**
+   * Carry out one action. The same action on the same item while one is on its way isn't run a
+   * second time: it gets the first one's answer (a second click after a merge never shows an
+   * error for a merge that went through).
+   */
   async act(req: DashboardActionRequest, remote: boolean): Promise<DashboardActionResult> {
-    const { items } = await this.rollup({ assess: false });
-    return runAction(
-      this.deps.act,
-      items.find((i) => i.id === req.itemId),
-      req,
-      remote,
-    );
+    const key = JSON.stringify([req, remote]);
+    const running = this.inFlight.get(key);
+    if (running) return running;
+    const run = (async () => {
+      const { items } = await this.rollup({ assess: false });
+      return runAction(
+        this.deps.act,
+        items.find((i) => i.id === req.itemId),
+        req,
+        remote,
+      );
+    })();
+    this.inFlight.set(key, run);
+    try {
+      return await run;
+    } finally {
+      this.inFlight.delete(key);
+    }
   }
 
   /** Write a brief again: one item's, or every item's. */
@@ -204,7 +230,7 @@ export class DashboardService {
     questions: Map<string, QuestionInfo>,
     drafts: Draft[],
     assessNow: boolean,
-    heldSessions: ReadonlySet<string>,
+    holdOf: (sessionId: string | null) => HoldState,
   ): DashboardItem | null {
     const isPr = from.kind === "pull_request" || from.kind === "sync_pull_request";
     let draft = from;
@@ -230,6 +256,18 @@ export class DashboardService {
         trusted: trustedLogins({ trustedAuthors: view.trustedAuthors }, viewer),
         now: this.deps.now(),
       });
+      if (head && assessNow) {
+        const job = {
+          key: filesKey(project.id, draft.pr.number, head),
+          projectId: project.id,
+          number: draft.pr.number,
+          head,
+        };
+        // Read, but its labels or sync status text couldn't be: asked again (it may be a sync).
+        if (files && !facts.labelsRead) this.assessor.wantLabels(job);
+        // GitHub works out mergeability when the pull request is asked for: ask again.
+        if (draft.pr.mergeable === "unknown") this.assessor.wantMergeability(job);
+      }
       // A label or the sync rule's own status can mark a sync on any branch: never a plain merge.
       if (facts.sync && draft.kind !== "sync_pull_request") {
         draft = { ...draft, kind: "sync_pull_request" };
@@ -251,7 +289,7 @@ export class DashboardService {
               q !== null &&
               q !== undefined &&
               isSyncDecisionQuestion(q.text) &&
-              new RegExp(`#${number}\\b`).test(q.text)
+              namesPullRequest(q.text, number)
             );
           })?.inbox?.id ?? null)
         : null;
@@ -261,7 +299,7 @@ export class DashboardService {
           facts,
           number !== null && view.activePrs.has(number),
           syncQuestion,
-          draft.sessionId !== null && heldSessions.has(draft.sessionId),
+          holdOf(draft.sessionId ?? draft.pr?.sessionId ?? null),
         )
       : otherShape(draft, question, recommendation, approval);
     const id = draft.key;
@@ -272,9 +310,7 @@ export class DashboardService {
       question,
       project: project.name,
       need: shape.need,
-      note: shape.note ?? null,
-      needsYou: shape.needsYou,
-      priority: shape.priority,
+      note: offerLine(shape),
     });
     const hash = contentHash(input, head);
     const stored = this.store.assessment(id);
@@ -318,6 +354,8 @@ export class DashboardService {
       ...(shape.mergeAcknowledgements?.length
         ? { mergeAcknowledgements: shape.mergeAcknowledgements }
         : {}),
+      // Its files are still to be read for this head: the row says so, not a stuck "on its way".
+      ...(filesComing ? { filesReading: { lastReadAt: this.assessor.lastFilesRead() } } : {}),
       refs: {
         inboxItemId: draft.inbox?.id ?? null,
         factoryItemId: draft.factory?.itemId ?? null,
@@ -366,22 +404,4 @@ export class DashboardService {
       }));
     return { projectId: project.id, name: project.name, stats, issues };
   }
-}
-
-/**
- * An item as another device gets it: actions this computer keeps (`DASHBOARD_LOCAL_ONLY_ACTIONS`)
- * are left out, and the row says where they are.
- */
-function forRemote(item: DashboardItem): DashboardItem {
-  const local = item.actions.filter((a) => DASHBOARD_LOCAL_ONLY_ACTIONS.includes(a.kind));
-  if (local.length === 0) return item;
-  const kept = item.actions.filter((a) => !DASHBOARD_LOCAL_ONLY_ACTIONS.includes(a.kind));
-  const primary = kept.some((a) => a.primary);
-  const actions = kept.map((a, i) => ({ ...a, primary: primary ? a.primary : i === 0 }));
-  const names = local.map((a) => a.label).join(", ");
-  return {
-    ...item,
-    actions,
-    note: `${names} is done on the computer running the app, not from this device.`,
-  };
 }

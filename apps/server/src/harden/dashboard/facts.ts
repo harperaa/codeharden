@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
+  DASHBOARD_ACK_PATHS_MAX,
   type DashboardItemState,
+  type DashboardMergeAck,
   type DashboardPrFacts,
   type GithubCheck,
   type GithubPr,
@@ -8,7 +10,8 @@ import {
 } from "@codeden/contracts";
 import { hasWriteAccess, isTrustedAuthor } from "../../services/factory/trust";
 import type { DashboardFactoryView } from "./deps";
-import { protectedPaths, sensitiveAreas, testShape } from "./sensitive";
+import { mergeAcknowledgements } from "./merge-rule";
+import { protectedPaths, sensitiveAreaPaths, testShape } from "./sensitive";
 import type { StoredFiles } from "./store";
 
 /**
@@ -29,8 +32,19 @@ export interface PrFacts {
   approvedByOthersOnly: boolean;
   /** The changed files were read for this head. */
   filesRead: boolean;
+  /**
+   * Its labels, and the "Sync quarantine" status's text when it has that status, were read for
+   * this head: until then it can't be told it isn't an upstream sync.
+   */
+  labelsRead: boolean;
   /** More paths than were kept: a protected path past the cut can't be ruled out. */
   truncated: boolean;
+  /** How many protected paths it changes (`shown.protectedPaths` lists the first 200). */
+  protectedCount: number;
+  /** Each sensitive area it touches, with how many files and the first 200 (redacted). */
+  areaPaths: Array<{ label: string; count: number; paths: string[] }>;
+  /** What a merge asks the person to acknowledge (`merge-rule.ts`), part of the fingerprint. */
+  acks: DashboardMergeAck[];
   /** More than 50 files, or more paths than were kept. */
   manyFiles: boolean;
   tests: number;
@@ -49,17 +63,27 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const SYNC_QUARANTINE_CHECK = "Sync quarantine";
 
 /**
+ * The sync rule's own words for a pull request that brings no upstream commit
+ * (`scripts/harden/sync-cooldown.sh`: "No new upstream commits: the quarantine does not apply.").
+ * Any other text on the "Sync quarantine" status means the quarantine applies to it.
+ */
+const QUARANTINE_DOES_NOT_APPLY = /\bdoes not apply\b/i;
+
+/**
  * Is this an upstream-sync pull request? Any of: a `sync/` head branch, a title naming an
- * upstream sync, a `sync-*` label (read with the head's files), or the "Sync quarantine" status
- * reporting anything but a pass (the rule applies to it and isn't met). The rule covers every
- * pull request that brings upstream commits, whatever its branch is called.
+ * upstream sync, a `sync-*` label (read with the head's files), the "Sync quarantine" status's
+ * text saying the quarantine applies (pass or fail: it brings upstream commits), or that status
+ * reporting anything but a pass. The rule covers every pull request that brings upstream
+ * commits, whatever its branch is called.
  */
 export function isSyncPr(
   pr: Pick<GithubPr, "headBranch" | "title"> & { checks?: { checks: GithubCheck[] } },
   labels: readonly string[] = [],
+  quarantine: string | null = null,
 ): boolean {
   if (pr.headBranch.startsWith("sync/") || /\bupstream[- ]sync\b/i.test(pr.title)) return true;
   if (labels.some((l) => l.toLowerCase().startsWith("sync-"))) return true;
+  if (quarantine !== null && !QUARANTINE_DOES_NOT_APPLY.test(quarantine)) return true;
   return (pr.checks?.checks ?? []).some(
     (c) =>
       c.name === SYNC_QUARANTINE_CHECK &&
@@ -112,12 +136,28 @@ function latestVerdicts(pr: GithubPr): GithubPr["reviews"] {
 /** Text others wrote (a branch, a login, a check's name), as the page may show it. */
 const shownText = (text: string, max = 200) => redactSecrets(text).slice(0, max);
 
+/** What else a merge is decided on, beyond what the page shows as counts. */
+export interface FingerprintExtra {
+  /** The names of the checks that passed, and of those skipped or neutral, sorted. */
+  passingChecks: string[];
+  skippedChecks: string[];
+  /** Who approved (logins, lowercased, sorted): only their hash leaves the server. */
+  approvers: string[];
+  /** Every reason to acknowledge, with its words and lists. */
+  acks: DashboardMergeAck[];
+}
+
 /**
- * What a merge is decided on, hashed: the head, the checks as counted, the failing checks, the
- * review state and approvals, and mergeability. The scores are made for this head (`head`), so
- * the same hash means the person saw the same facts and scores' basis.
+ * What a merge is decided on, hashed: the head, the checks as counted and by name, the review
+ * state and who approved, mergeability, draft, and each reason to acknowledge with its specifics.
+ * The scores are made for this head (`head`), so the same hash means the person saw the same
+ * facts, the same reasons and the scores' basis: "lint passed, test skipped" and the other way
+ * round differ, as do two different approvers, or a protected-path list that grew.
  */
-export function prFingerprint(s: Omit<DashboardPrFacts, "fingerprint">): string {
+export function prFingerprint(
+  s: Omit<DashboardPrFacts, "fingerprint">,
+  extra: FingerprintExtra = { passingChecks: [], skippedChecks: [], approvers: [], acks: [] },
+): string {
   const basis = [
     s.headSha,
     s.checks.total,
@@ -126,10 +166,14 @@ export function prFingerprint(s: Omit<DashboardPrFacts, "fingerprint">): string 
     s.checks.pending,
     s.checks.skipped ?? 0,
     s.failingChecks,
+    extra.passingChecks,
+    extra.skippedChecks,
     s.reviewDecision,
     s.approvals,
+    extra.approvers,
     s.mergeable,
     s.draft,
+    extra.acks.map((a) => [a.id, a.reason, a.confirm, a.lists ?? []]),
   ];
   return createHash("sha256").update(JSON.stringify(basis)).digest("hex").slice(0, 32);
 }
@@ -143,14 +187,25 @@ export function prFacts(input: {
 }): PrFacts {
   const { pr, files, factory, now } = input;
   const verdicts = latestVerdicts(pr);
-  const approvals = verdicts.filter(
+  const approvers = verdicts.filter(
     (r) => r.state === "approved" && hasWriteAccess(r.authorAssociation),
-  ).length;
+  );
+  const approvals = approvers.length;
   const anyApproval = verdicts.some((r) => r.state === "approved");
   const paths = files?.paths ?? [];
-  const sensitive = files ? sensitiveAreas(paths) : [];
+  const areas = files ? sensitiveAreaPaths(paths) : [];
+  const sensitive = areas.map((a) => a.label);
   const protectedHits = files ? protectedPaths(paths, factory.protectedPaths) : [];
   const shape = testShape(paths);
+  // Labels and the sync status's words, read with the files. A head whose checks show the
+  // "Sync quarantine" status without its words read yet (the status came after the read) isn't
+  // known yet either.
+  const quarantineShown = pr.checks.checks.some((c) => c.name === SYNC_QUARANTINE_CHECK);
+  const labelsRead =
+    files !== null &&
+    files.labels !== undefined &&
+    files.quarantine !== undefined &&
+    !(quarantineShown && files.quarantine === null);
   const opened = pr.createdAt ? Date.parse(pr.createdAt) : null;
   const shown: Omit<DashboardPrFacts, "fingerprint"> = {
     number: pr.number,
@@ -172,17 +227,25 @@ export function prFacts(input: {
     deletions: files?.deletions ?? null,
     changedFiles: files?.changedFiles ?? null,
     sensitive,
-    protectedPaths: protectedHits.slice(0, 10).map((p) => shownText(p, 300)),
+    protectedPaths: protectedHits.slice(0, DASHBOARD_ACK_PATHS_MAX).map((p) => shownText(p, 300)),
     openedAt: pr.createdAt,
   };
-  return {
-    shown: { ...shown, fingerprint: prFingerprint(shown) },
-    sync: isSyncPr(pr, files?.labels ?? []),
+  const facts: PrFacts = {
+    shown: { ...shown, fingerprint: "" },
+    sync: isSyncPr(pr, files?.labels ?? [], files?.quarantine ?? null),
     held: pr.linkedIssues.some((n) => factory.heldIssueNumbers.has(n)),
     trustedAuthor: isTrustedAuthor(pr.author, input.trusted),
     approvedByOthersOnly: anyApproval && approvals === 0,
     filesRead: files !== null,
+    labelsRead,
     truncated: files?.truncated ?? false,
+    protectedCount: protectedHits.length,
+    areaPaths: areas.map((a) => ({
+      label: a.label,
+      count: a.paths.length,
+      paths: a.paths.slice(0, DASHBOARD_ACK_PATHS_MAX).map((p) => shownText(p, 300)),
+    })),
+    acks: [],
     manyFiles: (files?.changedFiles ?? 0) > 50 || (files?.truncated ?? false),
     tests: shape.tests,
     source: shape.source,
@@ -192,6 +255,28 @@ export function prFacts(input: {
     ageDays: opened === null ? null : Math.max(0, (now.getTime() - opened) / DAY_MS),
     staleDays: Math.max(0, (now.getTime() - Date.parse(pr.updatedAt)) / DAY_MS),
   };
+  // The reasons to acknowledge come from these facts alone, and go into the fingerprint with
+  // their words and lists: a reason that changes at the same head changes what was seen.
+  facts.acks = mergeAcknowledgements(facts);
+  const named = (pick: (c: GithubCheck) => boolean) =>
+    pr.checks.checks
+      .filter(pick)
+      .map((c) => c.name)
+      .sort();
+  const fingerprint = prFingerprint(shown, {
+    passingChecks: named((c) => c.status === "completed" && c.conclusion === "success"),
+    skippedChecks: named(
+      (c) =>
+        c.status === "completed" &&
+        c.conclusion !== null &&
+        c.conclusion !== "success" &&
+        !FAILED.has(c.conclusion),
+    ),
+    approvers: approvers.map((r) => (r.author ?? r.id).toLowerCase()).sort(),
+    acks: facts.acks,
+  });
+  facts.shown = { ...shown, fingerprint };
+  return facts;
 }
 
 /** Where a pull request stands, most pressing first. */

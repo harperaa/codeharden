@@ -10,8 +10,11 @@
  *
  * Run: `DASHBOARD_PREVIEW_HOME=.codeden-dev/dashboard-preview pnpm exec tsx scripts/harden/dashboard-preview/server.ts`,
  * then Vite with `CODEDEN_SERVER_URL=http://127.0.0.1:4391 CODEDEN_HOME=<same home>`.
+ * `DASHBOARD_PREVIEW_PROJECTS=3` or `8` adds local projects up to that many, each with 30 days of
+ * trend history (written into a fresh home's Dashboard file only), to see the trend's lines and
+ * "Others".
  */
-import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { ensureHome } from "../../../apps/server/src/paths";
 import { startServer } from "../../../apps/server/src/server";
@@ -57,7 +60,69 @@ if (realInside === "" || realInside.startsWith("..")) {
   throw new Error(`The preview home resolves outside ${allowed}; refusing ${home}.`);
 }
 
+/** How many projects the walk has: the two seeded below, or 3 or 8 with local ones added. */
+const projectCount = Math.max(2, Math.min(8, Number(process.env.DASHBOARD_PREVIEW_PROJECTS ?? 2)));
+const extraProjects = Array.from({ length: projectCount - 2 }, (_, i) => ({
+  id: `p-extra-${i + 1}`,
+  name: `extra-${i + 1}`,
+}));
+const allProjectIds = ["p-widgets", "p-notes", ...extraProjects.map((p) => p.id)];
+
+// 30 days of trend history for every project, in a fresh home's Dashboard file only: each day a
+// stored snapshot (which the trend takes over a derived day), a gentle wave per project.
+const dashboardFile = join(home, "harden-dashboard.json");
+if (!existsSync(dashboardFile)) {
+  const day = (ago: number) => {
+    const d = new Date(Date.now() - ago * 86_400_000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const snapshots = allProjectIds.flatMap((projectId, pi) =>
+    Array.from({ length: 29 }, (_, k) => {
+      const ago = 29 - k;
+      const wave = (n: number) => Math.max(0, Math.round(n + Math.sin((k + pi * 3) / 4) * n * 0.6));
+      return {
+        day: day(ago),
+        projectId,
+        at: new Date(Date.now() - ago * 86_400_000).toISOString(),
+        counts: {
+          openPrs: wave(3 + pi),
+          issues: wave(4 + (pi % 3)),
+          blockers: wave(1),
+          questions: wave(1 + (pi % 2)),
+          approvals: wave(pi % 2),
+        },
+      };
+    }),
+  );
+  writeFileSync(dashboardFile, JSON.stringify({ version: 1, snapshots }, null, 2), { mode: 0o600 });
+}
+
 const gh = new FakeGithub();
+/**
+ * The two reads the Dashboard makes with a head's files that the scripted GitHub doesn't answer:
+ * a pull request's labels and the head's commit statuses (no "Sync quarantine" here). Without
+ * them every pull request would wait for its labels, as it should when a read fails.
+ */
+const json = (data: unknown) =>
+  new Response(JSON.stringify(data), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+const previewFetch: typeof fetch = async (input, init) => {
+  const url = new URL(
+    typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+  );
+  const path = decodeURIComponent(url.pathname);
+  if ((init?.method ?? "GET").toUpperCase() === "GET") {
+    const labels = path.match(/^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/labels$/);
+    if (labels) {
+      return json((gh.issues.get(Number(labels[1]))?.labels ?? []).map((name) => ({ name })));
+    }
+    // The scripted GitHub's head ids carry the branch name, slashes and all.
+    if (/^\/repos\/[^/]+\/[^/]+\/commits\/.+\/statuses$/.test(path)) return json([]);
+  }
+  return gh.fetch(input, init);
+};
 /** No CLI exists here; `gh auth token` gives the scripted GitHub's test token. */
 const exec: Exec = async (command, args) =>
   command === "gh" && args[0] === "auth"
@@ -132,6 +197,30 @@ gh.addPr(
     ],
   },
 );
+// Green, approved, mergeable: Merge is offered behind two acknowledgements, a sensitive path
+// (the webhook signing key) and an author who isn't trusted.
+gh.addPr(
+  "feat/webhook-retries",
+  { title: "Retry webhook deliveries with backoff", author: "new-contributor" },
+  {
+    checks: [ok("lint"), ok("test"), ok("build")],
+    reviews: [
+      {
+        id: "r3",
+        author: "lead",
+        authorAssociation: "COLLABORATOR",
+        state: "APPROVED",
+        body: "",
+        submittedAt: at(1),
+      },
+    ],
+    files: [
+      { filename: "src/webhooks/retry.ts", status: "added", additions: 96, deletions: 0 },
+      { filename: "src/auth/webhook-signing.ts", status: "modified", additions: 8, deletions: 3 },
+      { filename: "test/webhooks/retry.test.ts", status: "added", additions: 120, deletions: 0 },
+    ],
+  },
+);
 gh.addPr(
   "chore/token-cache",
   { title: "Rework the token cache", author: "octo" },
@@ -152,7 +241,7 @@ const server = await startServer({
   secrets: "memory",
   checkSetupOnStart: false,
   exec,
-  github: { fetch: gh.fetch, baseUrl: "https://api.github.test", sync: true },
+  github: { fetch: previewFetch, baseUrl: "https://api.github.test", sync: true },
   allowedOrigins: [`http://localhost:${webPort}`, `http://127.0.0.1:${webPort}`],
   log: (m) => console.log(`[dashboard-preview] ${m}`),
 });
@@ -241,6 +330,16 @@ if (!known.has("p-widgets")) {
     }),
     inbox("s-setup", { kind: "setup_change", title: "The project's setup commands changed" }),
   ]);
+}
+const added = extraProjects.filter((p) => !known.has(p.id));
+if (added.length) {
+  server.store.append(
+    added.map((p) => ({
+      type: "project.created",
+      sessionId: null,
+      payload: { project: project(p.id, p.name, false) },
+    })),
+  );
 }
 void fetch(`${server.url}/api/projects/p-widgets/github/sync`, {
   method: "POST",

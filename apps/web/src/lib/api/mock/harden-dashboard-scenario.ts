@@ -159,6 +159,7 @@ function largeItems(projects: typeof PROJECTS): DashboardItem[] {
         ],
         source: "facts",
         actions: n % 3 === 0 ? ["open"] : ["merge", "open"],
+        ...(n % 3 === 0 ? { rowNote: "Merge isn't offered here: a check failed." } : {}),
         ageH: 2 + n,
       }),
     ),

@@ -2,7 +2,7 @@ import { DASHBOARD_NO_PROJECT, type DashboardProjectLine } from "@codeden/contra
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { LINE_STATS, STAT_LABELS, STAT_ONE } from "./logic";
+import { LINE_STATS, STAT_HINTS, STAT_LABELS, STAT_ONE } from "./logic";
 import type { DashboardStatFilter } from "./view-state";
 
 const BAD: ReadonlySet<DashboardStatFilter> = new Set(["failing", "failures", "blockers"]);
@@ -51,10 +51,17 @@ export function ProjectLine({
           )}
         />
         <span className="truncate text-sm font-semibold">{line.name}</span>
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {shown === total ? "" : `${shown} of `}
-          {total} item{total === 1 ? "" : "s"}
-          {s.needsYou > 0 ? `, ${s.needsYou} need${s.needsYou === 1 ? "s" : ""} you` : ""}
+        <span className="text-xs text-muted-foreground tabular-nums" data-testid="line-count">
+          {stat === "issues" ? (
+            // The figure lists issues, not items: count what is shown.
+            `${s.issues} open issue${s.issues === 1 ? "" : "s"}`
+          ) : (
+            <>
+              {shown === total ? "" : `${shown} of `}
+              {total} item{total === 1 ? "" : "s"}
+              {s.needsYou > 0 ? `, ${s.needsYou} need${s.needsYou === 1 ? "s" : ""} you` : ""}
+            </>
+          )}
         </span>
       </button>
       <fieldset className="m-0 flex min-w-0 flex-wrap items-center gap-1 border-0 p-0">
@@ -84,11 +91,11 @@ export function ProjectLine({
               aria-pressed={on}
               onClick={() => onStat(key)}
               disabled={value === 0 && !on}
-              title={
+              title={`${STAT_HINTS[key] ? `${STAT_HINTS[key]} ` : ""}${
                 on
-                  ? "Show all of this project's items"
-                  : `Show only ${STAT_LABELS[key].toLowerCase()}`
-              }
+                  ? "Click to show all of this project's items."
+                  : `Click to show only ${STAT_LABELS[key].toLowerCase()}.`
+              }`}
               className={cn(
                 "inline-flex h-6 items-center gap-1 rounded-md border px-1.5 text-xs tabular-nums transition-colors",
                 on

@@ -14,6 +14,7 @@ import {
   GitPullRequest,
   Link2,
   ListFilter,
+  Loader2,
   type LucideIcon,
   MessageCircleQuestion,
   OctagonAlert,
@@ -32,7 +33,7 @@ import {
 import { cn } from "@/lib/utils";
 import { ScoreGauge } from "./gauge";
 import { ItemDetails } from "./item-details";
-import { ageLabel, KIND_LABELS, STATE_LABELS } from "./logic";
+import { ageLabel, KIND_LABELS, readingLabel, STATE_LABELS } from "./logic";
 
 const ICONS: Record<DashboardItemKind, LucideIcon> = {
   pull_request: GitPullRequest,
@@ -147,8 +148,9 @@ export function ItemRow({
   busy: boolean;
 }) {
   const Icon = ICONS[item.kind];
+  const reading = item.filesReading ?? null;
   const primary = item.actions.find((a) => a.primary);
-  const others = item.actions.filter((a) => !a.primary);
+  const others = reading ? item.actions : item.actions.filter((a) => !a.primary);
   const detailsId = `dashboard-item-${item.id.replace(/[^a-zA-Z0-9-]/g, "-")}`;
   return (
     <li
@@ -189,12 +191,23 @@ export function ItemRow({
               </span>
               {item.need && <span className="truncate">{item.need}</span>}
               <Chips item={item} />
-              {item.pending && <span className="text-2xs italic">brief on its way…</span>}
+              {item.pending && !reading && (
+                <span className="text-2xs italic">brief on its way…</span>
+              )}
             </span>
-            {item.note && (
-              <span className="mt-0.5 block text-xs text-muted-foreground" data-testid="row-note">
-                {item.note}
+            {reading ? (
+              <span
+                className="mt-0.5 block text-xs text-muted-foreground"
+                data-testid="row-reading"
+              >
+                {readingLabel(reading.lastReadAt, now)}
               </span>
+            ) : (
+              item.note && (
+                <span className="mt-0.5 block text-xs text-muted-foreground" data-testid="row-note">
+                  {item.note}
+                </span>
+              )
             )}
           </span>
         </button>
@@ -213,7 +226,19 @@ export function ItemRow({
           </div>
         )}
         <div className="ml-auto flex w-[164px] shrink-0 items-center justify-end gap-1">
-          {primary && (
+          {/* Its files are being read: what it offers isn't decided yet, so no button that
+              might change under the pointer; Open stays in the menu. */}
+          {reading ? (
+            <span
+              className="flex items-center gap-1.5 text-xs text-muted-foreground"
+              role="status"
+              data-testid="reading-files"
+            >
+              <Loader2 className="size-3.5 animate-spin" aria-hidden />
+              Reading files…
+            </span>
+          ) : null}
+          {primary && !reading && (
             <Button
               size="sm"
               variant={primary.kind === "open" || primary.kind === "answer" ? "outline" : "default"}

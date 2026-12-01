@@ -1,5 +1,6 @@
 import {
   DeleteHardenSandbox,
+  HARDEN_SECURITY_HOLD_TEXT,
   isCloudBackendId,
   type WorktreeCleanupOutcome,
 } from "@codeden/contracts";
@@ -19,15 +20,39 @@ import type { DashboardKeptSandbox, DashboardSandboxView } from "./deps";
 
 const notHere = () => new ServiceError(404, "not_found", "Sandboxes aren't available here");
 
-/** Null before the sandbox lifecycle has started and in a server without sandboxes. */
+/**
+ * Null in a server without sandboxes. Before the sandbox lifecycle has started there are no rows,
+ * but a session a cloud sandbox record names still counts as held (the holds can't be read yet).
+ */
 export async function sandboxView(s: AppServices): Promise<DashboardSandboxView | null> {
   const sandboxes = s.sandboxes;
   if (!(sandboxes instanceof HardenSandboxService)) return null;
   const holds = sandboxes.holds;
   const book = sandboxes.injection?.mustStop ?? null;
-  if (!holds && !book) return null;
-  const view = holds?.view(false);
   const records = sandboxes.records().filter((r) => !!r.sandboxRef && r.state !== "deleted");
+  const inCloud = new Set(
+    records.flatMap((r) => (isCloudBackendId(r.backend) && r.sessionId ? [r.sessionId] : [])),
+  );
+  // The sandboxes' own rule (`SecurityHolds.refusal`, which fails closed); without the holds,
+  // a session in a cloud sandbox can't be told free of one.
+  const holdState = (sessionId: string): "held" | "unreadable" | null => {
+    if (!holds) return inCloud.has(sessionId) ? "unreadable" : null;
+    const why = holds.refusal(sessionId);
+    return why === null ? null : why === HARDEN_SECURITY_HOLD_TEXT.held ? "held" : "unreadable";
+  };
+  if (!holds && !book) {
+    return {
+      holds: [],
+      holdsUnreadable: false,
+      holdState,
+      mustStop: [],
+      mustStopUnreadable: false,
+      kept: [],
+      spending: [],
+      links: [],
+    };
+  }
+  const view = holds?.view(false);
   const session = (id: string) => s.sessionRepo.find(id)?.session;
 
   const kept: DashboardKeptSandbox[] = records.flatMap((r) => {
@@ -60,6 +85,7 @@ export async function sandboxView(s: AppServices): Promise<DashboardSandboxView 
   return {
     holds: view?.holds ?? [],
     holdsUnreadable: view ? view.unreadable || view.refWatchUnreadable === true : false,
+    holdState,
     mustStop: (book?.all() ?? []).map((entry) => {
       const record = records.find(
         (r) => r.backend === entry.backend && r.sandboxRef === entry.name,

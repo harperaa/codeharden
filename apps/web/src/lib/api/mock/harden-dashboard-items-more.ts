@@ -86,6 +86,39 @@ export function moreItems(make: {
       actions: ["merge", "open"],
       ageH: 5,
     }),
+    // Just opened: its changed files wait their turn to be read, so what it offers isn't known.
+    prItem({
+      project: "p-notes",
+      number: 16,
+      title: "Add tags to notes",
+      state: "ready",
+      checks: [2, 0, 0],
+      lines: null,
+      confidence: [
+        [
+          ["checks_passed", "2 of 2 checks passed", 25],
+          ["review_approved", "Approved by someone with write access", 20],
+          ["mergeable", "Mergeable", 10],
+          ["files_unread", "Changed files not read yet", 0],
+        ],
+        0,
+        [{ id: "files_unread", label: "Changed files not read yet", limit: 50 }],
+      ],
+      risk: [[], 0, []],
+      summary: [
+        'PR #16 "Add tags to notes": 2 of 2 checks passed, it is approved. Its changed files are not read yet.',
+        "Add tags to notes.",
+        "Not known until the files are read.",
+        "Risk 20/100.",
+        "Merge confidence 50/100: 2 of 2 checks passed.",
+        "None found in the facts.",
+      ],
+      source: "facts",
+      actions: ["open"],
+      rowNote: "Merge isn't offered here: its changed files aren't read yet.",
+      reading: 40,
+      ageH: 0.2,
+    }),
     prItem({
       project: "p-billing",
       number: 79,
@@ -226,7 +259,7 @@ export function moreItems(make: {
       source: "facts",
       actions: ["open"],
       rowNote:
-        "Merge isn't offered here: no check passed, or checks still running; its changed files aren't read yet.",
+        "Merge isn't offered here: checks are still running; its changed files aren't read yet.",
       ageH: 2,
     }),
   ];

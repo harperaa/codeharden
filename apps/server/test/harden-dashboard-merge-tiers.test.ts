@@ -190,14 +190,18 @@ describe("merge: offered with an acknowledgement", () => {
     // The dialog was made while the author wasn't trusted...
     const shown = await mergeReq(12);
     expect(shown.acknowledged).toContain("untrusted_author");
-    // ...and the app's account (the author) is trusted by the click: one reason fewer.
+    // ...and the app's account (the author) is trusted by the click: one reason fewer. The
+    // reasons are part of the fingerprint, so what was seen changed.
     env.viewer = "owner";
-    expect(await code(shown)).toBe("409 acknowledge_required");
+    expect(await code(shown)).toBe("409 state_changed");
+    // The current fingerprint with the old ticks is still refused: they must be exactly the set.
+    expect(await code(await mergeReq(12, shown.acknowledged))).toBe("409 acknowledge_required");
     // The other way round: trusted when the dialog was made, untrusted by the click.
     const trusted = await mergeReq(12);
     expect(trusted.acknowledged).not.toContain("untrusted_author");
     env.viewer = null;
-    expect(await code(trusted)).toBe("409 acknowledge_required");
+    expect(await code(trusted)).toBe("409 state_changed");
+    expect(await code(await mergeReq(12, trusted.acknowledged))).toBe("409 acknowledge_required");
     expect(env.calls.filter((c) => c.name === "merge")).toEqual([]);
   });
 

@@ -176,8 +176,10 @@ describe("dashboard review fixes", () => {
     // No check ran: the missing-checks cap applies, so no Merge here at all, and the row says why.
     expect(kinds(1)).not.toContain("merge");
     expect(r.items.find((i) => i.pr?.number === 1)?.note).toMatch(/no check passed/i);
-    // Checks passed, GitHub just hasn't said: Merge stays on offer (GitHub refuses a conflict).
-    expect(kinds(2)).toContain("merge");
+    // Checks passed, GitHub just hasn't said: no Merge until it has (review 2, N5), and the row
+    // says why.
+    expect(kinds(2)).not.toContain("merge");
+    expect(r.items.find((i) => i.pr?.number === 2)?.note).toMatch(/GitHub hasn't said yet/);
     expect(r.projects[0]?.stats.ready).toBe(0);
   });
 

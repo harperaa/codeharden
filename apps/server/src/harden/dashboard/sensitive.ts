@@ -105,6 +105,16 @@ export function sensitiveAreas(paths: readonly string[]): string[] {
   ).map((area) => area.label);
 }
 
+/** Each sensitive area these paths touch, with every path in it, in the table's order. */
+export function sensitiveAreaPaths(
+  paths: readonly string[],
+): Array<{ label: string; paths: string[] }> {
+  return SENSITIVE_AREAS.flatMap((area) => {
+    const hits = paths.filter((p) => area.globs.some((g) => matchesGlob(p, g)));
+    return hits.length ? [{ label: area.label, paths: hits }] : [];
+  });
+}
+
 /** The paths that are protected: the project's `protectedPaths`, the always-protected globs, license files. */
 export function protectedPaths(
   paths: readonly string[],

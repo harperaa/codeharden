@@ -41,13 +41,24 @@ export interface DashboardDeps {
   /** The GitHub login the app uses (cached by the factory); null when unknown. */
   viewerLogin(): Promise<string | null>;
   /**
-   * A pull request's changed files at its current head (one GitHub read, cached by head), and
-   * its labels (null when they couldn't be read).
+   * A pull request's changed files at its current head (one GitHub read, cached by head), its
+   * labels (null when they couldn't be read) and the "Sync quarantine" status's text on that head
+   * (null when it has none; undefined when it couldn't be read).
    */
   prFiles(
     projectId: string,
     number: number,
-  ): Promise<{ headSha: string | null; files: GithubPrFile[]; labels: string[] | null }>;
+  ): Promise<{
+    headSha: string | null;
+    files: GithubPrFile[];
+    labels: string[] | null;
+    quarantine: string | null | undefined;
+  }>;
+  /**
+   * Read one pull request from GitHub again into the projection (`GithubService.getPrStatus`):
+   * asking is what makes GitHub work out whether it merges cleanly.
+   */
+  refreshPr(projectId: string, number: number): Promise<void>;
   /** A project's open issues from the `github_issues` projection (no GitHub call). */
   openIssues(projectId: string): GithubIssue[];
   /** A one-shot answer from the utility model; null when none answered. */
@@ -144,6 +155,12 @@ export interface DashboardSandboxView {
   holds: HardenSecurityHold[];
   /** The holds record (or the ref checks' record) can't be read: every sandbox session is held. */
   holdsUnreadable: boolean;
+  /**
+   * The sandboxes' own rule for one session (`SecurityHolds.refusal`): held, held because the
+   * records can't be read and it runs (or can't be told not to run) in a cloud sandbox, or not.
+   * Without it: held when listed, and every session counts as held while `holdsUnreadable`.
+   */
+  holdState?(sessionId: string): "held" | "unreadable" | null;
   mustStop: DashboardMustStopSandbox[];
   /** The record of sandboxes that must stop can't be read: a person repairs it on this computer. */
   mustStopUnreadable: boolean;

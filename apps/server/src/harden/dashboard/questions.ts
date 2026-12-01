@@ -29,11 +29,22 @@ const NONE: QuestionInfo = { question: null, recommendation: null, approval: nul
 
 /**
  * A question asking the owner to merge an upstream sync: answered in the inbox, never by a
- * shortcut. Wide on purpose (a reworded question still names a merge, an upstream sync and a
- * pull request number): a false match only loses the one-click answer.
+ * shortcut. Wide on purpose: any question that names a sync or upstream and a way of taking it in
+ * (merge, land, bring in, pull in, take, accept, approve), with or without a pull request number.
+ * A false match only loses the one-click answer.
  */
 export function isSyncDecisionQuestion(text: string): boolean {
-  return /\b(sync|upstream)\b/i.test(text) && /\bmerg(e|ing)\b/i.test(text) && /#\d+/.test(text);
+  return (
+    /\b(sync(s|ed|ing)?|upstream)\b/i.test(text) &&
+    /\b(merg(e|es|ed|ing)|land(s|ed|ing)?|bring(s|ing)? in|pull(s|ing)? in|tak(e|es|ing)|accept(s|ed|ing)?|approv(e|es|ed|ing))\b/i.test(
+      text,
+    )
+  );
+}
+
+/** Whether a question names pull request `number` ("#12", "PR 12", "pull request 12"). */
+export function namesPullRequest(text: string, number: number): boolean {
+  return new RegExp(`(?:#|\\b(?:pr|pull request)\\s*#?)${number}\\b`, "i").test(text);
 }
 
 const DECISION_LABELS: Record<ApprovalDecision, string> = {

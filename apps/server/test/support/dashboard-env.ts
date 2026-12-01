@@ -50,10 +50,19 @@ export interface DashboardEnv {
   mergeRefuses: boolean;
   /** What the sandboxes hold (null: no sandboxes in this server). */
   sandboxes: DashboardSandboxView | null;
+  /** The sandboxes' view throws instead of answering. */
+  sandboxesThrow: boolean;
   /** What the sandbox Delete answers (the archive rule's outcome). */
   deleteOutcome: WorktreeCleanupOutcome;
-  /** A pull request's labels, by `<project>:<number>`. */
-  labels: Map<string, string[]>;
+  /** A pull request's labels, by `<project>:<number>` (null: the read fails); none by default. */
+  labels: Map<string, string[] | null>;
+  /**
+   * The "Sync quarantine" status's text on a pull request's head, by `<project>:<number>`
+   * (undefined: the read fails); no such status by default.
+   */
+  quarantine: Map<string, string | null | undefined>;
+  /** What a re-read of a pull request (`refreshPr`) does to it; nothing by default. */
+  onRefresh: ((pr: GithubPr) => void) | null;
   /** Open issues per project. */
   issues: Map<string, GithubIssue[]>;
   deps: DashboardDeps;
@@ -258,8 +267,11 @@ export function createDashboardEnv(): DashboardEnv {
     calls: [] as DashboardEnv["calls"],
     mergeRefuses: false,
     sandboxes: null,
+    sandboxesThrow: false,
     deleteOutcome: { status: "removed", message: null },
-    labels: new Map<string, string[]>(),
+    labels: new Map<string, string[] | null>(),
+    quarantine: new Map<string, string | null | undefined>(),
+    onRefresh: null,
     issues: new Map<string, GithubIssue[]>(),
   } as DashboardEnv;
   const record =
@@ -284,11 +296,19 @@ export function createDashboardEnv(): DashboardEnv {
     prFiles: async (projectId, number) => {
       env.calls.push({ name: "prFiles", args: [projectId, number] });
       const found = (env.prs.get(projectId) ?? []).find((p) => p.number === number);
+      const key = `${projectId}:${number}`;
+      const labels = env.labels.get(key);
       return {
         headSha: found?.headSha ?? null,
-        files: env.files.get(`${projectId}:${number}`) ?? [],
-        labels: env.labels.get(`${projectId}:${number}`) ?? [],
+        files: env.files.get(key) ?? [],
+        labels: labels === undefined ? [] : labels,
+        quarantine: env.quarantine.has(key) ? env.quarantine.get(key) : null,
       };
+    },
+    refreshPr: async (projectId, number) => {
+      env.calls.push({ name: "refreshPr", args: [projectId, number] });
+      const found = (env.prs.get(projectId) ?? []).find((p) => p.number === number);
+      if (found) env.onRefresh?.(found);
     },
     openIssues: (projectId) => env.issues.get(projectId) ?? [],
     complete: async (job, system, prompt) => {
@@ -298,7 +318,10 @@ export function createDashboardEnv(): DashboardEnv {
     },
     modelAvailable: () => env.modelAvailable,
     historyEvents: (afterSeq, limit) => env.events.filter((e) => e.seq > afterSeq).slice(0, limit),
-    sandboxes: async () => env.sandboxes,
+    sandboxes: async () => {
+      if (env.sandboxesThrow) throw new Error("the sandboxes' records can't be read");
+      return env.sandboxes;
+    },
     act: {
       merge: async (projectId, number, sha) => {
         env.calls.push({ name: "merge", args: [projectId, number, sha] });

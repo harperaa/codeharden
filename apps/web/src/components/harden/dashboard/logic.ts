@@ -60,6 +60,13 @@ export const STAT_LABELS: Record<DashboardStatFilter | "running", string> = {
   needsYou: "Needs you",
 };
 
+/** What a figure counts, where its name alone could be read two ways. */
+export const STAT_HINTS: Partial<Record<DashboardStatFilter, string>> = {
+  blockers:
+    "Rows that block work and need you now: failing or conflicting pull requests, holds, sandboxes, blocking notices. The trend's Inbox blockers counts only the inbox's notices, by day.",
+  held: "Issues held out of the factory and specs waiting for approval.",
+};
+
 /** A figure's word for exactly one. */
 export const STAT_ONE: Record<DashboardStatFilter, string> = {
   openPrs: "PR",
@@ -196,6 +203,16 @@ export function ageLabel(fromIso: string, now: number): string {
   if (h < 48) return `${h}h`;
   const d = Math.floor(h / 24);
   return d < 28 ? `${d}d` : `${Math.floor(d / 7)}w`;
+}
+
+/**
+ * What a row whose changed files are still being read says: reads are spaced out, so it names
+ * when the last one finished, which shows the queue is moving.
+ */
+export function readingLabel(lastReadAt: string | null, now: number): string {
+  if (!lastReadAt) return "Reading changed files… the first read since the app started";
+  const s = Math.max(0, Math.round((now - Date.parse(lastReadAt)) / 1000));
+  return `Reading changed files… last read ${s < 60 ? `${s}s` : ageLabel(lastReadAt, now)} ago`;
 }
 
 /** Projects in their order, the ones with items needing you first. */

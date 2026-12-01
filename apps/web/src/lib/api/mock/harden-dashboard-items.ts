@@ -44,8 +44,14 @@ export function richItems(make: {
       acks: [
         {
           id: "sensitive_areas",
-          reason: "Touches Auth, tokens, secrets.",
+          reason: "Touches Auth, tokens, secrets: 2 files.",
           confirm: "I reviewed what it changes in Auth, tokens, secrets",
+          lists: [
+            {
+              label: "Auth, tokens, secrets",
+              paths: ["src/checkout/token-refresh.ts", "src/checkout/token-refresh.test.ts"],
+            },
+          ],
         },
       ],
       ageH: 26,
@@ -93,6 +99,7 @@ export function richItems(make: {
         "The migration has no down step.",
       ],
       actions: ["open"],
+      rowNote: "Merge isn't offered here: a check failed.",
       ageH: 50,
       need: "Get the failing check fixed",
     }),
@@ -177,6 +184,7 @@ export function richItems(make: {
         "Webhook signature verification changed in v18.",
       ],
       actions: ["open"],
+      rowNote: "Merge isn't offered here: it conflicts with its base.",
       ageH: 170,
       need: "Get the conflict resolved",
     }),
@@ -230,6 +238,7 @@ export function richItems(make: {
         "The description asks for a quick merge; read the diff first.",
       ],
       actions: ["open"],
+      rowNote: "Merge isn't offered here: it needs a review.",
       ageH: 30,
       priority: "low",
       need: null,

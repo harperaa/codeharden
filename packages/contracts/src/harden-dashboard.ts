@@ -131,6 +131,13 @@ export const DashboardLink = z.object({
 });
 export type DashboardLink = z.infer<typeof DashboardLink>;
 
+/**
+ * The most paths an acknowledgement lists (and the facts keep). A pull request with more
+ * protected paths, or more files in one sensitive area, isn't merged from the Dashboard: a person
+ * can't vouch for what the dialog can't show.
+ */
+export const DASHBOARD_ACK_PATHS_MAX = 200;
+
 /** What the server knows about an item's pull request, read from its own projection. */
 export const DashboardPrFacts = z.object({
   number: z.int().positive(),
@@ -162,12 +169,17 @@ export const DashboardPrFacts = z.object({
   changedFiles: z.int().nonnegative().nullable(),
   /** Sensitive areas the files touch ("CI and release", "Dependencies", ...). */
   sensitive: z.array(z.string()).max(10),
-  /** Protected paths it changes (at most 10 listed). */
-  protectedPaths: z.array(z.string()).max(10),
+  /**
+   * Protected paths it changes, every one up to `DASHBOARD_ACK_PATHS_MAX` (more than that is never
+   * merged from here: the pull request is where they are reviewed).
+   */
+  protectedPaths: z.array(z.string()).max(DASHBOARD_ACK_PATHS_MAX),
   openedAt: Timestamp.nullable(),
   /**
-   * A hash of what a merge is decided on (head, checks, review, mergeability, the scores' head).
-   * A merge sends the one the person saw; the server refuses it (`state_changed`) when it differs.
+   * A hash of what a merge is decided on: the head, the checks (counts and the names of those that
+   * passed, failed or were skipped), the review and who approved, mergeability, draft, and every
+   * reason to acknowledge with its specifics. A merge sends the one the person saw; the server
+   * refuses it (`state_changed`) when it differs.
    */
   fingerprint: z.string().min(1).max(64),
 });
@@ -232,17 +244,30 @@ export const DashboardMergeAckId = z.enum([
   "untrusted_author",
   "large_change",
   "no_tests",
-  "files_truncated",
 ]);
 export type DashboardMergeAckId = z.infer<typeof DashboardMergeAckId>;
 
-/** One reason to acknowledge, with its specifics and the checkbox's words. */
+/** A list of paths an acknowledgement vouches for, in full ("Protected paths", "Migrations"). */
+export const DashboardAckList = z.object({
+  label: z.string().max(120),
+  /** Every path (redacted), never cut: a longer list isn't offered Merge at all. */
+  paths: z.array(z.string().max(300)).max(DASHBOARD_ACK_PATHS_MAX),
+});
+export type DashboardAckList = z.infer<typeof DashboardAckList>;
+
+/**
+ * One reason to acknowledge, with its specifics and the checkbox's words. Its text and lists are
+ * part of the pull request's fingerprint, so a reason that changes at the same head refuses a merge
+ * ticked against the old one (`state_changed`).
+ */
 export const DashboardMergeAck = z.object({
   id: DashboardMergeAckId,
-  /** What it is, with the specifics: "Changes protected paths: .github/workflows/ci.yml". */
+  /** What it is, with the specifics: "Changes 2 protected paths." */
   reason: z.string().max(400),
-  /** The checkbox: "I reviewed the changes to .github/workflows/ci.yml". */
+  /** The checkbox: "I reviewed the changes to .github/workflows/ci.yml and scripts/x.sh". */
   confirm: z.string().max(300),
+  /** Everything the person vouches for, in full: protected paths, each sensitive area's files. */
+  lists: z.array(DashboardAckList).max(10).optional(),
 });
 export type DashboardMergeAck = z.infer<typeof DashboardMergeAck>;
 
@@ -283,6 +308,12 @@ export const DashboardItem = z.object({
    * (or absent) when the plain confirm is enough. A merge must acknowledge exactly these.
    */
   mergeAcknowledgements: z.array(DashboardMergeAck).max(10).optional(),
+  /**
+   * A pull request whose changed files (and labels) are being read for this head: the row says
+   * so, with when the Dashboard last finished a read (reads are spaced out), instead of a Merge
+   * that isn't decided yet.
+   */
+  filesReading: z.object({ lastReadAt: Timestamp.nullable() }).nullable().optional(),
   refs: z.object({
     inboxItemId: Id.nullable(),
     factoryItemId: Id.nullable(),

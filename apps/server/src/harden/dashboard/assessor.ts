@@ -26,7 +26,15 @@ interface FileJob {
   number: number;
   /** The head the files are wanted for; a read at another head is not stored. */
   head: string;
+  /**
+   * `files` (the default): the head's files, labels and sync status text. `refresh`: the pull
+   * request read again into the projection, so GitHub works out whether it merges cleanly.
+   */
+  kind?: "files" | "refresh";
 }
+
+/** How long before the same head's labels, or its mergeability, are asked for again. */
+export const REREAD_GAP_MS = 30_000;
 
 interface BriefJob {
   itemId: string;
@@ -45,6 +53,10 @@ export class Assessor {
   private readonly files = new Map<string, FileJob>();
   private readonly briefs = new Map<string, BriefJob>();
   private readonly fileReads: number[] = [];
+  /** When a head's labels (or mergeability) were last asked for again, by job key. */
+  private readonly rereadAt = new Map<string, number>();
+  /** When the last read of a head's files finished. */
+  private lastRead: string | null = null;
   private running = false;
   private scheduled = false;
   /** When the last brief call got no answer from any model; asked again after `MODEL_RETRY_MS`. */
@@ -64,8 +76,37 @@ export class Assessor {
   /** Read this head's changed files when the turn comes (once per key). */
   wantFiles(job: FileJob): void {
     if (this.store.files(job.key) || this.files.has(job.key)) return;
-    this.files.set(job.key, job);
+    this.files.set(job.key, { ...job, kind: "files" });
     this.kick();
+  }
+
+  /**
+   * Read this head's files, labels and sync status text again: they were read, but the labels or
+   * the status text couldn't be (a failed read is never taken as "no labels"). At most once per
+   * `REREAD_GAP_MS` per head.
+   */
+  wantLabels(job: FileJob): void {
+    this.again(job.key, { ...job, kind: "files" });
+  }
+
+  /** Ask GitHub about this pull request again: it hasn't said whether it merges cleanly. */
+  wantMergeability(job: FileJob): void {
+    this.again(`refresh:${job.key}`, { ...job, kind: "refresh" });
+  }
+
+  private again(key: string, job: FileJob): void {
+    if (this.files.has(key)) return;
+    const now = this.deps.now().getTime();
+    const last = this.rereadAt.get(key);
+    if (last !== undefined && now - last < REREAD_GAP_MS) return;
+    this.rereadAt.set(key, now);
+    this.files.set(key, job);
+    this.kick();
+  }
+
+  /** When the last read of a head's files finished (the row shows it while one waits). */
+  lastFilesRead(): string | null {
+    return this.lastRead;
   }
 
   /** Write this item's brief for this hash, unless one is cached or briefs can't be written now. */
@@ -204,27 +245,44 @@ export class Assessor {
       this.later(Math.max(1_000, (this.fileReads[0] ?? now) + window - now));
       return undefined;
     }
-    this.files.delete(job.key);
+    for (const [key, queued] of this.files) {
+      if (queued === job) this.files.delete(key);
+    }
     this.fileReads.push(now);
     return job;
   }
 
   private async readFiles(job: FileJob): Promise<void> {
+    if (job.kind === "refresh") {
+      try {
+        await this.deps.refreshPr(job.projectId, job.number);
+      } catch (error) {
+        this.deps.log(`couldn't read #${job.number} again: ${(error as Error).message}`);
+      }
+      return;
+    }
     try {
-      const { headSha, files, labels } = await this.deps.prFiles(job.projectId, job.number);
-      if (headSha !== job.head) {
+      const read = await this.deps.prFiles(job.projectId, job.number);
+      if (read.headSha !== job.head) {
         // Pushed since it was queued: these files belong to another head. The next rollup
         // sees the new head in the projection and asks for its files.
-        this.deps.log(`#${job.number} moved from ${job.head} to ${headSha}; files not kept`);
+        this.deps.log(`#${job.number} moved from ${job.head} to ${read.headSha}; files not kept`);
         return;
       }
+      // A read again keeps what an earlier read of this head got and this one couldn't.
+      const before = this.store.files(job.key);
+      const labels = read.labels ?? before?.labels;
+      const quarantine = read.quarantine !== undefined ? read.quarantine : before?.quarantine;
       this.store.putFiles(job.key, {
         at: this.deps.now().toISOString(),
-        ...changedPathsOf(files),
+        ...changedPathsOf(read.files),
         ...(labels ? { labels } : {}),
+        ...(quarantine !== undefined ? { quarantine } : {}),
       });
     } catch (error) {
       this.deps.log(`couldn't read the files of #${job.number}: ${(error as Error).message}`);
+    } finally {
+      this.lastRead = this.deps.now().toISOString();
     }
   }
 

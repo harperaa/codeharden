@@ -105,9 +105,21 @@ export type DashboardMeasure = z.infer<typeof DashboardMeasure>;
 export const DASHBOARD_MEASURE_LABELS: Record<DashboardMeasure, string> = {
   openPrs: "Open PRs",
   issues: "Open issues",
-  blockers: "Blockers",
+  // Not the project line's "Blockers" (every blocking row that needs you, which the event log
+  // can't replay): the inbox's blocking notices, which it can. A name of its own, one meaning.
+  blockers: "Inbox blockers",
   questions: "Questions",
   approvals: "Approvals",
+};
+
+/** What each measure counts, for its tooltip. */
+export const DASHBOARD_MEASURE_HINTS: Record<DashboardMeasure, string> = {
+  openPrs: "Open pull requests that aren't drafts, each day.",
+  issues: "Open GitHub issues, each day.",
+  blockers:
+    "Inbox notices that block work: failed runs and cleanups, items waiting on an answer, high-priority ones that need you. Not the project line's Blockers, which counts every blocking row that needs you now and has no history.",
+  questions: "Agents' questions open in the inbox, each day.",
+  approvals: "Approval requests open in the inbox, each day.",
 };
 
 /** The ranges the strip offers, in days. */

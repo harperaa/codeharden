@@ -1,4 +1,5 @@
 import {
+  DASHBOARD_MEASURE_HINTS,
   DASHBOARD_MEASURE_LABELS,
   type DashboardHistory,
   type DashboardHistoryDays,
@@ -6,6 +7,7 @@ import {
   type DashboardProjectLine,
 } from "@codeden/contracts";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -32,16 +34,26 @@ const RANGES: DashboardHistoryDays[] = [7, 30, 90];
 /** The most projects drawn as lines of their own; the rest are added up as "Others". */
 export const TREND_LINES_MAX = 5;
 
-/** Each project's colour, by its place in the list, so it is the same in every chart. */
+/**
+ * Each project's colour, by its place in the list, so it is the same in every chart. None is one
+ * of the gauges' five band colours (blue, green, yellow, orange, red) or near one: every hue is
+ * at least 15° from each band's (a test computes it), so a project line never reads as a score.
+ */
+export const PROJECT_HEX: ReadonlyArray<{ light: string; dark: string }> = [
+  { light: "#c026d3", dark: "#e879f9" }, // fuchsia
+  { light: "#0f766e", dark: "#2dd4bf" }, // teal
+  { light: "#7c3aed", dark: "#a78bfa" }, // violet
+  { light: "#4d7c0f", dark: "#a3e635" }, // lime
+  { light: "#be185d", dark: "#f472b6" }, // pink
+  { light: "#0e7490", dark: "#67e8f9" }, // cyan
+];
 const PROJECT_COLORS = [
-  "text-[#2563eb] dark:text-[#60a5fa]",
   "text-[#c026d3] dark:text-[#e879f9]",
-  "text-[#0d9488] dark:text-[#2dd4bf]",
-  "text-[#d97706] dark:text-[#fbbf24]",
+  "text-[#0f766e] dark:text-[#2dd4bf]",
   "text-[#7c3aed] dark:text-[#a78bfa]",
-  "text-[#e11d48] dark:text-[#fb7185]",
-  "text-[#0891b2] dark:text-[#22d3ee]",
-  "text-[#65a30d] dark:text-[#a3e635]",
+  "text-[#4d7c0f] dark:text-[#a3e635]",
+  "text-[#be185d] dark:text-[#f472b6]",
+  "text-[#0e7490] dark:text-[#67e8f9]",
 ];
 const OTHERS_COLOR = "text-[#6b7280] dark:text-[#9ca3af]";
 
@@ -110,6 +122,7 @@ export function trendSeries(
       id: "others",
       name: `Others (${picked.others.length})`,
       colorClass: OTHERS_COLOR,
+      others: true,
       values: history.days.map((_, d) =>
         picked.others.reduce<number | null>((sum, id) => add(sum, valuesOf(id)[d] ?? null), null),
       ),
@@ -118,7 +131,13 @@ export function trendSeries(
   const total = history.days.map((_, d) =>
     lines.reduce<number | null>((sum, l) => add(sum, l.values[d] ?? null), null),
   );
-  return { label: DASHBOARD_MEASURE_LABELS[measure], days: history.days, lines, total };
+  return {
+    label: DASHBOARD_MEASURE_LABELS[measure],
+    hint: DASHBOARD_MEASURE_HINTS[measure],
+    days: history.days,
+    lines,
+    total,
+  };
 }
 
 /** Days with anything known: under two, there is no history to draw yet. */
@@ -141,6 +160,11 @@ export function TrendStrip({ projects }: { projects: DashboardProjectLine[] }) {
   const picked = data ? trendProjects(data, projects, scope) : null;
   const series = data && picked ? TREND_MEASURES.map((m) => trendSeries(data, m, picked)) : [];
   const startsToday = data ? knownDays(data) < 2 : false;
+  // A project picked out in the legend: hovered or focused for a moment, or tapped to keep it
+  // (a phone has no hover).
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<string | null>(null);
+  const shownHighlight = hovered ?? pinned;
   return (
     <section
       aria-label="Trend"
@@ -203,6 +227,7 @@ export function TrendStrip({ projects }: { projects: DashboardProjectLine[] }) {
                   key={m}
                   type="button"
                   aria-pressed={v.trendMeasure === m}
+                  title={DASHBOARD_MEASURE_HINTS[m]}
                   onClick={() => v.setTrendMeasure(m)}
                   className={cn(
                     "h-6 px-1.5 text-[11px]",
@@ -242,18 +267,38 @@ export function TrendStrip({ projects }: { projects: DashboardProjectLine[] }) {
               <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
                 {TREND_MEASURES.map((m, i) => (
                   <div key={m} className={cn(m !== v.trendMeasure && "hidden sm:block")}>
-                    {series[i] && <TrendChart series={series[i]} />}
+                    {series[i] && <TrendChart series={series[i]} highlight={shownHighlight} />}
                   </div>
                 ))}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
-                <ul className="flex flex-wrap gap-x-3" aria-label="Projects in the charts">
+                {/* Hover, focus or tap a project to pick out its line in every chart. */}
+                <ul className="flex flex-wrap gap-x-1" aria-label="Projects in the charts">
                   {(series[0]?.lines ?? []).map((l) => (
-                    <li key={l.id} className="flex items-center gap-1">
-                      <span
-                        className={`inline-block size-2 rounded-full bg-current ${l.colorClass}`}
-                      />
-                      {l.name}
+                    <li key={l.id}>
+                      <button
+                        type="button"
+                        aria-pressed={pinned === l.id}
+                        data-testid="trend-legend-item"
+                        onMouseEnter={() => setHovered(l.id)}
+                        onMouseLeave={() => setHovered(null)}
+                        onFocus={() => setHovered(l.id)}
+                        onBlur={() => setHovered(null)}
+                        onClick={() => setPinned(pinned === l.id ? null : l.id)}
+                        className={cn(
+                          "flex items-center gap-1 rounded px-1 py-0.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                          shownHighlight === l.id && "bg-muted font-medium text-foreground",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "inline-block size-2 bg-current",
+                            l.others ? "rounded-none" : "rounded-full",
+                            l.colorClass,
+                          )}
+                        />
+                        {l.name}
+                      </button>
                     </li>
                   ))}
                 </ul>

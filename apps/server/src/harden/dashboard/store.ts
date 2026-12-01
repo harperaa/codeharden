@@ -41,6 +41,12 @@ const StoredFiles = z.object({
    * sync); absent when they couldn't be read.
    */
   labels: z.array(z.string().max(100)).max(100).optional(),
+  /**
+   * The "Sync quarantine" status's text on this head when it was read (it says whether the
+   * quarantine applies, which a pass alone doesn't); null when the head had no such status;
+   * absent when it couldn't be read.
+   */
+  quarantine: z.string().max(300).nullable().optional(),
 });
 export type StoredFiles = z.infer<typeof StoredFiles>;
 

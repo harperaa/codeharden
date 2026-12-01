@@ -123,6 +123,8 @@ export interface PrSpec {
   skipped?: number;
   /** What Merge asks the person to acknowledge first, worded as the server words it. */
   acks?: DashboardMergeAck[];
+  /** Its changed files are being read: seconds since the last read finished (null: none yet). */
+  reading?: number | null;
 }
 
 export function prItem(s: PrSpec): DashboardItem {
@@ -184,6 +186,9 @@ export function prItem(s: PrSpec): DashboardItem {
     }),
     note: s.rowNote ?? null,
     ...(s.acks?.length ? { mergeAcknowledgements: s.acks } : {}),
+    ...(s.reading !== undefined
+      ? { filesReading: { lastReadAt: s.reading === null ? null : ago(s.reading * 1000) } }
+      : {}),
     question: null,
     recommendation: null,
     assessment: {

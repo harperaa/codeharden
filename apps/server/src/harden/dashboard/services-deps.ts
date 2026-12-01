@@ -23,6 +23,7 @@ import type {
   FactoryNeedRecord,
   HistoryEventRow,
 } from "./deps";
+import { SYNC_QUARANTINE_CHECK } from "./facts";
 import { deleteSandbox, revokeLink, sandboxView } from "./sandbox-deps";
 
 /** The event types the trend replays. */
@@ -134,7 +135,11 @@ export function servicesDeps(s: AppServices): DashboardDeps {
         headSha: diff.headSha,
         files: diff.files.map(({ patch: _patch, ...file }) => file),
         labels: await prLabels(s, projectId, number),
+        quarantine: diff.headSha ? await quarantineText(s, projectId, diff.headSha) : undefined,
       };
+    },
+    refreshPr: async (projectId, number) => {
+      await s.github.getPrStatus(projectId, number);
     },
     openIssues: (projectId) =>
       ctx.github.isGithubProject(projectId) ? ctx.github.openIssues(projectId) : [],
@@ -198,6 +203,30 @@ async function prLabels(s: AppServices, projectId: string, number: number) {
     return res.data.map((l) => l.name).slice(0, 100);
   } catch {
     return null;
+  }
+}
+
+/**
+ * The newest "Sync quarantine" status's text on a head (`SYNC_QUARANTINE_CHECK`): the sync rule
+ * writes whether the quarantine applies there, which a pass alone doesn't say. Null when the head
+ * has no such status, undefined when the statuses couldn't be read.
+ */
+async function quarantineText(s: AppServices, projectId: string, sha: string) {
+  try {
+    const repo = s.github.githubRepo(projectId);
+    const res = await s.github.client.run((octokit) =>
+      octokit.rest.repos.listCommitStatusesForRef({
+        owner: repo.owner,
+        repo: repo.repo,
+        ref: sha,
+        per_page: 100,
+      }),
+    );
+    // Newest first, as GitHub lists them.
+    const status = res.data.find((st) => st.context === SYNC_QUARANTINE_CHECK);
+    return status ? (status.description ?? "").slice(0, 300) : null;
+  } catch {
+    return undefined;
   }
 }
 

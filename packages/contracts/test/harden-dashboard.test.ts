@@ -133,8 +133,9 @@ describe("dashboard contracts", () => {
           mergeAcknowledgements: [
             {
               id: "protected_paths",
-              reason: "Changes protected paths: .github/workflows/ci.yml.",
+              reason: "Changes 1 protected path.",
               confirm: "I reviewed the changes to .github/workflows/ci.yml",
+              lists: [{ label: "Protected paths", paths: [".github/workflows/ci.yml"] }],
             },
             {
               id: "untrusted_author",
@@ -143,6 +144,8 @@ describe("dashboard contracts", () => {
             },
           ],
         }),
+        sampleItem({ id: "pr:p1:44", filesReading: { lastReadAt: at } }),
+        sampleItem({ id: "pr:p1:45", filesReading: { lastReadAt: null } }),
         sampleItem({
           id: "sandbox-hold:s1",
           kind: "security_hold",
@@ -196,8 +199,11 @@ describe("dashboard contracts", () => {
     expect(roundTrip(DashboardActionRequest, req)).toEqual(req);
     const acked = { ...req, acknowledged: ["protected_paths", "untrusted_author"] };
     expect(roundTrip(DashboardActionRequest, acked)).toEqual(acked);
-    // Only the known reasons can be acknowledged.
+    // Only the known reasons can be acknowledged; a cut-short list is a block now, never a reason.
     expect(() => DashboardActionRequest.parse({ ...req, acknowledged: ["anything"] })).toThrow();
+    expect(() =>
+      DashboardActionRequest.parse({ ...req, acknowledged: ["files_truncated"] }),
+    ).toThrow();
     expect(DashboardSettings.parse({})).toEqual({ summaries: { enabled: true, dailyCap: 40 } });
     expect(() => DashboardSettings.parse({ summaries: { dailyCap: 501 } })).toThrow();
   });

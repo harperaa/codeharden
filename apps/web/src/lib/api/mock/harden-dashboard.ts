@@ -29,6 +29,8 @@ export function mockDashboardApi(scenario: DashboardScenario = dashboardScenario
           approvals: 0,
           failures: 0,
           needsYou: 0,
+          // Counted again like the rest: kept, it doubled after any action.
+          held: 0,
         };
         for (const item of rollup.items) {
           if (item.projectId !== p.projectId) continue;

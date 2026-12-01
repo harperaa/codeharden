@@ -7,11 +7,18 @@ export interface TrendLine {
   /** Tailwind classes that set `currentColor` in both themes. */
   colorClass: string;
   values: Array<number | null>;
+  /**
+   * "Others", added up: drawn dashed and muted, and off the scale, so a sum of many projects
+   * never flattens the named ones (a value above their highest is drawn at the top).
+   */
+  others?: boolean;
 }
 
 /** One measure's lines, oldest day first; null is a day nothing is known about (a gap). */
 export interface TrendSeries {
   label: string;
+  /** What the measure counts (its tooltip). */
+  hint?: string;
   days: string[];
   lines: TrendLine[];
   /** Every line added up per day (a day nobody knows anything about stays a gap). */
@@ -41,20 +48,39 @@ const W = 240;
 const H = 48;
 const PAD = 3;
 
-/** A small chart, one line per project, a crosshair and a tooltip with each project's value. */
-export function TrendChart({ series }: { series: TrendSeries }) {
+/** The scale's top: the named projects' highest value (Others only when nothing else is known). */
+export function chartMax(lines: readonly TrendLine[]): number {
+  const valuesOf = (ls: readonly TrendLine[]) =>
+    ls.flatMap((l) => l.values.filter((v): v is number => v !== null));
+  const named = valuesOf(lines.filter((l) => !l.others));
+  return Math.max(1, ...(named.length ? named : valuesOf(lines)));
+}
+
+/**
+ * A small chart, one line per project, a crosshair and a tooltip with each project's value.
+ * `highlight` (a project picked in the legend) is drawn bold and the rest dimmed.
+ */
+export function TrendChart({
+  series,
+  highlight = null,
+}: {
+  series: TrendSeries;
+  highlight?: string | null;
+}) {
   const [hover, setHover] = useState<number | null>(null);
   const known = series.lines.flatMap((l) => l.values.filter((v): v is number => v !== null));
-  const max = Math.max(1, ...known);
+  const max = chartMax(series.lines);
   const n = series.days.length;
   const x = (i: number) => PAD + (n <= 1 ? 0 : (i * (W - 2 * PAD)) / (n - 1));
-  const y = (v: number) => H - PAD - (v / max) * (H - 2 * PAD);
+  const y = (v: number) => H - PAD - (Math.min(v, max) / max) * (H - 2 * PAD);
   const last = [...series.total].reverse().find((v) => v !== null) ?? null;
-  const summary = `${series.label}: ${known.length ? `latest ${last} in all, highest one project ${max}` : "no data"} over ${n} days, ${series.lines.length} line${series.lines.length === 1 ? "" : "s"}`;
+  const summary = `${series.label}: ${known.length ? `latest ${last} in all, highest named project ${max}` : "no data"} over ${n} days, ${series.lines.length} line${series.lines.length === 1 ? "" : "s"}`;
   return (
     <figure className="relative min-w-0" data-testid="trend-chart">
       <figcaption className="mb-0.5 flex items-baseline justify-between text-xs">
-        <span className="font-medium">{series.label}</span>
+        <span className="font-medium" title={series.hint}>
+          {series.label}
+        </span>
         <span className="tabular-nums text-muted-foreground">{last ?? "–"}</span>
       </figcaption>
       <svg
@@ -80,29 +106,53 @@ export function TrendChart({ series }: { series: TrendSeries }) {
           strokeWidth={1}
           vectorEffect="non-scaling-stroke"
         />
-        {series.lines.map((line) => (
-          <g key={line.id} className={line.colorClass} data-line={line.id}>
-            {segments(line.values).map((run) => {
-              const first = run[0];
-              const d = run
-                .map((p, k) => `${k ? "L" : "M"} ${x(p.i).toFixed(1)} ${y(p.v).toFixed(1)}`)
-                .join(" ");
-              return run.length === 1 && first ? (
-                <circle key={first.i} cx={x(first.i)} cy={y(first.v)} r={2} fill="currentColor" />
-              ) : (
-                <path
-                  key={first?.i ?? 0}
-                  d={d}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={1.75}
-                  vectorEffect="non-scaling-stroke"
-                  strokeLinejoin="round"
-                />
-              );
-            })}
-          </g>
-        ))}
+        {/* Others first, so the named projects draw over it; the highlighted one last. */}
+        {[...series.lines]
+          .sort(
+            (a, b) =>
+              Number(!a.others) - Number(!b.others) ||
+              Number(a.id === highlight) - Number(b.id === highlight),
+          )
+          .map((line) => {
+            const dim = highlight !== null && line.id !== highlight;
+            const bold = highlight !== null && line.id === highlight;
+            return (
+              <g
+                key={line.id}
+                className={line.colorClass}
+                data-line={line.id}
+                data-highlighted={bold || undefined}
+                opacity={dim ? 0.2 : line.others ? 0.7 : 1}
+              >
+                {segments(line.values).map((run) => {
+                  const first = run[0];
+                  const d = run
+                    .map((p, k) => `${k ? "L" : "M"} ${x(p.i).toFixed(1)} ${y(p.v).toFixed(1)}`)
+                    .join(" ");
+                  return run.length === 1 && first ? (
+                    <circle
+                      key={first.i}
+                      cx={x(first.i)}
+                      cy={y(first.v)}
+                      r={2}
+                      fill="currentColor"
+                    />
+                  ) : (
+                    <path
+                      key={first?.i ?? 0}
+                      d={d}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={bold ? 2.75 : line.others ? 1.25 : 1.75}
+                      strokeDasharray={line.others ? "4 3" : undefined}
+                      vectorEffect="non-scaling-stroke"
+                      strokeLinejoin="round"
+                    />
+                  );
+                })}
+              </g>
+            );
+          })}
         {hover !== null && (
           <line
             x1={x(hover)}
@@ -122,17 +172,27 @@ export function TrendChart({ series }: { series: TrendSeries }) {
       </div>
       {hover !== null && (
         <div
-          className="pointer-events-none absolute top-5 left-1/2 z-20 -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs whitespace-nowrap shadow-md"
+          // On the side of the crosshair with room, so the first and last charts' tooltips
+          // stay on the page.
+          className={`pointer-events-none absolute top-5 z-20 rounded-md border border-border bg-popover px-2 py-1 text-xs whitespace-nowrap shadow-md ${hover < n / 2 ? "left-0" : "right-0"}`}
           role="status"
         >
           <div className="font-medium">{series.days[hover]}</div>
           {series.lines.map((l) => (
             <div key={l.id} className="flex items-center gap-1.5 tabular-nums">
               <span className={`inline-block size-2 rounded-full bg-current ${l.colorClass}`} />
-              <span className="text-muted-foreground">{l.name}:</span>{" "}
+              <span className="text-muted-foreground">
+                {l.name}
+                {l.others ? ", added up" : ""}:
+              </span>{" "}
               {l.values[hover] ?? "no data"}
+              {l.others && (l.values[hover] ?? 0) > max ? " (above the scale)" : ""}
             </div>
           ))}
+          <div className="mt-0.5 border-t border-border pt-0.5 tabular-nums">
+            <span className="text-muted-foreground">In all:</span>{" "}
+            {series.total[hover] ?? "no data"}
+          </div>
         </div>
       )}
     </figure>

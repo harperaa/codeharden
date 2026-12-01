@@ -82,21 +82,18 @@ export function briefInput(input: {
   question: DashboardQuestionFacts | null;
   project: string;
   need: string | null;
-  /** Code's own words on what the Dashboard offers for it ("Merge isn't offered here: …"). */
+  /**
+   * Code's own words on what the Dashboard offers for it ("Merge isn't offered here: …", "Merge
+   * is offered after the owner acknowledges: …"). Part of the input, so of the content hash: a
+   * brief never quotes a rule that no longer holds. Whether it waits on the owner and its
+   * priority are left out: the row shows both.
+   */
   note?: string | null;
-  /** Whether it waits on the owner, and how pressing it is. */
-  needsYou?: boolean;
-  priority?: string;
 }): BriefInput {
   const { draft, facts } = input;
   const data: BriefInput["data"] = [{ label: "Title", text: draft.title }];
   const factLines: string[] = [];
   let base: BriefInput["base"] = null;
-  if (input.needsYou !== undefined) {
-    factLines.push(
-      `Waits on the owner: ${input.needsYou ? "yes" : "no"}${input.priority ? `; priority ${input.priority}` : ""}.`,
-    );
-  }
   if (facts) {
     const s = facts.shown;
     const scores = scorePr(facts, null);

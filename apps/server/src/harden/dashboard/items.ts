@@ -14,7 +14,7 @@ import {
 import type { Draft } from "./draft";
 import type { PrFacts } from "./facts";
 import { prNeedsYou, prState } from "./facts";
-import { mergeAcknowledgements, mergeBlockers, mergeNote } from "./merge-rule";
+import { type HoldState, mergeBlockers, mergeNote } from "./merge-rule";
 
 /**
  * A draft's state, need, priority, actions, links and question (`docs/codeharden-dashboard.md`,
@@ -160,7 +160,7 @@ export function prShape(
   facts: PrFacts | null,
   factoryWorking: boolean,
   syncQuestion: string | null,
-  securityHold = false,
+  hold: HoldState = null,
 ): Shape {
   const need = draft.factory?.label ?? null;
   const factoryRetry = draft.factory?.need === "retry";
@@ -193,9 +193,9 @@ export function prShape(
   // Two tiers (`merge-rule.ts`): never offered (the row leads to the pull request and says why),
   // or offered, behind an acknowledgement of each reason a person can judge. The action route
   // enforces the same, from the same item.
-  const blockers = mergeBlockers(facts, state, { securityHold });
+  const blockers = mergeBlockers(facts, state, { hold });
   const mayMerge = blockers.length === 0;
-  const acks = mayMerge ? mergeAcknowledgements(facts) : [];
+  const acks = mayMerge ? facts.acks : [];
   const primary: DashboardActionKind = factoryRetry ? "retry" : mayMerge ? "merge" : "open";
   return {
     state,

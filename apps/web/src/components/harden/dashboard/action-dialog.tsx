@@ -55,6 +55,26 @@ function Acknowledgements({
       {acks.map((ack) => (
         <div key={ack.id} className="space-y-1">
           <p className="text-xs text-muted-foreground">{ack.reason}</p>
+          {/* Everything the checkbox vouches for, in full: the server never cuts these lists. */}
+          {ack.lists?.map((list) => (
+            <div key={list.label} className="text-xs">
+              <p className="font-medium text-foreground/90">
+                {list.label} ({list.paths.length})
+              </p>
+              <ul
+                className="max-h-32 overflow-y-auto rounded bg-muted px-2 py-1 font-mono text-[11px] leading-5 break-all"
+                aria-label={`${list.label}: ${list.paths.length} paths`}
+                // A scrolled list is reachable by keyboard.
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region needs focus to scroll by keyboard.
+                tabIndex={0}
+                data-testid="ack-list"
+              >
+                {list.paths.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
           <label className="flex items-start gap-2 text-sm text-foreground">
             <input
               type="checkbox"
@@ -219,7 +239,14 @@ export function ActionDialog({
   const acks = action === "merge" ? (item?.mergeAcknowledgements ?? []) : [];
   // Ticks belong to what they were given for: a new item, head state or set of reasons clears
   // them, so a reason that appears while the dialog is open is never pre-ticked.
-  const tickKey = `${item?.id}|${action}|${item?.pr?.fingerprint}|${acks.map((a) => a.id).join(",")}`;
+  const tickKey = JSON.stringify([
+    item?.id,
+    action,
+    item?.pr?.fingerprint,
+    acks.map((a) => [a.id, a.reason, a.confirm, a.lists ?? []]),
+  ]);
+  // The item as the server answers now: an action it no longer offers can't be confirmed.
+  const offered = !!item && !!action && item.actions.some((a) => a.kind === action);
   const [ticks, setTicks] = useState<{ key: string; ids: ReadonlySet<string> }>({
     key: "",
     ids: new Set(),
@@ -233,7 +260,7 @@ export function ActionDialog({
   };
   const allTicked = acks.every((a) => ticked.has(a.id));
   const go = () => {
-    if (!item || !action || !allTicked) return;
+    if (!item || !action || !allTicked || !offered) return;
     run.mutate({
       itemId: item.id,
       action,
@@ -265,6 +292,12 @@ export function ActionDialog({
               {item && action && (
                 <Body item={item} action={action} ticked={ticked} onTick={onTick} />
               )}
+              {item && action && !offered && (
+                <p className="mt-3 text-sm font-medium text-foreground" data-testid="not-offered">
+                  This isn't offered for it any more
+                  {item.note ? `: ${item.note.replace(/^.*?: /, "")}` : "."} Cancel and look again.
+                </p>
+              )}
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -272,7 +305,7 @@ export function ActionDialog({
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             onClick={go}
-            disabled={!allTicked}
+            disabled={!allTicked || !offered}
             variant={action === "deny" || action === "dismiss" ? "destructive" : "default"}
           >
             {action ? (GO[action] ?? "Confirm") : "Confirm"}
