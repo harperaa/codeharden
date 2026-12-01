@@ -131,6 +131,8 @@ Why these values:
 | **Stopped** and a reason | It ran and ended: the dev command exited, the session was stopped or archived, or it was stopped to make room. **Restart** starts it again. |
 | **Failed** and a reason | It never came up. The last lines of its output are shown underneath. When the dev command ended because a program of its own wasn't there (exit code 127, or a "command not found" line at the end of its output) and the project has no prepare command, the strip adds that the dependencies probably aren't installed in this checkout, with a link to the project's Dev preview settings. That is a hint: the app installs nothing and changes no settings by itself. |
 
+![A sample session with its dev preview switched on: the strip under the header shows Running, the preview's localhost link and Log, and the Browser tab beside the chat shows a sample shop page](images/harden/dev-preview.png)
+
 **Log** opens everything the prepare and dev commands printed since the last start. The lines under a failed or stopped preview are only the last twelve, so an install that ran before the dev command is usually not among them: open **Log** to see it.
 
 The link appears only once something is actually listening: the app tries the port instead of trusting that the command says it is ready. With **From the output** the address itself is the one the command printed, so it is as trustworthy as the project's dev script.
@@ -204,6 +206,8 @@ To open a running preview in a cloud sandbox in your own browser or on your phon
 **Dev Servers**, directly under **Usage** in the sidebar, is one page for the dev previews of all projects: the PM threads' and the sessions' alike. It is there to see what is running and to stop it, to get memory, CPU and ports back. The number on the sidebar entry is how many are coming up or running.
 
 It only watches and stops. Nothing on it starts a preview or changes a project's commands: a preview is switched on at the top of its own PM or session page, as before.
+
+![The Dev Servers page with one sample preview: its project and session, Running, how long it has been up and its port, the link, Log and Stop, with Stop selected and Stop all at the top](images/harden/dev-servers.png)
 
 **What is listed.** Every preview that is preparing, starting, running, stopped or failed. One that is simply off is not listed. Running ones come first, then the ones coming up, then the stopped and failed; within that by project, the PM thread's before the sessions'.
 
