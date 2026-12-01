@@ -66,6 +66,11 @@ Open a project and start a session. You chat with an agent and watch it work. It
 - **Everything at hand.** The changes, the files, a terminal and a built-in browser sit next to the chat. The agent can open your app in the browser, click around and send you screenshots.
 - **Plan first if you like.** On providers that support it, the agent proposes a plan and only starts changing code once you approve it.
 
+<p>
+  <img src="docs/images/harden/browser-panel.png" width="49%" alt="The built-in browser beside a session's chat in a sample project, showing the project's page on localhost laid out at the panel's size">
+  <img src="docs/images/harden/terminal.png" width="49%" alt="The session's terminal in a sample project: the latest commit on the session's branch, then npm test with three passing tests">
+</p>
+
 ### 2. Many stations, across providers and projects
 
 Run as many sessions as you like, side by side, with different agents on different projects. Put Claude Code on one task and Codex on another, or ask a second agent to review the first one's work.
@@ -76,7 +81,10 @@ Run as many sessions as you like, side by side, with different agents on differe
 - **No duplicate work.** If you start something that's already running, CodeHarden asks whether to wait, skip, join or start anyway.
 - **Hand off between providers.** When one agent hits its usage limit, carry on in another with the same code and a summary of the work so far.
 
-![The orchestrator's start screen: suggested questions about all your projects, and the projects listed underneath](docs/images/readme/orchestrator.png)
+<p>
+  <img src="docs/images/harden/orchestrator-summary.png" width="49%" alt="The orchestrator answering &quot;What's going on across my projects?&quot; with sample projects: what each one is doing and what waits on you">
+  <img src="docs/images/readme/inbox.png" width="49%" alt="The inbox with two items waiting: an approval to run a command, with Approve, Always allow this session and Deny, and a failed run with Retry and Dismiss">
+</p>
 
 ### 3. A software factory
 
@@ -88,7 +96,7 @@ Turn on the software factory for a project, and the GitHub issues you file becom
 
 Every pull request comes with its test results, and screenshots when the look of the app changed. A second agent, usually on a different provider, reviews the work before it reaches you. You merge it, or switch on auto-merge and let the factory merge it for you. Only issues from people you trust are picked up.
 
-![The factory panel: the live Bug, Feature and Docs pipelines, the agent pool and the budget](docs/images/factory-panel.png)
+![A sample project's software factory: issues from a human are identified as a bug, feature or docs change, each type moves through its own agents' steps (reproduce, create fix, review fix; analyze, implement, review; implement docs change, checks) to Merge, with the budget and agents working underneath](docs/images/harden/factory-software.png)
 
 ### 4. A dark factory
 
@@ -97,6 +105,8 @@ A dark factory doesn't wait for you to file issues. You write down your vision f
 - **Watch it work.** The Factory view shows every agent at its station as work moves from intake to merge, as a board or as a 3D factory floor.
 - **Stay in control.** Set how many agents run at once and a daily budget. Mark the areas agents must never touch. The factory pauses itself after repeated failures, and one click stops everything.
 - **It learns.** Reviewers note the rules of your codebase, so later agents get them right the first time.
+
+![A sample project's dark factory: the scout finds improvements by review area and files issues, which run through the same bug, feature and docs pipelines to Merge, with Run scout now and the kill switch on top](docs/images/harden/factory-dark.png)
 
 Both factory levels are **experimental**. Try them on a test repository first. Read [The software factory and the dark factory](docs/software-factory.md) before you start.
 
@@ -114,6 +124,8 @@ CodeHarden runs the coding agents you already have, with the logins you already 
 
 Mix and match freely. Each session picks its own agent and model, and the factory can build with one provider and review with another. You need at least one of them. The setup screen tells you which are ready and how to fix the rest.
 
+![The model picker in a new session with sample data: the agents down the side, the chosen agent's models, and the effort levels](docs/images/harden/model-picker.png)
+
 ## Everything you need in one place
 
 - **Every change, visible.** See exactly what each turn changed, comment on lines and send your comments back to the agent, then commit and push from CodeHarden.
@@ -128,9 +140,10 @@ Mix and match freely. Each session picks its own agent and model, and the factor
 - **Next-step suggestions.** When an agent finishes, CodeHarden suggests a few follow-up prompts you can send with one click.
 - **From your phone.** Turn on network access, scan a QR code, and check on your agents from your phone or tablet.
 
-![The inbox with two items waiting: an approval to run a command, with Approve, Always allow this session and Deny, and a failed run with Retry and Dismiss](docs/images/readme/inbox.png)
-
-![The usage report over 30 days, with sample figures: totals for spend, tokens, cache hit rate and cost per session, daily spend by model, and each model's share](docs/images/readme/usage.png)
+<p>
+  <img src="docs/images/harden/automations.png" width="49%" alt="A sample project's automations: each with its schedule or trigger, Run and its switch, some on and some off, and the next runs with Skip">
+  <img src="docs/images/readme/usage.png" width="49%" alt="The usage report over 30 days, with sample figures: totals for spend, tokens, cache hit rate and cost per session, daily spend by model, and each model's share">
+</p>
 
 ## The Dashboard: everything that needs you
 
@@ -200,7 +213,7 @@ Or install the **desktop app** from the [latest release](https://github.com/harp
 2. **Add a project.** Pick a folder on your computer, or paste a GitHub link to clone one.
 3. **Start a session** and tell the agent what to build.
 
-![The first-run setup checklist](docs/images/setup.png)
+![The first-run setup checklist with sample results: each agent, the GitHub CLI, git and the browser with its status, and one agent not signed in with its login command and a Sign in button](docs/images/harden/setup.png)
 
 Something not working? Run `npx codeharden doctor` to check your setup from the terminal. For a full walkthrough, see [Getting started](docs/getting-started.md).
 
