@@ -183,7 +183,7 @@ describe("L2: a hardened fork's pull request the sync rule hasn't reported on", 
   });
 
   beforeEach(() => {
-    env.syncRuleBranches.set("p1", "main");
+    env.hardenedForks.add("p1");
   });
 
   it("blocks Merge until the status is there", async () => {

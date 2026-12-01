@@ -20,7 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { TrendChart, type TrendLine, type TrendSeries } from "./trend-chart";
 import { useDashboardHistory } from "./use-dashboard";
-import { useDashboardView } from "./view-state";
+import { useView } from "./view-state";
 
 export const TREND_MEASURES: DashboardMeasure[] = [
   "openPrs",
@@ -66,6 +66,26 @@ export function projectColorIndex(projectId: string): number {
   for (const c of projectId) h = (h * 31 + (c.codePointAt(0) ?? 0)) >>> 0;
   return h % PROJECT_COLORS.length;
 }
+
+/**
+ * The colours of the projects drawn together: each starts at its id's slot and, when an earlier
+ * one took that colour, takes the next free one, in the order of the ids sorted. With at most
+ * `TREND_LINES_MAX` lines and more colours than that, no two drawn lines share a colour, and the
+ * same drawn set always gets the same colours. Exported for tests.
+ */
+export function projectColorSlots(projectIds: readonly string[]): Map<string, number> {
+  const slots = new Map<string, number>();
+  const used = new Set<number>();
+  for (const id of [...new Set(projectIds)].sort()) {
+    let slot = projectColorIndex(id);
+    for (let step = 0; step < PROJECT_COLORS.length && used.has(slot); step++) {
+      slot = (slot + 1) % PROJECT_COLORS.length;
+    }
+    used.add(slot);
+    slots.set(id, slot);
+  }
+  return slots;
+}
 const OTHERS_COLOR = "text-[#6b7280] dark:text-[#9ca3af]";
 
 const add = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : a + b);
@@ -79,12 +99,17 @@ export function trendProjects(
   projects: readonly { projectId: string; name: string }[],
   scope: string | null,
 ): { drawn: Array<{ projectId: string; name: string; colorClass: string }>; others: string[] } {
-  const colorOf = (id: string) => PROJECT_COLORS[projectColorIndex(id)] ?? OTHERS_COLOR;
+  const colored = (list: readonly { projectId: string; name: string }[]) => {
+    const slots = projectColorSlots(list.map((p) => p.projectId));
+    return list.map((p) => ({
+      projectId: p.projectId,
+      name: p.name,
+      colorClass: PROJECT_COLORS[slots.get(p.projectId) ?? -1] ?? OTHERS_COLOR,
+    }));
+  };
   if (scope) {
     const p = projects.find((x) => x.projectId === scope);
-    return p
-      ? { drawn: [{ ...p, colorClass: colorOf(p.projectId) }], others: [] }
-      : { drawn: [], others: [] };
+    return p ? { drawn: colored([p]), others: [] } : { drawn: [], others: [] };
   }
   const weight = (id: string) => {
     const s = history.series.find((x) => x.projectId === id);
@@ -99,9 +124,7 @@ export function trendProjects(
   const ranked = [...charted].sort(
     (a, b) => weight(b.projectId) - weight(a.projectId) || a.name.localeCompare(b.name),
   );
-  const drawn = ranked
-    .slice(0, TREND_LINES_MAX)
-    .map((p) => ({ ...p, colorClass: colorOf(p.projectId) }));
+  const drawn = colored(ranked.slice(0, TREND_LINES_MAX));
   // Keep the list's own order, so a project doesn't change place from chart to chart.
   drawn.sort(
     (a, b) =>
@@ -160,7 +183,7 @@ export function knownDays(history: DashboardHistory): number {
  * one line per project in each chart with a shared legend; the selector narrows it to one.
  */
 export function TrendStrip({ projects }: { projects: DashboardProjectLine[] }) {
-  const v = useDashboardView();
+  const v = useView();
   const history = useDashboardHistory(v.trendDays, v.trendOpen);
   const names = new Map(projects.map((p) => [p.projectId, p.name]));
   const scope = v.trendProject && names.has(v.trendProject) ? v.trendProject : null;

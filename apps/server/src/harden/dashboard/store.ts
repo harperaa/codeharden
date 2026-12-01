@@ -47,10 +47,17 @@ const StoredFiles = z.object({
    * absent when it couldn't be read.
    */
   quarantine: z.string().max(300).nullable().optional(),
+  /**
+   * The head has a "Sync quarantine" status posted by someone other than the GitHub Actions app,
+   * which isn't the sync rule's and isn't believed.
+   */
+  quarantineForeign: z.literal(true).optional(),
   /** GitHub's own count of the head's changed files, to compare with the list read. */
   reported: z.int().nonnegative().optional(),
   /** How the repository lets a merge land, merge commit preferred (absent: not read). */
   mergeMethod: DashboardMergeMethod.optional(),
+  /** The repository's default branch as GitHub answered it (absent: not read). */
+  defaultBranch: z.string().min(1).max(255).optional(),
 });
 export type StoredFiles = z.infer<typeof StoredFiles>;
 

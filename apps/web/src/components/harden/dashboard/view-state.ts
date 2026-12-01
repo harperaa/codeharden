@@ -5,7 +5,8 @@ import type {
   DashboardMeasure,
   DashboardStatKey,
 } from "@codeden/contracts";
-import { create } from "zustand";
+import { createContext, useContext } from "react";
+import { create, type StateCreator, type StoreApi, type UseBoundStore } from "zustand";
 import { persist } from "zustand/middleware";
 
 /** How the list is arranged. */
@@ -62,46 +63,65 @@ function narrowScreen(): boolean {
     : false;
 }
 
+const viewState: StateCreator<DashboardViewState> = (set) => ({
+  view: "project",
+  search: "",
+  types: [],
+  states: [],
+  needsYouOnly: false,
+  folded: {},
+  stat: {},
+  // Open on a desktop; on a phone the trend starts folded, so the first row is on the first
+  // screen (the person's own choice is kept after that).
+  trendOpen: !narrowScreen(),
+  trendDays: 30,
+  trendProject: null,
+  trendMeasure: "openPrs",
+  setView: (view) => set({ view }),
+  setSearch: (search) => set({ search }),
+  toggleType: (kind) => set((s) => ({ types: toggled(s.types, kind) })),
+  toggleState: (state) => set((s) => ({ states: toggled(s.states, state) })),
+  setNeedsYouOnly: (needsYouOnly) => set({ needsYouOnly }),
+  toggleFold: (id) => set((s) => ({ folded: { ...s.folded, [id]: !s.folded[id] } })),
+  collapseAll: (ids) => set({ folded: Object.fromEntries(ids.map((id) => [id, true])) }),
+  expandAll: () => set({ folded: {} }),
+  toggleStat: (id, stat) =>
+    set((s) => ({
+      stat: { ...s.stat, [id]: s.stat[id] === stat ? null : stat },
+      // Filtering a folded project opens it, so the filter shows.
+      folded: { ...s.folded, [id]: false },
+    })),
+  resetFilters: () => set({ search: "", types: [], states: [], needsYouOnly: false, stat: {} }),
+  setTrendOpen: (trendOpen) => set({ trendOpen }),
+  setTrendDays: (trendDays) => set({ trendDays }),
+  setTrendProject: (trendProject) => set({ trendProject }),
+  setTrendMeasure: (trendMeasure) => set({ trendMeasure }),
+});
+
+/** A view store: the page's own (kept per browser) or the demo's. */
+export type DashboardViewStore = UseBoundStore<StoreApi<DashboardViewState>>;
+
 /** The page's view, filters, folds and trend, kept per browser. */
-export const useDashboardView = create<DashboardViewState>()(
-  persist(
-    (set) => ({
-      view: "project",
-      search: "",
-      types: [],
-      states: [],
-      needsYouOnly: false,
-      folded: {},
-      stat: {},
-      // Open on a desktop; on a phone the trend starts folded, so the first row is on the first
-      // screen (the person's own choice is kept after that).
-      trendOpen: !narrowScreen(),
-      trendDays: 30,
-      trendProject: null,
-      trendMeasure: "openPrs",
-      setView: (view) => set({ view }),
-      setSearch: (search) => set({ search }),
-      toggleType: (kind) => set((s) => ({ types: toggled(s.types, kind) })),
-      toggleState: (state) => set((s) => ({ states: toggled(s.states, state) })),
-      setNeedsYouOnly: (needsYouOnly) => set({ needsYouOnly }),
-      toggleFold: (id) => set((s) => ({ folded: { ...s.folded, [id]: !s.folded[id] } })),
-      collapseAll: (ids) => set({ folded: Object.fromEntries(ids.map((id) => [id, true])) }),
-      expandAll: () => set({ folded: {} }),
-      toggleStat: (id, stat) =>
-        set((s) => ({
-          stat: { ...s.stat, [id]: s.stat[id] === stat ? null : stat },
-          // Filtering a folded project opens it, so the filter shows.
-          folded: { ...s.folded, [id]: false },
-        })),
-      resetFilters: () => set({ search: "", types: [], states: [], needsYouOnly: false, stat: {} }),
-      setTrendOpen: (trendOpen) => set({ trendOpen }),
-      setTrendDays: (trendDays) => set({ trendDays }),
-      setTrendProject: (trendProject) => set({ trendProject }),
-      setTrendMeasure: (trendMeasure) => set({ trendMeasure }),
-    }),
-    { name: DASHBOARD_VIEW_STORAGE_KEY, version: 1 },
-  ),
+export const useDashboardView: DashboardViewStore = create<DashboardViewState>()(
+  persist(viewState, { name: DASHBOARD_VIEW_STORAGE_KEY, version: 1 }),
 );
+
+/**
+ * The demo data's own view: fresh each time the demo opens and never kept, so its search,
+ * filters, folds and trend project never reach the real page, and the real page's never reach it.
+ */
+export function createDemoDashboardView(): DashboardViewStore {
+  return create<DashboardViewState>()(viewState);
+}
+
+/** Which view store the page reads: the demo provides its own; otherwise the kept one. */
+export const DashboardViewContext = createContext<DashboardViewStore | null>(null);
+
+/** The view the page and its parts read and change. */
+export function useView(): DashboardViewState {
+  const store = useContext(DashboardViewContext) ?? useDashboardView;
+  return store();
+}
 
 /** Whether any filter is set (for "Reset filters" and the "no items match" state). */
 export function filtersActive(

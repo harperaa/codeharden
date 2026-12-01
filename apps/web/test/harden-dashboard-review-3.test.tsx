@@ -48,7 +48,8 @@ describe("the trend's colours", () => {
     expect(greens).toHaveLength(1);
   });
 
-  it("gives a project the same colour whatever else is listed", () => {
+  // Its id's colour, unless a project drawn beside it already has that one (review 4's L1).
+  it("keeps a project's colour when a project that doesn't clash with it is added", () => {
     const history = {
       days: ["2026-11-30"],
       series: ["a", "b", "c"].map((id) => ({

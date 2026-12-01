@@ -100,7 +100,10 @@ describe("the Dev preview's demo data", () => {
       rollup: async () => ({ ...(await base.rollup()), devPreview: true as const }),
     });
     const banner = await screen.findByTestId("dashboard-dev-banner");
-    expect(banner.textContent).toContain("Development preview.");
+    // A preview's home can hold real projects: then it says the buttons act on them.
+    expect(banner.textContent).toContain(
+      "Development preview: these projects are real; Merge and the other buttons act on them and on GitHub.",
+    );
     expect(banner.textContent).not.toContain("no real work");
   });
 

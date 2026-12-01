@@ -1,7 +1,7 @@
 import type { DashboardActionKind, DashboardItem } from "@codeden/contracts";
 import { hardenDocsUrl } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,11 +18,13 @@ import { Acknowledgements } from "./ack-list";
 import { useInDashboardDemo } from "./demo-state";
 import { ScoreGauge } from "./gauge";
 import { STATE_LABELS } from "./logic";
-import { useDashboardAction } from "./use-dashboard";
+import { realTargetLine } from "./real-target";
+import { useDashboardAction, useDashboardRollup } from "./use-dashboard";
 
 /** What the confirm button says for each action. */
 const GO: Partial<Record<DashboardActionKind, string>> = {
   merge: "Merge",
+  retry: "Retry",
   take_recommendation: "Answer",
   approve: "Approve once",
   deny: "Deny",
@@ -46,6 +48,28 @@ function DemoNote() {
       Demo data: nothing real will change.
     </p>
   );
+}
+
+/** In a development preview that holds real projects: what real thing this acts on, first. */
+function RealNote({ text }: { text: string }) {
+  return (
+    <p
+      className="mb-3 rounded border border-destructive/50 bg-destructive/10 px-2 py-1 text-sm font-medium text-foreground"
+      data-testid="real-note"
+    >
+      {text}
+    </p>
+  );
+}
+
+/**
+ * Whether this page is a development preview's real data (the server runs with the Fake
+ * provider, and this isn't the demo): every action there asks first and names its real target.
+ */
+export function useRealInDevPreview(): boolean {
+  const demo = useInDashboardDemo();
+  const { data } = useDashboardRollup();
+  return !demo && data?.devPreview === true;
 }
 const NONE: ReadonlySet<string> = new Set();
 
@@ -202,6 +226,8 @@ export function ActionDialog({
 }) {
   const run = useDashboardAction();
   const demo = useInDashboardDemo();
+  const realPreview = useRealInDevPreview();
+  const { data: rollup } = useDashboardRollup();
   const open = item !== null && action !== null;
   const acks = action === "merge" ? (item?.mergeAcknowledgements ?? []) : [];
   // Ticks belong to what they were given for: a new item, head state or set of reasons clears
@@ -223,6 +249,10 @@ export function ActionDialog({
     key: "",
     ids: new Set(),
   });
+  // A closed dialog forgets its ticks: opening it again asks again.
+  useEffect(() => {
+    if (!open) setTicks({ key: "", ids: NONE });
+  }, [open]);
   const ticked = ticks.key === tickKey ? ticks.ids : NONE;
   const onTick = (id: string, on: boolean) => {
     const next = new Set(ticked);
@@ -262,6 +292,15 @@ export function ActionDialog({
           <AlertDialogDescription asChild>
             <div>
               {demo && <DemoNote />}
+              {realPreview && view && (
+                <RealNote
+                  text={realTargetLine(
+                    view.item,
+                    view.action,
+                    rollup?.projects.find((p) => p.projectId === view.item.projectId)?.name ?? null,
+                  )}
+                />
+              )}
               {view && (
                 <Body item={view.item} action={view.action} ticked={ticked} onTick={onTick} />
               )}

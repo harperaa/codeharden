@@ -44,7 +44,8 @@ export interface DashboardDeps {
   /**
    * A pull request's changed files at its current head (one GitHub read, cached by head), its
    * labels (null when they couldn't be read) and the "Sync quarantine" status's text on that head
-   * (null when it has none; undefined when it couldn't be read).
+   * as the sync rule's workflow wrote it, by the GitHub Actions app (null when it has none;
+   * undefined when it couldn't be read).
    */
   prFiles(
     projectId: string,
@@ -54,16 +55,27 @@ export interface DashboardDeps {
     files: GithubPrFile[];
     labels: string[] | null;
     quarantine: string | null | undefined;
+    /**
+     * The head has a "Sync quarantine" status that someone other than the GitHub Actions app
+     * posted: not the sync rule's, so not believed.
+     */
+    quarantineForeign?: boolean;
     /** GitHub's own count of changed files at that head. */
     changedFiles?: number;
     /** How the repository lets a merge land, merge commit preferred; absent when unread. */
     mergeMethod?: DashboardMergeMethod;
+    /**
+     * The repository's default branch as GitHub answers it (the hardened fork's working branch,
+     * which the sync rule reports on); absent when it couldn't be read.
+     */
+    defaultBranch?: string;
   }>;
   /**
-   * The working branch the sync rule reports on, when the project is a hardened fork's checkout
-   * (`isHardenedForkCheckout`): its default branch. Null for any other project.
+   * Whether the project is a hardened fork's checkout (`isHardenedForkCheckout`), where the sync
+   * rule reports on every pull request into the working branch. May throw; the Dashboard then
+   * treats it as one (fail closed).
    */
-  syncRuleBranch(projectId: string): string | null;
+  hardenedFork(projectId: string): boolean;
   /**
    * Read one pull request from GitHub again into the projection (`GithubService.getPrStatus`):
    * asking is what makes GitHub work out whether it merges cleanly.

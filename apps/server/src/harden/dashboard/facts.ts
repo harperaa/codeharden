@@ -208,10 +208,11 @@ export function prFacts(input: {
   trusted: ReadonlySet<string>;
   now: Date;
   /**
-   * The working branch the sync rule reports on, when the project is a hardened fork's checkout
-   * (`services/harden/checkout.ts`); null for any other project.
+   * The project is a hardened fork's checkout (`services/harden/checkout.ts`, or it couldn't be
+   * told), where the sync rule reports on every pull request into the repository's default branch
+   * (as GitHub answers it, read with the files).
    */
-  syncRuleBranch?: string | null;
+  hardenedFork?: boolean;
 }): PrFacts {
   const { pr, files, factory, now } = input;
   const verdicts = latestVerdicts(pr);
@@ -227,13 +228,14 @@ export function prFacts(input: {
   const shape = testShape(paths);
   // Labels and the sync status's words, read with the files. A head whose checks show the
   // "Sync quarantine" status without its words read yet (the status came after the read) isn't
-  // known yet either.
+  // known yet either, unless what was read is that the one shown isn't the rule's own.
   const quarantineShown = pr.checks.checks.some((c) => c.name === SYNC_QUARANTINE_CHECK);
+  const foreignOnly = files?.quarantine === null && files.quarantineForeign === true;
   const labelsRead =
     files !== null &&
     files.labels !== undefined &&
     files.quarantine !== undefined &&
-    !(quarantineShown && files.quarantine === null);
+    !(quarantineShown && files.quarantine === null && !foreignOnly);
   const opened = pr.createdAt ? Date.parse(pr.createdAt) : null;
   const grouped = files
     ? ackFilesOf(paths, factory.protectedPaths)
@@ -279,13 +281,16 @@ export function prFacts(input: {
         : null,
     unusualPaths: paths.filter(hasUnusualCharacters).length,
     // Into the working branch of a hardened fork, the sync rule reports on every pull request at
-    // once; until it has, it can't be told this one brings no upstream commit.
+    // once; until it has (by the GitHub Actions app: a status anyone else posted doesn't count),
+    // it can't be told this one brings no upstream commit. The working branch is the repository's
+    // default branch as GitHub answers it, never a project field an agent can change; unread, every
+    // pull request counts as into it.
     syncRuleMissing:
       files !== null &&
-      !!input.syncRuleBranch &&
-      pr.baseBranch === input.syncRuleBranch &&
-      !quarantineShown &&
-      (files.quarantine ?? null) === null,
+      input.hardenedFork === true &&
+      (files.defaultBranch === undefined || pr.baseBranch === files.defaultBranch) &&
+      (files.quarantine ?? null) === null &&
+      (!quarantineShown || foreignOnly),
     mergeMethod,
     protectedCount: protectedHits.length,
     ackFiles: grouped.files,

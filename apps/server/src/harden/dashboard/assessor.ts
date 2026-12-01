@@ -274,13 +274,21 @@ export class Assessor {
       const labels = read.labels ?? before?.labels;
       const quarantine = read.quarantine !== undefined ? read.quarantine : before?.quarantine;
       const mergeMethod = read.mergeMethod ?? before?.mergeMethod;
+      const defaultBranch = read.defaultBranch ?? before?.defaultBranch;
+      // GitHub's own file count for this head stays known once read, so a later read without it
+      // never switches the comparison off.
+      const reported = read.changedFiles ?? before?.reported;
+      // A foreign status seen once on this head stays seen.
+      const foreign = read.quarantineForeign || before?.quarantineForeign;
       this.store.putFiles(job.key, {
         at: this.deps.now().toISOString(),
         ...changedPathsOf(read.files),
         ...(labels ? { labels } : {}),
         ...(quarantine !== undefined ? { quarantine } : {}),
-        ...(read.changedFiles !== undefined ? { reported: read.changedFiles } : {}),
+        ...(foreign ? { quarantineForeign: true as const } : {}),
+        ...(reported !== undefined ? { reported } : {}),
         ...(mergeMethod ? { mergeMethod } : {}),
+        ...(defaultBranch ? { defaultBranch } : {}),
       });
     } catch (error) {
       this.deps.log(`couldn't read the files of #${job.number}: ${(error as Error).message}`);

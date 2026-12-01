@@ -54,8 +54,14 @@ export interface DashboardEnv {
   sandboxesThrow: boolean;
   /** The server runs with the Fake provider (the page may offer demo data); off by default. */
   fakeProvider: boolean;
-  /** Projects that are a hardened fork's checkout, with the branch the sync rule reports on. */
-  syncRuleBranches: Map<string, string>;
+  /** Projects that are a hardened fork's checkout (the sync rule reports on their PRs). */
+  hardenedForks: Set<string>;
+  /** Telling whether a project is a hardened fork's checkout throws. */
+  hardenedForkThrows: boolean;
+  /** The repository's default branch as GitHub answers it (undefined: the read fails). */
+  defaultBranch: string | undefined;
+  /** Pull requests whose head has a "Sync quarantine" status someone else posted. */
+  quarantineForeign: Set<string>;
   /** GitHub's own count of a pull request's changed files, by `<project>:<number>`. */
   reportedFiles: Map<string, number>;
   /** How the repository lets merges land (absent: not read). */
@@ -277,7 +283,10 @@ export function createDashboardEnv(): DashboardEnv {
     sandboxes: null,
     sandboxesThrow: false,
     fakeProvider: false,
-    syncRuleBranches: new Map<string, string>(),
+    hardenedForks: new Set<string>(),
+    hardenedForkThrows: false,
+    defaultBranch: "main",
+    quarantineForeign: new Set<string>(),
     reportedFiles: new Map<string, number>(),
     mergeMethod: undefined,
     deleteOutcome: { status: "removed", message: null },
@@ -317,9 +326,14 @@ export function createDashboardEnv(): DashboardEnv {
         quarantine: env.quarantine.has(key) ? env.quarantine.get(key) : null,
         ...(env.reportedFiles.has(key) ? { changedFiles: env.reportedFiles.get(key) } : {}),
         ...(env.mergeMethod ? { mergeMethod: env.mergeMethod } : {}),
+        ...(env.quarantineForeign.has(key) ? { quarantineForeign: true } : {}),
+        ...(env.defaultBranch ? { defaultBranch: env.defaultBranch } : {}),
       };
     },
-    syncRuleBranch: (projectId) => env.syncRuleBranches.get(projectId) ?? null,
+    hardenedFork: (projectId) => {
+      if (env.hardenedForkThrows) throw new Error("checkout unreadable");
+      return env.hardenedForks.has(projectId);
+    },
     refreshPr: async (projectId, number) => {
       env.calls.push({ name: "refreshPr", args: [projectId, number] });
       const found = (env.prs.get(projectId) ?? []).find((p) => p.number === number);

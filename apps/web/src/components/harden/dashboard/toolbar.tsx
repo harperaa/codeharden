@@ -29,7 +29,7 @@ import { Switch } from "@/components/ui/switch";
 import { ScaleLegend } from "./legend";
 import { KIND_LABELS, STATE_LABELS, VIEW_LABELS } from "./logic";
 import { useDashboardSettings } from "./use-dashboard";
-import { type DashboardView, filtersActive, useDashboardView } from "./view-state";
+import { type DashboardView, filtersActive, useView } from "./view-state";
 
 const SUMMARY_WORDS: Record<DashboardSummariesStatus["model"], string> = {
   available: "on",
@@ -112,7 +112,7 @@ export function DashboardToolbar({
   projectIds: string[];
   summaries: DashboardSummariesStatus | undefined;
 }) {
-  const v = useDashboardView();
+  const v = useView();
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const active = filtersActive(v);
   return (

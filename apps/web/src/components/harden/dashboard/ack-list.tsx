@@ -1,14 +1,27 @@
-import type { DashboardAckFile, DashboardMergeAck } from "@codeden/contracts";
+import {
+  type DashboardAckFile,
+  type DashboardMergeAck,
+  visibleUnusualPath,
+} from "@codeden/contracts";
 
-/** Control, format and separator characters: shown as ⟨U+…⟩ so a name can't hide or mimic. */
-const UNUSUAL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-
-/** A file name as the confirm shows it: every unusual character made visible. Exported for tests. */
+/**
+ * A file name as the confirm shows it: every unusual character (the server's own set, which it
+ * treats as protected) made visible as ⟨U+…⟩, so a name can't hide or mimic. Exported for tests.
+ */
 export function visiblePath(path: string): string {
-  return path.replace(
-    UNUSUAL,
-    (c) => `⟨U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
-  );
+  return visibleUnusualPath(path);
+}
+
+/** The longest path shown whole; a longer one keeps its start and end, the middle elided. */
+const PATH_SHOWN_MAX = 48;
+
+/** A long path with its middle elided, so the file's tags stay on its row. Exported for tests. */
+export function shortenedPath(shown: string, max: number = PATH_SHOWN_MAX): string {
+  const chars = [...shown];
+  if (chars.length <= max) return shown;
+  const head = Math.ceil((max - 1) * 0.4);
+  const tail = max - 1 - head;
+  return `${chars.slice(0, head).join("")}…${chars.slice(chars.length - tail).join("")}`;
 }
 
 /** Every file a "Protected and sensitive files" tick vouches for: each once, with why. */
@@ -27,19 +40,45 @@ function FileList({ files }: { files: DashboardAckFile[] }) {
         tabIndex={0}
         data-testid="ack-list"
       >
-        {files.map((file, i) => (
-          // By place: two shown paths can be the same text (a hidden name), never the same row.
-          // biome-ignore lint/suspicious/noArrayIndexKey: the list is the server's, in its order.
-          <li key={i} className="flex flex-wrap items-baseline gap-x-2" data-testid="ack-file">
-            <span className="font-mono text-[11px] break-all">{visiblePath(file.path)}</span>
-            {file.hidden && (
-              <span className="text-[11px] text-muted-foreground italic">
-                (name hidden: looks like a secret)
+        {files.map((file, i) => {
+          const full = visiblePath(file.path);
+          // A name with unusual characters is shown whole, so no ⟨U+…⟩ is ever elided.
+          const shown = full === file.path ? shortenedPath(full) : full;
+          return (
+            // By place: two shown paths can be the same text (a hidden name), never the same row.
+            // biome-ignore lint/suspicious/noArrayIndexKey: the list is the server's, in its order.
+            <li key={i} className="flex items-baseline gap-x-2" data-testid="ack-file">
+              {shown === full ? (
+                <span className="min-w-0 font-mono text-[11px] break-all">{full}</span>
+              ) : (
+                // A long path keeps its start and end on the row, with its tags; the whole path on
+                // hover, and in place while it has the keyboard's focus.
+                <span
+                  className="group min-w-0 rounded font-mono text-[11px] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                  title={full}
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: focus shows the whole path.
+                  tabIndex={0}
+                  data-testid="ack-file-path"
+                >
+                  <span className="break-all group-focus:hidden" aria-hidden="true">
+                    {shown}
+                  </span>
+                  <span className="sr-only group-focus:not-sr-only group-focus:break-all">
+                    {full}
+                  </span>
+                </span>
+              )}
+              {file.hidden && (
+                <span className="shrink-0 text-[11px] text-muted-foreground italic">
+                  (name hidden: looks like a secret)
+                </span>
+              )}
+              <span className="ml-auto max-w-[45%] text-right text-[11px] text-muted-foreground">
+                {file.why.join(" · ")}
               </span>
-            )}
-            <span className="text-[11px] text-muted-foreground">{file.why.join(" · ")}</span>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

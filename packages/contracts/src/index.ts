@@ -66,6 +66,7 @@ export * from "./harden-sandboxes-usage";
 export * from "./harden-sandboxes-vercel";
 export * from "./harden-security-hold";
 export * from "./harden-sync-automations";
+export * from "./harden-unusual-paths";
 export * from "./harden-version";
 export * from "./hook-output";
 export * from "./images-api";

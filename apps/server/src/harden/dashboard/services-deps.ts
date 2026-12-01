@@ -134,18 +134,23 @@ export function servicesDeps(s: AppServices): DashboardDeps {
     viewerLogin: () => ctx.github.viewerLogin().catch(() => null),
     prFiles: async (projectId, number) => {
       const diff = await s.github.getPrDiff(githubPrId(projectId, number));
+      const status = diff.headSha ? await quarantineStatus(s, projectId, diff.headSha) : undefined;
+      const repo = await repoSettings(s, projectId);
       return {
         headSha: diff.headSha,
         files: diff.files.map(({ patch: _patch, ...file }) => file),
         labels: await prLabels(s, projectId, number),
-        quarantine: diff.headSha ? await quarantineText(s, projectId, diff.headSha) : undefined,
+        quarantine: status?.text,
+        ...(status?.foreign ? { quarantineForeign: true } : {}),
         changedFiles: diff.changedFiles,
-        mergeMethod: await repoMergeMethod(s, projectId),
+        mergeMethod: repo?.mergeMethod,
+        ...(repo?.defaultBranch ? { defaultBranch: repo.defaultBranch } : {}),
       };
     },
-    syncRuleBranch: (projectId) => {
+    // Read from the checkout's own files, never from a project field an agent can change.
+    hardenedFork: (projectId) => {
       const project = s.projects.list().find((p) => p.id === projectId);
-      return project && isHardenedForkCheckout(project.path) ? project.defaultBranch : null;
+      return project ? isHardenedForkCheckout(project.path) : false;
     },
     refreshPr: async (projectId, number) => {
       await s.github.getPrStatus(projectId, number);
@@ -160,7 +165,7 @@ export function servicesDeps(s: AppServices): DashboardDeps {
     fakeProvider: () => s.sandboxes instanceof HardenSandboxService && s.sandboxes.fake,
     act: {
       // The method the person saw in the confirm: a merge commit wherever the repository allows
-      // one (`repoMergeMethod`), as this fork lands pull requests; GitHub refuses one it doesn't.
+      // one (`repoSettings`), as this fork lands pull requests; GitHub refuses one it doesn't.
       merge: async (projectId, number, sha, method) =>
         s.github.mergePr(githubPrId(projectId, number), { method, sha }),
       resolveInbox: (id, req) => s.inbox.resolve(id, req),
@@ -219,12 +224,32 @@ async function prLabels(s: AppServices, projectId: string, number: number) {
   }
 }
 
+/** The login GitHub gives the Actions app's token, which the sync rule's workflow posts with. */
+export const ACTIONS_BOT_LOGIN = "github-actions[bot]";
+
 /**
- * The newest "Sync quarantine" status's text on a head (`SYNC_QUARANTINE_CHECK`): the sync rule
- * writes whether the quarantine applies there, which a pass alone doesn't say. Null when the head
- * has no such status, undefined when the statuses couldn't be read.
+ * The "Sync quarantine" status on a head (`SYNC_QUARANTINE_CHECK`) as the sync rule's workflow
+ * wrote it: the newest one the GitHub Actions app created, whose text says whether the quarantine
+ * applies (a pass alone doesn't). One posted by anyone else isn't the rule's and isn't believed
+ * (`foreign`). Undefined when the statuses couldn't be read. Exported for tests.
  */
-async function quarantineText(s: AppServices, projectId: string, sha: string) {
+export function syncRuleStatus(
+  statuses: ReadonlyArray<{
+    context: string;
+    description?: string | null;
+    creator?: { login?: string } | null;
+  }>,
+): { text: string | null; foreign: boolean } {
+  // Newest first, as GitHub lists them.
+  const named = statuses.filter((st) => st.context === SYNC_QUARANTINE_CHECK);
+  const rule = named.find((st) => st.creator?.login === ACTIONS_BOT_LOGIN);
+  return {
+    text: rule ? (rule.description ?? "").slice(0, 300) : null,
+    foreign: named.some((st) => st.creator?.login !== ACTIONS_BOT_LOGIN),
+  };
+}
+
+async function quarantineStatus(s: AppServices, projectId: string, sha: string) {
   try {
     const repo = s.github.githubRepo(projectId);
     const res = await s.github.client.run((octokit) =>
@@ -235,31 +260,33 @@ async function quarantineText(s: AppServices, projectId: string, sha: string) {
         per_page: 100,
       }),
     );
-    // Newest first, as GitHub lists them.
-    const status = res.data.find((st) => st.context === SYNC_QUARANTINE_CHECK);
-    return status ? (status.description ?? "").slice(0, 300) : null;
+    return syncRuleStatus(res.data);
   } catch {
     return undefined;
   }
 }
 
 /**
- * How the repository lets a pull request land, a merge commit preferred: this fork's history is
- * read by merge commits (`scripts/harden/release.sh`), so a merge from the Dashboard lands as one
- * wherever the repository allows it, else as the method it does allow. Undefined when the
- * repository's settings couldn't be read (the merge then asks for a merge commit, and GitHub
- * refuses it if that isn't allowed).
+ * The repository's own settings, from one read: how it lets a pull request land, a merge commit
+ * preferred (this fork's history is read by merge commits, `scripts/harden/release.sh`, so a merge
+ * from the Dashboard lands as one wherever the repository allows it, else as the method it does
+ * allow; undefined when none is: the merge then asks for a merge commit and GitHub refuses it),
+ * and its default branch. Undefined when they couldn't be read.
  */
-async function repoMergeMethod(
+async function repoSettings(
   s: AppServices,
   projectId: string,
-): Promise<DashboardMergeMethod | undefined> {
+): Promise<{ mergeMethod?: DashboardMergeMethod; defaultBranch?: string } | undefined> {
   try {
     const repo = s.github.githubRepo(projectId);
     const res = await s.github.client.run((octokit) =>
       octokit.rest.repos.get({ owner: repo.owner, repo: repo.repo }),
     );
-    return chooseMergeMethod(res.data);
+    const branch = typeof res.data.default_branch === "string" ? res.data.default_branch : "";
+    return {
+      mergeMethod: chooseMergeMethod(res.data),
+      ...(branch ? { defaultBranch: branch.slice(0, 255) } : {}),
+    };
   } catch {
     return undefined;
   }

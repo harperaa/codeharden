@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { platform } from "@/lib/platform";
 import { PageHeader } from "@/routes/page-header";
 import { useUiStore } from "@/stores/ui";
-import { ActionDialog, SyncDecisionDialog } from "./action-dialog";
+import { ActionDialog, SyncDecisionDialog, useRealInDevPreview } from "./action-dialog";
 import { demoAskedInUrl, useDashboardDemo } from "./demo-state";
 import { IssueRows } from "./issue-rows";
 import { ItemRow } from "./item-row";
@@ -27,7 +27,7 @@ import {
   type DashboardStatFilter,
   type DashboardViewState,
   filtersActive,
-  useDashboardView,
+  useView,
 } from "./view-state";
 
 /** Rows of one list, a page at a time. */
@@ -122,9 +122,16 @@ export function DashboardPage() {
   );
 }
 
+/** The Dev preview banner's words: a preview's home can hold real projects, signed in to GitHub. */
+export function devBannerText(empty: boolean): string {
+  return empty
+    ? "Development preview: no real work here yet."
+    : "Development preview: these projects are real; Merge and the other buttons act on them and on GitHub.";
+}
+
 /**
  * The Dev preview's banner: shown only when the server runs with the Fake provider. It says
- * "no real work here yet" only when that is true: a preview's home can hold projects.
+ * "no real work here yet" only when that is true, and that the buttons are real otherwise.
  */
 function DevBanner({ empty, onShow }: { empty: boolean; onShow: () => void }) {
   return (
@@ -133,9 +140,7 @@ function DevBanner({ empty, onShow }: { empty: boolean; onShow: () => void }) {
       role="note"
       data-testid="dashboard-dev-banner"
     >
-      <span className="font-medium">
-        {empty ? "Development preview: no real work here yet." : "Development preview."}
-      </span>
+      <span className="font-medium">{devBannerText(empty)}</span>
       <Button size="xs" onClick={onShow}>
         Show demo data
       </Button>
@@ -150,11 +155,12 @@ function DevBanner({ empty, onShow }: { empty: boolean; onShow: () => void }) {
  */
 export function DashboardView({ top = null }: { top?: React.ReactNode }) {
   const { data, error, isLoading, refetch } = useDashboardRollup();
-  const v = useDashboardView();
+  const v = useView();
   const navigate = useNavigate();
   const openAddProject = useUiStore((s) => s.setAddProjectOpen);
   const action = useDashboardAction();
   const { refresh } = useDashboardSettings();
+  const realPreview = useRealInDevPreview();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   // The confirm keeps only which item: it always shows (and acts on) the item as the server
   // answers now, never a copy from when the button was pressed.
@@ -204,7 +210,9 @@ export function DashboardView({ top = null }: { top?: React.ReactNode }) {
         link("project")?.to;
       return target ? go(target) : undefined;
     }
-    if (item.actions.find((a) => a.kind === kind)?.confirm)
+    // In a development preview with real projects, even a one-click action asks first and names
+    // what real thing it acts on.
+    if (realPreview || item.actions.find((a) => a.kind === kind)?.confirm)
       return setConfirm({ itemId: item.id, action: kind });
     action.mutate({ itemId: item.id, action: kind });
   };

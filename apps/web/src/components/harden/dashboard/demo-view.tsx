@@ -6,6 +6,7 @@ import { mockDashboardApi } from "@/lib/api/mock/harden-dashboard";
 import { dashboardScenario } from "@/lib/api/mock/harden-dashboard-scenario";
 import { DashboardDemoContext } from "./demo-state";
 import { DashboardView } from "./page";
+import { createDemoDashboardView, DashboardViewContext } from "./view-state";
 
 /**
  * The Dev preview's demo data (`docs/codeharden-dashboard.md`, "To look at it in Dev preview"):
@@ -24,11 +25,15 @@ export default function DemoView({ onExit }: { onExit: () => void }) {
   const [queries] = useState(
     () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   );
+  // Its own view, fresh each time and never kept: nothing chosen here reaches the real page.
+  const [view] = useState(createDemoDashboardView);
   return (
     <ClientProvider client={client}>
       <QueryClientProvider client={queries}>
         <DashboardDemoContext.Provider value={true}>
-          <DashboardView top={<DemoBar onExit={onExit} />} />
+          <DashboardViewContext.Provider value={view}>
+            <DashboardView top={<DemoBar onExit={onExit} />} />
+          </DashboardViewContext.Provider>
         </DashboardDemoContext.Provider>
       </QueryClientProvider>
     </ClientProvider>

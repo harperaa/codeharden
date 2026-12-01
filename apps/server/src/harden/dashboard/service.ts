@@ -45,8 +45,8 @@ const PRIORITY: Record<DashboardItem["priority"], number> = { high: 0, normal: 1
 interface Owner {
   id: string;
   name: string;
-  /** The working branch the sync rule reports on (a hardened fork's checkout), else null. */
-  syncRuleBranch?: string | null;
+  /** A hardened fork's checkout, where the sync rule reports on pull requests into its working branch. */
+  hardenedFork?: boolean;
 }
 const RUNNING = new Set(["created", "queued", "starting", "running"]);
 
@@ -106,7 +106,7 @@ export class DashboardService {
     const owners = new Map<string, Owner>(
       projects.map((p) => [
         p.id,
-        { id: p.id, name: p.name, syncRuleBranch: this.syncBranch(p.id) },
+        { id: p.id, name: p.name, hardenedFork: this.hardenedFork(p.id) },
       ]),
     );
     if (drafts.some((d) => d.projectId === DASHBOARD_NO_PROJECT)) {
@@ -225,13 +225,16 @@ export class DashboardService {
     return saved;
   }
 
-  /** The sync rule's working branch for a project; null when it can't be told (logged). */
-  private syncBranch(projectId: string): string | null {
+  /**
+   * Whether the sync rule reports on a project's pull requests. When that can't be told (logged),
+   * it is taken to: a missing status then blocks Merge instead of being waved through.
+   */
+  private hardenedFork(projectId: string): boolean {
     try {
-      return this.deps.syncRuleBranch(projectId);
+      return this.deps.hardenedFork(projectId);
     } catch (error) {
       this.deps.log(`sync rule of ${projectId} unknown: ${(error as Error).message}`);
-      return null;
+      return true;
     }
   }
 
@@ -277,7 +280,7 @@ export class DashboardService {
         files,
         factory: view,
         trusted: trustedLogins({ trustedAuthors: view.trustedAuthors }, viewer),
-        syncRuleBranch: project.syncRuleBranch ?? null,
+        hardenedFork: project.hardenedFork ?? false,
         now: this.deps.now(),
       });
       if (head && assessNow) {
