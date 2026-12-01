@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
 import { BackendStatus, ProjectExecutionBackend } from "./execution";
+import { HARDEN_PACKAGE_NAME, HARDEN_PRODUCT_NAME } from "./harden-channel";
 import { CloudBackendId, CloudCapabilities, CloudSandboxState } from "./harden-sandboxes";
 import { HardenPolicyApplied } from "./harden-sandboxes-proxy";
 import {
@@ -141,6 +142,25 @@ export type TestHardenSandboxBackend = z.infer<typeof TestHardenSandboxBackend>;
 export const HardenPrepareState = z.enum(["idle", "running", "done", "failed"]);
 export type HardenPrepareState = z.infer<typeof HardenPrepareState>;
 
+/**
+ * The kind of build serving the page: the npm package, the desktop app, or a development
+ * checkout (`pnpm dev` and the like, from the repository).
+ */
+export const HardenServingBuild = z.enum(["package", "desktop", "checkout"]);
+export type HardenServingBuild = z.infer<typeof HardenServingBuild>;
+
+/** A build as the page and the server's messages name it ("the … desktop app 2026.1201.1514"). */
+export function hardenServingBuildLabel(build: HardenServingBuild, version: string): string {
+  switch (build) {
+    case "checkout":
+      return "a development checkout";
+    case "desktop":
+      return `the ${HARDEN_PRODUCT_NAME} desktop app ${version}`;
+    case "package":
+      return `the ${HARDEN_PACKAGE_NAME} npm package ${version}`;
+  }
+}
+
 /** `GET /api/harden/sandboxes/prepare?backend=` and the answer of `POST …/prepare`. */
 export const HardenPrepareStatus = z.object({
   backend: CloudBackendId,
@@ -153,6 +173,17 @@ export const HardenPrepareStatus = z.object({
   error: z.string().max(1000).nullable(),
   /** The provider's id of what it made (or found ready). */
   image: z.string().max(200).nullable(),
+  /**
+   * Which build of the app serves this page, and its version: a runner image is made from that
+   * build's runner bundle. The npm package and the desktop app share a home and a port, so the
+   * page may be served by the other one (absent from older servers).
+   */
+  servedBy: z.object({ build: HardenServingBuild, version: z.string().max(40) }).optional(),
+  /**
+   * Why this build can't prepare a runner image (it has no runner bundle), safe to show; null
+   * when it can. Read before anyone presses Prepare (absent from older servers).
+   */
+  blocked: z.string().max(1000).nullable().optional(),
 });
 export type HardenPrepareStatus = z.infer<typeof HardenPrepareStatus>;
 

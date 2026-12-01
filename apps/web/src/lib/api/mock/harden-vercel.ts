@@ -90,6 +90,8 @@ export class MockVercel {
     finishedAt: null,
     error: null,
     image: null,
+    servedBy: { build: "package", version: "2026.0101.0000" },
+    blocked: null,
   };
 
   owns(key: string): key is HardenSandboxSecretKey {

@@ -3,7 +3,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { VERCEL_RUNNER_BASE_IMAGE, VERCEL_RUNNER_PINS } from "@codeden/contracts";
-import { findImageSource, writeContext } from "../../../../execution/docker/image";
+import { writeContext } from "../../../../execution/docker/image";
+import { findRunnerBundle } from "../../runner-bundle";
 import AGENTS_LOCK from "./agents-lock.json";
 
 /**
@@ -104,11 +105,11 @@ function walk(dir: string, root = dir): RecipeFile[] {
 /**
  * The files to upload (the bundle laid out as upstream's Docker context, without its Dockerfile,
  * plus the script) and their digest; null when this build has no runner bundle (a checkout that
- * was never built, or the desktop app).
+ * was never built, or a desktop app from before it carried one: `findRunnerBundle`).
  */
 export function runnerRecipe(
   version: string,
-  source = findImageSource(),
+  source = findRunnerBundle().source,
 ): { files: RecipeFile[]; digest: string } | null {
   if (!source) return null;
   const dir = mkdtempSync(join(tmpdir(), "codeharden-vercel-recipe-"));

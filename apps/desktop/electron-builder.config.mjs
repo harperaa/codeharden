@@ -19,6 +19,7 @@ import { existsSync } from "node:fs";
 import { chmod, cp, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readHardenChannel } from "../../scripts/harden/channel-define.mjs";
+import { checkPackedRunnerBundle } from "./scripts/harden-runner-bundle.mjs";
 
 /**
  * The GitHub repository the app updates from (CodeHarden's own, never upstream's) and the app's
@@ -65,6 +66,7 @@ export async function prepareNativeModules(context) {
         )
       : join(context.appOutDir, "resources");
   const modules = join(resources, "app", "node_modules");
+  checkPackedRunnerBundle(context.packager.info.appDir, join(resources, "app"));
 
   const pty = join(modules, "node-pty");
   const prebuilds = await readdir(join(pty, "prebuilds")).catch(() => []);

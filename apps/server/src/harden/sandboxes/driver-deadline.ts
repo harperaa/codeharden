@@ -115,7 +115,7 @@ export function deadlineDriver(
   const bound = <T>(call: DriverCall, work: () => Promise<T>) =>
     withDeadline(driver.label, call, Promise.resolve().then(work), timer, deadlines);
   const { extend, runs, logs, hourlyEstimateUsd, setPolicy, probe, runnerLog, nameFor } = driver;
-  const { transferGbUsd, storage, openPort, closePort } = driver;
+  const { transferGbUsd, storage, openPort, closePort, prepareBlocked } = driver;
   return {
     // Read through, not copied: a driver may work them out each time (its credentials).
     get id() {
@@ -146,6 +146,7 @@ export function deadlineDriver(
     exec: (name, cmd) => driver.exec(name, cmd),
     runnerHome: (name) => driver.runnerHome(name),
     ...(nameFor ? { nameFor: (recordId) => nameFor.call(driver, recordId) } : {}),
+    ...(prepareBlocked ? { prepareBlocked: () => prepareBlocked.call(driver) } : {}),
     ...(transferGbUsd ? { transferGbUsd: (region) => transferGbUsd.call(driver, region) } : {}),
     ...(storage ? { storage: (names) => bound("storage", () => storage.call(driver, names)) } : {}),
     ...(hourlyEstimateUsd

@@ -1,6 +1,7 @@
 import {
   type CloudBackendId,
   type CloudBackendSettings,
+  HARDEN_VERSION,
   type HardenBackendSpend,
   type HardenLedgerStartOver,
   type HardenPrepareStatus,
@@ -20,6 +21,7 @@ import { badRequest, forbidden, notFound, ServiceError } from "../../services/er
 import { droppedProjects, loosenedSettings } from "./access";
 import type { CloudExecutionBackend } from "./backend";
 import { applyNetworkChange } from "./injection/apply";
+import { servingBuild } from "./runner-bundle";
 import type { HardenSandboxService } from "./wrapper";
 
 /** The refusal another device gets for what only this computer may change. */
@@ -257,7 +259,19 @@ export class SandboxesPageSettings {
 
   /** Where a backend's runner image preparation stands (§5.4). */
   async prepareStatus(id: CloudBackendId): Promise<HardenPrepareStatus> {
-    return (await this.backend(id)).preparation.view();
+    return this.prepareView(await this.backend(id));
+  }
+
+  /**
+   * The preparation, with which build serves the page and why it can't prepare (no runner
+   * bundle), read from the same lookup the preparation uses.
+   */
+  private prepareView(backend: CloudExecutionBackend): HardenPrepareStatus {
+    return {
+      ...backend.preparation.view(),
+      servedBy: { build: servingBuild(), version: HARDEN_VERSION },
+      blocked: backend.driver.prepareBlocked?.() ?? null,
+    };
   }
 
   /**
@@ -269,6 +283,9 @@ export class SandboxesPageSettings {
     // It bills a builder's run: this computer only (review of C7, M5).
     if (remote) throw thisComputerOnly("preparing a backend's runner image");
     const backend = await this.backend(id);
+    // Nothing is checked or billed in a build that can't make the image.
+    const blocked = backend.driver.prepareBlocked?.() ?? null;
+    if (blocked) throw new ServiceError(409, "runner_bundle_missing", blocked);
     const status = await this.deps.sandboxes.readiness.check(backend);
     if (!status.available) {
       const reason = [status.reason, status.fix].filter(Boolean).join(". ");
@@ -279,7 +296,7 @@ export class SandboxesPageSettings {
     void backend
       .prepare((line) => this.deps.log?.(`${id}: ${line}`))
       .catch((error: unknown) => this.deps.log?.(`${id}: preparing failed: ${String(error)}`));
-    return backend.preparation.view();
+    return this.prepareView(backend);
   }
 
   /** A backend's state, with its month's spending and how many of its sandboxes run. */
