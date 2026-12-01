@@ -1,4 +1,5 @@
 import {
+  type CloudBackendId,
   HARDEN_PLACEMENT_LOCKED_REASON,
   type HardenSessionPlace,
   hardenSandboxRefFor,
@@ -147,7 +148,19 @@ export class HardenSessionPlaces {
     ) {
       const labelled = await this.labelled(sandboxed.data);
       if (record.state === "deleted") {
-        return { ...none, ...labelled, sandbox: record.sandboxRef, status: "gone" };
+        // What its runs cost stays the session's after its sandbox is gone.
+        const booked = isCloudBackendId(sandboxed.data)
+          ? this.booked(sandboxed.data, record.sandboxRef)
+          : null;
+        return {
+          ...none,
+          ...labelled,
+          sandbox: record.sandboxRef,
+          status: "gone",
+          ...(booked
+            ? { costUsd: booked.costUsd, costSource: "estimated" as const, ...booked.parts }
+            : {}),
+        };
       }
       return { ...none, ...labelled, ...(await this.details(sandboxed.data, record.sandboxRef)) };
     }
@@ -171,6 +184,29 @@ export class HardenSessionPlaces {
     return { backend, label: cloud?.driver.label ?? backend, where: "cloud" as const };
   }
 
+  /**
+   * What the compute ledger booked for a sandbox, with its data transfer and storage parts
+   * (each only when there is some); null when it has nothing or can't be read.
+   */
+  private booked(
+    backend: CloudBackendId,
+    name: string,
+  ): { costUsd: number; parts: Pick<HardenSessionPlace, "transferUsd" | "storageUsd"> } | null {
+    try {
+      const totals = this.sandboxes.ledger.sandboxTotals(backend, name);
+      if (totals.rows === 0) return null;
+      return {
+        costUsd: totals.costUsd,
+        parts: {
+          ...(totals.transferUsd > 0 ? { transferUsd: totals.transferUsd } : {}),
+          ...(totals.storageUsd > 0 ? { storageUsd: totals.storageUsd } : {}),
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
+
   /** What the backend reports of a placed sandbox: its state, region, size, run and cost. */
   private async details(backend: ProjectExecutionBackend, name: string) {
     const placed = { sandbox: name, status: "placed" as const };
@@ -186,16 +222,12 @@ export class HardenSessionPlaces {
       .get(hardenSandboxRefFor(backend, name).container)
       .catch(() => null);
     if (!summary) return placed;
-    let booked: number | null = null;
-    try {
-      const totals = this.sandboxes.ledger.sandboxTotals(backend, name);
-      booked = totals.rows > 0 ? totals.costUsd : null;
-    } catch {
-      // The ledger can't be read: the provider's own figure, if any.
-    }
-    if (booked !== null) summary.costUsd = booked;
+    // The ledger's figure when it has one, else the provider's own, if any.
+    const booked = this.booked(backend, name);
+    if (booked !== null) summary.costUsd = booked.costUsd;
     if (booked !== null && summary.costSource !== "reported") summary.costSource = "estimated";
     return {
+      ...(booked?.parts ?? {}),
       ...placed,
       state: summary.state,
       region: summary.region,

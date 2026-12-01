@@ -138,6 +138,10 @@ export const HardenSessionPlace = z.object({
   /** What it cost so far, when the provider reports it or it can be estimated. */
   costUsd: z.number().nonnegative().nullable(),
   costSource: z.enum(["estimated", "reported"]).nullable(),
+  /** The part of `costUsd` that is data transfer; absent when none or unknown. */
+  transferUsd: z.number().nonnegative().optional(),
+  /** The part of `costUsd` that is its kept disk's snapshot storage; absent when none. */
+  storageUsd: z.number().nonnegative().optional(),
 });
 export type HardenSessionPlace = z.infer<typeof HardenSessionPlace>;
 

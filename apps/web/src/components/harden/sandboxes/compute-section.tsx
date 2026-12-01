@@ -1,6 +1,6 @@
 import type { HardenComputeLine, HardenComputeReport, UsageQuery } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   Table,
   TableBody,
@@ -92,6 +92,19 @@ export function HardenComputeSection({ query }: { query: UsageQuery }) {
   );
 }
 
+/** "Includes $0.15 data transfer": the parts of a line's cost that aren't run time; null: none. */
+export function lineParts(line: HardenComputeLine): string | null {
+  const parts = [
+    line.transferUsd ? `${money(line.transferUsd, true)} data transfer` : null,
+    line.storageUsd ? `${money(line.storageUsd, true)} snapshot storage` : null,
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  const transfer = line.transferUsd
+    ? ". Data transfer is counted at the region's rate unless the backend's test on Settings › Sandboxes read a plan that includes it"
+    : "";
+  return `Includes ${parts.join(" and ")}${transfer}`;
+}
+
 function ComputeTable({
   lines,
   head,
@@ -112,24 +125,37 @@ function ComputeTable({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {lines.map((line) => (
-          <TableRow key={line.key} data-testid="harden-compute-line">
-            <TableCell className="max-w-80 truncate py-2 font-medium">{line.label}</TableCell>
-            <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
-              {line.runs}
-            </TableCell>
-            <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
-              {duration(line.wallMs)}
-            </TableCell>
-            <TableCell className="py-2 text-right font-mono font-medium tabular-nums">
-              {money(line.costUsd, report.estimated)}
-              {line.live && (
-                <span className="ml-1 font-sans text-3xs font-normal text-muted-foreground">
-                  live
-                </span>
-              )}
-            </TableCell>
-          </TableRow>
+        {lines.map((line, i) => (
+          <Fragment key={line.key}>
+            {line.kind === "image" && lines[i - 1]?.kind !== "image" && (
+              <TableRow className="hover:bg-transparent" data-testid="harden-compute-images">
+                <TableCell colSpan={4} className="pt-3 pb-1 text-2xs text-muted-foreground">
+                  Runner images: preparing and storing the image new sandboxes start from (no
+                  session's)
+                </TableCell>
+              </TableRow>
+            )}
+            <TableRow data-testid="harden-compute-line">
+              <TableCell className="max-w-80 truncate py-2 font-medium">{line.label}</TableCell>
+              <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
+                {line.runs > 0 ? line.runs : "—"}
+              </TableCell>
+              <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
+                {line.runs > 0 ? duration(line.wallMs) : "—"}
+              </TableCell>
+              <TableCell
+                className="py-2 text-right font-mono font-medium tabular-nums"
+                title={lineParts(line) ?? undefined}
+              >
+                {money(line.costUsd, report.estimated)}
+                {line.live && (
+                  <span className="ml-1 font-sans text-3xs font-normal text-muted-foreground">
+                    live
+                  </span>
+                )}
+              </TableCell>
+            </TableRow>
+          </Fragment>
         ))}
       </TableBody>
     </Table>
