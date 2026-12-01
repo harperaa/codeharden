@@ -26,10 +26,12 @@
 #   - the working branch, created at the same commit if missing, and made the default branch;
 #   - the labels sync-approved, sync-needs-review and sync-hold;
 #   - Actions enabled, the "Upstream sync merge" workflow enabled, the Release workflow
-#     disabled.
+#     disabled;
+#   - a look, by name only, for the secret RELEASE_TOTP_SECRET (the release code's key) in
+#     the `release` environment, when that environment exists.
 # It creates no environment and touches no secret: the `release` environment that the Desktop
-# installers workflow signs and publishes behind is made by the owner, by hand (it is named
-# under "Left for you").
+# installers workflow signs and publishes behind, and its secrets, are made by the owner, by
+# hand (they are named under "Left for you").
 # It never forces a push, never deletes or rewrites anything and stores no token: the one
 # upstream commit is fetched over HTTPS without credentials, by its id, and everything else
 # uses your own sign-in. A step
@@ -57,7 +59,7 @@ while [ $# -gt 0 ]; do
     --branch) branch="${2:-}"; shift ;;
     --mirror-branch) mirror="${2:-}"; shift ;;
     --dry-run) dry_run=1 ;;
-    -h | --help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "setup-fork: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -341,6 +343,28 @@ workflow "$SYNC_WORKFLOW" enable "Upstream sync merge"
 workflow "$RELEASE_WORKFLOW" disable "Release"
 echo
 
+# --- The desktop installers' release code --------------------------------------------------
+
+# A real run of the Desktop installers workflow signs only after the owner approved it with
+# the current code of the environment secret RELEASE_TOTP_SECRET. Only whether a secret of
+# that name exists is asked (GitHub lists names, never values); nothing is created or stored.
+echo "Desktop installers"
+release_code_doc='docs/codeharden-desktop-release.md, "The release code"'
+if [ "$(variable RELEASE_APPROVAL)" = "none" ]; then
+  ok "RELEASE_APPROVAL is none: a run that nobody approves needs no release code"
+elif names=$(gh api --paginate "repos/${repo}/environments/release/secrets" --jq '.secrets[].name' 2> "$err_file"); then
+  if printf '%s\n' "$names" | grep -qx 'RELEASE_TOTP_SECRET'; then
+    ok "the environment release has the secret RELEASE_TOTP_SECRET (the release code's key)"
+  else
+    manual "add the secret RELEASE_TOTP_SECRET to the environment release: without it a real run of the Desktop installers workflow stops after the approval. Make your own key (${release_code_doc})."
+  fi
+elif grep -q -e 'Not Found' -e 'HTTP 404' "$err_file"; then
+  echo "  later         no environment release yet; when you make it, add the secret RELEASE_TOTP_SECRET too (${release_code_doc})"
+else
+  manual "check that the environment release has the secret RELEASE_TOTP_SECRET (gh couldn't list its secret names; it needs admin rights: $(why))"
+fi
+echo
+
 # --- Summary -------------------------------------------------------------------------------
 
 if [ "$dry_run" = 1 ]; then
@@ -378,6 +402,8 @@ cat << EOF
     once. A run that publishes waits for an approval and reads its signing secrets from a
     GitHub environment named release, which only you can make: Settings > Environments, with
     required reviewers, only the branch ${branch}, and the secrets as environment secrets.
+    One of them is RELEASE_TOTP_SECRET, the key of the release code you type when you
+    approve a run: make your own, nothing is shared with the repository you forked.
     This script creates no environment and touches no secret. Without certificates or
     reviewers, set the variables SIGNED_INSTALLERS=none and RELEASE_APPROVAL=none instead.
     docs/codeharden-desktop-release.md has the steps.

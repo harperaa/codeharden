@@ -58,6 +58,11 @@ case "$method $rest" in
   "GET pulls" | "GET commits/"*/pulls) ;;
   "GET labels"*) cat "$state/labels" ;;
   "POST labels") field name >> "$state/labels" ;;
+  # The names of the `release` environment's secrets (the file lists them, one per line; no
+  # file: the environment doesn't exist).
+  "GET environments/release/secrets")
+    [ -f "$state/release-secrets" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    cat "$state/release-secrets" ;;
   "GET actions/permissions") cat "$state/actions_enabled" ;;
   "PUT actions/permissions") field enabled > "$state/actions_enabled" ;;
   "GET actions/workflows/"*)
