@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { plural } from "@/lib/format";
 import { useSnapshot } from "@/lib/queries";
 import { PageHeader } from "@/routes/page-header";
+import { ProdPreviewsSection } from "../prod-preview/dev-servers-section";
 import { DevServersHint, DevServersHowTo } from "./how-to";
 import { DevServerRow } from "./row";
 import { devServerActive, useDevServers } from "./use-dev-servers";
@@ -153,6 +154,7 @@ export function DevServersPage() {
               </div>
             </>
           )}
+          <ProdPreviewsSection />
         </div>
       </div>
       <AlertDialog open={confirming} onOpenChange={setConfirming}>

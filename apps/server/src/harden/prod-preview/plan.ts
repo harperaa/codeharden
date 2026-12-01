@@ -1,0 +1,134 @@
+import { join } from "node:path";
+import {
+  HardenSandboxesSettings,
+  type ProdPreviewOption,
+  type Project,
+  type Session,
+} from "@codeden/contracts";
+import { readJsonFile } from "../../json-file";
+import { protectedPaths } from "../dashboard/sensitive";
+import {
+  appliedMigrations,
+  branchMigrations,
+  compareMigrations,
+  type MigrationCompat,
+} from "./compat";
+import { copyRefusal } from "./copy-home";
+import { credentialsRefusal, type IssueTrust } from "./eligibility";
+import type { GitFacts } from "./git-facts";
+import { dataDir, type HomeNote } from "./home";
+
+/**
+ * What the confirmation offers (`ProdPreviewPlan`), from facts the service gathered: which homes
+ * can be used and why not, and what to know about each. The same answers decide a start.
+ */
+
+const yes = (notes: string[] = []): ProdPreviewOption => ({ available: true, reason: null, notes });
+const no = (reason: string): ProdPreviewOption => ({ available: false, reason, notes: [] });
+
+export interface PlanFacts {
+  appHome: string;
+  previewDir: string;
+  session: Session;
+  project: Project | undefined;
+  git: GitFacts;
+  kept: HomeNote | null;
+  /** The issue's author trust, when the session is on an issue (null: couldn't be checked). */
+  issue: IssueTrust | null;
+  /** This app's secret store is the OS keychain (not memory). */
+  keychain: boolean;
+}
+
+export interface PlanOptions {
+  migrations: MigrationCompat;
+  empty: ProdPreviewOption;
+  copy: ProdPreviewOption;
+  kept: ProdPreviewOption;
+  credentials: ProdPreviewOption;
+  protectedChanged: string[] | null;
+}
+
+/** The cloud backends switched on in the installed home's Sandboxes settings. */
+function billingBackends(appHome: string): string[] {
+  const parsed = HardenSandboxesSettings.safeParse(
+    readJsonFile(join(appHome, "harden-sandboxes.json")),
+  );
+  if (!parsed.success) return [];
+  return Object.entries(parsed.data.backends)
+    .filter(([, b]) => (b as { enabled?: boolean } | undefined)?.enabled === true)
+    .map(([id]) => id);
+}
+
+export function planOptions(facts: PlanFacts): PlanOptions {
+  const worktree = facts.session.worktreePath ?? "";
+  const branch = branchMigrations(worktree);
+  const migrations = compareMigrations(
+    appliedMigrations(join(facts.appHome, "codeden.db")),
+    branch,
+  );
+  const changed = facts.git.changed;
+  const protectedChanged =
+    changed === null
+      ? null
+      : protectedPaths(changed, facts.project?.factoryLimits.protectedPaths ?? []);
+
+  const empty = yes([
+    "Nothing of yours: the preview starts with the first-run setup. Projects you add there are folders it works in directly.",
+  ]);
+
+  let copy: ProdPreviewOption;
+  const refusal = copyRefusal(facts.appHome);
+  if (refusal) copy = no(`${refusal} Use an empty home.`);
+  else if (migrations.result !== "same" && migrations.result !== "ahead") {
+    copy = no(migrations.message ?? "The database can't be copied for this branch.");
+  } else {
+    const notes = [
+      "Your projects and settings, as they are now. Each project that is a git repository is cloned into the preview's folder, so nothing it does reaches your checkout; pushes go to the project's own remote.",
+      "Automations come paused and every project in manual mode (the factory off). Sessions aren't copied.",
+    ];
+    if (migrations.message) notes.push(migrations.message);
+    const billing = billingBackends(facts.appHome);
+    if (billing.length > 0) {
+      notes.push(
+        `Sandboxes it makes (${billing.join(", ")}) bill your account and count in its own ledger, which starts at $0: your installed app's spending cap doesn't see them.`,
+      );
+    }
+    if (billing.includes("vercel-sandbox")) {
+      notes.push(
+        "A Vercel runner image it prepares stays on your team after the preview is deleted, until it expires. It never deletes your installed app's image.",
+      );
+    }
+    copy = yes(notes);
+  }
+
+  let kept: ProdPreviewOption;
+  if (!facts.kept) kept = no("No home was kept from a previous run.");
+  else if (facts.kept.credentials) kept = no("A home that had your credentials is never kept.");
+  else {
+    const keptDb = join(dataDir(facts.previewDir), "codeden.db");
+    const keptCompat = compareMigrations(appliedMigrations(keptDb) ?? [], branch);
+    // A kept home that never started has no database: nothing to compare.
+    const fresh = appliedMigrations(keptDb) === null;
+    if (!fresh && keptCompat.result !== "same" && keptCompat.result !== "ahead") {
+      kept = no(keptCompat.message ?? "The kept home's database can't be opened by this branch.");
+    } else
+      kept = yes([
+        `Kept from ${facts.kept.at} (${facts.kept.mode === "copy" ? "a copy of your setup" : "an empty home"}).`,
+      ]);
+  }
+
+  let credentials: ProdPreviewOption;
+  const why = credentialsRefusal(facts.session, facts.session.issue ? facts.issue : null);
+  if (!copy.available) credentials = no("Only with a copy of your setup.");
+  else if (!facts.keychain) {
+    credentials = no(
+      "This app keeps its credentials in memory, not in the keychain, so a preview can't read them.",
+    );
+  } else if (why) credentials = no(why);
+  else {
+    credentials = yes([
+      "The preview reads your stored credentials and your GitHub sign-in; it never changes or deletes them. Anything it pushes, comments or opens on GitHub, and any sandbox it makes, is real and under your account.",
+    ]);
+  }
+  return { migrations, empty, copy, kept, credentials, protectedChanged };
+}

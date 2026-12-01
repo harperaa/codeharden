@@ -1,0 +1,100 @@
+import {
+  type ProdPreviewLink,
+  type ProdPreviewList,
+  type ProdPreviewLog,
+  type ProdPreviewPlan,
+  type ProdPreviewState,
+  StartProdPreviewRequest,
+  StopProdPreviewRequest,
+} from "@codeden/contracts";
+import { portIsFree, spawnPreview } from "@codeden/providers";
+import { Hono } from "hono";
+import { jsonBody } from "../../routes/validate";
+import { isRemoteRequest } from "../../security";
+import type { AppServices } from "../../services/container";
+import { runTool } from "../../services/exec";
+import { isRemoteRunner } from "../../services/runner-port";
+import { processAlive } from "./home";
+import { sweepLeftovers } from "./leftovers";
+import { type ProdPreviewDeps, ProdPreviewService } from "./service";
+
+/** One service per running app, made on first use; test seams through `overrides`. */
+const services = new WeakMap<AppServices, ProdPreviewService>();
+
+export function prodPreviewOf(
+  s: AppServices,
+  overrides: Partial<ProdPreviewDeps> = {},
+): ProdPreviewService {
+  let service = services.get(s);
+  if (!service) {
+    service = new ProdPreviewService({
+      appHome: s.paths.home,
+      exec: runTool,
+      session: (id) => s.sessionRepo.find(id)?.session,
+      project: (id) => s.projects.get(id),
+      sandboxed: (id) => isRemoteRunner(s.runners.forSession(id)),
+      issueTrust: (project, number) => s.automations.triage.issueAuthorTrust(project, number),
+      record: { store: s.store, repo: s.sessionRepo },
+      keychain: () => s.secrets.backend === "keyring",
+      portFree: portIsFree,
+      platform: process.platform,
+      env: process.env,
+      pid: process.pid,
+      spawn: spawnPreview,
+      fetch: (input, init) => fetch(input, init),
+      now: Date.now,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      alive: processAlive,
+      readyTimeoutMs: 120_000,
+      stopGraceMs: 5_000,
+      ...overrides,
+    });
+    services.set(s, service);
+  }
+  return service;
+}
+
+/** The app is closing: its prod previews stop with it. */
+export async function stopHardenProdPreviews(s: AppServices): Promise<void> {
+  await services.get(s)?.quitAll();
+}
+
+/**
+ * `/api/harden/prod-preview` (`docs/codeharden-prod-preview.md`). Behind the same sign-in as the
+ * rest of `/api` (the install token or a person's sign-in, never a session's MCP token), so no
+ * agent reaches it, and no MCP tool calls it. Starting and the link are for this computer only.
+ */
+export function hardenProdPreviewRoutes(s: AppServices) {
+  const pp = () => prodPreviewOf(s);
+  // What a crash of this app left behind, looked at once, shortly after the start.
+  const timer = setTimeout(() => {
+    void sweepLeftovers({ appHome: s.paths.home, alive: processAlive, fetch }).catch(
+      () => undefined,
+    );
+  }, 2_000);
+  timer.unref?.();
+  return new Hono()
+    .get("/", (c) => c.json<ProdPreviewList>(pp().list(isRemoteRequest(c))))
+    .get("/sessions/:id", (c) =>
+      c.json<ProdPreviewState>(pp().state(c.req.param("id"), isRemoteRequest(c))),
+    )
+    .get("/sessions/:id/plan", async (c) =>
+      c.json<ProdPreviewPlan>(await pp().plan(c.req.param("id"), isRemoteRequest(c))),
+    )
+    .post("/sessions/:id/start", jsonBody(StartProdPreviewRequest), async (c) =>
+      c.json<ProdPreviewState>(
+        await pp().start(c.req.param("id"), c.req.valid("json"), isRemoteRequest(c)),
+      ),
+    )
+    .post("/sessions/:id/stop", jsonBody(StopProdPreviewRequest), async (c) =>
+      c.json<ProdPreviewState>(
+        await pp().stop(c.req.param("id"), c.req.valid("json").deleteHome, isRemoteRequest(c)),
+      ),
+    )
+    .get("/sessions/:id/log", (c) =>
+      c.json<ProdPreviewLog>({ sessionId: c.req.param("id"), lines: pp().log(c.req.param("id")) }),
+    )
+    .post("/sessions/:id/link", (c) =>
+      c.json<ProdPreviewLink>({ url: pp().link(c.req.param("id"), isRemoteRequest(c)) }),
+    );
+}

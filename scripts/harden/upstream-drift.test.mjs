@@ -585,6 +585,15 @@ const CALL_SITES = [
   // --- a sandbox's runner speaks only for what is still open in its session; apps/server/test/harden-ingest-guard.test.ts runs them. When upstream ships the same rules in ingest.ts and those tests still pass, take upstream's form and remove these two entries (the Fake's with them when upstream's Fake gives a resumed session ids of its own)
   ["apps/server/src/events/ingest.ts", "an untrusted runner's event that would change a turn or an item that finished is refused, inside the routing check's transaction", holds("return hardenFinishedHistoryRefusal(reader, sessionId, event);")],
   ["packages/providers/src/fake/session.ts", "a resumed Fake session counts its ids from a point of its own, so a woken sandbox's new turns never reuse the earlier turns' ids", holds("this.counter = fakeCounterStart(opts.resumeToken);")],
+  // --- Prod preview (docs/codeharden-prod-preview.md); apps/server/test/harden-prod-preview-*.test.ts run them
+  ["packages/contracts/src/index.ts", "exports Prod preview's contracts", /export \* from "\.\/harden-prod-preview"/],
+  ["apps/server/src/routes/api.ts", "Prod preview's routes", holds('.route("/harden/prod-preview", hardenProdPreviewRoutes(s))')],
+  ["apps/server/src/server.ts", "a server started as a prod preview keeps its secrets in memory, or reads the installed home's read-only", holds("const secrets = hardenPreviewSecrets(")],
+  ["apps/server/src/server.ts", "a server started as a prod preview shuts down when the app that started it is gone", holds("hardenPreviewWatchdog(() => close({ stopRunner: true }));")],
+  ["apps/server/src/server.ts", "the app's prod previews stop when it closes", holds("await stopHardenProdPreviews(services);")],
+  ["apps/web/src/lib/api/client.ts", "the web client has Prod preview's calls", holds("readonly prodPreview: ProdPreviewApi;")],
+  ["apps/web/src/lib/api/http-client.ts", "the web client's Prod preview calls", holds("prodPreview: httpProdPreviewApi(http),")],
+  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Prod preview (always off)", holds("prodPreview: mockProdPreviewApi(),")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

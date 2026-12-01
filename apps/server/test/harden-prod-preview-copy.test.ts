@@ -1,0 +1,289 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it } from "vitest";
+import { openDatabase } from "../src/db/client";
+import {
+  appliedMigrations,
+  branchMigrations,
+  compareMigrations,
+} from "../src/harden/prod-preview/compat";
+import { snapshotDatabase, trimCopy } from "../src/harden/prod-preview/copy-db";
+import { copyHome, copyRefusal } from "../src/harden/prod-preview/copy-home";
+import {
+  prodPreviewHome,
+  prodPreviewHomeRefusal,
+  prodPreviewRoot,
+  removeHome,
+} from "../src/harden/prod-preview/home";
+import type { Exec } from "../src/services/exec";
+
+const dirs: string[] = [];
+function temp(): string {
+  const dir = mkdtempSync(join(tmpdir(), "prod-preview-"));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const sha = (file: string) =>
+  existsSync(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : null;
+
+const NOW = "2026-12-01T10:00:00.000Z";
+
+/** A real database at the current schema, with a project, a session, an automation and a PR. */
+function seed(home: string) {
+  mkdirSync(home, { recursive: true });
+  const database = openDatabase(join(home, "codeden.db"));
+  const c = database.client;
+  c.prepare(
+    "INSERT INTO projects (id, kind, name, slug, path, autonomy_mode, created_at, updated_at) VALUES ('p1','local','Web','web','/real/web','software_factory',?,?)",
+  ).run(NOW, NOW);
+  c.prepare(
+    "INSERT INTO projects (id, kind, name, slug, path, created_at, updated_at, archived_at) VALUES ('p2','local','Old','old','/real/old',?,?,?)",
+  ).run(NOW, NOW, NOW);
+  c.prepare(
+    "INSERT INTO automation_schedules (automation_id, project_id, next_run_at, paused, updated_at) VALUES ('a1','p1',?,0,?)",
+  ).run(NOW, NOW);
+  c.prepare("INSERT INTO events (session_id, type, payload, ts) VALUES (NULL, 'x', '{}', ?)").run(
+    NOW,
+  );
+  return database;
+}
+
+describe("migrations compared with a branch", () => {
+  it("says same, ahead, behind, forked and unknown", () => {
+    expect(compareMigrations(["a", "b"], ["a", "b"]).result).toBe("same");
+    const ahead = compareMigrations(["a"], ["a", "b", "c"]);
+    expect(ahead).toMatchObject({ result: "ahead", newer: 2 });
+    expect(ahead.message).toMatch(/your database is untouched/);
+    expect(compareMigrations(["a", "b"], ["a"]).result).toBe("behind");
+    expect(compareMigrations(["a", "b"], ["a", "c"]).result).toBe("forked");
+    expect(compareMigrations(null, ["a"]).result).toBe("unknown");
+    expect(compareMigrations(["a"], []).result).toBe("unknown");
+  });
+
+  it("reads a real database's applied migrations and this checkout's folders alike", () => {
+    const home = temp();
+    seed(home).close();
+    const repo = join(import.meta.dirname, "../../..");
+    const applied = appliedMigrations(join(home, "codeden.db"));
+    expect(applied?.length).toBeGreaterThan(10);
+    expect(compareMigrations(applied, branchMigrations(repo)).result).toBe("same");
+    expect(appliedMigrations(join(home, "missing.db"))).toBeNull();
+  });
+});
+
+describe("the database copy", () => {
+  it("snapshots a live database without writing to it, and keeps only what is safe", () => {
+    const home = temp();
+    const live = seed(home);
+    // The installed server keeps it open (WAL) while the copy is taken.
+    const before = [sha(join(home, "codeden.db")), sha(join(home, "codeden.db-wal"))];
+    const copy = join(temp(), "codeden.db");
+    snapshotDatabase(join(home, "codeden.db"), copy);
+    const result = trimCopy(copy, {
+      now: NOW,
+      projectPath: (id) =>
+        id === "p1" ? { path: "/clones/web", archive: false } : { path: "/none", archive: true },
+    });
+    expect([sha(join(home, "codeden.db")), sha(join(home, "codeden.db-wal"))]).toEqual(before);
+    // The original is as it was.
+    const original = live.client
+      .prepare("SELECT path, autonomy_mode FROM projects WHERE id='p1'")
+      .get();
+    expect(original).toMatchObject({ path: "/real/web", autonomy_mode: "software_factory" });
+    expect(live.client.prepare("SELECT COUNT(*) AS n FROM events").get()?.n).toBe(1);
+    live.close();
+
+    expect(result.projects).toBe(2);
+    expect(result.emptied).toContain("events");
+    expect(result.emptied).toContain("sessions");
+    expect(result.emptied).not.toContain("projects");
+    const db = new DatabaseSync(copy, { readOnly: true });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM events").get()?.n).toBe(0);
+    expect(
+      db.prepare("SELECT path, autonomy_mode, archived_at FROM projects WHERE id='p1'").get(),
+    ).toMatchObject({
+      path: "/clones/web",
+      autonomy_mode: "manual",
+      archived_at: null,
+    });
+    expect(db.prepare("SELECT path, archived_at FROM projects WHERE id='p2'").get()).toMatchObject({
+      path: "/none",
+      archived_at: NOW,
+    });
+    expect(db.prepare("SELECT paused, next_run_at FROM automation_schedules").get()).toMatchObject({
+      paused: 1,
+      next_run_at: null,
+    });
+    const switches = db
+      .prepare("SELECT project_id, enabled FROM automation_projects ORDER BY project_id")
+      .all();
+    expect(switches).toEqual([
+      { project_id: "p1", enabled: 0 },
+      { project_id: "p2", enabled: 0 },
+    ]);
+    db.close();
+  });
+
+  it("refuses to write over an existing file", () => {
+    const home = temp();
+    seed(home).close();
+    const copy = join(temp(), "codeden.db");
+    writeFileSync(copy, "x");
+    expect(() => snapshotDatabase(join(home, "codeden.db"), copy)).toThrow(/exists/);
+  });
+});
+
+describe("a copied home", () => {
+  function scriptedGit(calls: string[][]): Exec {
+    return async (command, args) => {
+      calls.push([command, ...args]);
+      const url = args.includes("get-url") ? "git@github.com:me/web.git\n" : "";
+      return { code: 0, stdout: url, stderr: "", notFound: false, timedOut: false, path: command };
+    };
+  }
+
+  function installed() {
+    const from = temp();
+    seed(from).close();
+    // A project folder that exists: p1 is a git repository there.
+    const project = join(temp(), "web");
+    mkdirSync(project);
+    const db = new DatabaseSync(join(from, "codeden.db"));
+    db.prepare("UPDATE projects SET path = ? WHERE id = 'p1'").run(project);
+    db.close();
+    writeFileSync(join(from, "settings.json"), JSON.stringify({}));
+    writeFileSync(
+      join(from, "harden-sandboxes.json"),
+      JSON.stringify({
+        defaultBackend: "local",
+        backends: {},
+        projects: {},
+        snapshots: {
+          "vercel-sandbox": [
+            {
+              image: "snap_real",
+              region: "iad1",
+              version: "0.7.10",
+              digest: "d".repeat(64),
+              createdAt: NOW,
+              sizeBytes: 1,
+            },
+          ],
+        },
+      }),
+    );
+    writeFileSync(join(from, "harden-sandbox-sign-in.json"), "{}");
+    writeFileSync(join(from, "install-id"), "abcdefabcdef\n");
+    writeFileSync(join(from, "install-token"), "secret-token\n");
+    writeFileSync(join(from, "remote-access.json"), "{}");
+    writeFileSync(join(from, "dev-preview.json"), "{}");
+    mkdirSync(join(from, "agent-config"));
+    writeFileSync(join(from, "agent-config", "disabled-hooks.json"), "[]");
+    return { from, project };
+  }
+
+  it("clones projects, copies settings and leaves the installed instance's own files out", async () => {
+    const { from } = installed();
+    const previewDir = join(temp(), "s1");
+    const to = join(previewDir, "home");
+    mkdirSync(to, { recursive: true });
+    const calls: string[][] = [];
+    const sums = [sha(join(from, "codeden.db")), sha(join(from, "harden-sandboxes.json"))];
+    const result = await copyHome({
+      from,
+      to,
+      projectsDir: join(previewDir, "projects"),
+      credentials: false,
+      exec: scriptedGit(calls),
+      now: () => new Date(NOW),
+      progress: () => {},
+    });
+    expect([sha(join(from, "codeden.db")), sha(join(from, "harden-sandboxes.json"))]).toEqual(sums);
+    expect(result).toMatchObject({ projects: 2, cloned: 1 });
+    // The clone's origin is the project's own remote, not your checkout.
+    expect(calls.some((c) => c.includes("clone"))).toBe(true);
+    expect(
+      calls.some((c) => c.includes("set-url") && c.includes("git@github.com:me/web.git")),
+    ).toBe(true);
+    const db = new DatabaseSync(join(to, "codeden.db"), { readOnly: true });
+    expect(db.prepare("SELECT path FROM projects WHERE id='p1'").get()?.path).toBe(
+      join(previewDir, "projects", "web"),
+    );
+    db.close();
+    const sandboxes = JSON.parse(readFileSync(join(to, "harden-sandboxes.json"), "utf8"));
+    expect(sandboxes.snapshots).toEqual({});
+    expect(existsSync(join(to, "settings.json"))).toBe(true);
+    expect(existsSync(join(to, "agent-config", "disabled-hooks.json"))).toBe(true);
+    for (const name of [
+      "install-id",
+      "install-token",
+      "remote-access.json",
+      "dev-preview.json",
+      "harden-sandbox-sign-in.json",
+    ]) {
+      expect(existsSync(join(to, name)), name).toBe(false);
+    }
+  });
+
+  it("copies the sign-in file only with the credentials tick", async () => {
+    const { from } = installed();
+    const to = join(temp(), "s1", "home");
+    mkdirSync(to, { recursive: true });
+    await copyHome({
+      from,
+      to,
+      projectsDir: join(to, "..", "projects"),
+      credentials: true,
+      exec: scriptedGit([]),
+      now: () => new Date(NOW),
+      progress: () => {},
+    });
+    expect(existsSync(join(to, "harden-sandbox-sign-in.json"))).toBe(true);
+  });
+
+  it("is refused when this build can't read the installed settings", () => {
+    const { from } = installed();
+    expect(copyRefusal(from)).toBeNull();
+    writeFileSync(join(from, "harden-sandboxes.json"), JSON.stringify({ backends: 7 }));
+    expect(copyRefusal(from)).toMatch(/Sandboxes settings/);
+  });
+});
+
+describe("a preview's home", () => {
+  it("sits beside the app's home, never inside a real one", () => {
+    const user = temp();
+    const appHome = join(user, ".codeharden");
+    expect(prodPreviewRoot(appHome)).toBe(join(user, ".codeharden-prod-previews"));
+    const home = prodPreviewHome(appHome, "s1");
+    expect(prodPreviewHomeRefusal({ home, appHome, userHome: user })).toBeNull();
+    expect(prodPreviewHomeRefusal({ home: join(appHome, "x"), appHome, userHome: user })).toMatch(
+      /is \(or is inside\) the real home/,
+    );
+    expect(
+      prodPreviewHomeRefusal({ home: join(user, ".codeden"), appHome, userHome: user }),
+    ).toMatch(/real home/);
+    expect(prodPreviewHomeRefusal({ home: user, appHome, userHome: user })).toMatch(
+      /inside the preview/,
+    );
+    expect(() => prodPreviewHome(appHome, "../x")).toThrow();
+  });
+
+  it("removes only a preview's own folder", () => {
+    const user = temp();
+    const appHome = join(user, ".codeharden");
+    const dir = prodPreviewHome(appHome, "s1");
+    mkdirSync(join(dir, "home"), { recursive: true });
+    removeHome(dir);
+    expect(existsSync(dir)).toBe(false);
+    mkdirSync(appHome, { recursive: true });
+    expect(() => removeHome(appHome)).toThrow(/Not a prod preview/);
+    expect(existsSync(appHome)).toBe(true);
+  });
+});

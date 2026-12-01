@@ -49,6 +49,7 @@ export * from "./harden-defaults";
 export * from "./harden-handoff";
 export * from "./harden-mark";
 export * from "./harden-preview";
+export * from "./harden-prod-preview";
 export * from "./harden-public-link";
 export * from "./harden-release-notes";
 export * from "./harden-sandboxes";

@@ -1,0 +1,64 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { dataDir, livePid, prodPreviewRoot, readHomeNote, removeHome } from "./home";
+
+/**
+ * What an app that crashed or was forced to quit left behind (`docs/codeharden-prod-preview.md`,
+ * "Crash and cleanup"). A preview's own watchdog shuts it down within seconds of its app going
+ * away; this is the net under it, run once when the app starts. For each folder in the previews'
+ * root: a server still answering is asked to shut down with its own install token (read from its
+ * home, which only previews of this app use); a home that had your credentials is removed; any
+ * other home is kept, and the session's strip offers it for reuse or removal.
+ */
+export async function sweepLeftovers(deps: {
+  appHome: string;
+  alive: (pid: number) => boolean;
+  fetch: typeof fetch;
+  log?: (message: string) => void;
+}): Promise<{ stopped: number; removed: number }> {
+  const root = prodPreviewRoot(deps.appHome);
+  let names: string[];
+  try {
+    names = readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && /^[A-Za-z0-9_-]+$/.test(e.name))
+      .map((e) => e.name);
+  } catch {
+    return { stopped: 0, removed: 0 };
+  }
+  let stopped = 0;
+  let removed = 0;
+  for (const name of names) {
+    const dir = join(root, name);
+    const home = dataDir(dir);
+    if (livePid(join(home, "server.json"), deps.alive)) {
+      try {
+        const lock = JSON.parse(readFileSync(join(home, "server.json"), "utf8")) as {
+          port?: unknown;
+        };
+        const token = readFileSync(join(home, "install-token"), "utf8").trim();
+        if (typeof lock.port === "number" && token) {
+          await deps.fetch(`http://127.0.0.1:${lock.port}/api/shutdown`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify({ stopRunner: true }),
+            signal: AbortSignal.timeout(3_000),
+          });
+          stopped++;
+        }
+      } catch (error) {
+        deps.log?.(
+          `prod preview: a leftover in ${name} couldn't be asked to stop: ${String(error)}`,
+        );
+      }
+    }
+    if (readHomeNote(dir)?.credentials) {
+      try {
+        removeHome(dir);
+        removed++;
+      } catch (error) {
+        deps.log?.(`prod preview: ${name} couldn't be removed: ${String(error)}`);
+      }
+    }
+  }
+  return { stopped, removed };
+}
