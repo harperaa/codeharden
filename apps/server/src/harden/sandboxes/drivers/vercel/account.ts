@@ -100,13 +100,3 @@ export function vercelHourlyUsd(
   const usd = size.vcpus * rate.cpuHour + (size.memoryMb / 1024) * rate.memoryGbHour;
   return Math.round(usd * 1e4) / 1e4;
 }
-
-/** What the test found about the account: its plan and run cap. */
-export function planDetail(plan: VercelPlan): string {
-  if (plan === null) {
-    return "Reached Vercel; its plan couldn't be read (runs are capped at 45 minutes until it can)";
-  }
-  const runs = vercelCapabilities(plan).maxRunMs ?? 0;
-  const cap = runs >= 3_600_000 ? `${runs / 3_600_000} h` : `${runs / 60_000} minutes`;
-  return `${plan[0]?.toUpperCase()}${plan.slice(1)} plan: runs up to ${cap}`;
-}

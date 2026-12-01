@@ -101,7 +101,7 @@ export const VERCEL_SETUP_GUIDE: CloudSetupGuide = {
     {
       title: "Turn it On, Test connection, then Prepare now and set the monthly cap",
       detail:
-        "Testing makes no sandbox and bills nothing. Prepare now builds the runner image in a short-lived sandbox, which bills that run (on Hobby, from the included usage). Then set Monthly spending cap below.",
+        "Testing makes no sandbox and bills nothing; it reads the team's plan when the token may. If Optional settings › Plan says it couldn't be read, choose your plan there, or data transfer is priced at the region's rate and runs are capped at 45 minutes. Prepare now builds the runner image in a short-lived sandbox, which bills that run (on Hobby, from the included usage). Then set Monthly spending cap below.",
       command: null,
       links: [DOCS.pricing],
     },

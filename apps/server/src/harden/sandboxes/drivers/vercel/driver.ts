@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  type CloudAccountPlan,
   type CloudBackendStatus,
   type CloudCapabilities,
   type CloudRunnerSnapshot,
@@ -24,7 +25,6 @@ import type {
 import { findRunnerBundle, type RunnerBundleLookup } from "../../runner-bundle";
 import {
   NOT_SET_UP,
-  planDetail,
   refused,
   VERCEL_CREDENTIALS,
   VERCEL_SDK_LABEL,
@@ -36,7 +36,8 @@ import { setGitIdentity } from "./identity";
 import { vercelLink } from "./link";
 import { LinkBook } from "./link-book";
 import { LinkOpener } from "./link-open";
-import { httpStatusOf, type VercelClientFactory, type VercelPlan } from "./port";
+import { planDetailText, VercelPlanState } from "./plan";
+import { httpStatusOf, type VercelClientFactory } from "./port";
 import { closeVercelPort, openVercelPort } from "./ports";
 import { prepareRunnerSnapshot } from "./prepare";
 import { policySecrets, runProbe, vercelPolicy } from "./proxy";
@@ -75,6 +76,8 @@ export interface VercelDriverOptions {
   snapshots: (id: typeof ID) => SnapshotBook;
   /** The region chosen on the page (null: the provider's default). */
   region?: () => string | null;
+  /** The team's plan as a person stated it on the card (null: not stated). */
+  statedPlan?: () => string | null;
   /** Waits between retries (tests give one that doesn't). */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -105,7 +108,8 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
   /** It bills an account: off until a person turns it on. */
   readonly defaultEnabled = false;
   private readonly links: LinkBook;
-  private plan: VercelPlan = null;
+  /** The team's plan: read at each check, else stated on the card (`plan.ts`). */
+  private readonly plans = new VercelPlanState(() => this.opts.statedPlan?.());
   private readonly preparing = new Map<string, Promise<{ image: string }>>();
 
   constructor(private readonly opts: VercelDriverOptions) {
@@ -125,7 +129,7 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
   }
 
   capabilities(): CloudCapabilities {
-    return vercelCapabilities(this.plan);
+    return vercelCapabilities(this.plans.effective());
   }
 
   /** An hour of work at the region's rates, for every region it offers (the picker's figure). */
@@ -140,12 +144,18 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
     try {
       const client = await this.client();
       await client.list({ key: SANDBOX_LABELS.install, value: this.opts.installId ?? "none" });
-      this.plan = await client.plan().catch(() => null);
+      this.plans.record(
+        await client.plan().then(
+          (plan) => ({ plan }),
+          (error: unknown) => ({ error }),
+        ),
+      );
     } catch (error) {
       const reason = this.scrub(error instanceof Error ? error.message : String(error));
       return { ...base, ...refused(httpStatusOf(error), reason) };
     }
-    const detail = planDetail(this.plan);
+    const plan = this.plans.view();
+    const detail = planDetailText(this.plans.effective(), plan.source);
     return { ...base, available: true, code: "ok", reason: null, fix: null, detail };
   }
 
@@ -393,7 +403,12 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
 
   /** Transfer's rate on the team's plan (review of C7, M6). */
   transferGbUsd(region: string | null): number {
-    return vercelTransferGbUsd(this.plan, region);
+    return vercelTransferGbUsd(this.plans.effective(), region);
+  }
+
+  /** The team's plan for the backend's card: read, stated, or neither (`CloudAccountPlan`). */
+  plan(): CloudAccountPlan {
+    return this.plans.view();
   }
 
   async probe(name: string, request: CloudProbe): Promise<number | null> {

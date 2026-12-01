@@ -11,7 +11,7 @@ import {
   HardenSandboxProjectSettings,
 } from "./harden-sandboxes-settings";
 import { CloudSetupGuide } from "./harden-sandboxes-setup";
-import { CloudBackendStatus } from "./harden-sandboxes-status";
+import { CloudAccountPlan, CloudBackendStatus } from "./harden-sandboxes-status";
 import { HardenBackendSpend, HardenLedgerStatus } from "./harden-sandboxes-usage";
 import { WorktreeCleanupOutcome } from "./orchestration-api";
 
@@ -111,6 +111,11 @@ export const HardenSandboxBackendStatus = z.object({
   spend: HardenBackendSpend.optional(),
   /** Its sandboxes running now, and how many may run at once. */
   running: z.int().nonnegative().optional(),
+  /**
+   * The account's plan, for a backend whose plan changes what is counted or allowed; absent or
+   * null for one where it doesn't (or a server before it was kept).
+   */
+  plan: CloudAccountPlan.nullable().optional(),
 });
 export type HardenSandboxBackendStatus = z.infer<typeof HardenSandboxBackendStatus>;
 

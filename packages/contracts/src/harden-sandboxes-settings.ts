@@ -4,6 +4,7 @@ import { ProjectExecutionBackend } from "./execution";
 import { CloudBackendId } from "./harden-sandboxes";
 import { SandboxHostname } from "./harden-sandboxes-network";
 import { HARDEN_PROVIDER_SECRET_KEYS } from "./harden-sandboxes-sign-in";
+import { CloudPlanId } from "./harden-sandboxes-status";
 import { HARDEN_VERCEL_SECRET_KEYS } from "./harden-sandboxes-vercel";
 
 /**
@@ -166,6 +167,13 @@ export const CloudBackendSettings = z.object({
     .max(10_000)
     .nullable()
     .default(HARDEN_DEFAULT_HOURLY_WARN_USD),
+  /**
+   * The provider account's plan as a person stated it, for a backend whose plan changes what is
+   * counted or allowed (`CloudAccountPlan`): used while the plan can't be read, exactly as a read
+   * one; a plan read from the provider always wins. Null or absent: not stated (cautious).
+   * Stating one is this computer only; clearing it is allowed from any device.
+   */
+  statedPlan: CloudPlanId.nullable().optional(),
   /**
    * "Allow public preview links" (phase C9, `harden-public-link.ts`): a person may give a
    * session's running dev preview a public link behind the runner's token gate. Off by default;
