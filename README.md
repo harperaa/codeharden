@@ -27,7 +27,7 @@
 npx codeharden
 ```
 
-That's it. CodeHarden opens in your browser and uses the coding agents you already have installed and signed in. There's no account to create, no license key, no cloud service and no tracking. Everything stays on your computer, unless you choose to run a session in a [cloud sandbox](#cloud-sandboxes).
+That's it. CodeHarden opens in your browser and uses the coding agents you already have installed and signed in. There's no account to create, no license key and no tracking. CodeHarden runs on your computer and stores your projects, conversations and settings there. What leaves it is your agents' traffic to their own providers, as in the terminal, and to GitHub if you use it; a session works somewhere else only if you choose to run it in a [cloud sandbox](#cloud-sandboxes).
 
 Prefer an app? **[Download the desktop app](https://github.com/harperaa/codeharden/releases/latest)** for Windows, macOS or Linux. It's the same CodeHarden in its own window, with notifications and automatic updates, and you don't need Node.js.
 
@@ -169,7 +169,7 @@ Set it up with [Sandboxes](docs/sandboxes.md): the backend, the agents' sign-ins
 
 ## Safe by default
 
-- **Private.** CodeHarden runs on your computer. Your code and conversations stay there. No account, no cloud service, no tracking. A cloud sandbox is off until you set one up, and only the sessions you send there work in it.
+- **Private.** CodeHarden runs on your computer and stores your code, conversations and settings there. No CodeHarden account, no CodeHarden cloud service, no tracking. What leaves your computer is your agents' traffic to their own providers and to GitHub if you use it. A cloud sandbox is off until you set one up, and only the sessions you send there work in it.
 - **Locked to your machine.** Only your own computer can reach CodeHarden, and every request needs a secret key unique to your install. Phone access is opt-in and password protected.
 - **Risky actions ask first.** By default agents can edit and run ordinary commands in their own copy of the code. Anything risky comes to your inbox for approval first: changing files outside the project, force-pushing, deleting branches, installing software globally, or touching secrets.
 - **No stored logins.** CodeHarden uses your agents' and GitHub's own sign-ins and never stores them. Optional API keys go in your operating system's keychain.
