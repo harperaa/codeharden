@@ -44,6 +44,7 @@ function scriptedCommand() {
   const out = new PassThrough({ objectMode: true });
   const command: VercelCommand = {
     cmdId: "cmd_1",
+    exitCode: null,
     async writeStdin(data) {
       bytes.push(Buffer.from(data));
       if (hold) await new Promise<void>((resolve) => holds.push(resolve));

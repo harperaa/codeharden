@@ -26,6 +26,8 @@ export const PENDING_MAX = 64 * 1024 * 1024;
 export function vercelLink(opts: {
   open: () => Promise<VercelCommand>;
   log?: (line: string) => void;
+  /** Cleans a line of the credential before it goes on the link's stderr (the driver's scrub). */
+  scrub?: (text: string) => string;
 }): LinkProcess {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
@@ -130,7 +132,11 @@ export function vercelLink(opts: {
       pump();
     })
     .catch((error: unknown) => {
-      opts.log?.(`vercel link: couldn't start: ${error instanceof Error ? error.message : error}`);
+      const why = `vercel link: couldn't start: ${error instanceof Error ? error.message : error}`;
+      opts.log?.(why);
+      // On its stderr too: the link's last line is why it ended, which the runner client keeps
+      // as its last error and a start that times out reports (it was only in the server's log).
+      if (!stderr.writableEnded) stderr.write(`${(opts.scrub ?? ((t) => t))(why)}\n`);
       finish(null);
     });
 

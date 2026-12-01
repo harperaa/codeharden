@@ -25,6 +25,11 @@ export interface VercelLogLine {
 export interface VercelCommand {
   readonly cmdId: string;
   /**
+   * Its exit code when the API reported it finished as this handle was read (`getCommand` of a
+   * command that has exited), else null: still running, or not known yet.
+   */
+  readonly exitCode: number | null;
+  /**
    * Write bytes to its stdin (the SDK takes a `Uint8Array` as it is; a string it would encode, so
    * a batch is never cut as text inside a UTF-8 character): delivered in call order, resolving
    * once the process accepted it. The

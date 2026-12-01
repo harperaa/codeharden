@@ -47,15 +47,30 @@ export class LinkOpener {
   }
 }
 
-/** Kill a link command and wait until it has exited; one the API no longer knows is gone. */
+/**
+ * Kill a link command and wait until it has exited. One the API no longer knows is gone, and so
+ * is one that already exited (a `runner-link` that found no runner yet, the usual first attempt
+ * while the runner is still starting): it is never killed, since the API may refuse to kill a
+ * finished command, which would refuse every later link to the sandbox. A kill that fails is
+ * asked about once more: refused only while the old link may still run.
+ */
 async function endLink(box: VercelSandbox, cmdId: string): Promise<void> {
-  let old: VercelCommand;
+  const read = async (): Promise<VercelCommand | null> => {
+    try {
+      return await box.getCommand(cmdId);
+    } catch (error) {
+      if (httpStatusOf(error) === 404) return null;
+      throw error;
+    }
+  };
+  const old = await read();
+  if (!old || old.exitCode !== null) return;
   try {
-    old = await box.getCommand(cmdId);
+    await old.kill("SIGKILL");
   } catch (error) {
-    if (httpStatusOf(error) === 404) return;
+    const again = await read();
+    if (!again || again.exitCode !== null) return;
     throw error;
   }
-  await old.kill("SIGKILL");
   await old.wait(AbortSignal.timeout(15_000));
 }

@@ -131,7 +131,12 @@ export async function testSignInInSandbox(
       sessionId: null,
       imageVersion: CODEDEN_VERSION,
     });
-    await withTimeout(client.start(), CONNECT_MS, "The test sandbox's runner didn't answer");
+    if (backend instanceof CloudExecutionBackend) {
+      // The same wait as a session's start, saying why when its runner doesn't answer.
+      await sandboxes.cloud.handshake(backend, ref.container, client, "testing the sign-in");
+    } else {
+      await withTimeout(client.start(), CONNECT_MS, "The test sandbox's runner didn't answer");
+    }
     await client.request(
       { name: "harden.credentials", providers: env ? { [provider]: env } : {} },
       30_000,

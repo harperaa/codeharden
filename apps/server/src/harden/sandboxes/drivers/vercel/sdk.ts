@@ -137,6 +137,7 @@ function info(s: Sdk): VercelSandboxInfo {
 function command(c: Sdk): VercelCommand {
   return {
     cmdId: String(c.cmdId),
+    exitCode: typeof c.exitCode === "number" ? c.exitCode : null,
     writeStdin: (data) => c.writeStdin(data),
     closeStdin: () => c.closeStdin(),
     kill: (signal) => c.kill(signal),

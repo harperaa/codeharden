@@ -121,6 +121,10 @@ Also on the page, under the same heading.
 - **Keys over the link** are readable by the agent in its own sandbox, as on your computer; a key at the proxy isn't (but see above).
 - **A turn that never ends at the spending cap** keeps its sandbox until its run's current expiry.
 
+## When a session fails to start in a sandbox
+
+The session shows **Failed**, and its Inbox card (**Run failed: …**) says which step failed: preparing the runner image, making the sandbox and starting its runner, linking to the runner, sending it the provider's sign-in, or waiting for its tool proxy. When the runner doesn't answer within 120 seconds, the card also gives the link's last error and the last lines the runner printed, read just before the sandbox is removed. A sandbox that failed to start is deleted, and its output goes with it, so the card is the only place it is kept. Stored sign-in values, the pieces of one pasted over two lines and anything else that looks like a token are masked. **Test** under Provider sign-in for sandboxes reports the same way. A session that started but whose agent was refused by its provider (an expired or damaged token, for example one pasted broken over two lines) gets a card that starts with **The provider refused the sign-in**: set the token again under Provider sign-in for sandboxes and press **Test**.
+
 ## Try it on this computer
 
 For a developer of this repository: `pnpm harden:try-sandboxes` (after `pnpm install`) starts the app from the checkout with fake services only, so sandboxes can be tried without a Vercel account, a GitHub repository or anything of yours. Plain `pnpm dev` isn't that: it asks your `gh` for your GitHub sign-in, its git uses your git configuration and credential helpers, and upstream's own keychain entries (the voice and image API keys, the GitHub token) are shared with an installed CodeHarden. (The sandbox credentials of a server whose home isn't the installed app's default home are kept under keychain entries of that home's own.)
