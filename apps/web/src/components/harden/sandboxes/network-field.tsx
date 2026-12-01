@@ -40,8 +40,8 @@ export function NetworkRows({
         label="Network"
         help={
           network === "restricted"
-            ? "Connections to GitHub, the package registries, the agents' API hosts and the hosts below only. Data can still be sent through those hosts (see What sandboxes don't protect against, below)."
-            : "The whole internet. A run steered by what it reads could send code anywhere."
+            ? "Connections to GitHub, the package registries, the agents' API hosts and the hosts below only. Data can still be sent through those hosts (see What sandboxes don't protect against, below). Default: Restricted."
+            : "The whole internet. A run steered by what it reads could send code anywhere. Default: Restricted."
         }
       >
         <div data-testid="sandbox-network">
@@ -115,7 +115,7 @@ function ExtraHosts({
     <SettingRow
       stacked
       label="Extra hosts"
-      help={`Plain hostnames, one per line, matched exactly; at most ${HARDEN_SANDBOX_EXTRA_HOSTS_MAX}.${remote ? " Hosts are added on the computer running the app; here they can only be removed." : ""}`}
+      help={`Plain hostnames, one per line, matched exactly; at most ${HARDEN_SANDBOX_EXTRA_HOSTS_MAX}. Default: none.${remote ? " Hosts are added on the computer running the app; here they can only be removed." : ""}`}
     >
       <Textarea
         aria-label="Extra hosts"

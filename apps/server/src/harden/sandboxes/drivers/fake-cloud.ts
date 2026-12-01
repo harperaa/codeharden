@@ -100,6 +100,10 @@ export class FakeSandboxCloud {
    * for one (not set up without it), and a check with another value is refused (signed out).
    */
   acceptToken: string | null = null;
+  /** The test token says where sandboxes are made (`scope`), as a provider's project id does. */
+  tokenIsScope = false;
+  /** `list` throws, as a provider that can't be reached does. */
+  failList: Error | null = null;
   /**
    * What the "Runs on" picker shows an hour costs here; null (the default) for the price
    * table's estimate.
@@ -202,6 +206,8 @@ export class FakeSandboxCloud {
     this.status = FAKE_AVAILABLE;
     this.failCreate = null;
     this.acceptToken = null;
+    this.tokenIsScope = false;
+    this.failList = null;
     this.hourlyUsd = null;
     this.now = () => Date.now();
     this.runUsage = WALL_ONLY;

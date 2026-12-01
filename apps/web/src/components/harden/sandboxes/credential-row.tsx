@@ -26,16 +26,20 @@ const ON_THIS_COMPUTER = "Credentials are set on the computer running the app";
 
 /**
  * One credential a backend asks for: whether it is set (its value is never shown back), with
- * Set or Replace, and Remove. Changing one is this computer only.
+ * Set or Replace, and Remove. Changing one is this computer only. `notice` is a warning shown
+ * under it and again in Replace (what stays behind when a credential that says where sandboxes
+ * are made changes).
  */
 export function CredentialRow({
   backendLabel,
   field,
   remote,
+  notice = null,
 }: {
   backendLabel: string;
   field: HardenSandboxCredentialView;
   remote: boolean;
+  notice?: string | null;
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -61,6 +65,14 @@ export function CredentialRow({
           <span data-testid="sandbox-credential-state">
             {field.set ? "Set, in the keychain." : field.required ? "Not set: needed." : "Not set."}
           </span>
+          {notice && (
+            <span
+              className="mt-1 block text-amber-700 dark:text-amber-400"
+              data-testid="sandbox-credential-scope-notice"
+            >
+              {notice}
+            </span>
+          )}
         </>
       }
     >
@@ -92,6 +104,7 @@ export function CredentialRow({
         <CredentialDialog
           title={`${field.set ? "Replace" : "Set"} ${field.label.toLowerCase()} for ${backendLabel}`}
           onClose={() => setOpen(false)}
+          notice={notice ?? undefined}
           onSave={async (value) => {
             done(await client.hardenSandboxes.setCredential(field.key, value));
             toast.success(`${field.label} saved in the keychain`);

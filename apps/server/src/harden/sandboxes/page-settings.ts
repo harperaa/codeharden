@@ -1,6 +1,7 @@
 import {
   type CloudBackendId,
   type CloudBackendSettings,
+  type CloudCredentialField,
   HARDEN_VERSION,
   type HardenBackendSpend,
   type HardenLedgerStartOver,
@@ -20,6 +21,7 @@ import {
 import { badRequest, forbidden, notFound, ServiceError } from "../../services/errors";
 import { droppedProjects, loosenedSettings } from "./access";
 import type { CloudExecutionBackend } from "./backend";
+import { checkScopeChange, forgetImages } from "./credential-scope";
 import { applyNetworkChange } from "./injection/apply";
 import { servingBuild } from "./runner-bundle";
 import type { HardenSandboxService } from "./wrapper";
@@ -82,6 +84,7 @@ export class SandboxesPageSettings {
         credentials: await config.credentials(driver),
         settings: config.settings(driver),
         snapshots: config.store.snapshots(id),
+        setupGuide: driver.setupGuide ?? null,
       })),
     );
     const stored = config.store.get();
@@ -201,33 +204,47 @@ export class SandboxesPageSettings {
   }
 
   /** The backend whose credential `key` is, or a 404 for a key no backend here asks for. */
-  private async ownerOf(key: string): Promise<{ backend: CloudExecutionBackend; label: string }> {
+  private async ownerOf(
+    key: string,
+  ): Promise<{ backend: CloudExecutionBackend; field: CloudCredentialField; label: string }> {
     if (isHardenSandboxSecretKey(key)) {
       for (const backend of await this.deps.sandboxes.cloud.all()) {
         const field = backend.driver.credentials.find((f) => f.key === key);
-        if (field) return { backend, label: field.label };
+        if (field) return { backend, field, label: field.label };
       }
     }
     throw notFound("No backend here asks for that credential", "unknown_secret");
   }
 
-  /** Keep a credential's value in the keychain. This computer only (the route checks it). */
+  /**
+   * Keep a credential's value in the keychain. This computer only (the route checks it). One that
+   * says where sandboxes are made is refused while this install has sandboxes there
+   * (`checkScopeChange`); its runner images there are forgotten once it changes.
+   */
   async setCredential(key: string, value: string, remote: boolean) {
     if (remote) throw thisComputerOnly("a backend's credentials");
-    const { backend, label } = await this.ownerOf(key);
-    await this.config.setCredential(key as HardenSandboxSecretKey, value);
+    const { backend, field, label } = await this.ownerOf(key);
+    const { config } = this;
+    const { log } = this.deps;
+    const { moves } = await checkScopeChange({ config, backend, field, next: value, log });
+    await config.setCredential(key as HardenSandboxSecretKey, value);
+    if (moves) forgetImages({ config, backend, field, log });
     this.deps.sandboxes.readiness.forget(backend.id);
     this.deps.log?.(`sandboxes: ${backend.driver.label}: ${label} set`);
     return this.view(remote);
   }
 
-  /** Remove a credential from the keychain. This computer only. */
+  /** Remove a credential from the keychain. This computer only; checked as `setCredential`. */
   async removeCredential(key: string, remote: boolean) {
     if (remote) throw thisComputerOnly("a backend's credentials");
-    const { backend, label } = await this.ownerOf(key);
+    const { backend, field, label } = await this.ownerOf(key);
+    const { config } = this;
+    const { log } = this.deps;
+    const { moves } = await checkScopeChange({ config, backend, field, next: null, log });
     // Its open public links close first, while the provider can still be asked to (I-C).
     await this.deps.sandboxes.publicLinks?.closeAllOn(backend.id, `its ${label} was removed`);
-    await this.config.removeCredential(key as HardenSandboxSecretKey);
+    await config.removeCredential(key as HardenSandboxSecretKey);
+    if (moves) forgetImages({ config, backend, field, log });
     this.deps.sandboxes.readiness.forget(backend.id);
     this.deps.log?.(`sandboxes: ${backend.driver.label}: ${label} removed`);
     return this.view(remote);

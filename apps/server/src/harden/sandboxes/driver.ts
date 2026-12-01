@@ -6,6 +6,7 @@ import type {
   CloudNetworkPolicy,
   CloudSandboxSpecInit,
   CloudSandboxSummary,
+  CloudSetupGuide,
   CloudUsage,
   HardenGateListen,
   HardenSandboxSecretKey,
@@ -103,6 +104,8 @@ export interface CloudSandboxDriver {
   readonly description: string | null;
   /** The credentials it asks for on the Sandboxes page (kept in the keychain). */
   readonly credentials: readonly CloudCredentialField[];
+  /** How a person sets it up, shown on the Sandboxes page; absent for none. */
+  readonly setupGuide?: CloudSetupGuide;
   /** Whether it is on before anyone set it: off for every backend that bills an account. */
   readonly defaultEnabled: boolean;
   /** What this backend can do; the UI and orchestration read these, never `id`. */
