@@ -118,6 +118,29 @@ describe("Codex and the others", () => {
   });
 });
 
+describe("a credential saved with spaces or line breaks inside", () => {
+  const LONG = `sk-ant-oat01-${"FAKE-wrapped-token-NOT-REAL_".repeat(4)}`.slice(0, 108);
+
+  it("is stored joined, as the page tidies a paste, and logged without it", async () => {
+    const lines: string[] = [];
+    const logged = new ProviderSignIn({
+      secrets,
+      store: new HardenSignInStore(dir),
+      now: () => Date.parse("2026-11-28T10:00:00Z"),
+      log: (line) => lines.push(line),
+    });
+    await logged.set("claude", "subscription-token", `${LONG.slice(0, 80)}\r\n  ${LONG.slice(80)}`);
+    expect(await logged.envFor("claude")).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: LONG });
+    await logged.set("codex", "api-key", "fake-codex\nkey 1");
+    expect(await logged.envFor("codex")).toMatchObject({ CODEX_API_KEY: "fake-codexkey1" });
+    expect(lines.join("\n")).not.toContain(LONG.slice(20, 60));
+    expect(lines.join("\n")).not.toContain("fake-codex");
+    // The keyed Fake takes any text as it is.
+    await logged.set("fake-keyed", "api-key", "any value");
+    expect(await logged.envFor("fake-keyed")).toEqual({ FAKE_KEYED_API_KEY: "any value" });
+  });
+});
+
 describe("install scripts in a sandbox", () => {
   it("are on for a person's session, off for factory and automation ones, and the project's switch wins", () => {
     expect(installScriptsAllowed({ startedBy: { kind: "user" } }, null)).toBe(true);

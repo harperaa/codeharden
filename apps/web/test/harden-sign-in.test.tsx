@@ -71,7 +71,7 @@ describe("the sign-in section", () => {
     fireEvent.click(claude.getByTestId("sign-in-make"));
     const dialog = await screen.findByTestId("sign-in-make-dialog");
     expect(dialog.textContent).toContain("claude setup-token");
-    expect(dialog.textContent).toContain("the app never reads this terminal");
+    expect(dialog.textContent).toContain("the app reads it from this terminal");
     // Nothing runs until the person asks for the terminal.
     expect(within(dialog).getByTestId("sign-in-make-run")).toBeTruthy();
   });
