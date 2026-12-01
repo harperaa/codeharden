@@ -25,6 +25,7 @@ import type { BackendReadiness } from "./readiness";
 import type { CloudBackends } from "./registry";
 import { assertSignedIn, type ProviderSignIn } from "./sign-in/credentials";
 import type { SpendingCaps } from "./spend";
+import { atStep, awaitRunnerHandshake } from "./start-failure";
 
 /** Why a project that isn't on GitHub can't run in a cloud sandbox. */
 export const CLOUD_NOT_GITHUB =
@@ -63,14 +64,6 @@ async function waitFor(done: () => boolean, ms: number): Promise<boolean> {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   return true;
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new BackendError(message)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 const unavailable = (backend: string) => `The ${backend} backend isn't available on this server`;
@@ -259,7 +252,11 @@ export class CloudSandboxes {
     backend: CloudExecutionBackend,
   ): Promise<string> {
     const id = backend.id;
-    const { image } = await backend.prepare((line) => this.deps.log?.(`${id}: ${line}`));
+    const { image } = await backend
+      .prepare((line) => this.deps.log?.(`${id}: ${line}`))
+      .catch((error: unknown) => {
+        throw atStep(error, "preparing the runner image");
+      });
     const limits = this.deps.limits ?? DEFAULT_SANDBOX_LIMITS;
     const recordId = `${session.id.slice(0, 8)}-${randomBytes(3).toString("hex")}`;
     const since = Date.now();
@@ -271,25 +268,23 @@ export class CloudSandboxes {
       )
       .catch(async (error: unknown) => {
         await reclaimCreate(this, backend, recordId, session, since);
-        throw error;
+        throw atStep(error, "making the sandbox and starting its runner");
       });
+    let step = "linking to the runner";
     try {
       const client = this.addRunner(backend, recordId, ref, {
         sessionId: session.id,
         projectId: project.id,
         imageVersion: CODEDEN_VERSION,
       });
-      const ms = this.deps.connectTimeoutMs ?? 120_000;
-      await withTimeout(
-        client.start(),
-        ms,
-        `The runner in ${ref.container} did not answer within ${Math.round(ms / 1000)} s`,
-      );
+      await this.handshake(backend, ref.container, client, "starting the session");
       const runnerId = client.status.runnerId;
       if (!runnerId) throw new BackendError(`The runner in ${ref.container} reported no id`);
       // Its sign-in went first, right after the handshake (C6); then the MCP proxy, which the
       // session's tools need.
+      step = "sending the runner the provider's sign-in";
       await this.delivered(recordId);
+      step = "waiting for the runner's tool proxy";
       await waitFor(() => client.mcpProxyUrl !== null, 15_000);
       if (!client.status.providers.some((p) => p.id === session.provider)) {
         throw new ServiceError(
@@ -305,7 +300,7 @@ export class CloudSandboxes {
       // The sandbox ran while its runner was awaited: that run is booked before it goes.
       await this.finish(backend, ref.container, undefined, session, { since });
       await backend.remove(ref).catch(() => undefined);
-      throw error;
+      throw atStep(error, step);
     }
   }
 
@@ -341,6 +336,29 @@ export class CloudSandboxes {
     });
   }
 
+  /**
+   * Wait for the runner's handshake in sandbox `name` (`connectTimeoutMs`, 120 s by default). A
+   * runner that doesn't answer in time fails with the step, the link's last error and the
+   * runner's own output, read before the caller removes the sandbox (`start-failure.ts`).
+   */
+  handshake(
+    backend: CloudExecutionBackend,
+    name: string,
+    client: { start(): Promise<void>; status: { lastError: string | null } },
+    during: string,
+  ): Promise<void> {
+    return awaitRunnerHandshake({
+      backend,
+      name,
+      start: client.start(),
+      ms: this.deps.connectTimeoutMs ?? 120_000,
+      during,
+      lastLinkError: () => client.status.lastError,
+      known: () => this.deps.signIn.knownValues(),
+      log: this.deps.log,
+    });
+  }
+
   /** After a server restart: link again, resuming only through the gate (`cloud-paths.ts`). */
   reattach(): Promise<void> {
     return reattachCloud(this);
@@ -366,12 +384,7 @@ export class CloudSandboxes {
     if (opts.resume) await backend.start(ref);
     await this.deps.hub.remove(record.id);
     const client = this.addRunner(backend, record.id, ref, record);
-    const ms = this.deps.connectTimeoutMs ?? 120_000;
-    await withTimeout(
-      client.start(),
-      ms,
-      `The runner in ${ref.container} did not answer within ${Math.round(ms / 1000)} s`,
-    );
+    await this.handshake(backend, ref.container, client, "waking the sandbox");
     // The new link's sign-in is sent before anything else can reach its runner (C6).
     await this.delivered(record.id);
     try {

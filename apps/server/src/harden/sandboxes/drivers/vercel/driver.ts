@@ -342,6 +342,7 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
     const [command, ...args] = cmd;
     return vercelLink({
       log: (line) => this.log(`${name}: ${line}`),
+      scrub: (text) => this.scrub(text),
       // The previous link goes first, confirmed gone (`LinkOpener`, review of C7, M8).
       open: () => this.opener.open(name, command, args),
     });

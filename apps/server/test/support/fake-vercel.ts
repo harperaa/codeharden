@@ -81,6 +81,15 @@ export class FakeVercel {
   gateCreate: Promise<void> | null = null;
   /** `kill` of a command fails (a previous link that can't be ended). */
   failKill = false;
+  /** `kill` of a command that has already exited fails, as an API may refuse it. */
+  killEndedFails = false;
+  /**
+   * Set: the runner command returns at once and the runner starts only once this settles (a
+   * detached start on Vercel, where the first link can come before the runner listens).
+   */
+  runnerGate: Promise<void> | null = null;
+  /** Set: the runner command prints this on stderr and exits 1 instead of starting. */
+  runnerCrash: string | null = null;
   /** Lines the runner command prints when it starts (its log, C8). */
   runnerOutput: string[] = [];
   /** `setPorts` is accepted but the routes stay (a close Vercel doesn't carry out, C9). */
@@ -363,6 +372,9 @@ export class FakeVercel {
       bytes: [],
       killed: false,
       ended: false,
+      get exitCode() {
+        return done.code;
+      },
       async writeStdin(data) {
         fake.record("writeStdin", { cmdId, bytes: data.length });
         if (fake.holdWrites) await new Promise<void>((r) => fake.holdWrites?.push(r));
@@ -380,7 +392,10 @@ export class FakeVercel {
       },
       async kill() {
         if (fake.failKill) throw new Error("kill failed");
-        if (command.ended) return;
+        if (command.ended) {
+          if (fake.killEndedFails) throw new Error("the command has already finished");
+          return;
+        }
         command.killed = true;
         abort.abort();
         end(137);
@@ -407,6 +422,7 @@ export class FakeVercel {
     const end = (code: number) => {
       if (command.ended) return;
       command.ended = true;
+      done.code = code;
       out.end();
       done.resolve(code);
     };
@@ -424,14 +440,24 @@ export class FakeVercel {
       });
       mkdirSync(home, { recursive: true });
       for (const line of this.runnerOutput) out.write({ stream: "stderr", data: `${line}\n` });
-      box.runner ??= await startRunner({
-        home,
-        backend: RunnerBackendId.parse(values.backend),
-        enableFakeProvider: values.fake,
-        builtinProviders: !values["no-builtin"],
-        hardenUserHome: join(box.dir, "user"),
-        log: () => undefined,
-      });
+      const start = async () => {
+        if (this.runnerCrash !== null) {
+          out.write({ stream: "stderr", data: `${this.runnerCrash}\n` });
+          end(1);
+          return;
+        }
+        box.runner ??= await startRunner({
+          home,
+          backend: RunnerBackendId.parse(values.backend),
+          enableFakeProvider: values.fake,
+          builtinProviders: !values["no-builtin"],
+          hardenUserHome: join(box.dir, "user"),
+          log: () => undefined,
+        });
+      };
+      // Detached, as on Vercel: the call returns as the process starts, before it listens.
+      if (this.runnerGate) void this.runnerGate.then(start);
+      else await start();
     } else if (params.cmd === "codeden" && params.args[0] === "runner-link") {
       const stdout = new PassThrough();
       const stderr = new PassThrough();
