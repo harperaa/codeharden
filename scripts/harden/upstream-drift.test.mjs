@@ -392,6 +392,7 @@ const CALL_SITES = [
   ["apps/desktop/src/main/args.ts", "the desktop app's default port and home", /DEFAULT_PORT = HARDEN_DEFAULT_PORT/, /join\(home, HARDEN_HOME_DIRNAME\)/],
   ["apps/desktop/src/main/main.ts", "the app's name, About panel and Windows app id", /app\.setName\(HARDEN_PRODUCT_NAME\)/, /setAppUserModelId\(HARDEN_APP_ID\)/, "hardenAboutPanel"],
   ["apps/desktop/src/main/harden-display.ts", "the window title (the page name it replaces is the product name) and About panel", "hardenWindowTitle", "hardenAboutPanel", /PAGE_NAME = HARDEN_PRODUCT_NAME/],
+  ["apps/desktop/src/main/connection.ts", "the longer server startup deadline for the x64 build under Rosetta", /startupTimeoutMs: hardenServerStartupTimeoutMs\(\)/],
   ["apps/desktop/src/main/window.ts", "the window title, and the product's name on the recovery page", "hardenWindowTitle", productNameOnlyByConstant],
   ["apps/desktop/src/main/diagnostics-menu.ts", "the default file name Export Diagnostics offers, and the product's name in its error", /`\$\{HARDEN_APP_SLUG\}-diagnostics\.json`/, productNameOnlyByConstant],
   ["apps/desktop/src/main/desktop-app.ts", "the app's name, version line and docs links, and its own tray, menu-bar and window icons", "HARDEN_PRODUCT_NAME", "formatHardenVersion", "hardenDocsUrl", "hardenVersionOf", /"harden\/trayTemplate\.png" : "harden\/tray\.png"/, bothWindowIconsAreTheForks],
