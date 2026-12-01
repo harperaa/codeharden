@@ -33,6 +33,15 @@ export const ComputeCostSource = z.enum([
 export type ComputeCostSource = z.infer<typeof ComputeCostSource>;
 
 /**
+ * What a ledger row pays for: a session's sandbox (its runs, and its kept disk's snapshot
+ * storage, `storage:<sandbox>:<day>`); a runner image's builder run (`image-build`, the
+ * Prepare step); or a runner image's snapshot storage (`image-storage`). Rows written before it
+ * have none and are told apart by `computeRowKind`.
+ */
+export const ComputeRowKind = z.enum(["session", "image-build", "image-storage"]);
+export type ComputeRowKind = z.infer<typeof ComputeRowKind>;
+
+/**
  * One sandbox run's usage on one local day: a run that crosses midnight is split between the
  * days by its wall time, so budgets count each day's share. `id` is `<runId>@<day>`.
  */
@@ -70,8 +79,32 @@ export const ComputeUsageEntry = z.object({
    * the cap then can't count the backend's month at all.
    */
   boundUsd: z.number().nonnegative().nullable().default(null),
+  /**
+   * The part of `costUsd` that is data transfer (at the account's rate, or the region's when
+   * the plan can't be read); absent on rows written before it was kept.
+   */
+  transferUsd: z.number().nonnegative().optional(),
+  /** What the row pays for; absent on rows written before it was kept (`computeRowKind`). */
+  kind: ComputeRowKind.optional(),
 });
 export type ComputeUsageEntry = z.infer<typeof ComputeUsageEntry>;
+
+/**
+ * What a row pays for: its `kind`, else told from the row as it was always written (a
+ * `storage:` run id is storage, a runner image's when it holds no session's sandbox; a run of
+ * a sandbox with no session or record is a runner image builder's).
+ */
+export function computeRowKind(
+  row: Pick<ComputeUsageEntry, "kind" | "runId" | "sessionId" | "recordId" | "sandbox">,
+): ComputeRowKind {
+  if (row.kind) return row.kind;
+  if (row.runId.startsWith("storage:")) {
+    return row.sessionId === null && row.sandbox.startsWith("runner-image:")
+      ? "image-storage"
+      : "session";
+  }
+  return row.sessionId === null && row.recordId === null ? "image-build" : "session";
+}
 
 /**
  * One backend's list prices, dated, with where they were read. Rates are in US dollars.
@@ -184,6 +217,15 @@ export function computeCostUsd(
   const network = (bytes / 1e9) * price.networkGbUsd;
   const total = cpu + memory + network + (created ? price.creationUsd : 0);
   return Math.round(total * 1e6) / 1e6;
+}
+
+/** The data transfer part of `computeCostUsd`: in and out bytes at `price`'s rate per GB. */
+export function transferCostUsd(
+  usage: Pick<CloudUsage, "ingressBytes" | "egressBytes">,
+  price: Pick<HardenSandboxPrice, "networkGbUsd">,
+): number {
+  const bytes = (usage.ingressBytes ?? 0) + (usage.egressBytes ?? 0);
+  return Math.round((bytes / 1e9) * price.networkGbUsd * 1e6) / 1e6;
 }
 
 /**
@@ -307,6 +349,15 @@ export const HardenComputeLine = z.object({
   costUsd: z.number().nonnegative(),
   /** Some of it is a live estimate of a run still going. */
   live: z.boolean(),
+  /**
+   * A session's (or project's, or starter's) line, or a runner image's: its preparations and
+   * its snapshot storage, which no session pays for. Absent: `session`.
+   */
+  kind: z.enum(["session", "image"]).optional(),
+  /** The part of `costUsd` that is data transfer; absent: none. */
+  transferUsd: z.number().nonnegative().optional(),
+  /** The part of `costUsd` that is snapshot storage (a kept disk or an image); absent: none. */
+  storageUsd: z.number().nonnegative().optional(),
 });
 export type HardenComputeLine = z.infer<typeof HardenComputeLine>;
 

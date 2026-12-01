@@ -20,6 +20,7 @@ import { asBackendStatus, type CloudExecutionBackend } from "./backend";
 import type { SandboxCapacity } from "./capacity";
 import { reattachCloud, reclaimCreate, releaseCloud } from "./cloud-paths";
 import type { ComputeLedgerDb } from "./ledger-db";
+import type { FinishOptions } from "./lifecycle-usage";
 import { sandboxNetwork } from "./network";
 import type { BackendReadiness } from "./readiness";
 import type { CloudBackends } from "./registry";
@@ -85,7 +86,7 @@ export type FinishRun = (
   name: string,
   record: RunnerRecord | undefined,
   session: Session | undefined,
-  opts?: { since?: number; stoppedOnPurpose?: boolean },
+  opts?: FinishOptions,
 ) => Promise<void>;
 
 /**
@@ -134,7 +135,7 @@ export class CloudSandboxes {
     name: string,
     record: RunnerRecord | undefined,
     session: Session | undefined,
-    opts?: { since?: number; stoppedOnPurpose?: boolean },
+    opts?: FinishOptions,
   ): Promise<void> {
     await this.finishRun?.(backend, name, record, session, opts).catch((error: unknown) =>
       this.deps.log?.(`sandboxes: booking ${name} before removal: ${errorMessage(error)}`),

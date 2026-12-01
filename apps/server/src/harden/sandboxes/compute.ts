@@ -1,18 +1,20 @@
 import {
   type CloudBackendId,
   type CloudUsage,
+  type ComputeRowKind,
   type ComputeUsageEntry,
   computeCostUsd,
-  type HardenComputeLine,
   type HardenComputeQuery,
   type HardenComputeReport,
   type HardenUncountableRun,
   hardenSandboxPrice,
   memoryGbHours,
+  transferCostUsd,
   type UsageSource,
 } from "@codeden/contracts";
 import { dayKey } from "../../services/usage/aggregate";
 import { daySpans, share } from "./compute-days";
+import { type ComputeReportNames, computeReport, isStorageRow } from "./compute-report";
 import type { ComputeLedgerDb } from "./ledger-db";
 
 /**
@@ -52,6 +54,8 @@ export interface RunBooking {
   asOf?: number;
   /** Data transfer's rate for this account, in place of the price table's; null: the table's. */
   transferGbUsd?: number | null;
+  /** What the run pays for; default a session's sandbox. */
+  kind?: ComputeRowKind;
 }
 
 export interface ComputeLedgerDeps {
@@ -129,11 +133,13 @@ export class ComputeLedger {
       let cost: number;
       let costSource: ComputeUsageEntry["costSource"];
       let boundUsd: number | null = null;
+      let transferUsd: number | undefined;
       if (reported !== null) {
         cost = round6(wallTotal > 0 ? (reported * span.ms) / wallTotal : i === 0 ? reported : 0);
         costSource = "reported";
       } else if (price) {
         cost = computeCostUsd(usage, gbHours, price, created);
+        transferUsd = transferCostUsd(usage, price);
         costSource = live && usage.activeCpuMs === null ? "estimated-live" : "estimated";
         // A run still going is checked against the cap at the most it can have cost so far.
         if (live) boundUsd = bound === null ? null : Math.max(cost, bound);
@@ -165,6 +171,8 @@ export class ComputeLedger {
         costSource,
         priceAsOf: price?.asOf ?? null,
         boundUsd,
+        ...(transferUsd !== undefined ? { transferUsd } : {}),
+        ...(run.kind ? { kind: run.kind } : {}),
       };
     });
   }
@@ -258,6 +266,8 @@ export class ComputeLedger {
     const rows = this.deps.db.rows({ backend, sandbox });
     return {
       costUsd: round6(rows.reduce((a, r) => a + r.costUsd, 0)),
+      transferUsd: round6(rows.reduce((a, r) => a + (r.transferUsd ?? 0), 0)),
+      storageUsd: round6(rows.reduce((a, r) => a + (isStorageRow(r) ? r.costUsd : 0), 0)),
       wallMs: rows.reduce((a, r) => a + r.wallMs, 0),
       activeCpuMs: rows.some((r) => r.activeCpuMs !== null)
         ? rows.reduce((a, r) => a + (r.activeCpuMs ?? 0), 0)
@@ -295,53 +305,12 @@ export class ComputeLedger {
   /** The Usage page's compute section: per session, project and who started the work. */
   report(
     query: HardenComputeQuery,
-    names: {
-      session: (id: string) => string | null;
-      project: (id: string) => string | null;
-      source: (source: UsageSource) => string;
-    },
+    names: ComputeReportNames,
   ): Omit<HardenComputeReport, "ledger"> {
     const rows = this.deps.db
       .rows({ fromDay: query.from, toDay: query.to })
       .filter((r) => !query.projectId || r.projectId === query.projectId);
-    const group = (keyOf: (r: ComputeUsageEntry) => [string, string]): HardenComputeLine[] => {
-      const lines = new Map<string, HardenComputeLine & { ids: Set<string> }>();
-      for (const r of rows) {
-        const [key, label] = keyOf(r);
-        const line = lines.get(key) ?? {
-          key,
-          label,
-          runs: 0,
-          wallMs: 0,
-          costUsd: 0,
-          live: false,
-          ids: new Set<string>(),
-        };
-        line.ids.add(r.runId);
-        line.runs = line.ids.size;
-        line.wallMs += r.wallMs;
-        line.costUsd = round6(line.costUsd + r.costUsd);
-        line.live ||= r.costSource === "estimated-live";
-        lines.set(key, line);
-      }
-      return [...lines.values()]
-        .map(({ ids: _ids, ...line }) => line)
-        .sort((a, b) => b.costUsd - a.costUsd || a.label.localeCompare(b.label));
-    };
-    return {
-      query,
-      totalUsd: round6(rows.reduce((a, r) => a + r.costUsd, 0)),
-      estimated: rows.every((r) => r.costSource !== "reported"),
-      bySession: group((r) => [
-        r.sessionId ?? `sandbox:${r.sandbox}`,
-        (r.sessionId && names.session(r.sessionId)) ?? r.sandbox,
-      ]),
-      byProject: group((r) => [
-        r.projectId ?? "none",
-        (r.projectId && names.project(r.projectId)) ?? "No project",
-      ]),
-      bySource: group((r) => [r.source ?? "unknown", r.source ? names.source(r.source) : "—"]),
-    };
+    return computeReport(rows, query, names);
   }
 }
 

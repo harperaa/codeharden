@@ -1,6 +1,9 @@
 import type {
   CloudBackendSettings,
+  CloudCapabilities,
   CloudSandboxSummary,
+  CloudUsage,
+  ComputeRowKind,
   RunnerRecord,
   Session,
   UsageSource,
@@ -33,6 +36,41 @@ type Owner = Pick<
   "backend" | "sandbox" | "recordId" | "sessionId" | "projectId" | "source"
 >;
 
+/**
+ * How a sandbox's last run is finished before its removal: `since` when the ledger has nothing
+ * of it, `stoppedOnPurpose` when the lifecycle booked its stop, `kind` when it isn't a
+ * session's sandbox (a runner image's builder).
+ */
+export interface FinishOptions {
+  since?: number;
+  stoppedOnPurpose?: boolean;
+  kind?: ComputeRowKind;
+}
+
+/** A provider's run start may be stamped this long before the sandbox's own (`covers`). */
+const START_SLACK_MS = 2 * 60_000;
+
+/** Whether a finished run covers a live row that started at `at`. */
+function covers(run: { startedAt: string; endedAt: string }, at: number): boolean {
+  return at >= Date.parse(run.startedAt) - START_SLACK_MS && at <= Date.parse(run.endedAt);
+}
+
+/**
+ * What a live run has used, as far as the provider reports it while the run goes
+ * (`CloudCapabilities.usage`): a figure reported only after a run is unknown until then. A
+ * sandbox's summary carries its totals over every run (Vercel's `totalActiveCpuDurationMs`), so
+ * a woken sandbox's live run otherwise took the CPU and transfer of the runs before it, which
+ * are booked already.
+ */
+export function liveUsage(usage: CloudUsage, timing: CloudCapabilities["usage"]): CloudUsage {
+  return {
+    activeCpuMs: timing.activeCpu === "live" ? usage.activeCpuMs : null,
+    wallMs: usage.wallMs,
+    ingressBytes: timing.network === "live" ? usage.ingressBytes : null,
+    egressBytes: timing.network === "live" ? usage.egressBytes : null,
+  };
+}
+
 /** The largest size a backend offers: a run whose size isn't known is bounded at it. */
 function largest(backend: CloudExecutionBackend): { vcpus: number; memoryMb: number } {
   const sizes = backend.driver.capabilities().sizes;
@@ -56,6 +94,8 @@ export class UsageBooking {
   private readonly open = new Map<string, RunBooking>();
   /** The region each sandbox reported last, by name (the ledger's rows don't keep one). */
   private readonly regions = new Map<string, string>();
+  /** What a sandbox's runs pay for, when it isn't a session's (a runner image's builder). */
+  private readonly kinds = new Map<string, ComputeRowKind>();
 
   constructor(private readonly deps: UsageBookingDeps) {}
 
@@ -99,6 +139,7 @@ export class UsageBooking {
     session: Session | undefined,
   ): Promise<boolean> {
     const { driver } = backend;
+    const kind = this.kinds.get(s.name);
     if (s.region) this.regions.set(s.name, s.region);
     const size =
       s.vcpus !== null && s.memoryMb !== null
@@ -111,6 +152,7 @@ export class UsageBooking {
       boundHourlyUsd: backend.hourlyUpperUsd(size, s.region),
       // Data transfer at the account's own rate when its plan charges for it (review of C7, M6).
       transferGbUsd: driver.transferGbUsd?.(s.region) ?? null,
+      ...(kind ? { kind } : {}),
     };
     let wrote = false;
     const finished = driver.runs ? await driver.runs(s.name) : [];
@@ -131,6 +173,29 @@ export class UsageBooking {
       this.open.delete(runId);
       wrote = true;
     });
+    // A live row the provider's finished run now covers is that run: the live row's id is the
+    // sandbox's run start as its summary says it, which a provider may stamp a moment apart
+    // from the run's own start (Vercel: the sandbox's `statusUpdatedAt` against the session's
+    // `startedAt`), so it isn't replaced by id. Left, it counted the run twice, and the cap
+    // counted it as live for good.
+    const current =
+      s.state === "running" && s.runStartedAt ? runIdOf(s.name, s.runStartedAt) : null;
+    if (finished.length > 0) {
+      const superseded = this.deps.ledger.db
+        .rows({ backend: backend.id, sandbox: s.name })
+        .filter(
+          (r) =>
+            r.runEndedAt === null &&
+            r.runId !== current &&
+            finished.some((run) => covers(run, Date.parse(r.runStartedAt))),
+        )
+        .map((r) => r.runId);
+      if (superseded.length > 0) {
+        this.deps.ledger.db.replaceRuns([...new Set(superseded)], []);
+        for (const id of superseded) this.open.delete(id);
+        wrote = true;
+      }
+    }
     // A driver that reports no finished runs: its last live run ends when it is seen stopped.
     if (!driver.runs && s.state !== "running") {
       for (const [runId, run] of this.open) {
@@ -146,7 +211,7 @@ export class UsageBooking {
         runId: runIdOf(s.name, s.runStartedAt),
         startedAt: Date.parse(s.runStartedAt),
         endedAt: null,
-        usage: s.usage,
+        usage: liveUsage(s.usage, driver.capabilities().usage),
         // Dollars the provider reports while the run goes are its own, not an estimate.
         reportedCostUsd: s.costSource === "reported" ? s.costUsd : null,
         created: finished.length === 0,
@@ -170,7 +235,22 @@ export class UsageBooking {
     name: string,
     record: RunnerRecord | undefined,
     session: Session | undefined,
-    opts: { since?: number; stoppedOnPurpose?: boolean } = {},
+    opts: FinishOptions = {},
+  ): Promise<void> {
+    if (opts.kind) this.kinds.set(name, opts.kind);
+    try {
+      await this.finishRun(backend, name, record, session, opts);
+    } finally {
+      this.kinds.delete(name);
+    }
+  }
+
+  private async finishRun(
+    backend: CloudExecutionBackend,
+    name: string,
+    record: RunnerRecord | undefined,
+    session: Session | undefined,
+    opts: { since?: number; stoppedOnPurpose?: boolean },
   ): Promise<void> {
     try {
       let s = await backend.driver.get(name);
@@ -234,6 +314,7 @@ export class UsageBooking {
         usage: { activeCpuMs: null, wallMs: null, ingressBytes: null, egressBytes: null },
         reportedCostUsd: null,
         created: false,
+        ...(this.kinds.has(name) ? { kind: this.kinds.get(name) } : {}),
       });
       this.open.delete(runId);
       this.deps.log?.(`sandboxes: ${name}'s last run was booked at its upper bound (unread)`);

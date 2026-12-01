@@ -291,14 +291,18 @@ describe("a running session", () => {
     const trigger = await screen.findByTestId("runs-on-trigger");
     expect(trigger.textContent).toContain("Scripted sandboxes");
     expect(trigger.textContent).toMatch(/2[01] h left/);
-    expect((await screen.findByTestId("sandbox-chip")).textContent).toMatch(
-      /^Scripted sandboxes · iad1 · 2[01] h left$/,
+    const chip = await screen.findByTestId("sandbox-chip");
+    // Compute in the chip itself, apart from the token chip beside it.
+    expect(chip.textContent).toMatch(
+      /^Scripted sandboxes · iad1 · 2[01] h left · ≈ \$0\.31 compute so far$/,
     );
+    expect(chip.getAttribute("title")).toContain("an estimate from its run time");
+    expect(chip.getAttribute("title")).toContain("Model tokens are counted separately");
 
     await openMenu();
     const current = screen.getByTestId("runs-on-current").textContent ?? "";
     expect(current).toContain("iad1 · 2 vCPU · 4 GB");
-    expect(current).toContain("$0.31 so far (estimated)");
+    expect(current).toContain("≈ $0.31 compute so far");
     expect(screen.getByText("Where new sessions start")).toBeTruthy();
   });
 

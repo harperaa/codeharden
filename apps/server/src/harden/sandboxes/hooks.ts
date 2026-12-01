@@ -135,7 +135,10 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
         entry.labels.set(backend.id, backend.driver.label);
         // A runner image builder's run is booked before it is removed (review of C7, M5).
         backend.bookBuilder = (name, since) =>
-          sandboxes.cloud.finish(backend, name, undefined, undefined, { since });
+          sandboxes.cloud.finish(backend, name, undefined, undefined, {
+            since,
+            kind: "image-build",
+          });
       }
     })
     .catch((error: unknown) => log?.(`sandboxes: backends: ${errorMessage(error)}`));
