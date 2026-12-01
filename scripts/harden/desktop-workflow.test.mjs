@@ -141,7 +141,8 @@ describe("the desktop installers workflow", () => {
     // The check job also reads the environment's rules, which is the Actions permission.
     expect(permissions(all.check)).toEqual(["contents: read", "actions: read"]);
     expect(permissions(all.build)).toEqual(["contents: read"]);
-    expect(permissions(all.sign)).toEqual(["contents: read"]);
+    // The signing jobs also read the run's approvals (the release code): Actions, read.
+    expect(permissions(all.sign)).toEqual(["contents: read", "actions: read"]);
     expect(permissions(all.release)).toEqual(["contents: write", "actions: read"]);
     expect(all.build).toMatch(/permissions:\n\s+contents: read\n/);
     expect(all.sign).toMatch(/permissions:\n\s+contents: read\n/);
@@ -188,7 +189,9 @@ describe("the desktop installers workflow", () => {
     const { build, check, sign, release } = jobs(workflow);
     const mac = MAC;
     const win = WIN;
-    const given = secretExpressions(build).filter(([name]) => name !== "HAS_SIGNING_SECRETS");
+    const given = secretExpressions(build).filter(
+      ([name]) => name !== "HAS_SIGNING_SECRETS" && name !== "RELEASE_TOTP_SECRET",
+    );
     // Every secret is behind its system's condition, and behind "not a dry run"; none is
     // passed to all three systems.
     expect(given.map(([name]) => name).sort()).toEqual([...mac, ...win].sort());
@@ -201,11 +204,17 @@ describe("the desktop installers workflow", () => {
     expect([...asked.matchAll(/secrets\.([A-Z_]+) != ''/g)].map((m) => m[1]).sort()).toEqual(
       [...mac, ...win].sort(),
     );
+    // The release code's key, to the signing jobs of a real run only, in the one step that
+    // checks the approval.
+    const [, key] = secretExpressions(build).find(([name]) => name === "RELEASE_TOTP_SECRET");
+    expect(key).toBe(
+      "!inputs.dry-run && matrix.os != 'ubuntu-latest' && secrets.RELEASE_TOTP_SECRET || ''",
+    );
     // The build job names none anywhere else, `sign` has the same steps (so the same
     // expressions), and no other job names a secret.
-    expect(build.match(new RegExp(SECRET, "g"))).toHaveLength(2 * (mac.length + win.length));
+    expect(build.match(new RegExp(SECRET, "g"))).toHaveLength(2 * (mac.length + win.length) + 1);
     expect(secretExpressions(sign)).toEqual(secretExpressions(build));
-    expect(sign.match(new RegExp(SECRET, "g"))).toHaveLength(2 * (mac.length + win.length));
+    expect(sign.match(new RegExp(SECRET, "g"))).toHaveLength(2 * (mac.length + win.length) + 1);
     expect(check + release).not.toMatch(SECRET);
     // And the script drops the other systems' variables again before anything is built.
     const script = scripts(workflow);
@@ -251,6 +260,7 @@ describe("the desktop installers workflow", () => {
     const checkout = steps.findIndex((step) => step.startsWith("actions/checkout@"));
     expect(steps[checkout + 1]).toBe("Check that the tag still names the commit that was checked");
     expect(steps.slice(0, checkout)).toEqual([
+      "Check the release code in the approval",
       "Check that the environment has the signing secrets",
     ]);
     expect(build).toMatch(/CHECKED: \$\{\{ needs\.check\.outputs\.sha \}\}\n/);
@@ -327,18 +337,19 @@ describe("approval before signing and publishing", () => {
     // A real run: the job without an environment builds Linux alone, and Linux is given
     // nothing; the systems that are given secrets are the two in `sign`.
     expect(evaluate(matrix, { dryRun: false })).toEqual(["ubuntu-latest"]);
+    const secrets = { ...ALL_SET, RELEASE_TOTP_SECRET: "value-of-key" };
     for (const [name, expression] of secretExpressions(build)) {
-      expect(evaluate(expression, { dryRun: false, os: "ubuntu-latest", secrets: ALL_SET })).toBe(
+      expect(evaluate(expression, { dryRun: false, os: "ubuntu-latest", secrets })).toBe(
         name === "HAS_SIGNING_SECRETS" ? false : "",
       );
     }
     const given = (os) =>
       secretExpressions(build)
         .filter(([name]) => name !== "HAS_SIGNING_SECRETS")
-        .filter(([, e]) => evaluate(e, { dryRun: false, os, secrets: ALL_SET }) !== "")
+        .filter(([, e]) => evaluate(e, { dryRun: false, os, secrets }) !== "")
         .map(([name]) => name);
-    expect(given("macos-latest")).toEqual(MAC);
-    expect(given("windows-latest")).toEqual(WIN);
+    expect(given("macos-latest")).toEqual(["RELEASE_TOTP_SECRET", ...MAC]);
+    expect(given("windows-latest")).toEqual(["RELEASE_TOTP_SECRET", ...WIN]);
   });
 
   it("names no environment on a dry run, asks nobody and gives it no secret", () => {
@@ -354,18 +365,23 @@ describe("approval before signing and publishing", () => {
     // Every secret expression is empty on every system, also while a repository-level copy
     // of each secret still exists (which is what a job without an environment would read).
     const expressions = secretExpressions(build);
-    expect(expressions).toHaveLength(MAC.length + WIN.length + 1);
+    expect(expressions).toHaveLength(MAC.length + WIN.length + 2);
     for (const os of SYSTEMS) {
       for (const [name, expression] of expressions) {
         if (name === "HAS_SIGNING_SECRETS") continue;
-        expect(evaluate(expression, { dryRun: true, os, secrets: ALL_SET })).toBe("");
+        const secrets = { ...ALL_SET, RELEASE_TOTP_SECRET: "value-of-key" };
+        expect(evaluate(expression, { dryRun: true, os, secrets })).toBe("");
       }
-      // The step that asks whether secrets are set is skipped altogether.
-      const asks = /- name: Check that the environment has the signing secrets\n\s+if: (.+)\n/.exec(
-        build,
-      )[1];
-      expect(evaluate(asks, { dryRun: true, os })).toBe(false);
-      expect(evaluate(asks, { dryRun: false, os })).toBe(os !== "ubuntu-latest");
+      // The steps that check the release code and ask whether secrets are set are skipped
+      // altogether: a dry run has no approval to read.
+      for (const step of [
+        "Check that the environment has the signing secrets",
+        "Check the release code in the approval",
+      ]) {
+        const asks = new RegExp(`- name: ${step}\\n\\s+if: (.+)\\n`).exec(build)[1];
+        expect(evaluate(asks, { dryRun: true, os })).toBe(false);
+        expect(evaluate(asks, { dryRun: false, os })).toBe(os !== "ubuntu-latest");
+      }
     }
   });
 
@@ -534,7 +550,9 @@ function runStep(name, env, fixtures = {}) {
         PATH: process.env.PATH,
         STUB_GH: STUB_GH_INSTALLERS,
         GITHUB_OUTPUT: join(dir, "github-output"),
+        RUNNER_TEMP: dir,
         GITHUB_REPOSITORY: "example/example-harden",
+        GITHUB_REPOSITORY_OWNER: "Example",
         GITHUB_REF: "refs/heads/harden",
         DEFAULT_BRANCH: "harden",
         CODEHARDEN_REPO: "harperaa/codeharden",
@@ -569,7 +587,12 @@ const STUB_GH_INSTALLERS = fileURLToPath(
 );
 
 /** An environment as GitHub's "Get an environment" returns it. */
-const environment = ({ reviewers = 1, branches = "selected", bypass = false } = {}) =>
+const environment = ({
+  reviewers = 1,
+  branches = "selected",
+  bypass = false,
+  ownerListed = true,
+} = {}) =>
   JSON.stringify({
     name: "release",
     can_admins_bypass: bypass,
@@ -583,7 +606,7 @@ const environment = ({ reviewers = 1, branches = "selected", bypass = false } = 
               prevent_self_review: false,
               reviewers: Array.from({ length: reviewers }, (_, i) => ({
                 type: "User",
-                reviewer: { id: i + 1 },
+                reviewer: { id: i + 1, login: i === 0 && ownerListed ? "example" : `person-${i}` },
               })),
             },
           ]
@@ -750,6 +773,23 @@ describe.skipIf(!hasJq)("the check job's steps, run as written", () => {
     expect(gate({ GITHUB_REF: "refs/tags/harden" }, environment()).status).toBe(1);
   });
 
+  it("reminds of the release code, which it can't see, and warns when the owner is no reviewer", () => {
+    const run = gate({}, environment());
+    expect(run.log).toContain("::notice::A real run also needs the release code");
+    expect(run.log).toContain("RELEASE_TOTP_SECRET");
+    const dry = gate({ DRY_RUN: "true" }, environment());
+    expect(dry.status).toBe(0);
+    expect(dry.log).toContain("::notice::A real run also needs the release code");
+    // Only the owner's approval carries the code; someone else listed alone can't release.
+    const other = gate({}, environment({ ownerListed: false }));
+    expect(other.status).toBe(0);
+    expect(other.log).toContain(
+      '::warning::The environment "release" does not list Example as a required reviewer',
+    );
+    // Logins are compared without regard to case ("Example" is listed as "example").
+    expect(run.log).not.toContain("does not list");
+  });
+
   it("only warns about administrators' bypass", () => {
     const run = gate({}, environment({ bypass: true }));
     expect(run.status).toBe(0);
@@ -824,5 +864,80 @@ describe("the signing jobs' first step, run as written", () => {
       at("actions/checkout"),
     );
     expect(at("actions/checkout")).toBeLessThan(at("pnpm install"));
+  });
+});
+
+// The step's paths that don't depend on the time; the codes themselves are in
+// release-code.test.mjs, with the time passed in.
+describe.skipIf(!hasJq)("the release code step, run as written", () => {
+  const CHECKER = fileURLToPath(new URL("./release-code.mjs", import.meta.url));
+  const KEY = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+  const review = (login, comment) => ({
+    state: "approved",
+    comment,
+    user: { login },
+    environments: [{ name: "release" }, { name: "release" }],
+  });
+  const codeStep = (env, fixtures) =>
+    runStep(
+      "Check the release code in the approval",
+      {
+        RELEASE_TOTP_SECRET: KEY,
+        RELEASE_APPROVAL: "",
+        GITHUB_SHA: HEAD_SHA,
+        GITHUB_RUN_ID: "42",
+        ...env,
+      },
+      {
+        FIXTURE_CHECKER: CHECKER,
+        FIXTURE_APPROVALS: JSON.stringify([review("example", "123456")]),
+        ...fixtures,
+      },
+    );
+
+  it("comes first in the signing jobs, and reads the checker from the run's own commit", () => {
+    const { sign } = jobs(workflow);
+    expect(sign.indexOf("- name: Check the release code in the approval")).toBeLessThan(
+      sign.indexOf("- name: Check that the environment has the signing secrets"),
+    );
+    expect(stepScript("Check the release code in the approval")).toMatch(
+      /contents\/scripts\/harden\/release-code\.mjs\?ref=\$\{GITHUB_SHA\}"/,
+    );
+  });
+
+  it("stops when the checker or the approvals can't be read", () => {
+    const noChecker = codeStep({}, { FIXTURE_CHECKER: "" });
+    expect(noChecker.status).toBe(1);
+    expect(noChecker.log).toContain("Could not read scripts/harden/release-code.mjs");
+    const noApprovals = codeStep({}, { FIXTURE_APPROVALS: "" });
+    expect(noApprovals.status).toBe(1);
+    expect(noApprovals.log).toContain("Could not read this run's approvals");
+  });
+
+  it("stops a real run without the key", () => {
+    const run = codeStep({ RELEASE_TOTP_SECRET: "" });
+    expect(run.status).toBe(1);
+    expect(run.log).toContain("has no secret RELEASE_TOTP_SECRET");
+  });
+
+  it("stops on someone else's approval, and on a comment that is not the code", () => {
+    const other = codeStep({}, { FIXTURE_APPROVALS: JSON.stringify([review("someone", "1")]) });
+    expect(other.status).toBe(1);
+    expect(other.log).toContain("approved by someone, not by the repository's owner Example");
+    const note = "looks good, ship it";
+    const wrong = codeStep({}, { FIXTURE_APPROVALS: JSON.stringify([review("Example", note)]) });
+    expect(wrong.status).toBe(1);
+    expect(wrong.log).toContain("::error::The approval comment is not a valid code");
+    expect(wrong.log).not.toContain(note);
+    expect(wrong.log).not.toContain(KEY);
+  });
+
+  it("lets a repository that publishes without an approval through when nobody approved", () => {
+    const run = codeStep(
+      { RELEASE_APPROVAL: "none", RELEASE_TOTP_SECRET: "" },
+      { FIXTURE_APPROVALS: "[]" },
+    );
+    expect(run.status).toBe(0);
+    expect(run.log).toContain("RELEASE_APPROVAL is none");
   });
 });

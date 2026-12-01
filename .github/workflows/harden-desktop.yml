@@ -37,6 +37,16 @@ run-name: Desktop installers ${{ inputs.tag }} ${{ inputs.dry-run && '(dry run)'
 #     against the tag, so the rule to set is "only the default branch".
 #   - A fork that publishes without approval sets the repository variable RELEASE_APPROVAL to
 #     `none` (required reviewers don't exist for private repositories on every plan).
+#   - The release code, a second factor on the approval. GitHub accepts an approval from
+#     anything that holds a reviewer's sign-in, a `gh` token included, and asks for no code.
+#     So the owner types the current six-digit code of their authenticator app (time-based;
+#     the key is the environment secret RELEASE_TOTP_SECRET) as the approval's comment, and
+#     the first step of each signing job checks it (scripts/harden/release-code.mjs): the
+#     approval must be the repository owner's and the code current, or the job stops before
+#     anything is checked out. Both signing jobs read the same approval, so it is still one
+#     approval with one code. A real run without the secret stops there too. A dry run can't
+#     see an environment's secrets (a workflow's token has no permission for them), so it
+#     only reminds.
 #
 # Jobs:
 #   check    the tag has the right shape, exists, names a commit of the default branch and its
@@ -50,7 +60,8 @@ run-name: Desktop installers ${{ inputs.tag }} ${{ inputs.dry-run && '(dry run)'
 #            run the repository's and its dependencies' code. They restore and save no cache.
 #   sign     real runs only: macOS and Windows, the same steps as `build` (a copy; a test
 #            keeps the two the same), in the environment `release`. Waits for the approval; then, before anything is checked out, stops if
-#            the environment has no signing secrets for a system that must be signed.
+#            the approval has no valid release code, or if the environment has no signing
+#            secrets for a system that must be signed.
 #   release  only when dry-run is off, and only after every build passed. Creates the
 #            release as a draft when the tag has none, attaches every file (the `latest*.yml`
 #            update files last) and only then publishes it and marks it latest. An installed
@@ -219,6 +230,7 @@ jobs:
         run: |
           set -euo pipefail
           docs='docs/codeharden-desktop-release.md, "Approval before signing and publishing"'
+          docs_code='docs/codeharden-desktop-release.md, "The release code"'
           problems=0
           stop() {
             if [ "$DRY_RUN" = "true" ]; then
@@ -239,12 +251,13 @@ jobs:
               ;;
             required)
               # How many reviewers; which branches may use it (any, protected ones, or the ones
-              # that match its own rules); whether administrators may skip the review.
+              # that match its own rules); whether administrators may skip the review; the
+              # people listed by name, in lower case ("-" for none).
               if ! rules=$(gh api "repos/${GITHUB_REPOSITORY}/environments/release" --jq \
-                '"\([.protection_rules[]? | (.reviewers // []) | length] | add // 0) \(.deployment_branch_policy | if . == null then "any" elif .custom_branch_policies == true then "selected" elif .protected_branches == true then "protected" else "any" end) \(.can_admins_bypass == true)"'); then
+                '"\([.protection_rules[]? | (.reviewers // []) | length] | add // 0) \(.deployment_branch_policy | if . == null then "any" elif .custom_branch_policies == true then "selected" elif .protected_branches == true then "protected" else "any" end) \(.can_admins_bypass == true) \([.protection_rules[]? | (.reviewers // [])[] | select(.type == "User") | .reviewer.login // empty | ascii_downcase] | join(",") | if . == "" then "-" else . end)"'); then
                 stop "The environment \"release\" does not exist (or can't be read). Create it and protect it first (${docs}), or set the repository variable RELEASE_APPROVAL to none to publish without an approval."
               else
-                read -r reviewers branches bypass <<< "$rules"
+                read -r reviewers branches bypass users <<< "$rules"
                 if [ "$reviewers" = "0" ]; then
                   stop "The environment \"release\" has no required reviewers, so nothing would wait for an approval. Add them (${docs}), or set the repository variable RELEASE_APPROVAL to none to publish without an approval."
                 fi
@@ -270,10 +283,22 @@ jobs:
                 if [ "$bypass" = "true" ]; then
                   echo "::warning::The environment \"release\" lets administrators start its jobs without a review (\"Allow administrators to bypass configured protection rules\" is on)."
                 fi
+                # The signing jobs accept only the repository owner's approval with the release
+                # code. A reviewer reached through a team doesn't show here, so this only warns.
+                owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+                case ",${users}," in
+                  *",${owner},"*) ;;
+                  *)
+                    echo "::warning::The environment \"release\" does not list ${GITHUB_REPOSITORY_OWNER} as a required reviewer by name. A real run signs only after ${GITHUB_REPOSITORY_OWNER}, the repository's owner, approves it with the release code (${docs_code})."
+                    ;;
+                esac
                 if [ "$problems" = 0 ]; then
                   echo "::notice::The environment \"release\" requires a review (${reviewers} reviewer(s)) and only ${DEFAULT_BRANCH} may use it: a real run waits for an approval before it signs or publishes."
                 fi
               fi
+              # Whether the environment has the key can't be seen from here: a workflow's token
+              # has no permission to list an environment's secrets.
+              echo "::notice::A real run also needs the release code: the environment \"release\" must have the secret RELEASE_TOTP_SECRET, and ${GITHUB_REPOSITORY_OWNER} approves with the current six-digit code as the comment. Without the secret a real run stops after the approval. scripts/harden/setup-fork.sh can check that the secret exists (${docs_code})."
               ;;
             *)
               echo "::error::The repository variable RELEASE_APPROVAL must be unset (required), required or none"
@@ -313,6 +338,35 @@ jobs:
       RELEASE_REPOSITORY: ${{ github.repository }}
     # The same steps as `sign`'s, line for line (the test fails when they differ): change both.
     steps:
+      # The `sign` jobs only (a real run's macOS and Windows), first of all: the release code.
+      # The approval that let this job start must be the repository owner's, with the current
+      # six-digit code of the environment's key RELEASE_TOTP_SECRET as its comment
+      # (scripts/harden/release-code.mjs; docs/codeharden-desktop-release.md, "The release
+      # code"). Without it the job stops here, before anything is checked out, built or signed,
+      # and the publishing job never starts. The checker is read from the commit this run's
+      # workflow file came from (the default branch), not from the tag, which may be older than
+      # it. The key and the comment reach it through the environment and are never printed.
+      - name: Check the release code in the approval
+        if: ${{ !inputs.dry-run && matrix.os != 'ubuntu-latest' }}
+        shell: bash
+        env:
+          RELEASE_TOTP_SECRET: ${{ !inputs.dry-run && matrix.os != 'ubuntu-latest' && secrets.RELEASE_TOTP_SECRET || '' }}
+          RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          checker="${RUNNER_TEMP}/release-code.mjs"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/harden/release-code.mjs?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$checker"; then
+            echo "::error::Could not read scripts/harden/release-code.mjs at ${GITHUB_SHA}, so the release code can't be checked. Nothing was built."
+            exit 1
+          fi
+          if ! approvals=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals"); then
+            echo "::error::Could not read this run's approvals, so the release code can't be checked. Nothing was built."
+            exit 1
+          fi
+          APPROVALS="$approvals" OWNER="$GITHUB_REPOSITORY_OWNER" node "$checker"
+
       # The `sign` jobs only (a real run's macOS and Windows), within seconds of the approval
       # and before anything is checked out: a system that must be signed and has no signing
       # secret stops here. That is the case of an environment that was created but never given
@@ -495,6 +549,9 @@ jobs:
   # can't read would stop every installer run.) GitHub does not start these jobs, and gives them no secret of the environment,
   # until a required reviewer has approved the run. Both wait at the same time for the same
   # environment, so one review releases both. Skipped on a dry run, which therefore never asks.
+  # Each checks the release code in that one review itself, as its first step: a separate job
+  # in the environment for it would finish before these start, and they would then wait for
+  # a second review.
   sign:
     name: build and sign (${{ matrix.os }})
     needs: check
@@ -513,6 +570,9 @@ jobs:
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 120 || 60 }}
     permissions:
       contents: read
+      # To read this run's approvals ("Check the release code in the approval"): GitHub lists
+      # that request under the Actions permission, read.
+      actions: read
     env:
       NPM_VERSION: ${{ needs.check.outputs.npm_version }}
       # The fork's names, for the build (scripts/harden/channel-define.mjs). Empty means the
@@ -528,6 +588,35 @@ jobs:
       RELEASE_REPOSITORY: ${{ github.repository }}
     # The same steps as `build`'s, line for line (the test fails when they differ): change both.
     steps:
+      # The `sign` jobs only (a real run's macOS and Windows), first of all: the release code.
+      # The approval that let this job start must be the repository owner's, with the current
+      # six-digit code of the environment's key RELEASE_TOTP_SECRET as its comment
+      # (scripts/harden/release-code.mjs; docs/codeharden-desktop-release.md, "The release
+      # code"). Without it the job stops here, before anything is checked out, built or signed,
+      # and the publishing job never starts. The checker is read from the commit this run's
+      # workflow file came from (the default branch), not from the tag, which may be older than
+      # it. The key and the comment reach it through the environment and are never printed.
+      - name: Check the release code in the approval
+        if: ${{ !inputs.dry-run && matrix.os != 'ubuntu-latest' }}
+        shell: bash
+        env:
+          RELEASE_TOTP_SECRET: ${{ !inputs.dry-run && matrix.os != 'ubuntu-latest' && secrets.RELEASE_TOTP_SECRET || '' }}
+          RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          checker="${RUNNER_TEMP}/release-code.mjs"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/harden/release-code.mjs?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$checker"; then
+            echo "::error::Could not read scripts/harden/release-code.mjs at ${GITHUB_SHA}, so the release code can't be checked. Nothing was built."
+            exit 1
+          fi
+          if ! approvals=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals"); then
+            echo "::error::Could not read this run's approvals, so the release code can't be checked. Nothing was built."
+            exit 1
+          fi
+          APPROVALS="$approvals" OWNER="$GITHUB_REPOSITORY_OWNER" node "$checker"
+
       # The `sign` jobs only (a real run's macOS and Windows), within seconds of the approval
       # and before anything is checked out: a system that must be signed and has no signing
       # secret stops here. That is the case of an environment that was created but never given

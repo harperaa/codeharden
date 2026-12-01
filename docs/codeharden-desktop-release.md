@@ -15,7 +15,7 @@ The desktop app's installers are built on GitHub, by the "Desktop installers" wo
 
    It builds on Windows, macOS and Linux, checks that the files carry the release's version, checks the macOS apps' signatures and that they start, and keeps the installers as artifacts of the run for 14 days (`desktop-windows-latest`, `desktop-macos-latest`, `desktop-ubuntu-latest`). No release is created or changed. A dry run is always **unsigned**: it reads no signing secret and nobody is asked to approve it. Its first job, "Check the tag", also says whether the approval is set up: a notice that the environment `release` requires a review, or a warning that names what a real run would stop on.
 
-3. **Publish.** Run it again for the same tag with **dry-run** off (`-f dry-run=false`), on `harden`. The run stops and waits for you: open its page, press **Review deployments**, tick `release` and press **Approve and deploy** ([what approving looks like](#approving-a-run)). Then the macOS and Windows installers are built and signed. After all three systems have built, one job creates the GitHub release as a draft (if the tag has none; its notes are the version's entry in `CODEHARDEN-CHANGELOG.md`), attaches every file, the update files last, and only then publishes the release and marks it latest.
+3. **Publish.** Run it again for the same tag with **dry-run** off (`-f dry-run=false`), on `harden`. The run stops and waits for you: open its page, press **Review deployments**, tick `release`, type the current six-digit code from your authenticator app as the comment ([the release code](#the-release-code)) and press **Approve and deploy** ([what approving looks like](#approving-a-run)). Then the macOS and Windows installers are built and signed. After all three systems have built, one job creates the GitHub release as a draft (if the tag has none; its notes are the version's entry in `CODEHARDEN-CHANGELOG.md`), attaches every file, the update files last, and only then publishes the release and marks it latest.
 
 4. **Check it.** The release page lists:
 
@@ -51,11 +51,13 @@ You do these steps yourself, signed in to GitHub as the repository's owner. **No
 
 4. **Add the signing secrets to the environment.** On the same page, **Environment secrets › Add environment secret**, once per secret: the five macOS ones (`CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`) and, if you sign for Windows, `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. GitHub never shows a saved secret again, so they can't be copied over from the repository's: enter each value again ([Signing with an Apple Developer ID](#signing-with-an-apple-developer-id) says what each one is; export the `.p12` from your keychain again, with a new password if you like, and make a new app-specific password if you no longer have the old one).
 
-5. **Have the workflow that names the environment on `harden`:** merge the change that added the approval (once; it is there for good). Until then a real run works as before, from the repository-level secrets.
+5. **Add the release code's key.** Make your own key, add it to your authenticator app and store it as the environment secret `RELEASE_TOTP_SECRET`: [Setting up the key](#setting-up-the-key) has the steps. Without it every real run stops after the approval.
 
-6. **Rehearse.** Run the workflow for a release tag with **dry-run** on (this also shows that GitHub accepts the new workflow file). Its "Check the tag" job says: *The environment "release" requires a review … and only harden may use it: a real run waits for an approval before it signs or publishes.* A warning there instead names what is missing; fix it and run the dry run again.
+6. **Have the workflow that names the environment on `harden`:** merge the change that added the approval (once; it is there for good). Until then a real run works as before, from the repository-level secrets.
 
-7. **Delete the repository-level copies.** **Settings › Secrets and variables › Actions › Repository secrets**: delete the same names there. Only now are the secrets behind the approval. (Don't delete them before step 5: the old workflow would then build an unsigned app in a real run and publish it.)
+7. **Rehearse.** Run the workflow for a release tag with **dry-run** on (this also shows that GitHub accepts the new workflow file). Its "Check the tag" job says: *The environment "release" requires a review … and only harden may use it: a real run waits for an approval before it signs or publishes.* A warning there instead names what is missing; fix it and run the dry run again.
+
+8. **Delete the repository-level copies.** **Settings › Secrets and variables › Actions › Repository secrets**: delete the same names there. Only now are the secrets behind the approval. (Don't delete them before step 6: the old workflow would then build an unsigned app in a real run and publish it.)
 
 **If a step was skipped,** a real run stops instead of publishing something unsigned or unapproved:
 
@@ -66,18 +68,19 @@ You do these steps yourself, signed in to GitHub as the repository's owner. **No
 | The run was started on another branch than `harden` | Stops in its first job. |
 | The environment has no macOS signing secrets | Asks for the approval; then the macOS job stops in its first step, within seconds and before anything is checked out. Nothing is published. |
 | Only some of the five macOS secrets are there | The macOS job stops before packaging and names the missing ones, as before. |
+| The environment has no `RELEASE_TOTP_SECRET`, or the approval's comment is not the current code, or someone other than the repository's owner approved | Asks for the approval; then each signing job stops in its first step, before anything is checked out. Nothing is signed or published ([The release code](#the-release-code)). |
 
-The first three are read from the environment's settings, which anyone who can read the repository can read. Whether the environment has its *secrets* can't be known before the approval: a workflow's token can't list an environment's secrets, so the first step of the approved job looks (it learns only whether they are set, never a value). That step can't tell an environment's secret from a repository-level one of the same name either; step 7 is what makes sure of that.
+The first three are read from the environment's settings, which anyone who can read the repository can read. Whether the environment has its *secrets* can't be known before the approval: a workflow's token can't list an environment's secrets, so the first step of the approved job looks (it learns only whether they are set, never a value). That step can't tell an environment's secret from a repository-level one of the same name either; step 8 is what makes sure of that.
 
 ### Approving a run
 
-After you start a real run, its page (**Actions › Desktop installers ›** the run) shows that `release` is waiting for review, and GitHub notifies the reviewers. Press **Review deployments**, tick `release`, add a comment if you like, and press **Approve and deploy**. **Reject** fails the run; nothing is signed or attached. A run nobody reviews fails by itself after 30 days.
+After you start a real run, its page (**Actions › Desktop installers ›** the run) shows that `release` is waiting for review, and GitHub notifies the reviewers. Press **Review deployments**, tick `release`, type the current six-digit code from your authenticator app into the comment box (the code alone), and press **Approve and deploy**. **Reject** fails the run; nothing is signed or attached. A run nobody reviews fails by itself after 30 days.
 
 Before you approve, look at what you are approving: the run's title names the tag and says "sign and publish", its page says who started it, and the "Check the tag" job's log names the commit.
 
-**Who can approve:** the people (or members of the teams) listed as required reviewers, and nobody else once the administrators' bypass is off. One approval is enough.
+**Who can approve:** the people (or members of the teams) listed as required reviewers, and nobody else once the administrators' bypass is off. One approval is enough to start the jobs, but only the repository owner's approval with the release code lets them sign and publish.
 
-**GitHub does not ask for a one-time code or a passkey at the moment you approve.** It relies on your signed-in session, and the passkey or two-factor step happened when that session signed in. So the approval is as strong as your sign-in: keep two-factor authentication (or a passkey) on the account, and don't stay signed in on a computer other people use. The same holds for anything else that holds your sign-in: GitHub's API accepts an approval from a token of a required reviewer, and the `gh` command on a computer where you are signed in holds such a token. An agent working in this repository never approves, rejects or bypasses a review, and never changes the environment.
+**GitHub does not ask for a one-time code or a passkey at the moment you approve.** It relies on your signed-in session, and the passkey or two-factor step happened when that session signed in. The same holds for anything else that holds your sign-in: GitHub's API accepts an approval from a token of a required reviewer, and the `gh` command on a computer where you are signed in holds such a token. That is what the release code adds: the code is on your phone, not in your sign-in, so an approval sent with your token alone starts the jobs and they stop at once. Keep two-factor authentication (or a passkey) on the account all the same. An agent working in this repository never approves, rejects or bypasses a review, never changes the environment, and never sees the key or a code.
 
 ### What it does not do
 
@@ -91,9 +94,70 @@ Before you approve, look at what you are approving: the run's title names the ta
 | Variable | Unset | Other values |
 |---|---|---|
 | `SIGNED_INSTALLERS` | `macos`: a real run must sign the macOS app, and stops when the environment has no macOS signing secrets | `macos windows` once you sign for Windows too; `windows`; `none` for a repository that publishes unsigned installers |
-| `RELEASE_APPROVAL` | `required`: a real run stops unless the environment `release` exists, has required reviewers and admits the default branch only | `none`: publish without an approval; the environment's rules are not checked |
+| `RELEASE_APPROVAL` | `required`: a real run stops unless the environment `release` exists, has required reviewers and admits the default branch only | `none`: publish without an approval; the environment's rules are not checked, and a run nobody approved needs no release code |
 
 `RELEASE_APPROVAL=none` is for a fork that can't have reviewers: GitHub offers required reviewers for public repositories on every plan, and for private ones only on GitHub Enterprise. CodeHarden's own repository leaves both variables unset.
+
+## The release code
+
+A real run signs and publishes only when the approval carries a second factor: the current six-digit code of an authenticator app, typed as the approval's comment. The key behind the codes is a secret of the environment `release`, `RELEASE_TOTP_SECRET`; the same key is in your authenticator app and nowhere else.
+
+**The key is per repository.** Whoever owns a fork makes their own key for their own `release` environment. Nothing is shared with, or inherited from, CodeHarden's repository or the repository you forked: GitHub never copies secrets into a fork, and a key someone else made would let them type your codes. A fork must set this up before its first real run with a workflow that has this check; until then a real run stops after the approval.
+
+**What is checked.** The first step of each signing job (macOS and Windows), before anything is checked out, reads the run's review history from GitHub and runs `scripts/harden/release-code.mjs` (from the commit the run's workflow came from, so an older tag doesn't matter). It passes only when:
+
+1. the run has an approval of the environment `release` by the repository's owner (the account that owns the repository; logins compared without regard to case), and
+2. that approval's comment, with spaces at either end removed, is exactly six digits, and
+3. it is the code of `RELEASE_TOTP_SECRET` (time-based, RFC 6238: SHA-1, 30-second steps, six digits) for the moment the job checks it, up to four steps (two minutes) before it or one step after it. GitHub's review history records no time for a review, so the job's own time is used, and the steps before it leave room for a runner that takes a moment to start.
+
+Both signing jobs start from the one approval and check the same code; you approve once. The check prints only whether it passed and who approved, never the key, the code expected or the comment. If the secret is missing or empty, the run stops there (it never goes on without the check). A repository with `RELEASE_APPROVAL=none` whose run nobody approved has no comment to check, so it goes on; any approval that does exist must carry the code.
+
+### Setting up the key
+
+You do these steps yourself, on your own computer, signed in to GitHub as the repository's owner. **No agent makes, sees, stores or types the key or a code.**
+
+1. **Make a key** (20 random bytes, base32), in a terminal:
+
+   ```sh
+   python3 -c "import base64, secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())"
+   ```
+
+   It prints 32 letters and digits. Don't save it in a file, a note or a chat.
+
+2. **Add it to your authenticator app** as a key entered by hand: choose "enter a setup key" (the wording varies), give it a name such as `CodeHarden release`, paste the key, and choose **time-based** if asked (6 digits, 30 seconds and SHA-1 are the defaults). The app now shows a new six-digit code every 30 seconds.
+
+3. **Store it in the environment.** **Settings › Environments › release › Environment secrets › Add environment secret**, name `RELEASE_TOTP_SECRET`, paste the same key, **Add secret**. Not as a repository secret: the jobs that check the code read the environment's. Or from a terminal, typing or pasting the key when `gh` asks for it (it is read from the prompt, never from the command line):
+
+   ```sh
+   gh secret set RELEASE_TOTP_SECRET --env release --repo <owner>/<repo>
+   ```
+
+4. **Close the terminal** (or clear it) so the key isn't left on the screen or in its scrollback.
+
+5. **Check** that the secret is there: `scripts/harden/setup-fork.sh` looks for it by name in its "Desktop installers" section (it never reads or prints a value), or `gh secret list --env release --repo <owner>/<repo>`. A dry run can't see an environment's secrets and only reminds you of the code.
+
+Make sure the owner's account is listed by name under **Required reviewers** (the dry run's "Check the tag" job warns when it isn't), and keep **Prevent self-review** off ([Set it up, once](#set-it-up-once), step 2).
+
+### Approving a real run now
+
+Start the run, open its page, press **Review deployments**, tick `release`, open your authenticator app and type the code it shows into the comment box, nothing else, then press **Approve and deploy**. Do it while the code is fresh; a code that changed a few seconds ago still passes. The macOS and Windows jobs start, check the code within seconds, and go on to build and sign.
+
+**A wrong code, an old one, or no code** stops both signing jobs at their first step with *The approval comment is not a valid code: run the workflow again and type the current code when approving.* Nothing has been checked out, signed or attached, and the publishing job does not start. Start the workflow again for the same tag (or **Re-run failed jobs**, which asks for a new approval; type a fresh code there too). An approval by someone other than the owner stops the same way and names who approved.
+
+**What others can see.** The comment is stored with the review: GitHub's review history for a run is readable by anyone who can read the repository, so on a public repository the code you typed is public once you approve. A code is worth nothing after its window, a few minutes at most.
+
+### Replacing a lost key
+
+If your phone is lost or the key may be known to someone, make a new one: steps 1 to 3 again, storing the new key under the same name `RELEASE_TOTP_SECRET` (it replaces the old one; GitHub never shows the old value), then delete the old entry from your authenticator app. Only someone who may edit the environment's settings (an administrator of the repository) can do this; nobody can read the old key back.
+
+### What the release code does not do
+
+- **It doesn't stop someone who administers the repository.** A token with admin rights on the repository (the `gh` sign-in of its owner has them) can also replace `RELEASE_TOTP_SECRET` with a key of its own, change the environment, set `RELEASE_APPROVAL` or change the workflow on `harden`. What it can't do any more is approve a run with one quiet API call: getting past the code takes a change to the repository's settings, which GitHub records in the repository's history and the secret's "updated" date.
+- **A code can be used twice inside its window.** The check holds no state: if someone could read the code from your approval (it is public on a public repository) and approve another run within the same couple of minutes, that run would pass too. Two runs for the same tag can't overlap (the workflow lets one run per tag at a time), but runs for different tags can.
+- **The approver is the repository's owner account.** In a repository an organization owns, that owner is the organization, which can't approve a run, so a real run can't pass the check there. Such a fork needs a change to the check first (a named approver, as `SYNC_WAIVER_APPROVERS` is for waivers).
+- **It trusts the job's clock and GitHub's record of the review.** A runner whose clock is far off would refuse good codes; GitHub's hosted runners keep their clocks synchronised.
+
+If the check wrongly refuses a correct code, don't take it out by hand: report it, and the fix goes through a pull request into `harden` like any other change to this workflow.
 
 ## Signing
 
@@ -114,6 +178,8 @@ In a real run each system's build is given its own secrets, from the environment
 | macOS | `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | All five or none. With only some of them the macOS job stops and names the missing ones. With none of them a real run stops too, unless `SIGNED_INSTALLERS` says macOS is published unsigned. |
 | Windows | `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | Both or neither. Windows never receives `CSC_LINK`: electron-builder would fall back to it and try to sign the installer with the Apple certificate. |
 | Linux | none | |
+
+Besides those, the environment holds `RELEASE_TOTP_SECRET`, the key of the release code. The macOS and Windows jobs read it in their first step only, to check the code in the approval; it is required for every real run ([The release code](#the-release-code)).
 
 ## Signing with an Apple Developer ID
 
@@ -143,7 +209,7 @@ You do these steps yourself, signed in to your Apple account and to GitHub. **Th
 
    Then delete the `.p12` file from your disk (the certificate stays in your keychain), and clear the clipboard by copying something else.
 
-6. **Run the workflow** for a release tag made after the secrets were added (cut a new release first: the workflow runs the signature check of the tag it builds, and `v2026.1122.2302` has the older, lenient one), with **dry-run** on first: that checks the build, unsigned. Then run it with **dry-run** off and approve it. The macOS job's log says "signing with the Developer ID certificate and notarizing". Apple's notarization is waited for inside that step and can be slow, most of all for an app Apple has not seen before: the first signed build here spent 46 minutes in it, so the signing job for macOS is allowed two hours. The signature check is then strict: it fails unless each app is signed with your Developer ID, has Apple's notarization ticket stapled to it, and is accepted by Gatekeeper as a downloaded app, and nothing is attached to the release unless it passes.
+6. **Run the workflow** for a release tag made after the secrets were added (cut a new release first: the workflow runs the signature check of the tag it builds, and `v2026.1122.2302` has the older, lenient one), with **dry-run** on first: that checks the build, unsigned. Then run it with **dry-run** off and approve it with the current release code as the comment ([The release code](#the-release-code)). The macOS job's log says "signing with the Developer ID certificate and notarizing". Apple's notarization is waited for inside that step and can be slow, most of all for an app Apple has not seen before: the first signed build here spent 46 minutes in it, so the signing job for macOS is allowed two hours. The signature check is then strict: it fails unless each app is signed with your Developer ID, has Apple's notarization ticket stapled to it, and is accepted by Gatekeeper as a downloaded app, and nothing is attached to the release unless it passes.
 
 **What changes for people using the app:**
 

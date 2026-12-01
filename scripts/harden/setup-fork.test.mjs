@@ -221,6 +221,37 @@ describe("setup-fork.sh", () => {
     expect(result.out).toContain("7 changed, 2 already set, 3 not done.");
   });
 
+  it("looks for the release code's key by name only, and creates nothing", () => {
+    const later = world().run(["--package", "example-harden"]);
+    expect(later.code).toBe(0);
+    expect(later.out).toContain("later         no environment release yet");
+    expect(later.out).toContain("RELEASE_TOTP_SECRET, the key of the release code");
+
+    const missing = world({ "release-secrets": "CSC_LINK\nCSC_KEY_PASSWORD" });
+    const without = missing.run(["--package", "example-harden"]);
+    expect(without.code).toBe(1);
+    expect(lines(without.out, "not done")).toEqual([
+      expect.stringContaining("add the secret RELEASE_TOTP_SECRET to the environment release"),
+    ]);
+    expect(without.out).toContain("Done: 10 changed, 2 already set, 1 not done.");
+
+    const present = world({ "release-secrets": "CSC_LINK\nRELEASE_TOTP_SECRET" });
+    const found = present.run(["--package", "example-harden"]);
+    expect(found.code).toBe(0);
+    expect(found.out).toContain(
+      "already set   the environment release has the secret RELEASE_TOTP_SECRET",
+    );
+    // Only the names were asked for; no secret was set or read.
+    expect(present.tools.ghCalls().filter((call) => /secret/.test(call))).toEqual([
+      "api repos/example/example-harden/environments/release/secrets --jq .secrets[].name",
+    ]);
+
+    const unapproved = world({ "release-secrets": "", vars: { RELEASE_APPROVAL: "none" } });
+    const none = unapproved.run(["--package", "example-harden"]);
+    expect(none.code).toBe(0);
+    expect(none.out).toContain("RELEASE_APPROVAL is none");
+  });
+
   it("takes other branch names, and stores them as variables", () => {
     const w = world({ default_branch: "main" });
     const result = w.run([
