@@ -18,7 +18,7 @@ import { NativeBrowserFeature } from "./browser/feature";
 import { type Connection, connect, launchUrl } from "./connection";
 import { Diagnostics } from "./diagnostics";
 import { exportDiagnostics } from "./diagnostics-menu";
-import { armQuitWatchdog, forceExit } from "./exit";
+import { armQuitWatchdog, forceExit } from "./harden-exit";
 import { registerBridge } from "./ipc";
 import { appMenuTemplate } from "./menu";
 import { loadAfterReady, waitForServer } from "./recovery";

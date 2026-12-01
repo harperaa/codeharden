@@ -395,7 +395,7 @@ const CALL_SITES = [
   ["apps/desktop/src/main/connection.ts", "the longer server startup deadline for the x64 build under Rosetta", /startupTimeoutMs: hardenServerStartupTimeoutMs\(\)/],
   ["apps/desktop/src/main/window.ts", "the window title, and the product's name on the recovery page", "hardenWindowTitle", productNameOnlyByConstant],
   ["apps/desktop/src/main/diagnostics-menu.ts", "the default file name Export Diagnostics offers, and the product's name in its error", /`\$\{HARDEN_APP_SLUG\}-diagnostics\.json`/, productNameOnlyByConstant],
-  ["apps/desktop/src/main/desktop-app.ts", "the app's name, version line and docs links, and its own tray, menu-bar and window icons", "HARDEN_PRODUCT_NAME", "formatHardenVersion", "hardenDocsUrl", "hardenVersionOf", /"harden\/trayTemplate\.png" : "harden\/tray\.png"/, bothWindowIconsAreTheForks],
+  ["apps/desktop/src/main/desktop-app.ts", "the app's name, version line and docs links, its own tray, menu-bar and window icons, and the quit watchdog that still ends the app after Electron closed its handles (issue #79)", /from "\.\/harden-exit"/, "HARDEN_PRODUCT_NAME", "formatHardenVersion", "hardenDocsUrl", "hardenVersionOf", /"harden\/trayTemplate\.png" : "harden\/tray\.png"/, bothWindowIconsAreTheForks],
   ["apps/desktop/src/main/menu.ts", "the app's name in the menu (Retry Loading included)", productNameOnlyByConstant],
   ["apps/desktop/src/main/tray.ts", "the app's name in the tray", "HARDEN_PRODUCT_NAME"],
   ["apps/desktop/src/main/tray-view.ts", "the app's name and version in the tray menu", "HARDEN_PRODUCT_NAME", "hardenVersionOf"],
