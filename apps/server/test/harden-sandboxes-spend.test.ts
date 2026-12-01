@@ -18,6 +18,7 @@ import { HARDEN_LEDGER_FILE, HARDEN_LEDGER_MARKER_FILE } from "../src/harden/san
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
 import { FAKE, PHONE } from "./support/harden-sandboxes-env";
 import { waitUntil } from "./support/harness";
+import { runThisMonth } from "./support/month-run";
 
 /**
  * Cloud sandboxes phase C4 (design §10.3, §14 question 3): what sandboxes cost. The compute
@@ -36,7 +37,7 @@ const today = () => env.sandboxes.ledger.today().day;
 
 /** Book $1+ of compute on the scripted backend this month, with no session. */
 function bookSpend(cpuHours: number) {
-  const start = env.now() - 2 * MIN;
+  const { startedAt: start, endedAt: end } = runThisMonth(env.now(), 2 * MIN, MIN);
   return env.sandboxes.ledger.book({
     runId: `elsewhere:${start}`,
     backend: "fake-sandbox",
@@ -46,7 +47,7 @@ function bookSpend(cpuHours: number) {
     projectId: null,
     source: null,
     startedAt: start,
-    endedAt: start + MIN,
+    endedAt: end,
     memoryMb: 1024,
     region: null,
     boundHourlyUsd: null,

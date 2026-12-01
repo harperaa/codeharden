@@ -9,6 +9,7 @@ import {
   type HardenPublicLinks,
   NO_CLOUD_USAGE,
 } from "@codeden/contracts";
+import { portIsFree } from "@codeden/providers";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -17,6 +18,7 @@ import { PublicLinks } from "../src/harden/sandboxes/public-links";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
 import { PHONE } from "./support/harden-sandboxes-env";
 import { waitUntil } from "./support/harness";
+import { runThisMonth } from "./support/month-run";
 import {
   devPreviewCaller,
   type SandboxPreviewSeam,
@@ -49,7 +51,11 @@ let devServer: Server | null;
 
 beforeEach(async () => {
   env = await createLifecycleEnv();
-  seam = sandboxPreviewSeam();
+  // Real servers listen on the preview's port: ports of its own, away from the other link suites'
+  // (fake public ports from 43140, final C9 from 43160, fixes from 43180), and free on this host.
+  seam = sandboxPreviewSeam({
+    portIsFree: async (port) => port >= 43120 && port < 43140 && (await portIsFree(port)),
+  });
   preview = devPreviewCaller(env.server.services);
   devServer = null;
   fakeSandboxCloud.capabilities = {
@@ -95,7 +101,11 @@ async function running(): Promise<{ id: string; port: number }> {
   await waitUntil(() => seam.running().length > 0);
   const port = Number(seam.running().at(-1)?.spec.env.PORT);
   devServer = createServer((_req, res) => res.end("the dev server"));
-  await new Promise<void>((r) => devServer?.listen(port, "127.0.0.1", r));
+  // A port taken after all fails here, not as a timeout.
+  await new Promise<void>((resolve, reject) => {
+    devServer?.once("error", reject);
+    devServer?.listen(port, "127.0.0.1", resolve);
+  });
   seam.listening.add(port);
   await waitUntil(async () => {
     await env.server.services.devPreview.tick();
@@ -192,7 +202,7 @@ describe("a public preview link", () => {
     const cookie = cookieOf(await get(made.url));
     const box = env.boxOf(id);
     // Over the cap: a preview (and its link) is no reason to keep paying.
-    const start = env.now() - 2 * MIN;
+    const { startedAt: start, endedAt: end } = runThisMonth(env.now(), 2 * MIN, MIN);
     env.sandboxes.ledger.book({
       runId: `elsewhere:${start}`,
       backend: "fake-sandbox",
@@ -202,7 +212,7 @@ describe("a public preview link", () => {
       projectId: null,
       source: null,
       startedAt: start,
-      endedAt: start + MIN,
+      endedAt: end,
       memoryMb: 1024,
       region: null,
       boundHourlyUsd: null,

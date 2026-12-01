@@ -48,7 +48,7 @@ beforeEach(async () => {
   env = await createLifecycleEnv();
   // Real servers listen on the preview's port: ports of its own, away from the other C9 suite's.
   seam = sandboxPreviewSeam({
-    portIsFree: async (port) => port >= 43160 && (await portIsFree(port)),
+    portIsFree: async (port) => port >= 43160 && port < 43180 && (await portIsFree(port)),
   });
   preview = devPreviewCaller(env.server.services);
   devServer = null;

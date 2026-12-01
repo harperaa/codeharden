@@ -16,6 +16,7 @@ import { SecurityHolds } from "../src/harden/sandboxes/security-holds";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
 import { FAKE } from "./support/harden-sandboxes-env";
 import { waitUntil } from "./support/harness";
+import { runThisMonth } from "./support/month-run";
 import {
   devPreviewCaller,
   type SandboxPreviewSeam,
@@ -252,7 +253,7 @@ describe("use keeps a sandbox awake only within the link's lifetime and the caps
       await env.server.services.devPreview.tick();
       return env.server.services.devPreview.inSandboxes.handle(id)?.gateUsedAt !== null;
     });
-    const start = env.now() - 2 * MIN;
+    const { startedAt: start, endedAt: end } = runThisMonth(env.now(), 2 * MIN, MIN);
     env.sandboxes.ledger.book({
       runId: `elsewhere:${start}`,
       backend: "fake-sandbox",
@@ -262,7 +263,7 @@ describe("use keeps a sandbox awake only within the link's lifetime and the caps
       projectId: null,
       source: null,
       startedAt: start,
-      endedAt: start + MIN,
+      endedAt: end,
       memoryMb: 1024,
       region: null,
       boundHourlyUsd: null,

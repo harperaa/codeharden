@@ -35,6 +35,10 @@ const NewAutomationPage = lazyRouteComponent(
   "NewAutomationPage",
 );
 const AutomationsPage = lazyRouteComponent(() => import("@/routes/automations"), "AutomationsPage");
+const DashboardPage = lazyRouteComponent(
+  () => import("@/components/harden/dashboard/page"),
+  "DashboardPage",
+);
 const DevServersPage = lazyRouteComponent(
   () => import("@/components/harden/dev-servers/page"),
   "DevServersPage",
@@ -374,6 +378,7 @@ const routeTree = rootRoute.addChildren([
     createRoute({ getParentRoute: () => shell, path: "/", component: HomePage }),
     inboxRoute,
     reportsRoute,
+    createRoute({ getParentRoute: () => shell, path: "/dashboard", component: DashboardPage }),
     createRoute({ getParentRoute: () => shell, path: "/dev-servers", component: DevServersPage }),
     searchRoute,
     sessionRoute,

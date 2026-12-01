@@ -31,8 +31,11 @@ import { hardenSecurityHoldRoutes } from "./security-hold-routes";
 import { hardenSignInRoutes, isSandboxBackend } from "./sign-in/routes";
 import { HardenSandboxService } from "./wrapper";
 
-/** The page's two halves over the server's services; null without the fork's sandboxes. */
-function pageOf(s: AppServices) {
+/**
+ * The page's two halves over the server's services; null without the fork's sandboxes. The
+ * Dashboard's Delete goes through the same `live.remove` (`harden/dashboard/services-deps.ts`).
+ */
+export function hardenSandboxesPageOf(s: AppServices) {
   const sandboxes = s.sandboxes;
   if (!(sandboxes instanceof HardenSandboxService)) return null;
   return {
@@ -67,7 +70,7 @@ function pageOf(s: AppServices) {
  */
 export function hardenSandboxRoutes(s: AppServices) {
   const page = () => {
-    const found = pageOf(s);
+    const found = hardenSandboxesPageOf(s);
     if (!found) throw new ServiceError(404, "not_found", "Sandboxes aren't available here");
     return found;
   };

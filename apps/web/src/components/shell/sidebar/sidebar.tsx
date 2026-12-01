@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Hotkey, SectionLabel } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
+import { DashboardNavRow } from "@/components/harden/dashboard/nav-row";
 import { DevServersNavRow } from "@/components/harden/dev-servers/nav-row";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -140,6 +141,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           <span className="flex-1 font-medium">Orchestrator</span>
           {orchestrator && <StatusDot status={orchestrator.status} />}
         </NavRow>
+        <DashboardNavRow />
         <NavRow href="/inbox" link={{ to: "/inbox" }}>
           <Inbox className="size-4 text-muted-foreground" />
           <span className="flex-1">Inbox</span>

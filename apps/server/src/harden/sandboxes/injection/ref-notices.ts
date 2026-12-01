@@ -14,7 +14,9 @@ export interface NoticeInbox {
   put(item: InboxItem): InboxItem;
 }
 
-const NOTICE_KEY = "harden-ref-notice";
+/** The part of a security notice's inbox id after its session (`inbox:<session>:<key>:<time>`). */
+export const HARDEN_REF_NOTICE_KEY = "harden-ref-notice";
+const NOTICE_KEY = HARDEN_REF_NOTICE_KEY;
 const LISTED = 20;
 
 const short = (sha: string | null) => (sha ? sha.slice(0, 12) : "none");

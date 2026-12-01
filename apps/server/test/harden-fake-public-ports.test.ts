@@ -4,6 +4,7 @@ import {
   type HardenPublicLinkMade,
   type HardenPublicLinkState,
 } from "@codeden/contracts";
+import { portIsFree } from "@codeden/providers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_FAKE_CAPABILITIES, fakeSandboxCloud } from "../src/harden/sandboxes/drivers/fake";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
@@ -36,7 +37,11 @@ let devServer: Server | null;
 
 beforeEach(async () => {
   env = await createLifecycleEnv();
-  seam = sandboxPreviewSeam();
+  // Real servers listen on the preview's port: ports of its own, away from the other link suites'
+  // (public link from 43120, final C9 from 43160, fixes from 43180), and free on this host.
+  seam = sandboxPreviewSeam({
+    portIsFree: async (port) => port >= 43140 && port < 43160 && (await portIsFree(port)),
+  });
   devServer = null;
   await env.settings({ publicLinks: true, idleStopMinutes: 120, waitingStopMinutes: 120 });
 });
@@ -67,7 +72,11 @@ async function running(): Promise<string> {
   await waitUntil(() => seam.running().length > 0);
   const port = Number(seam.running().at(-1)?.spec.env.PORT);
   devServer = createServer((_req, res) => res.end("the dev server"));
-  await new Promise<void>((r) => devServer?.listen(port, "127.0.0.1", r));
+  // A port taken after all fails here, not as a timeout.
+  await new Promise<void>((resolve, reject) => {
+    devServer?.once("error", reject);
+    devServer?.listen(port, "127.0.0.1", resolve);
+  });
   seam.listening.add(port);
   await waitUntil(async () => {
     await env.server.services.devPreview.tick();

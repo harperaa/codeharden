@@ -22,6 +22,7 @@ import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycl
 import { FAKE, PHONE } from "./support/harden-sandboxes-env";
 import { waitUntil } from "./support/harness";
 import { manualTimer } from "./support/manual-timer";
+import { runThisMonth } from "./support/month-run";
 
 /**
  * The second review of cloud sandboxes (C5, C6): a usage-unknown run on a backend priced by
@@ -158,7 +159,7 @@ describe("the lifecycle (F3's way out, F4, F5)", () => {
 
   /** Book eleven CPU hours on the scripted backend this month: over a $1 cap. */
   function bookSpend() {
-    const start = env.now() - 2 * MIN;
+    const { startedAt: start, endedAt: end } = runThisMonth(env.now(), 2 * MIN, MIN);
     env.sandboxes.ledger.book({
       runId: `elsewhere:${start}`,
       backend: "fake-sandbox",
@@ -168,7 +169,7 @@ describe("the lifecycle (F3's way out, F4, F5)", () => {
       projectId: null,
       source: null,
       startedAt: start,
-      endedAt: start + MIN,
+      endedAt: end,
       memoryMb: 1024,
       region: null,
       boundHourlyUsd: null,
@@ -179,8 +180,9 @@ describe("the lifecycle (F3's way out, F4, F5)", () => {
   }
 
   it("F3: an uncountable month names its run, and only this computer can enter its cost", async () => {
-    const start = env.now() - HOUR;
-    // A run booked before this build, unbounded: the month can't be counted.
+    // A run booked before this build, unbounded: the month can't be counted. In this month
+    // whatever the time of day (`runThisMonth`).
+    const { startedAt: start, endedAt: end } = runThisMonth(env.now(), HOUR, 30 * MIN);
     env.sandboxes.ledger.book({
       runId: "old-box:run",
       backend: "fake-sandbox",
@@ -190,7 +192,7 @@ describe("the lifecycle (F3's way out, F4, F5)", () => {
       projectId: null,
       source: null,
       startedAt: start,
-      endedAt: start + 30 * MIN,
+      endedAt: end,
       memoryMb: 1024,
       region: null,
       boundHourlyUsd: null,

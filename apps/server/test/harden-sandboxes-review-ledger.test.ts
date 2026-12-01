@@ -6,6 +6,7 @@ import { DEFAULT_FAKE_CAPABILITIES, fakeSandboxCloud } from "../src/harden/sandb
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
 import { FAKE } from "./support/harden-sandboxes-env";
 import { waitUntil } from "./support/harness";
+import { runThisMonth } from "./support/month-run";
 
 /**
  * The review of cloud sandboxes C1–C4: reattach after a restart only through the gate (I4, M3),
@@ -71,8 +72,7 @@ describe("I4: reattach resumes only through the gate", () => {
       sessionId: null,
       projectId: null,
       source: null,
-      startedAt: env.now() - 2 * MIN,
-      endedAt: env.now() - MIN,
+      ...runThisMonth(env.now(), 2 * MIN, MIN),
       memoryMb: 1024,
       region: null,
       boundHourlyUsd: null,

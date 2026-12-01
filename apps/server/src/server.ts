@@ -14,6 +14,7 @@ import { type Database, openDatabase } from "./db/client";
 import { EventStore } from "./events/store";
 import type { ExecutionBackend } from "./execution/backend";
 import { DockerBackend } from "./execution/docker/backend";
+import { stopHardenDashboard } from "./harden/dashboard/routes";
 import { startHardenSandboxLifecycle } from "./harden/sandboxes/hooks";
 import { hardenSandboxes } from "./harden/sandboxes/wrapper";
 import { writeJsonFile } from "./json-file";
@@ -466,6 +467,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       services.inboxSettler.stop();
       services.updates.stop();
       hardenLifecycle.stop();
+      stopHardenDashboard(services);
       await services.devPreview.stop();
       await searchBackfill.stop();
       await services.localStt.stop();
