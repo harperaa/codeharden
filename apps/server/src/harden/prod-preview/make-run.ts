@@ -140,11 +140,11 @@ export function makeRun(
           }
           const note = readHomeNote(previewDir);
           noteHome(previewDir, { mode: note?.mode ?? "empty", credentials: false, at });
-          removeBuild(previewDir);
+          await removeBuild(previewDir);
           // Automatic work from GitHub starts off again for every project (the dialog says so).
           rmSync(join(home, PREVIEW_PROJECTS_FILE), { force: true });
         } else {
-          freshHome(previewDir, { mode: req.homeMode, credentials, at });
+          await freshHome(previewDir, { mode: req.homeMode, credentials, at });
         }
         mkdirSync(emptyGh, { recursive: true, mode: 0o700 });
         mkdirSync(emptyShell, { recursive: true, mode: 0o700 });

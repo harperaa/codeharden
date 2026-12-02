@@ -525,6 +525,28 @@ describe("reading many files of a commit", () => {
     expect(parseBatch(`${"b".repeat(40)} blob 2\nhi\n`, [a])).toBeNull();
   });
 
+  it("counts sizes in bytes, and reads a file that isn't valid UTF-8 as the migrator would", () => {
+    const a = "a".repeat(40);
+    const bytes = Buffer.from([0xff, 0x41, 0xc3, 0xa9]); // an invalid byte, "A", "é"
+    const out = Buffer.concat([Buffer.from(`${a} blob 4\n`), bytes, Buffer.from("\n")]);
+    expect(parseBatch(out.toString("latin1"), [a])?.get(a)).toBe(bytes.toString("utf8"));
+  });
+
+  it("hashes a real migration that isn't valid UTF-8 the way the migrator does", async () => {
+    const { dir } = branches();
+    const bytes = Buffer.from([0x2d, 0x2d, 0x20, 0xff, 0xfe, 0x0a]);
+    mkdirSync(join(dir, "apps", "server", "drizzle", "0002_bytes"), { recursive: true });
+    writeFileSync(join(dir, "apps", "server", "drizzle", "0002_bytes", "migration.sql"), bytes);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "bytes");
+    const g = await isolated();
+    const facts = await gitFacts(g, dir, null);
+    expect(await migrationsAtCommit(g.scratch, facts.head ?? "")).toEqual([
+      { name: "0001_first", hash: migrationHash("CREATE x;\n") },
+      { name: "0002_bytes", hash: migrationHash(bytes.toString()) },
+    ]);
+  });
+
   it("gives up on more migrations than the cap, before fetching any", async () => {
     const calls: string[][] = [];
     const entries = Array.from(

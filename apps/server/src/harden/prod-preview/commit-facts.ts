@@ -41,9 +41,12 @@ function treeEntries(stdout: string): Array<{ type: string; oid: string; path: s
 /**
  * `cat-file --batch` output for `ids`, in that order: each object's text by its id, or null when
  * the output isn't exactly one blob per id (a missing one, another type, a size that doesn't fit).
+ * `stdout` is the output byte for byte (read as `latin1`), so the sizes git gives are counted in
+ * bytes; each file's text is then decoded as UTF-8, as the migrator reads it, so a file that isn't
+ * valid UTF-8 is read as it would be there, not refused.
  */
 export function parseBatch(stdout: string, ids: readonly string[]): Map<string, string> | null {
-  const bytes = Buffer.from(stdout, "utf8");
+  const bytes = Buffer.from(stdout, "latin1");
   const texts = new Map<string, string>();
   let at = 0;
   for (const id of ids) {
@@ -82,7 +85,7 @@ export async function readBlobs(
     list,
   );
   if (fetched.code !== 0) return null;
-  const batch = await git(["cat-file", "--batch"], undefined, list);
+  const batch = await git(["cat-file", "--batch"], undefined, list, true);
   return batch.code === 0 ? parseBatch(batch.stdout, ids) : null;
 }
 

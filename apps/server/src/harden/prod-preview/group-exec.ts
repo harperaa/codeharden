@@ -23,6 +23,12 @@ export interface GroupExecOptions extends ExecOptions {
    * (object ids, refspecs) go here, never on the command line, which has a size limit.
    */
   input?: string;
+  /**
+   * How standard output is decoded. `latin1` keeps every byte as one character, so
+   * `Buffer.from(stdout, "latin1")` gives back the exact bytes (for output that isn't all text,
+   * such as `cat-file --batch`). Default `utf8`.
+   */
+  stdoutEncoding?: "utf8" | "latin1";
 }
 
 /** An `Exec` that can be cancelled; any `Exec` is one (it ignores the signal). */
@@ -113,7 +119,7 @@ export const groupExec: GroupExec = (command, args, opts = {}) => {
         finish(null);
       }
     };
-    child.stdout?.setEncoding("utf8").on("data", take("out"));
+    child.stdout?.setEncoding(opts.stdoutEncoding ?? "utf8").on("data", take("out"));
     child.stderr?.setEncoding("utf8").on("data", take("err"));
     if (opts.input !== undefined && child.stdin) {
       // A call that ends before reading all of it: its answer (or failure) says what happened.

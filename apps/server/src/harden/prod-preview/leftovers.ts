@@ -10,6 +10,7 @@ import {
   prodPreviewRoot,
   readHomeNote,
   removeHome,
+  removeLeftAside,
 } from "./home";
 
 /**
@@ -98,12 +99,16 @@ export async function sweepLeftovers(deps: {
         continue;
       }
       try {
-        removeHome(dir);
+        await removeHome(dir);
         removed++;
       } catch (error) {
         deps.log?.(`prod preview: ${name} couldn't be removed: ${String(error)}`);
       }
     }
+    // A build folder an earlier removal moved aside and didn't finish deleting.
+    await removeLeftAside(dir);
   }
+  // A preview's folder an earlier removal moved aside and didn't finish deleting.
+  await removeLeftAside(root);
   return { stopped, removed };
 }

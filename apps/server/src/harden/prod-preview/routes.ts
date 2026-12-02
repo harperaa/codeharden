@@ -140,7 +140,10 @@ export function hardenProdPreviewRoutes(s: AppServices) {
     )
     .get("/sessions/:id/plan", async (c) =>
       c.json<ProdPreviewPlan>(
-        // A dialog that is closed before the answer ends its checks.
+        // A dialog that is closed before the answer ends its checks: the Node adapter
+        // (`@hono/node-server`, `createAdaptorServer` in `server.ts`) aborts the request's signal
+        // when the connection closes before the response is written (its close handler on the
+        // outgoing response). Without that, each check's git still ends at its own time limit.
         await pp().plan(c.req.param("id"), isRemoteRequest(c), c.req.raw.signal),
       ),
     )
