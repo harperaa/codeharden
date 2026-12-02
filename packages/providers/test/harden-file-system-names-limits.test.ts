@@ -101,15 +101,24 @@ describe("the tools that work in a folder an option names", () => {
   });
 
   it(`asks when a command moves to more than ${MAX_MOVED} folders, and stops reading`, () => {
+    // This machine's own kind of context too, so paths are also read on disk (looks are faked).
+    const here: RiskContext = { ...linux, platform: process.platform };
+    fakeDisk(() => ({ kind: "missing" }));
     for (const cmd of [
       `${"tar -C a ".repeat(100)}x`,
       `tar ${"-C a ".repeat(200)}-cf - x`,
       `git ${"-C a ".repeat(MAX_MOVED + 1)}status`,
     ]) {
-      const verdict = classifyCommand(cmd, linux);
-      expect(asks(verdict), cmd).toBe(true);
-      // One reading of the command, not one per folder: a few times its own length at most.
-      expect(workSpent(), cmd).toBeLessThan(4 * cmd.length);
+      const folders = cmd.split("-C ").length - 1;
+      for (const ctx of [linux, here]) {
+        const verdict = classifyCommand(cmd, ctx);
+        expect(asks(verdict), cmd).toBe(true);
+        // One reading of the command, not one per folder: a few times its own length, plus,
+        // where paths are read on disk, a walk of each folder it runs in (`a/a/…`), as written
+        // and folded, and the looks that start them.
+        const walks = 2 * (folders + 1) * (ctx.cwd.length + 2 * folders + 2) + 1024;
+        expect(workSpent(), cmd).toBeLessThan(4 * cmd.length + walks);
+      }
     }
     expect(asks(classifyCommand(`git ${"-C a ".repeat(MAX_MOVED)}status`, linux))).toBe(false);
   });
