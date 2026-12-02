@@ -167,6 +167,8 @@ const plan = (over: Partial<ProdPreviewPlan> = {}): ProdPreviewPlan => ({
   defaultBranch: "harden",
   baseCommit: BASE,
   baseFrom: "remote",
+  baseRepository: "acme/app",
+  originMismatch: false,
   changedFiles: 3,
   protectedChanged: [],
   port: 43300,
@@ -191,7 +193,9 @@ describe("the confirmation", () => {
   it("starts with an empty home and no credentials by default", () => {
     const onStart = dialog(plan());
     expect(text("prod-preview-branch")).toBe(`codeden/feature @ ${HEAD.slice(0, 12)}`);
-    expect(text("prod-preview-changed")).toBe(`3 from harden (its remote at ${BASE.slice(0, 12)})`);
+    expect(text("prod-preview-changed")).toBe(`3 from harden at ${BASE.slice(0, 12)}`);
+    expect(text("prod-preview-repository")).toBe("acme/app");
+    expect(screen.queryByTestId("prod-preview-origin-mismatch")).toBeNull();
     expect(text("prod-preview-confirm")).toContain("Uncommitted work in the worktree isn't built");
     expect(screen.queryByTestId("prod-preview-credentials")).toBeNull();
     fireEvent.click(screen.getByTestId("prod-preview-confirm-start"));
@@ -237,6 +241,21 @@ describe("the confirmation", () => {
       head: HEAD,
       baseCommit: BASE,
     });
+  });
+
+  it("says when the worktree's origin isn't the recorded repository", () => {
+    dialog(
+      plan({
+        originMismatch: true,
+        changedFiles: null,
+        protectedChanged: null,
+        baseCommit: null,
+        baseFrom: null,
+        credentials: option(false, "This worktree's origin isn't the project's repository"),
+      }),
+    );
+    expect(text("prod-preview-origin-mismatch")).toMatch(/can't be offered/);
+    expect(text("prod-preview-changed")).toBe("Unknown");
   });
 
   it("can't start when the server refuses", () => {

@@ -603,6 +603,15 @@ const CALL_SITES = [
   ["packages/providers/src/policy/risk.ts", "inside a prod preview a command is also judged with the starting app's home guarded (it can only add asks)", holds("return withPreviewGuard(given, (ctx) => classifyBounded(command, ctx));")],
   ["packages/providers/src/policy/risk.ts", "inside a prod preview a file read, write or listing is also judged with the starting app's home guarded", holds('export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./harden-preview-guard";')],
   ["packages/providers/src/claude/tools.ts", "inside a prod preview Claude's search tool is also judged with the starting app's home guarded", holds('import { searchReaches, searchReachesHome } from "../policy/harden-preview-guard";')],
+  ["packages/contracts/src/provider.ts", "the fork's provider capabilities (`hardenClassifiesEveryCall`)", holds("...HARDEN_PROVIDER_CAPABILITIES,")],
+  ["packages/providers/src/adapter.ts", "the runner reports the capabilities an adapter declares on its class", holds("capabilities: { ...adapter.capabilities(), ...hardenCapabilities(adapter) },")],
+  ["packages/providers/src/claude/adapter.ts", "Claude's adapter puts every tool call to the approval classifier, so it may run in a prod preview", holds("readonly hardenClassifiesEveryCall = true;")],
+  ["packages/providers/src/fake/adapter.ts", "the Fake provider runs nothing on the computer, so it may run in a prod preview", holds("readonly hardenClassifiesEveryCall = true;")],
+  ["apps/server/src/services/sessions/session-service.ts", "a prod preview starts sessions only on a provider whose every call goes through the approval check", holds("hardenPreviewAssertProvider(this.provider(provider));")],
+  ["apps/server/src/services/sessions/handoff.ts", "a prod preview moves a session only to such a provider", holds("hardenPreviewAssertProvider(target);")],
+  ["apps/server/src/services/sessions/review.ts", "a prod preview reviews only on such a provider", holds("hardenPreviewAssertProvider(target);")],
+  ["apps/server/src/services/orchestration/orchestration-service.ts", "in a prod preview message_pm to a held project needs a turn a person led", holds("hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(origin));")],
+  ["apps/server/src/services/orchestration/orchestration-service.ts", "in a prod preview ask_pm to a held project needs a turn a person led", holds("hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(opts.origin));")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

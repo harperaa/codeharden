@@ -140,7 +140,11 @@ export function planOptions(facts: PlanFacts): PlanOptions {
       "This app keeps its credentials in memory, not in the keychain, so a preview can't read them.",
     );
   } else if (why) credentials = no(why);
-  else {
+  else if (facts.git.originMismatch) {
+    credentials = no(
+      `This worktree's origin isn't the project's repository as the app recorded it (${facts.git.baseRepository ?? "none"}), so what the branch changes can't be told. If you didn't change origin yourself, something in a session did: find out what before you use your credentials here.`,
+    );
+  } else {
     credentials = yes([
       "After Allow and start, a dialog on this computer's screen asks again: the preview starts only when you choose Allow there.",
       "Only the built app gets them, when it starts: install and build never do. The app's own code only reads them, but code on this branch can do anything you can, your keychain and your sign-ins included. Anything the preview pushes, comments or opens on GitHub, and any sandbox it makes, is real and under your account.",

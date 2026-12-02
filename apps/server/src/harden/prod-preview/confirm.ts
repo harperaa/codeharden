@@ -67,15 +67,16 @@ export const CREDENTIALS_OPTION_REQUEST: ConfirmRequest = {
 
 /** What the dialog asks before a start with credentials: the branch, the commit, what changed. */
 export function credentialsStartRequest(
-  git: Pick<GitFacts, "branch" | "head" | "changed">,
+  git: Pick<GitFacts, "branch" | "head" | "changed" | "baseRepository">,
   protectedChanged: string[] | null,
 ): ConfirmRequest {
   const what = `${git.branch ?? "This session's branch"} at commit ${git.head?.slice(0, 12) ?? "?"}`;
   const count = git.changed?.length ?? 0;
+  const base = git.baseRepository ? `the base branch of ${git.baseRepository}` : "the base branch";
   const changed =
     git.changed === null
-      ? "What it changes from the base branch couldn't be told."
-      : `It changes ${count} file${count === 1 ? "" : "s"} from the base branch.`;
+      ? `What it changes from ${base} couldn't be told.`
+      : `It changes ${count} file${count === 1 ? "" : "s"} from ${base}.`;
   const named = protectedChanged?.length
     ? ` Among them, files that handle credentials or decide what runs: ${protectedChanged.slice(0, 5).join(", ")}${protectedChanged.length > 5 ? ", …" : ""}.`
     : "";

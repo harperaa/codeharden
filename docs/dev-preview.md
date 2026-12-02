@@ -11,7 +11,7 @@ There are two kinds:
 
 Both are **off until you switch them on**, and the switch is at the top of every PM thread and every session, whether or not the project is set up yet. Nothing runs for a project until you have confirmed its commands on this computer.
 
-For a session of CodeHarden's own repository there is also **Prod preview**, under the Dev preview switch: it builds the session's branch as the real package and runs it beside the app you use, with real providers and, if you choose, a copy of your setup. See [Prod preview](codeharden-prod-preview.md).
+For a session of CodeHarden's own repository there is also **Prod preview**, under the Dev preview switch: it builds the session's branch as the real package and runs it beside the app you use, with real providers whose every tool call goes through the approval check and, if you choose, a copy of your setup. See [Prod preview](codeharden-prod-preview.md).
 
 ## Switch it on
 

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { StartSessionRequest } from "@codeden/contracts";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type RunningServer, startServer } from "../src";
@@ -143,5 +144,32 @@ describe("the preview's own projects", () => {
     expect(on.status).toBe(200);
     expect(on.body).toMatchObject({ projects: [{ projectId, automatic: true }] });
     expect(hardenPreviewHolds(projectId)).toBe(false);
+  });
+});
+
+describe("inside a preview, the orchestrator and the sessions it starts", () => {
+  const agent = { caller: "mcp" as const, sessionId: null };
+  const person = { caller: "ui" as const, sessionId: null };
+
+  it("doesn't let an orchestrator turn no person led start a held project's manager", async () => {
+    becomePreview();
+    const orchestration = server.services.orchestration;
+    await expect(orchestration.messagePm(projectId, "go", agent)).rejects.toMatchObject({
+      code: "prod_preview_held",
+    });
+    await expect(orchestration.askPm(projectId, "why?", { origin: agent })).rejects.toMatchObject({
+      code: "prod_preview_held",
+    });
+    // A person's own request passes the hold; the session it needs then meets the provider check.
+    await expect(orchestration.messagePm(projectId, "go", person)).rejects.toMatchObject({
+      code: "prod_preview_provider",
+    });
+  });
+
+  it("starts no session on a provider it can't tell puts every call to the approval check", async () => {
+    becomePreview();
+    await expect(
+      server.services.sessions.start(StartSessionRequest.parse({ projectId, purpose: "work" })),
+    ).rejects.toMatchObject({ code: "prod_preview_provider" });
   });
 });

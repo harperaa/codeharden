@@ -80,7 +80,7 @@ function cloneDir(projectsDir: string, slug: string, id: string): string {
 /** Clone `path` into `dest`, with the origin pointing where the project's origin points. */
 async function cloneProject(exec: Exec, path: string, dest: string): Promise<string | null> {
   const noHooks = ["-c", "core.hooksPath=/dev/null"];
-  const cloned = await exec("git", [...noHooks, "clone", "--quiet", path, dest], {
+  const cloned = await exec("git", [...noHooks, "clone", "--quiet", "--", path, dest], {
     timeoutMs: 10 * 60_000,
   });
   if (cloned.code !== 0) {

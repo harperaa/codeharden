@@ -121,8 +121,9 @@ export function migrationHash(text: string): string {
 }
 
 /**
- * Check `sha` out into `dest` (a new folder): a clone of the session's repository with objects of
- * its own (no link back to the repository's object store), checked out detached at exactly that
+ * Check `sha` out into `dest` (a new folder): git's local clone of the session's repository (its
+ * object files are hard links to the repository's, which git never changes in place; no
+ * `alternates` link back to the repository's object store), checked out detached at exactly that
  * commit, with `origin` set to the project's own remote (the build reads it) or removed. Throws
  * with the reason.
  */

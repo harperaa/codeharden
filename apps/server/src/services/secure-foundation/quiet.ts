@@ -6,7 +6,10 @@ import {
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { sessions } from "../../db/schema";
-import { hardenPreviewHolds } from "../../harden/prod-preview/instance";
+import {
+  hardenPreviewHolds,
+  hardenPreviewHoldsOrchestrator,
+} from "../../harden/prod-preview/instance";
 import type { ProjectService } from "../projects/project-service";
 
 /**
@@ -16,13 +19,14 @@ import type { ProjectService } from "../projects/project-service";
  * gone. A new project gets pull requests, issues and reviews from GitHub within minutes of its
  * repository existing; none of them starts a project manager until the person turns automatic
  * work on by changing the project's autonomy mode. The updates are kept and reach the manager
- * with its next turn.
+ * with its next turn. In a prod preview the orchestrator's wakes are held too
+ * (`hardenPreviewHoldsOrchestrator`), and a project's until its automatic work is turned on there.
  */
 export function holdsPmWakes(
   deps: { db: Db; projects: Pick<ProjectService, "get"> },
   projectId: string | null,
 ): boolean {
-  if (!projectId) return false;
+  if (!projectId) return hardenPreviewHoldsOrchestrator();
   // In a prod preview, a project's manager is woken only once a person turned its automatic work
   // on there (the installed app works on the same repositories).
   if (hardenPreviewHolds(projectId)) return true;

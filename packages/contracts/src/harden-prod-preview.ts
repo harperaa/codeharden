@@ -13,10 +13,10 @@ import { Id, Timestamp } from "./common";
  * and wake project managers for the projects it copied, or let its agents reach the starting
  * app's home unasked.
  */
-export const HARDEN_PROD_PREVIEW_PROTOCOL = 4;
+export const HARDEN_PROD_PREVIEW_PROTOCOL = 5;
 
 /** The marker's text as it appears in this file; what the service looks for. */
-export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 4;";
+export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 5;";
 
 /** Where the marker lives, relative to a checkout of the workspace. */
 export const HARDEN_PROD_PREVIEW_MARKER_FILE = "packages/contracts/src/harden-prod-preview.ts";
@@ -93,9 +93,20 @@ export const PROD_PREVIEW_SENSITIVE_GLOBS = [
   "scripts/**",
   "apps/*/scripts/**",
   "packages/*/scripts/**",
-  "packages/providers/src/policy/**",
+  // Whether the classifier is asked at all, and what carries the guard's home to it: every
+  // provider adapter and its policy, the runner, and the server's code that starts the runner,
+  // starts sessions on a provider and holds automatic work.
+  "packages/providers/src/**",
+  "apps/runner/src/**",
+  "apps/server/src/runner/**",
   "apps/server/src/services/sessions/launcher.ts",
+  "apps/server/src/services/sessions/session-service.ts",
+  "apps/server/src/services/sessions/handoff.ts",
+  "apps/server/src/services/sessions/review.ts",
+  "apps/server/src/services/orchestration/orchestration-service.ts",
   "apps/server/src/services/secure-foundation/quiet.ts",
+  "packages/contracts/src/provider.ts",
+  "packages/contracts/src/harden-provider-capabilities.ts",
   "**/pnpm-lock.yaml",
   "**/package-lock.json",
   "**/npm-shrinkwrap.json",
@@ -245,16 +256,26 @@ export const ProdPreviewPlan = z.object({
   cwd: z.string(),
   branch: z.string().nullable(),
   head: z.string().nullable(),
+  /** The base branch: the recorded repository's default branch; null without a record. */
   defaultBranch: z.string().nullable(),
   /**
-   * The base branch's commit the changes are counted from, resolved now: from the project's
-   * remote when it has one (`remote`), else the local branch (`local`); null when it couldn't be.
+   * The base branch's commit the changes are counted from, resolved now from the project's
+   * GitHub repository as the app recorded it (`remote`; never the worktree's git config, which
+   * an agent can change); null when it couldn't be (no recorded repository, or `originMismatch`).
+   * `local` is no longer given; kept so older plans parse.
    */
   baseCommit: z
     .string()
     .regex(/^[0-9a-f]{40}$/)
     .nullable(),
   baseFrom: z.enum(["remote", "local"]).nullable(),
+  /** The repository the base is read from (`owner/repo`), as the app recorded it; null: none. */
+  baseRepository: z.string().nullable().default(null),
+  /**
+   * The worktree's `origin` isn't the recorded repository: what the branch changes can't be told,
+   * and the credentials option is refused.
+   */
+  originMismatch: z.boolean().default(false),
   /** Files the head commit changes from the base commit; null: unknown. Uncommitted work isn't built. */
   changedFiles: z.int().nonnegative().nullable(),
   /** Protected paths among them; null: what changed couldn't be told. */

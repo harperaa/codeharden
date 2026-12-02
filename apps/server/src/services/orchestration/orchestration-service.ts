@@ -15,6 +15,7 @@ import {
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
+import { hardenPreviewAssertOrchestration } from "../../harden/prod-preview/instance";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { isValidTimezone, machineTimezone } from "../automations/cron";
@@ -313,6 +314,7 @@ export class OrchestrationService {
     text: string,
     origin: MessageOrigin,
   ): Promise<RoleMessageResponse | HeldMessage> {
+    hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(origin));
     await this.roles.ensure("pm", projectId);
     const forUser = this.loops.humanLed(origin);
     if (!this.loops.mayDeliver(projectId, origin)) {
@@ -336,6 +338,7 @@ export class OrchestrationService {
     question: string,
     opts: { origin: MessageOrigin; timeoutMs?: number; signal?: AbortSignal },
   ): Promise<(AskOutcome & { pmSessionId: string }) | HeldMessage> {
+    hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(opts.origin));
     const pm = await this.roles.ensure("pm", projectId);
     const forUser = this.loops.humanLed(opts.origin);
     const askId = randomUUID().slice(0, 8);

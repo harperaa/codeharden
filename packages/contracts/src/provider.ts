@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AutonomyLevel, Id, ProviderId, ReasoningEffort, Role, Timestamp } from "./common";
+import { HARDEN_PROVIDER_CAPABILITIES } from "./harden-provider-capabilities";
 import { ApprovalDecider, ApprovalDecision } from "./items";
 
 /**
@@ -95,6 +96,7 @@ export const ProviderCapabilities = z.object({
    * `/<name>` runs. False or absent: the agent can only read such a file and follow it.
    */
   projectCommands: z.boolean().optional(),
+  ...HARDEN_PROVIDER_CAPABILITIES,
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 

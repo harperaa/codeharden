@@ -28,6 +28,9 @@ import type { Exec, ExecResult } from "../src/services/exec";
 
 const HEAD = "c".repeat(40);
 const BASE = "b".repeat(40);
+const REPO_URL = "https://github.com/acme/app.git";
+/** The project's GitHub repository as the app recorded it. */
+const GITHUB = { owner: "acme", repo: "app", remoteUrl: REPO_URL, defaultBranch: "harden" };
 const dirs: string[] = [];
 function temp(): string {
   const dir = mkdtempSync(join(tmpdir(), "prod-preview-svc-"));
@@ -62,8 +65,8 @@ const result = (stdout: string, code = 0): ExecResult => ({
 
 /**
  * Git over the fixture: the "commit" is the worktree's files as they were (read by `show` and
- * `ls-tree`), the head is `HEAD`, the base branch `BASE` (local, no remote), `diff` answers
- * `changed`. A clone makes its folder; every call is kept.
+ * `ls-tree`), the head is `HEAD`, the recorded repository's base branch is at `BASE`, `diff`
+ * answers `changed`. A clone makes its folder; every call is kept.
  */
 function fakeGit(
   wt: () => string,
@@ -74,6 +77,8 @@ function fakeGit(
     ancestors?: string[];
     /** Paths the commit holds as symbolic links. */
     symlinks?: string[];
+    /** What the worktree's `origin` says (default: the recorded repository). */
+    origin?: string;
   } = {},
 ) {
   const calls: string[][] = [];
@@ -108,8 +113,8 @@ function fakeGit(
       mkdirSync(String(args.at(-1)), { recursive: true });
       return result("");
     }
-    if (args.includes("get-url")) return result("", 2);
-    if (args.includes("--verify")) return result(`${BASE}\n`);
+    if (args.includes("get-url")) return result(`${opts.origin ?? REPO_URL}\n`);
+    if (args.includes("ls-remote")) return result(`${BASE}\trefs/heads/harden\n`);
     if (args.includes("rev-parse")) return result(`${head}\n`);
     if (args.includes("symbolic-ref")) return result("codeden/feature\n");
     if (args.includes("diff")) return result((opts.changed ?? []).map((n) => `${n}\0`).join(""));
@@ -190,6 +195,7 @@ function setup(
     changed?: string[];
     ancestors?: string[];
     symlinks?: string[];
+    origin?: string;
     credentialsOption?: boolean;
     /** The person's answer in the dialog on the screen. */
     allows?: boolean;
@@ -201,6 +207,7 @@ function setup(
     changed,
     ancestors,
     symlinks,
+    origin,
     credentialsOption,
     allows,
     ...over
@@ -221,7 +228,7 @@ function setup(
       ...sessionOver,
     }) as Session;
   const session = sessionFor("s1");
-  const git = fakeGit(() => wt, { changed, ancestors, symlinks });
+  const git = fakeGit(() => wt, { changed, ancestors, symlinks, origin });
   const proc = scripted({ buildCode });
   const append = vi.fn();
   let stored = { credentialsOption: credentialsOption ?? true };
@@ -239,7 +246,14 @@ function setup(
     exec: git.exec,
     session: (id) => (["s1", "s2", "s3"].includes(id) ? sessionFor(id) : undefined),
     project: () =>
-      ({ id: "p1", defaultBranch: "harden", factoryLimits: { protectedPaths: [] } }) as never,
+      ({
+        id: "p1",
+        kind: "github",
+        github: GITHUB,
+        // A field agents can set: the base is the recorded repository's default branch instead.
+        defaultBranch: "codeden/feature",
+        factoryLimits: { protectedPaths: [] },
+      }) as never,
     sandboxed: () => false,
     issueTrust: async () => ({ trusted: true, author: "me" }),
     record: {
@@ -296,8 +310,11 @@ describe("a prod preview's life", () => {
     expect(plan).toMatchObject({
       branch: "codeden/feature",
       head: HEAD,
+      defaultBranch: "harden",
+      baseRepository: "acme/app",
+      originMismatch: false,
       baseCommit: BASE,
-      baseFrom: "local",
+      baseFrom: "remote",
       changedFiles: 0,
       port: 43300,
     });
@@ -473,14 +490,61 @@ describe("what is built is what was approved", () => {
     expect(proc.spawned).toHaveLength(0);
   });
 
-  it("counts from the dialog's base when the base branch has moved on from it", async () => {
+  it("counts from both the dialog's base and the current one when the base moved on", async () => {
     const OLDER = "f".repeat(40);
     const { service, start, git } = setup({ ancestors: [OLDER] });
     await service.start("s1", { ...start, baseCommit: OLDER }, false);
-    const diff = git.calls.filter((a) => a.includes("diff")).at(-1) ?? [];
-    expect(diff).toContain(`${OLDER}...${HEAD}`);
+    const diffs = git.calls.filter((a) => a.includes("diff"));
+    expect(diffs.some((a) => a.includes(`${OLDER}...${HEAD}`))).toBe(true);
+    expect(diffs.some((a) => a.includes(`${BASE}...${HEAD}`))).toBe(true);
     await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
     await service.stop("s1", true, false);
+  });
+
+  it("reads the base from the recorded repository, never from the worktree's origin", async () => {
+    const { service, git } = setup();
+    await service.plan("s1", false);
+    const listed = git.calls.find((a) => a.includes("ls-remote")) ?? [];
+    expect(listed.slice(-3)).toEqual(["--", REPO_URL, "refs/heads/harden"]);
+  });
+});
+
+describe("a worktree whose origin was pointed elsewhere", () => {
+  it("can't say what changed, and refuses credentials", async () => {
+    const { service, session, appHome, start, confirm, append, git } = setup({
+      origin: "https://github.com/someone/else.git",
+    });
+    installed(appHome, session.worktreePath ?? "");
+    const plan = await service.plan("s1", false);
+    expect(plan).toMatchObject({
+      originMismatch: true,
+      baseRepository: "acme/app",
+      changedFiles: null,
+      protectedChanged: null,
+    });
+    expect(plan.credentials.available).toBe(false);
+    expect(plan.credentials.reason).toMatch(/origin isn't the project's repository/);
+    expect(git.calls.some((a) => a.includes("ls-remote"))).toBe(false);
+    const copy = { ...start, homeMode: "copy" as const, credentials: true };
+    for (const acknowledgeProtected of [false, true]) {
+      await expect(service.start("s1", { ...copy, acknowledgeProtected }, false)).rejects.toThrow(
+        /origin isn't the project's repository/,
+      );
+    }
+    expect(confirm).not.toHaveBeenCalled();
+    expect(append).not.toHaveBeenCalled();
+  });
+
+  it("can't say what changed for a project with no recorded repository either", async () => {
+    const { service } = setup({
+      project: () => ({ id: "p1", kind: "local", factoryLimits: { protectedPaths: [] } }) as never,
+    });
+    const plan = await service.plan("s1", false);
+    expect(plan).toMatchObject({
+      baseRepository: null,
+      changedFiles: null,
+      protectedChanged: null,
+    });
   });
 });
 
@@ -589,6 +653,16 @@ describe("a copy with your credentials", () => {
     expect(proc.requests.some((r) => r.url.endsWith("/api/shutdown"))).toBe(true);
     expect(existsSync(prodPreviewHome(appHome, "s1"))).toBe(false);
     expect(service.state("s1", false).status).toBe("off");
+  });
+
+  it("needs the dialog's base to be the base branch's commit now", async () => {
+    const OLDER = "f".repeat(40);
+    const { service, session, appHome, start, confirm, append } = setup({ ancestors: [OLDER] });
+    installed(appHome, session.worktreePath ?? "");
+    const copy = { ...start, homeMode: "copy" as const, credentials: true, baseCommit: OLDER };
+    await expect(service.start("s1", copy, false)).rejects.toThrow(/base branch has moved on/);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(append).not.toHaveBeenCalled();
   });
 
   it("needs the acknowledgement when the commit changes protected or dependency files", async () => {

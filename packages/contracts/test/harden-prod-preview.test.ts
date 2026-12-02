@@ -69,6 +69,8 @@ describe("prod preview contracts", () => {
       defaultBranch: "harden",
       baseCommit: "e".repeat(40),
       baseFrom: "remote",
+      baseRepository: "acme/app",
+      originMismatch: false,
       changedFiles: 3,
       protectedChanged: [],
       port: 43300,
@@ -80,6 +82,12 @@ describe("prod preview contracts", () => {
       credentials: option,
     };
     expect(ProdPreviewPlan.parse(JSON.parse(JSON.stringify(plan)))).toEqual(plan);
+    // A plan from before the recorded repository: no base repository, origin taken as matching.
+    const { baseRepository: _r, originMismatch: _o, ...older } = plan;
+    expect(ProdPreviewPlan.parse(older)).toMatchObject({
+      baseRepository: null,
+      originMismatch: false,
+    });
   });
 
   it("round-trips the preview's own projects and takes only a yes or no for one", () => {

@@ -98,8 +98,21 @@ function Body({
           <dd data-testid="prod-preview-changed">
             {plan.changedFiles === null
               ? "Unknown"
-              : `${plan.changedFiles} from ${plan.defaultBranch ?? "the default branch"}${plan.baseCommit ? ` (${plan.baseFrom === "remote" ? "its remote" : "the local branch"} at ${plan.baseCommit.slice(0, 12)})` : ""}`}
+              : `${plan.changedFiles} from ${plan.defaultBranch ?? "the default branch"}${plan.baseCommit ? ` at ${plan.baseCommit.slice(0, 12)}` : ""}`}
           </dd>
+          <dt className="text-muted-foreground">Repository</dt>
+          <dd className="font-mono" data-testid="prod-preview-repository">
+            {plan.baseRepository ?? "None recorded: what changed can't be told"}
+          </dd>
+          {plan.originMismatch && (
+            <dd
+              className="col-span-2 text-status-failed"
+              data-testid="prod-preview-origin-mismatch"
+            >
+              This worktree's origin isn't that repository, so what the branch changes can't be told
+              and your credentials can't be offered.
+            </dd>
+          )}
           <dt className="text-muted-foreground">Port</dt>
           <dd className="font-mono">{plan.port ?? "none free"}</dd>
           <dt className="text-muted-foreground">Home</dt>

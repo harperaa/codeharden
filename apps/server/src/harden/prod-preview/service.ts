@@ -25,7 +25,7 @@ import {
   isPreviewInstance,
   startRefusal,
 } from "./eligibility";
-import { gitFacts } from "./git-facts";
+import { gitFacts, recordedRepository } from "./git-facts";
 import { dataDir, prodPreviewHome, prodPreviewHomeRefusal, readHomeNote, removeHome } from "./home";
 import { type MakeRunDeps, makeRun } from "./make-run";
 import { planOptions } from "./plan";
@@ -158,7 +158,8 @@ export class ProdPreviewService {
   private async facts(session: Session, pinnedBase: string | null = null) {
     const project = session.projectId ? this.deps.project(session.projectId) : undefined;
     const repo = session.worktreePath ?? "";
-    const git = await gitFacts(this.deps.exec, repo, project?.defaultBranch ?? null, pinnedBase);
+    const recorded = recordedRepository(project?.kind === "github" ? project.github : undefined);
+    const git = await gitFacts(this.deps.exec, repo, recorded, pinnedBase);
     const commit = git.head
       ? await commitRefusal(this.deps.exec, repo, git.head)
       : "The session's head commit couldn't be read.";
@@ -183,7 +184,7 @@ export class ProdPreviewService {
       credentialsOption: this.deps.settings.get().credentialsOption,
       localConfirm: this.deps.confirm !== null,
     });
-    return { project, git, options, previewDir, commit };
+    return { project, git, options, previewDir, commit, recorded };
   }
 
   /** A free port of the range, none another preview holds (a stopping one included). */
@@ -202,7 +203,7 @@ export class ProdPreviewService {
   async plan(sessionId: string, remote: boolean): Promise<ProdPreviewPlan> {
     const session = this.deps.session(sessionId);
     if (!session) throw notFound("No such session");
-    const { project, git, options, previewDir, commit } = await this.facts(session);
+    const { git, options, previewDir, commit, recorded } = await this.facts(session);
     const refusal =
       this.refusal(sessionId, remote) ??
       (this.runs.get(sessionId)?.active ? "It is running already." : null) ??
@@ -218,9 +219,11 @@ export class ProdPreviewService {
       cwd: session.worktreePath ?? "",
       branch: git.branch,
       head: git.head,
-      defaultBranch: project?.defaultBranch ?? null,
+      defaultBranch: recorded?.defaultBranch ?? null,
       baseCommit: git.baseCommit,
       baseFrom: git.baseFrom,
+      baseRepository: git.baseRepository,
+      originMismatch: git.originMismatch,
       changedFiles: git.changed?.length ?? null,
       protectedChanged: options.protectedChanged,
       port: refusal ? null : await this.port(),
@@ -286,6 +289,12 @@ export class ProdPreviewService {
         throw conflict(
           "Credentials come only with a copy of your setup.",
           "prod_preview_credentials",
+        );
+      }
+      if (git.baseMoved) {
+        throw conflict(
+          "The base branch has moved on since the dialog showed it. Look again before starting with your credentials.",
+          "prod_preview_base_moved",
         );
       }
       const why = credentialsStartRefusal({

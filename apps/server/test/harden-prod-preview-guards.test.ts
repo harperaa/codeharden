@@ -14,7 +14,7 @@ import {
   startRefusal,
 } from "../src/harden/prod-preview/eligibility";
 import { allowlistEnv } from "../src/harden/prod-preview/env";
-import { gitFacts, plainBranch } from "../src/harden/prod-preview/git-facts";
+import { gitFacts, plainBranch, recordedRepository } from "../src/harden/prod-preview/git-facts";
 import { buildDir, dataDir, prodPreviewHome } from "../src/harden/prod-preview/home";
 import { previewVariables } from "../src/harden/prod-preview/make-run";
 import { protectedAmong } from "../src/harden/prod-preview/plan";
@@ -282,7 +282,7 @@ describe("the log another device may read", () => {
 describe("what changed on the branch", () => {
   const HEAD = "a".repeat(40);
   const REMOTE = "e".repeat(40);
-  function remoteGit(calls: string[][]) {
+  function remoteGit(calls: string[][], origin = "git@github.com:o/r.git") {
     return (async (_c: string, args: string[]) => {
       calls.push(args);
       const out = (stdout: string, code = 0) => ({
@@ -293,7 +293,7 @@ describe("what changed on the branch", () => {
         timedOut: false,
         path: "git",
       });
-      if (args.includes("get-url")) return out("git@github.com:o/r.git\n");
+      if (args.includes("get-url")) return out(`${origin}\n`);
       if (args.includes("ls-remote")) return out(`${REMOTE}\trefs/heads/harden\n`);
       // The base commit isn't in the repository yet: it is fetched by its id.
       if (args.includes("cat-file")) return out("", 1);
@@ -302,12 +302,24 @@ describe("what changed on the branch", () => {
       return out("");
     }) as never;
   }
+  const github = {
+    owner: "o",
+    repo: "r",
+    remoteUrl: "git@github.com:o/r.git",
+    defaultBranch: "harden",
+  };
+  const recorded = recordedRepository(github);
 
-  it("counts from the remote base branch, never a local ref the agent can move", async () => {
+  it("counts from the recorded repository's base branch, never the worktree's config", async () => {
     const calls: string[][] = [];
-    const facts = await gitFacts(remoteGit(calls), "/w", "harden");
-    expect(facts).toMatchObject({ baseCommit: REMOTE, baseFrom: "remote" });
-    expect(calls.some((a) => a.includes("fetch") && a.includes(REMOTE))).toBe(true);
+    const facts = await gitFacts(remoteGit(calls), "/w", recorded);
+    expect(facts).toMatchObject({ baseCommit: REMOTE, baseFrom: "remote", baseRepository: "o/r" });
+    // The address is the one the app built from its record, never `origin` from git config.
+    const listed = calls.find((a) => a.includes("ls-remote")) ?? [];
+    expect(listed.slice(-3)).toEqual(["--", "git@github.com:o/r.git", "refs/heads/harden"]);
+    expect(listed).not.toContain("origin");
+    const fetched = calls.find((a) => a.includes("fetch")) ?? [];
+    expect(fetched.slice(-3)).toEqual(["--", "git@github.com:o/r.git", REMOTE]);
     expect(calls.some((a) => a.includes("--verify"))).toBe(false);
     // No rename detection, and nothing after the options can be read as one.
     const diff = calls.find((a) => a.includes("diff")) ?? [];
@@ -316,15 +328,47 @@ describe("what changed on the branch", () => {
     expect(facts.changed).toEqual(["docs/x.sh", "scripts/harden/x.sh"]);
   });
 
-  it("takes no base branch name git could read as an option", async () => {
+  it("can't tell what changed when origin isn't the recorded repository, or there is none", async () => {
+    for (const origin of [
+      "git@github.com:someone/else.git",
+      "/tmp/agent-repo",
+      "https://gitlab.com/o/r",
+    ]) {
+      const calls: string[][] = [];
+      const facts = await gitFacts(remoteGit(calls, origin), "/w", recorded);
+      expect(facts, origin).toMatchObject({
+        originMismatch: true,
+        changed: null,
+        baseCommit: null,
+      });
+      expect(calls.some((a) => a.includes("ls-remote") || a.includes("diff"))).toBe(false);
+    }
+    // The same repository by another address is the recorded one.
+    const https = await gitFacts(remoteGit([], "https://github.com/O/R.git"), "/w", recorded);
+    expect(https.originMismatch).toBe(false);
+    // A local project: nothing recorded, so nothing can be told.
+    const none = await gitFacts(remoteGit([]), "/w", null);
+    expect(none).toMatchObject({ changed: null, baseRepository: null, originMismatch: false });
+  });
+
+  it("builds the address from the record alone, and takes no name git could read as an option", () => {
+    expect(recorded?.url).toBe("git@github.com:o/r.git");
+    expect(
+      recordedRepository({ ...github, remoteUrl: "https://***@github.com/o/r.git" })?.url,
+    ).toBe("https://github.com/o/r.git");
+    for (const bad of [
+      { ...github, owner: "--upload-pack=x" },
+      { ...github, repo: "r x" },
+      { ...github, defaultBranch: "-upload-pack=x" },
+      { ...github, defaultBranch: "a..b" },
+    ]) {
+      expect(recordedRepository(bad), JSON.stringify(bad)).toBeNull();
+    }
+    expect(recordedRepository(undefined)).toBeNull();
     for (const name of ["-upload-pack=x", "a..b", "x y", "/abs", "main.lock", ""]) {
       expect(plainBranch(name), name).toBeNull();
     }
     expect(plainBranch("feature/x-1.2")).toBe("feature/x-1.2");
-    const calls: string[][] = [];
-    const facts = await gitFacts(remoteGit(calls), "/w", "--output=/tmp/x");
-    expect(facts.changed).toBeNull();
-    expect(calls.some((a) => a.includes("ls-remote") || a.includes("diff"))).toBe(false);
   });
 });
 
@@ -461,12 +505,17 @@ describe("the dialog on this computer's screen", () => {
 
   it("names what would run before a start with credentials", () => {
     const { message: text, allow } = credentialsStartRequest(
-      { branch: "codeden/x", head: "c".repeat(40), changed: ["a", "pnpm-lock.yaml"] },
+      {
+        branch: "codeden/x",
+        head: "c".repeat(40),
+        changed: ["a", "pnpm-lock.yaml"],
+        baseRepository: "acme/app",
+      },
       ["pnpm-lock.yaml"],
     );
     expect(allow).toBe("Allow");
     expect(text).toContain("codeden/x at commit cccccccccccc");
-    expect(text).toContain("changes 2 files");
+    expect(text).toContain("changes 2 files from the base branch of acme/app");
     expect(text).toContain("pnpm-lock.yaml");
   });
 });
