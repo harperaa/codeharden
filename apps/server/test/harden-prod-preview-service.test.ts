@@ -998,6 +998,17 @@ describe("starts and stops one at a time", () => {
     expect(service.state("s1", false).status).toBe("off");
     expect(proc.spawned).toHaveLength(0);
   });
+
+  it("drops a start stopped while git's version is first read", async () => {
+    const { service, start, git, proc } = setup({ blocks: (args) => args[0] === "--version" });
+    const starting = service.start("s1", start, false);
+    await vi.waitFor(() => expect(git.blocked).toHaveLength(1));
+    await service.stop("s1", false, false);
+    git.release();
+    await expect(starting).rejects.toThrow(/stopped while it was being checked/);
+    expect(proc.spawned).toHaveLength(0);
+    expect(service.state("s1", false).status).toBe("off");
+  });
 });
 
 describe("what a start refuses", () => {

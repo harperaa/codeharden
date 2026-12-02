@@ -474,16 +474,17 @@ export class ProdPreviewService {
     // Who may start one is decided before any git runs (and again when its turn comes).
     const refusal = this.refusal(sessionId, remote);
     if (refusal) throw conflict(refusal, "prod_preview_unavailable");
-    const support = await gitSupport(this.deps.exec, process.env);
-    if (support.refusal) throw conflict(support.refusal, "prod_preview_git");
     // Read before the start waits its turn, so a slow check never holds up a stop; a stop of
-    // this session meanwhile ends the check's git and drops the start.
+    // this session meanwhile (from here on, the git version lookup included) ends the check's git
+    // and drops the start.
     const checking = new AbortController();
     const checks = this.checking.get(sessionId) ?? new Set<AbortController>();
     checks.add(checking);
     this.checking.set(sessionId, checks);
     let facts: Facts;
     try {
+      const support = await gitSupport(this.deps.exec, process.env);
+      if (support.refusal) throw conflict(support.refusal, "prod_preview_git");
       const ended = signal ? AbortSignal.any([signal, checking.signal]) : checking.signal;
       facts = await this.checked(session, req.baseCommit, ended);
     } catch (error) {

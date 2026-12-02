@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -490,4 +491,36 @@ describe("a preview's home", () => {
     expect(readdirSync(root)).toEqual(["s2"]);
     expect(readdirSync(join(root, "s2"))).toEqual(["home"]);
   });
+
+  // A folder whose permissions forbid deleting what is in it; root may delete it anyway.
+  it.skipIf(process.getuid?.() === 0)(
+    "goes on past one it can't delete, logs it, and deletes the rest",
+    async () => {
+      const appHome = join(temp(), ".codeharden");
+      const root = prodPreviewRoot(appHome);
+      const locked = join(root, "s1", `${REMOVING_PREFIX}build-abc`, "locked");
+      mkdirSync(locked, { recursive: true });
+      writeFileSync(join(locked, "file"), "x");
+      chmodSync(locked, 0o500);
+      mkdirSync(join(root, "s1", "home"), { recursive: true });
+      mkdirSync(join(root, "s2", `${REMOVING_PREFIX}build-def`), { recursive: true });
+      mkdirSync(join(root, "s2", "home"), { recursive: true });
+      mkdirSync(join(root, `${REMOVING_PREFIX}s3-ghi`), { recursive: true });
+      const logged: string[] = [];
+      try {
+        await sweepLeftovers({
+          appHome,
+          alive: () => false,
+          fetch: (async () => Response.json({ ok: true })) as typeof fetch,
+          sleep: async () => {},
+          log: (line) => logged.push(line),
+        });
+        expect(logged.some((line) => line.includes(`${REMOVING_PREFIX}build-abc`))).toBe(true);
+        expect(readdirSync(join(root, "s2"))).toEqual(["home"]);
+        expect(readdirSync(root).sort()).toEqual(["s1", "s2"]);
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    },
+  );
 });

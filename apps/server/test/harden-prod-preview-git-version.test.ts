@@ -1,3 +1,4 @@
+import { delimiter } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   gitSupport,
@@ -75,7 +76,10 @@ describe("the git a check runs with", () => {
     const git = answering("git version 2.50.1\n");
     const first = await gitSupport(git.exec, { PATH: "/usr/bin" });
     const again = await gitSupport(git.exec, { PATH: "/usr/bin" });
-    expect(first).toEqual({ path: "/opt/git/bin:/usr/bin:/bin", refusal: null });
+    expect(first).toEqual({
+      path: ["/opt/git/bin", "/usr/bin", "/bin"].join(delimiter),
+      refusal: null,
+    });
     expect(again).toBe(first);
     expect(git.calls()).toBe(1);
   });

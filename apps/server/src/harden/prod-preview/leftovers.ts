@@ -105,10 +105,11 @@ export async function sweepLeftovers(deps: {
         deps.log?.(`prod preview: ${name} couldn't be removed: ${String(error)}`);
       }
     }
-    // A build folder an earlier removal moved aside and didn't finish deleting.
-    await removeLeftAside(dir);
+    // A build folder an earlier removal moved aside and didn't finish deleting. One that can't
+    // be deleted is logged and left; the sweep goes on to the next preview.
+    await removeLeftAside(dir, deps.log);
   }
   // A preview's folder an earlier removal moved aside and didn't finish deleting.
-  await removeLeftAside(root);
+  await removeLeftAside(root, deps.log);
   return { stopped, removed };
 }

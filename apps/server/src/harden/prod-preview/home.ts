@@ -147,17 +147,30 @@ async function removeAside(dir: string): Promise<void> {
 
 /**
  * Delete what an earlier removal moved aside in `parent` and couldn't finish (the app stopped).
- * Only entries named `REMOVING_PREFIX…`; a link among them is removed itself, never followed.
+ * Only entries named `REMOVING_PREFIX…`; a link among them is removed itself, never followed. One
+ * that can't be deleted (permissions, a busy file) is logged and left for the next sweep; the
+ * others are still deleted. Resolves with how many were.
  */
-export async function removeLeftAside(parent: string): Promise<number> {
+export async function removeLeftAside(
+  parent: string,
+  log?: (message: string) => void,
+): Promise<number> {
   let names: string[];
   try {
     names = (await readdir(parent)).filter((name) => name.startsWith(REMOVING_PREFIX));
   } catch {
     return 0;
   }
-  for (const name of names) await rm(join(parent, name), { recursive: true, force: true });
-  return names.length;
+  let removed = 0;
+  for (const name of names) {
+    try {
+      await rm(join(parent, name), { recursive: true, force: true });
+      removed++;
+    } catch (error) {
+      log?.(`prod preview: ${join(parent, name)} couldn't be removed: ${String(error)}`);
+    }
+  }
+  return removed;
 }
 
 /** Remove the build folder of `previewDir` (a kept home keeps its data, never its build). */
