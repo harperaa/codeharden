@@ -7,6 +7,7 @@ import {
   startRefusal,
 } from "../src/harden/prod-preview/eligibility";
 import { recordCredentialsStart } from "../src/harden/prod-preview/record";
+import { maskTokens } from "../src/harden/prod-preview/run";
 import { hardenPreviewSecrets } from "../src/harden/prod-preview/secrets";
 import { firstDifference } from "../src/harden/prod-preview/verify";
 import { hardenPreviewWatchdog } from "../src/harden/prod-preview/watchdog";
@@ -250,6 +251,18 @@ describe("the watchdog in a preview", () => {
     started = "second";
     tick();
     await vi.waitFor(() => expect(exit).toHaveBeenCalled());
+  });
+});
+
+describe("the log another device may read", () => {
+  it("never keeps the preview's install token", () => {
+    expect(maskTokens("Open: http://127.0.0.1:43300/?token=dfedcbb26e56431c")).toBe(
+      "Open: http://127.0.0.1:43300/?token=[hidden]",
+    );
+    expect(maskTokens("a?x=1&token=abc def")).toBe("a?x=1&token=[hidden] def");
+    expect(maskTokens("is running at http://127.0.0.1:43300")).toBe(
+      "is running at http://127.0.0.1:43300",
+    );
   });
 });
 

@@ -98,7 +98,7 @@ export class ProdPreviewRun {
   }
 
   log(): string[] {
-    return this.partial ? [...this.lines, this.partial] : [...this.lines];
+    return this.partial ? [...this.lines, maskTokens(this.partial)] : [...this.lines];
   }
 
   tail(): string[] {
@@ -340,7 +340,7 @@ export class ProdPreviewRun {
   }
 
   private push(line: string): void {
-    this.lines.push(stripTerminalCodes(line).slice(0, 4000));
+    this.lines.push(maskTokens(stripTerminalCodes(line)).slice(0, 4000));
     if (this.lines.length > PROD_PREVIEW_LOG_LINES) {
       this.lines.splice(0, this.lines.length - PROD_PREVIEW_LOG_LINES);
     }
@@ -351,6 +351,14 @@ export class ProdPreviewRun {
     this.partial = (parts.pop() ?? "").slice(0, 4000);
     for (const part of parts) this.push(part);
   }
+}
+
+/**
+ * The built app prints its address with its install token (`Open: …/?token=…`), and another
+ * device may read this log: a token in a line is masked before the line is kept.
+ */
+export function maskTokens(line: string): string {
+  return line.replace(/([?&]token=)[^\s&"'<>]+/gi, "$1[hidden]");
 }
 
 function homeText(mode: ProdPreviewHomeMode): string {

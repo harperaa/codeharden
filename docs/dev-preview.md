@@ -11,6 +11,8 @@ There are two kinds:
 
 Both are **off until you switch them on**, and the switch is at the top of every PM thread and every session, whether or not the project is set up yet. Nothing runs for a project until you have confirmed its commands on this computer.
 
+For a session of CodeHarden's own repository there is also **Prod preview**, under the Dev preview switch: it builds the session's branch as the real package and runs it beside the app you use, with real providers and, if you choose, a copy of your setup. See [Prod preview](codeharden-prod-preview.md).
+
 ## Switch it on
 
 Turn on **Dev preview** at the top of a thread.
@@ -93,6 +95,8 @@ The values are the app's own, not the repository's. The app looks at the project
 **When the port variables are wrong.** The script needs both variables, the web app's first. With this dev command stored and other port variables (the form's default `PORT`, for example), a preview fails with `dev-preview: set API_PORT to a free port (1024-65535).` The settings then say so, and **Use the recommended settings** puts the right values in the form; **Save changes…** and **Save and allow** store them. The failed preview's strip links to the settings as well.
 
 The script starts the server on `API_PORT` and the web app (Vite) on `WEB_PORT`, with the Fake provider on, and a home of its own in `.codeden-dev/preview/` inside that worktree, so a preview never touches your installed app's data, another worktree's, or the home `pnpm dev` uses in the same worktree. It refuses to start when a server already runs over that home. Stopping the preview also stops the runner that dev server started.
+
+This preview is the development server with the Fake provider. To try the branch as it will really run (the built package, real providers, your settings and, if you allow it, your stored credentials) use [Prod preview](codeharden-prod-preview.md) instead.
 
 ### Secure Foundation projects
 

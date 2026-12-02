@@ -11,7 +11,7 @@ import { readJsonFile, writeJsonFile } from "../../json-file";
 
 /**
  * Where prod previews keep their homes: beside the app's home, never inside it
- * (`docs/codeharden-prod-preview.md`, "Homes"). The try-sandboxes guard set the rule: a second
+ * (`docs/codeharden-prod-preview.md`, "Homes"). The rule is the sandbox trial's: a second
  * server's home is never a real install's home or inside one. Worktrees live inside the app's
  * home, so a preview home is never inside a worktree either.
  */

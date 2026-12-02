@@ -124,7 +124,10 @@ export function ProdPreviewDetailsDialog({
   const now = Date.now();
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-2xl" data-testid="prod-preview-details">
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto scroll-thin sm:max-w-2xl"
+        data-testid="prod-preview-details"
+      >
         <DialogHeader>
           <DialogTitle>Prod preview</DialogTitle>
           <DialogDescription>
@@ -155,11 +158,22 @@ export function ProdPreviewDetailsDialog({
           ))}
         </ol>
         {state.message && <p className="text-xs text-status-failed">{state.message}</p>}
-        <pre className="max-h-80 overflow-auto rounded-md bg-muted/50 px-3 py-2 font-mono text-[11px] leading-[1.5] whitespace-pre-wrap wrap-anywhere text-muted-foreground scroll-thin">
+        <pre
+          ref={(el) => {
+            // The end of the output is what matters (the failure, the address): start there.
+            if (el) el.scrollTop = el.scrollHeight;
+          }}
+          className="max-h-80 overflow-auto rounded-md bg-muted/50 px-3 py-2 font-mono text-[11px] leading-[1.5] whitespace-pre-wrap wrap-anywhere text-muted-foreground scroll-thin"
+        >
           {shown.join("\n") || "No output yet."}
         </pre>
         {!full && lines.length > shown.length && (
-          <Button size="xs" variant="ghost" onClick={() => setFull(true)}>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="justify-self-start"
+            onClick={() => setFull(true)}
+          >
             Full log ({lines.length} lines)
           </Button>
         )}

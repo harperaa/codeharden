@@ -32,8 +32,10 @@ export function ProdPreviewsSection() {
   });
   const previews = list.data?.previews ?? [];
   if (previews.length === 0) return null;
-  const title = (p: ProdPreviewState) =>
-    snapshot?.sessions.find((s) => s.id === p.sessionId)?.title ?? "Session";
+  const title = (p: ProdPreviewState) => {
+    const session = snapshot?.sessions.find((s) => s.id === p.sessionId);
+    return session?.title ?? session?.purpose ?? "Session";
+  };
   return (
     <section className="space-y-2" data-testid="prod-previews-section">
       <h2 className="text-xs font-medium text-muted-foreground">

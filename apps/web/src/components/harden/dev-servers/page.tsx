@@ -108,6 +108,7 @@ export function DevServersPage() {
           className="mx-auto w-full max-w-5xl space-y-3 px-4 py-5 sm:px-6"
           data-testid="dev-servers-page"
         >
+          <ProdPreviewsSection />
           {!list ? (
             error ? (
               <p className="text-xs text-status-failed" role="alert">
@@ -154,7 +155,6 @@ export function DevServersPage() {
               </div>
             </>
           )}
-          <ProdPreviewsSection />
         </div>
       </div>
       <AlertDialog open={confirming} onOpenChange={setConfirming}>

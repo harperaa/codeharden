@@ -285,6 +285,17 @@ describe("a copy with your credentials", () => {
     expect(after).toMatchObject({ credentials: false, keptHome: null });
   });
 
+  it("stops with the app, and a home that had your credentials goes with it", async () => {
+    const { service, session, proc, appHome, start } = setup();
+    installed(appHome, session.worktreePath ?? "");
+    await service.start("s1", { ...start, homeMode: "copy", credentials: true }, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    await service.quitAll();
+    expect(proc.requests.some((r) => r.url.endsWith("/api/shutdown"))).toBe(true);
+    expect(existsSync(prodPreviewHome(appHome, "s1"))).toBe(false);
+    expect(service.state("s1", false).status).toBe("off");
+  });
+
   it("needs the acknowledgement when the branch changes protected files", async () => {
     const changed: Exec = async (command, args, opts) =>
       args.includes("diff") && args.includes("harden...HEAD")

@@ -50,6 +50,8 @@ Region, size, how many may run at once, the run cap, the idle and waiting stops,
 
 A sandbox's runner image is made from the **runner bundle** of the CodeHarden that serves the page: its runner, its CLI and their files, the same in every build of one release. The `codeharden` npm package carries it, and so does the desktop app from the release that includes this change, so either can **Prepare** a Vercel Sandbox image; when the two have the same files they make the same image, and one prepared by either is used by both. The **Runner image** row says which build serves the page (the npm package, the desktop app or a development checkout, with its version). The desktop app and `npx codeharden` share a home and a port, so while the app runs, `npx codeharden` opens the app's page instead of starting its own; quit the app, or run `codeharden stop`, to use the package.
 
+Each home keeps its own list of the images it prepared, one per region, and replaces only those. A build of another branch run over the same home (by hand) would prepare an image for its own files and delete the app's. [Prod preview](codeharden-prod-preview.md) avoids that: a preview always has a home of its own, and a copy of your setup carries no list of prepared images, so a preview never deletes an image it didn't make. An image a preview prepares stays on your Vercel team after its home is deleted, until it expires.
+
 A build without the bundle says so on that row, and **Prepare** stays off: an older desktop app (install the current release), or a development checkout that has not been built (run `pnpm build`, or use an installed CodeHarden). Docker sandboxes still need the npm package or a built checkout; the desktop app can't build the Docker image yet.
 
 ## Sign in the agents
