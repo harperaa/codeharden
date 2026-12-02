@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { getEventListeners } from "node:events";
 import {
   copyFileSync,
   existsSync,
@@ -85,6 +86,8 @@ function fakeGit(
     origin?: string;
     /** Calls that never end by themselves (a blocked `upload-pack`): only their cancel ends them. */
     blocks?: (args: string[]) => boolean;
+    /** What `git --version` says (default: a version new enough). */
+    version?: string;
   } = {},
 ) {
   const calls: string[][] = [];
@@ -94,6 +97,11 @@ function fakeGit(
   const cancelled: string[][] = [];
   /** What each `cat-file --batch` was given on standard input. */
   const batches: string[] = [];
+  /** Lets the blocked calls go on as usual. */
+  const releases: Array<() => void> = [];
+  const release = () => {
+    for (const done of releases.splice(0)) done();
+  };
   const blobPaths = new Map<string, string>();
   /** A file's id in the fake: the hash of its path, remembered so `cat-file` can read it. */
   const blobId = (path: string) => {
@@ -107,14 +115,23 @@ function fakeGit(
     if (opts.blocks?.(args)) {
       blocked.push(args);
       const signal = options?.signal;
+      // Ended by its cancel, or let go by the test (`release`); the other is taken back.
       await new Promise<void>((resolve) => {
-        if (signal?.aborted) resolve();
-        signal?.addEventListener("abort", () => resolve(), { once: true });
+        const done = () => {
+          signal?.removeEventListener("abort", done);
+          resolve();
+        };
+        if (signal?.aborted) return resolve();
+        signal?.addEventListener("abort", done, { once: true });
+        releases.push(done);
       });
-      cancelled.push(args);
-      return result("cancelled", null);
+      if (signal?.aborted) {
+        cancelled.push(args);
+        return result("cancelled", null);
+      }
     }
     const head = opts.head?.() ?? HEAD;
+    if (args[0] === "--version") return result(`${opts.version ?? "git version 2.50.1"}\n`);
     if (args.includes("merge-base")) {
       if (!args.includes("--is-ancestor")) return result(`${BASE}\n`);
       const pinned = String(args.at(-2)).replace("^{commit}", "");
@@ -142,16 +159,17 @@ function fakeGit(
     }
     if (args.includes("cat-file") && args.includes("--batch")) {
       batches.push(options?.input ?? "");
-      let out = "";
+      const parts: Buffer[] = [];
       for (const id of (options?.input ?? "").split("\n").filter(Boolean)) {
         try {
-          const text = readFileSync(join(wt(), blobPaths.get(id) ?? "\0"));
-          out += `${id} blob ${text.length}\n${text.toString("utf8")}\n`;
+          const bytes = readFileSync(join(wt(), blobPaths.get(id) ?? "\0"));
+          parts.push(Buffer.from(`${id} blob ${bytes.length}\n`), bytes, Buffer.from("\n"));
         } catch {
-          out += `${id} missing\n`;
+          parts.push(Buffer.from(`${id} missing\n`));
         }
       }
-      return result(out);
+      // As `groupExec` decodes it: byte for byte when asked (`latin1`), else as UTF-8.
+      return result(Buffer.concat(parts).toString(options?.stdoutEncoding ?? "utf8"));
     }
     if (args.includes("cat-file") && args.includes("-t")) return result("commit\n");
     if (args.includes("ls-tree") && args.includes("-z")) {
@@ -172,7 +190,7 @@ function fakeGit(
     }
     return result("");
   };
-  return { exec, calls, envs, blocked, cancelled, batches };
+  return { exec, calls, envs, blocked, cancelled, batches, release };
 }
 
 /** Scripted processes: install and build end at once (`buildCode`), start runs until stopped. */
@@ -249,6 +267,7 @@ function setup(
     symlinks?: string[];
     origin?: string;
     blocks?: (args: string[]) => boolean;
+    version?: string;
     credentialsOption?: boolean;
     /** The person's answer in the dialog on the screen. */
     allows?: boolean;
@@ -262,6 +281,7 @@ function setup(
     symlinks,
     origin,
     blocks,
+    version,
     credentialsOption,
     allows,
     copyAvailable,
@@ -284,7 +304,7 @@ function setup(
       ...sessionOver,
     }) as Session;
   const session = sessionFor("s1");
-  const git = fakeGit(() => wt, { changed, ancestors, symlinks, origin, blocks });
+  const git = fakeGit(() => wt, { changed, ancestors, symlinks, origin, blocks, version });
   const proc = scripted({ buildCode });
   const append = vi.fn();
   let stored = { credentialsOption: credentialsOption ?? true };
@@ -978,6 +998,17 @@ describe("starts and stops one at a time", () => {
     expect(service.state("s1", false).status).toBe("off");
     expect(proc.spawned).toHaveLength(0);
   });
+
+  it("drops a start stopped while git's version is first read", async () => {
+    const { service, start, git, proc } = setup({ blocks: (args) => args[0] === "--version" });
+    const starting = service.start("s1", start, false);
+    await vi.waitFor(() => expect(git.blocked).toHaveLength(1));
+    await service.stop("s1", false, false);
+    git.release();
+    await expect(starting).rejects.toThrow(/stopped while it was being checked/);
+    expect(proc.spawned).toHaveLength(0);
+    expect(service.state("s1", false).status).toBe("off");
+  });
 });
 
 describe("what a start refuses", () => {
@@ -1028,6 +1059,19 @@ describe("what a start refuses", () => {
   });
 });
 
+describe("git older than the checks need", () => {
+  it("is refused in the dialog and at a start, and nothing else of git runs", async () => {
+    const { service, git, start, proc } = setup({ version: "git version 2.39.5 (Apple Git-154)" });
+    const plan = await service.plan("s1", false);
+    expect(plan.refusal).toMatch(/needs git 2\.45\.1 or newer, and this computer has git 2\.39\.5/);
+    expect(plan.empty.available).toBe(false);
+    await expect(service.start("s1", start, false)).rejects.toThrow(/needs git 2\.45\.1 or newer/);
+    // Read once, then remembered.
+    expect(git.calls).toEqual([["--version"]]);
+    expect(proc.spawned).toHaveLength(0);
+  });
+});
+
 describe("the polling of a session's state", () => {
   it("answers at once when the worktree's package.json is a named pipe", () => {
     const { service, wt } = setup();
@@ -1057,6 +1101,19 @@ describe("the dialog's checks", () => {
     for (const answer of answers) expect(String(answer)).toMatch(/cancelled/);
     // Every check's scratch repository is gone.
     expect(readdirSync(join(appHome, "harden-prod-preview-checks"))).toEqual([]);
+  });
+
+  it("leave nothing waiting on the app's own signal once they are done", async () => {
+    const { service, git } = setup({ blocks: blocksHead });
+    const plans = [1, 2, 3].map(() => service.plan("s1", false));
+    await vi.waitFor(() => expect(git.blocked).toHaveLength(2));
+    git.release();
+    await vi.waitFor(() => expect(git.blocked).toHaveLength(3));
+    git.release();
+    for (const plan of await Promise.all(plans)) expect(plan.refusal).toBeNull();
+    // The third waited for a slot; its wait is taken back from the signal it listened on.
+    const closing = (service as unknown as { closing: AbortController }).closing.signal;
+    expect(getEventListeners(closing, "abort")).toHaveLength(0);
   });
 
   it("end when the app quits", async () => {

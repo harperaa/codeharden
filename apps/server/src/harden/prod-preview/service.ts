@@ -35,6 +35,7 @@ import {
   startRefusal,
 } from "./eligibility";
 import { type GitFacts, gitFacts } from "./git-facts";
+import { gitSupport } from "./git-version";
 import {
   dataDir,
   previewRootRefusal,
@@ -338,6 +339,9 @@ export class ProdPreviewService {
       this.refusal(sessionId, remote) ??
       (this.runs.get(sessionId)?.active ? "It is running already." : null);
     if (early) return this.refusedPlan(session, early);
+    // Git too old for the checks (or not there): said in the dialog, and nothing is checked.
+    const support = await gitSupport(this.deps.exec, process.env);
+    if (support.refusal) return this.refusedPlan(session, support.refusal);
     const { git, options, previewDir, commit, repositoryChanged, first } = await this.checked(
       session,
       null,
@@ -434,8 +438,16 @@ export class ProdPreviewService {
   private async slot(signal: AbortSignal): Promise<void> {
     while (this.running >= MAX_CHECKS && !signal.aborted) {
       await new Promise<void>((resolve) => {
-        this.waiting.push(resolve);
-        signal.addEventListener("abort", () => resolve(), { once: true });
+        // Woken by a free slot or by the abort, whichever comes first; either way the other
+        // way of waking it is taken back, so nothing is left behind on the signal or the list.
+        const wake = () => {
+          signal.removeEventListener("abort", wake);
+          const at = this.waiting.indexOf(wake);
+          if (at >= 0) this.waiting.splice(at, 1);
+          resolve();
+        };
+        this.waiting.push(wake);
+        signal.addEventListener("abort", wake, { once: true });
       });
     }
     if (signal.aborted) throw conflict("The check was cancelled.", "prod_preview_cancelled");
@@ -463,13 +475,16 @@ export class ProdPreviewService {
     const refusal = this.refusal(sessionId, remote);
     if (refusal) throw conflict(refusal, "prod_preview_unavailable");
     // Read before the start waits its turn, so a slow check never holds up a stop; a stop of
-    // this session meanwhile ends the check's git and drops the start.
+    // this session meanwhile (from here on, the git version lookup included) ends the check's git
+    // and drops the start.
     const checking = new AbortController();
     const checks = this.checking.get(sessionId) ?? new Set<AbortController>();
     checks.add(checking);
     this.checking.set(sessionId, checks);
     let facts: Facts;
     try {
+      const support = await gitSupport(this.deps.exec, process.env);
+      if (support.refusal) throw conflict(support.refusal, "prod_preview_git");
       const ended = signal ? AbortSignal.any([signal, checking.signal]) : checking.signal;
       facts = await this.checked(session, req.baseCommit, ended);
     } catch (error) {
@@ -627,7 +642,9 @@ export class ProdPreviewService {
         await run.settled();
       }
       const note = readHomeNote(previewDir);
-      if (deleteHome || run?.spec.credentials || note?.credentials) removeHome(previewDir);
+      // Gone from its path at once, deleted before the stop answers (and before the next start
+      // in the queue), without holding up the server.
+      if (deleteHome || run?.spec.credentials || note?.credentials) await removeHome(previewDir);
       this.runs.delete(sessionId);
       return this.state(sessionId, remote);
     });
@@ -656,11 +673,8 @@ export class ProdPreviewService {
         await run.quit().catch(() => undefined);
         if (run.spec.credentials) {
           await run.settled().catch(() => undefined);
-          try {
-            removeHome(this.previewDir(sessionId));
-          } catch {
-            // Found and removed by the next start's sweep.
-          }
+          // What isn't removed now is found and removed by the next start's sweep.
+          await removeHome(this.previewDir(sessionId)).catch(() => undefined);
         }
       }),
     );

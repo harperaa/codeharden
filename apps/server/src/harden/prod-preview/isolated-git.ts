@@ -8,8 +8,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import type { Exec, ExecResult } from "../../services/exec";
+import { gitSupport } from "./git-version";
 import type { GroupExec } from "./group-exec";
 
 /**
@@ -128,8 +129,17 @@ function removeStale(root: string): void {
   }
 }
 
-/** A git call in one repository the server made; its result. */
-export type GitRun = (args: string[], timeoutMs?: number, input?: string) => Promise<ExecResult>;
+/**
+ * A git call in one repository the server made; its result. `input` goes to its standard input;
+ * with `bytes`, standard output is kept byte for byte (`latin1`: `Buffer.from(stdout, "latin1")`
+ * is exactly what git wrote).
+ */
+export type GitRun = (
+  args: string[],
+  timeoutMs?: number,
+  input?: string,
+  bytes?: boolean,
+) => Promise<ExecResult>;
 
 /**
  * The most output a check's git call may give, per stream. Output that reaches it was cut off,
@@ -178,26 +188,6 @@ function checksRoot(appHome: string): string {
 }
 
 /**
- * The `PATH` of a check's git: git's own folder and the system's, nothing else of the app's. Git
- * finds its own programs (`git-remote-https`, `upload-pack`) in its own folders; the shell it
- * starts for `UPLOAD_PACK` and the app's credential helper needs `sh` and `echo`. Null when git
- * can't be found where the app looks for it.
- */
-async function checkPath(
-  exec: GroupExec,
-  base: NodeJS.ProcessEnv,
-  signal: AbortSignal | undefined,
-): Promise<string | null> {
-  const found = await exec("git", ["--version"], {
-    timeoutMs: 15_000,
-    env: { PATH: base.PATH },
-    signal,
-  });
-  if (found.code !== 0 || !found.path || !isAbsolute(found.path)) return null;
-  return [dirname(found.path), "/usr/bin", "/bin"].join(delimiter);
-}
-
-/**
  * A new check: a bare repository in a folder of its own under `<appHome>/CHECKS_DIR`, and the
  * isolated git that works in it. `exec`: the app's is `groupExec`, so a call that times out or is
  * cancelled ends with everything it started. `token`: the app's GitHub sign-in, or null.
@@ -233,8 +223,10 @@ async function openIn(folder: string, input: IsolatedGitInput): Promise<Isolated
   const dir = join(folder, "repo.git");
   const base = input.env ?? process.env;
   const signal = input.signal;
-  const path = await checkPath(input.exec, base, signal);
-  if (!path) throw new Error("git couldn't be found");
+  // Git new enough for the checks (2.45.1 or newer), read once; anything else refuses.
+  const support = await gitSupport(input.exec, base);
+  if (support.path === null) throw new Error(support.refusal);
+  const path = support.path;
   const env = isolatedGitEnv({ ...base, PATH: path }, folder, emptyConfig, null);
   const withToken = input.token
     ? isolatedGitEnv({ ...base, PATH: path }, folder, emptyConfig, input.token)
@@ -244,13 +236,19 @@ async function openIn(folder: string, input: IsolatedGitInput): Promise<Isolated
   const signed = input.token ? [...plain, "-c", GITHUB_HELPER] : plain;
   const call =
     (settings: string[], callEnv: NodeJS.ProcessEnv) =>
-    async (args: string[], timeoutMs = CHECK_TIMEOUT_MS, stdin?: string): Promise<ExecResult> => {
+    async (
+      args: string[],
+      timeoutMs = CHECK_TIMEOUT_MS,
+      stdin?: string,
+      bytes?: boolean,
+    ): Promise<ExecResult> => {
       const res = await input.exec("git", ["--no-replace-objects", ...settings, ...args], {
         timeoutMs,
         env: callEnv,
         maxOutput: cap,
         signal,
         ...(stdin === undefined ? {} : { input: stdin }),
+        ...(bytes ? { stdoutEncoding: "latin1" as const } : {}),
       });
       if (signal?.aborted) return { ...res, code: null, stdout: "", stderr: "cancelled" };
       // Cut off: what it would have said can't be told.
@@ -261,8 +259,8 @@ async function openIn(folder: string, input: IsolatedGitInput): Promise<Isolated
     };
   const runIn =
     (repo: string): GitRun =>
-    (args, timeoutMs, stdin) =>
-      call(plain, env)(["-C", repo, ...args], timeoutMs, stdin);
+    (args, timeoutMs, stdin, bytes) =>
+      call(plain, env)(["-C", repo, ...args], timeoutMs, stdin, bytes);
   const init = await call(plain, env)(["init", "-q", "--bare", dir], 30_000);
   if (init.code !== 0) {
     throw new Error(`git init: ${(init.stderr || init.stdout).trim().slice(0, 200)}`);
@@ -270,8 +268,8 @@ async function openIn(folder: string, input: IsolatedGitInput): Promise<Isolated
   return {
     dir,
     scratch: runIn(dir),
-    github: (args, timeoutMs, stdin) =>
-      call(signed, withToken)(["-C", dir, ...args], timeoutMs, stdin),
+    github: (args, timeoutMs, stdin, bytes) =>
+      call(signed, withToken)(["-C", dir, ...args], timeoutMs, stdin, bytes),
     in: runIn,
     exec: (command, args, opts = {}) =>
       command === "git"

@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -26,6 +28,8 @@ import {
   prodPreviewHome,
   prodPreviewHomeRefusal,
   prodPreviewRoot,
+  REMOVING_PREFIX,
+  removeBuild,
   removeHome,
 } from "../src/harden/prod-preview/home";
 import { sweepLeftovers } from "../src/harden/prod-preview/leftovers";
@@ -427,7 +431,7 @@ describe("a preview's home", () => {
     expect(prodPreviewHomeRefusal({ home, appHome, userHome: user })).toMatch(
       /isn't a folder the app made/,
     );
-    expect(() => removeHome(home)).toThrow(/isn't a folder the app made/);
+    await expect(removeHome(home)).rejects.toThrow(/isn't a folder the app made/);
     const result = await sweepLeftovers({
       appHome,
       alive: () => false,
@@ -438,15 +442,85 @@ describe("a preview's home", () => {
     expect(existsSync(join(elsewhere, "s1", "home"))).toBe(true);
   });
 
-  it("removes only a preview's own folder", () => {
+  it("removes only a preview's own folder", async () => {
     const user = temp();
     const appHome = join(user, ".codeharden");
     const dir = prodPreviewHome(appHome, "s1");
     mkdirSync(join(dir, "home"), { recursive: true });
-    removeHome(dir);
+    await removeHome(dir);
     expect(existsSync(dir)).toBe(false);
     mkdirSync(appHome, { recursive: true });
-    expect(() => removeHome(appHome)).toThrow(/Not a prod preview/);
+    await expect(removeHome(appHome)).rejects.toThrow(/Not a prod preview/);
     expect(existsSync(appHome)).toBe(true);
   });
+
+  it("is gone from its path at once, deleted without holding up the server, links not followed", async () => {
+    const appHome = join(temp(), ".codeharden");
+    const dir = prodPreviewHome(appHome, "s1");
+    const build = join(dir, "build");
+    mkdirSync(join(build, "node_modules", "a"), { recursive: true });
+    mkdirSync(join(dir, "home"), { recursive: true });
+    const outside = temp();
+    writeFileSync(join(outside, "keep.txt"), "mine");
+    symlinkSync(outside, join(build, "node_modules", "link"));
+    // The build folder first: moved aside before the call returns, so a start never sees it half
+    // removed; deleted by the time it resolves.
+    const buildGone = removeBuild(dir);
+    expect(existsSync(build)).toBe(false);
+    await buildGone;
+    expect(readdirSync(dir)).toEqual(["home"]);
+    const removing = removeHome(dir);
+    expect(existsSync(dir)).toBe(false);
+    await removing;
+    expect(readdirSync(prodPreviewRoot(appHome))).toEqual([]);
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("mine");
+  });
+
+  it("finishes at the next sweep what a removal moved aside and didn't delete", async () => {
+    const appHome = join(temp(), ".codeharden");
+    const root = prodPreviewRoot(appHome);
+    mkdirSync(join(root, `${REMOVING_PREFIX}s1-abc`, "home"), { recursive: true });
+    mkdirSync(join(root, "s2", `${REMOVING_PREFIX}build-abc`, "node_modules"), { recursive: true });
+    mkdirSync(join(root, "s2", "home"), { recursive: true });
+    await sweepLeftovers({
+      appHome,
+      alive: () => false,
+      fetch: (async () => Response.json({ ok: true })) as typeof fetch,
+      sleep: async () => {},
+    });
+    expect(readdirSync(root)).toEqual(["s2"]);
+    expect(readdirSync(join(root, "s2"))).toEqual(["home"]);
+  });
+
+  // A folder whose permissions forbid deleting what is in it; root may delete it anyway.
+  it.skipIf(process.getuid?.() === 0)(
+    "goes on past one it can't delete, logs it, and deletes the rest",
+    async () => {
+      const appHome = join(temp(), ".codeharden");
+      const root = prodPreviewRoot(appHome);
+      const locked = join(root, "s1", `${REMOVING_PREFIX}build-abc`, "locked");
+      mkdirSync(locked, { recursive: true });
+      writeFileSync(join(locked, "file"), "x");
+      chmodSync(locked, 0o500);
+      mkdirSync(join(root, "s1", "home"), { recursive: true });
+      mkdirSync(join(root, "s2", `${REMOVING_PREFIX}build-def`), { recursive: true });
+      mkdirSync(join(root, "s2", "home"), { recursive: true });
+      mkdirSync(join(root, `${REMOVING_PREFIX}s3-ghi`), { recursive: true });
+      const logged: string[] = [];
+      try {
+        await sweepLeftovers({
+          appHome,
+          alive: () => false,
+          fetch: (async () => Response.json({ ok: true })) as typeof fetch,
+          sleep: async () => {},
+          log: (line) => logged.push(line),
+        });
+        expect(logged.some((line) => line.includes(`${REMOVING_PREFIX}build-abc`))).toBe(true);
+        expect(readdirSync(join(root, "s2"))).toEqual(["home"]);
+        expect(readdirSync(root).sort()).toEqual(["s1", "s2"]);
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    },
+  );
 });

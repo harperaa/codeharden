@@ -1,4 +1,6 @@
-import { lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { lstatSync, mkdirSync, realpathSync, renameSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import {
@@ -118,8 +120,61 @@ export function buildDir(previewDir: string): string {
   return join(previewDir, "build");
 }
 
+/**
+ * A folder being removed is first moved aside, in the same parent, under a name starting with
+ * this. The move is one rename, so the folder is gone from its own path at once and nothing ever
+ * sees it half removed there; what was moved aside is then deleted without holding up the server
+ * (`fs.promises.rm`; a build folder holds `node_modules`). One left by a crash is deleted by the
+ * next sweep (`removeLeftAside`).
+ */
+export const REMOVING_PREFIX = ".removing-";
+
+/** Move `dir` aside and delete it there. Nothing to do when it isn't there. */
+async function removeAside(dir: string): Promise<void> {
+  const aside = join(
+    dirname(dir),
+    `${REMOVING_PREFIX}${basename(dir)}-${randomBytes(6).toString("hex")}`,
+  );
+  try {
+    renameSync(dir, aside);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  // Links inside it are removed, never followed.
+  await rm(aside, { recursive: true, force: true });
+}
+
+/**
+ * Delete what an earlier removal moved aside in `parent` and couldn't finish (the app stopped).
+ * Only entries named `REMOVING_PREFIX…`; a link among them is removed itself, never followed. One
+ * that can't be deleted (permissions, a busy file) is logged and left for the next sweep; the
+ * others are still deleted. Resolves with how many were.
+ */
+export async function removeLeftAside(
+  parent: string,
+  log?: (message: string) => void,
+): Promise<number> {
+  let names: string[];
+  try {
+    names = (await readdir(parent)).filter((name) => name.startsWith(REMOVING_PREFIX));
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of names) {
+    try {
+      await rm(join(parent, name), { recursive: true, force: true });
+      removed++;
+    } catch (error) {
+      log?.(`prod preview: ${join(parent, name)} couldn't be removed: ${String(error)}`);
+    }
+  }
+  return removed;
+}
+
 /** Remove the build folder of `previewDir` (a kept home keeps its data, never its build). */
-export function removeBuild(previewDir: string): void {
+export async function removeBuild(previewDir: string): Promise<void> {
   const dir = buildDir(previewDir);
   try {
     if (!lstatSync(dir).isDirectory()) throw new Error(`Not a folder: ${dir}`);
@@ -127,7 +182,7 @@ export function removeBuild(previewDir: string): void {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
-  rmSync(dir, { recursive: true, force: true });
+  await removeAside(dir);
 }
 
 /** How the home in `previewDir` was made, or null when there is none to reuse. */
@@ -139,8 +194,8 @@ export function readHomeNote(previewDir: string): HomeNote | null {
 }
 
 /** Make a new, empty preview folder (an old one is removed first) and note how it is filled. */
-export function freshHome(previewDir: string, note: HomeNote): string {
-  removeHome(previewDir);
+export async function freshHome(previewDir: string, note: HomeNote): Promise<string> {
+  await removeHome(previewDir);
   const data = dataDir(previewDir);
   // The root, when it is made here, is made a folder of the app's alone too.
   mkdirSync(data, { recursive: true, mode: 0o700 });
@@ -155,9 +210,11 @@ export function noteHome(previewDir: string, note: HomeNote): void {
 
 /**
  * Remove a preview's folder. Only a folder directly in the root, named like a session id, and
- * not a link: anything else is left alone. Links inside it are removed, never followed.
+ * not a link: anything else is left alone. Links inside it are removed, never followed. It is
+ * gone from its path when the checks have passed (`removeAside`), and deleted by the time this
+ * resolves.
  */
-export function removeHome(previewDir: string): void {
+export async function removeHome(previewDir: string): Promise<void> {
   const name = basename(previewDir);
   if (!/^[A-Za-z0-9_-]+$/.test(name) || basename(dirname(previewDir)) !== PROD_PREVIEW_ROOT_DIR) {
     throw new Error(`Not a prod preview's folder: ${previewDir}`);
@@ -171,7 +228,7 @@ export function removeHome(previewDir: string): void {
     return;
   }
   if (!stat.isDirectory()) throw new Error(`Not a folder: ${previewDir}`);
-  rmSync(previewDir, { recursive: true, force: true });
+  await removeAside(previewDir);
 }
 
 /** The live pid a home's lock file names (`server.json`, `runner/runner.json`), or null. */
