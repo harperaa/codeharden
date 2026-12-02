@@ -498,6 +498,11 @@ const CALL_SITES = [
   ["packages/providers/src/policy/read-only.ts", "a command longer than the limit is refused in a read-only session", holds("if (command.length > MAX_COMMAND_CHARS) {")],
   ["packages/providers/src/policy/workdir.ts", "a line too long or too involved to read is not known to only read", holds("(line) => line.length <= MAX_COMMAND_CHARS && readsOnly("), holds("return bounded(")],
   ["packages/providers/src/policy/paths.ts", "a brace expansion in a cd is found without reading on to a far closing brace", holds("\\{[^{}]*\\}/.test(raw)")],
+  // --- the app's home compared as the file system compares paths (packages/providers/src/harden/file-system-names.ts, moved-folders.ts; tests in packages/providers/test/harden-file-system-names.test.ts)
+  ["packages/providers/src/policy/paths.ts", "path comparisons fold in the reading made in folded form", holds('import { comparedName } from "../harden/name-fold";'), holds("comparedName(isWin(ctx) ? p.resolve(s).toLowerCase() : p.resolve(s), ctx);")],
+  ["packages/providers/src/policy/codeden-home.ts", "a path is also read in folded form and by where it leads on disk before the home's checks", holds("if (asTheFileSystemNames(target, ctx, touchesCodedenCredentials)) return true;"), holds("if (asTheFileSystemNames(target, ctx, touchesCodedenHome)) return true;")],
+  ["packages/providers/src/policy/codeden-search.ts", "a search's roots are also compared with the home in folded form", holds("const folded = inFoldedForm(ctx, (as) => walkReaches(walk, as));"), holds("const folded = inFoldedForm(ctx, (as) => walkReachesHome(walk, as));")],
+  ["packages/providers/src/policy/codeden-command.ts", "a command is also read from the folder `env -C`, `sudo -D` or tar's `-C` moves it to", holds("const moved = fromMovedFolders(cmd, ctx, feeds, codedenCommand);")],
   ["packages/providers/src/policy/inline-code.ts", "string literals, backtick commands and the two `open` checks are read in one pass (not by a pattern that starts over from every quote or every `open`)", holds("quotedSpans(read, QUOTES)"), holds("quotedSpans(code, QUOTES)"), holds('quotedSpans(code, "`", false)'), lacks("matchAll(LITERAL)"), holds("if (!WRITES.test(code) && !opensToWrite(code)) return [];"), lacks("open\\s*\\([^)]*,")],
   ["packages/providers/src/policy/variables.ts", "a command line that sets a variable the path rules know, or repeats a command for several values, is also read with the other possibilities; a mktemp template, a braced variable and a temp default are matched in one pass", "variableReadings", holds("if (seen.ambient) readings.push(read({ keepAmbient: true }));"), holds("if (seen.ambient || seen.spread) readings.push(read({ every: true }));"), holds("if (how.keepAmbient) return;"), holds("for (const copy of how.every && copies.length > 1 ? copies : [copies[0] ?? cmd]) {"), holds("if (how.every) table.set(name, null);"), holds("if (moves) return EITHER;"), holds("for (const word of (cmd as Marked).unsure ?? []) {"), ambientNames, holds("/X{3}/i.test(template)"), lacks("X{3,}[\\w.-]*"), lacks("\\{[^}]+\\}"), holds(":?-[^{}]*\\}/g")],
   ["packages/providers/src/policy/copies.ts", "a cp or mv option cluster is not read past `S`, which takes a value (the next word, when it stands alone)", holds("/^-[a-su-zA-RT-Z]*t(.*)$/s"), holds('if (/^-[a-su-zA-RT-Z]*S$/.test(arg) || arg === "--suffix") {')],
@@ -1196,6 +1201,10 @@ describe("the fork's call sites are still there", () => {
       ["packages/providers/src/policy/copies.ts", "[a-su-zA-RT-Z]", "[a-su-zA-Z]"],
       ["packages/providers/src/policy/shell-readings.ts", "(win && escapes) || ansiC ?", "win && escapes ?"],
       ["packages/providers/src/policy/locations.ts", "if (cmdSwitch && i === 0", "if (i === 0"],
+      ["packages/providers/src/policy/paths.ts", "comparedName(isWin(ctx) ? p.resolve(s).toLowerCase() : p.resolve(s), ctx)", "isWin(ctx) ? p.resolve(s).toLowerCase() : p.resolve(s)"],
+      ["packages/providers/src/policy/codeden-home.ts", "  if (asTheFileSystemNames(target, ctx, touchesCodedenHome)) return true;\n", ""],
+      ["packages/providers/src/policy/codeden-search.ts", "  const folded = inFoldedForm(ctx, (as) => walkReaches(walk, as));\n", ""],
+      ["packages/providers/src/policy/codeden-command.ts", "  const moved = fromMovedFolders(cmd, ctx, feeds, codedenCommand);\n", ""],
       ["apps/server/src/services/factory/hold.ts", 'if (by === "pm" && labelled && !own) {', "if (false) {"],
       ["apps/server/src/services/updates/installer.ts", '  "min_release_age",\n', ""],
     ];

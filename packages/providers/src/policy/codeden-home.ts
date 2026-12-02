@@ -3,6 +3,7 @@ import {
   CODEDEN_MCP_CONFIG_DIR,
   INVALID_COPY_SUFFIX,
 } from "@codeden/contracts";
+import { asTheFileSystemNames } from "../harden/file-system-names";
 import { PRIVATE_MCP_CONFIG_NAME, PRIVATE_MCP_FOLDER_PREFIX } from "../util/private-mcp-config";
 import type { RiskAssessment } from "./assessment";
 import { isInside, isWin, type PathContext, pathApi, resolveAgainst, samePath } from "./paths";
@@ -147,6 +148,7 @@ export function agentPattern(abs: string, ctx: PathContext): RegExp | undefined 
  * relative paths resolve as in the shell. The home itself is always compared literally.
  */
 export function touchesCodedenCredentials(target: string, ctx: PathContext): boolean {
+  if (asTheFileSystemNames(target, ctx, touchesCodedenCredentials)) return true;
   if (!ctx.codedenHome || !target.trim()) return false;
   const abs = resolvePattern(target, ctx);
   const guarded = guardedPaths(ctx);
@@ -219,6 +221,7 @@ function fixedFolder(abs: string, ctx: PathContext): string | undefined {
  * another session's worktree does. Resolved like `touchesCodedenCredentials`.
  */
 export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
+  if (asTheFileSystemNames(target, ctx, touchesCodedenHome)) return true;
   const home = ctx.codedenHome;
   if (!home || !target.trim()) return false;
   const abs = resolvePattern(target, ctx);

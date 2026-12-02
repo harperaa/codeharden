@@ -1,3 +1,4 @@
+import { fromMovedFolders } from "../harden/moved-folders";
 import type { RiskAssessment } from "./assessment";
 import {
   codedenAccess,
@@ -41,6 +42,8 @@ export function codedenCommand(
   ctx: PathContext,
   feeds: boolean,
 ): RiskAssessment | undefined {
+  const moved = fromMovedFolders(cmd, ctx, feeds, codedenCommand);
+  if (moved) return moved;
   const { tokens } = unwrap(cmd.words);
   const bin = binName(tokens[0]);
   const args = tokens.slice(1);

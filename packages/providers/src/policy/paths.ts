@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { comparedName } from "../harden/name-fold";
 
 export { isSecretPath } from "./secret-paths";
 
@@ -211,7 +212,8 @@ export function isInside(target: string, root: string, ctx: PathContext): boolea
 
 function relative(root: string, target: string, ctx: PathContext): string {
   const p = pathApi(ctx);
-  const norm = (s: string) => (isWin(ctx) ? p.resolve(s).toLowerCase() : p.resolve(s));
+  const norm = (s: string) =>
+    comparedName(isWin(ctx) ? p.resolve(s).toLowerCase() : p.resolve(s), ctx);
   return p.relative(norm(root), norm(target));
 }
 
