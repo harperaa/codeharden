@@ -20,7 +20,7 @@ export interface GitFacts {
   changed: string[] | null;
   /**
    * Git's own answer to whether the commit changes a path the sensitive globs name, asked without
-   * listing every file (`diff --quiet` per pathspec). Null: git couldn't answer.
+   * listing every file (`diff-tree --quiet` with the pathspecs). Null: git couldn't answer.
    */
   sensitiveChanged: boolean | null;
   /**
@@ -106,8 +106,9 @@ async function holds(run: GitRun, sha: string): Promise<boolean> {
 
 /**
  * Fetch `ref` from the remote named `remote` into the check's repository, commits and trees only
- * (file contents come when they are read, each checked against its id), and the commit it gave:
- * null when the fetch failed or didn't give `expected`.
+ * (a file's contents are fetched by its id when a check reads it, `readFilesAtCommit`; git never
+ * fetches a missing object by itself here). False when the fetch failed or didn't give
+ * `expected`.
  */
 async function fetchCommit(
   run: GitRun,
@@ -132,18 +133,33 @@ async function fetchCommit(
 export const MAX_CHANGED_FILES = 100_000;
 
 /**
+ * Where `head` branched from `base` (what `base...head` compares from), or null when git couldn't
+ * tell. The comparisons below are of trees only (`diff-tree`), which never need a file's
+ * contents: the check's repository holds commits and trees, and git fetches nothing by itself.
+ */
+async function mergeBase(run: GitRun, base: string, head: string): Promise<string | null> {
+  const res = await run(["merge-base", "--end-of-options", base, head]);
+  const sha = res.code === 0 ? res.stdout.trim().split("\n")[0] : undefined;
+  return sha && SHA.test(sha) ? sha : null;
+}
+
+/**
  * The files `head` changes from `base`, or null when git couldn't tell: it failed, its output was
  * cut off (`OUTPUT_CAP`) or named more than `MAX_CHANGED_FILES`.
  */
 async function changedFrom(run: GitRun, base: string, head: string): Promise<string[] | null> {
+  const from = await mergeBase(run, base, head);
+  if (!from) return null;
   // No rename detection: a file moved out of a protected path is listed under both names.
   const diff = await run([
-    "diff",
+    "diff-tree",
+    "-r",
     "--name-only",
     "--no-renames",
     "-z",
     "--end-of-options",
-    `${base}...${head}`,
+    from,
+    head,
     "--",
   ]);
   if (diff.code !== 0) return null;
@@ -164,16 +180,20 @@ export function globPathspec(glob: string): string {
 
 /**
  * Git's own answer to whether `head` changes a path the sensitive globs name, from `base`: asked
- * per pathspec (`diff --quiet`), so it doesn't depend on listing every changed file. Null when git
+ * with the pathspecs (`diff-tree --quiet`), so it doesn't depend on listing every changed file. Null when git
  * couldn't answer.
  */
 async function sensitiveFrom(run: GitRun, base: string, head: string): Promise<boolean | null> {
+  const from = await mergeBase(run, base, head);
+  if (!from) return null;
   const quiet = await run([
-    "diff",
+    "diff-tree",
+    "-r",
     "--quiet",
     "--no-renames",
     "--end-of-options",
-    `${base}...${head}`,
+    from,
+    head,
     "--",
     ...PROD_PREVIEW_SENSITIVE_GLOBS.map(globPathspec),
   ]);

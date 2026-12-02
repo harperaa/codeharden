@@ -12,11 +12,11 @@ import {
   type Session,
   type StartProdPreviewRequest,
 } from "@codeden/contracts";
-import type { Exec } from "../../services/exec";
 import { hardenHomeMark, isDefaultHardenHome } from "../keychain-namespace";
 import { exportCommit } from "./commit-facts";
 import { copyHome } from "./copy-home";
 import { previewEnvs } from "./env";
+import type { GroupExec } from "./group-exec";
 import { buildDir, dataDir, freshHome, noteHome, readHomeNote, removeBuild } from "./home";
 import { PREVIEW_PROJECTS_FILE } from "./instance";
 import { openIsolatedGit } from "./isolated-git";
@@ -25,7 +25,8 @@ import { verifyCopy } from "./verify";
 
 export interface MakeRunDeps extends RunDeps {
   appHome: string;
-  exec: Exec;
+  /** Runs the previews' git: the app's is `groupExec` (cancellable, ends the whole call). */
+  exec: GroupExec;
   env: NodeJS.ProcessEnv;
   /** The app's own process id, which the preview watches. */
   pid: number;
@@ -129,7 +130,7 @@ export function makeRun(
         text: `${cli} stop --home ${shellQuote(home)}`,
         argv: { file: "node", args: [CLI, "stop", "--home", home] },
       },
-      prepareHome: async (log) => {
+      prepareHome: async (log, signal) => {
         if (req.homeMode === "kept") {
           const note = readHomeNote(previewDir);
           noteHome(previewDir, { mode: note?.mode ?? "empty", credentials: false, at });
@@ -146,6 +147,7 @@ export function makeRun(
           exec: deps.exec,
           appHome: deps.appHome,
           token: null,
+          signal,
         });
         try {
           const worktree = session.worktreePath ?? "";

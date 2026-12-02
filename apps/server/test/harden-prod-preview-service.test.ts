@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -6,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,10 +24,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { branchMigrations } from "../src/harden/prod-preview/compat";
 import type { ConfirmRequest } from "../src/harden/prod-preview/confirm";
+import type { GroupExec } from "../src/harden/prod-preview/group-exec";
 import { buildDir, dataDir, noteHome, prodPreviewHome } from "../src/harden/prod-preview/home";
 import { PREVIEW_PROJECTS_FILE } from "../src/harden/prod-preview/instance";
 import { type ProdPreviewDeps, ProdPreviewService } from "../src/harden/prod-preview/service";
-import type { Exec, ExecResult } from "../src/services/exec";
+import type { ExecResult } from "../src/services/exec";
 
 const HEAD = "c".repeat(40);
 const BASE = "b".repeat(40);
@@ -54,7 +58,7 @@ function worktree(): string {
   return dir;
 }
 
-const result = (stdout: string, code = 0): ExecResult => ({
+const result = (stdout: string, code: number | null = 0): ExecResult => ({
   code,
   stdout,
   stderr: "",
@@ -64,8 +68,8 @@ const result = (stdout: string, code = 0): ExecResult => ({
 });
 
 /**
- * Git over the fixture: the "commit" is the worktree's files as they were (read by `show` and
- * `ls-tree`), the head is `HEAD`, the recorded repository's default branch `harden` is at
+ * Git over the fixture: the "commit" is the worktree's files as they were (listed by `ls-tree`,
+ * read by `cat-file`), the head is `HEAD`, the recorded repository's default branch `harden` is at
  * `BASE`, `diff` answers `changed`; every call is kept, with the folder it ran in.
  */
 function fakeGit(
@@ -79,32 +83,68 @@ function fakeGit(
     symlinks?: string[];
     /** What the worktree's `origin` says (default: the recorded repository). */
     origin?: string;
+    /** Calls that never end by themselves (a blocked `upload-pack`): only their cancel ends them. */
+    blocks?: (args: string[]) => boolean;
   } = {},
 ) {
   const calls: string[][] = [];
   const envs: NodeJS.ProcessEnv[] = [];
-  const exec: Exec = async (_command, args, options) => {
+  /** The blocked calls, as they started, and those a cancel ended. */
+  const blocked: string[][] = [];
+  const cancelled: string[][] = [];
+  const blobPaths = new Map<string, string>();
+  /** A file's id in the fake: the hash of its path, remembered so `cat-file` can read it. */
+  const blobId = (path: string) => {
+    const id = createHash("sha1").update(path).digest("hex");
+    blobPaths.set(id, path);
+    return id;
+  };
+  const exec: GroupExec = async (_command, args, options) => {
     calls.push(args);
     envs.push(options?.env ?? {});
+    if (opts.blocks?.(args)) {
+      blocked.push(args);
+      const signal = options?.signal;
+      await new Promise<void>((resolve) => {
+        if (signal?.aborted) resolve();
+        signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      cancelled.push(args);
+      return result("cancelled", null);
+    }
     const head = opts.head?.() ?? HEAD;
     if (args.includes("merge-base")) {
+      if (!args.includes("--is-ancestor")) return result(`${BASE}\n`);
       const pinned = String(args.at(-2)).replace("^{commit}", "");
       return result("", (opts.ancestors ?? []).includes(pinned) ? 0 : 1);
+    }
+    // The files a check reads: listed with their ids, then each read by its id.
+    if (args.includes("ls-tree") && args.includes("--full-tree")) {
+      const sha = String(args[args.indexOf("--end-of-options") + 1]);
+      if (sha !== head && sha !== HEAD) return result("", 128);
+      const paths = args
+        .filter((a) => a.startsWith(":(literal)"))
+        .map((a) => a.slice(":(literal)".length));
+      return result(
+        paths
+          .filter((p) => existsSync(join(wt(), p)))
+          .map((p) => `100644 blob ${blobId(p)}\t${p}\0`)
+          .join(""),
+      );
+    }
+    const blob = args.indexOf("cat-file");
+    if (blob >= 0 && args[blob + 1] === "blob") {
+      const path = blobPaths.get(String(args[blob + 2]));
+      try {
+        return result(readFileSync(join(wt(), path ?? "\0"), "utf8"));
+      } catch {
+        return result("", 128);
+      }
     }
     if (args.includes("ls-tree") && args.includes("-z")) {
       return result(
         (opts.symlinks ?? []).map((p) => `120000 blob ${"e".repeat(40)}\t${p}\0`).join(""),
       );
-    }
-    const at = args.indexOf("show");
-    if (at >= 0) {
-      const [sha, path] = String(args[at + 1]).split(":");
-      if (sha !== head && sha !== HEAD) return result("", 128);
-      try {
-        return result(readFileSync(join(wt(), path ?? ""), "utf8"));
-      } catch {
-        return result("", 128);
-      }
     }
     if (args.includes("ls-tree")) {
       const root = join(wt(), "apps", "server", "drizzle");
@@ -119,10 +159,12 @@ function fakeGit(
         : result(`ref: refs/heads/codeden/feature\tHEAD\n${head}\tHEAD\n`);
     }
     if (args.includes("rev-parse")) return result(`${head}\n`);
-    if (args.includes("diff")) return result((opts.changed ?? []).map((n) => `${n}\0`).join(""));
+    if (args.includes("diff-tree")) {
+      return result((opts.changed ?? []).map((n) => `${n}\0`).join(""));
+    }
     return result("");
   };
-  return { exec, calls, envs };
+  return { exec, calls, envs, blocked, cancelled };
 }
 
 /** Scripted processes: install and build end at once (`buildCode`), start runs until stopped. */
@@ -198,6 +240,7 @@ function setup(
     ancestors?: string[];
     symlinks?: string[];
     origin?: string;
+    blocks?: (args: string[]) => boolean;
     credentialsOption?: boolean;
     /** The person's answer in the dialog on the screen. */
     allows?: boolean;
@@ -210,6 +253,7 @@ function setup(
     ancestors,
     symlinks,
     origin,
+    blocks,
     credentialsOption,
     allows,
     copyAvailable,
@@ -232,7 +276,7 @@ function setup(
       ...sessionOver,
     }) as Session;
   const session = sessionFor("s1");
-  const git = fakeGit(() => wt, { changed, ancestors, symlinks, origin });
+  const git = fakeGit(() => wt, { changed, ancestors, symlinks, origin, blocks });
   const proc = scripted({ buildCode });
   const append = vi.fn();
   let stored = { credentialsOption: credentialsOption ?? true };
@@ -510,9 +554,13 @@ describe("what is built is what was approved", () => {
     const OLDER = "f".repeat(40);
     const { service, start, git } = setup({ ancestors: [OLDER] });
     await service.start("s1", { ...start, baseCommit: OLDER }, false);
-    const diffs = git.calls.filter((a) => a.includes("diff"));
-    expect(diffs.some((a) => a.includes(`${OLDER}...${HEAD}`))).toBe(true);
-    expect(diffs.some((a) => a.includes(`${BASE}...${HEAD}`))).toBe(true);
+    // Each comparison starts where the head branched from that base.
+    const from = git.calls
+      .filter((a) => a.includes("merge-base") && !a.includes("--is-ancestor"))
+      .map((a) => a.slice(-2).join(" "));
+    expect(from).toContain(`${OLDER} ${HEAD}`);
+    expect(from).toContain(`${BASE} ${HEAD}`);
+    expect(git.calls.some((a) => a.includes("diff-tree"))).toBe(true);
     await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
     await service.stop("s1", true, false);
   });
@@ -541,7 +589,12 @@ describe("what is built is what was approved", () => {
       for (const setting of ["core.hooksPath=/dev/null", "protocol.ext.allow=never"]) {
         expect(args, args.join(" ")).toContain(setting);
       }
-      expect(env).toMatchObject({ GIT_CONFIG_NOSYSTEM: "1", GIT_NO_REPLACE_OBJECTS: "1" });
+      expect(env).toMatchObject({
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_NO_REPLACE_OBJECTS: "1",
+        // A missing object is an error, never a fetch git starts by itself.
+        GIT_NO_LAZY_FETCH: "1",
+      });
       expect(env.GIT_CONFIG_GLOBAL).toMatch(/empty\.gitconfig$/);
       // Nothing of the app's own environment but PATH reaches git.
       expect(env.GH_TOKEN).toBeUndefined();
@@ -824,8 +877,9 @@ describe("a copy with your credentials", () => {
   it("counts changes from the base commit the dialog showed", async () => {
     const { service, start, git } = setup();
     await service.start("s1", start, false);
-    const diff = git.calls.filter((a) => a.includes("diff")).at(-1) ?? [];
-    expect(diff).toContain(`${BASE}...${HEAD}`);
+    const from = git.calls.filter((a) => a.includes("merge-base")).at(-1) ?? [];
+    expect(from.slice(-3)).toEqual(["--end-of-options", BASE, HEAD]);
+    const diff = git.calls.filter((a) => a.includes("diff-tree")).at(-1) ?? [];
     expect(diff).toContain("--end-of-options");
     await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
     await service.stop("s1", true, false);
@@ -873,6 +927,48 @@ describe("starts and stops one at a time", () => {
     writeFileSync(join(dataDir(prodPreviewHome(appHome, "s1")), "codeden.db"), "not a database");
     const plan = await service.plan("s1", false);
     expect(plan.kept.available).toBe(false);
+  });
+
+  it("never opens a kept home's database that isn't a plain file (a named pipe, a link)", async () => {
+    const { service, appHome, start } = setup();
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    await service.stop("s1", false, false);
+    const db = join(dataDir(prodPreviewHome(appHome, "s1")), "codeden.db");
+    // Opening a named pipe would wait for a writer forever; the plan doesn't open it at all.
+    execFileSync("mkfifo", [db]);
+    expect((await service.plan("s1", false)).kept.available).toBe(false);
+    rmSync(db);
+    symlinkSync(join(appHome, "codeden.db"), db);
+    expect((await service.plan("s1", false)).kept.available).toBe(false);
+  });
+
+  it("ends the build folder's git when stopped, without holding the next start", async () => {
+    // The worktree's `upload-pack` blocks: the fetch of the build folder never ends by itself.
+    const { service, start, git, proc } = setup({ blocks: (args) => args.includes("--depth=1") });
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(git.blocked).toHaveLength(1));
+    expect((await service.stop("s1", true, false)).status).toBe("off");
+    expect(git.cancelled).toHaveLength(1);
+    // The queue is free: another session's start and stop go through.
+    await service.start("s2", start, false);
+    await vi.waitFor(() => expect(git.blocked).toHaveLength(2));
+    await service.stop("s2", true, false);
+    expect(git.cancelled).toHaveLength(2);
+    expect(proc.spawned).toHaveLength(0);
+  });
+
+  it("drops a start still being checked when it is stopped, and ends the check's git", async () => {
+    const { service, start, git, proc } = setup({
+      blocks: (args) => args.some((a) => a.startsWith("--upload-pack=")),
+    });
+    const starting = service.start("s1", start, false);
+    await vi.waitFor(() => expect(git.blocked).toHaveLength(1));
+    await service.stop("s1", false, false);
+    await expect(starting).rejects.toThrow(/stopped while it was being checked/);
+    expect(git.cancelled).toHaveLength(1);
+    expect(service.state("s1", false).status).toBe("off");
+    expect(proc.spawned).toHaveLength(0);
   });
 });
 

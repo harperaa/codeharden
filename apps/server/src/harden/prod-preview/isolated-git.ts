@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import type { Exec, ExecResult } from "../../services/exec";
+import type { GroupExec } from "./group-exec";
 
 /**
  * Git for what Prod preview decides (`docs/codeharden-prod-preview.md`, "Where the base comes
@@ -101,6 +102,9 @@ export function isolatedGitEnv(
     GIT_CONFIG_GLOBAL: emptyConfig,
     GIT_CONFIG_SYSTEM: emptyConfig,
     GIT_NO_REPLACE_OBJECTS: "1",
+    // A missing object is an error, never a fetch git starts by itself: a source that lacks one
+    // (a shallow repository) would otherwise start fetch after fetch.
+    GIT_NO_LAZY_FETCH: "1",
     GIT_TERMINAL_PROMPT: "0",
     GIT_ASKPASS: "",
     SSH_ASKPASS: "",
@@ -179,23 +183,34 @@ function checksRoot(appHome: string): string {
  * starts for `UPLOAD_PACK` and the app's credential helper needs `sh` and `echo`. Null when git
  * can't be found where the app looks for it.
  */
-async function checkPath(exec: Exec, base: NodeJS.ProcessEnv): Promise<string | null> {
-  const found = await exec("git", ["--version"], { timeoutMs: 15_000, env: { PATH: base.PATH } });
+async function checkPath(
+  exec: GroupExec,
+  base: NodeJS.ProcessEnv,
+  signal: AbortSignal | undefined,
+): Promise<string | null> {
+  const found = await exec("git", ["--version"], {
+    timeoutMs: 15_000,
+    env: { PATH: base.PATH },
+    signal,
+  });
   if (found.code !== 0 || !found.path || !isAbsolute(found.path)) return null;
   return [dirname(found.path), "/usr/bin", "/bin"].join(delimiter);
 }
 
 /**
  * A new check: a bare repository in a folder of its own under `<appHome>/CHECKS_DIR`, and the
- * isolated git that works in it. `token`: the app's GitHub sign-in, or null. `outputCap`: for
- * tests only, a smaller `OUTPUT_CAP`.
+ * isolated git that works in it. `exec`: the app's is `groupExec`, so a call that times out or is
+ * cancelled ends with everything it started. `token`: the app's GitHub sign-in, or null.
+ * `signal`: cancels every call (a stop while the build folder is filled). `outputCap`: for tests
+ * only, a smaller `OUTPUT_CAP`.
  */
 export async function openIsolatedGit(input: {
-  exec: Exec;
+  exec: GroupExec;
   appHome: string;
   token: string | null;
   env?: NodeJS.ProcessEnv;
   outputCap?: number;
+  signal?: AbortSignal;
 }): Promise<IsolatedGit> {
   const root = checksRoot(input.appHome);
   removeStale(root);
@@ -205,7 +220,8 @@ export async function openIsolatedGit(input: {
   writeFileSync(emptyConfig, "", { mode: 0o600 });
   const dir = join(folder, "repo.git");
   const base = input.env ?? process.env;
-  const path = await checkPath(input.exec, base);
+  const signal = input.signal;
+  const path = await checkPath(input.exec, base, signal);
   if (!path) {
     rmSync(folder, { recursive: true, force: true });
     throw new Error("git couldn't be found");
@@ -224,7 +240,9 @@ export async function openIsolatedGit(input: {
         timeoutMs,
         env: callEnv,
         maxOutput: cap,
+        signal,
       });
+      if (signal?.aborted) return { ...res, code: null, stdout: "", stderr: "cancelled" };
       // Cut off: what it would have said can't be told.
       if (res.stdout.length >= cap || res.stderr.length >= cap) {
         return { ...res, code: null, stdout: "", stderr: "the output was too long to read" };
@@ -248,7 +266,7 @@ export async function openIsolatedGit(input: {
     exec: (command, args, opts = {}) =>
       command === "git"
         ? call(plain, env)(args, opts.timeoutMs)
-        : input.exec(command, args, { ...opts, env }),
+        : input.exec(command, args, { ...opts, env, signal }),
     dispose: () => rmSync(folder, { recursive: true, force: true }),
   };
 }

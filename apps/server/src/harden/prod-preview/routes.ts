@@ -22,6 +22,7 @@ import { runTool } from "../../services/exec";
 import { isRemoteRunner } from "../../services/runner-port";
 import { ConfirmedRepositories, firstGithubRecord } from "./base-repository";
 import { localConfirmFor } from "./confirm";
+import { groupExec } from "./group-exec";
 import { processAlive } from "./home";
 import { previewHome, releasedProjects, setProjectAutomatic } from "./instance";
 import { sweepLeftovers } from "./leftovers";
@@ -51,7 +52,7 @@ export function prodPreviewOf(
       appHome: s.paths.home,
       settings: settingsOf(s),
       confirm: localConfirmFor(process.platform, runTool),
-      exec: runTool,
+      exec: groupExec,
       session: (id) => s.sessionRepo.find(id)?.session,
       project: (id) => s.projects.get(id),
       sandboxed: (id) => isRemoteRunner(s.runners.forSession(id)),

@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   HardenSandboxesSettings,
@@ -17,7 +16,7 @@ import { diskRefusal } from "./copy-db";
 import { copyRefusal } from "./copy-home";
 import { credentialsRefusal, type IssueTrust } from "./eligibility";
 import type { GitFacts } from "./git-facts";
-import { dataDir, type HomeNote } from "./home";
+import type { HomeNote } from "./home";
 
 /**
  * What the confirmation offers (`ProdPreviewPlan`), from facts the service gathered: which homes
@@ -40,6 +39,11 @@ export interface PlanFacts {
   /** The approved commit's migrations (`apps/server/drizzle/`), or null when unreadable. */
   branchMigrations: MigrationEntry[] | null;
   kept: HomeNote | null;
+  /**
+   * The kept home's database's migrations (`keptMigrations`, read in a worker): "absent" when it
+   * has none (it never started), null when it couldn't be read, which refuses the kept home.
+   */
+  keptApplied: MigrationEntry[] | null | "absent";
   /** The issue's author trust, when the session is on an issue (null: couldn't be checked). */
   issue: IssueTrust | null;
   /** This app's secret store is the OS keychain (not memory). */
@@ -140,11 +144,13 @@ export function planOptions(facts: PlanFacts): PlanOptions {
   else if (facts.kept.mode === "copy" && !facts.copyAvailable) {
     kept = no(PROD_PREVIEW_COPY_UNAVAILABLE);
   } else {
-    const keptDb = join(dataDir(facts.previewDir), "codeden.db");
     // A kept home that never started has no database: nothing to compare. One that is there must
     // be readable ("unknown" otherwise, which refuses).
-    const fresh = !existsSync(keptDb);
-    const keptCompat = compareMigrations(appliedMigrations(keptDb), branch);
+    const fresh = facts.keptApplied === "absent";
+    const keptCompat = compareMigrations(
+      facts.keptApplied === "absent" ? null : facts.keptApplied,
+      branch,
+    );
     if (!fresh && keptCompat.result !== "same" && keptCompat.result !== "ahead") {
       kept = no(keptCompat.message ?? "The kept home's database can't be opened by this branch.");
     } else

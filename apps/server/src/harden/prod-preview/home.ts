@@ -25,6 +25,24 @@ export function prodPreviewRoot(appHome: string): string {
   return join(resolve(appHome), PROD_PREVIEW_ROOT_DIR);
 }
 
+/**
+ * Why the previews' root can't be used, or null when it is a folder (or isn't there yet, and is
+ * made as one): something else in its place, a link above all, would send every preview's home,
+ * build folder and removal wherever it points.
+ */
+export function previewRootRefusal(appHome: string): string | null {
+  const root = prodPreviewRoot(appHome);
+  try {
+    const found = lstatSync(root);
+    if (found.isSymbolicLink() || !found.isDirectory()) {
+      return `${root} isn't a folder the app made (a link or a file is in its place), so no preview uses it. Remove it to use Prod preview.`;
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return `${root} couldn't be read.`;
+  }
+  return null;
+}
+
 /** A session's preview home: `<root>/<session id>`. */
 export function prodPreviewHome(appHome: string, sessionId: string): string {
   if (!/^[A-Za-z0-9_-]+$/.test(sessionId)) throw new Error("not a session id");
@@ -60,6 +78,8 @@ export function prodPreviewHomeRefusal(opts: {
 }): string | null {
   const platform = opts.platform ?? process.platform;
   const userHome = opts.userHome ?? homedir();
+  const rootRefusal = previewRootRefusal(opts.appHome);
+  if (rootRefusal) return rootRefusal;
   const home = comparable(opts.home, platform);
   const root = comparable(prodPreviewRoot(opts.appHome), platform);
   if (dirname(home) !== root || !/^[a-z0-9_-]+$/i.test(basename(home))) {
@@ -120,6 +140,7 @@ export function readHomeNote(previewDir: string): HomeNote | null {
 export function freshHome(previewDir: string, note: HomeNote): string {
   removeHome(previewDir);
   const data = dataDir(previewDir);
+  // The root, when it is made here, is made a folder of the app's alone too.
   mkdirSync(data, { recursive: true, mode: 0o700 });
   writeJsonFile(join(previewDir, NOTE), note, 0o600);
   return data;
@@ -139,6 +160,8 @@ export function removeHome(previewDir: string): void {
   if (!/^[A-Za-z0-9_-]+$/.test(name) || basename(dirname(previewDir)) !== PROD_PREVIEW_ROOT_DIR) {
     throw new Error(`Not a prod preview's folder: ${previewDir}`);
   }
+  const rootRefusal = previewRootRefusal(dirname(dirname(previewDir)));
+  if (rootRefusal) throw new Error(rootRefusal);
   let stat: ReturnType<typeof lstatSync>;
   try {
     stat = lstatSync(previewDir);

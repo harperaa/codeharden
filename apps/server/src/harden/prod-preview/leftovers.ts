@@ -1,6 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { dataDir, livePid, prodPreviewRoot, readHomeNote, removeHome } from "./home";
+import {
+  dataDir,
+  livePid,
+  previewRootRefusal,
+  prodPreviewRoot,
+  readHomeNote,
+  removeHome,
+} from "./home";
 
 /**
  * What an app that crashed or was forced to quit left behind (`docs/codeharden-prod-preview.md`,
@@ -39,6 +46,12 @@ export async function sweepLeftovers(deps: {
     return running(home) === null;
   };
   const root = prodPreviewRoot(deps.appHome);
+  // A link (or anything but a folder) in the root's place is never followed.
+  const rootRefusal = previewRootRefusal(deps.appHome);
+  if (rootRefusal) {
+    deps.log?.(`prod preview: ${rootRefusal}`);
+    return { stopped: 0, removed: 0 };
+  }
   let names: string[];
   try {
     names = readdirSync(root, { withFileTypes: true })

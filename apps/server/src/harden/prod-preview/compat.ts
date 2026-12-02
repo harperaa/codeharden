@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import type { ProdPreviewMigrations } from "@codeden/contracts";
 import { type MigrationEntry, migrationHash } from "./commit-facts";
 
@@ -84,9 +85,85 @@ export function branchMigrations(worktree: string): MigrationEntry[] | null {
   }
 }
 
+/** How long the worker reading a kept home's database may take. */
+export const KEPT_DB_TIMEOUT_MS = 5_000;
+
+/** The worker's code: a plain string, so no bundler renames what it needs. */
+const KEPT_DB_JOB = `
+const { parentPort, workerData } = require("node:worker_threads");
+const { DatabaseSync } = require("node:sqlite");
+let db;
+try {
+  db = new DatabaseSync(workerData.file, { readOnly: true });
+  const rows = db.prepare("SELECT name, hash FROM __drizzle_migrations ORDER BY id").all();
+  parentPort.postMessage({ ok: true, rows: rows.map((r) => ({ name: r.name, hash: r.hash })) });
+} catch (error) {
+  parentPort.postMessage({ ok: false });
+} finally {
+  try { db && db.close(); } catch {}
+}
+`;
+
+/**
+ * Whether a kept home's database is there: "absent" (never started, nothing to compare), "file"
+ * (it and the files SQLite opens beside it are plain files or absent), or "other" (a link, a
+ * named pipe or anything else in a place SQLite would open, which the app never opens).
+ */
+export function keptDbKind(file: string): "absent" | "file" | "other" {
+  let main: ReturnType<typeof lstatSync>;
+  try {
+    main = lstatSync(file);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "other";
+  }
+  if (!main.isFile()) return "other";
+  for (const beside of [`${file}-wal`, `${file}-shm`, `${file}-journal`]) {
+    try {
+      if (!lstatSync(beside).isFile()) return "other";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return "other";
+    }
+  }
+  return "file";
+}
+
+/**
+ * The migrations of a kept home's database, read the way the copy is made: in a worker thread,
+ * read-only, for at most `timeoutMs`, and only when it is a plain file (`keptDbKind`). That file was
+ * written by the earlier preview's own code, so it is never opened on the server's own thread.
+ * Null when it isn't a plain file, can't be read in time, or a row has no name or hash.
+ */
+export function keptMigrations(
+  file: string,
+  timeoutMs = KEPT_DB_TIMEOUT_MS,
+): Promise<MigrationEntry[] | null> {
+  if (keptDbKind(file) !== "file") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const worker = new Worker(KEPT_DB_JOB, { eval: true, workerData: { file } });
+    let done = false;
+    const finish = (value: MigrationEntry[] | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      void worker.terminate();
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    worker.once("message", (message: { ok: boolean; rows?: Array<Record<string, unknown>> }) => {
+      const rows = message.ok ? (message.rows ?? []) : null;
+      const valid = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+      if (!rows || rows.some((r) => !valid(r.name) || !valid(r.hash))) return finish(null);
+      finish(rows.map((r) => ({ name: r.name as string, hash: r.hash as string })));
+    });
+    worker.once("error", () => finish(null));
+    worker.once("exit", () => finish(null));
+  });
+}
+
 /**
  * The migrations a database has had, in the order applied, read through a read-only connection.
- * Null when it can't be opened, or a row has no name or hash.
+ * Null when it can't be opened, or a row has no name or hash. For the app's own database only;
+ * a kept home's is read with `keptMigrations`.
  */
 export function appliedMigrations(dbFile: string): MigrationEntry[] | null {
   if (!existsSync(dbFile)) return null;

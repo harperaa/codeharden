@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import {
   HARDEN_PROD_PREVIEW_COPY_AVAILABLE,
   PROD_PREVIEW_COMMANDS,
@@ -20,6 +21,7 @@ import {
   confirmRepositoryRequest,
 } from "./base-repository";
 import { commitRefusal, type MigrationEntry, migrationsAtCommit } from "./commit-facts";
+import { keptDbKind, keptMigrations } from "./compat";
 import {
   CREDENTIALS_OPTION_REQUEST,
   credentialsStartRequest,
@@ -33,7 +35,14 @@ import {
   startRefusal,
 } from "./eligibility";
 import { type GitFacts, gitFacts } from "./git-facts";
-import { dataDir, prodPreviewHome, prodPreviewHomeRefusal, readHomeNote, removeHome } from "./home";
+import {
+  dataDir,
+  previewRootRefusal,
+  prodPreviewHome,
+  prodPreviewHomeRefusal,
+  readHomeNote,
+  removeHome,
+} from "./home";
 import { openIsolatedGit } from "./isolated-git";
 import { type MakeRunDeps, makeRun } from "./make-run";
 import { planOptions } from "./plan";
@@ -86,6 +95,8 @@ type Facts = Awaited<ReturnType<ProdPreviewService["facts"]>>;
 export class ProdPreviewService {
   private readonly runs = new Map<string, ProdPreviewRun>();
   private queue: Promise<unknown> = Promise.resolve();
+  /** The checks of starts still under way, by session: a stop of that session ends them. */
+  private readonly checking = new Map<string, Set<AbortController>>();
   /** The sweep of leftovers; no start before it has finished. */
   private readonly ready: Promise<unknown>;
 
@@ -177,7 +188,11 @@ export class ProdPreviewService {
    * base commit (`pinnedBase` at a start: the one the dialog showed), and the facts of that commit
    * itself (the marker, the migrations), never of the worktree as it is.
    */
-  private async facts(session: Session, pinnedBase: string | null = null) {
+  private async facts(
+    session: Session,
+    pinnedBase: string | null = null,
+    signal: AbortSignal | undefined = undefined,
+  ) {
     const project = session.projectId ? this.deps.project(session.projectId) : undefined;
     const repo = session.worktreePath ?? "";
     const { recorded, shown, first, repositoryChanged } = baseRepositoryFor(
@@ -190,6 +205,7 @@ export class ProdPreviewService {
       exec: this.deps.exec,
       appHome: this.deps.appHome,
       token,
+      signal,
     });
     let git: GitFacts;
     let commit: string | null;
@@ -209,6 +225,12 @@ export class ProdPreviewService {
       issue = await this.deps.issueTrust(project, session.issue.number).catch(() => null);
     }
     const previewDir = this.previewDir(session.id);
+    const kept = previewRootRefusal(this.deps.appHome) ? null : readHomeNote(previewDir);
+    // A kept home's database was written by that preview's own code: read in a worker, with a time
+    // limit, and only when it is a plain file; never on this thread.
+    const keptDb = join(dataDir(previewDir), "codeden.db");
+    const keptApplied =
+      !kept || keptDbKind(keptDb) === "absent" ? ("absent" as const) : await keptMigrations(keptDb);
     const options = planOptions({
       appHome: this.deps.appHome,
       previewDir,
@@ -216,7 +238,8 @@ export class ProdPreviewService {
       project,
       git,
       branchMigrations,
-      kept: readHomeNote(previewDir),
+      kept,
+      keptApplied,
       issue,
       keychain: this.deps.keychain(),
       credentialsOption: this.deps.settings.get().credentialsOption,
@@ -346,9 +369,30 @@ export class ProdPreviewService {
     await this.ready;
     const session = this.deps.session(sessionId);
     if (!session) throw notFound("No such session");
-    // Read before the start waits its turn: a slow check never holds up a stop.
-    const facts = await this.facts(session, req.baseCommit);
-    return this.exclusive(() => this.startNow(session, req, remote, facts));
+    // Read before the start waits its turn, so a slow check never holds up a stop; a stop of
+    // this session meanwhile ends the check's git and drops the start.
+    const checking = new AbortController();
+    const checks = this.checking.get(sessionId) ?? new Set<AbortController>();
+    checks.add(checking);
+    this.checking.set(sessionId, checks);
+    let facts: Facts;
+    try {
+      facts = await this.facts(session, req.baseCommit, checking.signal);
+    } finally {
+      checks.delete(checking);
+      if (checks.size === 0 && this.checking.get(sessionId) === checks) {
+        this.checking.delete(sessionId);
+      }
+    }
+    if (checking.signal.aborted) {
+      throw conflict("It was stopped while it was being checked.", "prod_preview_stopped");
+    }
+    return this.exclusive(() => {
+      if (checking.signal.aborted) {
+        throw conflict("It was stopped while it was being checked.", "prod_preview_stopped");
+      }
+      return this.startNow(session, req, remote, facts);
+    });
   }
 
   private async startNow(
@@ -472,6 +516,10 @@ export class ProdPreviewService {
 
   /** Stop it; delete its home when asked, and always when it had your credentials. */
   stop(sessionId: string, deleteHome: boolean, remote: boolean): Promise<ProdPreviewState> {
+    // A start of this session still being checked is dropped, and its check's git ended, now: the
+    // stop doesn't wait for it, and it can't start a preview after this stop.
+    for (const checking of this.checking.get(sessionId) ?? []) checking.abort();
+    this.checking.delete(sessionId);
     return this.exclusive(async () => {
       const run = this.runs.get(sessionId);
       const previewDir = this.previewDir(sessionId);
@@ -501,6 +549,8 @@ export class ProdPreviewService {
 
   /** The app is closing: every preview is asked to shut down, then ended; credential homes go. */
   async quitAll(): Promise<void> {
+    for (const checks of this.checking.values()) for (const c of checks) c.abort();
+    this.checking.clear();
     await Promise.all(
       [...this.runs.entries()].map(async ([sessionId, run]) => {
         await run.quit().catch(() => undefined);

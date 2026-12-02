@@ -58,8 +58,11 @@ export interface RunSpec {
   commands: Record<Exclude<ProdPreviewStepName, "home">, StepCommand>;
   /** The built CLI's `stop --home <home>`, for a runner left after the server ended. */
   stopCommand: StepCommand;
-  /** Make and fill the home; throws with the reason. */
-  prepareHome: (log: (line: string) => void) => Promise<void>;
+  /**
+   * Make and fill the home; throws with the reason. `signal` is aborted when the preview is
+   * stopped: every git call it started ends at once, with everything that call started.
+   */
+  prepareHome: (log: (line: string) => void, signal: AbortSignal) => Promise<void>;
   /** After it answers: why it must not keep running (a copy it couldn't read), or null. */
   verify: (base: string, token: string) => Promise<string | null>;
 }
@@ -88,6 +91,8 @@ export class ProdPreviewRun {
   private partial = "";
   private proc: PreviewProcess | null = null;
   private stopped = false;
+  /** Aborted by a stop or a quit: what fills the home is ended, not waited for. */
+  private readonly cancel = new AbortController();
   private finished: Promise<void> = Promise.resolve();
 
   constructor(
@@ -171,7 +176,7 @@ export class ProdPreviewRun {
   private async go(): Promise<void> {
     this.mark("home", "running");
     try {
-      await this.spec.prepareHome((line) => this.note(line));
+      await this.spec.prepareHome((line) => this.note(line), this.cancel.signal);
     } catch (error) {
       if (this.stopped) return;
       this.fail(
@@ -296,6 +301,7 @@ export class ProdPreviewRun {
    */
   async stop(): Promise<void> {
     this.stopped = true;
+    this.cancel.abort();
     this.status = "stopping";
     await this.end();
     this.status = "off";
@@ -331,6 +337,7 @@ export class ProdPreviewRun {
   /** The app is quitting: ask the preview to shut down, then end what is left at once. */
   async quit(): Promise<void> {
     this.stopped = true;
+    this.cancel.abort();
     const token = this.token();
     if (token) {
       await this.deps

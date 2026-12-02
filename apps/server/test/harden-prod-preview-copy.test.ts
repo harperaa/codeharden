@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,6 +17,8 @@ import {
   appliedMigrations,
   branchMigrations,
   compareMigrations,
+  keptDbKind,
+  keptMigrations,
 } from "../src/harden/prod-preview/compat";
 import { copyDatabase, diskRefusal } from "../src/harden/prod-preview/copy-db";
 import { copyHome, copyRefusal } from "../src/harden/prod-preview/copy-home";
@@ -86,6 +96,21 @@ describe("migrations compared with a branch", () => {
     expect(applied?.length).toBeGreaterThan(10);
     expect(compareMigrations(applied, branchMigrations(repo)).result).toBe("same");
     expect(appliedMigrations(join(home, "missing.db"))).toBeNull();
+  });
+
+  it("reads a kept home's database in a worker, and only a plain file", async () => {
+    const home = temp();
+    seed(home).close();
+    const db = join(home, "codeden.db");
+    expect(keptDbKind(db)).toBe("file");
+    expect(await keptMigrations(db)).toEqual(appliedMigrations(db));
+    expect(keptDbKind(join(home, "missing.db"))).toBe("absent");
+    const link = join(temp(), "codeden.db");
+    symlinkSync(db, link);
+    expect(keptDbKind(link)).toBe("other");
+    expect(await keptMigrations(link)).toBeNull();
+    writeFileSync(join(home, "broken.db"), "not a database");
+    expect(await keptMigrations(join(home, "broken.db"))).toBeNull();
   });
 });
 
@@ -385,6 +410,32 @@ describe("a preview's home", () => {
       ).not.toBeNull();
     }
     expect(() => prodPreviewHome(appHome, "../x")).toThrow();
+  });
+
+  it("isn't used, swept or removed through a link planted where the previews' folder goes", async () => {
+    const user = temp();
+    const appHome = join(user, ".codeharden");
+    mkdirSync(appHome, { recursive: true });
+    const elsewhere = temp();
+    mkdirSync(join(elsewhere, "s1", "home"), { recursive: true });
+    writeFileSync(
+      join(elsewhere, "s1", "prod-preview.json"),
+      JSON.stringify({ mode: "empty", credentials: true, at: NOW }),
+    );
+    symlinkSync(elsewhere, prodPreviewRoot(appHome));
+    const home = prodPreviewHome(appHome, "s1");
+    expect(prodPreviewHomeRefusal({ home, appHome, userHome: user })).toMatch(
+      /isn't a folder the app made/,
+    );
+    expect(() => removeHome(home)).toThrow(/isn't a folder the app made/);
+    const result = await sweepLeftovers({
+      appHome,
+      alive: () => false,
+      fetch: (async () => Response.json({ ok: true })) as typeof fetch,
+      sleep: async () => {},
+    });
+    expect(result).toEqual({ stopped: 0, removed: 0 });
+    expect(existsSync(join(elsewhere, "s1", "home"))).toBe(true);
   });
 
   it("removes only a preview's own folder", () => {

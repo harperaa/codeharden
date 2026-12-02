@@ -12,16 +12,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   commitRefusal,
   exportCommit,
   migrationHash,
   migrationsAtCommit,
+  readFilesAtCommit,
   symlinkRefusal,
 } from "../src/harden/prod-preview/commit-facts";
 import { cloneProject } from "../src/harden/prod-preview/copy-home";
 import { gitFacts } from "../src/harden/prod-preview/git-facts";
+import { type GroupExec, groupExec } from "../src/harden/prod-preview/group-exec";
 import {
   CHECKS_DIR,
   type IsolatedGit,
@@ -395,6 +397,23 @@ describe("the commit that is built", () => {
     expect(git(build, "remote", "get-url", "origin")).toBe("https://github.com/o/r.git");
   });
 
+  it("reads a file the check's repository lacks by its id, and fails on one the source lacks too", async () => {
+    const { dir } = branches();
+    writeFileSync(join(dir, "late.txt"), "only in this commit\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "late");
+    const g = await isolated();
+    const facts = await gitFacts(g, dir, null);
+    const head = facts.head ?? "";
+    const files = await readFilesAtCommit(g.scratch, head, ["package.json", "missing.txt"]);
+    expect(files?.get("package.json")).toBe("{}\n");
+    expect(files?.get("missing.txt")).toBeNull();
+    // The source loses the file's object: it can't be read, and git doesn't go looking for it.
+    const blob = git(dir, "rev-parse", `${head}:late.txt`);
+    rmSync(join(dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+    expect(await readFilesAtCommit(g.scratch, head, ["late.txt"])).toBeNull();
+  });
+
   it("names each migration with the hash of its text, read in the check's repository", async () => {
     const { dir } = branches();
     const g = await isolated();
@@ -405,5 +424,102 @@ describe("the commit that is built", () => {
     expect(await commitRefusal(g.scratch, facts.head ?? "")).toMatch(
       /isn't a checkout of this app/,
     );
+  });
+});
+
+/**
+ * Every git process a check starts, counted by git itself: the exec seam adds `GIT_TRACE2_EVENT`
+ * to each call's environment, and every git process, those a call starts included, writes one
+ * `start` event there.
+ */
+function traced() {
+  const trace = join(temp(), "trace2.json");
+  let calls = 0;
+  const exec: GroupExec = (command, args, opts = {}) => {
+    calls++;
+    return groupExec(command, args, { ...opts, env: { ...opts.env, GIT_TRACE2_EVENT: trace } });
+  };
+  const started = () =>
+    existsSync(trace)
+      ? readFileSync(trace, "utf8")
+          .split("\n")
+          .filter((line) => line.includes('"event":"start"')).length
+      : 0;
+  return { exec, calls: () => calls, started };
+}
+
+describe("a session whose repository is shallow", () => {
+  /** The session's worktree is a one-commit-deep clone of the project, with a commit on top. */
+  function shallow() {
+    const b = branches();
+    const dir = join(temp(), "shallow");
+    git(b.work, "clone", "-q", "--depth=1", `file://${b.upstream}`, dir);
+    git(dir, "checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "package.json"), "{}\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "feature");
+    expect(git(dir, "rev-parse", "--is-shallow-repository")).toBe("true");
+    return { ...b, dir, head: git(dir, "rev-parse", "HEAD") };
+  }
+
+  it("is checked with a bounded number of git processes, and git never fetches by itself", async () => {
+    const { dir, recorded } = shallow();
+    const t = traced();
+    const g = await openIsolatedGit({ exec: t.exec, appHome: temp(), token: null });
+    open.push(g);
+    const facts = await gitFacts(g, dir, recorded);
+    const head = facts.head ?? "";
+    await commitRefusal(g.scratch, head);
+    await migrationsAtCommit(g.scratch, head);
+    const build = join(temp(), "build");
+    await exportCommit(g.in(build), dir, head, build, null).catch(() => undefined);
+    // A few processes per call (a fetch starts `upload-pack` and the like), never a fetch that
+    // starts another: before, one dialog started thousands.
+    expect(t.calls()).toBeLessThan(40);
+    expect(t.started()).toBeGreaterThan(0);
+    expect(t.started()).toBeLessThanOrEqual(t.calls() * 6);
+  });
+});
+
+describe("a git call that is ended", () => {
+  /** True once no process has the id `pid` (an ended one may linger briefly before it is reaped). */
+  const gone = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  };
+
+  /** A call that starts a child of its own and prints its id, then waits for it. */
+  const LINGER = ["-c", "sleep 30 & echo $!; wait"];
+
+  it("leaves no process behind when it times out", async () => {
+    const res = await groupExec("sh", LINGER, { timeoutMs: 500 });
+    expect(res.timedOut).toBe(true);
+    const child = Number(res.stdout.trim());
+    expect(child).toBeGreaterThan(1);
+    await vi.waitFor(() => expect(gone(child)).toBe(true), { timeout: 10_000 });
+  });
+
+  it("leaves no process behind when it is cancelled", async () => {
+    const cancel = new AbortController();
+    const running = groupExec("sh", LINGER, { timeoutMs: 60_000, signal: cancel.signal });
+    // Cancelled once its child is there (it has printed its id).
+    await new Promise((resolve) => setImmediate(resolve));
+    cancel.abort();
+    const res = await running;
+    expect(res.code).toBeNull();
+    const child = Number(res.stdout.trim());
+    if (child > 1) await vi.waitFor(() => expect(gone(child)).toBe(true), { timeout: 10_000 });
+  });
+
+  it("ends what a call left running when the call itself exited", async () => {
+    const res = await groupExec("sh", ["-c", "sleep 30 & echo $!"], { timeoutMs: 60_000 });
+    expect(res.code).toBe(0);
+    const child = Number(res.stdout.trim());
+    expect(child).toBeGreaterThan(1);
+    await vi.waitFor(() => expect(gone(child)).toBe(true), { timeout: 10_000 });
   });
 });
