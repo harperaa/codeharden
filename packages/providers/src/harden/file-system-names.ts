@@ -12,6 +12,7 @@ import {
 } from "../policy/paths";
 import { type Look, look } from "./disk-looks";
 import { FOLDED, foldName } from "./name-fold";
+import { inWindowsForms } from "./windows-names";
 
 /**
  * Paths the classifier guards, compared the way the file system resolves them (§11.2). This
@@ -29,6 +30,8 @@ import { FOLDED, foldName } from "./name-fold";
  *   network locations are never looked at. A walk that needs more than `MAX_STEPS` parts or
  *   `MAX_LINKS` links, or a look without an answer, asks. A link the same command creates is not
  *   on disk yet when the command is judged.
+ * - Windows forms: a device or share prefix, trailing dots and spaces and short names, read in
+ *   their plain form (`./windows-names`).
  *
  * Nothing found on disk is kept past the judgement it was found for (`currentJudgement`): the
  * next judgement looks again, so a link made in between is seen. Every look counts against the
@@ -127,6 +130,7 @@ export function asTheFileSystemNames(
 ): boolean {
   const marks = ctx as Marked;
   if (!ctx.codedenHome || !target.trim() || marks[FOLDED] || marks[REAL]) return false;
+  if (inWindowsForms(target, ctx, check)) return true;
   const folds = FOLDING.has(platformOf(ctx));
   if (folds) {
     const folded = foldedContext(ctx);
