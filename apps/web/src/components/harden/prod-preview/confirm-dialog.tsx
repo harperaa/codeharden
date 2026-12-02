@@ -180,11 +180,12 @@ function Body({
                 data-testid="prod-preview-credentials-warning"
               >
                 Asked on every start, never remembered, and recorded in this session's timeline.
-                Only the built server gets them, when it starts. The app's own code only reads them,
-                but this commit's code runs as you and could read or use them, and your other
-                sign-ins: tick this only for code you would run yourself. Anything it pushes,
-                comments or opens on GitHub, and any sandbox it makes, is real and under your
-                account. Its home is deleted when it stops.
+                After Allow and start, a dialog on this computer's screen asks again: it starts only
+                when you choose Allow there. Only the built server gets them, when it starts. The
+                app's own code only reads them, but this commit's code runs as you and could read or
+                use them, and your other sign-ins: tick this only for code you would run yourself.
+                Anything it pushes, comments or opens on GitHub, and any sandbox it makes, is real
+                and under your account. Its home is deleted when it stops.
               </p>
             )}
             {needsAck && (
@@ -223,7 +224,7 @@ function Body({
             });
           }}
         >
-          Allow and start
+          {starting && withCredentials ? "Waiting for Allow on your screen…" : "Allow and start"}
         </AlertDialogAction>
       </AlertDialogFooter>
     </>

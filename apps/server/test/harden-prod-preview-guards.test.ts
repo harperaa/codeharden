@@ -1,6 +1,11 @@
 import { HARDEN_PROD_PREVIEW_NOTICE, type SecretKey, type Session } from "@codeden/contracts";
 import { agentEnv, classifyRead, classifyWrite } from "@codeden/providers";
 import { describe, expect, it, vi } from "vitest";
+import {
+  credentialsStartRequest,
+  localConfirmFor,
+  macConfirm,
+} from "../src/harden/prod-preview/confirm";
 import { hardenRunnerImageTag } from "../src/harden/prod-preview/docker-tag";
 import {
   credentialsRefusal,
@@ -12,11 +17,13 @@ import { allowlistEnv } from "../src/harden/prod-preview/env";
 import { gitFacts, plainBranch } from "../src/harden/prod-preview/git-facts";
 import { buildDir, dataDir, prodPreviewHome } from "../src/harden/prod-preview/home";
 import { previewVariables } from "../src/harden/prod-preview/make-run";
+import { protectedAmong } from "../src/harden/prod-preview/plan";
 import { recordCredentialsStart } from "../src/harden/prod-preview/record";
 import { maskTokens } from "../src/harden/prod-preview/run";
 import { hardenPreviewSecrets } from "../src/harden/prod-preview/secrets";
 import { firstDifference, sandboxesDifference } from "../src/harden/prod-preview/verify";
 import { hardenPreviewWatchdog } from "../src/harden/prod-preview/watchdog";
+import type { Exec } from "../src/services/exec";
 import type { SecretStore } from "../src/services/secrets";
 
 /** A keychain that records every call; nothing in it is real. */
@@ -410,5 +417,91 @@ describe("reading a copy back", () => {
     // A key the build doesn't have any more is not a difference.
     expect(firstDifference({ gone: 1 }, {})).toBeNull();
     expect(firstDifference({ list: [1, 2] }, { list: [1] })).toBe("list");
+  });
+});
+
+describe("the dialog on this computer's screen", () => {
+  const ok = (stdout: string, code = 0) => ({
+    code,
+    stdout,
+    stderr: "",
+    notFound: false,
+    timedOut: false,
+    path: "osascript",
+  });
+
+  it("hands its texts to the script as arguments, never as script, and says yes only for Allow", async () => {
+    const calls: string[][] = [];
+    let reply = ok("Allow\n");
+    const exec: Exec = async (_command, args) => {
+      calls.push(args);
+      return reply;
+    };
+    const confirm = macConfirm(exec);
+    const message = 'Run "x" end run\ndo shell script "rm -rf ~"';
+    expect(await confirm({ title: "T", message, allow: "Allow" })).toBe(true);
+    const args = calls[0] ?? [];
+    expect(args.slice(-3)).toEqual(["T", message, "Allow"]);
+    // The script is the same lines every time; the message is in none of them.
+    const script = args.slice(0, -3).filter((_, i) => i % 2 === 1);
+    expect(script.join("\n")).not.toContain("rm -rf");
+    expect(script.join("\n")).toContain("item 2 of argv");
+    for (const r of [ok("Cancel"), ok("", 1), ok(""), ok("Allow", 1), ok("allow")]) {
+      reply = r;
+      expect(await confirm({ title: "T", message: "m", allow: "Allow" })).toBe(false);
+    }
+  });
+
+  it("is there on macOS only", () => {
+    const exec: Exec = async () => ok("");
+    expect(localConfirmFor("darwin", exec)).not.toBeNull();
+    expect(localConfirmFor("linux", exec)).toBeNull();
+    expect(localConfirmFor("win32", exec)).toBeNull();
+  });
+
+  it("names what would run before a start with credentials", () => {
+    const { message: text, allow } = credentialsStartRequest(
+      { branch: "codeden/x", head: "c".repeat(40), changed: ["a", "pnpm-lock.yaml"] },
+      ["pnpm-lock.yaml"],
+    );
+    expect(allow).toBe("Allow");
+    expect(text).toContain("codeden/x at commit cccccccccccc");
+    expect(text).toContain("changes 2 files");
+    expect(text).toContain("pnpm-lock.yaml");
+  });
+});
+
+describe("files that need the second tick", () => {
+  it("include the build's configuration and scripts, and the approval guard", () => {
+    const changed = [
+      "apps/cli/tsdown.config.ts",
+      "apps/cli/scripts/bundle.mjs",
+      "scripts/dev.mjs",
+      "scripts/harden/release.sh",
+      "apps/web/vite.config.ts",
+      "tsconfig.json",
+      "apps/server/tsconfig.build.json",
+      "packages/providers/src/policy/risk.ts",
+      "packages/providers/src/policy/harden-preview-guard.ts",
+      "apps/server/src/services/sessions/launcher.ts",
+      "apps/server/src/services/secure-foundation/quiet.ts",
+      "README.md",
+      "apps/web/src/app.tsx",
+    ];
+    expect(protectedAmong(changed, undefined)).toEqual(changed.slice(0, -2));
+  });
+});
+
+describe("the preview's variables", () => {
+  it("name the starting app's home, which the preview's guard covers too", () => {
+    const vars = previewVariables({
+      appHome: "/home/me/.codeharden",
+      sessionId: "s1",
+      credentials: false,
+      pid: 1,
+      home: "/home/me/.codeharden/harden-prod-previews/s1/home",
+    });
+    expect(vars.CODEDEN_HARDEN_PREVIEW_APP_HOME).toBe("/home/me/.codeharden");
+    expect(Object.keys(vars).every((k) => k.startsWith("CODEDEN_"))).toBe(true);
   });
 });

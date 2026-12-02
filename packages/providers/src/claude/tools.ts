@@ -1,7 +1,7 @@
 import type { ApprovalAction, FileChange, ItemStatus, ToolCallItem } from "@codeden/contracts";
 import { mostSevere, SAFE } from "../policy/assessment";
 import { credentialsRisk } from "../policy/codeden-home";
-import { searchReaches, searchReachesHome } from "../policy/codeden-search";
+import { searchReaches, searchReachesHome } from "../policy/harden-preview-guard";
 import {
   classifyCommand,
   classifyFetch,

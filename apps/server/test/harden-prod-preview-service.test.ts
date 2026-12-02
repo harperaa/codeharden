@@ -1,4 +1,5 @@
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -19,7 +20,9 @@ import type { PreviewExit, PreviewProcess, SpawnSpec } from "@codeden/providers"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { branchMigrations } from "../src/harden/prod-preview/compat";
+import type { ConfirmRequest } from "../src/harden/prod-preview/confirm";
 import { buildDir, dataDir, prodPreviewHome } from "../src/harden/prod-preview/home";
+import { PREVIEW_PROJECTS_FILE } from "../src/harden/prod-preview/instance";
 import { type ProdPreviewDeps, ProdPreviewService } from "../src/harden/prod-preview/service";
 import type { Exec, ExecResult } from "../src/services/exec";
 
@@ -62,11 +65,30 @@ const result = (stdout: string, code = 0): ExecResult => ({
  * `ls-tree`), the head is `HEAD`, the base branch `BASE` (local, no remote), `diff` answers
  * `changed`. A clone makes its folder; every call is kept.
  */
-function fakeGit(wt: () => string, opts: { changed?: string[]; head?: () => string } = {}) {
+function fakeGit(
+  wt: () => string,
+  opts: {
+    changed?: string[];
+    head?: () => string;
+    /** Commits before the base branch's (`merge-base --is-ancestor`). */
+    ancestors?: string[];
+    /** Paths the commit holds as symbolic links. */
+    symlinks?: string[];
+  } = {},
+) {
   const calls: string[][] = [];
   const exec: Exec = async (_command, args) => {
     calls.push(args);
     const head = opts.head?.() ?? HEAD;
+    if (args.includes("merge-base")) {
+      const pinned = String(args.at(-2)).replace("^{commit}", "");
+      return result("", (opts.ancestors ?? []).includes(pinned) ? 0 : 1);
+    }
+    if (args.includes("ls-tree") && args.includes("-z")) {
+      return result(
+        (opts.symlinks ?? []).map((p) => `120000 blob ${"e".repeat(40)}\t${p}\0`).join(""),
+      );
+    }
     const at = args.indexOf("show");
     if (at >= 0) {
       const [sha, path] = String(args[at + 1]).split(":");
@@ -166,10 +188,23 @@ function setup(
     session?: Partial<Session>;
     buildCode?: number;
     changed?: string[];
+    ancestors?: string[];
+    symlinks?: string[];
     credentialsOption?: boolean;
+    /** The person's answer in the dialog on the screen. */
+    allows?: boolean;
   } = {},
 ) {
-  const { session: sessionOver, buildCode, changed, credentialsOption, ...over } = options;
+  const {
+    session: sessionOver,
+    buildCode,
+    changed,
+    ancestors,
+    symlinks,
+    credentialsOption,
+    allows,
+    ...over
+  } = options;
   const user = temp();
   const appHome = join(user, "app-home");
   mkdirSync(appHome, { recursive: true });
@@ -186,12 +221,21 @@ function setup(
       ...sessionOver,
     }) as Session;
   const session = sessionFor("s1");
-  const git = fakeGit(() => wt, { changed });
+  const git = fakeGit(() => wt, { changed, ancestors, symlinks });
   const proc = scripted({ buildCode });
   const append = vi.fn();
+  let stored = { credentialsOption: credentialsOption ?? true };
+  const confirm = vi.fn(async (_request: ConfirmRequest) => allows ?? true);
   const service = new ProdPreviewService({
     appHome,
-    settings: { get: () => ({ credentialsOption: credentialsOption ?? true }) },
+    settings: {
+      get: () => stored,
+      set: (next) => {
+        stored = next;
+        return next;
+      },
+    },
+    confirm,
     exec: git.exec,
     session: (id) => (["s1", "s2", "s3"].includes(id) ? sessionFor(id) : undefined),
     project: () =>
@@ -224,17 +268,20 @@ function setup(
     head: HEAD,
     baseCommit: BASE as string | null,
   };
-  return { service, session, proc, append, appHome, start, git, wt };
+  return { service, session, proc, append, appHome, start, git, wt, confirm };
 }
 
-/** The installed home: a real database, and a commit with the same migrations. */
+/** The installed home: a real database, and a commit with the same migrations, word for word. */
 function installed(appHome: string, wt: string) {
   openDatabase(join(appHome, "codeden.db")).close();
   writeFileSync(join(appHome, "settings.json"), "{}");
-  const repo = join(import.meta.dirname, "../../..");
-  for (const name of branchMigrations(repo) ?? []) {
+  const drizzle = join(import.meta.dirname, "../drizzle");
+  for (const { name } of branchMigrations(join(import.meta.dirname, "../../..")) ?? []) {
     mkdirSync(join(wt, "apps", "server", "drizzle", name), { recursive: true });
-    writeFileSync(join(wt, "apps", "server", "drizzle", name, "migration.sql"), "");
+    copyFileSync(
+      join(drizzle, name, "migration.sql"),
+      join(wt, "apps", "server", "drizzle", name, "migration.sql"),
+    );
   }
   rmSync(join(wt, "apps", "server", "drizzle", "0001_first"), { recursive: true });
 }
@@ -341,6 +388,44 @@ describe("a prod preview's life", () => {
     expect((await service.plan("s1", false)).kept.available).toBe(true);
     expect(existsSync(prodPreviewHome(appHome, "s1"))).toBe(true);
   });
+
+  it("turns automatic work from GitHub off again when a kept home is reused, and says so", async () => {
+    const { service, appHome, start } = setup();
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    await service.stop("s1", false, false);
+    const list = join(dataDir(prodPreviewHome(appHome, "s1")), PREVIEW_PROJECTS_FILE);
+    writeFileSync(list, JSON.stringify({ released: ["p1"] }));
+    const plan = await service.plan("s1", false);
+    expect(plan.kept.notes.join(" ")).toMatch(/starts off again for every project/);
+    await service.start("s1", { ...start, homeMode: "kept" }, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    expect(existsSync(list)).toBe(false);
+    await service.stop("s1", true, false);
+  });
+
+  it("starts each step with no shell, and keeps zsh's startup files from install and build", async () => {
+    const { service, proc, appHome, start } = setup();
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    const home = dataDir(prodPreviewHome(appHome, "s1"));
+    expect(proc.spawned.map((s) => s.argv)).toEqual([
+      { file: "pnpm", args: ["install", "--frozen-lockfile"] },
+      { file: "pnpm", args: ["build"] },
+      {
+        file: "node",
+        args: ["apps/cli/dist/cli.js", "--home", home, "--port", "43300", "--no-open"],
+      },
+    ]);
+    const [install, build, server] = proc.spawned;
+    for (const step of [install, build]) {
+      expect(step?.env.ZDOTDIR).toBe(join(prodPreviewHome(appHome, "s1"), "shell-empty"));
+      expect(existsSync(step?.env.ZDOTDIR ?? "")).toBe(true);
+    }
+    // The built app's own agents keep your shell as the installed app's do.
+    expect(server?.env.ZDOTDIR).toBeUndefined();
+    await service.stop("s1", true, false);
+  });
 });
 
 describe("what is built is what was approved", () => {
@@ -357,16 +442,57 @@ describe("what is built is what was approved", () => {
     expect((await service.plan("s1", false)).refusal).toMatch(/made before this version/);
     await expect(service.start("s1", start, false)).rejects.toThrow(/made before this version/);
   });
+
+  it("refuses a commit with a symbolic link, which could point outside the build folder", async () => {
+    const { service, start, proc } = setup({ symlinks: ["apps/cli/dist"] });
+    expect((await service.plan("s1", false)).refusal).toMatch(/symbolic links \(apps\/cli\/dist\)/);
+    await expect(service.start("s1", start, false)).rejects.toThrow(/symbolic links/);
+    expect(proc.spawned).toHaveLength(0);
+  });
+
+  it("clones without borrowing the repository's objects, and checks out with links as files", async () => {
+    const { service, start, git } = setup();
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    const clone = git.calls.find((a) => a.includes("clone")) ?? [];
+    expect(clone).not.toContain("--shared");
+    const checkout = git.calls.find((a) => a.includes("checkout")) ?? [];
+    expect(checkout).toContain("core.symlinks=false");
+    await service.stop("s1", true, false);
+  });
+
+  it("refuses a base commit that isn't the base branch's, or one before it", async () => {
+    const { service, start, proc } = setup();
+    // The head itself as the base: nothing would count as changed.
+    await expect(service.start("s1", { ...start, baseCommit: HEAD }, false)).rejects.toThrow(
+      /base commit in this start/,
+    );
+    await expect(
+      service.start("s1", { ...start, baseCommit: "a".repeat(40) }, false),
+    ).rejects.toThrow(/base commit in this start/);
+    expect(proc.spawned).toHaveLength(0);
+  });
+
+  it("counts from the dialog's base when the base branch has moved on from it", async () => {
+    const OLDER = "f".repeat(40);
+    const { service, start, git } = setup({ ancestors: [OLDER] });
+    await service.start("s1", { ...start, baseCommit: OLDER }, false);
+    const diff = git.calls.filter((a) => a.includes("diff")).at(-1) ?? [];
+    expect(diff).toContain(`${OLDER}...${HEAD}`);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    await service.stop("s1", true, false);
+  });
 });
 
 describe("a copy with your credentials", () => {
   it("is recorded, reaches only the built server, is never remembered, and its home always goes", async () => {
-    const { service, session, proc, append, appHome, start } = setup();
+    const { service, session, proc, append, appHome, start, confirm } = setup();
     installed(appHome, session.worktreePath ?? "");
     const plan = await service.plan("s1", false);
     expect(plan.migrations).toBe("same");
     expect(plan.credentials.available).toBe(true);
     await service.start("s1", { ...start, homeMode: "copy", credentials: true }, false);
+    expect(confirm).toHaveBeenCalledTimes(1);
     expect(append).toHaveBeenCalledTimes(1);
     expect(append.mock.calls[0]?.[0]?.[0]?.payload.item.data).toMatchObject({
       event: "credentials_start",
@@ -388,6 +514,61 @@ describe("a copy with your credentials", () => {
     await service.stop("s1", false, false);
     expect(existsSync(prodPreviewHome(appHome, "s1"))).toBe(false);
     expect(service.state("s1", false)).toMatchObject({ credentials: false, keptHome: null });
+  });
+
+  it("starts only after Allow in the dialog on this computer's screen", async () => {
+    const { service, session, appHome, start, append, confirm, proc } = setup({ allows: false });
+    installed(appHome, session.worktreePath ?? "");
+    const copy = { ...start, homeMode: "copy" as const, credentials: true };
+    await expect(service.start("s1", copy, false)).rejects.toThrow(/wasn't allowed in the dialog/);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const asked = confirm.mock.calls[0]?.[0];
+    expect(asked?.message).toContain("codeden/feature");
+    expect(asked?.message).toContain(HEAD.slice(0, 12));
+    expect(asked?.allow).toBe("Allow");
+    expect(append).not.toHaveBeenCalled();
+    expect(proc.spawned).toHaveLength(0);
+    // A start without credentials isn't asked about.
+    await service.start("s1", { ...start, homeMode: "copy" }, false);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    await service.stop("s1", true, false);
+  });
+
+  it("can't be used where the app can't ask on the screen", async () => {
+    const { service, session, appHome, start } = setup({ confirm: null });
+    installed(appHome, session.worktreePath ?? "");
+    expect((await service.plan("s1", false)).credentials.reason).toMatch(/only on macOS/);
+    await expect(
+      service.start("s1", { ...start, homeMode: "copy", credentials: true }, false),
+    ).rejects.toThrow(/only on macOS/);
+    const off = setup({ confirm: null, credentialsOption: false });
+    await expect(off.service.setSettings({ credentialsOption: true }, false)).rejects.toThrow(
+      /only on macOS/,
+    );
+  });
+
+  it("is switched on only after Allow on the screen, and off at once", async () => {
+    const refused = setup({ credentialsOption: false, allows: false });
+    await expect(refused.service.setSettings({ credentialsOption: true }, false)).rejects.toThrow(
+      /wasn't allowed in the dialog/,
+    );
+    expect((await refused.service.plan("s1", false)).credentials.reason).toMatch(
+      /Settings › Dev previews/,
+    );
+    await expect(refused.service.setSettings({ credentialsOption: true }, true)).rejects.toThrow(
+      /computer running the app/,
+    );
+
+    const { service, confirm } = setup({ credentialsOption: false });
+    expect(await service.setSettings({ credentialsOption: true }, false)).toEqual({
+      credentialsOption: true,
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(await service.setSettings({ credentialsOption: false }, false)).toEqual({
+      credentialsOption: false,
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
 
   it("is off until the setting is switched on", async () => {

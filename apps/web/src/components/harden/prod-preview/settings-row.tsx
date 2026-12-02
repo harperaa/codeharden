@@ -24,7 +24,20 @@ export function ProdPreviewCredentialsSetting({ remote }: { remote: boolean }) {
   return (
     <SettingRow
       label="Prod preview: offer my stored credentials"
-      help="A prod preview runs a branch's code as you. With this on, the copy-of-my-setup start can let that code's server read your stored sign-ins (read only, asked each time). On macOS the keychain may ask whether node may read them: choose Allow, never Always Allow, which would let every node program read them from then on. Off by default."
+      help={
+        <>
+          A prod preview runs a branch's code as you. With this on, the copy-of-my-setup start can
+          let that code's server read your stored sign-ins (read only, asked each time). Switching
+          it on, and every such start, must also be allowed in a dialog on this computer's screen
+          (macOS only). The keychain may then ask whether node may read them: choose Allow, never
+          Always Allow, which would let every node program read them from then on. Off by default.
+          {save.isPending && save.variables && (
+            <span className="block font-medium text-foreground" data-testid="prod-preview-waiting">
+              Waiting for you to choose Allow in the dialog on your screen…
+            </span>
+          )}
+        </>
+      }
     >
       <Switch
         size="sm"

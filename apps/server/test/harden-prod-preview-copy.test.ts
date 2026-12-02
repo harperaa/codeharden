@@ -57,15 +57,25 @@ function seed(home: string) {
 }
 
 describe("migrations compared with a branch", () => {
+  const m = (...names: string[]) => names.map((name) => ({ name, hash: `hash-of-${name}` }));
+
   it("says same, ahead, behind, forked and unknown", () => {
-    expect(compareMigrations(["a", "b"], ["a", "b"]).result).toBe("same");
-    const ahead = compareMigrations(["a"], ["a", "b", "c"]);
+    expect(compareMigrations(m("a", "b"), m("a", "b")).result).toBe("same");
+    const ahead = compareMigrations(m("a"), m("a", "b", "c"));
     expect(ahead).toMatchObject({ result: "ahead", newer: 2 });
     expect(ahead.message).toMatch(/your database is untouched/);
-    expect(compareMigrations(["a", "b"], ["a"]).result).toBe("behind");
-    expect(compareMigrations(["a", "b"], ["a", "c"]).result).toBe("forked");
-    expect(compareMigrations(null, ["a"]).result).toBe("unknown");
-    expect(compareMigrations(["a"], []).result).toBe("unknown");
+    expect(compareMigrations(m("a", "b"), m("a")).result).toBe("behind");
+    expect(compareMigrations(m("a", "b"), m("a", "c")).result).toBe("forked");
+    expect(compareMigrations(null, m("a")).result).toBe("unknown");
+    expect(compareMigrations(m("a"), []).result).toBe("unknown");
+  });
+
+  it("calls a migration the branch edited under the same name forked, never same or ahead", () => {
+    const edited = [{ name: "b", hash: "edited" }];
+    const same = compareMigrations(m("a", "b"), [...m("a"), ...edited]);
+    expect(same.result).toBe("forked");
+    expect(same.message).toMatch(/changed the database migration b/);
+    expect(compareMigrations(m("a", "b"), [...m("a"), ...edited, ...m("c")]).result).toBe("forked");
   });
 
   it("reads a real database's applied migrations and this checkout's folders alike", () => {

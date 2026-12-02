@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
+  HARDEN_PREVIEW_APP_HOME_ENV,
   HARDEN_PREVIEW_HOME_ENV,
   HARDEN_PREVIEW_ID_ENV,
   HARDEN_PREVIEW_PARENT_ENV,
@@ -17,6 +18,7 @@ import { exportCommit } from "./commit-facts";
 import { copyHome } from "./copy-home";
 import { previewEnvs } from "./env";
 import { buildDir, dataDir, freshHome, noteHome, readHomeNote, removeBuild } from "./home";
+import { PREVIEW_PROJECTS_FILE } from "./instance";
 import { ProdPreviewRun, type RunDeps, shellQuote } from "./run";
 import { verifyCopy } from "./verify";
 
@@ -28,14 +30,18 @@ export interface MakeRunDeps extends RunDeps {
   pid: number;
 }
 
+/** The built CLI, relative to the build folder. */
+const CLI = "apps/cli/dist/cli.js";
+
 /** A preview's id: 12 hex digits of the app's home and the session (`HARDEN_PREVIEW_ID_ENV`). */
 export function previewId(appHome: string, sessionId: string): string {
   return createHash("sha256").update(`${appHome}\0${sessionId}`).digest("hex").slice(0, 12);
 }
 
 /**
- * The preview's own variables: its secrets, its parent, its id and its home (where it keeps which
- * projects may work from GitHub by themselves: none until a person turns one on there).
+ * The preview's own variables: its secrets, its parent, its id, its home (where it keeps which
+ * projects may work from GitHub by themselves: none until a person turns one on there) and the
+ * starting app's home (which its approval guard covers too).
  */
 export function previewVariables(input: {
   appHome: string;
@@ -50,6 +56,7 @@ export function previewVariables(input: {
     [HARDEN_PREVIEW_PARENT_ENV]: String(input.pid),
     [HARDEN_PREVIEW_ID_ENV]: previewId(input.appHome, input.sessionId),
     [HARDEN_PREVIEW_HOME_ENV]: input.home,
+    [HARDEN_PREVIEW_APP_HOME_ENV]: input.appHome,
   };
 }
 
@@ -73,6 +80,7 @@ export function makeRun(
   const build = buildDir(previewDir);
   const credentials = req.credentials;
   const emptyGh = join(previewDir, "gh-empty");
+  const emptyShell = join(previewDir, "shell-empty");
   const envs = previewEnvs({
     base: deps.env,
     credentials,
@@ -84,8 +92,9 @@ export function makeRun(
       home,
     }),
     emptyGh,
+    emptyShell,
   });
-  const cli = "node apps/cli/dist/cli.js";
+  const cli = `node ${CLI}`;
   const at = new Date(deps.now()).toISOString();
   // What the copy holds, as it was written: the preview must report these once it runs.
   let copied: { settings: unknown; sandboxes: unknown } | null = null;
@@ -103,20 +112,32 @@ export function makeRun(
       head: req.head,
       envs,
       commands: {
-        install: PROD_PREVIEW_COMMANDS.install,
-        build: PROD_PREVIEW_COMMANDS.build,
-        start: `${cli} --home ${shellQuote(home)} --port ${port} --no-open`,
+        install: {
+          text: PROD_PREVIEW_COMMANDS.install,
+          argv: { file: "pnpm", args: ["install", "--frozen-lockfile"] },
+        },
+        build: { text: PROD_PREVIEW_COMMANDS.build, argv: { file: "pnpm", args: ["build"] } },
+        start: {
+          text: `${cli} --home ${shellQuote(home)} --port ${port} --no-open`,
+          argv: { file: "node", args: [CLI, "--home", home, "--port", String(port), "--no-open"] },
+        },
       },
-      stopCommand: `${cli} stop --home ${shellQuote(home)}`,
+      stopCommand: {
+        text: `${cli} stop --home ${shellQuote(home)}`,
+        argv: { file: "node", args: [CLI, "stop", "--home", home] },
+      },
       prepareHome: async (log) => {
         if (req.homeMode === "kept") {
           const note = readHomeNote(previewDir);
           noteHome(previewDir, { mode: note?.mode ?? "empty", credentials: false, at });
           removeBuild(previewDir);
+          // Automatic work from GitHub starts off again for every project (the dialog says so).
+          rmSync(join(home, PREVIEW_PROJECTS_FILE), { force: true });
         } else {
           freshHome(previewDir, { mode: req.homeMode, credentials, at });
         }
         mkdirSync(emptyGh, { recursive: true, mode: 0o700 });
+        mkdirSync(emptyShell, { recursive: true, mode: 0o700 });
         log(`Checking out ${req.head} to build (the session's worktree isn't used)`);
         await exportCommit(deps.exec, session.worktreePath ?? "", req.head, build);
         if (req.homeMode !== "copy") return;

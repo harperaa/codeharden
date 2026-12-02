@@ -600,6 +600,9 @@ const CALL_SITES = [
   ["apps/web/src/lib/api/http-client.ts", "the web client's Prod preview calls", holds("prodPreview: httpProdPreviewApi(http),")],
   ["apps/web/src/lib/api/mock/index.ts", "the mock client's Prod preview (always off)", holds("prodPreview: mockProdPreviewApi(),")],
   ["apps/server/src/services/github/sync.ts", "a prod preview polls GitHub for a project only after a person turned its automatic work on there", holds("if (hardenPreviewHolds(project.id)) continue;")],
+  ["packages/providers/src/policy/risk.ts", "inside a prod preview a command is also judged with the starting app's home guarded (it can only add asks)", holds("return withPreviewGuard(given, (ctx) => classifyBounded(command, ctx));")],
+  ["packages/providers/src/policy/risk.ts", "inside a prod preview a file read, write or listing is also judged with the starting app's home guarded", holds('export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./harden-preview-guard";')],
+  ["packages/providers/src/claude/tools.ts", "inside a prod preview Claude's search tool is also judged with the starting app's home guarded", holds('import { searchReaches, searchReachesHome } from "../policy/harden-preview-guard";')],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

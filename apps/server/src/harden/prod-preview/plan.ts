@@ -9,7 +9,9 @@ import {
 } from "@codeden/contracts";
 import { readJsonFile } from "../../json-file";
 import { protectedPaths } from "../dashboard/sensitive";
+import type { MigrationEntry } from "./commit-facts";
 import { appliedMigrations, compareMigrations, type MigrationCompat } from "./compat";
+import { NO_LOCAL_CONFIRM } from "./confirm";
 import { diskRefusal } from "./copy-db";
 import { copyRefusal } from "./copy-home";
 import { credentialsRefusal, type IssueTrust } from "./eligibility";
@@ -35,7 +37,7 @@ export interface PlanFacts {
   project: Project | undefined;
   git: GitFacts;
   /** The approved commit's migrations (`apps/server/drizzle/`), or null when unreadable. */
-  branchMigrations: string[] | null;
+  branchMigrations: MigrationEntry[] | null;
   kept: HomeNote | null;
   /** The issue's author trust, when the session is on an issue (null: couldn't be checked). */
   issue: IssueTrust | null;
@@ -43,6 +45,8 @@ export interface PlanFacts {
   keychain: boolean;
   /** The credentials option is switched on in the settings. */
   credentialsOption: boolean;
+  /** This computer can show the dialog a start with credentials must be allowed in. */
+  localConfirm: boolean;
 }
 
 export interface PlanOptions {
@@ -122,12 +126,14 @@ export function planOptions(facts: PlanFacts): PlanOptions {
     } else
       kept = yes([
         `Kept from ${facts.kept.at} (${facts.kept.mode === "copy" ? "a copy of your setup" : "an empty home"}).`,
+        "Automatic work from GitHub starts off again for every project. Project modes and automations stay as you left them in the preview: check them before you turn anything on there.",
       ]);
   }
 
   let credentials: ProdPreviewOption;
   const why = credentialsRefusal(facts.session, facts.session.issue ? facts.issue : null);
-  if (!facts.credentialsOption) credentials = no(CREDENTIALS_SETTING_OFF);
+  if (!facts.localConfirm) credentials = no(NO_LOCAL_CONFIRM);
+  else if (!facts.credentialsOption) credentials = no(CREDENTIALS_SETTING_OFF);
   else if (!copy.available) credentials = no("Only with a copy of your setup.");
   else if (!facts.keychain) {
     credentials = no(
@@ -136,6 +142,7 @@ export function planOptions(facts: PlanFacts): PlanOptions {
   } else if (why) credentials = no(why);
   else {
     credentials = yes([
+      "After Allow and start, a dialog on this computer's screen asks again: the preview starts only when you choose Allow there.",
       "Only the built app gets them, when it starts: install and build never do. The app's own code only reads them, but code on this branch can do anything you can, your keychain and your sign-ins included. Anything the preview pushes, comments or opens on GitHub, and any sandbox it makes, is real and under your account.",
     ]);
   }

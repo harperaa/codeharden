@@ -63,9 +63,18 @@ export function previewEnvs(input: {
   preview: Record<string, string>;
   /** An empty GitHub CLI config folder: no `gh` sign-in. */
   emptyGh: string;
+  /**
+   * An empty folder for zsh's startup files (`ZDOTDIR`): a zsh that an install or build script
+   * starts reads its `.zshenv` there, not yours, so nothing your profile exports reaches it. The
+   * steps themselves start with no shell at all (`StepCommand`).
+   */
+  emptyShell: string;
 }): { build: NodeJS.ProcessEnv; start: NodeJS.ProcessEnv } {
   const noCredentials = { ...input.preview, GH_CONFIG_DIR: input.emptyGh };
-  const build = allowlistEnv(input.base, { GH_CONFIG_DIR: input.emptyGh });
+  const build = allowlistEnv(input.base, {
+    GH_CONFIG_DIR: input.emptyGh,
+    ZDOTDIR: input.emptyShell,
+  });
   const start = input.credentials
     ? previewEnv(input.preview, input.base)
     : allowlistEnv(input.base, noCredentials);

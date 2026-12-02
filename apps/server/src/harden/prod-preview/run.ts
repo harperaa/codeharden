@@ -50,14 +50,24 @@ export interface RunSpec {
    * server (your credentials only with the tick).
    */
   envs: { build: NodeJS.ProcessEnv; start: NodeJS.ProcessEnv };
-  /** The commands, by step (the app's own text, with the home and port filled in). */
-  commands: Record<Exclude<ProdPreviewStepName, "home">, string>;
+  /**
+   * The commands, by step: the text shown (the app's own, with the home and port filled in) and
+   * the program and arguments that are started, directly, with no shell, so no shell profile
+   * adds to the step's environment.
+   */
+  commands: Record<Exclude<ProdPreviewStepName, "home">, StepCommand>;
   /** The built CLI's `stop --home <home>`, for a runner left after the server ended. */
-  stopCommand: string;
+  stopCommand: StepCommand;
   /** Make and fill the home; throws with the reason. */
   prepareHome: (log: (line: string) => void) => Promise<void>;
   /** After it answers: why it must not keep running (a copy it couldn't read), or null. */
   verify: (base: string, token: string) => Promise<string | null>;
+}
+
+/** One step's command: as shown, and as started (no shell). */
+export interface StepCommand {
+  text: string;
+  argv: { file: string; args: string[] };
 }
 
 const POSIX_QUOTE = /'/g;
@@ -87,7 +97,7 @@ export class ProdPreviewRun {
     this.startedAt = deps.now();
     this.steps = STEPS.map((name) => ({
       name,
-      command: name === "home" ? homeText(spec.homeMode) : spec.commands[name],
+      command: name === "home" ? homeText(spec.homeMode) : spec.commands[name].text,
       status: "waiting",
       startedAt: null,
       endedAt: null,
@@ -190,8 +200,8 @@ export class ProdPreviewRun {
   }
 
   /** Run a command to its end; its exit code (null when it couldn't start or was ended). */
-  private async runToEnd(command: string): Promise<number | null> {
-    this.note(`$ ${command}`);
+  private async runToEnd(command: StepCommand): Promise<number | null> {
+    this.note(`$ ${command.text}`);
     const proc = this.spawn(command, this.spec.envs.build);
     const exit = await proc.exited;
     // Whatever it left running in its group ends with it.
@@ -201,9 +211,10 @@ export class ProdPreviewRun {
     return exit.error ? null : exit.code;
   }
 
-  private spawn(command: string, env: NodeJS.ProcessEnv): PreviewProcess {
+  private spawn(command: StepCommand, env: NodeJS.ProcessEnv): PreviewProcess {
     const proc = this.deps.spawn({
-      command,
+      command: command.text,
+      argv: command.argv,
       cwd: this.spec.cwd,
       env,
       onOutput: (text) => this.output(text),
@@ -215,7 +226,7 @@ export class ProdPreviewRun {
   private async launch(): Promise<void> {
     this.mark("start", "running");
     this.status = "starting";
-    this.note(`$ ${this.spec.commands.start}`);
+    this.note(`$ ${this.spec.commands.start.text}`);
     const proc = this.spawn(this.spec.commands.start, this.spec.envs.start);
     let exited = false;
     void proc.exited.then((exit) => {

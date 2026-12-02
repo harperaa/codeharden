@@ -9,13 +9,14 @@ import { Id, Timestamp } from "./common";
 /**
  * The marker a commit carries when its server honours the preview variables below. The service
  * looks for this exact text in the approved commit's copy of this file before it builds: a commit
- * without it is refused, since its build would read the keychain whatever it is told, or poll
- * GitHub and wake project managers for the projects it copied.
+ * without it is refused, since its build would read the keychain whatever it is told, poll GitHub
+ * and wake project managers for the projects it copied, or let its agents reach the starting
+ * app's home unasked.
  */
-export const HARDEN_PROD_PREVIEW_PROTOCOL = 3;
+export const HARDEN_PROD_PREVIEW_PROTOCOL = 4;
 
 /** The marker's text as it appears in this file; what the service looks for. */
-export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 3;";
+export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 4;";
 
 /** Where the marker lives, relative to a checkout of the workspace. */
 export const HARDEN_PROD_PREVIEW_MARKER_FILE = "packages/contracts/src/harden-prod-preview.ts";
@@ -49,6 +50,14 @@ export const HARDEN_PREVIEW_ID_ENV = "CODEDEN_HARDEN_PREVIEW_ID";
 export const HARDEN_PREVIEW_HOME_ENV = "CODEDEN_HARDEN_PREVIEW_HOME";
 
 /**
+ * The home of the app that started the preview (the installed app's). The preview's approval
+ * guard covers it as it covers the preview's own home, so an agent in the preview is asked about
+ * before it reads or writes anything there (its install token, runner lock, database), at every
+ * level. The preview's own home is inside it; the preview's sessions' worktrees stay theirs.
+ */
+export const HARDEN_PREVIEW_APP_HOME_ENV = "CODEDEN_HARDEN_PREVIEW_APP_HOME";
+
+/**
  * Inside a prod preview (`GET /api/harden/prod-preview/instance`): whether this server is one,
  * and for each project whether automatic work from GitHub is on there. Off for every project
  * until a person switches it on in the preview: while off, the preview doesn't poll the project's
@@ -68,11 +77,25 @@ export type SetProdPreviewProjectRequest = z.infer<typeof SetProdPreviewProjectR
 /**
  * Files a branch may not change without the second, named acknowledgement before it runs with
  * your credentials, besides the project's protected paths and the always-protected ones: what
- * handles credentials, and what decides which code installs and runs (dependencies, lockfiles,
- * package manager settings).
+ * handles credentials, what keeps a preview's agents away from the installed app (the approval
+ * guard and what feeds it), and what decides which code installs, builds and runs (dependencies,
+ * lockfiles, package manager settings, build tools' configuration and scripts).
  */
 export const PROD_PREVIEW_SENSITIVE_GLOBS = [
   "**/package.json",
+  "**/tsconfig*.json",
+  "**/*.config.ts",
+  "**/*.config.mts",
+  "**/*.config.cts",
+  "**/*.config.js",
+  "**/*.config.mjs",
+  "**/*.config.cjs",
+  "scripts/**",
+  "apps/*/scripts/**",
+  "packages/*/scripts/**",
+  "packages/providers/src/policy/**",
+  "apps/server/src/services/sessions/launcher.ts",
+  "apps/server/src/services/secure-foundation/quiet.ts",
   "**/pnpm-lock.yaml",
   "**/package-lock.json",
   "**/npm-shrinkwrap.json",

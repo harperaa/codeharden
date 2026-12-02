@@ -9,6 +9,11 @@ export interface GitFacts {
   baseFrom: "remote" | "local" | null;
   /** Files the head commit changes from the base commit. Null: unknown. */
   changed: string[] | null;
+  /**
+   * At a start: the base commit the request named is neither the base branch's commit read now
+   * nor one before it, so it isn't one the app would have shown. The start is refused.
+   */
+  baseRefused: boolean;
 }
 
 const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
@@ -63,8 +68,10 @@ async function baseCommit(
 /**
  * Read the worktree's branch and head commit, and what that commit changes from the base branch,
  * with git (nothing is changed but, when needed, fetching the base commit by id). `pinnedBase` is
- * the base commit the dialog showed: a start counts from it, not from wherever the branch is now.
- * Uncommitted work isn't part of the build, so it isn't counted.
+ * the base commit a start's request names (the one the dialog showed): the changes are counted
+ * from it, so the base branch moving on can't hide them, but only when it is the base branch's
+ * commit read again now, or one before it. Any other commit (the head itself, say) refuses the
+ * start (`baseRefused`). Uncommitted work isn't part of the build, so it isn't counted.
  */
 export async function gitFacts(
   exec: Exec,
@@ -78,13 +85,35 @@ export async function gitFacts(
   const head = headRes.code === 0 && SHA.test(headRes.stdout.trim()) ? headRes.stdout.trim() : null;
   const branchRes = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
   const branch = branchRes.code === 0 ? branchRes.stdout.trim() || null : null;
-  const unknown = { branch, head, baseCommit: null, baseFrom: null, changed: null };
+  const unknown = {
+    branch,
+    head,
+    baseCommit: null,
+    baseFrom: null,
+    changed: null,
+    baseRefused: false,
+  };
   const name = plainBranch(defaultBranch);
   if (!head || !name) return unknown;
-  const base =
-    pinnedBase && SHA.test(pinnedBase)
-      ? { sha: pinnedBase, from: null }
-      : await baseCommit(git, name);
+  const read = await baseCommit(git, name);
+  let base = read;
+  if (pinnedBase !== null) {
+    const known = read !== null && SHA.test(pinnedBase);
+    const before =
+      known &&
+      (pinnedBase === read.sha ||
+        (
+          await git([
+            "merge-base",
+            "--is-ancestor",
+            "--end-of-options",
+            `${pinnedBase}^{commit}`,
+            read.sha,
+          ])
+        ).code === 0);
+    if (!before) return { ...unknown, baseRefused: true };
+    base = { sha: pinnedBase, from: read.from };
+  }
   if (!base) return unknown;
   // No rename detection: a file moved out of a protected path is listed under both names.
   const diff = await git([
@@ -104,5 +133,6 @@ export async function gitFacts(
     baseCommit: base.sha,
     baseFrom: base.from,
     changed: [...new Set(names)].sort(),
+    baseRefused: false,
   };
 }

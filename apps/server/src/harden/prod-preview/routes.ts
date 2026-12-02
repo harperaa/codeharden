@@ -18,6 +18,7 @@ import type { AppServices } from "../../services/container";
 import { conflict, forbidden } from "../../services/errors";
 import { runTool } from "../../services/exec";
 import { isRemoteRunner } from "../../services/runner-port";
+import { localConfirmFor } from "./confirm";
 import { processAlive } from "./home";
 import { previewHome, releasedProjects, setProjectAutomatic } from "./instance";
 import { sweepLeftovers } from "./leftovers";
@@ -46,6 +47,7 @@ export function prodPreviewOf(
     service = new ProdPreviewService({
       appHome: s.paths.home,
       settings: settingsOf(s),
+      confirm: localConfirmFor(process.platform, runTool),
       exec: runTool,
       session: (id) => s.sessionRepo.find(id)?.session,
       project: (id) => s.projects.get(id),
@@ -112,12 +114,9 @@ export function hardenProdPreviewRoutes(s: AppServices) {
       return c.json<ProdPreviewInstance>(instanceView(s, false));
     })
     .get("/settings", (c) => c.json<ProdPreviewSettings>(settingsOf(s).get()))
-    .put("/settings", jsonBody(ProdPreviewSettings), (c) => {
-      if (isRemoteRequest(c)) {
-        throw forbidden("This is set on the computer running the app.", "this_computer_only");
-      }
-      return c.json<ProdPreviewSettings>(settingsOf(s).set(c.req.valid("json")));
-    })
+    .put("/settings", jsonBody(ProdPreviewSettings), async (c) =>
+      c.json<ProdPreviewSettings>(await pp().setSettings(c.req.valid("json"), isRemoteRequest(c))),
+    )
     .get("/sessions/:id", (c) =>
       c.json<ProdPreviewState>(pp().state(c.req.param("id"), isRemoteRequest(c))),
     )

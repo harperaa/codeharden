@@ -6,7 +6,8 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type RunningServer, startServer } from "../src";
 import { hardenPreviewHolds, PREVIEW_PROJECTS_FILE } from "../src/harden/prod-preview/instance";
-import { hardenProdPreviewRoutes } from "../src/harden/prod-preview/routes";
+import { hardenProdPreviewRoutes, prodPreviewOf } from "../src/harden/prod-preview/routes";
+import { PROD_PREVIEW_SETTINGS_FILE } from "../src/harden/prod-preview/settings";
 import { errorResponse } from "../src/routes/validate";
 import { MemorySecretStore } from "../src/services/secrets";
 import { removeTree } from "./support/remove-tree";
@@ -80,6 +81,30 @@ function becomePreview(): string {
   vi.stubEnv("CODEDEN_HARDEN_PREVIEW_HOME", previewHome);
   return previewHome;
 }
+
+describe("the credentials option", () => {
+  it("is switched on only when the person allows it on the screen, whoever sends the request", async () => {
+    let answer = false;
+    const confirm = vi.fn(async () => answer);
+    prodPreviewOf(server.services, { confirm });
+    // A request with the app's token is all a script needs; the dialog's answer is what counts.
+    const refused = await call("PUT", "/settings", { credentialsOption: true });
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ error: { code: "prod_preview_not_confirmed" } });
+    expect((await call("GET", "/settings")).body).toEqual({ credentialsOption: false });
+    expect(existsSync(join(server.services.paths.home, PROD_PREVIEW_SETTINGS_FILE))).toBe(false);
+
+    expect((await call("PUT", "/settings", { credentialsOption: true }, PHONE)).status).toBe(403);
+    expect(confirm).toHaveBeenCalledTimes(1);
+
+    answer = true;
+    const allowed = await call("PUT", "/settings", { credentialsOption: true });
+    expect(allowed.body).toEqual({ credentialsOption: true });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect((await call("PUT", "/settings", { credentialsOption: false })).status).toBe(200);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("the preview's own projects", () => {
   it("are nothing to set in an ordinary app", async () => {

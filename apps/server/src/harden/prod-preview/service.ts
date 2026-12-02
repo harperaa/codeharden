@@ -4,6 +4,7 @@ import {
   PROD_PREVIEW_PORTS,
   type ProdPreviewList,
   type ProdPreviewPlan,
+  type ProdPreviewSettings,
   type ProdPreviewState,
   type Project,
   type Session,
@@ -12,6 +13,12 @@ import {
 import { conflict, forbidden, notFound } from "../../services/errors";
 import { isHardenWorkspace } from "../../services/harden/checkout";
 import { commitRefusal, migrationsAtCommit } from "./commit-facts";
+import {
+  CREDENTIALS_OPTION_REQUEST,
+  credentialsStartRequest,
+  type LocalConfirm,
+  NO_LOCAL_CONFIRM,
+} from "./confirm";
 import {
   credentialsStartRefusal,
   type IssueTrust,
@@ -28,7 +35,12 @@ import type { ProdPreviewSettingsStore } from "./settings";
 
 export interface ProdPreviewDeps extends MakeRunDeps {
   /** Whether the credentials option is offered at all (off by default). */
-  settings: Pick<ProdPreviewSettingsStore, "get">;
+  settings: Pick<ProdPreviewSettingsStore, "get" | "set">;
+  /**
+   * The dialog on this computer's screen that switching the credentials option on and every start
+   * with credentials must be allowed in (`confirm.ts`); null where there is none.
+   */
+  confirm: LocalConfirm | null;
   session: (id: string) => Session | undefined;
   project: (id: string) => Project | undefined;
   sandboxed: (sessionId: string) => boolean;
@@ -169,6 +181,7 @@ export class ProdPreviewService {
       issue,
       keychain: this.deps.keychain(),
       credentialsOption: this.deps.settings.get().credentialsOption,
+      localConfirm: this.deps.confirm !== null,
     });
     return { project, git, options, previewDir, commit };
   }
@@ -249,6 +262,12 @@ export class ProdPreviewService {
       throw conflict("It is running already.", "prod_preview_running");
     }
     const { git, options, previewDir, commit } = await this.facts(session, req.baseCommit);
+    if (git.baseRefused) {
+      throw conflict(
+        "The base commit in this start isn't the base branch's commit, or one before it. Look again before starting.",
+        "prod_preview_base",
+      );
+    }
     if (!git.head || git.head !== req.head) {
       throw conflict(
         "The branch moved since the dialog showed it. Look again before starting.",
@@ -283,6 +302,13 @@ export class ProdPreviewService {
       throw conflict("No port is free for a prod preview (43300-43349).", "prod_preview_port");
     }
     if (req.credentials) {
+      const ask = credentialsStartRequest(git, options.protectedChanged);
+      if (!(await this.deps.confirm?.(ask))) {
+        throw forbidden(
+          "Not started: running it with your credentials wasn't allowed in the dialog on this computer's screen.",
+          "prod_preview_not_confirmed",
+        );
+      }
       const recorded = recordCredentialsStart(this.deps.record, sessionId, {
         event: "credentials_start",
         at: new Date(this.deps.now()).toISOString(),
@@ -303,6 +329,26 @@ export class ProdPreviewService {
     this.runs.set(sessionId, run);
     run.begin();
     return this.state(sessionId, remote);
+  }
+
+  /**
+   * Change the setting (this computer only). Switching the credentials option on must also be
+   * allowed in the dialog on this computer's screen; switching it off needn't.
+   */
+  async setSettings(next: ProdPreviewSettings, remote: boolean): Promise<ProdPreviewSettings> {
+    if (remote) {
+      throw forbidden("This is set on the computer running the app.", "this_computer_only");
+    }
+    if (next.credentialsOption && !this.deps.settings.get().credentialsOption) {
+      if (!this.deps.confirm) throw conflict(NO_LOCAL_CONFIRM, "prod_preview_no_confirm");
+      if (!(await this.deps.confirm(CREDENTIALS_OPTION_REQUEST))) {
+        throw forbidden(
+          "Not switched on: it wasn't allowed in the dialog on this computer's screen.",
+          "prod_preview_not_confirmed",
+        );
+      }
+    }
+    return this.deps.settings.set(next);
   }
 
   /** Stop it; delete its home when asked, and always when it had your credentials. */
