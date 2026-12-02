@@ -25,18 +25,25 @@ function formatter(
   kind: string,
   options: Intl.DateTimeFormatOptions,
 ): Intl.DateTimeFormat {
-  const key = `${locale ?? ""}|${timeZone ?? ""}|${kind}`;
+  // A formatter keeps the zone it was made in: key it by the zone in effect now, so a viewer who
+  // changes the system's time zone gets new ones.
+  const zone = timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const key = `${locale ?? ""}|${zone}|${kind}`;
   let f = formatters.get(key);
   if (!f) {
-    f = new Intl.DateTimeFormat(locale, { ...options, timeZone });
+    f = new Intl.DateTimeFormat(locale, { ...options, timeZone: zone });
     formatters.set(key, f);
   }
   return f;
 }
 
-/** The calendar day of `ms` in the zone, as a day count (UTC midnight of that date / one day). */
-function dayNumber(ms: number, zone: TimeZoneOptions): { day: number; year: number } {
-  const parts = formatter(zone, "ymd", {
+/**
+ * The calendar day of `ms` in the zone, as a day count (UTC midnight of that date / one day).
+ * Read with a fixed locale, Gregorian calendar and Latin digits, whatever the viewer's locale
+ * writes, so the numbers always parse.
+ */
+function dayNumber(ms: number, { timeZone }: TimeZoneOptions): { day: number; year: number } {
+  const parts = formatter({ locale: "en-US-u-ca-gregory-nu-latn", timeZone }, "ymd", {
     year: "numeric",
     month: "numeric",
     day: "numeric",
