@@ -454,6 +454,11 @@ const CALL_SITES = [
   ["apps/server/src/services/dev-preview/process.ts", "the server's previews run through the shared engine", holds('} from "@codeden/providers";'), "spawnPreview", "stopFamily"],
   ["apps/web/src/components/thread/thread-view.tsx", "the dev preview bar under a thread's header", /<DevPreviewBar session=\{session\} \/>/],
   ["apps/web/src/components/thread/thread-view.tsx", "a session's composer, disabled with the reason when it continues elsewhere, is being handed over or is held by a security notice", holds("<HardenComposerLock session={session}>"), holds("</HardenComposerLock>")],
+  // --- timestamps on a conversation's messages and turns (components/harden/message-time/)
+  ["apps/web/src/components/thread/timeline-row.tsx", "the time under a user's message, at the left end of a finished turn's line (with the unseen copy at its right end that keeps the summary centred) and beside a running turn's Working", holds("<UserMessageTime at={row.createdAt}>"), holds("<TurnLine turn={row.turn}>"), holds("<TurnEndTime turn={turn} />"), holds("<TurnEndTime turn={turn} spacer />"), holds("<TurnStartedTime startedAt={startedAt} />")],
+  ["apps/web/src/lib/transcript/reducer.ts", "an item keeps the time its event was stored, from the snapshot and from live events", holds("createdAt?: string;"), holds("createdAt: r.createdAt,"), holds("createdAt: existing?.createdAt ?? ts")],
+  ["apps/web/src/lib/transcript/apply-transcript.ts", "an item from a session watch keeps its stored time", holds("createdAt: r.createdAt,")],
+  ["apps/web/src/lib/transcript/timeline.ts", "a user's message row carries its item's stored time", holds('type: "user"; item: ItemOf<"user_message">; createdAt?: string'), holds("createdAt: entry.createdAt")],
   ["apps/web/src/components/orchestration/role-chat.tsx", "the dev preview bar on a PM thread that hasn't started", /<DevPreviewPmBar projectId=\{role === "pm" \? projectId : null\} \/>/],
   ["apps/web/src/routes/project.tsx", "the dev preview section of a project's settings", /<DevPreviewProjectSettings project=\{project\} \/>/],
   ["apps/web/src/routes/settings.tsx", "the dev preview limits in the app's settings", /render: \(\) => <DevPreviewLimitsSettings \/>/],

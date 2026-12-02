@@ -46,6 +46,7 @@ export interface CloudRegistryOptions {
 async function vercelDriver(
   opts: CloudRegistryOptions,
   region: () => string | null,
+  statedPlan: () => string | null,
 ): Promise<CloudSandboxDriver> {
   const [{ VercelSandboxDriver, vercelRoot }, { vercelSdkClients }, { vercelDriverSeam: seam }] =
     await Promise.all([
@@ -68,6 +69,7 @@ async function vercelDriver(
       }),
     snapshots: opts.snapshots ?? none,
     region,
+    statedPlan,
     sleep: seam.sleep ?? undefined,
     recipe: seam.recipe ?? undefined,
     bundle: seam.bundle ?? undefined,
@@ -115,7 +117,11 @@ export async function loadCloudBackends(opts: CloudRegistryOptions): Promise<Clo
   if (!opts.fake || vercelDriverSeam.load) {
     try {
       let made: CloudSandboxDriver | null = null;
-      made = await vercelDriver(opts, () => (made && settings ? settings(made).region : null));
+      made = await vercelDriver(
+        opts,
+        () => (made && settings ? settings(made).region : null),
+        () => (made && settings ? (settings(made).statedPlan ?? null) : null),
+      );
       drivers.push(made);
     } catch (error) {
       opts.log?.(`sandboxes: the Vercel backend couldn't be loaded: ${errorMessage(error)}`);

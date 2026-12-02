@@ -100,7 +100,7 @@ export function lineParts(line: HardenComputeLine): string | null {
   ].filter(Boolean);
   if (parts.length === 0) return null;
   const transfer = line.transferUsd
-    ? ". Data transfer is counted at the region's rate unless the backend's test on Settings › Sandboxes read a plan that includes it"
+    ? ". Data transfer is counted at the region's rate unless the backend's plan, read by its test or stated by you on Settings › Sandboxes, includes it"
     : "";
   return `Includes ${parts.join(" and ")}${transfer}`;
 }

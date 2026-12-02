@@ -90,7 +90,9 @@ export class BackendReadiness {
     const kept = test === "now" ? undefined : this.tests.get(backend.id);
     const status = kept?.status ?? (await this.check(backend));
     const testedAt = kept?.at ?? this.tests.get(backend.id)?.at ?? null;
-    return { backend: backend.id, state: stateOf(status), status, testedAt };
+    // The account's plan, where it matters: read at that check, or stated on the card.
+    const plan = backend.driver.plan?.() ?? null;
+    return { backend: backend.id, state: stateOf(status), status, testedAt, plan };
   }
 
   /** Forget the last check, after its settings or credentials changed. */

@@ -1,5 +1,11 @@
 import { CircleSlash, OctagonX } from "lucide-react";
 import { useEffect, useState } from "react";
+import {
+  TurnEndTime,
+  TurnLine,
+  TurnStartedTime,
+  UserMessageTime,
+} from "@/components/harden/message-time/message-time";
 import { useTurnCostText } from "@/components/usage/session-cost";
 import { duration, plural } from "@/lib/format";
 import { checkRunOf } from "@/lib/transcript/checks";
@@ -35,6 +41,7 @@ function Working({ startedAt }: { startedAt: string }) {
       </span>
       <span className="text-shine">Working</span>
       <span className="tabular-nums">{duration(Math.max(0, now - Date.parse(startedAt)))}</span>
+      <TurnStartedTime startedAt={startedAt} />
     </div>
   );
 }
@@ -55,6 +62,7 @@ function TurnFooter({
   if (cost) parts.push(cost);
   return (
     <div className="group relative flex items-center gap-3 py-1 text-3xs text-muted-foreground/70">
+      <TurnEndTime turn={turn} />
       <div className="h-px flex-1 bg-border/70" />
       {turn.status === "failed" ? (
         <span className="flex items-center gap-1 text-status-failed">
@@ -70,6 +78,7 @@ function TurnFooter({
         <span>{parts.join(" · ") || "Done"}</span>
       )}
       <div className="h-px flex-1 bg-border/70" />
+      <TurnEndTime turn={turn} spacer />
       <ForkFromHere sessionId={sessionId} row={row} />
     </div>
   );
@@ -87,7 +96,11 @@ export function TimelineRowView({
 }) {
   switch (row.type) {
     case "user":
-      return <UserMessage item={row.item} />;
+      return (
+        <UserMessageTime at={row.createdAt}>
+          <UserMessage item={row.item} />
+        </UserMessageTime>
+      );
     case "assistant":
       return <AssistantMessage item={row.item} streaming={row.streaming} />;
     case "work":
@@ -104,7 +117,11 @@ export function TimelineRowView({
     case "working":
       return <Working startedAt={row.turn.startedAt} />;
     case "turn-end":
-      return <TurnFooter row={row} sessionId={sessionId} />;
+      return (
+        <TurnLine turn={row.turn}>
+          <TurnFooter row={row} sessionId={sessionId} />
+        </TurnLine>
+      );
     case "card": {
       const item = row.item;
       switch (item.kind) {

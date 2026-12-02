@@ -1,5 +1,34 @@
 # CodeHarden releases
 
+## 2026.1201.1935 — 2026-12-01 19:35
+
+### codeharden
+- docs: recapture six product screenshots from the current build
+- fix(harden): message times key formatters by the zone in effect and read the day in Latin digits
+- fix(sandboxes): let a person state the Vercel plan when it can't be read
+- feat(harden): timestamps on a conversation's messages and turns
+- fix(sandboxes): refuse a team or project change while a runner image is being prepared
+- fix(server): count a sandbox run once and show compute apart from tokens
+- feat(sandboxes): guided Vercel setup, required and optional panels, and a guarded project change
+- fix(harden): What's new keeps a version's own changelog notes when there is no list
+- feat(harden): What's new lists every release since the running one
+- fix(web): capture a token only once nothing more of it can follow
+- fix(server): Vercel sandbox runner that starts after the first link, and say why a start failed
+- fix(contracts): read a wrapped token through CR CR LF; docs and changelog for the captured token
+- fix(web): read the setup-token from the sign-in terminal and tidy pasted tokens
+- docs(readme): side-by-side images as Markdown tables, so the npm README gets absolute image links
+- fix(server): name a checkout's version, keep installed packages out of checkout detection, wrap the served-by line
+- docs: CodeHarden images under the headings they illustrate
+- docs(readme): each section's own image, the dark factory's pipeline under the dark factory
+- docs: CodeHarden screenshots from demo data for the README and docs pages
+- fix(desktop): ship the runner bundle so the desktop app can prepare Vercel sandboxes
+- fix(harden): setup-fork reads every page of the release environment's secret names
+- feat(harden): a release code on the desktop installers' approval
+- docs: say what leaves the computer in the README's privacy lines
+- fix(desktop): the quit watchdog ends an app whose shutdown hangs after Electron closed its handles
+- docs: README says where a cloud session's code goes, and that the stops can be changed
+- docs: README with product images, cloud sandboxes and the Dashboard
+
 ## 2026.1201.1514 — 2026-12-01 15:14
 
 ### codeharden

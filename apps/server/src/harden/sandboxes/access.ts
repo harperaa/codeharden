@@ -39,6 +39,11 @@ export function loosenedSettings(
     const was = before.backend(id);
     const label = labelOf(id);
     if (settings.enabled && !was.enabled) found.push(`turning ${label} on`);
+    // A stated plan changes what is counted (data transfer) and how long a run may last, as a
+    // read one would: stating or changing it is this computer's; clearing it isn't.
+    if (settings.statedPlan && settings.statedPlan !== (was.statedPlan ?? null)) {
+      found.push(`stating ${label}'s plan`);
+    }
     if (settings.network === "open" && was.network !== "open") {
       found.push(`opening ${label}'s network`);
     }

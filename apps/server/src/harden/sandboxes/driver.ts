@@ -1,4 +1,5 @@
 import type {
+  CloudAccountPlan,
   CloudBackendId,
   CloudBackendStatus,
   CloudCapabilities,
@@ -178,6 +179,11 @@ export interface CloudSandboxDriver {
    * table's. A plan it can't tell is priced at the charged rate, never at zero.
    */
   transferGbUsd?(region: string | null): number | null;
+  /**
+   * The account's plan, where it changes what is counted or allowed: read at the last check,
+   * stated by a person, or neither (`CloudAccountPlan`). Absent: the plan doesn't matter here.
+   */
+  plan?(): CloudAccountPlan;
   /**
    * The snapshots it stores for this install's sandboxes (`sandboxes`, their names) and runner
    * images, with their sizes: snapshot storage is billed (review of C7, I3).
