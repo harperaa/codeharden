@@ -58,13 +58,23 @@ export function withoutPrefix(value: string): string {
   return out;
 }
 
-/** `value` with the trailing dots and spaces Windows drops from each part (not `.` or `..`). */
-function withoutTrailing(value: string): string {
+/**
+ * `part` without the dots and spaces Windows drops from its end (not `.` or `..`). Scanned from
+ * the end once: a pattern like `[. ]+$` starts over at every dot or space that isn't the end,
+ * which takes time with the square of the part's length.
+ */
+function trimmedPart(part: string): string {
+  if (part === "." || part === "..") return part;
+  let end = part.length;
+  while (end > 0 && (part[end - 1] === "." || part[end - 1] === " ")) end -= 1;
+  return part.slice(0, end);
+}
+
+/** `value` with the trailing dots and spaces Windows drops from each part. */
+export function withoutTrailing(value: string): string {
   return value
     .split(/([\\/])/)
-    .map((part) =>
-      part === "." || part === ".." || /^[\\/]$/.test(part) ? part : part.replace(/[. ]+$/, ""),
-    )
+    .map((part) => (part === "\\" || part === "/" ? part : trimmedPart(part)))
     .join("");
 }
 

@@ -133,14 +133,51 @@ export const TOO_INVOLVED: RiskAssessment = {
   always: true,
 };
 
+/**
+ * The longest path (or pattern) a file tool's judgement reads (`judgedFile`), in characters; a
+ * longer one asks (`PATH_TOO_LONG`). Windows' own limit for a path is 32,767.
+ */
+export const MAX_PATH_CHARS = MAX_COMMAND_CHARS;
+
+/** A verdict with the weight of CodeDen's own files: every level asks, read-only sessions refuse. */
+export const homeAsk = (reason: string): RiskAssessment => ({
+  risky: true,
+  action: "outside_worktree",
+  reason,
+  codeden: true,
+});
+
+/** The verdict on a file tool's path longer than `MAX_PATH_CHARS`. */
+export const PATH_TOO_LONG = homeAsk("Names a path too long to check");
+
+/** The verdict on a file tool's path that takes too much reading, or that couldn't be read. */
+export const PATH_TOO_INVOLVED = homeAsk("Names a path too involved to check");
+
+/**
+ * The verdict on a command cut short after an extra reading found the app's home in it: its
+ * verdict on the home's files may have been lost with the rest of the reading, so it keeps that
+ * weight.
+ */
+export const TOO_INVOLVED_HOME = homeAsk(
+  "Runs a command too involved to check, which reaches CodeDen's own files",
+);
+
 class WorkLimit extends Error {}
 let spent = 0;
 let depth = 0;
 let judgement = 0;
-/** The judgement stopped before it was finished: the work limit, too deep, or a reading gave up. */
+/** The judgement stopped before it was finished: the work limit, or too deep. */
 let cutShort = false;
 /** The judgement is being read again without the extra readings (`bounded`). */
 let plain = false;
+/** A judgement collects what the extra readings add (`bounded` for a command, `judgedFile`). */
+let collecting = false;
+/** The moved-folder reading gave up on a command with too many folders. */
+let gaveUp = false;
+/** An extra reading found the app's home. */
+let matched = false;
+/** Why an extra reading couldn't be finished, the first time one couldn't. */
+let unfinished: string | undefined;
 
 /**
  * True while a command is read again without the extra readings of `../harden/` that compare the
@@ -150,34 +187,64 @@ export function plainReading(): boolean {
   return plain;
 }
 
-/** Called by an extra reading that stops before it is finished and asks instead (`bounded`). */
-export function extraReadingGaveUp(): void {
-  if (depth > 0) cutShort = true;
+/**
+ * Called by the moved-folder reading when it gives up on a command (too many folders): the
+ * command's verdict is then at least `TOO_INVOLVED`, after every other reading had its say.
+ * False when no judgement collects it (the caller then asks itself).
+ */
+export function extraReadingGaveUp(): boolean {
+  if (!collecting || depth === 0) return false;
+  gaveUp = true;
+  return true;
 }
-
-/** An extra reading found the app's home in this judgement (`bounded`). */
-let matched = false;
 
 /** Called by an extra reading that finds the app's home (`bounded`). */
 export function extraReadingMatched(): void {
-  if (depth > 0) matched = true;
+  if (collecting) matched = true;
 }
 
 /**
- * The verdict on a command cut short after an extra reading found the app's home in it: its
- * verdict on the home's files may have been lost with the rest of the reading, so it keeps that
- * weight (every level asks, read-only sessions are refused).
+ * Called by an extra reading that can't be finished: the judgement then asks with the weight of
+ * CodeDen's own files and `reason`. False when no judgement collects it (the caller then asks
+ * itself, by finding the home).
  */
-export const TOO_INVOLVED_HOME: RiskAssessment = {
-  ...TOO_INVOLVED,
-  reason: "Runs a command too involved to check, which reaches CodeDen's own files",
-  codeden: true,
-};
+export function extraReadingUnfinished(reason: string): boolean {
+  if (!collecting || depth === 0) return false;
+  unfinished ??= reason;
+  return true;
+}
 
 /**
- * The judgement `bounded` is making now, a number no other judgement has; undefined outside one
- * (a file read, write or search is judged without `bounded`). What a check finds on disk is kept
- * for one judgement at most (`../harden/file-system-names`).
+ * `run`, one of the extra readings of `../harden/`, with any error it throws turned into
+ * `onError()`: so a reading that fails asks, and never ends the judgement with an error. Within a
+ * judgement the work limit still stops it (`bounded`, `judgedFile`); outside one it has a work
+ * limit of its own.
+ */
+export function extraReading<T>(run: () => T, onError: () => T): T {
+  if (depth > 0) {
+    try {
+      return run();
+    } catch (error) {
+      if (error instanceof WorkLimit) throw error;
+      return onError();
+    }
+  }
+  spent = 0;
+  judgement += 1;
+  depth += 1;
+  try {
+    return run();
+  } catch {
+    return onError();
+  } finally {
+    depth -= 1;
+  }
+}
+
+/**
+ * The judgement being made now (`bounded`, `judgedFile`, or an extra reading outside them), a
+ * number no other judgement has; undefined outside one. What a check finds on disk is kept for
+ * one judgement at most (`../harden/file-system-names`).
  */
 export function currentJudgement(): number | undefined {
   return depth > 0 ? judgement : undefined;
@@ -200,36 +267,59 @@ export function spend(chars: number): void {
   }
 }
 
+function start(collect: boolean): void {
+  spent = 0;
+  judgement += 1;
+  cutShort = false;
+  gaveUp = false;
+  matched = false;
+  unfinished = undefined;
+  collecting = collect;
+}
+
+/** What the extra readings add to the judgement's verdict. */
+function added(): RiskAssessment[] {
+  const out: RiskAssessment[] = [];
+  if (gaveUp) out.push(TOO_INVOLVED);
+  if (unfinished !== undefined) out.push(homeAsk(unfinished));
+  return out;
+}
+
 /**
  * Run one judgement of a command within the work limit: `otherwise` when it reads more than
  * `MAX_WORK_CHARS`, or nests so deep that the reader runs out of stack. Any other error is the
  * caller's, as before.
  *
- * A command's verdict (`otherwise` is `TOO_INVOLVED`) that was cut short is read once more without
- * the extra readings (`plainReading`), with the work limit afresh, and the more severe of the two
- * is the verdict: the extra readings' own work, or one of them giving up, never hides what the
- * reading without them finds (a path in the app's home weighs more than `TOO_INVOLVED`). When an
- * extra reading had found the home before the judgement was cut short, the verdict keeps the
- * home's weight too (`TOO_INVOLVED_HOME`), as what it found can't be told from what was lost.
+ * For a command's verdict (`otherwise` is `TOO_INVOLVED`), what the extra readings add counts
+ * too: `TOO_INVOLVED` when one gave up, and an ask with the home's weight when one couldn't be
+ * finished. One that was cut short is read once more without the extra readings
+ * (`plainReading`), with the work limit afresh, and the more severe of the two is the verdict:
+ * the extra readings' own work never hides what the reading without them finds (a path in the
+ * app's home weighs more than `TOO_INVOLVED`). When an extra reading had found the home before
+ * the judgement was cut short, the verdict keeps the home's weight too (`TOO_INVOLVED_HOME`), as
+ * what it found can't be told from what was lost.
  */
 export function bounded<T>(run: () => T, otherwise: T): T {
   if (depth > 0) return within(run, otherwise);
-  spent = 0;
-  judgement += 1;
-  cutShort = false;
-  matched = false;
-  const first = within(run, otherwise);
-  if (!cutShort || plain || otherwise !== TOO_INVOLVED) return first;
-  const found = matched;
-  spent = 0;
-  plain = true;
+  start(otherwise === TOO_INVOLVED);
   try {
-    const again = within(run, otherwise);
-    const risks = [first as RiskAssessment, again as RiskAssessment];
-    if (found) risks.push(TOO_INVOLVED_HOME);
+    const first = within(run, otherwise);
+    if (!collecting) return first;
+    const risks = [first as RiskAssessment, ...added()];
+    if (cutShort) {
+      const found = matched;
+      spent = 0;
+      plain = true;
+      try {
+        risks.push(within(run, otherwise) as RiskAssessment);
+      } finally {
+        plain = false;
+      }
+      if (found) risks.push(TOO_INVOLVED_HOME);
+    }
     return mostSevere(risks) as T;
   } finally {
-    plain = false;
+    collecting = false;
   }
 }
 
@@ -242,8 +332,88 @@ function within<T>(run: () => T, otherwise: T): T {
       cutShort = true;
       return otherwise;
     }
+    if (tooLargePattern(error)) {
+      if (collecting) unfinished ??= PATTERN_TOO_LARGE;
+      cutShort = true;
+      return otherwise;
+    }
     throw error;
   } finally {
     depth -= 1;
+  }
+}
+
+/** The reason when a path's wildcards make a pattern too large to build. */
+const PATTERN_TOO_LARGE = "Names a path with a pattern too large to check";
+
+/**
+ * True for the error a regular expression too large to build throws: a path's wildcards are
+ * turned into one (`./wildcard`), so a long enough path can't be read that way.
+ */
+function tooLargePattern(error: unknown): boolean {
+  return error instanceof SyntaxError && /regular expression/i.test(error.message);
+}
+
+/**
+ * Called where reading on would take more work than a judgement has (`folderBudget`): the
+ * judgement stops and asks with the weight of CodeDen's own files and `reason`, as the reading it
+ * stopped might have found them. Outside a judgement it does nothing.
+ */
+function beyondBudget(reason: string): void {
+  if (depth === 0) return;
+  if (collecting) unfinished ??= reason;
+  cutShort = true;
+  throw new WorkLimit();
+}
+
+/** The most folders one command is judged to run in (`./run-folder`'s `runFolders`). */
+export const MAX_RUN_FOLDERS = 256;
+/** The most words read after the programs of one command that name a folder (`runFolders`). */
+const MAX_FOLDER_WORDS = 1_000_000;
+const TOO_MANY_FOLDERS = "Runs a command that names too many folders to check";
+
+/**
+ * The bound on the folders one command runs in (`./run-folder`'s `runFolders`): each program that
+ * names folders reads the words after it (`words`), and each folder found counts (`folders`, the
+ * number so far). Past either limit the judgement asks (`beyondBudget`): `make -C a -C a …`
+ * repeated reads each word once per `make` and moves along a path that grows, which takes time
+ * with the cube of the command's length.
+ */
+export function folderBudget(): {
+  words: (count: number) => void;
+  folders: (count: number) => void;
+} {
+  let read = 0;
+  return {
+    words: (count) => {
+      read += count;
+      if (read > MAX_FOLDER_WORDS) beyondBudget(TOO_MANY_FOLDERS);
+    },
+    folders: (count) => {
+      if (count > MAX_RUN_FOLDERS) beyondBudget(TOO_MANY_FOLDERS);
+    },
+  };
+}
+
+/**
+ * One judgement of a file tool's path (`inputs`: the paths and patterns it reads), with a length
+ * limit and a work limit of its own: a path longer than `MAX_PATH_CHARS` asks without being read
+ * (`PATH_TOO_LONG`), and one that takes more than `MAX_WORK_CHARS` of reading, or whose reading
+ * fails, asks (`PATH_TOO_INVOLVED`). What the extra readings add counts too (`bounded`). Within
+ * another judgement it is part of that one.
+ */
+export function judgedFile(inputs: readonly string[], run: () => RiskAssessment): RiskAssessment {
+  if (depth > 0) return run();
+  if (inputs.some((input) => input.length > MAX_PATH_CHARS)) return PATH_TOO_LONG;
+  start(true);
+  depth += 1;
+  try {
+    const found = run();
+    return mostSevere([found, ...added()]);
+  } catch (error) {
+    return tooLargePattern(error) ? homeAsk(PATTERN_TOO_LARGE) : PATH_TOO_INVOLVED;
+  } finally {
+    depth -= 1;
+    collecting = false;
   }
 }

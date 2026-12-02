@@ -5,6 +5,7 @@ import {
   receiveMessageOnPort,
   Worker,
 } from "node:worker_threads";
+import { currentJudgement } from "../policy/harden-scan";
 
 /**
  * One look at one path on disk, for the reading by real paths (`./file-system-names`, §11.2).
@@ -14,9 +15,16 @@ import {
  * network mount that stopped answering) would hold up every session. A look is therefore made in
  * a worker thread that the judging thread waits for with a deadline (`Atomics.wait`): a look
  * without an answer in time is `unknown`, which asks, and the worker is given up (a thread stuck
- * in the system stays stuck; the judging thread doesn't). While `MAX_STUCK` workers given up
- * haven't ended, every look is `unknown`; one that ends after all was only slow and stops counting.
+ * in the system stays stuck; the judging thread doesn't). How long the judging thread may wait is
+ * kept by `LookPacing`: the first worker's first answer gets `FIRST_WAIT_MS`, every later look
+ * `WAIT_MS`, and one judgement `JUDGEMENT_WAIT_MS` in all; after a look without an answer no look
+ * is made for a while (`BACKOFF_MS`, doubling), and after `MAX_STALLS` of them none at all until
+ * `QUIET_MS` pass without one (then one look is tried, and another stall pauses again at once).
+ * Every look not made is `unknown`, which asks.
  */
+
+/** Why a look has no answer: no answer in time, looks paused after repeated stalls, or an error. */
+export type NoAnswer = "slow" | "paused" | "failed";
 
 /** What a look found: a link and where it points, something else, or nothing to follow. */
 export type Look =
@@ -26,14 +34,16 @@ export type Look =
   | { kind: "missing" }
   /** Not allowed to look (`EACCES`, `EPERM`): the agent, running as the same user, isn't either. */
   | { kind: "closed" }
-  /** Any other error, or no answer in time. */
-  | { kind: "unknown" };
+  /** No answer (`why`). */
+  | { kind: "unknown"; why: NoAnswer };
 
 /** Looks at a path. */
 export type Looker = (path: string) => Look;
 
 const ENDS = new Set(["ENOENT", "ENOTDIR", "EINVAL"]);
 const CLOSED = new Set(["EACCES", "EPERM"]);
+
+const FAILED: Look = { kind: "unknown", why: "failed" };
 
 /** A look made on this thread. For tests, and the worker's own reference. */
 export function lookHere(path: string): Look {
@@ -44,7 +54,7 @@ export function lookHere(path: string): Look {
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code ?? "";
     if (ENDS.has(code)) return { kind: "missing" };
-    return CLOSED.has(code) ? { kind: "closed" } : { kind: "unknown" };
+    return CLOSED.has(code) ? { kind: "closed" } : FAILED;
   }
 }
 
@@ -64,7 +74,7 @@ function look(path) {
   } catch (error) {
     const code = (error && error.code) || "";
     if (ENDS.has(code)) return { kind: "missing" };
-    return CLOSED.has(code) ? { kind: "closed" } : { kind: "unknown" };
+    return CLOSED.has(code) ? { kind: "closed" } : { kind: "unknown", why: "failed" };
   }
 }
 parentPort.on("message", (path) => {
@@ -74,29 +84,77 @@ parentPort.on("message", (path) => {
 });
 `;
 
-/** How long the judging thread waits for a worker's first answer (it starts first), in ms. */
-const FIRST_WAIT_MS = 5_000;
+/** How long the judging thread waits for the process's first answer (the worker starts first), in ms. */
+export const FIRST_WAIT_MS = 5_000;
 /** How long it waits for any later answer, in ms (a look takes microseconds; this is for a busy machine). */
-const WAIT_MS = 2_000;
-/**
- * Workers given up and not yet ended before every look is `unknown`. Each one may be a thread
- * stuck in the system for good (it never ends), so they are not replaced without end.
- */
-const MAX_STUCK = 8;
+export const WAIT_MS = 2_000;
+/** How long one judgement waits for looks in all, in ms. */
+export const JUDGEMENT_WAIT_MS = 5_000;
+/** No look is made for this long after one without an answer, in ms; doubled for each one since. */
+export const BACKOFF_MS = 1_000;
+/** The longest such pause, in ms. */
+export const MAX_BACKOFF_MS = 60_000;
+/** Looks without an answer after which no look is made until `QUIET_MS` pass without one. */
+export const MAX_STALLS = 8;
+/** Time without a look going unanswered after which looks are made again, in ms. */
+export const QUIET_MS = 5 * 60_000;
 
-const UNKNOWN: Look = { kind: "unknown" };
+/**
+ * The process's record of looks without an answer: whether a look may be made now and how long
+ * to wait for it. Worker threads ending or failing don't change it; only time without a stall
+ * does. `now`: the clock, in ms (a test's own).
+ */
+export class LookPacing {
+  private stalls = 0;
+  private lastStall = Number.NEGATIVE_INFINITY;
+  private resumeAt = Number.NEGATIVE_INFINITY;
+  private started = false;
+  private judgement: number | undefined;
+  private waited = 0;
+
+  constructor(private readonly now: () => number = () => performance.now()) {}
+
+  /** How long a look in `judgement` may wait for its answer, or why none may be made now. */
+  allow(judgement: number | undefined): { wait: number } | { why: NoAnswer } {
+    const t = this.now();
+    if (this.stalls > 0 && t - this.lastStall >= QUIET_MS) {
+      // After a pause one look is tried first: another stall pauses again at once, so a mount
+      // that stays stuck holds at most one more thread per quiet time.
+      const paused = this.stalls >= MAX_STALLS;
+      this.stalls = paused ? MAX_STALLS - 1 : 0;
+      this.lastStall = t;
+      this.resumeAt = Number.NEGATIVE_INFINITY;
+    }
+    if (this.stalls >= MAX_STALLS) return { why: "paused" };
+    if (t < this.resumeAt) return { why: "slow" };
+    if (judgement === undefined || judgement !== this.judgement) {
+      this.judgement = judgement;
+      this.waited = 0;
+    }
+    const left = JUDGEMENT_WAIT_MS - this.waited;
+    if (left <= 0) return { why: "slow" };
+    return { wait: Math.min(this.started ? WAIT_MS : FIRST_WAIT_MS, left) };
+  }
+
+  /** Records a look that waited `waited` ms, and whether it got its answer. */
+  done(waited: number, answered: boolean): void {
+    this.started = true;
+    this.waited += waited;
+    if (answered) return;
+    this.stalls += 1;
+    this.lastStall = this.now();
+    this.resumeAt = this.lastStall + Math.min(BACKOFF_MS * 2 ** (this.stalls - 1), MAX_BACKOFF_MS);
+  }
+}
 
 interface Helper {
   worker: Worker;
   port: MessagePort;
   signal: Int32Array;
-  answered: boolean;
 }
 
 let helper: Helper | undefined;
-let stuck = 0;
-/** Workers given up without an answer that haven't ended yet: each counts in `stuck`. */
-const abandoned = new Set<Worker>();
+const pacing = new LookPacing();
 
 function start(): Helper | undefined {
   try {
@@ -108,14 +166,10 @@ function start(): Helper | undefined {
       transferList: [port2],
     });
     worker.unref();
-    // A worker that fails or ends is replaced on the next look.
+    // A worker that fails or ends is replaced on the next look; the record of stalls stays.
     worker.on("error", () => giveUp(worker));
-    worker.on("exit", () => {
-      // A worker given up that ends after all was only slow, not stuck in the system.
-      if (abandoned.delete(worker)) stuck -= 1;
-      giveUp(worker);
-    });
-    return { worker, port: port1, signal, answered: false };
+    worker.on("exit", () => giveUp(worker));
+    return { worker, port: port1, signal };
   } catch {
     return undefined;
   }
@@ -127,24 +181,27 @@ function giveUp(worker: Worker): void {
   void worker.terminate().catch(() => {});
 }
 
-/** A look made by the worker, waiting at most the deadline for its answer. */
+/** A look made by the worker, waiting for its answer as long as `LookPacing` allows. */
 export function lookInWorker(path: string): Look {
-  if (stuck >= MAX_STUCK) return UNKNOWN;
+  const allowed = pacing.allow(currentJudgement());
+  if ("why" in allowed) return { kind: "unknown", why: allowed.why };
   helper ??= start();
   const now = helper;
-  if (!now) return UNKNOWN;
-  const seen = Atomics.load(now.signal, 0);
-  now.worker.postMessage(path);
-  const waited = Atomics.wait(now.signal, 0, seen, now.answered ? WAIT_MS : FIRST_WAIT_MS);
-  const reply = waited === "timed-out" ? undefined : receiveMessageOnPort(now.port);
-  if (!reply) {
-    stuck += 1;
-    abandoned.add(now.worker);
+  if (!now) return FAILED;
+  try {
+    const seen = Atomics.load(now.signal, 0);
+    now.worker.postMessage(path);
+    const from = performance.now();
+    const waited = Atomics.wait(now.signal, 0, seen, allowed.wait);
+    const reply = waited === "timed-out" ? undefined : receiveMessageOnPort(now.port);
+    pacing.done(performance.now() - from, reply !== undefined);
+    if (reply) return reply.message as Look;
     giveUp(now.worker);
-    return UNKNOWN;
+    return { kind: "unknown", why: "slow" };
+  } catch {
+    giveUp(now.worker);
+    return FAILED;
   }
-  now.answered = true;
-  return reply.message as Look;
 }
 
 let looker: Looker = lookInWorker;

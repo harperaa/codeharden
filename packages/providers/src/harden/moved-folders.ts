@@ -1,8 +1,11 @@
 import type { RiskAssessment } from "../policy/assessment";
 import { binName, unwrap } from "../policy/command-words";
 import {
+  extraReading,
   extraReadingGaveUp,
   extraReadingMatched,
+  extraReadingUnfinished,
+  homeAsk,
   plainReading,
   spend,
   TOO_INVOLVED,
@@ -144,25 +147,37 @@ function optionFolders(shorts: string[], longs: string[]) {
   };
 }
 
-/** `make -C dir`, `-sC dir`, `--directory[=]dir`; `-j` and `-l` take only an attached value. */
-function makeFolders(args: readonly string[]): string[] {
-  const out: string[] = [];
-  let i = 0;
-  while (i < args.length) {
-    const arg = args[i] as string;
-    if (arg === "--") break;
-    if (arg.startsWith("--")) {
-      const [name = "", ...rest] = arg.split("=");
-      i += 1;
-      if (!matchesLong(name, "--directory")) continue;
-      const word = rest.length > 0 ? rest.join("=") : args[i++];
-      if (word !== undefined) out.push(word);
-    } else if (/^-[^-]/.test(arg)) {
-      i += shortFolder(args, i, "C", "fIoWE", out, "jl");
-    } else i += 1;
-  }
-  return out;
+/**
+ * The folders a tool names with the short option `letter` in a cluster (`-C dir`, `-sC dir`;
+ * `valued` and `optional` as for `shortFolder`) or with `--directory[=]dir`, up to `--`.
+ */
+function clusterFolders(letter: string, valued: string, optional = "") {
+  return (args: readonly string[]): string[] => {
+    const out: string[] = [];
+    let i = 0;
+    while (i < args.length) {
+      const arg = args[i] as string;
+      if (arg === "--") break;
+      if (arg.startsWith("--")) {
+        const eq = arg.indexOf("=");
+        const name = eq >= 0 ? arg.slice(0, eq) : arg;
+        i += 1;
+        if (!matchesLong(name, "--directory")) continue;
+        const word = eq >= 0 ? arg.slice(eq + 1) : args[i++];
+        if (word !== undefined) out.push(word);
+      } else if (/^-[^-]/.test(arg)) {
+        i += shortFolder(args, i, letter, valued, out, optional);
+      } else i += 1;
+    }
+    return out;
+  };
 }
+
+/** `make -C dir`, `-sC dir`, `--directory[=]dir`; `-j` and `-l` take only an attached value. */
+const makeFolders = clusterFolders("C", "fIoWE", "jl");
+
+/** `cpio -D dir`, `-idD dir`, `--directory[=]dir`. */
+const cpioFolders = clusterFolders("D", "EFHIOMRC");
 
 /** `go -C dir` (also `-C=dir`, `--C dir`), which go takes only as its first option. */
 function goFolders(args: readonly string[]): string[] {
@@ -202,6 +217,11 @@ const MOVERS: ReadonlyMap<
   ["gmake", { folders: makeFolders, chain: "relative" }],
   ["go", { folders: goFolders, chain: "relative" }],
   ["jar", { folders: jarFolders, chain: "each" }],
+  ["ninja", { folders: optionFolders(["-C"], []), chain: "relative" }],
+  ["bun", { folders: optionFolders([], ["--cwd"]), chain: "relative" }],
+  ["cpio", { folders: cpioFolders, chain: "relative" }],
+  ["just", { folders: optionFolders(["-d"], ["--working-directory"]), chain: "relative" }],
+  ["parallel", { folders: optionFolders([], ["--wd", "--workdir"]), chain: "relative" }],
 ]);
 
 /**
@@ -232,10 +252,15 @@ export function movedFolders(cmd: SimpleCommand, ctx: PathContext): PathContext[
   return out;
 }
 
+/** The reason of the ask when this reading fails. */
+const FAILED = "Runs a command that couldn't be checked against CodeDen's own files";
+
 /**
  * What `check` (`codedenCommand` itself) finds when `cmd` is read from each folder it moves to
- * (`movedFolders`), and `TOO_INVOLVED` when they are too many to read; undefined when it finds
- * nothing, without a CodeDen home, or in a context this reading made.
+ * (`movedFolders`); undefined when it finds nothing, without a CodeDen home, or in a context this
+ * reading made. When the folders are too many to read, this reading alone is left out and the
+ * judgement's verdict is at least `TOO_INVOLVED` (`extraReadingGaveUp`), so the other readings of
+ * the command still count. An error in this reading asks with the home's weight.
  */
 export function fromMovedFolders<T extends PathContext>(
   cmd: SimpleCommand,
@@ -244,12 +269,20 @@ export function fromMovedFolders<T extends PathContext>(
   check: (cmd: SimpleCommand, ctx: T, feeds: boolean) => RiskAssessment | undefined,
 ): RiskAssessment | undefined {
   if (!ctx.codedenHome || plainReading() || (ctx as { [MOVED]?: true })[MOVED]) return undefined;
+  return extraReading(
+    () => readMoved(cmd, ctx, feeds, check),
+    () => (extraReadingUnfinished(FAILED) ? undefined : homeAsk(FAILED)),
+  );
+}
+
+function readMoved<T extends PathContext>(
+  cmd: SimpleCommand,
+  ctx: T,
+  feeds: boolean,
+  check: (cmd: SimpleCommand, ctx: T, feeds: boolean) => RiskAssessment | undefined,
+): RiskAssessment | undefined {
   const folders = movedFolders(cmd, ctx);
-  if (!folders) {
-    // The command is then read again without this reading, so what that finds still counts.
-    extraReadingGaveUp();
-    return TOO_INVOLVED;
-  }
+  if (!folders) return extraReadingGaveUp() ? undefined : TOO_INVOLVED;
   const size = cmd.words.reduce((sum, word) => sum + word.length + 1, 0);
   // Redirections, here-strings and PowerShell's drive variables are opened by the shell where it
   // is, before the command moves: `check` judges them there, in `ctx`, so they are left out here.

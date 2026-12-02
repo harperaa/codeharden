@@ -44,7 +44,8 @@ import { classifyRead, classifyWrite, type RiskContext } from "./targets";
 import { UNRESOLVED, unresolvedTarget } from "./variables";
 import { gitWrites, toolWrites } from "./write-tools";
 
-export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./harden-preview-guard";
+export { classifyGlob, classifyRead, classifyWrite } from "../harden/file-judgements";
+export { classifyFetch } from "./harden-preview-guard";
 /**
  * Risky-action classifier for the `auto` and `full` autonomy levels (§11.2). Provider-neutral:
  * adapters translate their tool calls into `classifyCommand` / `classifyWrite` /

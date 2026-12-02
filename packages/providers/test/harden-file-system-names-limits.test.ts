@@ -137,12 +137,13 @@ describe("the tools that work in a folder an option names", () => {
     };
     expect(bounded(verdict(home), TOO_INVOLVED)).toBe(home);
     expect(bounded(verdict(SAFE), TOO_INVOLVED)).toBe(TOO_INVOLVED);
-    expect(
-      bounded(() => {
-        if (!plainReading()) extraReadingGaveUp();
-        return plainReading() ? home : TOO_INVOLVED;
-      }, TOO_INVOLVED),
-    ).toBe(home);
+    // A reading that gives up adds `TOO_INVOLVED`, after what the others found.
+    const gaveUp = (found: RiskAssessment) => () => {
+      extraReadingGaveUp();
+      return found;
+    };
+    expect(bounded(gaveUp(home), TOO_INVOLVED)).toBe(home);
+    expect(bounded(gaveUp(SAFE), TOO_INVOLVED)).toBe(TOO_INVOLVED);
     // What an extra reading found before the work ran out keeps the home's weight.
     expect(
       bounded(() => {
@@ -211,7 +212,9 @@ describe.skipIf(process.platform === "win32")("the cost of a reading on disk", (
   });
 
   it("asks when a look gets no answer", () => {
-    fakeDisk((at) => (at.startsWith(here.cwd) ? { kind: "unknown" } : { kind: "entry" }));
+    fakeDisk((at) =>
+      at.startsWith(here.cwd) ? { kind: "unknown", why: "slow" } : { kind: "entry" },
+    );
     expect(asks(classifyRead(path.join(here.cwd, "src", "a.ts"), here))).toBe(true);
   });
 
