@@ -1,10 +1,12 @@
 import {
+  type ProdPreviewInstance,
   type ProdPreviewLink,
   type ProdPreviewList,
   type ProdPreviewLog,
   type ProdPreviewPlan,
   ProdPreviewSettings,
   type ProdPreviewState,
+  SetProdPreviewProjectRequest,
   StartProdPreviewRequest,
   StopProdPreviewRequest,
 } from "@codeden/contracts";
@@ -13,10 +15,11 @@ import { Hono } from "hono";
 import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
-import { forbidden } from "../../services/errors";
+import { conflict, forbidden } from "../../services/errors";
 import { runTool } from "../../services/exec";
 import { isRemoteRunner } from "../../services/runner-port";
 import { processAlive } from "./home";
+import { previewHome, releasedProjects, setProjectAutomatic } from "./instance";
 import { sweepLeftovers } from "./leftovers";
 import { type ProdPreviewDeps, ProdPreviewService } from "./service";
 import { ProdPreviewSettingsStore } from "./settings";
@@ -70,6 +73,16 @@ export function prodPreviewOf(
   return service;
 }
 
+/** Inside a prod preview: its projects and whether each may work from GitHub by itself. */
+function instanceView(s: AppServices, remote: boolean): ProdPreviewInstance {
+  if (!previewHome()) return { preview: false, projects: [], remote };
+  const released = new Set(releasedProjects());
+  const projects = s.projects
+    .list({ includeArchived: false })
+    .map((p) => ({ projectId: p.id, name: p.name, automatic: released.has(p.id) }));
+  return { preview: true, projects, remote };
+}
+
 /** The app is closing: its prod previews stop with it. */
 export async function stopHardenProdPreviews(s: AppServices): Promise<void> {
   await services.get(s)?.quitAll();
@@ -87,6 +100,17 @@ export function hardenProdPreviewRoutes(s: AppServices) {
   timer.unref?.();
   return new Hono()
     .get("/", (c) => c.json<ProdPreviewList>(pp().list(isRemoteRequest(c))))
+    .get("/instance", (c) => c.json<ProdPreviewInstance>(instanceView(s, isRemoteRequest(c))))
+    .put("/instance/projects/:id", jsonBody(SetProdPreviewProjectRequest), (c) => {
+      if (isRemoteRequest(c)) {
+        throw forbidden("This is set on the computer running the app.", "this_computer_only");
+      }
+      if (!previewHome()) throw conflict("This app isn't a prod preview.", "not_a_preview");
+      const id = c.req.param("id");
+      s.projects.get(id);
+      setProjectAutomatic(id, c.req.valid("json").automatic);
+      return c.json<ProdPreviewInstance>(instanceView(s, false));
+    })
     .get("/settings", (c) => c.json<ProdPreviewSettings>(settingsOf(s).get()))
     .put("/settings", jsonBody(ProdPreviewSettings), (c) => {
       if (isRemoteRequest(c)) {

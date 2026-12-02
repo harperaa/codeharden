@@ -598,7 +598,9 @@ const CALL_SITES = [
   ["apps/server/src/server.ts", "the app's prod previews stop when it closes", holds("await stopHardenProdPreviews(services);")],
   ["apps/web/src/lib/api/client.ts", "the web client has Prod preview's calls", holds("readonly prodPreview: ProdPreviewApi;")],
   ["apps/web/src/lib/api/http-client.ts", "the web client's Prod preview calls", holds("prodPreview: httpProdPreviewApi(http),")],
-  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Prod preview (always off)", holds("prodPreview: mockProdPreviewApi(),")],  // --- the vision the project manager reads: the fork's own text in a file upstream ships too
+  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Prod preview (always off)", holds("prodPreview: mockProdPreviewApi(),")],
+  ["apps/server/src/services/github/sync.ts", "a prod preview polls GitHub for a project only after a person turned its automatic work on there", holds("if (hardenPreviewHolds(project.id)) continue;")],
+  // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];
 

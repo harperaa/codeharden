@@ -7,6 +7,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ProdPreviewConfirmDialog } from "@/components/harden/prod-preview/confirm-dialog";
 import { ProdPreviewControl } from "@/components/harden/prod-preview/control";
+import { ProdPreviewInstanceSettings } from "@/components/harden/prod-preview/instance-settings";
 import { createMockClient } from "@/lib/api/mock";
 import { renderWithClient } from "./utils";
 
@@ -242,5 +243,46 @@ describe("the confirmation", () => {
     dialog(plan({ refusal: "2 prod previews are running already, the most at once." }));
     expect(text("prod-preview-refusal")).toMatch(/most at once/);
     expect(disabled("prod-preview-confirm-start")).toBe(true);
+  });
+});
+
+describe("inside a prod preview", () => {
+  it("shows nothing in an ordinary app", async () => {
+    const client = createMockClient();
+    const spy = vi.spyOn(client.prodPreview, "instance");
+    renderWithClient(<ProdPreviewInstanceSettings />, client);
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(screen.queryByTestId("prod-preview-instance")).toBeNull();
+  });
+
+  it("lists each project off, and turns one project's automatic work on", async () => {
+    const client = createMockClient();
+    const projects = [
+      { projectId: "p1", name: "One", automatic: false },
+      { projectId: "p2", name: "Two", automatic: false },
+    ];
+    client.prodPreview.instance = async () => ({ preview: true, projects, remote: false });
+    const set = vi.fn(async (projectId: string, automatic: boolean) => ({
+      preview: true,
+      projects: projects.map((p) => (p.projectId === projectId ? { ...p, automatic } : p)),
+      remote: false,
+    }));
+    client.prodPreview.setProjectAutomatic = set;
+    renderWithClient(<ProdPreviewInstanceSettings />, client);
+    const one = await screen.findByTestId("prod-preview-automatic-p1");
+    expect(one.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByTestId("prod-preview-automatic-p2").getAttribute("aria-checked")).toBe(
+      "false",
+    );
+    fireEvent.click(one);
+    await waitFor(() => expect(set).toHaveBeenCalledWith("p1", true));
+    await waitFor(() =>
+      expect(screen.getByTestId("prod-preview-automatic-p1").getAttribute("aria-checked")).toBe(
+        "true",
+      ),
+    );
+    expect(screen.getByTestId("prod-preview-automatic-p2").getAttribute("aria-checked")).toBe(
+      "false",
+    );
   });
 });

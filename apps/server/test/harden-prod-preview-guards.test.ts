@@ -344,11 +344,16 @@ describe("the approval guard covers a preview's files", () => {
 
 describe("what the preview's processes inherit", () => {
   it("keeps the preview's variables from everything the preview starts", () => {
-    const vars = previewVariables({ appHome: "/h", sessionId: "s1", credentials: true, pid: 1 });
+    const vars = previewVariables({
+      appHome: "/h",
+      sessionId: "s1",
+      credentials: true,
+      pid: 1,
+      home: "/h/harden-prod-previews/s1/home",
+    });
     expect(Object.keys(vars).every((k) => k.startsWith("CODEDEN_"))).toBe(true);
     const agent = agentEnv({}, { PATH: "/bin", ...vars });
     expect(Object.keys(agent).filter((k) => k.includes("PREVIEW"))).toEqual([]);
-    expect(agent.CODEDEN_GITHUB_SYNC).toBeUndefined();
   });
 
   it("passes install and build only named variables", () => {

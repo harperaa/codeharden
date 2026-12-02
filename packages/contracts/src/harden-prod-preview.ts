@@ -9,12 +9,13 @@ import { Id, Timestamp } from "./common";
 /**
  * The marker a commit carries when its server honours the preview variables below. The service
  * looks for this exact text in the approved commit's copy of this file before it builds: a commit
- * without it is refused, since its build would read the keychain whatever it is told.
+ * without it is refused, since its build would read the keychain whatever it is told, or poll
+ * GitHub and wake project managers for the projects it copied.
  */
-export const HARDEN_PROD_PREVIEW_PROTOCOL = 2;
+export const HARDEN_PROD_PREVIEW_PROTOCOL = 3;
 
 /** The marker's text as it appears in this file; what the service looks for. */
-export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 2;";
+export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 3;";
 
 /** Where the marker lives, relative to a checkout of the workspace. */
 export const HARDEN_PROD_PREVIEW_MARKER_FILE = "packages/contracts/src/harden-prod-preview.ts";
@@ -44,8 +45,25 @@ export const HARDEN_PREVIEW_PARENT_ENV = "CODEDEN_HARDEN_PREVIEW_PARENT";
  */
 export const HARDEN_PREVIEW_ID_ENV = "CODEDEN_HARDEN_PREVIEW_ID";
 
-/** GitHub is not polled in a preview (upstream's own switch, `0`: off). */
-export const HARDEN_PREVIEW_GITHUB_SYNC_ENV = "CODEDEN_GITHUB_SYNC";
+/** The preview's own home, where it keeps which projects may work from GitHub by themselves. */
+export const HARDEN_PREVIEW_HOME_ENV = "CODEDEN_HARDEN_PREVIEW_HOME";
+
+/**
+ * Inside a prod preview (`GET /api/harden/prod-preview/instance`): whether this server is one,
+ * and for each project whether automatic work from GitHub is on there. Off for every project
+ * until a person switches it on in the preview: while off, the preview doesn't poll the project's
+ * GitHub and doesn't wake or start its project manager (Sync now still fetches once).
+ */
+export const ProdPreviewInstance = z.object({
+  preview: z.boolean(),
+  projects: z.array(z.object({ projectId: Id, name: z.string(), automatic: z.boolean() })),
+  remote: z.boolean(),
+});
+export type ProdPreviewInstance = z.infer<typeof ProdPreviewInstance>;
+
+/** `PUT …/instance/projects/:id` (this computer only). */
+export const SetProdPreviewProjectRequest = z.object({ automatic: z.boolean() });
+export type SetProdPreviewProjectRequest = z.infer<typeof SetProdPreviewProjectRequest>;
 
 /**
  * Files a branch may not change without the second, named acknowledgement before it runs with

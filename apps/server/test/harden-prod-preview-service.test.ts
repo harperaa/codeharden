@@ -296,8 +296,8 @@ describe("a prod preview's life", () => {
     expect(env.CODEDEN_HARDEN_PREVIEW_SECRETS).toBe("none");
     expect(env.CODEDEN_HARDEN_PREVIEW_PARENT).toBe("4242");
     expect(env.CODEDEN_HARDEN_PREVIEW_ID).toMatch(/^[a-f0-9]{12}$/);
-    // GitHub is never polled in a preview.
-    expect(env.CODEDEN_GITHUB_SYNC).toBe("0");
+    // Its home, where it keeps which projects may work from GitHub by themselves (none at first).
+    expect(env.CODEDEN_HARDEN_PREVIEW_HOME).toMatch(/harden-prod-previews\/s1\/home$/);
     expect(env.CODEDEN_HOME).toBeUndefined();
     expect(Object.keys(env).some((k) => k.startsWith("CODEHARDEN_"))).toBe(false);
     await service.stop("s1", true, false);

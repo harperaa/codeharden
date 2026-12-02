@@ -59,7 +59,7 @@ export function allowlistEnv(
 export function previewEnvs(input: {
   base: NodeJS.ProcessEnv;
   credentials: boolean;
-  /** The preview's own variables (its secrets mode, parent, id, GitHub sync off). */
+  /** The preview's own variables (its secrets mode, parent, id and home). */
   preview: Record<string, string>;
   /** An empty GitHub CLI config folder: no `gh` sign-in. */
   emptyGh: string;

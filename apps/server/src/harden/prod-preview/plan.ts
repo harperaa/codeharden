@@ -95,7 +95,7 @@ export function planOptions(facts: PlanFacts): PlanOptions {
   } else {
     const notes = [
       "Your projects and settings, as they are now. Each project that is a git repository is cloned into the preview's folder, so nothing it does reaches your checkout; pushes go to the project's own remote.",
-      "Automations come paused, every project in manual mode (the factory off), and GitHub isn't polled. Sessions aren't copied.",
+      "Automations come paused and every project in manual mode (the factory off). No project polls GitHub or wakes its project manager until you turn its automatic work on in the preview's Settings › Dev previews. Sessions aren't copied.",
     ];
     if (migrations.message) notes.push(migrations.message);
     const billing = billingBackends(facts.appHome);

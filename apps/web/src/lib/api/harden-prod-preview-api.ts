@@ -1,4 +1,5 @@
 import {
+  ProdPreviewInstance,
   ProdPreviewLink,
   ProdPreviewList,
   ProdPreviewLog,
@@ -24,6 +25,10 @@ export interface ProdPreviewApi {
   settings(): Promise<ProdPreviewSettings>;
   /** Switch it on or off (this computer only). */
   setSettings(settings: ProdPreviewSettings): Promise<ProdPreviewSettings>;
+  /** Whether this app is itself a prod preview, and its projects' automatic work from GitHub. */
+  instance(): Promise<ProdPreviewInstance>;
+  /** Inside a prod preview: turn one project's automatic work from GitHub on or off. */
+  setProjectAutomatic(projectId: string, automatic: boolean): Promise<ProdPreviewInstance>;
 }
 
 export function httpProdPreviewApi(http: Fetcher): ProdPreviewApi {
@@ -41,5 +46,13 @@ export function httpProdPreviewApi(http: Fetcher): ProdPreviewApi {
     settings: () => http.get(`${base}/settings`, (v) => ProdPreviewSettings.parse(v)),
     setSettings: (settings) =>
       http.call("PUT", `${base}/settings`, settings, (v) => ProdPreviewSettings.parse(v)),
+    instance: () => http.get(`${base}/instance`, (v) => ProdPreviewInstance.parse(v)),
+    setProjectAutomatic: (projectId, automatic) =>
+      http.call(
+        "PUT",
+        `${base}/instance/projects/${encodeURIComponent(projectId)}`,
+        { automatic },
+        (v) => ProdPreviewInstance.parse(v),
+      ),
   };
 }

@@ -6,6 +6,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { sessions } from "../../db/schema";
+import { hardenPreviewHolds } from "../../harden/prod-preview/instance";
 import type { ProjectService } from "../projects/project-service";
 
 /**
@@ -22,6 +23,9 @@ export function holdsPmWakes(
   projectId: string | null,
 ): boolean {
   if (!projectId) return false;
+  // In a prod preview, a project's manager is woken only once a person turned its automatic work
+  // on there (the installed app works on the same repositories).
+  if (hardenPreviewHolds(projectId)) return true;
   let project: ReturnType<ProjectService["get"]>;
   try {
     project = deps.projects.get(projectId);

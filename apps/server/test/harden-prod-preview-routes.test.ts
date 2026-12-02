@@ -1,0 +1,122 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type RunningServer, startServer } from "../src";
+import { hardenPreviewHolds, PREVIEW_PROJECTS_FILE } from "../src/harden/prod-preview/instance";
+import { hardenProdPreviewRoutes } from "../src/harden/prod-preview/routes";
+import { errorResponse } from "../src/routes/validate";
+import { MemorySecretStore } from "../src/services/secrets";
+import { removeTree } from "./support/remove-tree";
+
+/**
+ * The switch inside a prod preview (`docs/codeharden-prod-preview.md`, "How it stays apart"):
+ * each project's automatic work from GitHub, set on this computer only and only in a preview.
+ */
+
+const HERE = "127.0.0.1";
+const PHONE = "192.168.1.20";
+
+let base: string;
+let server: RunningServer;
+let app: Hono;
+let projectId: string;
+
+beforeEach(async () => {
+  base = mkdtempSync(join(tmpdir(), "prod-preview-routes-"));
+  const home = mkdtempSync(join(base, "home-"));
+  const work = mkdtempSync(join(base, "project-"));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: work });
+  writeFileSync(join(work, "README.md"), "# widgets\n");
+  execFileSync("git", ["add", "-A"], { cwd: work });
+  execFileSync(
+    "git",
+    ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "first"],
+    { cwd: work },
+  );
+  server = await startServer({
+    port: 0,
+    dataDir: home,
+    token: "f".repeat(64),
+    runner: false,
+    enableFakeProvider: true,
+    secrets: new MemorySecretStore(),
+    checkSetupOnStart: false,
+    userHome: home,
+    github: { sync: false },
+  });
+  const created = await server.services.projects.create({ source: { type: "local", path: work } });
+  projectId = created.project.id;
+  app = new Hono()
+    .onError((e, c) => errorResponse(e, c))
+    .route("/", hardenProdPreviewRoutes(server.services));
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await server.close();
+  await removeTree(base);
+});
+
+async function call(method: string, path: string, body?: unknown, peer = HERE) {
+  const res = await app.request(
+    path,
+    {
+      method,
+      headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    { incoming: { socket: { remoteAddress: peer } } },
+  );
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+}
+
+function becomePreview(): string {
+  const previewHome = mkdtempSync(join(base, "preview-"));
+  vi.stubEnv("CODEDEN_HARDEN_PREVIEW_ID", "0123456789ab");
+  vi.stubEnv("CODEDEN_HARDEN_PREVIEW_HOME", previewHome);
+  return previewHome;
+}
+
+describe("the preview's own projects", () => {
+  it("are nothing to set in an ordinary app", async () => {
+    expect((await call("GET", "/instance")).body).toEqual({
+      preview: false,
+      projects: [],
+      remote: false,
+    });
+    const set = await call("PUT", `/instance/projects/${projectId}`, { automatic: true });
+    expect(set.status).toBe(409);
+    expect(set.body).toMatchObject({ error: { code: "not_a_preview" } });
+  });
+
+  it("are listed off, turned on only from this computer, and only for a project it has", async () => {
+    const previewHome = becomePreview();
+    const listed = await call("GET", "/instance");
+    expect(listed.body).toMatchObject({
+      preview: true,
+      projects: [{ projectId, automatic: false }],
+    });
+
+    const phone = await call("PUT", `/instance/projects/${projectId}`, { automatic: true }, PHONE);
+    expect(phone.status).toBe(403);
+    expect(phone.body).toMatchObject({ error: { code: "this_computer_only" } });
+    expect(existsSync(join(previewHome, PREVIEW_PROJECTS_FILE))).toBe(false);
+
+    const unknown = await call("PUT", "/instance/projects/nope", { automatic: true });
+    expect(unknown.status).toBe(404);
+    expect(existsSync(join(previewHome, PREVIEW_PROJECTS_FILE))).toBe(false);
+
+    const bad = await call("PUT", `/instance/projects/${projectId}`, { automatic: "yes" });
+    expect(bad.status).toBe(400);
+    expect(hardenPreviewHolds(projectId)).toBe(true);
+
+    const on = await call("PUT", `/instance/projects/${projectId}`, { automatic: true });
+    expect(on.status).toBe(200);
+    expect(on.body).toMatchObject({ projects: [{ projectId, automatic: true }] });
+    expect(hardenPreviewHolds(projectId)).toBe(false);
+  });
+});

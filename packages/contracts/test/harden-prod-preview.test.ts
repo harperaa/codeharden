@@ -5,10 +5,12 @@ import {
   HARDEN_PROD_PREVIEW_MARKER,
   HardenPreviewSecretsRead,
   ProdPreviewCredentialsRecord,
+  ProdPreviewInstance,
   ProdPreviewList,
   ProdPreviewPlan,
   ProdPreviewSettings,
   ProdPreviewState,
+  SetProdPreviewProjectRequest,
   StartProdPreviewRequest,
   StopProdPreviewRequest,
 } from "../src";
@@ -78,6 +80,18 @@ describe("prod preview contracts", () => {
       credentials: option,
     };
     expect(ProdPreviewPlan.parse(JSON.parse(JSON.stringify(plan)))).toEqual(plan);
+  });
+
+  it("round-trips the preview's own projects and takes only a yes or no for one", () => {
+    const instance = {
+      preview: true,
+      projects: [{ projectId: "p1", name: "One", automatic: false }],
+      remote: false,
+    };
+    expect(ProdPreviewInstance.parse(JSON.parse(JSON.stringify(instance)))).toEqual(instance);
+    expect(SetProdPreviewProjectRequest.parse({ automatic: true })).toEqual({ automatic: true });
+    expect(SetProdPreviewProjectRequest.safeParse({ automatic: "yes" }).success).toBe(false);
+    expect(SetProdPreviewProjectRequest.safeParse({}).success).toBe(false);
   });
 
   it("takes a start only with the confirmation and a full head", () => {

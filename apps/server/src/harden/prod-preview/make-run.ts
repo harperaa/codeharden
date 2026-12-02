@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  HARDEN_PREVIEW_GITHUB_SYNC_ENV,
+  HARDEN_PREVIEW_HOME_ENV,
   HARDEN_PREVIEW_ID_ENV,
   HARDEN_PREVIEW_PARENT_ENV,
   HARDEN_PREVIEW_SECRETS_ENV,
@@ -33,19 +33,23 @@ export function previewId(appHome: string, sessionId: string): string {
   return createHash("sha256").update(`${appHome}\0${sessionId}`).digest("hex").slice(0, 12);
 }
 
-/** The preview's own variables: its secrets, its parent, its id, and GitHub not polled. */
+/**
+ * The preview's own variables: its secrets, its parent, its id and its home (where it keeps which
+ * projects may work from GitHub by themselves: none until a person turns one on there).
+ */
 export function previewVariables(input: {
   appHome: string;
   sessionId: string;
   credentials: boolean;
   pid: number;
+  home: string;
 }): Record<string, string> {
   const mark = isDefaultHardenHome(input.appHome) ? "default" : hardenHomeMark(input.appHome);
   return {
     [HARDEN_PREVIEW_SECRETS_ENV]: input.credentials ? `read:${mark}` : HARDEN_PREVIEW_SECRETS_NONE,
     [HARDEN_PREVIEW_PARENT_ENV]: String(input.pid),
     [HARDEN_PREVIEW_ID_ENV]: previewId(input.appHome, input.sessionId),
-    [HARDEN_PREVIEW_GITHUB_SYNC_ENV]: "0",
+    [HARDEN_PREVIEW_HOME_ENV]: input.home,
   };
 }
 
@@ -77,6 +81,7 @@ export function makeRun(
       sessionId: session.id,
       credentials,
       pid: deps.pid,
+      home,
     }),
     emptyGh,
   });

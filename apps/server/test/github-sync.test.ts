@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Project } from "@codeden/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setProjectAutomatic } from "../src/harden/prod-preview/instance";
 import { GithubRateLimitError } from "../src/services/github/client";
 import { createGithubEnv, type GithubEnv } from "./support/github-env";
 
@@ -219,6 +223,26 @@ describe("github sync", () => {
     const status = env.service.sync.status(P);
     expect(status.lastError).toContain("rate limit");
     expect(Date.parse(status.nextSyncAt ?? "") - Date.now()).toBeGreaterThan(60_000);
+  });
+});
+
+describe("inside a prod preview", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("doesn't poll a project until a person turns its automatic work on there", async () => {
+    const home = mkdtempSync(join(tmpdir(), "prod-preview-sync-"));
+    vi.stubEnv("CODEDEN_HARDEN_PREVIEW_ID", "0123456789ab");
+    vi.stubEnv("CODEDEN_HARDEN_PREVIEW_HOME", home);
+    const sync = env.service.sync as unknown as { tick(): void; running: Map<string, unknown> };
+    env.service.start();
+    sync.tick();
+    expect(sync.running.has(P)).toBe(false);
+    expect(env.gh.requests).toHaveLength(0);
+    setProjectAutomatic(P, true);
+    sync.tick();
+    expect(sync.running.has(P)).toBe(true);
+    await waitFor(() => types().includes("github.synced"));
+    rmSync(home, { recursive: true, force: true });
   });
 });
 
