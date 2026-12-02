@@ -1,6 +1,12 @@
 import type { RiskAssessment } from "../policy/assessment";
 import { binName, unwrap } from "../policy/command-words";
-import { extraReadingGaveUp, plainReading, spend, TOO_INVOLVED } from "../policy/harden-scan";
+import {
+  extraReadingGaveUp,
+  extraReadingMatched,
+  plainReading,
+  spend,
+  TOO_INVOLVED,
+} from "../policy/harden-scan";
 import { moveTo } from "../policy/locations";
 import type { PathContext } from "../policy/paths";
 import { matchesLong } from "../policy/read-only-options";
@@ -254,7 +260,10 @@ export function fromMovedFolders<T extends PathContext>(
     // Enumerable, so a context spread from this one keeps the mark.
     const moved = Object.defineProperty({ ...here }, MOVED, { value: true, enumerable: true });
     const found = check(words, moved as T, feeds);
-    if (found) return found;
+    if (found) {
+      extraReadingMatched();
+      return found;
+    }
   }
   return undefined;
 }

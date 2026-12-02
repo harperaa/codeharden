@@ -155,6 +155,25 @@ export function extraReadingGaveUp(): void {
   if (depth > 0) cutShort = true;
 }
 
+/** An extra reading found the app's home in this judgement (`bounded`). */
+let matched = false;
+
+/** Called by an extra reading that finds the app's home (`bounded`). */
+export function extraReadingMatched(): void {
+  if (depth > 0) matched = true;
+}
+
+/**
+ * The verdict on a command cut short after an extra reading found the app's home in it: its
+ * verdict on the home's files may have been lost with the rest of the reading, so it keeps that
+ * weight (every level asks, read-only sessions are refused).
+ */
+export const TOO_INVOLVED_HOME: RiskAssessment = {
+  ...TOO_INVOLVED,
+  reason: "Runs a command too involved to check, which reaches CodeDen's own files",
+  codeden: true,
+};
+
 /**
  * The judgement `bounded` is making now, a number no other judgement has; undefined outside one
  * (a file read, write or search is judged without `bounded`). What a check finds on disk is kept
@@ -189,20 +208,26 @@ export function spend(chars: number): void {
  * A command's verdict (`otherwise` is `TOO_INVOLVED`) that was cut short is read once more without
  * the extra readings (`plainReading`), with the work limit afresh, and the more severe of the two
  * is the verdict: the extra readings' own work, or one of them giving up, never hides what the
- * reading without them finds (a path in the app's home weighs more than `TOO_INVOLVED`).
+ * reading without them finds (a path in the app's home weighs more than `TOO_INVOLVED`). When an
+ * extra reading had found the home before the judgement was cut short, the verdict keeps the
+ * home's weight too (`TOO_INVOLVED_HOME`), as what it found can't be told from what was lost.
  */
 export function bounded<T>(run: () => T, otherwise: T): T {
   if (depth > 0) return within(run, otherwise);
   spent = 0;
   judgement += 1;
   cutShort = false;
+  matched = false;
   const first = within(run, otherwise);
   if (!cutShort || plain || otherwise !== TOO_INVOLVED) return first;
+  const found = matched;
   spent = 0;
   plain = true;
   try {
     const again = within(run, otherwise);
-    return mostSevere([first as RiskAssessment, again as RiskAssessment]) as T;
+    const risks = [first as RiskAssessment, again as RiskAssessment];
+    if (found) risks.push(TOO_INVOLVED_HOME);
+    return mostSevere(risks) as T;
   } finally {
     plain = false;
   }

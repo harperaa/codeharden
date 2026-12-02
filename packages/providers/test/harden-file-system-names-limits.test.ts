@@ -10,10 +10,12 @@ import { asksAtEveryLevel, SAFE, touchesCodeden } from "../src/policy/assessment
 import {
   bounded,
   extraReadingGaveUp,
+  extraReadingMatched,
   MAX_WORK_CHARS,
   plainReading,
   spend,
   TOO_INVOLVED,
+  TOO_INVOLVED_HOME,
   workSpent,
 } from "../src/policy/harden-scan";
 import {
@@ -141,6 +143,15 @@ describe("the tools that work in a folder an option names", () => {
         return plainReading() ? home : TOO_INVOLVED;
       }, TOO_INVOLVED),
     ).toBe(home);
+    // What an extra reading found before the work ran out keeps the home's weight.
+    expect(
+      bounded(() => {
+        if (plainReading()) return SAFE;
+        extraReadingMatched();
+        return spendAll();
+      }, TOO_INVOLVED),
+    ).toBe(TOO_INVOLVED_HOME);
+    expect(touchesCodeden(TOO_INVOLVED_HOME)).toBe(true);
     // Other judgements keep their own fallback, read once.
     let runs = 0;
     expect(
