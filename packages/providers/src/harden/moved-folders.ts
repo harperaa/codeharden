@@ -1,6 +1,6 @@
 import type { RiskAssessment } from "../policy/assessment";
 import { binName, unwrap } from "../policy/command-words";
-import { spend, TOO_INVOLVED } from "../policy/harden-scan";
+import { extraReadingGaveUp, plainReading, spend, TOO_INVOLVED } from "../policy/harden-scan";
 import { moveTo } from "../policy/locations";
 import type { PathContext } from "../policy/paths";
 import { matchesLong } from "../policy/read-only-options";
@@ -237,9 +237,13 @@ export function fromMovedFolders<T extends PathContext>(
   feeds: boolean,
   check: (cmd: SimpleCommand, ctx: T, feeds: boolean) => RiskAssessment | undefined,
 ): RiskAssessment | undefined {
-  if (!ctx.codedenHome || (ctx as { [MOVED]?: true })[MOVED]) return undefined;
+  if (!ctx.codedenHome || plainReading() || (ctx as { [MOVED]?: true })[MOVED]) return undefined;
   const folders = movedFolders(cmd, ctx);
-  if (!folders) return TOO_INVOLVED;
+  if (!folders) {
+    // The command is then read again without this reading, so what that finds still counts.
+    extraReadingGaveUp();
+    return TOO_INVOLVED;
+  }
   const size = cmd.words.reduce((sum, word) => sum + word.length + 1, 0);
   // Redirections, here-strings and PowerShell's drive variables are opened by the shell where it
   // is, before the command moves: `check` judges them there, in `ctx`, so they are left out here.

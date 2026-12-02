@@ -1,4 +1,4 @@
-import type { RiskAssessment } from "./assessment";
+import { mostSevere, type RiskAssessment } from "./assessment";
 
 /**
  * Reading command text in time that grows with its length, not faster (§11.2). The classifier
@@ -137,6 +137,23 @@ class WorkLimit extends Error {}
 let spent = 0;
 let depth = 0;
 let judgement = 0;
+/** The judgement stopped before it was finished: the work limit, too deep, or a reading gave up. */
+let cutShort = false;
+/** The judgement is being read again without the extra readings (`bounded`). */
+let plain = false;
+
+/**
+ * True while a command is read again without the extra readings of `../harden/` that compare the
+ * app's home as the file system does (`bounded`): they return nothing then.
+ */
+export function plainReading(): boolean {
+  return plain;
+}
+
+/** Called by an extra reading that stops before it is finished and asks instead (`bounded`). */
+export function extraReadingGaveUp(): void {
+  if (depth > 0) cutShort = true;
+}
 
 /**
  * The judgement `bounded` is making now, a number no other judgement has; undefined outside one
@@ -158,24 +175,48 @@ export function workSpent(): number {
 /** Count `chars` of script text as read for the command being judged (`bounded`). */
 export function spend(chars: number): void {
   spent += chars;
-  if (depth > 0 && spent > MAX_WORK_CHARS) throw new WorkLimit();
+  if (depth > 0 && spent > MAX_WORK_CHARS) {
+    cutShort = true;
+    throw new WorkLimit();
+  }
 }
 
 /**
  * Run one judgement of a command within the work limit: `otherwise` when it reads more than
  * `MAX_WORK_CHARS`, or nests so deep that the reader runs out of stack. Any other error is the
  * caller's, as before.
+ *
+ * A command's verdict (`otherwise` is `TOO_INVOLVED`) that was cut short is read once more without
+ * the extra readings (`plainReading`), with the work limit afresh, and the more severe of the two
+ * is the verdict: the extra readings' own work, or one of them giving up, never hides what the
+ * reading without them finds (a path in the app's home weighs more than `TOO_INVOLVED`).
  */
 export function bounded<T>(run: () => T, otherwise: T): T {
-  if (depth === 0) {
-    spent = 0;
-    judgement += 1;
+  if (depth > 0) return within(run, otherwise);
+  spent = 0;
+  judgement += 1;
+  cutShort = false;
+  const first = within(run, otherwise);
+  if (!cutShort || plain || otherwise !== TOO_INVOLVED) return first;
+  spent = 0;
+  plain = true;
+  try {
+    const again = within(run, otherwise);
+    return mostSevere([first as RiskAssessment, again as RiskAssessment]) as T;
+  } finally {
+    plain = false;
   }
+}
+
+function within<T>(run: () => T, otherwise: T): T {
   depth += 1;
   try {
     return run();
   } catch (error) {
-    if (error instanceof WorkLimit || error instanceof RangeError) return otherwise;
+    if (error instanceof WorkLimit || error instanceof RangeError) {
+      cutShort = true;
+      return otherwise;
+    }
     throw error;
   } finally {
     depth -= 1;

@@ -1,5 +1,5 @@
 import type path from "node:path";
-import { currentJudgement, spend } from "../policy/harden-scan";
+import { currentJudgement, plainReading, spend } from "../policy/harden-scan";
 import {
   homeOf,
   isInside,
@@ -129,7 +129,9 @@ export function asTheFileSystemNames(
   check: (target: string, ctx: PathContext) => boolean,
 ): boolean {
   const marks = ctx as Marked;
-  if (!ctx.codedenHome || !target.trim() || marks[FOLDED] || marks[REAL]) return false;
+  if (!ctx.codedenHome || !target.trim() || plainReading() || marks[FOLDED] || marks[REAL]) {
+    return false;
+  }
   if (inWindowsForms(target, ctx, check)) return true;
   const folds = FOLDING.has(platformOf(ctx));
   if (folds) {
@@ -153,7 +155,7 @@ export function inFoldedForm<T>(
   read: (ctx: PathContext) => T | undefined,
 ): T | undefined {
   const marks = ctx as Marked;
-  if (!ctx.codedenHome || marks[FOLDED] || marks[REAL]) return undefined;
+  if (!ctx.codedenHome || plainReading() || marks[FOLDED] || marks[REAL]) return undefined;
   return FOLDING.has(platformOf(ctx)) ? read(foldedContext(ctx)) : undefined;
 }
 

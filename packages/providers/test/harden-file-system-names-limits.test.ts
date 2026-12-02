@@ -6,8 +6,16 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type Look, lookHere, lookInWorker, lookWith } from "../src/harden/disk-looks";
 import { MAX_STEPS } from "../src/harden/file-system-names";
 import { MAX_MOVED } from "../src/harden/moved-folders";
-import { asksAtEveryLevel } from "../src/policy/assessment";
-import { workSpent } from "../src/policy/harden-scan";
+import { asksAtEveryLevel, SAFE, touchesCodeden } from "../src/policy/assessment";
+import {
+  bounded,
+  extraReadingGaveUp,
+  MAX_WORK_CHARS,
+  plainReading,
+  spend,
+  TOO_INVOLVED,
+  workSpent,
+} from "../src/policy/harden-scan";
 import {
   classifyCommand,
   classifyRead,
@@ -102,6 +110,47 @@ describe("the tools that work in a folder an option names", () => {
       expect(workSpent(), cmd).toBeLessThan(4 * cmd.length);
     }
     expect(asks(classifyCommand(`git ${"-C a ".repeat(MAX_MOVED)}status`, linux))).toBe(false);
+  });
+
+  it("keeps what the command reads where it is when there are too many folders", () => {
+    for (const cmd of [
+      `git ${"-C a ".repeat(MAX_MOVED + 1)}status > ~/.codeden/${credential}`,
+      `tar ${"-C a ".repeat(MAX_MOVED + 1)}-cf - ~/.codeden`,
+    ]) {
+      expect(touchesCodeden(classifyCommand(cmd, linux)), cmd).toBe(true);
+    }
+  });
+
+  it("keeps the verdict of the reading without the extra ones when they use up the work", () => {
+    const home: RiskAssessment = {
+      risky: true,
+      action: "outside_worktree",
+      reason: "home",
+      codeden: true,
+    };
+    const spendAll = () => spend(MAX_WORK_CHARS + 1);
+    const verdict = (found: RiskAssessment) => () => {
+      if (!plainReading()) spendAll();
+      return found;
+    };
+    expect(bounded(verdict(home), TOO_INVOLVED)).toBe(home);
+    expect(bounded(verdict(SAFE), TOO_INVOLVED)).toBe(TOO_INVOLVED);
+    expect(
+      bounded(() => {
+        if (!plainReading()) extraReadingGaveUp();
+        return plainReading() ? home : TOO_INVOLVED;
+      }, TOO_INVOLVED),
+    ).toBe(home);
+    // Other judgements keep their own fallback, read once.
+    let runs = 0;
+    expect(
+      bounded(() => {
+        runs += 1;
+        spendAll();
+        return true;
+      }, false),
+    ).toBe(false);
+    expect(runs).toBe(1);
   });
 
   it("stops at many tool names, each read to the end", () => {
