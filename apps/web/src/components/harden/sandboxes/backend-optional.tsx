@@ -8,6 +8,7 @@ import { NumberField } from "@/components/common/number-field";
 import { SettingRow } from "@/components/settings/settings-ui";
 import { CredentialRow } from "./credential-row";
 import { NetworkRows } from "./network-field";
+import { PlanRow } from "./plan-row";
 import { PublicLinksRow } from "./public-links-row";
 import { SpendRows } from "./spend-rows";
 
@@ -53,6 +54,7 @@ export function OptionalRows({
             remote={remote}
           />
         ))}
+      <PlanRow plan={status?.plan} settings={settings} remote={remote} onChange={onChange} />
       {capabilities.regions.length > 1 && (
         <SettingRow label="Region" help="Where new sandboxes run. Default: the provider's default.">
           <select

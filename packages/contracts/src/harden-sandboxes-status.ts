@@ -42,3 +42,48 @@ export const CloudBackendStatus = z.object({
   detail: z.string().max(500).nullable().optional(),
 });
 export type CloudBackendStatus = z.infer<typeof CloudBackendStatus>;
+
+/** A provider account's plan id, as its driver names them (Vercel: `hobby`, `pro`, `enterprise`). */
+export const CloudPlanId = z
+  .string()
+  .min(1)
+  .max(32)
+  .regex(/^[a-z][a-z0-9-]*$/);
+export type CloudPlanId = z.infer<typeof CloudPlanId>;
+
+/**
+ * A provider account's plan where it changes what CodeHarden counts or allows (Vercel: data
+ * transfer's price and the longest run), for the backend's card. The plan read from the
+ * provider wins; while it can't be read, the one a person stated on this computer is used
+ * exactly as a read one would be; with neither, the backend stays cautious (`effective` null).
+ */
+export const CloudAccountPlan = z.object({
+  /** The plans a person may state, in order. */
+  options: z.array(z.object({ id: CloudPlanId, label: z.string().min(1).max(64) })).min(1),
+  /** The plan read from the provider at its last check; null when it couldn't be read. */
+  read: CloudPlanId.nullable(),
+  /**
+   * Why the last read failed, safe to show (an HTTP status and what it likely means, never a
+   * credential); null when it was read or wasn't tried.
+   */
+  readFailure: z.string().max(300).nullable(),
+  /** The plan a person stated (`CloudBackendSettings.statedPlan`); null when none. */
+  stated: CloudPlanId.nullable(),
+  /** The plan in use: the read one, else the stated one; null for neither (cautious). */
+  effective: CloudPlanId.nullable(),
+  /** Where `effective` comes from. */
+  source: z.enum(["read", "stated", "unknown"]),
+  /** What the plan changes, one line. */
+  effect: z.string().min(1).max(300),
+});
+export type CloudAccountPlan = z.infer<typeof CloudAccountPlan>;
+
+/** Where a plan in use came from: the read one wins, then the stated one. Pure. */
+export function effectiveCloudPlan(
+  read: CloudPlanId | null,
+  stated: CloudPlanId | null,
+): { effective: CloudPlanId | null; source: CloudAccountPlan["source"] } {
+  if (read) return { effective: read, source: "read" };
+  if (stated) return { effective: stated, source: "stated" };
+  return { effective: null, source: "unknown" };
+}

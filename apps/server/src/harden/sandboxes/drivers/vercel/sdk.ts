@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { VERCEL_SANDBOX_SDK_VERSION } from "@codeden/contracts";
 import { acquireInstallLock, resolveNpm, runNpm } from "@codeden/providers";
+import { readVercelPlan } from "./plan";
 import {
   httpStatusOf,
   type VercelClient,
@@ -296,15 +297,7 @@ function client(sdk: Sdk, credential: VercelCredential, fetcher: typeof fetch): 
       }
     },
     async plan(): Promise<VercelPlan> {
-      const res = await fetcher(
-        `https://api.vercel.com/v2/teams/${encodeURIComponent(creds.teamId)}`,
-        {
-          headers: { authorization: `Bearer ${creds.token}` },
-        },
-      );
-      if (!res.ok) return null;
-      const plan = ((await res.json()) as { billing?: { plan?: unknown } }).billing?.plan;
-      return plan === "hobby" || plan === "pro" || plan === "enterprise" ? plan : null;
+      return readVercelPlan(fetcher, creds);
     },
   };
 }
