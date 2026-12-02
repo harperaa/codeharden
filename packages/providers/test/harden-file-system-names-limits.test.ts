@@ -1,0 +1,204 @@
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { CODEDEN_CREDENTIAL_FILES } from "@codeden/contracts";
+import { afterEach, describe, expect, it } from "vitest";
+import { type Look, lookHere, lookInWorker, lookWith } from "../src/harden/disk-looks";
+import { MAX_STEPS } from "../src/harden/file-system-names";
+import { MAX_MOVED } from "../src/harden/moved-folders";
+import { asksAtEveryLevel } from "../src/policy/assessment";
+import { workSpent } from "../src/policy/harden-scan";
+import {
+  classifyCommand,
+  classifyRead,
+  classifyWrite,
+  type RiskAssessment,
+  type RiskContext,
+} from "../src/policy/risk";
+
+/**
+ * CodeHarden: what the readings of `src/harden/file-system-names.ts` and `moved-folders.ts` cost,
+ * how long what they find on disk is kept, and the tools that work in a folder an option names.
+ */
+
+const [credential = ""] = CODEDEN_CREDENTIAL_FILES;
+const asks = (r: RiskAssessment) => r.risky && asksAtEveryLevel(r);
+
+const linux: RiskContext = {
+  cwd: "/home/me/.codeden/wt/proj/s1",
+  home: "/home/me",
+  codedenHome: "/home/me/.codeden",
+  platform: "linux",
+  tempRoots: ["/tmp"],
+  env: {},
+};
+
+let restore: (() => void) | undefined;
+afterEach(() => {
+  restore?.();
+  restore = undefined;
+});
+
+/** Looks answered by `answer` instead of the disk, counted. */
+function fakeDisk(answer: (at: string) => Look) {
+  const seen: string[] = [];
+  restore = lookWith((at) => {
+    seen.push(at);
+    return answer(at);
+  });
+  return seen;
+}
+
+describe("the tools that work in a folder an option names", () => {
+  it("read their paths from that folder", () => {
+    for (const cmd of [
+      `git -C ~ diff --no-index .codeden/${credential} /dev/null`,
+      "git -C ~ grep --no-index x .codeden",
+      "git -c core.pager=cat -C ~ show HEAD:x .codeden",
+      `uv run --directory ~ cat .codeden/${credential}`,
+      `uv --directory=$HOME run cat .codeden/${credential}`,
+      `pnpm -C ~ exec cat .codeden/${credential}`,
+      `pnpm --dir=$HOME exec cat .codeden/${credential}`,
+      `npm --prefix ~ exec cat .codeden/${credential}`,
+      `yarn --cwd ~ exec cat .codeden/${credential}`,
+      `make -C ~ -f .codeden/${credential}`,
+      `make -sC ~ -f .codeden/${credential}`,
+      `make -j4 --directory=$HOME -f .codeden/${credential}`,
+      `go -C ~ run .codeden/${credential}`,
+      "jar cf /tmp/x.jar -C ~ .codeden",
+    ]) {
+      expect(asks(classifyCommand(cmd, linux)), cmd).toBe(true);
+    }
+  });
+
+  it("leave a move within the worktree, and the same letters elsewhere, as they were", () => {
+    for (const cmd of [
+      "git -C packages/x status",
+      "git commit -C HEAD",
+      "uv run --directory api pytest",
+      "pnpm -C apps/web build",
+      "npm --prefix apps/web test",
+      "yarn --cwd web lint",
+      "make -C docs html",
+      "go -C tools build ./cmd/x",
+      "jar cf /tmp/x.jar -C build .",
+    ]) {
+      expect(
+        asks(classifyCommand(cmd, linux)),
+        `${cmd} ${JSON.stringify(classifyCommand(cmd, linux))}`,
+      ).toBe(false);
+    }
+  });
+
+  it(`asks when a command moves to more than ${MAX_MOVED} folders, and stops reading`, () => {
+    for (const cmd of [
+      `${"tar -C a ".repeat(100)}x`,
+      `tar ${"-C a ".repeat(200)}-cf - x`,
+      `git ${"-C a ".repeat(MAX_MOVED + 1)}status`,
+    ]) {
+      const verdict = classifyCommand(cmd, linux);
+      expect(asks(verdict), cmd).toBe(true);
+      // One reading of the command, not one per folder: a few times its own length at most.
+      expect(workSpent(), cmd).toBeLessThan(4 * cmd.length);
+    }
+    expect(asks(classifyCommand(`git ${"-C a ".repeat(MAX_MOVED)}status`, linux))).toBe(false);
+  });
+
+  it("stops at many tool names, each read to the end", () => {
+    const cmd = "tar x ".repeat(2_000);
+    expect(asks(classifyCommand(cmd, linux))).toBe(true);
+    expect(workSpent()).toBeLessThan(4 * cmd.length);
+    expect(
+      asks(classifyCommand("apt-get install git make tar go uv npm yarn pnpm jar", linux)),
+    ).toBe(false);
+  });
+});
+
+// The reading by real paths runs only for this machine's own paths; these are POSIX ones.
+describe.skipIf(process.platform === "win32")("the cost of a reading on disk", () => {
+  const here: RiskContext = {
+    ...linux,
+    cwd: "/work/me/.codeden/wt/proj/s1",
+    home: "/work/me",
+    codedenHome: "/work/me/.codeden",
+    platform: process.platform,
+  };
+
+  it(`walks at most ${MAX_STEPS} parts of a path, and asks past that`, () => {
+    const seen = fakeDisk(() => ({ kind: "entry" }));
+    const word = `${"a/".repeat(800)}${"../".repeat(800)}x`;
+    expect(asks(classifyCommand(`cat ${word}`, here))).toBe(true);
+    expect(seen.length).toBeLessThan(2 * MAX_STEPS);
+    seen.length = 0;
+    expect(asks(classifyRead(`${here.cwd}/${word}`, here))).toBe(true);
+    // A read is judged several times over (credentials, home), each from the start.
+    expect(seen.length).toBeLessThan(8 * MAX_STEPS);
+  });
+
+  it("looks once for a long word whose first part isn't there", () => {
+    const seen = fakeDisk((at) =>
+      at.startsWith(here.cwd) && at !== here.cwd ? { kind: "missing" } : { kind: "entry" },
+    );
+    const message = `fix: ${"word / ".repeat(2_000)}`;
+    expect(asks(classifyCommand(`git commit -m "${message}"`, here))).toBe(false);
+    expect(seen.filter((at) => at.startsWith(`${here.cwd}/`)).length).toBeLessThan(8);
+  });
+
+  it("looks at no part of a name too long for one", () => {
+    const seen = fakeDisk(() => ({ kind: "entry" }));
+    expect(classifyCommand(`git commit -m "${"x".repeat(300)}/y"`, here).risky).toBe(false);
+    expect(seen.some((at) => at.includes("x".repeat(300)))).toBe(false);
+  });
+
+  it("asks when a look gets no answer", () => {
+    fakeDisk((at) => (at.startsWith(here.cwd) ? { kind: "unknown" } : { kind: "entry" }));
+    expect(asks(classifyRead(path.join(here.cwd, "src", "a.ts"), here))).toBe(true);
+  });
+
+  it("never looks at a network location a link leads to", () => {
+    const seen = fakeDisk((at) =>
+      at === path.join(here.cwd, "share")
+        ? { kind: "link", target: "/net/host/x" }
+        : { kind: "entry" },
+    );
+    classifyCommand("cat share/a/b", here);
+    expect(seen.some((at) => at.startsWith("/net"))).toBe(false);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("links made between two judgements", () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "harden-later-")));
+  const home = path.join(root, "me");
+  const app = path.join(home, ".codeden");
+  const wt = path.join(app, "wt", "proj", "s1");
+  mkdirSync(wt, { recursive: true });
+  writeFileSync(path.join(app, credential), "made-up");
+  symlinkSync("loop-b", path.join(wt, "loop-a"));
+  symlinkSync("loop-a", path.join(wt, "loop-b"));
+  // One context for the whole session, as some providers keep it.
+  const session: RiskContext = { cwd: wt, home, codedenHome: app, tempRoots: [], env: {} };
+
+  it("are seen by the next judgement", () => {
+    const later = path.join(wt, "later", credential);
+    expect(classifyRead(later, session).risky).toBe(false);
+    expect(classifyCommand(`cat later/${credential}`, session).risky).toBe(false);
+    symlinkSync(app, path.join(wt, "later"));
+    expect(asks(classifyRead(later, session))).toBe(true);
+    expect(asks(classifyWrite(later, session))).toBe(true);
+    expect(asks(classifyCommand(`cat later/${credential}`, session))).toBe(true);
+  });
+
+  it("ask when they go round in a loop", () => {
+    expect(asks(classifyRead(path.join(wt, "loop-a", "x"), session))).toBe(true);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("a look made by the helper thread", () => {
+  it("answers as a look made here", () => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "harden-look-")));
+    symlinkSync("elsewhere", path.join(root, "link"));
+    for (const at of [root, path.join(root, "link"), path.join(root, "none")]) {
+      expect(lookInWorker(at)).toEqual(lookHere(at));
+    }
+  });
+});

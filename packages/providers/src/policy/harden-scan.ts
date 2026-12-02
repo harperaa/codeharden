@@ -136,6 +136,24 @@ export const TOO_INVOLVED: RiskAssessment = {
 class WorkLimit extends Error {}
 let spent = 0;
 let depth = 0;
+let judgement = 0;
+
+/**
+ * The judgement `bounded` is making now, a number no other judgement has; undefined outside one
+ * (a file read, write or search is judged without `bounded`). What a check finds on disk is kept
+ * for one judgement at most (`../harden/file-system-names`).
+ */
+export function currentJudgement(): number | undefined {
+  return depth > 0 ? judgement : undefined;
+}
+
+/**
+ * The work counted (`spend`) since the latest judgement started, in characters. For tests, which
+ * check that a command's work stays within a budget without timing anything.
+ */
+export function workSpent(): number {
+  return spent;
+}
 
 /** Count `chars` of script text as read for the command being judged (`bounded`). */
 export function spend(chars: number): void {
@@ -149,7 +167,10 @@ export function spend(chars: number): void {
  * caller's, as before.
  */
 export function bounded<T>(run: () => T, otherwise: T): T {
-  if (depth === 0) spent = 0;
+  if (depth === 0) {
+    spent = 0;
+    judgement += 1;
+  }
   depth += 1;
   try {
     return run();
