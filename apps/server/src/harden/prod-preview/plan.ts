@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   HardenSandboxesSettings,
+  PROD_PREVIEW_COPY_UNAVAILABLE,
   PROD_PREVIEW_SENSITIVE_GLOBS,
   type ProdPreviewOption,
   type Project,
@@ -47,8 +48,13 @@ export interface PlanFacts {
   credentialsOption: boolean;
   /** This computer can show the dialog a start with credentials must be allowed in. */
   localConfirm: boolean;
-  /** The project's recorded repository isn't the one it had when the session was made. */
+  /**
+   * The project's recorded repository isn't the one it was first recorded with, nor one a person
+   * confirmed since.
+   */
   repositoryChanged: boolean;
+  /** A copy of your setup may be made (`HARDEN_PROD_PREVIEW_COPY_AVAILABLE`; off). */
+  copyAvailable: boolean;
 }
 
 export interface PlanOptions {
@@ -71,13 +77,22 @@ function billingBackends(appHome: string): string[] {
     .map(([id]) => id);
 }
 
-/** Protected among `changed`: the project's, the always-protected ones and the sensitive ones. */
-export function protectedAmong(changed: string[] | null, project: Project | undefined) {
-  if (changed === null) return null;
-  return protectedPaths(changed, [
+/**
+ * Protected among `changed`: the project's, the always-protected ones and the sensitive ones.
+ * `sensitiveChanged`: git's own answer to whether a sensitive path changed (`GitFacts`); when it
+ * says one did and the list names none, or it couldn't answer, what changed can't be told (null).
+ */
+export function protectedAmong(
+  changed: string[] | null,
+  project: Project | undefined,
+  sensitiveChanged: boolean | null = false,
+) {
+  if (changed === null || sensitiveChanged === null) return null;
+  const listed = protectedPaths(changed, [
     ...(project?.factoryLimits.protectedPaths ?? []),
     ...PROD_PREVIEW_SENSITIVE_GLOBS,
   ]);
+  return sensitiveChanged && listed.length === 0 ? null : listed;
 }
 
 export function planOptions(facts: PlanFacts): PlanOptions {
@@ -86,7 +101,11 @@ export function planOptions(facts: PlanFacts): PlanOptions {
     appliedMigrations(join(facts.appHome, "codeden.db")),
     branch,
   );
-  const protectedChanged = protectedAmong(facts.git.changed, facts.project);
+  const protectedChanged = protectedAmong(
+    facts.git.changed,
+    facts.project,
+    facts.git.sensitiveChanged,
+  );
 
   const empty = yes([
     "Nothing of yours: the preview starts with the first-run setup. A project you add there is a folder it works in directly: its sessions make worktrees and branches in that repository.",
@@ -95,7 +114,8 @@ export function planOptions(facts: PlanFacts): PlanOptions {
   let copy: ProdPreviewOption;
   const refusal =
     copyRefusal(facts.appHome) ?? diskRefusal(join(facts.appHome, "codeden.db"), facts.appHome);
-  if (refusal) copy = no(`${refusal} Use an empty home.`);
+  if (!facts.copyAvailable) copy = no(PROD_PREVIEW_COPY_UNAVAILABLE);
+  else if (refusal) copy = no(`${refusal} Use an empty home.`);
   else if (migrations.result !== "same" && migrations.result !== "ahead") {
     copy = no(migrations.message ?? "The database can't be copied for this branch.");
   } else {
@@ -117,7 +137,9 @@ export function planOptions(facts: PlanFacts): PlanOptions {
   let kept: ProdPreviewOption;
   if (!facts.kept) kept = no("No home was kept from a previous run.");
   else if (facts.kept.credentials) kept = no("A home that had your credentials is never kept.");
-  else {
+  else if (facts.kept.mode === "copy" && !facts.copyAvailable) {
+    kept = no(PROD_PREVIEW_COPY_UNAVAILABLE);
+  } else {
     const keptDb = join(dataDir(facts.previewDir), "codeden.db");
     // A kept home that never started has no database: nothing to compare. One that is there must
     // be readable ("unknown" otherwise, which refuses).
@@ -134,7 +156,8 @@ export function planOptions(facts: PlanFacts): PlanOptions {
 
   let credentials: ProdPreviewOption;
   const why = credentialsRefusal(facts.session, facts.session.issue ? facts.issue : null);
-  if (!facts.localConfirm) credentials = no(NO_LOCAL_CONFIRM);
+  if (!facts.copyAvailable) credentials = no(PROD_PREVIEW_COPY_UNAVAILABLE);
+  else if (!facts.localConfirm) credentials = no(NO_LOCAL_CONFIRM);
   else if (!facts.credentialsOption) credentials = no(CREDENTIALS_SETTING_OFF);
   else if (!copy.available) credentials = no("Only with a copy of your setup.");
   else if (!facts.keychain) {
@@ -148,7 +171,7 @@ export function planOptions(facts: PlanFacts): PlanOptions {
     );
   } else if (facts.repositoryChanged) {
     credentials = no(
-      `The project's recorded repository (${facts.git.baseRepository ?? "none"}) isn't the one it had when this session was made, so what the branch changes can't be told against it.`,
+      `The project's recorded repository (${facts.git.baseRepository ?? "none"}) isn't the one it was first recorded with, and nobody confirmed it on this computer, so what the branch changes can't be told against it.`,
     );
   } else if (facts.git.changed === null) {
     credentials = no(

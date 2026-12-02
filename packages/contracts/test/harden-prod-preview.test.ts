@@ -2,12 +2,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  HARDEN_PROD_PREVIEW_COPY_AVAILABLE,
   HARDEN_PROD_PREVIEW_MARKER,
   HardenPreviewSecretsRead,
   ProdPreviewCredentialsRecord,
   ProdPreviewInstance,
   ProdPreviewList,
   ProdPreviewPlan,
+  ProdPreviewRepositoryConfirmed,
   ProdPreviewSettings,
   ProdPreviewState,
   SetProdPreviewProjectRequest,
@@ -72,6 +74,8 @@ describe("prod preview contracts", () => {
       baseRepository: "acme/app",
       originMismatch: false,
       repositoryChanged: true,
+      projectId: "p1",
+      firstRepository: "acme/old",
       changedFiles: 3,
       protectedChanged: [],
       port: 43300,
@@ -84,12 +88,25 @@ describe("prod preview contracts", () => {
     };
     expect(ProdPreviewPlan.parse(JSON.parse(JSON.stringify(plan)))).toEqual(plan);
     // A plan from before the recorded repository: no base repository, origin taken as matching.
-    const { baseRepository: _r, originMismatch: _o, repositoryChanged: _c, ...older } = plan;
+    const {
+      baseRepository: _r,
+      originMismatch: _o,
+      repositoryChanged: _c,
+      projectId: _p,
+      firstRepository: _f,
+      ...older
+    } = plan;
     expect(ProdPreviewPlan.parse(older)).toMatchObject({
       baseRepository: null,
       originMismatch: false,
       repositoryChanged: false,
+      projectId: null,
+      firstRepository: null,
     });
+    expect(ProdPreviewRepositoryConfirmed.parse({ confirmed: true })).toEqual({ confirmed: true });
+    expect(ProdPreviewRepositoryConfirmed.safeParse({ confirmed: false }).success).toBe(false);
+    // Off in this version: no copy of your setup, no credentials.
+    expect(HARDEN_PROD_PREVIEW_COPY_AVAILABLE).toBe(false);
   });
 
   it("round-trips the preview's own projects and takes only a yes or no for one", () => {

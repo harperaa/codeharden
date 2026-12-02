@@ -4,6 +4,7 @@ import {
   ProdPreviewList,
   ProdPreviewLog,
   ProdPreviewPlan,
+  ProdPreviewRepositoryConfirmed,
   ProdPreviewSettings,
   ProdPreviewState,
   type StartProdPreviewRequest,
@@ -29,6 +30,8 @@ export interface ProdPreviewApi {
   instance(): Promise<ProdPreviewInstance>;
   /** Inside a prod preview: turn one project's automatic work from GitHub on or off. */
   setProjectAutomatic(projectId: string, automatic: boolean): Promise<ProdPreviewInstance>;
+  /** Confirm a project's new repository; the person allows it in a dialog on their screen. */
+  confirmRepository(projectId: string): Promise<ProdPreviewRepositoryConfirmed>;
 }
 
 export function httpProdPreviewApi(http: Fetcher): ProdPreviewApi {
@@ -53,6 +56,10 @@ export function httpProdPreviewApi(http: Fetcher): ProdPreviewApi {
         `${base}/instance/projects/${encodeURIComponent(projectId)}`,
         { automatic },
         (v) => ProdPreviewInstance.parse(v),
+      ),
+    confirmRepository: (projectId) =>
+      http.post(`${base}/projects/${encodeURIComponent(projectId)}/confirm-repository`, {}, (v) =>
+        ProdPreviewRepositoryConfirmed.parse(v),
       ),
   };
 }

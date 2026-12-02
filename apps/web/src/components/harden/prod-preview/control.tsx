@@ -77,6 +77,15 @@ export function ProdPreviewControl({ sessionId }: { sessionId: string }) {
       setAsking(false);
     }
   };
+  /** A person confirms the project's new repository, in the dialog on their screen; then look again. */
+  const confirmRepository = async (projectId: string) => {
+    try {
+      await client.prodPreview.confirmRepository(projectId);
+      setPlan(await client.prodPreview.plan(sessionId));
+    } catch (error) {
+      toast.error("Not confirmed", { description: (error as Error).message });
+    }
+  };
   const ended = state.status === "failed" || state.status === "stopped";
   const step = currentStep(state);
   const home = homeLabel(state);
@@ -196,6 +205,7 @@ export function ProdPreviewControl({ sessionId }: { sessionId: string }) {
         starting={start.isPending}
         onCancel={() => setPlan(null)}
         onStart={(req) => start.mutate(req, { onSuccess: () => setPlan(null) })}
+        onConfirmRepository={(projectId) => void confirmRepository(projectId)}
       />
       {/* Mounted only while asked, so each stop starts with "Delete its home" ticked. */}
       {stopping && (

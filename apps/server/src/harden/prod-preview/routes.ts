@@ -1,9 +1,11 @@
 import {
+  HARDEN_PROD_PREVIEW_COPY_AVAILABLE,
   type ProdPreviewInstance,
   type ProdPreviewLink,
   type ProdPreviewList,
   type ProdPreviewLog,
   type ProdPreviewPlan,
+  type ProdPreviewRepositoryConfirmed,
   ProdPreviewSettings,
   type ProdPreviewState,
   SetProdPreviewProjectRequest,
@@ -18,11 +20,11 @@ import type { AppServices } from "../../services/container";
 import { conflict, forbidden } from "../../services/errors";
 import { runTool } from "../../services/exec";
 import { isRemoteRunner } from "../../services/runner-port";
+import { ConfirmedRepositories, firstGithubRecord } from "./base-repository";
 import { localConfirmFor } from "./confirm";
 import { processAlive } from "./home";
 import { previewHome, releasedProjects, setProjectAutomatic } from "./instance";
 import { sweepLeftovers } from "./leftovers";
-import { projectRecordAt } from "./project-record";
 import { type ProdPreviewDeps, ProdPreviewService } from "./service";
 import { ProdPreviewSettingsStore } from "./settings";
 
@@ -67,10 +69,18 @@ export function prodPreviewOf(
       alive: processAlive,
       readyTimeoutMs: 120_000,
       stopGraceMs: 5_000,
-      // What a crash of this app left behind; starts wait for it (no start's home is swept).
-      sweep: () => sweepLeftovers({ appHome: s.paths.home, alive: processAlive, fetch }),
+      // What a crash of this app left behind, and homes kept from a copy while copies are off;
+      // starts wait for it (no start's home is swept).
+      sweep: () =>
+        sweepLeftovers({
+          appHome: s.paths.home,
+          alive: processAlive,
+          fetch,
+          copyAvailable: HARDEN_PROD_PREVIEW_COPY_AVAILABLE,
+        }),
       githubToken: async () => (await s.github.auth.token())?.value ?? null,
-      projectAt: (projectId, at) => projectRecordAt(s.db, projectId, at),
+      firstRecord: (projectId) => firstGithubRecord(s.db, projectId),
+      repositories: new ConfirmedRepositories(s.paths.home),
       ...overrides,
     });
     services.set(s, service);
@@ -120,6 +130,10 @@ export function hardenProdPreviewRoutes(s: AppServices) {
     .put("/settings", jsonBody(ProdPreviewSettings), async (c) =>
       c.json<ProdPreviewSettings>(await pp().setSettings(c.req.valid("json"), isRemoteRequest(c))),
     )
+    .post("/projects/:id/confirm-repository", async (c) => {
+      await pp().confirmRepository(c.req.param("id"), isRemoteRequest(c));
+      return c.json<ProdPreviewRepositoryConfirmed>({ confirmed: true });
+    })
     .get("/sessions/:id", (c) =>
       c.json<ProdPreviewState>(pp().state(c.req.param("id"), isRemoteRequest(c))),
     )

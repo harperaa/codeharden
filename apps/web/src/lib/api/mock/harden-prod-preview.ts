@@ -42,5 +42,6 @@ export function mockProdPreviewApi(): ProdPreviewApi {
     setSettings: async (settings) => settings,
     instance: async () => ({ preview: false, projects: [], remote: false }),
     setProjectAutomatic: refuse,
+    confirmRepository: refuse,
   };
 }

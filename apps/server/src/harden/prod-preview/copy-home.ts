@@ -80,10 +80,12 @@ function cloneDir(projectsDir: string, slug: string, id: string): string {
 
 /**
  * Clone `path` into `dest`, with the origin pointing where the project's origin points. `exec`
- * is the isolated git's (`IsolatedGit.exec`): no settings of yours or the project's are used,
- * objects are fetched (never linked to the project's object store) through `UPLOAD_PACK`, and
- * the project's `origin` is read as written (no `insteadOf`, no includes), so nothing in the
- * project's repository decides where the clone pushes.
+ * is the isolated git's (`IsolatedGit.exec`): none of your git settings are used, and objects
+ * are fetched (never linked to the project's object store) through `UPLOAD_PACK`, whose
+ * `upload-pack` does read the project's repository settings. The project's `origin` is read as
+ * written (no `insteadOf`, no includes) and copied, so the project's own `origin` setting, which
+ * an agent in a session can change, decides where the clone pushes. (Only a copy home clones
+ * projects, and a copy isn't available in this version: `HARDEN_PROD_PREVIEW_COPY_AVAILABLE`.)
  */
 export async function cloneProject(exec: Exec, path: string, dest: string): Promise<string | null> {
   const noHooks = ["-c", "core.hooksPath=/dev/null"];

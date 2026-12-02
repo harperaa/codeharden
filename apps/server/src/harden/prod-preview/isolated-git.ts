@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -7,7 +8,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import type { Exec, ExecResult } from "../../services/exec";
 
 /**
@@ -19,12 +20,14 @@ import type { Exec, ExecResult } from "../../services/exec";
  * credential helper that would run as the app).
  *
  * Every call runs in a repository the server made itself, in a folder of its own inside the
- * app's home (mode 0700), with an environment of its own: nothing inherited but `PATH`, no
- * system or global git configuration, no replace objects, no hooks, no file-system monitor,
- * only the https and local-path transports, no prompt, and no credential helper but the app's
- * own GitHub sign-in, for github.com over https. The worktree is only ever a place objects are
- * fetched from by their id: git checks every object it receives against its id, so what comes
- * back is what the id names, whatever that repository's settings say.
+ * app's home (mode 0700), with an environment of its own: nothing inherited, a fixed `PATH`
+ * (git's own folder and the system's), no system or global git configuration, no replace
+ * objects, no hooks, no file-system monitor, only the https and local-path transports, no
+ * prompt, every received object checked (fsck), and no credential helper; the app's own GitHub
+ * sign-in is given only to the calls that talk to github.com, for github.com over https. The
+ * worktree is only ever a place objects are fetched from by their id: the `upload-pack` git
+ * starts there does read that repository's settings (the ones `UPLOAD_PACK` names win), but
+ * git checks every object it receives against its id, so what comes back is what the id names.
  */
 
 /** The folder in the app's home that holds the checks' repositories, one per check. */
@@ -39,6 +42,9 @@ const SETTINGS = [
   "protocol.file.allow=always",
   "protocol.ext.allow=never",
   "credential.helper=",
+  // Every object received is checked, not only against its id.
+  "transfer.fsckObjects=true",
+  "fetch.fsckObjects=true",
   "uploadpack.allowAnySHA1InWant=true",
   "uploadpack.allowFilter=true",
   "submodule.recurse=false",
@@ -75,7 +81,7 @@ const TOKEN_ENV = "HARDEN_PREVIEW_GIT_TOKEN";
  */
 const GITHUB_HELPER = `credential.https://github.com.helper=!f() { echo username=x-access-token; echo "password=$${TOKEN_ENV}"; }; f`;
 
-/** The environment of every call: nothing of the app's own but `PATH`. */
+/** The environment of every call: nothing of the app's own; `base.PATH` is the fixed one. */
 export function isolatedGitEnv(
   base: NodeJS.ProcessEnv,
   home: string,
@@ -121,11 +127,25 @@ function removeStale(root: string): void {
 /** A git call in one repository the server made; its result. */
 export type GitRun = (args: string[], timeoutMs?: number) => Promise<ExecResult>;
 
+/**
+ * The most output a check's git call may give, per stream. Output that reaches it was cut off,
+ * and a call whose output was cut off failed: what it would have said can't be told.
+ */
+export const OUTPUT_CAP = 64 * 1024 * 1024;
+
+/** How long one of a check's git calls may take before it failed (a fetch included). */
+export const CHECK_TIMEOUT_MS = 60_000;
+
 export interface IsolatedGit {
   /** The check's own bare repository. */
   readonly dir: string;
-  /** Git in the check's repository. */
+  /** Git in the check's repository, without the app's GitHub sign-in. */
   readonly scratch: GitRun;
+  /**
+   * Git in the check's repository with the app's GitHub sign-in, for github.com over https only:
+   * for the calls that read the recorded repository, and no others.
+   */
+  readonly github: GitRun;
   /** Git in another repository the server made (the build folder), isolated the same way. */
   in(repo: string): GitRun;
   /** An `Exec` whose git calls are isolated the same way (the copy's project clones). */
@@ -135,41 +155,87 @@ export interface IsolatedGit {
 }
 
 /**
+ * The folder for the checks, made by the app: refused when something else (a link to elsewhere)
+ * is in its place, so a check never writes where a link points.
+ */
+function checksRoot(appHome: string): string {
+  const root = join(appHome, CHECKS_DIR);
+  try {
+    const found = lstatSync(root);
+    if (found.isSymbolicLink() || !found.isDirectory()) {
+      throw new Error(`${root} isn't a folder the app made; it is left alone`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    mkdirSync(root, { mode: 0o700 });
+  }
+  chmodSync(root, 0o700);
+  return root;
+}
+
+/**
+ * The `PATH` of a check's git: git's own folder and the system's, nothing else of the app's. Git
+ * finds its own programs (`git-remote-https`, `upload-pack`) in its own folders; the shell it
+ * starts for `UPLOAD_PACK` and the app's credential helper needs `sh` and `echo`. Null when git
+ * can't be found where the app looks for it.
+ */
+async function checkPath(exec: Exec, base: NodeJS.ProcessEnv): Promise<string | null> {
+  const found = await exec("git", ["--version"], { timeoutMs: 15_000, env: { PATH: base.PATH } });
+  if (found.code !== 0 || !found.path || !isAbsolute(found.path)) return null;
+  return [dirname(found.path), "/usr/bin", "/bin"].join(delimiter);
+}
+
+/**
  * A new check: a bare repository in a folder of its own under `<appHome>/CHECKS_DIR`, and the
- * isolated git that works in it. `token`: the app's GitHub sign-in, or null.
+ * isolated git that works in it. `token`: the app's GitHub sign-in, or null. `outputCap`: for
+ * tests only, a smaller `OUTPUT_CAP`.
  */
 export async function openIsolatedGit(input: {
   exec: Exec;
   appHome: string;
   token: string | null;
   env?: NodeJS.ProcessEnv;
+  outputCap?: number;
 }): Promise<IsolatedGit> {
-  const root = join(input.appHome, CHECKS_DIR);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  chmodSync(root, 0o700);
+  const root = checksRoot(input.appHome);
   removeStale(root);
   const folder = mkdtempSync(join(root, "check-"));
   chmodSync(folder, 0o700);
   const emptyConfig = join(folder, "empty.gitconfig");
   writeFileSync(emptyConfig, "", { mode: 0o600 });
   const dir = join(folder, "repo.git");
-  const env = isolatedGitEnv(input.env ?? process.env, folder, emptyConfig, input.token);
-  const settings = [...SETTINGS, ...(input.token ? [GITHUB_HELPER] : [])].flatMap((s) => ["-c", s]);
+  const base = input.env ?? process.env;
+  const path = await checkPath(input.exec, base);
+  if (!path) {
+    rmSync(folder, { recursive: true, force: true });
+    throw new Error("git couldn't be found");
+  }
+  const env = isolatedGitEnv({ ...base, PATH: path }, folder, emptyConfig, null);
+  const withToken = input.token
+    ? isolatedGitEnv({ ...base, PATH: path }, folder, emptyConfig, input.token)
+    : env;
+  const cap = input.outputCap ?? OUTPUT_CAP;
+  const plain = SETTINGS.flatMap((s) => ["-c", s]);
+  const signed = input.token ? [...plain, "-c", GITHUB_HELPER] : plain;
+  const call =
+    (settings: string[], callEnv: NodeJS.ProcessEnv) =>
+    async (args: string[], timeoutMs = CHECK_TIMEOUT_MS): Promise<ExecResult> => {
+      const res = await input.exec("git", ["--no-replace-objects", ...settings, ...args], {
+        timeoutMs,
+        env: callEnv,
+        maxOutput: cap,
+      });
+      // Cut off: what it would have said can't be told.
+      if (res.stdout.length >= cap || res.stderr.length >= cap) {
+        return { ...res, code: null, stdout: "", stderr: "the output was too long to read" };
+      }
+      return res;
+    };
   const runIn =
     (repo: string): GitRun =>
-    (args, timeoutMs = 60_000) =>
-      input.exec("git", ["--no-replace-objects", ...settings, "-C", repo, ...args], {
-        timeoutMs,
-        env,
-      });
-  const init = await input.exec(
-    "git",
-    ["--no-replace-objects", ...settings, "init", "-q", "--bare", dir],
-    {
-      timeoutMs: 30_000,
-      env,
-    },
-  );
+    (args, timeoutMs) =>
+      call(plain, env)(["-C", repo, ...args], timeoutMs);
+  const init = await call(plain, env)(["init", "-q", "--bare", dir], 30_000);
   if (init.code !== 0) {
     rmSync(folder, { recursive: true, force: true });
     throw new Error(`git init: ${(init.stderr || init.stdout).trim().slice(0, 200)}`);
@@ -177,16 +243,12 @@ export async function openIsolatedGit(input: {
   return {
     dir,
     scratch: runIn(dir),
+    github: (args, timeoutMs) => call(signed, withToken)(["-C", dir, ...args], timeoutMs),
     in: runIn,
     exec: (command, args, opts = {}) =>
-      input.exec(
-        command,
-        command === "git" ? ["--no-replace-objects", ...settings, ...args] : args,
-        {
-          ...opts,
-          env,
-        },
-      ),
+      command === "git"
+        ? call(plain, env)(args, opts.timeoutMs)
+        : input.exec(command, args, { ...opts, env }),
     dispose: () => rmSync(folder, { recursive: true, force: true }),
   };
 }

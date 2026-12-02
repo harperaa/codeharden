@@ -1,3 +1,4 @@
+import { HARDEN_PROD_PREVIEW_COPY_AVAILABLE } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { SettingRow } from "@/components/settings/settings-ui";
@@ -10,7 +11,19 @@ import { prodPreviewKey } from "./use-prod-preview";
  * Off by default; on this computer only. The help says why before anyone switches it on
  * (`docs/codeharden-prod-preview.md`, "The credentials option").
  */
-export function ProdPreviewCredentialsSetting({ remote }: { remote: boolean }) {
+export function ProdPreviewCredentialsSetting({
+  remote,
+  copyAvailable = HARDEN_PROD_PREVIEW_COPY_AVAILABLE,
+}: {
+  remote: boolean;
+  /** Test seam only: the app's is `HARDEN_PROD_PREVIEW_COPY_AVAILABLE` (off in this version). */
+  copyAvailable?: boolean;
+}) {
+  // The option comes with a copy of your setup, which isn't available in this version.
+  return copyAvailable ? <CredentialsSetting remote={remote} /> : null;
+}
+
+function CredentialsSetting({ remote }: { remote: boolean }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const key = [...prodPreviewKey, "settings"] as const;

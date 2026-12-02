@@ -1,4 +1,4 @@
-import type { GitHubRepo } from "@codeden/contracts";
+import { type GitHubRepo, PROD_PREVIEW_SENSITIVE_GLOBS } from "@codeden/contracts";
 import { parseGitHubRemote } from "../../services/projects/detect";
 import { addSource, type GitRun, type IsolatedGit, UPLOAD_PACK } from "./isolated-git";
 
@@ -18,6 +18,11 @@ export interface GitFacts {
    * moved on since the dialog). Null: unknown, which asks for the second tick.
    */
   changed: string[] | null;
+  /**
+   * Git's own answer to whether the commit changes a path the sensitive globs name, asked without
+   * listing every file (`diff --quiet` per pathspec). Null: git couldn't answer.
+   */
+  sensitiveChanged: boolean | null;
   /**
    * The worktree's `origin` isn't the repository the app recorded for the project. Agents can
    * change `origin`, so then what the branch changes can't be told, and credentials are refused.
@@ -109,15 +114,27 @@ async function fetchCommit(
   remote: string,
   ref: string,
   expected: string,
+  fetchWith: GitRun = run,
 ): Promise<boolean> {
-  const fetched = await run(
-    ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", remote, ref],
-    300_000,
-  );
+  const fetched = await fetchWith([
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "--filter=blob:none",
+    remote,
+    ref,
+  ]);
   return fetched.code === 0 && (await holds(run, expected));
 }
 
-/** The files `head` changes from `base`, or null when git couldn't tell. */
+/** The most changed files a check lists; a commit that changes more can't be told. */
+export const MAX_CHANGED_FILES = 100_000;
+
+/**
+ * The files `head` changes from `base`, or null when git couldn't tell: it failed, its output was
+ * cut off (`OUTPUT_CAP`) or named more than `MAX_CHANGED_FILES`.
+ */
 async function changedFrom(run: GitRun, base: string, head: string): Promise<string[] | null> {
   // No rename detection: a file moved out of a protected path is listed under both names.
   const diff = await run([
@@ -129,7 +146,38 @@ async function changedFrom(run: GitRun, base: string, head: string): Promise<str
     `${base}...${head}`,
     "--",
   ]);
-  return diff.code === 0 ? diff.stdout.split("\0").filter((n) => n.length > 0) : null;
+  if (diff.code !== 0) return null;
+  const names = diff.stdout.split("\0").filter((n) => n.length > 0);
+  return names.length > MAX_CHANGED_FILES ? null : names;
+}
+
+/**
+ * A glob of the app's matcher (`services/factory/globs.ts`: a pattern without a slash matches the
+ * name in any folder, any case) as a git pathspec that matches the same files.
+ */
+export function globPathspec(glob: string): string {
+  let p = glob.trim().replace(/^\.\//, "");
+  if (!p.includes("/")) p = `**/${p}`;
+  if (p.endsWith("/")) p = `${p}**`;
+  return `:(glob,icase)${p}`;
+}
+
+/**
+ * Git's own answer to whether `head` changes a path the sensitive globs name, from `base`: asked
+ * per pathspec (`diff --quiet`), so it doesn't depend on listing every changed file. Null when git
+ * couldn't answer.
+ */
+async function sensitiveFrom(run: GitRun, base: string, head: string): Promise<boolean | null> {
+  const quiet = await run([
+    "diff",
+    "--quiet",
+    "--no-renames",
+    "--end-of-options",
+    `${base}...${head}`,
+    "--",
+    ...PROD_PREVIEW_SENSITIVE_GLOBS.map(globPathspec),
+  ]);
+  return quiet.code === 0 ? false : quiet.code === 1 ? true : null;
 }
 
 /**
@@ -159,6 +207,7 @@ export async function gitFacts(
     baseFrom: null,
     baseRepository: recorded?.repository ?? null,
     changed: null,
+    sensitiveChanged: null,
     originMismatch: false,
     baseMoved: false,
     baseRefused: false,
@@ -187,13 +236,21 @@ export async function gitFacts(
   }
 
   // The base: the recorded repository's default branch and its commit, as GitHub says now.
+  // The app's GitHub sign-in goes to these two calls only.
   if ((await run(["remote", "add", "base", "--", recorded.url])).code !== 0) return known;
-  const remote = await run(["ls-remote", "--symref", "--", recorded.url, "HEAD"], 120_000);
+  const remote = await git.github(["ls-remote", "--symref", "--", recorded.url, "HEAD"]);
   const theirs = remote.code === 0 ? parseSymref(remote.stdout) : { branch: null, sha: null };
   if (!theirs.branch || !theirs.sha) return known;
   const tip = theirs.sha;
   const named = { ...known, defaultBranch: theirs.branch };
-  if (!(await fetchCommit(run, "base", `refs/heads/${theirs.branch}`, tip))) return named;
+  const fetchedBase = await fetchCommit(
+    run,
+    "base",
+    `refs/heads/${theirs.branch}`,
+    tip,
+    git.github,
+  );
+  if (!fetchedBase) return named;
 
   let base = tip;
   let baseMoved = false;
@@ -216,9 +273,14 @@ export async function gitFacts(
     baseMoved = pinnedBase !== tip;
   }
   const counted = { ...named, baseCommit: base, baseFrom: "remote" as const, baseMoved };
-  const lists = await Promise.all(
-    [...new Set([base, tip])].map((from) => changedFrom(run, from, head)),
-  );
-  if (lists.some((l) => l === null)) return counted;
-  return { ...counted, changed: [...new Set(lists.flat() as string[])].sort() };
+  const bases = [...new Set([base, tip])];
+  const lists = await Promise.all(bases.map((from) => changedFrom(run, from, head)));
+  const answers = await Promise.all(bases.map((from) => sensitiveFrom(run, from, head)));
+  const sensitiveChanged = answers.includes(null) ? null : answers.includes(true);
+  if (lists.some((l) => l === null)) return { ...counted, sensitiveChanged };
+  return {
+    ...counted,
+    changed: [...new Set(lists.flat() as string[])].sort(),
+    sensitiveChanged,
+  };
 }

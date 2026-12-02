@@ -347,6 +347,27 @@ describe("what a crash left behind", () => {
     await sweepLeftovers({ appHome, alive: () => false, fetch: fetchOk, sleep: async () => {} });
     expect(existsSync(dir)).toBe(true);
   });
+
+  it("removes a home kept from a copy while a copy isn't available, and keeps an empty one", async () => {
+    const appHome = join(temp(), ".codeharden");
+    const copied = leftover(appHome, false);
+    const empty = prodPreviewHome(appHome, "s2");
+    mkdirSync(join(empty, "home"), { recursive: true });
+    writeFileSync(
+      join(empty, "prod-preview.json"),
+      JSON.stringify({ mode: "empty", credentials: false, at: NOW }),
+    );
+    const result = await sweepLeftovers({
+      appHome,
+      alive: () => false,
+      fetch: fetchOk,
+      sleep: async () => {},
+      copyAvailable: false,
+    });
+    expect(result.removed).toBe(1);
+    expect(existsSync(copied)).toBe(false);
+    expect(existsSync(empty)).toBe(true);
+  });
 });
 
 describe("a preview's home", () => {

@@ -21,7 +21,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { branchMigrations } from "../src/harden/prod-preview/compat";
 import type { ConfirmRequest } from "../src/harden/prod-preview/confirm";
-import { buildDir, dataDir, prodPreviewHome } from "../src/harden/prod-preview/home";
+import { buildDir, dataDir, noteHome, prodPreviewHome } from "../src/harden/prod-preview/home";
 import { PREVIEW_PROJECTS_FILE } from "../src/harden/prod-preview/instance";
 import { type ProdPreviewDeps, ProdPreviewService } from "../src/harden/prod-preview/service";
 import type { Exec, ExecResult } from "../src/services/exec";
@@ -60,7 +60,7 @@ const result = (stdout: string, code = 0): ExecResult => ({
   stderr: "",
   notFound: false,
   timedOut: false,
-  path: "git",
+  path: "/usr/bin/git",
 });
 
 /**
@@ -212,6 +212,7 @@ function setup(
     origin,
     credentialsOption,
     allows,
+    copyAvailable,
     ...over
   } = options;
   const user = temp();
@@ -236,6 +237,7 @@ function setup(
   const append = vi.fn();
   let stored = { credentialsOption: credentialsOption ?? true };
   const confirm = vi.fn(async (_request: ConfirmRequest) => allows ?? true);
+  const confirmed = new Map<string, string>();
   const service = new ProdPreviewService({
     appHome,
     settings: {
@@ -276,8 +278,16 @@ function setup(
     readyTimeoutMs: 5_000,
     stopGraceMs: 10,
     githubToken: async () => "app-token",
-    // The project as recorded when the session was made: the same repository by default.
-    projectAt: () => ({ id: "p1", kind: "github", github: GITHUB }) as never,
+    // The project as first recorded with GitHub: the same repository by default.
+    firstRecord: () => ({ id: "p1", kind: "github", github: GITHUB }) as never,
+    repositories: {
+      confirmed: (id) => confirmed.get(id) ?? null,
+      confirm: (id, repository) => {
+        confirmed.set(id, repository);
+      },
+    },
+    // The copy is off in this version; these tests check the copy itself, through the seam.
+    copyAvailable: copyAvailable ?? true,
     ...over,
   });
   const start = {
@@ -524,6 +534,9 @@ describe("what is built is what was approved", () => {
     expect(git.calls.length).toBeGreaterThan(5);
     for (const [i, args] of git.calls.entries()) {
       const env = git.envs[i] ?? {};
+      // Where git is, to give the checks a fixed PATH: no repository is read.
+      if (args[0] === "--version") continue;
+      expect(env.PATH).toBe(["/usr/bin", "/usr/bin", "/bin"].join(":"));
       expect(args[0], args.join(" ")).toBe("--no-replace-objects");
       for (const setting of ["core.hooksPath=/dev/null", "protocol.ext.allow=never"]) {
         expect(args, args.join(" ")).toContain(setting);
@@ -539,26 +552,101 @@ describe("what is built is what was approved", () => {
         expect(args.slice(-4)).toEqual(["config", "--no-includes", "--get", "remote.origin.url"]);
       }
     }
-    // The app's own GitHub sign-in reaches git only for the recorded repository's checks.
-    const withToken = git.envs.filter((e) => e.HARDEN_PREVIEW_GIT_TOKEN === "app-token");
-    expect(withToken.length).toBeGreaterThan(0);
+    // The app's own GitHub sign-in reaches only the calls that talk to the recorded repository.
+    for (const [i, args] of git.calls.entries()) {
+      const signed = git.envs[i]?.HARDEN_PREVIEW_GIT_TOKEN === "app-token";
+      // `remote add` only names the address; `ls-remote` and the fetch from it talk to GitHub.
+      const toGithub =
+        (args.includes("ls-remote") && args.includes(REPO_URL)) ||
+        (args.includes("fetch") && args.includes("base"));
+      expect(signed, args.join(" ")).toBe(toGithub);
+    }
     await service.stop("s1", true, false);
   });
 
-  it("can't say what changed when the recorded repository changed since the session was made", async () => {
-    const { service, session, appHome } = setup({
-      projectAt: () =>
-        ({ id: "p1", kind: "github", github: { ...GITHUB, repo: "earlier" } }) as never,
-    });
+  it("reads no base from a repository other than the first one recorded, until a person confirms it", async () => {
+    const earlier = { id: "p1", kind: "github", github: { ...GITHUB, repo: "earlier" } } as never;
+    const { service, session, appHome, confirm, git } = setup({ firstRecord: () => earlier });
     installed(appHome, session.worktreePath ?? "");
     const plan = await service.plan("s1", false);
     expect(plan).toMatchObject({
       repositoryChanged: true,
       baseRepository: "acme/app",
+      firstRepository: "acme/earlier",
+      projectId: "p1",
       changedFiles: null,
       protectedChanged: null,
     });
-    expect(plan.credentials.reason).toMatch(/isn't the one it had when this session was made/);
+    expect(plan.credentials.reason).toMatch(/isn't the one it was first recorded with/);
+    expect(git.calls.some((a) => a.includes("ls-remote") && a.includes(REPO_URL))).toBe(false);
+    // A person confirms the new one on this computer, in the dialog on the screen.
+    await expect(service.confirmRepository("p1", true)).rejects.toThrow(/computer running/);
+    await service.confirmRepository("p1", false);
+    expect(confirm.mock.calls.at(-1)?.[0].message).toMatch(/first recorded with acme\/earlier/);
+    const after = await service.plan("s1", false);
+    expect(after).toMatchObject({ repositoryChanged: false, baseRepository: "acme/app" });
+    expect(after.changedFiles).toBe(0);
+  });
+
+  it("keeps the base unread when the confirmation isn't allowed on the screen", async () => {
+    const earlier = { id: "p1", kind: "github", github: { ...GITHUB, repo: "earlier" } } as never;
+    const { service } = setup({ firstRecord: () => earlier, allows: false });
+    await expect(service.confirmRepository("p1", false)).rejects.toThrow(/wasn't allowed/);
+    expect((await service.plan("s1", false)).repositoryChanged).toBe(true);
+  });
+});
+
+describe("while a copy of your setup isn't available (this version)", () => {
+  it("offers only an empty home, and refuses a copy or credentials before reading anything", async () => {
+    const { service, session, appHome, start, git, confirm, proc } = setup({
+      copyAvailable: false,
+    });
+    installed(appHome, session.worktreePath ?? "");
+    const plan = await service.plan("s1", false);
+    expect(plan.copy).toMatchObject({ available: false });
+    expect(plan.copy.reason).toMatch(/isn't available in this version/);
+    expect(plan.credentials.reason).toMatch(/isn't available in this version/);
+    expect(plan.empty.available).toBe(true);
+    const before = git.calls.length;
+    for (const req of [
+      { ...start, homeMode: "copy" as const },
+      { ...start, homeMode: "copy" as const, credentials: true },
+      { ...start, credentials: true },
+    ]) {
+      await expect(service.start("s1", req, false)).rejects.toMatchObject({
+        code: "prod_preview_copy_unavailable",
+      });
+    }
+    // Refused before any git work, copying, dialog or process.
+    expect(git.calls.length).toBe(before);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(proc.spawned).toHaveLength(0);
+    await expect(service.setSettings({ credentialsOption: true }, false)).rejects.toMatchObject({
+      code: "prod_preview_copy_unavailable",
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    // An empty home starts as before.
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    await service.stop("s1", true, false);
+  });
+
+  it("never reuses a home kept from an earlier copy", async () => {
+    const { service, appHome, start, git } = setup({ copyAvailable: false });
+    mkdirSync(dataDir(prodPreviewHome(appHome, "s1")), { recursive: true });
+    noteHome(prodPreviewHome(appHome, "s1"), {
+      mode: "copy",
+      credentials: false,
+      at: "2026-12-01T10:00:00.000Z",
+    });
+    const plan = await service.plan("s1", false);
+    expect(plan.kept.available).toBe(false);
+    expect(plan.kept.reason).toMatch(/isn't available in this version/);
+    const before = git.calls.length;
+    await expect(service.start("s1", { ...start, homeMode: "kept" }, false)).rejects.toMatchObject({
+      code: "prod_preview_copy_unavailable",
+    });
+    expect(git.calls.length).toBe(before);
   });
 });
 

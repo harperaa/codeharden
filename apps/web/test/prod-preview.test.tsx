@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ProdPreviewConfirmDialog } from "@/components/harden/prod-preview/confirm-dialog";
 import { ProdPreviewControl } from "@/components/harden/prod-preview/control";
 import { ProdPreviewInstanceSettings } from "@/components/harden/prod-preview/instance-settings";
+import { ProdPreviewCredentialsSetting } from "@/components/harden/prod-preview/settings-row";
 import { createMockClient } from "@/lib/api/mock";
 import { renderWithClient } from "./utils";
 
@@ -170,6 +171,8 @@ const plan = (over: Partial<ProdPreviewPlan> = {}): ProdPreviewPlan => ({
   baseRepository: "acme/app",
   originMismatch: false,
   repositoryChanged: false,
+  projectId: "p1",
+  firstRepository: "acme/app",
   changedFiles: 3,
   protectedChanged: [],
   port: 43300,
@@ -182,13 +185,43 @@ const plan = (over: Partial<ProdPreviewPlan> = {}): ProdPreviewPlan => ({
   ...over,
 });
 
-function dialog(p: ProdPreviewPlan) {
+/** The dialog; `copyAvailable` (a test seam) on, as these tests check the copy's own UI. */
+function dialog(p: ProdPreviewPlan, copyAvailable = true, onConfirmRepository = vi.fn()) {
   const onStart = vi.fn<(req: StartProdPreviewRequest) => void>();
   renderWithClient(
-    <ProdPreviewConfirmDialog plan={p} starting={false} onStart={onStart} onCancel={() => {}} />,
+    <ProdPreviewConfirmDialog
+      plan={p}
+      starting={false}
+      onStart={onStart}
+      onCancel={() => {}}
+      onConfirmRepository={onConfirmRepository}
+      copyAvailable={copyAvailable}
+    />,
   );
   return onStart;
 }
+
+describe("the confirmation, as the app ships (no copy of your setup)", () => {
+  it("offers no copy and no credentials, and says why in one line", () => {
+    renderWithClient(
+      <ProdPreviewConfirmDialog
+        plan={plan({ copy: option(false, "isn't available in this version") })}
+        starting={false}
+        onStart={vi.fn()}
+        onCancel={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("prod-preview-home-copy")).toBeNull();
+    expect(screen.queryByTestId("prod-preview-credentials")).toBeNull();
+    expect(text("prod-preview-copy-unavailable")).toMatch(/isn't available yet/);
+    expect(screen.getByTestId("prod-preview-home-empty")).toBeTruthy();
+  });
+
+  it("doesn't show the credentials setting", () => {
+    renderWithClient(<ProdPreviewCredentialsSetting remote={false} />);
+    expect(screen.queryByTestId("prod-preview-credentials-setting")).toBeNull();
+  });
+});
 
 describe("the confirmation", () => {
   it("starts with an empty home and no credentials by default", () => {
@@ -259,10 +292,22 @@ describe("the confirmation", () => {
     expect(text("prod-preview-changed")).toBe("Unknown");
   });
 
-  it("says when the project's repository changed since the session was made", () => {
-    dialog(plan({ repositoryChanged: true, changedFiles: null, protectedChanged: null }));
-    expect(text("prod-preview-repository-changed")).toMatch(/when this session was made/);
+  it("says when the project's repository isn't its first, and lets a person confirm it", () => {
+    const onConfirm = vi.fn();
+    dialog(
+      plan({
+        repositoryChanged: true,
+        firstRepository: "acme/first",
+        changedFiles: null,
+        protectedChanged: null,
+      }),
+      true,
+      onConfirm,
+    );
+    expect(text("prod-preview-repository-changed")).toMatch(/first recorded with acme\/first/);
     expect(screen.queryByTestId("prod-preview-origin-mismatch")).toBeNull();
+    fireEvent.click(screen.getByTestId("prod-preview-confirm-repository"));
+    expect(onConfirm).toHaveBeenCalledWith("p1");
   });
 
   it("can't start when the server refuses", () => {

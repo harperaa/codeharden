@@ -1,8 +1,9 @@
-import type {
-  ProdPreviewHomeMode,
-  ProdPreviewOption,
-  ProdPreviewPlan,
-  StartProdPreviewRequest,
+import {
+  HARDEN_PROD_PREVIEW_COPY_AVAILABLE,
+  type ProdPreviewHomeMode,
+  type ProdPreviewOption,
+  type ProdPreviewPlan,
+  type StartProdPreviewRequest,
 } from "@codeden/contracts";
 import { useState } from "react";
 import {
@@ -32,12 +33,18 @@ export function ProdPreviewConfirmDialog({
   starting,
   onStart,
   onCancel,
+  onConfirmRepository,
+  copyAvailable = HARDEN_PROD_PREVIEW_COPY_AVAILABLE,
 }: {
   /** What the server offers; null keeps the dialog closed. */
   plan: ProdPreviewPlan | null;
   starting: boolean;
   onStart: (req: StartProdPreviewRequest) => void;
   onCancel: () => void;
+  /** Ask the person to confirm the project's new repository, on their screen. */
+  onConfirmRepository?: (projectId: string) => void;
+  /** Test seam only: the app's is `HARDEN_PROD_PREVIEW_COPY_AVAILABLE` (off in this version). */
+  copyAvailable?: boolean;
 }) {
   return (
     <AlertDialog open={plan !== null} onOpenChange={(open) => !open && onCancel()}>
@@ -45,7 +52,15 @@ export function ProdPreviewConfirmDialog({
         className="flex max-h-[calc(100dvh-2rem)] flex-col"
         data-testid="prod-preview-confirm"
       >
-        {plan && <Body plan={plan} starting={starting} onStart={onStart} />}
+        {plan && (
+          <Body
+            plan={plan}
+            starting={starting}
+            onStart={onStart}
+            onConfirmRepository={onConfirmRepository}
+            copyAvailable={copyAvailable}
+          />
+        )}
       </AlertDialogContent>
     </AlertDialog>
   );
@@ -55,11 +70,16 @@ function Body({
   plan,
   starting,
   onStart,
+  onConfirmRepository,
+  copyAvailable,
 }: {
   plan: ProdPreviewPlan;
   starting: boolean;
   onStart: (req: StartProdPreviewRequest) => void;
+  onConfirmRepository?: (projectId: string) => void;
+  copyAvailable: boolean;
 }) {
+  const homes = copyAvailable ? HOMES : HOMES.filter((h) => h.mode !== "copy");
   const [mode, setMode] = useState<ProdPreviewHomeMode>("empty");
   const [credentials, setCredentials] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
@@ -109,8 +129,18 @@ function Body({
               className="col-span-2 text-status-failed"
               data-testid="prod-preview-repository-changed"
             >
-              The project's repository isn't the one it had when this session was made, so what the
-              branch changes can't be told and your credentials can't be offered.
+              The project was first recorded with {plan.firstRepository ?? "no GitHub repository"},
+              not this one, so what the branch changes can't be told against it.
+              {plan.projectId && onConfirmRepository && (
+                <button
+                  type="button"
+                  className="ml-1 underline"
+                  data-testid="prod-preview-confirm-repository"
+                  onClick={() => plan.projectId && onConfirmRepository(plan.projectId)}
+                >
+                  It moved: confirm on my screen
+                </button>
+              )}
             </dd>
           )}
           {plan.originMismatch && (
@@ -139,7 +169,7 @@ function Body({
         </div>
         <fieldset className="space-y-2 text-xs" data-testid="prod-preview-homes">
           <legend className="mb-1 text-2xs text-muted-foreground">Fill its home with</legend>
-          {HOMES.map(({ mode: m, label, key }) => {
+          {homes.map(({ mode: m, label, key }) => {
             const option = plan[key];
             return (
               <label key={m} className="flex items-start gap-2">
@@ -165,6 +195,14 @@ function Body({
               </label>
             );
           })}
+          {!copyAvailable && (
+            <p
+              className="text-2xs text-muted-foreground"
+              data-testid="prod-preview-copy-unavailable"
+            >
+              An identical copy of your setup isn't available yet.
+            </p>
+          )}
         </fieldset>
         {chosen.notes.length > 0 && (
           <ul

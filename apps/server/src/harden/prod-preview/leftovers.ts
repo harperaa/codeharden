@@ -18,6 +18,12 @@ export async function sweepLeftovers(deps: {
   /** How long a leftover gets to end after it was asked to (default 10 s). */
   waitMs?: number;
   log?: (message: string) => void;
+  /**
+   * Whether a copy of your setup may be made in this version
+   * (`HARDEN_PROD_PREVIEW_COPY_AVAILABLE`). When it may not, a home kept from an earlier copy is
+   * removed too, like one that had your credentials: it is never reused.
+   */
+  copyAvailable?: boolean;
 }): Promise<{ stopped: number; removed: number }> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   /** Its server and its runner, if either still runs from this home. */
@@ -67,7 +73,8 @@ export async function sweepLeftovers(deps: {
         );
       }
     }
-    if (readHomeNote(dir)?.credentials) {
+    const note = readHomeNote(dir);
+    if (note?.credentials || (note?.mode === "copy" && deps.copyAvailable === false)) {
       // Never from under a process that still uses it: its token is what asks it to stop again.
       if (!(await ended(home))) {
         deps.log?.(`prod preview: ${name} still runs; its home is kept until it has stopped`);

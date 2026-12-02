@@ -14,7 +14,12 @@ import {
   startRefusal,
 } from "../src/harden/prod-preview/eligibility";
 import { allowlistEnv } from "../src/harden/prod-preview/env";
-import { parseSymref, plainBranch, recordedRepository } from "../src/harden/prod-preview/git-facts";
+import {
+  globPathspec,
+  parseSymref,
+  plainBranch,
+  recordedRepository,
+} from "../src/harden/prod-preview/git-facts";
 import { buildDir, dataDir, prodPreviewHome } from "../src/harden/prod-preview/home";
 import { previewVariables } from "../src/harden/prod-preview/make-run";
 import { protectedAmong } from "../src/harden/prod-preview/plan";
@@ -493,10 +498,29 @@ describe("files that need the second tick", () => {
       "apps/server/src/services/github/sync.ts",
       "apps/runner/src/runner.ts",
       "packages/contracts/src/events.ts",
-      "README.md",
+      // The preview's own UI, the migrations the copy runs, the server's templates.
       "apps/web/src/app.tsx",
+      "apps/server/drizzle/0040_x/migration.sql",
+      "apps/server/templates/harden-sync/review.md",
+      "biome.json",
+      ".github/workflows/ci.yml",
+      "README.md",
+      "docs/codeharden-prod-preview.md",
     ];
     expect(protectedAmong(changed, undefined)).toEqual(changed.slice(0, -2));
+  });
+
+  it("says it can't tell when git finds a sensitive change the list doesn't name", () => {
+    expect(protectedAmong(["docs/x.md"], undefined, true)).toBeNull();
+    expect(protectedAmong(["docs/x.md"], undefined, null)).toBeNull();
+    expect(protectedAmong(["docs/x.md"], undefined, false)).toEqual([]);
+    expect(protectedAmong(["apps/x.ts"], undefined, true)).toEqual(["apps/x.ts"]);
+  });
+
+  it("asks git with pathspecs that match the same files as the app's matcher", () => {
+    expect(globPathspec("apps/**")).toBe(":(glob,icase)apps/**");
+    expect(globPathspec("*.json")).toBe(":(glob,icase)**/*.json");
+    expect(globPathspec(".env*")).toBe(":(glob,icase)**/.env*");
   });
 });
 

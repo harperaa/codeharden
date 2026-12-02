@@ -2,10 +2,15 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { StartSessionRequest } from "@codeden/contracts";
+import { HARDEN_PROD_PREVIEW_COPY_AVAILABLE, StartSessionRequest } from "@codeden/contracts";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type RunningServer, startServer } from "../src";
+import {
+  baseRepositoryFor,
+  ConfirmedRepositories,
+  firstGithubRecord,
+} from "../src/harden/prod-preview/base-repository";
 import { hardenPreviewHolds, PREVIEW_PROJECTS_FILE } from "../src/harden/prod-preview/instance";
 import { hardenProdPreviewRoutes, prodPreviewOf } from "../src/harden/prod-preview/routes";
 import { PROD_PREVIEW_SETTINGS_FILE } from "../src/harden/prod-preview/settings";
@@ -83,11 +88,37 @@ function becomePreview(): string {
   return previewHome;
 }
 
-describe("the credentials option", () => {
+describe("the copy of your setup and the credentials option, as the app ships", () => {
+  it("are refused through the routes, before any dialog, whatever the request says", async () => {
+    const confirm = vi.fn(async () => true);
+    prodPreviewOf(server.services, { confirm });
+    const on = await call("PUT", "/settings", { credentialsOption: true });
+    expect(on.status).toBe(409);
+    expect(on.body).toMatchObject({ error: { code: "prod_preview_copy_unavailable" } });
+    expect((await call("GET", "/settings")).body).toEqual({ credentialsOption: false });
+    const start = {
+      confirm: true,
+      homeMode: "copy",
+      credentials: true,
+      acknowledgeProtected: true,
+      head: "a".repeat(40),
+      baseCommit: null,
+    };
+    for (const body of [start, { ...start, credentials: false }, { ...start, homeMode: "empty" }]) {
+      const started = await call("POST", "/sessions/s-none/start", body);
+      expect(started.status, JSON.stringify(body)).toBe(409);
+      expect(started.body).toMatchObject({ error: { code: "prod_preview_copy_unavailable" } });
+    }
+    expect(confirm).not.toHaveBeenCalled();
+    expect(HARDEN_PROD_PREVIEW_COPY_AVAILABLE).toBe(false);
+  });
+});
+
+describe("the credentials option, when a copy is available (test seam)", () => {
   it("is switched on only when the person allows it on the screen, whoever sends the request", async () => {
     let answer = false;
     const confirm = vi.fn(async () => answer);
-    prodPreviewOf(server.services, { confirm });
+    prodPreviewOf(server.services, { confirm, copyAvailable: true });
     // A request with the app's token is all a script needs; the dialog's answer is what counts.
     const refused = await call("PUT", "/settings", { credentialsOption: true });
     expect(refused.status).toBe(403);
@@ -171,5 +202,55 @@ describe("inside a preview, the orchestrator and the sessions it starts", () => 
     await expect(
       server.services.sessions.start(StartSessionRequest.parse({ projectId, purpose: "work" })),
     ).rejects.toMatchObject({ code: "prod_preview_provider" });
+  });
+});
+
+describe("the repository a project's base is read from", () => {
+  it("stays the first one recorded when origin moves and the app checks the project again", async () => {
+    const work = mkdtempSync(join(base, "gh-"));
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: work });
+    writeFileSync(join(work, "README.md"), "# app\n");
+    execFileSync("git", ["add", "-A"], { cwd: work });
+    execFileSync(
+      "git",
+      ["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first"],
+      { cwd: work },
+    );
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/first.git"], {
+      cwd: work,
+    });
+    const { project } = await server.services.projects.create({
+      source: { type: "local", path: work },
+    });
+    expect(project.kind).toBe("github");
+    // A session points origin at another repository; the app's next start checks the project.
+    execFileSync("git", ["remote", "set-url", "origin", "https://github.com/acme/other.git"], {
+      cwd: work,
+    });
+    await server.services.redetector.refresh(project.id);
+    const now = server.services.projects.get(project.id);
+    expect(now.kind === "github" && now.github.repo).toBe("other");
+    // A session made after that still can't count from the other repository.
+    const first = firstGithubRecord(server.services.db, project.id);
+    expect(first?.kind === "github" && first.github.repo).toBe("first");
+    const repositories = new ConfirmedRepositories(server.services.paths.home);
+    const unconfirmed = baseRepositoryFor(now, first, repositories.confirmed(project.id));
+    expect(unconfirmed).toMatchObject({
+      recorded: null,
+      repositoryChanged: true,
+      shown: "acme/other",
+    });
+    // Until a person confirms it, on this computer only.
+    const phone = await call(
+      "POST",
+      `/projects/${project.id}/confirm-repository`,
+      undefined,
+      PHONE,
+    );
+    expect(phone.status).toBe(403);
+    repositories.confirm(project.id, "acme/other");
+    const confirmed = baseRepositoryFor(now, first, repositories.confirmed(project.id));
+    expect(confirmed.recorded?.repository).toBe("acme/other");
+    expect(confirmed.repositoryChanged).toBe(false);
   });
 });

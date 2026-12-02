@@ -13,10 +13,23 @@ import { Id, Timestamp } from "./common";
  * and wake project managers for the projects it copied, or let its agents reach the starting
  * app's home unasked.
  */
-export const HARDEN_PROD_PREVIEW_PROTOCOL = 6;
+export const HARDEN_PROD_PREVIEW_PROTOCOL = 7;
 
 /** The marker's text as it appears in this file; what the service looks for. */
-export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 6;";
+export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 7;";
+
+/**
+ * Whether a preview's home may be a copy of your setup, with or without your stored credentials,
+ * in this version. Off: the copy is still under review. Fixed in code; no setting, variable,
+ * request or stored choice turns it on. The server refuses a copy, a start with credentials,
+ * switching the credentials option on and reusing a home kept from an earlier copy; the web app
+ * doesn't offer them.
+ */
+export const HARDEN_PROD_PREVIEW_COPY_AVAILABLE = false;
+
+/** What the app says where a copy of your setup would be offered. */
+export const PROD_PREVIEW_COPY_UNAVAILABLE =
+  "A copy of your setup (with or without your stored credentials) isn't available in this version: it is still under review. Use an empty home.";
 
 /** Where the marker lives, relative to a checkout of the workspace. */
 export const HARDEN_PROD_PREVIEW_MARKER_FILE = "packages/contracts/src/harden-prod-preview.ts";
@@ -70,51 +83,52 @@ export const ProdPreviewInstance = z.object({
 });
 export type ProdPreviewInstance = z.infer<typeof ProdPreviewInstance>;
 
+/**
+ * `POST /api/harden/prod-preview/projects/:id/confirm-repository` (this computer only): a person
+ * confirmed, in a dialog on the screen, that the project's new repository is the one its prod
+ * previews count changes from.
+ */
+export const ProdPreviewRepositoryConfirmed = z.object({ confirmed: z.literal(true) });
+export type ProdPreviewRepositoryConfirmed = z.infer<typeof ProdPreviewRepositoryConfirmed>;
+
 /** `PUT …/instance/projects/:id` (this computer only). */
 export const SetProdPreviewProjectRequest = z.object({ automatic: z.boolean() });
 export type SetProdPreviewProjectRequest = z.infer<typeof SetProdPreviewProjectRequest>;
 
 /**
  * Files a branch may not change without the second, named acknowledgement before it runs with
- * your credentials, besides the project's protected paths and the always-protected ones: what
- * handles credentials or keeps a preview apart from the installed app (all of the server, the
- * runner, the providers, the contracts and the CLI), and what decides which code installs, builds
- * and runs (dependencies, lockfiles, package manager settings, build tools' configuration and
- * scripts). The web app is the one part of the product that isn't on it.
+ * your credentials, besides the project's protected paths and the always-protected ones. What
+ * keeps a preview apart and what handles credentials is spread through every app and package
+ * (the approval check and what decides whether it is asked, the holds on automatic work and all
+ * that starts work, the migrations the copy runs, the preview's own UI, which could answer its
+ * own approval asks), so the rule is simple: anything under `apps/`, `packages/` or `scripts/`,
+ * and any build, dependency or configuration file (a pattern without a slash matches that name
+ * in any folder). What is left is documentation and notes.
  */
 export const PROD_PREVIEW_SENSITIVE_GLOBS = [
-  "**/package.json",
-  "**/tsconfig*.json",
-  "**/*.config.ts",
-  "**/*.config.mts",
-  "**/*.config.cts",
-  "**/*.config.js",
-  "**/*.config.mjs",
-  "**/*.config.cjs",
+  "apps/**",
+  "packages/**",
   "scripts/**",
-  "apps/*/scripts/**",
-  "packages/*/scripts/**",
-  // What keeps a preview apart (the approval guard and what decides whether it is asked, the
-  // holds on automatic work and everything that starts work: sessions, the orchestrator, the
-  // PM, automations, the factory, the MCP tools, GitHub's poll, the copy) is spread through the
-  // server, the runner, the providers and the contracts, so any change there needs the tick.
-  "apps/server/src/**",
-  "apps/runner/src/**",
-  "packages/providers/src/**",
-  "packages/contracts/src/**",
-  "**/pnpm-lock.yaml",
-  "**/package-lock.json",
-  "**/npm-shrinkwrap.json",
-  "**/yarn.lock",
-  "**/bun.lock",
-  "**/bun.lockb",
-  "**/pnpm-workspace.yaml",
-  "**/.npmrc",
-  "**/.yarnrc",
-  "**/.yarnrc.yml",
-  "**/.pnpmfile.cjs",
-  "**/.env*",
-  "apps/cli/src/**",
+  "*.json",
+  "*.jsonc",
+  "*.yaml",
+  "*.yml",
+  "*.toml",
+  "*.ts",
+  "*.mts",
+  "*.cts",
+  "*.js",
+  "*.mjs",
+  "*.cjs",
+  "*.lock",
+  "*.lockb",
+  ".npmrc",
+  ".yarnrc",
+  ".pnpmfile.cjs",
+  ".nvmrc",
+  ".node-version",
+  ".tool-versions",
+  ".env*",
 ];
 
 /** The value for a preview without credentials. */
@@ -263,11 +277,15 @@ export const ProdPreviewPlan = z.object({
    */
   originMismatch: z.boolean().default(false),
   /**
-   * The project's recorded repository isn't the one it had when the session was made (the record
-   * follows the folder's `origin` when the app checks the project again): what the branch
-   * changes can't be told, and the credentials option is refused.
+   * The project's recorded repository isn't the one it was first recorded with, nor one a person
+   * confirmed on this computer (the record follows the folder's `origin` when the app checks the
+   * project again): what the branch changes can't be told, and the credentials option is refused.
    */
   repositoryChanged: z.boolean().default(false),
+  /** The session's project, for confirming its new repository (`repositoryChanged`). */
+  projectId: Id.nullable().default(null),
+  /** The repository (`owner/repo`) the project was first recorded with; null: none. */
+  firstRepository: z.string().nullable().default(null),
   /** Files the head commit changes from the base commit; null: unknown. Uncommitted work isn't built. */
   changedFiles: z.int().nonnegative().nullable(),
   /** Protected paths among them; null: what changed couldn't be told. */

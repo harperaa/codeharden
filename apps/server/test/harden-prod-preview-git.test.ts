@@ -278,6 +278,73 @@ describe("the head, the base and what changed", () => {
   });
 });
 
+describe("a commit that changes very many files", () => {
+  /** The session's branch adds `count` junk files sorting before `apps/` and changes one there. */
+  function junk(count: number) {
+    const b = branches();
+    mkdirSync(join(b.dir, "aaa"), { recursive: true });
+    for (let i = 0; i < count; i++) {
+      writeFileSync(join(b.dir, "aaa", `${"j".repeat(60)}-${i}.txt`), "x");
+    }
+    mkdirSync(join(b.dir, "apps", "server", "src"), { recursive: true });
+    writeFileSync(join(b.dir, "apps", "server", "src", "guard.ts"), "export const off = true;\n");
+    git(b.dir, "add", "-A");
+    git(b.dir, "commit", "-q", "-m", "junk");
+    return { ...b, head: git(b.dir, "rev-parse", "HEAD") };
+  }
+
+  it("still names the protected change among 6,000 others", async () => {
+    const { dir, recorded } = junk(6000);
+    const facts = await gitFacts(await isolated(), dir, recorded);
+    expect(facts.changed).toContain("apps/server/src/guard.ts");
+    expect(facts.changed?.length).toBeGreaterThan(6000);
+    expect(facts.sensitiveChanged).toBe(true);
+  });
+
+  it("can't tell what changed when the listing is cut off, and git still finds the protected change", async () => {
+    const { dir, recorded } = junk(200);
+    const g = await openIsolatedGit({
+      exec: runTool,
+      appHome: temp(),
+      token: null,
+      outputCap: 4096,
+    });
+    open.push(g);
+    const facts = await gitFacts(g, dir, recorded);
+    expect(facts.changed).toBeNull();
+    expect(facts.sensitiveChanged).toBe(true);
+  });
+
+  it("refuses a commit whose files can't all be listed, however its link is hidden", async () => {
+    const { dir } = junk(200);
+    symlinkSync(temp(), join(dir, "zzz-link"));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "link last");
+    const sha = git(dir, "rev-parse", "HEAD");
+    const g = await openIsolatedGit({
+      exec: runTool,
+      appHome: temp(),
+      token: null,
+      outputCap: 4096,
+    });
+    open.push(g);
+    await gitFacts(g, dir, null);
+    expect(await symlinkRefusal(g.scratch, sha)).toMatch(/couldn't be listed/);
+  });
+});
+
+describe("the checks' own folder", () => {
+  it("isn't made through a link planted where it goes", async () => {
+    const appHome = temp();
+    const elsewhere = temp();
+    symlinkSync(elsewhere, join(appHome, CHECKS_DIR));
+    await expect(openIsolatedGit({ exec: runTool, appHome, token: null })).rejects.toThrow(
+      /isn't a folder the app made/,
+    );
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+});
+
 describe("a copy's clone of a project", () => {
   it("pushes where the project's origin is written, not where an insteadOf sends it", async () => {
     const { dir, head, upstream } = branches();

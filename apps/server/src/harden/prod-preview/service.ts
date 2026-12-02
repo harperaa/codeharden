@@ -1,5 +1,7 @@
 import {
+  HARDEN_PROD_PREVIEW_COPY_AVAILABLE,
   PROD_PREVIEW_COMMANDS,
+  PROD_PREVIEW_COPY_UNAVAILABLE,
   PROD_PREVIEW_MAX,
   PROD_PREVIEW_PORTS,
   type ProdPreviewList,
@@ -12,6 +14,11 @@ import {
 } from "@codeden/contracts";
 import { conflict, forbidden, notFound } from "../../services/errors";
 import { isHardenWorkspace } from "../../services/harden/checkout";
+import {
+  baseRepositoryFor,
+  type ConfirmedRepositories,
+  confirmRepositoryRequest,
+} from "./base-repository";
 import { commitRefusal, type MigrationEntry, migrationsAtCommit } from "./commit-facts";
 import {
   CREDENTIALS_OPTION_REQUEST,
@@ -25,7 +32,7 @@ import {
   isPreviewInstance,
   startRefusal,
 } from "./eligibility";
-import { type GitFacts, gitFacts, recordedRepository } from "./git-facts";
+import { type GitFacts, gitFacts } from "./git-facts";
 import { dataDir, prodPreviewHome, prodPreviewHomeRefusal, readHomeNote, removeHome } from "./home";
 import { openIsolatedGit } from "./isolated-git";
 import { type MakeRunDeps, makeRun } from "./make-run";
@@ -55,9 +62,19 @@ export interface ProdPreviewDeps extends MakeRunDeps {
   sweep?: () => Promise<unknown>;
   /** The app's own GitHub sign-in, for reading a private repository's base; null without one. */
   githubToken: () => Promise<string | null>;
-  /** The project as recorded at `at` (from the event log), or null when it wasn't there. */
-  projectAt: (projectId: string, at: string) => Project | null;
+  /** The project as first recorded with a GitHub repository (the event log), or null. */
+  firstRecord: (projectId: string) => Project | null;
+  /** The repositories a person confirmed on this computer after a project's record changed. */
+  repositories: Pick<ConfirmedRepositories, "confirmed" | "confirm">;
+  /**
+   * Test seam only: whether a copy of your setup may be made. The app never passes it; it is
+   * `HARDEN_PROD_PREVIEW_COPY_AVAILABLE`, fixed in code.
+   */
+  copyAvailable?: boolean;
 }
+
+/** The facts a start decides on, read before the start waits its turn. */
+type Facts = Awaited<ReturnType<ProdPreviewService["facts"]>>;
 
 /**
  * Prod previews of this app's sessions (`docs/codeharden-prod-preview.md`). One per session, at
@@ -163,7 +180,11 @@ export class ProdPreviewService {
   private async facts(session: Session, pinnedBase: string | null = null) {
     const project = session.projectId ? this.deps.project(session.projectId) : undefined;
     const repo = session.worktreePath ?? "";
-    const { recorded, shown, repositoryChanged } = this.recordedFor(session, project);
+    const { recorded, shown, first, repositoryChanged } = baseRepositoryFor(
+      project,
+      project ? this.deps.firstRecord(project.id) : null,
+      project ? this.deps.repositories.confirmed(project.id) : null,
+    );
     const token = recorded ? await this.deps.githubToken().catch(() => null) : null;
     const isolated = await openIsolatedGit({
       exec: this.deps.exec,
@@ -201,25 +222,59 @@ export class ProdPreviewService {
       credentialsOption: this.deps.settings.get().credentialsOption,
       localConfirm: this.deps.confirm !== null,
       repositoryChanged,
+      copyAvailable: this.copyAvailable,
     });
-    return { project, git, options, previewDir, commit, recorded, repositoryChanged };
+    return { project, git, options, previewDir, commit, recorded, repositoryChanged, first };
+  }
+
+  /** Whether a copy of your setup may be made: off in this version (a test may say otherwise). */
+  private get copyAvailable(): boolean {
+    return this.deps.copyAvailable ?? HARDEN_PROD_PREVIEW_COPY_AVAILABLE;
   }
 
   /**
-   * The project's repository as the app recorded it, and whether that record is the one it had
-   * when the session was made. The record follows the project folder's `origin` when the app
-   * checks the project again, so a record that changed since then (an agent could have pointed
-   * `origin` elsewhere before the app's last start) isn't used: what changed can't be told.
+   * A start with a copy of your setup, with your credentials, or on a home kept from a copy, while
+   * the copy isn't available: refused before anything is read, copied or asked.
    */
-  private recordedFor(session: Session, project: Project | undefined) {
-    const now = recordedRepository(project?.kind === "github" ? project.github : undefined);
-    if (!now || !project) return { recorded: null, shown: null, repositoryChanged: false };
-    const then = this.deps.projectAt(project.id, session.createdAt);
-    const before = then?.kind === "github" ? `${then.github.owner}/${then.github.repo}` : null;
-    const same = before?.toLowerCase() === now.repository.toLowerCase();
-    return same
-      ? { recorded: now, shown: now.repository, repositoryChanged: false }
-      : { recorded: null, shown: now.repository, repositoryChanged: true };
+  private copyRefusal(sessionId: string, req: StartProdPreviewRequest): string | null {
+    if (this.copyAvailable) return null;
+    const fromCopy =
+      req.homeMode === "kept" && readHomeNote(this.previewDir(sessionId))?.mode === "copy";
+    return req.homeMode === "copy" || req.credentials || fromCopy
+      ? PROD_PREVIEW_COPY_UNAVAILABLE
+      : null;
+  }
+
+  /**
+   * A person confirms, on this computer and in the dialog on its screen, that the project's new
+   * repository is the one its prod previews count changes from.
+   */
+  async confirmRepository(projectId: string, remote: boolean): Promise<void> {
+    if (remote) {
+      throw forbidden("This is confirmed on the computer running the app.", "this_computer_only");
+    }
+    const project = this.deps.project(projectId);
+    if (!project) throw notFound("No such project");
+    const base = baseRepositoryFor(
+      project,
+      this.deps.firstRecord(project.id),
+      this.deps.repositories.confirmed(project.id),
+    );
+    if (!base.repositoryChanged || !base.shown) return;
+    if (!this.deps.confirm) {
+      throw conflict(
+        "A new repository is confirmed in a dialog on this computer's screen, which the app can show only on macOS.",
+        "prod_preview_no_confirm",
+      );
+    }
+    const ask = confirmRepositoryRequest(project.name, base.shown, base.first);
+    if (!(await this.deps.confirm(ask))) {
+      throw forbidden(
+        "Not confirmed: it wasn't allowed in the dialog on this computer's screen.",
+        "prod_preview_not_confirmed",
+      );
+    }
+    this.deps.repositories.confirm(project.id, base.shown);
   }
 
   /** A free port of the range, none another preview holds (a stopping one included). */
@@ -238,7 +293,8 @@ export class ProdPreviewService {
   async plan(sessionId: string, remote: boolean): Promise<ProdPreviewPlan> {
     const session = this.deps.session(sessionId);
     if (!session) throw notFound("No such session");
-    const { git, options, previewDir, commit, repositoryChanged } = await this.facts(session);
+    const { git, options, previewDir, commit, repositoryChanged, first } =
+      await this.facts(session);
     const refusal =
       this.refusal(sessionId, remote) ??
       (this.runs.get(sessionId)?.active ? "It is running already." : null) ??
@@ -260,6 +316,8 @@ export class ProdPreviewService {
       baseRepository: git.baseRepository,
       originMismatch: git.originMismatch,
       repositoryChanged,
+      projectId: session.projectId ?? null,
+      firstRepository: first,
       changedFiles: git.changed?.length ?? null,
       protectedChanged: options.protectedChanged,
       port: refusal ? null : await this.port(),
@@ -283,27 +341,30 @@ export class ProdPreviewService {
         "this_computer_only",
       );
     }
+    const noCopy = this.copyRefusal(sessionId, req);
+    if (noCopy) throw conflict(noCopy, "prod_preview_copy_unavailable");
     await this.ready;
-    return this.exclusive(() => this.startNow(sessionId, req, remote));
+    const session = this.deps.session(sessionId);
+    if (!session) throw notFound("No such session");
+    // Read before the start waits its turn: a slow check never holds up a stop.
+    const facts = await this.facts(session, req.baseCommit);
+    return this.exclusive(() => this.startNow(session, req, remote, facts));
   }
 
   private async startNow(
-    sessionId: string,
+    session: Session,
     req: StartProdPreviewRequest,
     remote: boolean,
+    facts: Facts,
   ): Promise<ProdPreviewState> {
-    const session = this.deps.session(sessionId);
-    if (!session) throw notFound("No such session");
+    const sessionId = session.id;
     const refusal = this.refusal(sessionId, remote);
     if (refusal) throw conflict(refusal, "prod_preview_unavailable");
     const current = this.runs.get(sessionId);
     if (current && (current.active || current.status === "stopping")) {
       throw conflict("It is running already.", "prod_preview_running");
     }
-    const { git, options, previewDir, commit, recorded } = await this.facts(
-      session,
-      req.baseCommit,
-    );
+    const { git, options, previewDir, commit, recorded } = facts;
     if (git.baseRefused) {
       throw conflict(
         "The base commit in this start isn't the base branch's commit, or one before it. Look again before starting.",
@@ -393,6 +454,9 @@ export class ProdPreviewService {
   async setSettings(next: ProdPreviewSettings, remote: boolean): Promise<ProdPreviewSettings> {
     if (remote) {
       throw forbidden("This is set on the computer running the app.", "this_computer_only");
+    }
+    if (next.credentialsOption && !this.copyAvailable) {
+      throw conflict(PROD_PREVIEW_COPY_UNAVAILABLE, "prod_preview_copy_unavailable");
     }
     if (next.credentialsOption && !this.deps.settings.get().credentialsOption) {
       if (!this.deps.confirm) throw conflict(NO_LOCAL_CONFIRM, "prod_preview_no_confirm");
