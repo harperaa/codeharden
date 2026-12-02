@@ -104,6 +104,8 @@ A PM chooses for itself (join when the request adds to the running work, wait wh
 
 Each project page shows a **Now / Next** strip: what's running and the upcoming scheduled automation runs. From there you can skip the next run of a schedule. PMs can do the same with `skip_next_run`, for example when an audit you started by hand will still be going at the scheduled time.
 
+![A sample project's page: the Now / Next strip with nothing running and no scheduled runs, the project's spend with sample figures, its active session, and three automations switched off](images/harden/project.png)
+
 ## Tools by role
 
 Agents see only the tools for their role; everything else isn't listed at all. The core and situational-awareness tools are always loaded; the rest sit behind tool search so they don't fill the context window.
