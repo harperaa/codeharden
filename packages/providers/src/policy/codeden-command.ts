@@ -1,3 +1,4 @@
+import { fromMovedFolders } from "../harden/moved-folders";
 import type { RiskAssessment } from "./assessment";
 import {
   codedenAccess,
@@ -37,6 +38,15 @@ export const pathsOf =
  * a substitution).
  */
 export function codedenCommand(
+  cmd: SimpleCommand,
+  ctx: PathContext,
+  feeds: boolean,
+): RiskAssessment | undefined {
+  return codedenHere(cmd, ctx, feeds) ?? fromMovedFolders(cmd, ctx, feeds, codedenCommand);
+}
+
+/** `codedenCommand` in the shell's folder (CodeHarden: the folders it moves to are read after). */
+function codedenHere(
   cmd: SimpleCommand,
   ctx: PathContext,
   feeds: boolean,
