@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { CODEDEN_CREDENTIAL_FILES } from "@codeden/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { assessClaudeTool } from "../src/claude/tools";
@@ -131,6 +134,32 @@ describe("the two readings of one judgement inside a prod preview", () => {
     // A file in the preview's own worktree is still only the session's own.
     for (const verdict of verdicts(`${ctx.cwd}/src/a.ts`, "cat src/a.ts", ctx)) {
       expect(touchesCodeden(verdict)).toBe(false);
+    }
+  });
+
+  it("each have the work limit of a judgement of their own", () => {
+    const filler = "eval ".repeat(200);
+    const check = (app: string, ctx: RiskContext) => {
+      const cmd = `${filler}cat ${app}/${credential}`;
+      inPreview(app);
+      const verdict = classifyCommand(cmd, ctx);
+      expect(touchesCodeden(verdict), ctx.cwd).toBe(true);
+      expect(verdict.risky && verdict.reason).toMatch(/CodeDen's own credentials/);
+      vi.unstubAllEnvs();
+    };
+    check("/Users/me/.codeharden", previewContext("/Users/me/.codeharden", "darwin"));
+    check("/home/me/.codeharden", previewContext("/home/me/.codeharden", "linux"));
+    // Real folders on this machine, so the paths are also read on disk.
+    if (process.platform === "win32") return;
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "harden-passes-")));
+    try {
+      const app = path.join(root, "me", ".codeharden");
+      const ctx = previewContext(app, process.platform);
+      mkdirSync(path.join(ctx.cwd, "src"), { recursive: true });
+      writeFileSync(path.join(app, credential), "made-up");
+      check(app, ctx);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

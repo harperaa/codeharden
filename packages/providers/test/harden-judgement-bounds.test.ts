@@ -183,6 +183,14 @@ describe("a command with more folders than are read", () => {
       ]) {
         expect(classifyCommand(cmd, ctx), cmd).not.toEqual(TOO_MANY_FOLDERS);
       }
+      // A move to where the command already is isn't one.
+      for (const cmd of [
+        `git ${"-C . ".repeat(MAX_MOVED + 4)}status`,
+        `${line(MAX_MOVED)}; git -C . -C ./ status`,
+        `tar -C a ${"-C . ".repeat(MAX_MOVED)}-cf - x`,
+      ]) {
+        expect(asks(classifyCommand(cmd, ctx)), cmd).toBe(false);
+      }
     }
   });
 });
@@ -348,10 +356,13 @@ describe("the pacing of looks on disk", () => {
     expect(pacing.allow(100, `${stuck}/x/y`)).toEqual({ why: "paused", folder });
     expect(pacing.allow(101, "/mnt/share-other/x")).toEqual({ wait: WAIT_MS });
     expect(pacing.allow(102, worktree)).toEqual({ wait: WAIT_MS });
-    // Two stalled paths in one folder stall that folder.
-    pacing.done(WAIT_MS, false, "/media/disk/a");
-    pacing.done(WAIT_MS, false, "/media/disk/b");
-    expect(pacing.allow(103, "/media/disk/c")).toEqual({ why: "slow", folder: "/media/disk" });
+    // Two stalled paths side by side in the user's home stall themselves, never the home.
+    const home = "/home/me";
+    pacing.done(WAIT_MS, false, `${home}/a`);
+    pacing.done(WAIT_MS, false, `${home}/b`);
+    expect(pacing.allow(103, `${home}/b/x`)).toEqual({ why: "slow", folder: `${home}/b` });
+    expect(pacing.allow(104, `${home}/c`)).toEqual({ wait: WAIT_MS });
+    expect(pacing.allow(104, home)).toEqual({ wait: WAIT_MS });
     expect(pacing.allow(104, worktree)).toEqual({ wait: WAIT_MS });
     // Each stall holds a thread: past `MAX_ALL_STALLS` in all, no look is made anywhere.
     for (let i = 0; i < MAX_ALL_STALLS; i += 1) pacing.done(WAIT_MS, false, `/v${i}/x/y`);

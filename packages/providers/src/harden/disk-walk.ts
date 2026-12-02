@@ -16,7 +16,7 @@ import { type Look, look, type NoAnswer } from "./disk-looks";
 export const MAX_STEPS = 128;
 /** Links followed for one path at most (the systems' own limits are 32 to 40). */
 export const MAX_LINKS = 32;
-/** What one look on disk counts against the work limit, in characters (`spend`). */
+/** What one look on disk counts against the extra readings' limit (`spendExtra`). */
 const LOOK_COST = 160;
 
 /** Why a walk couldn't be finished, as the reason of the judgement's ask. */

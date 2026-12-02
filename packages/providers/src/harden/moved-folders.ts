@@ -12,24 +12,28 @@ import {
   spendExtra,
 } from "../policy/harden-scan";
 import { moveTo } from "../policy/locations";
-import type { PathContext } from "../policy/paths";
-import { matchesLong } from "../policy/read-only-options";
+import { isUnknownDir, isWin, type PathContext, samePath } from "../policy/paths";
 import type { SimpleCommand } from "../policy/shell";
 import { ON_DISK_ONLY } from "./file-system-names";
-import { movedReading, wordsClimb } from "./plain-folders";
+import { MOVERS } from "./folder-options";
+import { movedReading, wordClimbs } from "./plain-folders";
 
 /**
  * A command's paths read from the folder it moves to before it uses them (§11.2). This module is
  * CodeHarden's: upstream's check of a command's access to CodeDen's home (`codedenCommand`)
- * calls `fromMovedFolders` first, in one line, and this reading can only find more.
+ * calls `fromMovedFolders` when it finds nothing in the shell's folder, in one line, and this
+ * reading can only find more.
  *
  * A wrapper may start the command in another folder (`env -C dir`, `sudo -D dir`), and some tools
- * work in the folder an option names (`tar -C`, `git -C`, `make -C`, `pnpm --dir`, …, `MOVERS`).
- * Their relative paths name files there, so the command is read once more from each such folder
- * where that can find more (`./plain-folders`: not from a folder in the session's own worktree,
- * for a command none of whose words climbs with `..`). A command line whose commands move to more
- * than `MAX_MOVED` folders in all asks (`TOO_MANY_FOLDERS`; a command repeated word for word, in
- * the same folder, counts once), and each reading counts against the extra readings' limit
+ * work in the folder an option names (`tar -C`, `git -C`, `make -C`, `pnpm --dir`, …,
+ * `./folder-options`). Their relative paths name files there, so the command's words are read once
+ * more from each such folder, all but the words naming the folders (which the tool opens from
+ * where it starts, as the reading in the shell's folder has them). From a folder whose paths can't
+ * reach CodeDen's home as written (`./plain-folders`), only the words that climb out of it with
+ * `..` are read again in full, and the rest only where they lead on disk, or not at all. A command
+ * line whose commands move to more than `MAX_MOVED` folders in all asks (`TOO_MANY_FOLDERS`; a
+ * move to where the command already is doesn't count, and a command repeated word for word, in the
+ * same folder, counts once), and each reading counts against the extra readings' limit
  * (`spendExtra`).
  */
 
@@ -42,217 +46,69 @@ const MOVED = Symbol("read from a moved folder");
  */
 export const MAX_MOVED = 8;
 
-/** tar's short options that take a value, besides `-C` (so the rest of their word is no option). */
-const TAR_VALUED = "fbFgHIKLNTVX";
+/** Where a command moves, and its words to read from there. */
+export interface Moves {
+  folders: PathContext[];
+  /** The command's words without those naming the folders. */
+  words: string[];
+  /** Where the program is among `words` (the words before it are wrappers and assignments). */
+  program: number;
+}
 
-/**
- * The folders a short-option cluster names with `letter` (`-C dir`, `-Cdir`, `-xC dir`), where
- * the letters in `valued` take the rest of the word (or the next word) as their value, and those
- * in `optional` only the rest of the word. Returns how many words were used.
- */
-function shortFolder(
-  args: readonly string[],
-  i: number,
-  letter: string,
-  valued: string,
-  out: string[],
-  optional = "",
-): number {
-  const arg = args[i] as string;
-  for (let k = 1; k < arg.length; k += 1) {
-    const c = arg[k] as string;
-    if (optional.includes(c)) return 1;
-    if (c !== letter && !valued.includes(c)) continue;
-    const attached = arg.slice(k + 1);
-    const word = attached || args[i + 1];
-    if (c === letter && word !== undefined) out.push(word);
-    return attached ? 1 : 2;
-  }
-  return 1;
+/** True when `a` and `b` are known to be the same folder. */
+function sameFolder(a: PathContext, b: PathContext, ctx: PathContext): boolean {
+  const [x, y] = [a.dir ?? a.cwd, b.dir ?? b.cwd];
+  return !isUnknownDir(x) && !isUnknownDir(y) && samePath(x, y, ctx);
 }
 
 /**
- * `tar`'s `-C dir`, `-Cdir`, `--directory[=]dir` and `--cd dir`, each relative to the one before.
- * In the old form (`tar xCf dir file`), the letters of the first word take the words after it.
+ * The wrappers' words without those naming their folder (`env -C dir`, `--chdir=dir`, `sudo -D
+ * dir`): one of `chdir`, alone (with the option before it) or as an option's attached value.
  */
-function tarFolders(args: readonly string[]): string[] {
-  const out: string[] = [];
-  const first = args[0];
-  let i = 0;
-  if (first !== undefined && /^[A-Za-z]+$/.test(first)) {
-    let next = 1;
-    for (const c of first) {
-      if (c === "C" && args[next] !== undefined) out.push(args[next] as string);
-      if (c === "C" || TAR_VALUED.includes(c)) next += 1;
+function withoutFolders(words: readonly string[], chdir: readonly string[]): string[] {
+  const drop = new Set<number>();
+  words.forEach((word, i) => {
+    for (const dir of chdir) {
+      if (word === dir) {
+        drop.add(i);
+        if (words[i - 1]?.startsWith("-")) drop.add(i - 1);
+      } else if (word.startsWith("-") && word.endsWith(dir)) drop.add(i);
     }
-    i = next;
-  }
-  while (i < args.length) {
-    const arg = args[i] as string;
-    if (arg === "--") break;
-    if (arg.startsWith("--")) {
-      const [name = "", ...rest] = arg.split("=");
-      i += 1;
-      if (!matchesLong(name, "--directory") && name !== "--cd") continue;
-      const word = rest.length > 0 ? rest.join("=") : args[i++];
-      if (word !== undefined) out.push(word);
-    } else if (/^-[^-]/.test(arg)) {
-      i += shortFolder(args, i, "C", TAR_VALUED, out);
-    } else i += 1;
-  }
-  return out;
+  });
+  return words.filter((_, i) => !drop.has(i));
 }
-
-/** git's options before its subcommand that take the next word as their value. */
-const GIT_VALUED = new Set([
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--super-prefix",
-  "--config-env",
-  "--attr-source",
-]);
-
-/** `git -C dir` (each relative to the one before), only before the subcommand. */
-function gitFolders(args: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i] as string;
-    if (!arg.startsWith("-") || arg === "--") break;
-    if (arg === "-C") {
-      const word = args[++i];
-      if (word !== undefined) out.push(word);
-    } else if (arg.startsWith("-C")) out.push(arg.slice(2));
-    else if (GIT_VALUED.has(arg)) i += 1;
-  }
-  return out;
-}
-
-/**
- * The folders a tool's options name: each short option in `shorts` (alone, or with its value
- * attached) and each long one in `longs` (with `=value` or the next word, and as a prefix where
- * the tool takes one), up to `--`.
- */
-function optionFolders(shorts: string[], longs: string[]) {
-  return (args: readonly string[]): string[] => {
-    const out: string[] = [];
-    for (let i = 0; i < args.length; i += 1) {
-      const arg = args[i] as string;
-      if (arg === "--") break;
-      const long = longs.find((name) => arg.startsWith("--") && matchesLong(arg, name));
-      const short = shorts.find((name) => arg.startsWith(name) && !arg.startsWith("--"));
-      if (long) {
-        const eq = arg.indexOf("=");
-        const word = eq >= 0 ? arg.slice(eq + 1) : args[++i];
-        if (word !== undefined) out.push(word);
-      } else if (short) {
-        const word = arg.length > short.length ? arg.slice(short.length) : args[++i];
-        if (word !== undefined) out.push(word.replace(/^=/, ""));
-      }
-    }
-    return out;
-  };
-}
-
-/**
- * The folders a tool names with the short option `letter` in a cluster (`-C dir`, `-sC dir`;
- * `valued` and `optional` as for `shortFolder`) or with `--directory[=]dir`, up to `--`.
- */
-function clusterFolders(letter: string, valued: string, optional = "") {
-  return (args: readonly string[]): string[] => {
-    const out: string[] = [];
-    let i = 0;
-    while (i < args.length) {
-      const arg = args[i] as string;
-      if (arg === "--") break;
-      if (arg.startsWith("--")) {
-        const eq = arg.indexOf("=");
-        const name = eq >= 0 ? arg.slice(0, eq) : arg;
-        i += 1;
-        if (!matchesLong(name, "--directory")) continue;
-        const word = eq >= 0 ? arg.slice(eq + 1) : args[i++];
-        if (word !== undefined) out.push(word);
-      } else if (/^-[^-]/.test(arg)) {
-        i += shortFolder(args, i, letter, valued, out, optional);
-      } else i += 1;
-    }
-    return out;
-  };
-}
-
-/** `make -C dir`, `-sC dir`, `--directory[=]dir`; `-j` and `-l` take only an attached value. */
-const makeFolders = clusterFolders("C", "fIoWE", "jl");
-
-/** `cpio -D dir`, `-idD dir`, `--directory[=]dir`. */
-const cpioFolders = clusterFolders("D", "EFHIOMRC");
-
-/** `go -C dir` (also `-C=dir`, `--C dir`), which go takes only as its first option. */
-function goFolders(args: readonly string[]): string[] {
-  const first = args[0];
-  const match = first === undefined ? null : /^--?C(?:=(.*))?$/.exec(first);
-  if (!match) return [];
-  const word = match[1] ?? args[1];
-  return word === undefined ? [] : [word];
-}
-
-/** `jar … -C dir file`: each `-C` names the folder of the file after it, from where jar runs. */
-function jarFolders(args: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === "-C" && args[i + 1] !== undefined) out.push(args[++i] as string);
-  }
-  return out;
-}
-
-/** How a tool's folders follow one another: each from the one before, or each from the start. */
-type Chain = "relative" | "each";
-
-/** The tools that work in a folder an option names, by program name. */
-const MOVERS: ReadonlyMap<
-  string,
-  { folders: (args: readonly string[]) => string[]; chain: Chain }
-> = new Map([
-  ...["tar", "gtar", "bsdtar"].map(
-    (bin) => [bin, { folders: tarFolders, chain: "relative" as Chain }] as const,
-  ),
-  ["git", { folders: gitFolders, chain: "relative" }],
-  ["uv", { folders: optionFolders([], ["--directory"]), chain: "relative" }],
-  ["pnpm", { folders: optionFolders(["-C"], ["--dir"]), chain: "relative" }],
-  ["npm", { folders: optionFolders(["-C"], ["--prefix"]), chain: "relative" }],
-  ["yarn", { folders: optionFolders([], ["--cwd"]), chain: "relative" }],
-  ["make", { folders: makeFolders, chain: "relative" }],
-  ["gmake", { folders: makeFolders, chain: "relative" }],
-  ["go", { folders: goFolders, chain: "relative" }],
-  ["jar", { folders: jarFolders, chain: "each" }],
-  ["ninja", { folders: optionFolders(["-C"], []), chain: "relative" }],
-  ["bun", { folders: optionFolders([], ["--cwd"]), chain: "relative" }],
-  ["cpio", { folders: cpioFolders, chain: "relative" }],
-  ["just", { folders: optionFolders(["-d"], ["--working-directory"]), chain: "relative" }],
-  ["parallel", { folders: optionFolders([], ["--wd", "--workdir"]), chain: "relative" }],
-]);
 
 /**
  * Where `cmd` reads its relative paths from besides where the shell is: the folder `env -C` or
  * `sudo -D` moves to, then each folder the program moves to (`MOVERS`), the program being its
- * first word after wrappers (`unwrap`). A tool's name anywhere else is an argument (`brew install
- * git make`); a command a tool runs from its words (`xargs`, `find -exec`, `pnpm exec`) is judged
- * as a command of its own, with its own first word. Undefined when that is more than `MAX_MOVED`
- * folders.
+ * first word after wrappers (`unwrap`), each but where the command already is. A tool's name
+ * anywhere else is an argument (`brew install git make`); a command a tool runs from its words
+ * (`xargs`, `find -exec`, `pnpm exec`) is judged as a command of its own, with its own first word.
+ * Undefined when that is more than `MAX_MOVED` folders.
  */
-export function movedFolders(cmd: SimpleCommand, ctx: PathContext): PathContext[] | undefined {
+export function movedFolders(cmd: SimpleCommand, ctx: PathContext): Moves | undefined {
   const { tokens, chdir } = unwrap(cmd.words);
+  const folders: PathContext[] = [];
+  const add = (here: PathContext, before: PathContext) => {
+    if (!sameFolder(here, before, ctx) && !sameFolder(here, ctx, ctx)) folders.push(here);
+  };
   let base = ctx;
   for (const dir of chdir) base = moveTo(dir, base);
-  const out = chdir.length > 0 ? [base] : [];
+  if (chdir.length > 0) add(base, ctx);
   const mover = MOVERS.get(binName(tokens[0]));
+  const named = mover?.folders(tokens.slice(1)) ?? [];
   let here = base;
-  for (const dir of mover?.folders(tokens.slice(1)) ?? []) {
-    here = moveTo(dir, mover?.chain === "relative" ? here : base);
-    out.push(here);
-    if (out.length > MAX_MOVED) return undefined;
+  for (const { dir } of named) {
+    const from = mover?.chain === "relative" ? here : base;
+    here = moveTo(dir, from);
+    add(here, from);
+    if (folders.length > MAX_MOVED) return undefined;
   }
-  return out;
+  // The tool opens the folders its options name from where it starts: those words are left out.
+  const dropped = new Set(named.flatMap(({ at }) => at.map((i) => i + 1)));
+  const prefix = withoutFolders(cmd.words.slice(0, cmd.words.length - tokens.length), chdir);
+  const words = [...prefix, ...tokens.filter((_, i) => !dropped.has(i))];
+  return { folders, words, program: prefix.length };
 }
 
 /**
@@ -295,14 +151,12 @@ function lineReading(): LineReading {
 
 type Reading = ReturnType<typeof movedReading>;
 
-/** What reading a command from `here` can find that reading it in `ctx` doesn't (memoised). */
-function readingFrom(
-  here: PathContext,
-  ctx: PathContext,
-  climbs: boolean,
-  kept: LineReading,
-): Reading {
-  if (climbs || here.dir === undefined) return movedReading(here, ctx, climbs);
+/**
+ * What reading a command's words that don't climb (`wordClimbs`) from `here` can find that
+ * reading them in `ctx` doesn't (memoised).
+ */
+function readingFrom(here: PathContext, ctx: PathContext, kept: LineReading): Reading {
+  if (here.dir === undefined) return "anything";
   const key = [ctx.platform, ctx.codedenHome, ctx.cwd, ctx.dir, ctx.psDrive, here.dir].join("\0");
   const known = kept.plain.get(key);
   if (known !== undefined) return known;
@@ -316,11 +170,12 @@ function readingFrom(
 const FOLDER_COST = 256;
 
 /**
- * What reading a command again from one folder counts per character of it (`spendExtra`): every
- * check of the home runs again on each of its words, or (`on disk`) the command's words are only
- * gone through again, its paths' own readings counting for themselves.
+ * What reading words again from one folder counts per character of them (`spendExtra`): every
+ * check of the home runs again on each word, as long as the reading in the shell's folder takes
+ * (about what the judgement's limit gives each character, `extraWorkLimit`), or (`on disk`) the
+ * words are only gone through again, their paths' own readings counting for themselves.
  */
-const READ_COST: Record<Exclude<Reading, "nothing">, number> = { anything: 32, "on disk": 4 };
+const READ_COST: Record<Exclude<Reading, "nothing">, number> = { anything: 96, "on disk": 8 };
 
 /**
  * What `check` (`codedenCommand` itself) finds when `cmd` is read from each folder it moves to
@@ -346,15 +201,34 @@ export function fromMovedFolders<T extends PathContext>(
 /** Past a limit on folders: the judgement asks (`TOO_MANY_FOLDERS`) after its other readings. */
 const tooMany = () => (extraReadingGaveUp(TOO_MANY_FOLDERS) ? undefined : TOO_MANY_FOLDERS);
 
+/** The characters of `words`, as read. */
+const sizeOf = (words: readonly string[]) => words.reduce((sum, word) => sum + word.length + 1, 0);
+
+/**
+ * The words read in full from a folder whose other words need less: the wrappers and the program,
+ * the options (where a flag such as `-r` or `/s` changes what a path reaches), and the words that
+ * climb.
+ */
+function climbingPart(moves: Moves, ctx: PathContext): string[] {
+  const win = isWin(ctx);
+  return moves.words.filter(
+    (word, i) =>
+      i <= moves.program ||
+      word.startsWith("-") ||
+      (win && word.startsWith("/")) ||
+      wordClimbs(word, ctx),
+  );
+}
+
 function readMoved<T extends PathContext>(
   cmd: SimpleCommand,
   ctx: T,
   feeds: boolean,
   check: (cmd: SimpleCommand, ctx: T, feeds: boolean) => RiskAssessment | undefined,
 ): RiskAssessment | undefined {
-  const folders = movedFolders(cmd, ctx);
-  if (!folders) return tooMany();
-  if (folders.length === 0) return undefined;
+  const moves = movedFolders(cmd, ctx);
+  if (!moves) return tooMany();
+  if (moves.folders.length === 0) return undefined;
   const kept = lineReading();
   const home = ctx.codedenHome as string;
   // The same command in the same folder counts once: a line is read several ways (variables,
@@ -362,25 +236,39 @@ function readMoved<T extends PathContext>(
   const moved = kept.moved.get(home) ?? new Set<string>();
   kept.moved.set(home, moved);
   const said = cmd.words.join("\0");
-  for (const here of folders) moved.add(`${here.dir ?? ""}\0${said}`);
+  for (const here of moves.folders) moved.add(`${here.dir ?? ""}\0${said}`);
   if (moved.size > MAX_MOVED) return tooMany();
-  const size = cmd.words.reduce((sum, word) => sum + word.length + 1, 0);
-  const climbs = wordsClimb(cmd.words, ctx);
+  const climbing = moves.words.some((word) => wordClimbs(word, ctx))
+    ? climbingPart(moves, ctx)
+    : [];
+  const rest = moves.words.filter((word) => !wordClimbs(word, ctx));
   // Redirections, here-strings and PowerShell's drive variables are opened by the shell where it
   // is, before the command moves: `check` judges them there, in `ctx`, so they are left out here.
-  const words: SimpleCommand = { ...cmd, writes: [], reads: undefined, input: undefined };
-  for (const here of folders) {
-    if (extraWorkOut()) return undefined;
-    const reading = readingFrom(here, ctx, climbs, kept);
-    if (reading === "nothing") continue;
-    // Each reading goes through the whole command again.
-    spendExtra(size * READ_COST[reading]);
+  const read = (words: string[], here: PathContext, reading: Exclude<Reading, "nothing">) => {
+    spendExtra(sizeOf(words) * READ_COST[reading]);
     // Enumerable, so a context spread from this one keeps the marks.
     const moved = Object.defineProperty({ ...here }, MOVED, { value: true, enumerable: true });
     if (reading === "on disk") {
       Object.defineProperty(moved, ON_DISK_ONLY, { value: true, enumerable: true });
     }
-    const found = check(words, moved as T, feeds);
+    const command: SimpleCommand = {
+      ...cmd,
+      words,
+      writes: [],
+      reads: undefined,
+      input: undefined,
+    };
+    return check(command, moved as T, feeds);
+  };
+  for (const here of moves.folders) {
+    if (extraWorkOut()) return undefined;
+    const reading = readingFrom(here, ctx, kept);
+    let found: RiskAssessment | undefined;
+    if (reading === "anything") found = read(moves.words, here, "anything");
+    else {
+      if (climbing.length > 0) found = read(climbing, here, "anything");
+      if (!found && reading === "on disk") found = read(rest, here, "on disk");
+    }
     if (found) {
       extraReadingMatched();
       return found;

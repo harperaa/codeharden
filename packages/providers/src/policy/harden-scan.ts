@@ -199,6 +199,9 @@ let extraLimit = Number.POSITIVE_INFINITY;
 let extraOut = false;
 /** The judgement is a file tool's (`judgedFile`), not a command's. */
 let fileTool = false;
+/** Extra readings running now, and whether one counted work against the work limit (`spend`). */
+let inExtra = 0;
+let extraWork = false;
 let depth = 0;
 let judgement = 0;
 /** The judgement stopped before it was finished: the work limit, or too deep. */
@@ -283,11 +286,14 @@ export function extraReadingUnfinished(reason: string): boolean {
 export function extraReading<T>(run: () => T, onError: () => T, none: T): T {
   if (depth > 0) {
     if (extraOut) return none;
+    inExtra += 1;
     try {
       return run();
     } catch (error) {
       if (error instanceof WorkLimit) throw error;
       return error instanceof ExtraLimit ? none : onError();
+    } finally {
+      inExtra -= 1;
     }
   }
   spent = 0;
@@ -322,6 +328,7 @@ export function workSpent(): number {
 /** Count `chars` of script text as read for the command being judged (`bounded`). */
 export function spend(chars: number): void {
   spent += chars;
+  if (inExtra > 0) extraWork = true;
   if (depth > 0 && spent > MAX_WORK_CHARS) {
     cutShort = true;
     throw new WorkLimit();
@@ -338,6 +345,8 @@ function start(collect: boolean, text: string, file = false): void {
   unfinished = undefined;
   collecting = collect;
   fileTool = file;
+  inExtra = 0;
+  extraWork = false;
   extraSpent = 0;
   extraOut = false;
   extraLimit = collect ? extraWorkLimit(text) : Number.POSITIVE_INFINITY;
@@ -382,18 +391,39 @@ export function bounded<T>(run: () => T, otherwise: T, text = ""): T {
     const risks = [first as RiskAssessment, ...added()];
     if (cutShort) {
       const found = matched;
-      spent = 0;
-      plain = true;
-      try {
-        risks.push(within(run, otherwise) as RiskAssessment);
-      } finally {
-        plain = false;
+      // Read again only when the extra readings counted work: otherwise, as they found nothing
+      // (`matched`), the reading without them is this one again, cut short at the same place.
+      if (extraWork) {
+        spent = 0;
+        plain = true;
+        try {
+          risks.push(within(run, otherwise) as RiskAssessment);
+        } finally {
+          plain = false;
+        }
       }
       if (found) risks.push(TOO_INVOLVED_HOME);
     }
     return mostSevere(risks) as T;
   } finally {
     end();
+  }
+}
+
+/**
+ * One of the readings of a judgement that reads its command once for each home (a prod preview's,
+ * `./harden-preview-guard`), with the work limit afresh, as when each was a judgement of its own:
+ * the work one reading takes never cuts the other short. The extra readings' limit, and what they
+ * keep, stay the judgement's. Outside a judgement it is one (`bounded`).
+ */
+export function freshPass<T>(run: () => T, otherwise: T): T {
+  if (depth === 0) return bounded(run, otherwise);
+  const before = spent;
+  spent = 0;
+  try {
+    return within(run, otherwise);
+  } finally {
+    spent = Math.max(before, spent);
   }
 }
 

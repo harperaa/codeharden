@@ -9,6 +9,7 @@ import { MAX_MOVED } from "../src/harden/moved-folders";
 import { asksAtEveryLevel, SAFE, touchesCodeden } from "../src/policy/assessment";
 import {
   bounded,
+  extraReading,
   extraReadingGaveUp,
   extraReadingMatched,
   extraWorkLimit,
@@ -102,6 +103,34 @@ describe("the tools that work in a folder an option names", () => {
     }
   });
 
+  it("read the folder an option names from where the tool starts, never from that folder", () => {
+    const here: RiskContext = { ...linux, platform: process.platform };
+    fakeDisk(() => ({ kind: "missing" }));
+    // From a folder of the worktree, back up to its top: as on `harden`, allowed at every level.
+    for (const cmd of [
+      "cd src && git -C .. status",
+      "cd src && make -C .. build",
+      "cd src && pnpm -C .. test",
+      "cd src && pnpm --dir=.. test",
+      "cd src && npm --prefix .. test",
+      "cd src && just -d .. build",
+      "cd src && tar -C .. -cf /tmp/x.tar src",
+      "cd src && env -C .. ls",
+    ]) {
+      for (const ctx of [linux, here]) expect(classifyCommand(cmd, ctx).risky, cmd).toBe(false);
+    }
+    // A folder that really is the app's home still asks, and so does a path read from there.
+    for (const cmd of [
+      "cd src && git -C ../../../.. status",
+      `cd src && git -C ../../../.. diff --no-index ${credential} /dev/null`,
+      `cd src && tar -C ../../../.. -cf - ${credential}`,
+      `cd src && make -C ../../../.. -f ${credential}`,
+    ]) {
+      for (const ctx of [linux, here])
+        expect(touchesCodeden(classifyCommand(cmd, ctx)), cmd).toBe(true);
+    }
+  });
+
   it(`asks when a command moves to more than ${MAX_MOVED} folders, and stops reading`, () => {
     // This machine's own kind of context too, so paths are also read on disk (looks are faked).
     const here: RiskContext = { ...linux, platform: process.platform };
@@ -141,7 +170,13 @@ describe("the tools that work in a folder an option names", () => {
       reason: "home",
       codeden: true,
     };
-    const spendAll = () => spend(MAX_WORK_CHARS + 1);
+    // The work runs out in an extra reading.
+    const spendAll = () =>
+      extraReading(
+        () => spend(MAX_WORK_CHARS + 1),
+        () => undefined,
+        undefined,
+      );
     const verdict = (found: RiskAssessment) => () => {
       if (!plainReading()) spendAll();
       return found;
@@ -164,6 +199,16 @@ describe("the tools that work in a folder an option names", () => {
       }, TOO_INVOLVED),
     ).toBe(TOO_INVOLVED_HOME);
     expect(touchesCodeden(TOO_INVOLVED_HOME)).toBe(true);
+    // Work that runs out outside the extra readings is not read again: the plain reading does it too.
+    let plainRuns = 0;
+    expect(
+      bounded(() => {
+        if (plainReading()) plainRuns += 1;
+        spend(MAX_WORK_CHARS + 1);
+        return SAFE;
+      }, TOO_INVOLVED),
+    ).toBe(TOO_INVOLVED);
+    expect(plainRuns).toBe(0);
     // Other judgements keep their own fallback, read once.
     let runs = 0;
     expect(

@@ -133,20 +133,15 @@ class Stalls {
 const isUnder = (at: string, folder: string) =>
   folder === "" || at === folder || at.startsWith(`${folder}/`) || at.startsWith(`${folder}\\`);
 
-/** The folder holding `at` (`""` above a top folder). */
-function parentOf(at: string): string {
-  const cut = Math.max(at.lastIndexOf("/"), at.lastIndexOf("\\"));
-  return cut <= 0 ? "" : at.slice(0, cut);
-}
-
 /**
  * The process's record of looks without an answer: whether a look at a path may be made now and
  * how long to wait for it. A look without an answer stalls the path looked at: looks there and
  * below it back off (`BACKOFF_MS`, doubling), and after `MAX_STALLS` of them pause until `QUIET_MS`
- * pass without one, while looks elsewhere go on. Two stalled paths in one folder stall that
- * folder. After `MAX_ALL_STALLS` stalls anywhere (each leaves a thread stuck in the system), no
- * look is made anywhere until a quiet time passes. Worker threads ending or failing don't change
- * it; only time without a stall does. `now`: the clock, in ms (a test's own).
+ * pass without one, while looks elsewhere, beside it or above it, go on (a walk looks at a path's
+ * folders from the top, so a stuck mount stalls at its own folder). After `MAX_ALL_STALLS` stalls
+ * anywhere (each leaves a thread stuck in the system), no look is made anywhere until a quiet time
+ * passes. Worker threads ending or failing don't change it; only time without a stall does.
+ * `now`: the clock, in ms (a test's own).
  */
 export class LookPacing {
   private readonly all = new Stalls();
@@ -195,22 +190,16 @@ export class LookPacing {
     const t = this.now();
     this.all.stall(t);
     // What stalls: the path looked at (a stuck mount's own folder stalls the look at it), or the
-    // stalled folder that holds it, or with a stalled path beside it, the folder of both.
+    // stalled path that holds it. Never a folder above it: stalls beside each other in the user's
+    // home must not pause the looks at the rest of it (each one is counted in `all`).
     let folder = at;
     for (const known of this.folders.keys()) {
-      if (isUnder(at, known)) folder = known;
-      else if (parentOf(known) === parentOf(at)) folder = parentOf(at);
-      else continue;
-      break;
-    }
-    const stalls = this.folders.get(folder) ?? new Stalls();
-    for (const [known, before] of this.folders) {
-      // A folder widened to hold others takes over their record.
-      if (known !== folder && isUnder(known, folder)) {
-        stalls.count = Math.max(stalls.count, before.count);
-        this.folders.delete(known);
+      if (isUnder(at, known)) {
+        folder = known;
+        break;
       }
     }
+    const stalls = this.folders.get(folder) ?? new Stalls();
     stalls.stall(t);
     this.folders.set(folder, stalls);
   }

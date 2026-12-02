@@ -27,22 +27,25 @@ function notPlain(value: string, win: boolean): boolean {
   return win ? NOT_PLAIN_WIN.test(value) || value.indexOf(":", 2) >= 0 : value.includes("\\");
 }
 
-/** A word that climbs out of the folder it is read from (`..`, or on Windows a part of dots and spaces). */
-const CLIMBS = /\.\./;
+/**
+ * A word that climbs out of the folder it is read from: `..`, a part a wildcard may match `..`
+ * with (`.*`, `.?`, `.[.]`: some shells match the dot folders so), or on Windows a part of dots
+ * and spaces.
+ */
+const CLIMBS = /\.\.|(?:^|[\\/=:])\.[*?[]/;
 const CLIMBS_WIN = /(?:^|[\\/=:])(?!\.(?:[\\/]|$))[. ]+(?:[\\/]|$)/;
 
-/** True when a word of `words` may name a path outside the folder it is read from. */
-export function wordsClimb(words: readonly string[], ctx: PathContext): boolean {
-  const win = isWin(ctx);
-  return words.some((word) => CLIMBS.test(word) || (win && CLIMBS_WIN.test(word)));
+/** True when `word` may name a path outside the folder it is read from. */
+export function wordClimbs(word: string, ctx: PathContext): boolean {
+  return CLIMBS.test(word) || (isWin(ctx) && CLIMBS_WIN.test(word));
 }
 
 /**
  * What reading a command from `moved` (`ctx` moved to another folder, `moved.dir`) can find in
  * CodeDen's home that reading it in `ctx` doesn't:
  *
- * - `nothing`: the folder is where `ctx` is; or none of the command's words climbs (`climbs`, from
- *   `wordsClimb`), the folder's name is plain, no path under it is in the home outside the
+ * - `nothing`: the folder is where `ctx` is; or none of the words read climbs (`climbs`, see
+ *   `wordClimbs`), the folder's name is plain, no path under it is in the home outside the
  *   session's own folders, or above the home, as written and folded (`plainUnder`), and the
  *   reading by real paths finds nothing more under it (`nothingOnDiskUnder`).
  * - `on disk`: all that but the last: only where a path under it leads on disk can be in the home

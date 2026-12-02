@@ -126,6 +126,17 @@ describe.skipIf(process.platform === "win32")("the work of a judgement", () => {
       }
     });
 
+    it(`stays within its limit for a word that climbs, in ${MAX_MOVED} folders`, () => {
+      const ctx = contextOf(name);
+      // The words that climb are read again in full from each folder; the others as the folder
+      // needs. `../x` is in the app's home here (the worktree is inside it), as on `harden`.
+      const words = Array.from({ length: 1_500 }, (_, j) => `a/a/y${j}`).join(" ");
+      const cmd = `tar ${"-C a ".repeat(MAX_MOVED)}-cf - ../x ${words}`;
+      expect(touchesCodeden(judged(cmd, ctx))).toBe(true);
+      // Only the climbing part is read in full: well under one full reading per folder.
+      expect(extraWorkSpent()).toBeLessThan(extraWorkLimit(cmd));
+    });
+
     // The larger sizes of these are judged in `harden-judgement-bounds` and `-limits`.
     it("stays within its limit for the inputs of earlier bounds", () => {
       const ctx = contextOf(name);

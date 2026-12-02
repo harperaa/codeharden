@@ -42,8 +42,15 @@ export function codedenCommand(
   ctx: PathContext,
   feeds: boolean,
 ): RiskAssessment | undefined {
-  const moved = fromMovedFolders(cmd, ctx, feeds, codedenCommand);
-  if (moved) return moved;
+  return codedenHere(cmd, ctx, feeds) ?? fromMovedFolders(cmd, ctx, feeds, codedenCommand);
+}
+
+/** `codedenCommand` in the shell's folder (CodeHarden: the folders it moves to are read after). */
+function codedenHere(
+  cmd: SimpleCommand,
+  ctx: PathContext,
+  feeds: boolean,
+): RiskAssessment | undefined {
   const { tokens } = unwrap(cmd.words);
   const bin = binName(tokens[0]);
   const args = tokens.slice(1);

@@ -12,7 +12,14 @@ import { type ListOutput, namesOnly } from "./env-names";
 import { feedOf, firstInList, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
 import { classifyGit } from "./git";
 import { withPreviewGuard } from "./harden-preview-guard";
-import { bounded, followedBy, MAX_COMMAND_CHARS, TOO_INVOLVED, TOO_LONG } from "./harden-scan";
+import {
+  bounded,
+  followedBy,
+  freshPass,
+  MAX_COMMAND_CHARS,
+  TOO_INVOLVED,
+  TOO_LONG,
+} from "./harden-scan";
 import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
 import { inlineScripts } from "./inline-scripts";
 import { classifyInstall } from "./installs";
@@ -72,14 +79,17 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
   return bounded(() => previewGuarded(command, given), TOO_INVOLVED, command);
 }
 
-/** Both readings of a prod preview (`./harden-preview-guard`), as one judgement's. */
+/**
+ * Both readings of a prod preview (`./harden-preview-guard`), as one judgement's: one limit for
+ * the extra readings, and each reading its own work limit.
+ */
 function previewGuarded(command: string, given: RiskContext): RiskAssessment {
   return withPreviewGuard(given, (ctx) => classifyBounded(command, ctx));
 }
 
-/** `classifyWithin` within the work limit (`./harden-scan`). */
+/** `classifyWithin` within a work limit of its own (`./harden-scan`). */
 function classifyBounded(command: string, given: RiskContext): RiskAssessment {
-  return bounded(() => classifyWithin(command, given), TOO_INVOLVED);
+  return freshPass(() => classifyWithin(command, given), TOO_INVOLVED);
 }
 
 /** `classifyCommand` for a command short enough to read, within the work limit (`./harden-scan`). */
