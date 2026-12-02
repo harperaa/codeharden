@@ -79,6 +79,20 @@ describe("messageTime", () => {
     );
   });
 
+  it("knows today in a locale with other digits and another calendar", () => {
+    for (const locale of ["ar-EG-u-nu-arab", "th-TH-u-ca-buddhist"]) {
+      const t = messageTime("2026-12-01T23:49:00Z", NOW, { locale, timeZone: "America/New_York" });
+      // Time only: the same day, so no date and no year.
+      expect(t?.time).toBe(
+        new Intl.DateTimeFormat(locale, {
+          hour: "numeric",
+          minute: "2-digit",
+          timeZone: "America/New_York",
+        }).format(Date.parse("2026-12-01T23:49:00Z")),
+      );
+    }
+  });
+
   it("gives the full date and zone for the tooltip, and the ISO instant", () => {
     const t = messageTime("2026-12-01T23:49:00Z", NOW, US);
     expect(plain(t?.full)).toBe("Tuesday, December 1, 2026 at 6:49:00 PM EST");
