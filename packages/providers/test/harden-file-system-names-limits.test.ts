@@ -11,6 +11,8 @@ import {
   bounded,
   extraReadingGaveUp,
   extraReadingMatched,
+  extraWorkLimit,
+  extraWorkSpent,
   MAX_WORK_CHARS,
   plainReading,
   spend,
@@ -174,10 +176,11 @@ describe("the tools that work in a folder an option names", () => {
     expect(runs).toBe(1);
   });
 
-  it("stops at many tool names, each read to the end", () => {
+  it("reads a tool's name only where it is the program, so many of them cost nothing more", () => {
     const cmd = "tar x ".repeat(2_000);
-    expect(asks(classifyCommand(cmd, linux))).toBe(true);
+    classifyCommand(cmd, linux);
     expect(workSpent()).toBeLessThan(4 * cmd.length);
+    expect(extraWorkSpent()).toBeLessThan(extraWorkLimit(cmd) / 4);
     expect(
       asks(classifyCommand("apt-get install git make tar go uv npm yarn pnpm jar", linux)),
     ).toBe(false);

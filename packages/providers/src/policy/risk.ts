@@ -69,6 +69,11 @@ const UNKNOWN = "Runs a command that is only known when it runs";
  */
 export function classifyCommand(command: string, given: RiskContext): RiskAssessment {
   if (command.length > MAX_COMMAND_CHARS) return TOO_LONG;
+  return bounded(() => previewGuarded(command, given), TOO_INVOLVED, command);
+}
+
+/** Both readings of a prod preview (`./harden-preview-guard`), as one judgement's. */
+function previewGuarded(command: string, given: RiskContext): RiskAssessment {
   return withPreviewGuard(given, (ctx) => classifyBounded(command, ctx));
 }
 

@@ -7,14 +7,16 @@ import {
   JUDGEMENT_WAIT_MS,
   LookPacing,
   lookWith,
+  MAX_ALL_STALLS,
   MAX_BACKOFF_MS,
   MAX_STALLS,
   QUIET_MS,
   WAIT_MS,
 } from "../src/harden/disk-looks";
+import { MAX_MOVED, TOO_MANY_FOLDERS } from "../src/harden/moved-folders";
 import { withoutTrailing } from "../src/harden/windows-names";
 import { asksAtEveryLevel, type RiskAssessment, touchesCodeden } from "../src/policy/assessment";
-import { MAX_PATH_CHARS, PATH_TOO_LONG, TOO_INVOLVED } from "../src/policy/harden-scan";
+import { MAX_PATH_CHARS, PATH_TOO_LONG } from "../src/policy/harden-scan";
 import {
   classifyCommand,
   classifyGlob,
@@ -125,6 +127,16 @@ describe("a path walked on disk", () => {
       expect(asks(verdict)).toBe(true);
       expect(reason(verdict)).toMatch(/looks on disk are paused because they stopped answering/);
     }
+    // Paused in one folder: the reason says which.
+    restore();
+    const share = `${here.cwd}/share`;
+    restore = lookWith((at) =>
+      at.startsWith(share) ? { kind: "unknown", why: "paused", folder: share } : { kind: "entry" },
+    );
+    expect(reason(classifyCommand("cat share/a.ts", here))).toContain(
+      `looks on disk at ${share} are paused because they stopped answering`,
+    );
+    expect(classifyCommand("cat src/a.ts", here).risky).toBe(false);
   });
 
   it("asks, and never ends in an error, when a reading fails", () => {
@@ -143,11 +155,67 @@ describe("a path walked on disk", () => {
 });
 
 describe("a command with more folders than are read", () => {
-  it("is still read in its other ways, and asks as too involved only when nothing weighs more", () => {
+  it("is still read in its other ways, and asks for the folders only when nothing weighs more", () => {
     const tar = `tar ${"-C a ".repeat(9)}-cf - x`;
     expect(touchesCodeden(classifyCommand(`${tar}; cat ~/.CODEDEN/${credential}`, mac))).toBe(true);
     expect(touchesCodeden(classifyCommand(`cat ~/.CODEDEN/${credential}; ${tar}`, mac))).toBe(true);
-    expect(classifyCommand(tar, mac)).toEqual(TOO_INVOLVED);
+    expect(classifyCommand(tar, mac)).toEqual(TOO_MANY_FOLDERS);
+    // It says why: the folders, not the command's length. A read-only session asks too.
+    expect(reason(TOO_MANY_FOLDERS)).toMatch(/more folders than their paths are checked from/);
+    expect(asks(TOO_MANY_FOLDERS)).toBe(true);
+  });
+
+  it(`counts the folders of the whole command line, ${MAX_MOVED} at most`, () => {
+    const one = (n: number) => `git -C pkg${n} status`;
+    const line = (count: number) => Array.from({ length: count }, (_, n) => one(n)).join("; ");
+    for (const ctx of [mac, linux, win]) {
+      expect(asks(classifyCommand(line(MAX_MOVED), ctx))).toBe(false);
+      expect(classifyCommand(line(MAX_MOVED + 1), ctx)).toEqual(TOO_MANY_FOLDERS);
+      expect(classifyCommand(`tar ${"-C a ".repeat(MAX_MOVED + 1)}-cf - x`, ctx)).toEqual(
+        TOO_MANY_FOLDERS,
+      );
+      // A line read in more than one way counts each command's folders once; so does a command
+      // repeated word for word.
+      for (const cmd of [
+        `${line(MAX_MOVED)}; Get-ChildItem src | Move-Item -Destination { 'x' + $_.Name }`,
+        `${line(MAX_MOVED)}; unset HOME; echo $HOME`,
+        Array.from({ length: 20 }, () => one(1)).join("; "),
+      ]) {
+        expect(classifyCommand(cmd, ctx), cmd).not.toEqual(TOO_MANY_FOLDERS);
+      }
+    }
+  });
+});
+
+describe("the name of a tool that works in another folder", () => {
+  it("counts only as the program a command runs, never as an argument", () => {
+    const tools =
+      "git go make gmake npm yarn pnpm ninja just bun cpio parallel uv jar tar gtar bsdtar";
+    // Allowed at Auto and Full: nothing to ask.
+    for (const cmd of [
+      `command -v ${tools}`,
+      `which ${tools}`,
+      `echo ${"tar -C a ".repeat(MAX_MOVED + 1)}`,
+    ]) {
+      for (const ctx of [mac, linux, here])
+        expect(classifyCommand(cmd, ctx).risky, cmd).toBe(false);
+    }
+    // Installing packages is asked about at Auto as before, and allowed at Full.
+    for (const ctx of [mac, linux, here]) {
+      const verdict = classifyCommand(`brew install ${tools} jq ripgrep gnu-tar`, ctx);
+      expect(reason(verdict)).not.toMatch(/folders|too involved/);
+      expect(asksAtEveryLevel(verdict)).toBe(false);
+      expect(verdict.risky && verdict.action).not.toBe("outside_worktree");
+    }
+    // A command run by another, from its words, is judged as a command of its own.
+    for (const cmd of [
+      `echo x | xargs tar -C ~ -cf - .codeden/${credential}`,
+      `find . -exec tar -C ~ -cf - .codeden/${credential} ;`,
+      `pnpm exec tar -C ~ -cf - .codeden/${credential}`,
+      `sudo -u me timeout 9 nice tar -C ~ -cf - .codeden/${credential}`,
+    ]) {
+      expect(touchesCodeden(classifyCommand(cmd, linux)), cmd).toBe(true);
+    }
   });
 });
 
@@ -221,48 +289,74 @@ describe("the pacing of looks on disk", () => {
     expect(pacing.allow(2)).toEqual({ wait: WAIT_MS });
   });
 
+  const stuck = "/mnt/share";
+  const folder = stuck;
+
   it("backs off after a stall, pauses after repeated ones, and recovers after a quiet time", () => {
     const { time, pacing } = clock();
     let judgement = 0;
-    const next = () => {
+    const next = (at = `${stuck}/a`) => {
       judgement += 1;
-      return pacing.allow(judgement);
+      return pacing.allow(judgement, at);
     };
     for (let i = 0; i < MAX_STALLS; i += 1) {
       // A replacement worker never gets the long first wait again.
       expect(next()).toEqual({ wait: i === 0 ? FIRST_WAIT_MS : WAIT_MS });
-      pacing.done(WAIT_MS, false);
-      expect(next()).toEqual(i + 1 < MAX_STALLS ? { why: "slow" } : { why: "paused" });
+      pacing.done(WAIT_MS, false, stuck);
+      expect(next()).toEqual({ why: i + 1 < MAX_STALLS ? "slow" : "paused", folder });
       time.now += 60_000;
     }
-    expect(next()).toEqual({ why: "paused" });
+    expect(next()).toEqual({ why: "paused", folder });
     time.now += QUIET_MS;
     expect(next()).toEqual({ wait: WAIT_MS });
     // One more stall right after the pause pauses again at once.
-    pacing.done(WAIT_MS, false);
+    pacing.done(WAIT_MS, false, stuck);
     time.now += MAX_BACKOFF_MS;
-    expect(next()).toEqual({ why: "paused" });
+    expect(next()).toEqual({ why: "paused", folder });
     // Looks that answer for a quiet time clear the record.
     time.now += QUIET_MS;
     expect(next()).toEqual({ wait: WAIT_MS });
-    pacing.done(1, true);
+    pacing.done(1, true, stuck);
     time.now += QUIET_MS;
     expect(next()).toEqual({ wait: WAIT_MS });
-    pacing.done(WAIT_MS, false);
+    pacing.done(WAIT_MS, false, stuck);
     time.now += BACKOFF_MS;
     expect(next()).toEqual({ wait: WAIT_MS });
   });
 
   it("backs off longer after each stall", () => {
     const { time, pacing } = clock();
-    pacing.allow(1);
-    pacing.done(WAIT_MS, false);
+    pacing.allow(1, stuck);
+    pacing.done(WAIT_MS, false, stuck);
     time.now += BACKOFF_MS;
-    expect(pacing.allow(2)).toEqual({ wait: WAIT_MS });
-    pacing.done(WAIT_MS, false);
+    expect(pacing.allow(2, stuck)).toEqual({ wait: WAIT_MS });
+    pacing.done(WAIT_MS, false, stuck);
     time.now += BACKOFF_MS;
-    expect(pacing.allow(3)).toEqual({ why: "slow" });
+    expect(pacing.allow(3, stuck)).toEqual({ why: "slow", folder });
     time.now += BACKOFF_MS;
-    expect(pacing.allow(4)).toEqual({ wait: WAIT_MS });
+    expect(pacing.allow(4, stuck)).toEqual({ wait: WAIT_MS });
+  });
+
+  it("pauses only the folder that stopped answering, and every folder after too many stalls", () => {
+    const { time, pacing } = clock();
+    const worktree = "/home/me/.codeden/wt/proj/s1/src";
+    for (let i = 0; i < MAX_STALLS; i += 1) {
+      pacing.allow(i, stuck);
+      pacing.done(WAIT_MS, false, stuck);
+      time.now += MAX_BACKOFF_MS;
+    }
+    expect(pacing.allow(100, `${stuck}/x/y`)).toEqual({ why: "paused", folder });
+    expect(pacing.allow(101, "/mnt/share-other/x")).toEqual({ wait: WAIT_MS });
+    expect(pacing.allow(102, worktree)).toEqual({ wait: WAIT_MS });
+    // Two stalled paths in one folder stall that folder.
+    pacing.done(WAIT_MS, false, "/media/disk/a");
+    pacing.done(WAIT_MS, false, "/media/disk/b");
+    expect(pacing.allow(103, "/media/disk/c")).toEqual({ why: "slow", folder: "/media/disk" });
+    expect(pacing.allow(104, worktree)).toEqual({ wait: WAIT_MS });
+    // Each stall holds a thread: past `MAX_ALL_STALLS` in all, no look is made anywhere.
+    for (let i = 0; i < MAX_ALL_STALLS; i += 1) pacing.done(WAIT_MS, false, `/v${i}/x/y`);
+    expect(pacing.allow(105, worktree)).toEqual({ why: "paused" });
+    time.now += QUIET_MS;
+    expect(pacing.allow(106, worktree)).toEqual({ wait: WAIT_MS });
   });
 });

@@ -162,8 +162,43 @@ export const TOO_INVOLVED_HOME = homeAsk(
   "Runs a command too involved to check, which reaches CodeDen's own files",
 );
 
+/**
+ * What the extra readings of `../harden/` (folded names, Windows forms, links on disk, moved
+ * folders, and inside a prod preview the second home) may cost in one judgement, besides the
+ * reading they add to: `MIN_EXTRA_WORK` units, and more for each character and each word judged
+ * (`EXTRA_WORK_PER_CHAR`, `EXTRA_WORK_PER_WORD`), as the reading itself takes time with its words.
+ * A unit is about a character of a path compared once; a look on disk counts more. Past it the
+ * extra readings stop and the judgement asks (`EXTRA_TOO_INVOLVED`), keeping any more severe
+ * verdict found before.
+ */
+export const MIN_EXTRA_WORK = 65_536;
+export const EXTRA_WORK_PER_CHAR = 32;
+export const EXTRA_WORK_PER_WORD = 640;
+
+/** What the extra readings of a judgement of `text` may cost (see `MIN_EXTRA_WORK`). */
+export function extraWorkLimit(text: string): number {
+  const words = text.match(/\S+/g)?.length ?? 0;
+  return MIN_EXTRA_WORK + EXTRA_WORK_PER_CHAR * text.length + EXTRA_WORK_PER_WORD * words;
+}
+
+/** The verdict on a command whose extra readings would take more than a judgement gives them. */
+export const EXTRA_TOO_INVOLVED: RiskAssessment = {
+  risky: true,
+  action: "outside_worktree",
+  reason:
+    "Runs a command too involved to check: comparing its paths the way the file system names them takes more work than a check is given",
+  always: true,
+};
+
 class WorkLimit extends Error {}
+class ExtraLimit extends Error {}
 let spent = 0;
+/** The extra readings' work in the judgement (`spendExtra`), its limit, and whether it ran out. */
+let extraSpent = 0;
+let extraLimit = Number.POSITIVE_INFINITY;
+let extraOut = false;
+/** The judgement is a file tool's (`judgedFile`), not a command's. */
+let fileTool = false;
 let depth = 0;
 let judgement = 0;
 /** The judgement stopped before it was finished: the work limit, or too deep. */
@@ -172,8 +207,8 @@ let cutShort = false;
 let plain = false;
 /** A judgement collects what the extra readings add (`bounded` for a command, `judgedFile`). */
 let collecting = false;
-/** The moved-folder reading gave up on a command with too many folders. */
-let gaveUp = false;
+/** The verdict of the moved-folder reading when it gave up on a command with too many folders. */
+let gaveUp: RiskAssessment | undefined;
 /** An extra reading found the app's home. */
 let matched = false;
 /** Why an extra reading couldn't be finished, the first time one couldn't. */
@@ -189,13 +224,37 @@ export function plainReading(): boolean {
 
 /**
  * Called by the moved-folder reading when it gives up on a command (too many folders): the
- * command's verdict is then at least `TOO_INVOLVED`, after every other reading had its say.
- * False when no judgement collects it (the caller then asks itself).
+ * command's verdict is then at least `verdict`, after every other reading had its say. False
+ * when no judgement collects it (the caller then asks itself).
  */
-export function extraReadingGaveUp(): boolean {
+export function extraReadingGaveUp(verdict: RiskAssessment = TOO_INVOLVED): boolean {
   if (!collecting || depth === 0) return false;
-  gaveUp = true;
+  gaveUp ??= verdict;
   return true;
+}
+
+/**
+ * Count `units` of the extra readings' work (`EXTRA_WORK_PER_CHAR`). Past the judgement's limit
+ * the reading that spends it stops (`extraReading` returns its `none`), and so does every extra
+ * reading after it in the judgement; the judgement then asks (`EXTRA_TOO_INVOLVED`). Outside a
+ * judgement that collects what they add, there is no limit (the work limit still holds).
+ */
+export function spendExtra(units: number): void {
+  extraSpent += units;
+  if (extraSpent > extraLimit) {
+    extraOut = true;
+    throw new ExtraLimit();
+  }
+}
+
+/** The extra readings' work counted in the latest judgement (`spendExtra`). For tests. */
+export function extraWorkSpent(): number {
+  return extraSpent;
+}
+
+/** True once the judgement's extra readings used up what they are given (`spendExtra`). */
+export function extraWorkOut(): boolean {
+  return extraOut && depth > 0;
 }
 
 /** Called by an extra reading that finds the app's home (`bounded`). */
@@ -217,16 +276,18 @@ export function extraReadingUnfinished(reason: string): boolean {
 /**
  * `run`, one of the extra readings of `../harden/`, with any error it throws turned into
  * `onError()`: so a reading that fails asks, and never ends the judgement with an error. Within a
- * judgement the work limit still stops it (`bounded`, `judgedFile`); outside one it has a work
- * limit of its own.
+ * judgement the work limit still stops it (`bounded`, `judgedFile`), and once the extra readings'
+ * own limit is used up (`spendExtra`) it returns `none`, what it returns when it finds nothing;
+ * outside a judgement it has a work limit of its own.
  */
-export function extraReading<T>(run: () => T, onError: () => T): T {
+export function extraReading<T>(run: () => T, onError: () => T, none: T): T {
   if (depth > 0) {
+    if (extraOut) return none;
     try {
       return run();
     } catch (error) {
       if (error instanceof WorkLimit) throw error;
-      return onError();
+      return error instanceof ExtraLimit ? none : onError();
     }
   }
   spent = 0;
@@ -267,20 +328,32 @@ export function spend(chars: number): void {
   }
 }
 
-function start(collect: boolean): void {
+/** Starts a judgement; `text`: what it judges, which sets its extra readings' limit. */
+function start(collect: boolean, text: string, file = false): void {
   spent = 0;
   judgement += 1;
   cutShort = false;
-  gaveUp = false;
+  gaveUp = undefined;
   matched = false;
   unfinished = undefined;
   collecting = collect;
+  fileTool = file;
+  extraSpent = 0;
+  extraOut = false;
+  extraLimit = collect ? extraWorkLimit(text) : Number.POSITIVE_INFINITY;
+}
+
+/** Ends a judgement: nothing it collected or limited stays for what runs outside one. */
+function end(): void {
+  collecting = false;
+  extraLimit = Number.POSITIVE_INFINITY;
 }
 
 /** What the extra readings add to the judgement's verdict. */
 function added(): RiskAssessment[] {
   const out: RiskAssessment[] = [];
-  if (gaveUp) out.push(TOO_INVOLVED);
+  if (gaveUp) out.push(gaveUp);
+  if (extraOut) out.push(fileTool ? PATH_TOO_INVOLVED : EXTRA_TOO_INVOLVED);
   if (unfinished !== undefined) out.push(homeAsk(unfinished));
   return out;
 }
@@ -297,11 +370,12 @@ function added(): RiskAssessment[] {
  * the extra readings' own work never hides what the reading without them finds (a path in the
  * app's home weighs more than `TOO_INVOLVED`). When an extra reading had found the home before
  * the judgement was cut short, the verdict keeps the home's weight too (`TOO_INVOLVED_HOME`), as
- * what it found can't be told from what was lost.
+ * what it found can't be told from what was lost. `text`: what is judged, which sets what the
+ * extra readings may cost (`extraWorkLimit`).
  */
-export function bounded<T>(run: () => T, otherwise: T): T {
+export function bounded<T>(run: () => T, otherwise: T, text = ""): T {
   if (depth > 0) return within(run, otherwise);
-  start(otherwise === TOO_INVOLVED);
+  start(otherwise === TOO_INVOLVED, text);
   try {
     const first = within(run, otherwise);
     if (!collecting) return first;
@@ -319,7 +393,7 @@ export function bounded<T>(run: () => T, otherwise: T): T {
     }
     return mostSevere(risks) as T;
   } finally {
-    collecting = false;
+    end();
   }
 }
 
@@ -405,7 +479,7 @@ export function folderBudget(): {
 export function judgedFile(inputs: readonly string[], run: () => RiskAssessment): RiskAssessment {
   if (depth > 0) return run();
   if (inputs.some((input) => input.length > MAX_PATH_CHARS)) return PATH_TOO_LONG;
-  start(true);
+  start(true, inputs.join(" "), true);
   depth += 1;
   try {
     const found = run();
@@ -414,6 +488,6 @@ export function judgedFile(inputs: readonly string[], run: () => RiskAssessment)
     return tooLargePattern(error) ? homeAsk(PATTERN_TOO_LARGE) : PATH_TOO_INVOLVED;
   } finally {
     depth -= 1;
-    collecting = false;
+    end();
   }
 }

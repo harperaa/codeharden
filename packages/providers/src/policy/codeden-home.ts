@@ -3,7 +3,7 @@ import {
   CODEDEN_MCP_CONFIG_DIR,
   INVALID_COPY_SUFFIX,
 } from "@codeden/contracts";
-import { asTheFileSystemNames } from "../harden/file-system-names";
+import { asTheFileSystemNames, readOnDiskOnly } from "../harden/file-system-names";
 import { comparedName } from "../harden/name-fold";
 import { PRIVATE_MCP_CONFIG_NAME, PRIVATE_MCP_FOLDER_PREFIX } from "../util/private-mcp-config";
 import type { RiskAssessment } from "./assessment";
@@ -150,6 +150,7 @@ export function agentPattern(abs: string, ctx: PathContext): RegExp | undefined 
  */
 export function touchesCodedenCredentials(target: string, ctx: PathContext): boolean {
   if (asTheFileSystemNames(target, ctx, touchesCodedenCredentials)) return true;
+  if (readOnDiskOnly(ctx)) return false;
   if (!ctx.codedenHome || !target.trim()) return false;
   const abs = resolvePattern(target, ctx);
   const guarded = guardedPaths(ctx);
@@ -223,6 +224,7 @@ function fixedFolder(abs: string, ctx: PathContext): string | undefined {
  */
 export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
   if (asTheFileSystemNames(target, ctx, touchesCodedenHome)) return true;
+  if (readOnDiskOnly(ctx)) return false;
   const home = ctx.codedenHome;
   if (!home || !target.trim()) return false;
   const abs = resolvePattern(target, ctx);

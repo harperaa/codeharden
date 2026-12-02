@@ -3,6 +3,7 @@ import {
   extraReadingMatched,
   extraReadingUnfinished,
   plainReading,
+  spendExtra,
 } from "../policy/harden-scan";
 import {
   homeOf,
@@ -23,6 +24,7 @@ import {
   walkTo,
 } from "./disk-walk";
 import { FOLDED, foldName } from "./name-fold";
+import { plainPath, underFolder } from "./plain-folders";
 import { inWindowsForms } from "./windows-names";
 
 export { MAX_LINKS, MAX_STEPS } from "./disk-walk";
@@ -54,8 +56,27 @@ export { MAX_LINKS, MAX_STEPS } from "./disk-walk";
 /** Marks a context made for the reading by real paths. */
 const REAL = Symbol("compared by real path");
 
+/**
+ * Marks a context moved to another folder (`dir`) for the moved-folder reading
+ * (`./moved-folders`), where no path under that folder can be in CodeDen's home but by where it
+ * leads on disk (`./plain-folders`' `movedReading`): a path there is only read by real paths, and
+ * a path elsewhere is read where the command is (`readOnDiskOnly`).
+ */
+export const ON_DISK_ONLY = Symbol("only read on disk");
+
 /** A path context with the marks of the readings made for it. */
-type Marked = PathContext & { [FOLDED]?: true; [REAL]?: true };
+type Marked = PathContext & { [FOLDED]?: true; [REAL]?: true; [ON_DISK_ONLY]?: true };
+
+/**
+ * True when the checks of CodeDen's home have nothing more to compare for a path in `ctx` after
+ * `asTheFileSystemNames`: a context marked `ON_DISK_ONLY`, whose paths are settled by their names
+ * and by the reading by real paths (but not one that reading made, which compares where a path
+ * leads).
+ */
+export function readOnDiskOnly(ctx: PathContext): boolean {
+  const marks = ctx as Marked;
+  return marks[ON_DISK_ONLY] === true && !marks[REAL] && !plainReading();
+}
 
 /** Platforms whose usual file systems compare names without regard to case. */
 const FOLDING: ReadonlySet<string> = new Set(["darwin", "win32"]);
@@ -121,12 +142,53 @@ export function asTheFileSystemNames(
   }
   return extraReading(
     () => {
-      const found = readings(target, ctx, check);
+      // A command's words are checked many times over (each check, each way it is read): each
+      // path is read once per context and check in a judgement.
+      const disk = diskReading();
+      let byCheck = disk.found.get(ctx);
+      if (!byCheck) {
+        byCheck = new Map();
+        disk.found.set(ctx, byCheck);
+      }
+      let known = byCheck.get(check);
+      if (!known) {
+        known = new Map();
+        byCheck.set(check, known);
+      }
+      const before = known.get(target);
+      if (before !== undefined) return before;
+      // Each reading compares the path a few times over, and may walk it on disk.
+      spendExtra(target.length + CALL_COST);
+      const found = marks[ON_DISK_ONLY]
+        ? onDiskOnly(target, ctx, check)
+        : readings(target, ctx, check);
       if (found) extraReadingMatched();
+      known.set(target, found);
       return found;
     },
     () => unfinishedAsks(FAILED),
+    false,
   );
+}
+
+/** What one call of these readings counts against the extra readings' limit, besides the path. */
+const CALL_COST = 32;
+
+/**
+ * The reading in a context marked `ON_DISK_ONLY`: a path under its folder by real paths alone (its
+ * names find nothing there); a path elsewhere names what it names where the command is, which is
+ * read there, so nothing here.
+ */
+function onDiskOnly(
+  target: string,
+  ctx: PathContext,
+  check: (target: string, ctx: PathContext) => boolean,
+): boolean {
+  const folder = ctx.dir;
+  if (folder === undefined || !underFolder(resolveAgainst(target, ctx), folder, ctx)) return false;
+  const real = realReading(target, ctx, FOLDING.has(platformOf(ctx)));
+  if (isUnfinished(real)) return unfinishedAsks(real.unfinished);
+  return real !== undefined && check(real.target, real.ctx);
 }
 
 function readings(
@@ -139,7 +201,9 @@ function readings(
   if (folds) {
     const folded = foldedContext(ctx);
     const abs = foldName(resolveAgainst(target, ctx));
-    if (related(abs, folded.codedenHome as string) && check(abs, folded)) return true;
+    // A plain path in the session's own worktree is its own in every form: nothing to compare.
+    const plain = () => plainPath(abs, ctx, true);
+    if (related(abs, folded.codedenHome as string) && !plain() && check(abs, folded)) return true;
   }
   const real = realReading(target, ctx, folds);
   if (isUnfinished(real)) return unfinishedAsks(real.unfinished);
@@ -162,11 +226,14 @@ export function inFoldedForm<T extends string>(
   if (!home || plainReading() || marks[FOLDED] || marks[REAL]) return undefined;
   return extraReading(
     () => {
-      const found = FOLDING.has(platformOf(ctx)) ? read(foldedContext(ctx)) : undefined;
+      if (!FOLDING.has(platformOf(ctx))) return undefined;
+      spendExtra(CALL_COST);
+      const found = read(foldedContext(ctx));
       if (found !== undefined) extraReadingMatched();
       return found;
     },
     () => (unfinishedAsks(FAILED) ? (home as T) : undefined),
+    undefined,
   );
 }
 
@@ -227,18 +294,46 @@ function givenRoots(ctx: PathContext): string[] {
 /** A walker for `ctx` whose followed folders are `roots`, compared as `where` compares paths. */
 function walkerFor(ctx: PathContext, roots: string[], disk: DiskReading): Walker {
   const platform = platformOf(ctx);
-  const folds = FOLDING.has(platform);
-  const where = folds ? foldedContext(ctx) : ctx;
   const key = `${platform}\0${roots.join("\0")}`;
+  const known = disk.walkers.get(key);
+  if (known) return known;
+  const p = pathApi(ctx);
+  const win = isWin(ctx);
+  // Compared as `../policy/paths`' `isInside` compares them (folded where names fold, Windows'
+  // in any case), each followed folder resolved once.
+  const folds = FOLDING.has(platform);
+  const compared = (value: string) => {
+    const resolved = p.resolve(value);
+    const lower = win ? resolved.toLowerCase() : resolved;
+    return folds ? foldName(lower) : lower;
+  };
+  const prepared = roots.map(compared);
+  const memo = new Map<string, boolean>();
   const followed = (at: string) => {
-    const memo = `${key}\0${at}`;
-    const known = disk.followed.get(memo);
-    if (known !== undefined) return known;
-    const found = roots.some((root) => isInside(at, root, where) || isInside(root, at, where));
-    disk.followed.set(memo, found);
+    const before = memo.get(at);
+    if (before !== undefined) return before;
+    const value = compared(at);
+    const found = prepared.some((root) => within(value, root, p.sep) || within(root, value, p.sep));
+    memo.set(at, found);
     return found;
   };
-  return { p: pathApi(ctx), win: isWin(ctx), darwin: platform === "darwin", followed, disk, key };
+  const made: Walker = {
+    p,
+    win,
+    darwin: platform === "darwin",
+    followed,
+    disk,
+    key,
+    walks: new Map(),
+  };
+  disk.walkers.set(key, made);
+  return made;
+}
+
+/** True when `value` is `root` or under it (both resolved and compared alike). */
+function within(value: string, root: string, sep: string): boolean {
+  if (value === root) return true;
+  return value.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
 
 /**
@@ -305,4 +400,23 @@ function realReading(
   if (led === abs && !real.moved) return undefined;
   const compared = folds ? foldName(led) : led;
   return related(compared, real.home) ? { target: compared, ctx: real.ctx } : undefined;
+}
+
+/**
+ * True when the reading by real paths finds nothing more for a path under `folder` (absolute, no
+ * `..`) than for the path as written: the context isn't this machine's; or CodeDen's home leads
+ * nowhere else and either nothing under `folder` is in a followed folder or `folder` isn't on disk
+ * (with no link on the way to it), so no part of such a path is a link. For the moved-folder
+ * reading (`./moved-folders`), which then needn't read a command from `folder` again.
+ */
+export function nothingOnDiskUnder(folder: string, ctx: PathContext): boolean {
+  if (platformOf(ctx) !== process.platform) return true;
+  const disk = diskReading();
+  const real = realContext(ctx, FOLDING.has(platformOf(ctx)), disk);
+  if (isUnfinished(real) || real.moved) return false;
+  const walker = walkerFor(ctx, real.roots, disk);
+  if (!walker.followed(folder)) return true;
+  const led = walkTo(folder, walker);
+  // Not looked at: a folder above it isn't there (or is a network one, never followed).
+  return led === folder && disk.looks.get(folder)?.kind !== "entry";
 }

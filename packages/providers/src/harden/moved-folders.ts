@@ -1,19 +1,22 @@
 import type { RiskAssessment } from "../policy/assessment";
 import { binName, unwrap } from "../policy/command-words";
 import {
+  currentJudgement,
   extraReading,
   extraReadingGaveUp,
   extraReadingMatched,
   extraReadingUnfinished,
+  extraWorkOut,
   homeAsk,
   plainReading,
-  spend,
-  TOO_INVOLVED,
+  spendExtra,
 } from "../policy/harden-scan";
 import { moveTo } from "../policy/locations";
 import type { PathContext } from "../policy/paths";
 import { matchesLong } from "../policy/read-only-options";
 import type { SimpleCommand } from "../policy/shell";
+import { ON_DISK_ONLY } from "./file-system-names";
+import { movedReading, wordsClimb } from "./plain-folders";
 
 /**
  * A command's paths read from the folder it moves to before it uses them (§11.2). This module is
@@ -22,16 +25,21 @@ import type { SimpleCommand } from "../policy/shell";
  *
  * A wrapper may start the command in another folder (`env -C dir`, `sudo -D dir`), and some tools
  * work in the folder an option names (`tar -C`, `git -C`, `make -C`, `pnpm --dir`, …, `MOVERS`).
- * Their relative paths name files there, so the command is read once more from each such folder.
- * A command that moves to more than `MAX_MOVED` folders, or whose words would be read too many
- * times to find them, asks (`TOO_INVOLVED`), and each reading counts against the command's work
- * limit (`spend`).
+ * Their relative paths name files there, so the command is read once more from each such folder
+ * where that can find more (`./plain-folders`: not from a folder in the session's own worktree,
+ * for a command none of whose words climbs with `..`). A command line whose commands move to more
+ * than `MAX_MOVED` folders in all asks (`TOO_MANY_FOLDERS`; a command repeated word for word, in
+ * the same folder, counts once), and each reading counts against the extra readings' limit
+ * (`spendExtra`).
  */
 
 /** Marks a context made for this reading, which is not read again. */
 const MOVED = Symbol("read from a moved folder");
 
-/** The most folders one command is read from besides its own; past it, the command asks. */
+/**
+ * The most folders the commands of one command line are read from besides their own (inside a
+ * prod preview, for each home; the same command in the same folder once); past it, the line asks.
+ */
 export const MAX_MOVED = 8;
 
 /** tar's short options that take a value, besides `-C` (so the rest of their word is no option). */
@@ -226,40 +234,99 @@ const MOVERS: ReadonlyMap<
 
 /**
  * Where `cmd` reads its relative paths from besides where the shell is: the folder `env -C` or
- * `sudo -D` moves to, then each folder a tool in its words moves to (`MOVERS`). Undefined when
- * that is more than `MAX_MOVED` folders, or finding them would read the command's words more than
- * a few times over (one tool's name after another's, each read to the end).
+ * `sudo -D` moves to, then each folder the program moves to (`MOVERS`), the program being its
+ * first word after wrappers (`unwrap`). A tool's name anywhere else is an argument (`brew install
+ * git make`); a command a tool runs from its words (`xargs`, `find -exec`, `pnpm exec`) is judged
+ * as a command of its own, with its own first word. Undefined when that is more than `MAX_MOVED`
+ * folders.
  */
 export function movedFolders(cmd: SimpleCommand, ctx: PathContext): PathContext[] | undefined {
   const { tokens, chdir } = unwrap(cmd.words);
   let base = ctx;
   for (const dir of chdir) base = moveTo(dir, base);
   const out = chdir.length > 0 ? [base] : [];
-  let read = 0;
-  const allowed = 4 * tokens.length + 64;
-  for (const [k, token] of tokens.entries()) {
-    const mover = MOVERS.get(binName(token));
-    if (!mover) continue;
-    read += tokens.length - k;
-    if (read > allowed) return undefined;
-    let here = base;
-    for (const dir of mover.folders(tokens.slice(k + 1))) {
-      here = moveTo(dir, mover.chain === "relative" ? here : base);
-      out.push(here);
-      if (out.length > MAX_MOVED) return undefined;
-    }
+  const mover = MOVERS.get(binName(tokens[0]));
+  let here = base;
+  for (const dir of mover?.folders(tokens.slice(1)) ?? []) {
+    here = moveTo(dir, mover?.chain === "relative" ? here : base);
+    out.push(here);
+    if (out.length > MAX_MOVED) return undefined;
   }
   return out;
 }
+
+/**
+ * The verdict on a command line that works in more folders than its paths are read from: every
+ * level asks, read-only sessions included (a command that only reads is let through by them
+ * otherwise).
+ */
+export const TOO_MANY_FOLDERS: RiskAssessment = {
+  risky: true,
+  action: "outside_worktree",
+  reason: `Runs commands that work in more folders than their paths are checked from (${MAX_MOVED} in one command line), so it isn't known what they reach there`,
+  always: true,
+};
 
 /** The reason of the ask when this reading fails. */
 const FAILED = "Runs a command that couldn't be checked against CodeDen's own files";
 
 /**
+ * What the moved-folder reading keeps for one judgement (one command line, both readings of a prod
+ * preview included): the folders read so far, by CodeDen home (each folder of each command once,
+ * however many ways the line is read), and what reading each folder needs (`readingFrom`), by
+ * context and folder.
+ */
+interface LineReading {
+  judgement: number | undefined;
+  /** By home: each folder a command was read from, with the command's words. */
+  moved: Map<string, Set<string>>;
+  plain: Map<string, Reading>;
+}
+
+let line: LineReading | undefined;
+
+function lineReading(): LineReading {
+  const judgement = currentJudgement();
+  if (judgement === undefined || line?.judgement !== judgement) {
+    line = { judgement, moved: new Map(), plain: new Map() };
+  }
+  return line;
+}
+
+type Reading = ReturnType<typeof movedReading>;
+
+/** What reading a command from `here` can find that reading it in `ctx` doesn't (memoised). */
+function readingFrom(
+  here: PathContext,
+  ctx: PathContext,
+  climbs: boolean,
+  kept: LineReading,
+): Reading {
+  if (climbs || here.dir === undefined) return movedReading(here, ctx, climbs);
+  const key = [ctx.platform, ctx.codedenHome, ctx.cwd, ctx.dir, ctx.psDrive, here.dir].join("\0");
+  const known = kept.plain.get(key);
+  if (known !== undefined) return known;
+  spendExtra(here.dir.length + FOLDER_COST);
+  const found = movedReading(here, ctx, false);
+  kept.plain.set(key, found);
+  return found;
+}
+
+/** What deciding what a folder can find counts (`spendExtra`), besides its name. */
+const FOLDER_COST = 256;
+
+/**
+ * What reading a command again from one folder counts per character of it (`spendExtra`): every
+ * check of the home runs again on each of its words, or (`on disk`) the command's words are only
+ * gone through again, its paths' own readings counting for themselves.
+ */
+const READ_COST: Record<Exclude<Reading, "nothing">, number> = { anything: 32, "on disk": 4 };
+
+/**
  * What `check` (`codedenCommand` itself) finds when `cmd` is read from each folder it moves to
  * (`movedFolders`); undefined when it finds nothing, without a CodeDen home, or in a context this
  * reading made. When the folders are too many to read, this reading alone is left out and the
- * judgement's verdict is at least `TOO_INVOLVED` (`extraReadingGaveUp`), so the other readings of
+ * judgement's verdict is at least `TOO_MANY_FOLDERS` (`extraReadingGaveUp`), so the other readings of
  * the command still count. An error in this reading asks with the home's weight.
  */
 export function fromMovedFolders<T extends PathContext>(
@@ -272,8 +339,12 @@ export function fromMovedFolders<T extends PathContext>(
   return extraReading(
     () => readMoved(cmd, ctx, feeds, check),
     () => (extraReadingUnfinished(FAILED) ? undefined : homeAsk(FAILED)),
+    undefined,
   );
 }
+
+/** Past a limit on folders: the judgement asks (`TOO_MANY_FOLDERS`) after its other readings. */
+const tooMany = () => (extraReadingGaveUp(TOO_MANY_FOLDERS) ? undefined : TOO_MANY_FOLDERS);
 
 function readMoved<T extends PathContext>(
   cmd: SimpleCommand,
@@ -282,16 +353,33 @@ function readMoved<T extends PathContext>(
   check: (cmd: SimpleCommand, ctx: T, feeds: boolean) => RiskAssessment | undefined,
 ): RiskAssessment | undefined {
   const folders = movedFolders(cmd, ctx);
-  if (!folders) return extraReadingGaveUp() ? undefined : TOO_INVOLVED;
+  if (!folders) return tooMany();
+  if (folders.length === 0) return undefined;
+  const kept = lineReading();
+  const home = ctx.codedenHome as string;
+  // The same command in the same folder counts once: a line is read several ways (variables,
+  // shells), and each reading meets its commands again.
+  const moved = kept.moved.get(home) ?? new Set<string>();
+  kept.moved.set(home, moved);
+  const said = cmd.words.join("\0");
+  for (const here of folders) moved.add(`${here.dir ?? ""}\0${said}`);
+  if (moved.size > MAX_MOVED) return tooMany();
   const size = cmd.words.reduce((sum, word) => sum + word.length + 1, 0);
+  const climbs = wordsClimb(cmd.words, ctx);
   // Redirections, here-strings and PowerShell's drive variables are opened by the shell where it
   // is, before the command moves: `check` judges them there, in `ctx`, so they are left out here.
   const words: SimpleCommand = { ...cmd, writes: [], reads: undefined, input: undefined };
   for (const here of folders) {
-    // Each reading reads the whole command again.
-    spend(size);
-    // Enumerable, so a context spread from this one keeps the mark.
+    if (extraWorkOut()) return undefined;
+    const reading = readingFrom(here, ctx, climbs, kept);
+    if (reading === "nothing") continue;
+    // Each reading goes through the whole command again.
+    spendExtra(size * READ_COST[reading]);
+    // Enumerable, so a context spread from this one keeps the marks.
     const moved = Object.defineProperty({ ...here }, MOVED, { value: true, enumerable: true });
+    if (reading === "on disk") {
+      Object.defineProperty(moved, ON_DISK_ONLY, { value: true, enumerable: true });
+    }
     const found = check(words, moved as T, feeds);
     if (found) {
       extraReadingMatched();

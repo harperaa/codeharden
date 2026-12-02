@@ -1,5 +1,5 @@
 import type path from "node:path";
-import { currentJudgement, spend } from "../policy/harden-scan";
+import { currentJudgement, spendExtra } from "../policy/harden-scan";
 import { type Look, look, type NoAnswer } from "./disk-looks";
 
 /**
@@ -17,7 +17,7 @@ export const MAX_STEPS = 128;
 /** Links followed for one path at most (the systems' own limits are 32 to 40). */
 export const MAX_LINKS = 32;
 /** What one look on disk counts against the work limit, in characters (`spend`). */
-const LOOK_COST = 256;
+const LOOK_COST = 160;
 
 /** Why a walk couldn't be finished, as the reason of the judgement's ask. */
 export interface Unfinished {
@@ -30,19 +30,20 @@ const TOO_MANY_PARTS: Unfinished = {
 const TOO_MANY_LINKS: Unfinished = {
   unfinished: `Names a path too involved to check: it leads through more than ${MAX_LINKS} links, or round a loop of them`,
 };
-const NO_ANSWER: Record<NoAnswer, Unfinished> = {
-  slow: {
-    unfinished:
-      "Names a path that may lead into CodeDen's home, and a look on disk didn't answer in time",
-  },
-  paused: {
-    unfinished:
-      "Names a path that may lead into CodeDen's home, and looks on disk are paused because they stopped answering; paths like it ask until they answer again",
-  },
-  failed: {
-    unfinished: "Names a path that may lead into CodeDen's home, and a look on disk failed",
-  },
-};
+/** Why a walk stopped at a look without an answer (`why`), and where looks stopped answering. */
+function noAnswer(why: NoAnswer, folder: string | undefined): Unfinished {
+  const start = "Names a path that may lead into CodeDen's home, and";
+  if (why === "failed") return { unfinished: `${start} a look on disk failed` };
+  if (why === "slow") {
+    const where = folder ? ` at ${folder}` : "";
+    return { unfinished: `${start} a look on disk${where} didn't answer in time` };
+  }
+  return {
+    unfinished: folder
+      ? `${start} looks on disk at ${folder} are paused because they stopped answering; paths there ask until they answer again`
+      : `${start} looks on disk are paused because they stopped answering; paths like it ask until they answer again`,
+  };
+}
 
 /** True for a walk that couldn't be finished. */
 export const isUnfinished = (led: unknown): led is Unfinished =>
@@ -53,15 +54,17 @@ const NETWORK_POSIX = /^\/(?:net|Network|afs)(?:\/|$)/;
 const NETWORK_DARWIN = /^\/(?:home|System\/Volumes\/Data\/home)(?:\/|$)/;
 
 /**
- * What one judgement found on disk: each look, each walk and whether a path is followed (by the
- * followed folders' key and the path). A command's words are checked many times over (each
- * check, each way the command is read), so each is walked once.
+ * What one judgement found on disk: each look, and a walker for each set of followed folders
+ * (which keeps its walks). A command's words are checked many times over (each check, each way
+ * the command is read), so each is walked once.
  */
 export interface DiskReading {
   judgement: number | undefined;
   looks: Map<string, Look>;
-  walks: Map<string, string | Unfinished>;
-  followed: Map<string, boolean>;
+  /** By the followed folders and how they are compared (`Walker.key`). */
+  walkers: Map<string, Walker>;
+  /** What each check found for each path, by context (`./file-system-names`). */
+  found: WeakMap<object, Map<unknown, Map<string, boolean>>>;
 }
 
 let kept: DiskReading | undefined;
@@ -73,8 +76,8 @@ export function diskReading(): DiskReading {
   const made: DiskReading = {
     judgement,
     looks: new Map(),
-    walks: new Map(),
-    followed: new Map(),
+    walkers: new Map(),
+    found: new WeakMap(),
   };
   if (judgement !== undefined) kept = made;
   return made;
@@ -90,12 +93,14 @@ export interface Walker {
   disk: DiskReading;
   /** The followed folders and how they are compared, as one key for the judgement's memos. */
   key: string;
+  /** Where each path walked so far leads. */
+  walks: Map<string, string | Unfinished>;
 }
 
 function looked(walker: Walker, at: string): Look {
   const known = walker.disk.looks.get(at);
   if (known) return known;
-  spend(LOOK_COST);
+  spendExtra(LOOK_COST);
   const found = look(at);
   walker.disk.looks.set(at, found);
   return found;
@@ -128,14 +133,13 @@ function network(at: string, walker: Walker): boolean {
  * `MAX_LINKS` links, or a look gets no answer. Each path is walked once in a judgement.
  */
 export function walkTo(abs: string, walker: Walker): string | Unfinished {
-  const key = `${walker.key}\0${abs}`;
-  const { walks } = walker.disk;
-  const known = walks.get(key);
+  const { walks } = walker;
+  const known = walks.get(abs);
   if (known !== undefined) return known;
   // Counted as read: a command's words are walked one after another.
-  spend(abs.length);
+  spendExtra(abs.length);
   const led = walkFresh(abs, walker);
-  walks.set(key, led);
+  walks.set(abs, led);
   return led;
 }
 
@@ -173,7 +177,7 @@ function walkFresh(abs: string, walker: Walker): string | Unfinished {
     const next = p.join(at, part);
     if (network(next, walker) || !walker.followed(next)) return p.resolve(next, rest());
     const found = tooLongForAName(part, walker) ? MISSING : looked(walker, next);
-    if (found.kind === "unknown") return NO_ANSWER[found.why];
+    if (found.kind === "unknown") return noAnswer(found.why, found.folder);
     if (found.kind === "missing" || found.kind === "closed") {
       const resolved = p.resolve(next, rest());
       // A tool that tidies `missing/../x` to `x` before opening it reaches `x`: walk that once.
