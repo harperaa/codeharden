@@ -71,6 +71,7 @@ describe("prod preview contracts", () => {
       baseFrom: "remote",
       baseRepository: "acme/app",
       originMismatch: false,
+      repositoryChanged: true,
       changedFiles: 3,
       protectedChanged: [],
       port: 43300,
@@ -83,10 +84,11 @@ describe("prod preview contracts", () => {
     };
     expect(ProdPreviewPlan.parse(JSON.parse(JSON.stringify(plan)))).toEqual(plan);
     // A plan from before the recorded repository: no base repository, origin taken as matching.
-    const { baseRepository: _r, originMismatch: _o, ...older } = plan;
+    const { baseRepository: _r, originMismatch: _o, repositoryChanged: _c, ...older } = plan;
     expect(ProdPreviewPlan.parse(older)).toMatchObject({
       baseRepository: null,
       originMismatch: false,
+      repositoryChanged: false,
     });
   });
 

@@ -12,7 +12,7 @@ import {
 } from "@codeden/contracts";
 import { conflict, forbidden, notFound } from "../../services/errors";
 import { isHardenWorkspace } from "../../services/harden/checkout";
-import { commitRefusal, migrationsAtCommit } from "./commit-facts";
+import { commitRefusal, type MigrationEntry, migrationsAtCommit } from "./commit-facts";
 import {
   CREDENTIALS_OPTION_REQUEST,
   credentialsStartRequest,
@@ -25,8 +25,9 @@ import {
   isPreviewInstance,
   startRefusal,
 } from "./eligibility";
-import { gitFacts, recordedRepository } from "./git-facts";
+import { type GitFacts, gitFacts, recordedRepository } from "./git-facts";
 import { dataDir, prodPreviewHome, prodPreviewHomeRefusal, readHomeNote, removeHome } from "./home";
+import { openIsolatedGit } from "./isolated-git";
 import { type MakeRunDeps, makeRun } from "./make-run";
 import { planOptions } from "./plan";
 import { recordCredentialsStart } from "./record";
@@ -52,6 +53,10 @@ export interface ProdPreviewDeps extends MakeRunDeps {
   platform: NodeJS.Platform;
   /** What a crash of this app left behind, looked at before the first start (`leftovers.ts`). */
   sweep?: () => Promise<unknown>;
+  /** The app's own GitHub sign-in, for reading a private repository's base; null without one. */
+  githubToken: () => Promise<string | null>;
+  /** The project as recorded at `at` (from the event log), or null when it wasn't there. */
+  projectAt: (projectId: string, at: string) => Project | null;
 }
 
 /**
@@ -158,14 +163,26 @@ export class ProdPreviewService {
   private async facts(session: Session, pinnedBase: string | null = null) {
     const project = session.projectId ? this.deps.project(session.projectId) : undefined;
     const repo = session.worktreePath ?? "";
-    const recorded = recordedRepository(project?.kind === "github" ? project.github : undefined);
-    const git = await gitFacts(this.deps.exec, repo, recorded, pinnedBase);
-    const commit = git.head
-      ? await commitRefusal(this.deps.exec, repo, git.head)
-      : "The session's head commit couldn't be read.";
-    const branchMigrations = git.head
-      ? await migrationsAtCommit(this.deps.exec, repo, git.head)
-      : null;
+    const { recorded, shown, repositoryChanged } = this.recordedFor(session, project);
+    const token = recorded ? await this.deps.githubToken().catch(() => null) : null;
+    const isolated = await openIsolatedGit({
+      exec: this.deps.exec,
+      appHome: this.deps.appHome,
+      token,
+    });
+    let git: GitFacts;
+    let commit: string | null;
+    let branchMigrations: MigrationEntry[] | null;
+    try {
+      git = await gitFacts(isolated, repo, recorded, pinnedBase);
+      commit = git.head
+        ? await commitRefusal(isolated.scratch, git.head)
+        : "The session's head commit couldn't be read.";
+      branchMigrations = git.head ? await migrationsAtCommit(isolated.scratch, git.head) : null;
+    } finally {
+      isolated.dispose();
+    }
+    if (repositoryChanged) git = { ...git, baseRepository: shown };
     let issue: IssueTrust | null = null;
     if (session.issue && project) {
       issue = await this.deps.issueTrust(project, session.issue.number).catch(() => null);
@@ -183,8 +200,26 @@ export class ProdPreviewService {
       keychain: this.deps.keychain(),
       credentialsOption: this.deps.settings.get().credentialsOption,
       localConfirm: this.deps.confirm !== null,
+      repositoryChanged,
     });
-    return { project, git, options, previewDir, commit, recorded };
+    return { project, git, options, previewDir, commit, recorded, repositoryChanged };
+  }
+
+  /**
+   * The project's repository as the app recorded it, and whether that record is the one it had
+   * when the session was made. The record follows the project folder's `origin` when the app
+   * checks the project again, so a record that changed since then (an agent could have pointed
+   * `origin` elsewhere before the app's last start) isn't used: what changed can't be told.
+   */
+  private recordedFor(session: Session, project: Project | undefined) {
+    const now = recordedRepository(project?.kind === "github" ? project.github : undefined);
+    if (!now || !project) return { recorded: null, shown: null, repositoryChanged: false };
+    const then = this.deps.projectAt(project.id, session.createdAt);
+    const before = then?.kind === "github" ? `${then.github.owner}/${then.github.repo}` : null;
+    const same = before?.toLowerCase() === now.repository.toLowerCase();
+    return same
+      ? { recorded: now, shown: now.repository, repositoryChanged: false }
+      : { recorded: null, shown: now.repository, repositoryChanged: true };
   }
 
   /** A free port of the range, none another preview holds (a stopping one included). */
@@ -203,7 +238,7 @@ export class ProdPreviewService {
   async plan(sessionId: string, remote: boolean): Promise<ProdPreviewPlan> {
     const session = this.deps.session(sessionId);
     if (!session) throw notFound("No such session");
-    const { git, options, previewDir, commit, recorded } = await this.facts(session);
+    const { git, options, previewDir, commit, repositoryChanged } = await this.facts(session);
     const refusal =
       this.refusal(sessionId, remote) ??
       (this.runs.get(sessionId)?.active ? "It is running already." : null) ??
@@ -219,11 +254,12 @@ export class ProdPreviewService {
       cwd: session.worktreePath ?? "",
       branch: git.branch,
       head: git.head,
-      defaultBranch: recorded?.defaultBranch ?? null,
+      defaultBranch: git.defaultBranch,
       baseCommit: git.baseCommit,
       baseFrom: git.baseFrom,
       baseRepository: git.baseRepository,
       originMismatch: git.originMismatch,
+      repositoryChanged,
       changedFiles: git.changed?.length ?? null,
       protectedChanged: options.protectedChanged,
       port: refusal ? null : await this.port(),
@@ -264,7 +300,10 @@ export class ProdPreviewService {
     if (current && (current.active || current.status === "stopping")) {
       throw conflict("It is running already.", "prod_preview_running");
     }
-    const { git, options, previewDir, commit } = await this.facts(session, req.baseCommit);
+    const { git, options, previewDir, commit, recorded } = await this.facts(
+      session,
+      req.baseCommit,
+    );
     if (git.baseRefused) {
       throw conflict(
         "The base commit in this start isn't the base branch's commit, or one before it. Look again before starting.",
@@ -334,7 +373,14 @@ export class ProdPreviewService {
         );
       }
     }
-    const run = makeRun(this.deps, { session, previewDir, port, req, branch: git.branch });
+    const run = makeRun(this.deps, {
+      session,
+      previewDir,
+      port,
+      req,
+      branch: git.branch,
+      originUrl: recorded?.url ?? null,
+    });
     this.runs.set(sessionId, run);
     run.begin();
     return this.state(sessionId, remote);

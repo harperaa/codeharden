@@ -169,6 +169,7 @@ const plan = (over: Partial<ProdPreviewPlan> = {}): ProdPreviewPlan => ({
   baseFrom: "remote",
   baseRepository: "acme/app",
   originMismatch: false,
+  repositoryChanged: false,
   changedFiles: 3,
   protectedChanged: [],
   port: 43300,
@@ -256,6 +257,12 @@ describe("the confirmation", () => {
     );
     expect(text("prod-preview-origin-mismatch")).toMatch(/can't be offered/);
     expect(text("prod-preview-changed")).toBe("Unknown");
+  });
+
+  it("says when the project's repository changed since the session was made", () => {
+    dialog(plan({ repositoryChanged: true, changedFiles: null, protectedChanged: null }));
+    expect(text("prod-preview-repository-changed")).toMatch(/when this session was made/);
+    expect(screen.queryByTestId("prod-preview-origin-mismatch")).toBeNull();
   });
 
   it("can't start when the server refuses", () => {

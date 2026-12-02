@@ -22,6 +22,7 @@ import { localConfirmFor } from "./confirm";
 import { processAlive } from "./home";
 import { previewHome, releasedProjects, setProjectAutomatic } from "./instance";
 import { sweepLeftovers } from "./leftovers";
+import { projectRecordAt } from "./project-record";
 import { type ProdPreviewDeps, ProdPreviewService } from "./service";
 import { ProdPreviewSettingsStore } from "./settings";
 
@@ -68,6 +69,8 @@ export function prodPreviewOf(
       stopGraceMs: 5_000,
       // What a crash of this app left behind; starts wait for it (no start's home is swept).
       sweep: () => sweepLeftovers({ appHome: s.paths.home, alive: processAlive, fetch }),
+      githubToken: async () => (await s.github.auth.token())?.value ?? null,
+      projectAt: (projectId, at) => projectRecordAt(s.db, projectId, at),
       ...overrides,
     });
     services.set(s, service);

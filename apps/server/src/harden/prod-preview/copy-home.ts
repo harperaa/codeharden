@@ -4,6 +4,7 @@ import { HardenSandboxesSettings, Settings } from "@codeden/contracts";
 import { readJsonFile, writeJsonFile } from "../../json-file";
 import type { Exec } from "../../services/exec";
 import { copyDatabase, diskRefusal, listProjects } from "./copy-db";
+import { UPLOAD_PACK } from "./isolated-git";
 
 /**
  * Fill a "Copy of my setup" home from the installed one (`docs/codeharden-prod-preview.md`). The
@@ -77,12 +78,21 @@ function cloneDir(projectsDir: string, slug: string, id: string): string {
   return join(projectsDir, safe);
 }
 
-/** Clone `path` into `dest`, with the origin pointing where the project's origin points. */
-async function cloneProject(exec: Exec, path: string, dest: string): Promise<string | null> {
+/**
+ * Clone `path` into `dest`, with the origin pointing where the project's origin points. `exec`
+ * is the isolated git's (`IsolatedGit.exec`): no settings of yours or the project's are used,
+ * objects are fetched (never linked to the project's object store) through `UPLOAD_PACK`, and
+ * the project's `origin` is read as written (no `insteadOf`, no includes), so nothing in the
+ * project's repository decides where the clone pushes.
+ */
+export async function cloneProject(exec: Exec, path: string, dest: string): Promise<string | null> {
   const noHooks = ["-c", "core.hooksPath=/dev/null"];
-  const cloned = await exec("git", [...noHooks, "clone", "--quiet", "--", path, dest], {
-    timeoutMs: 10 * 60_000,
-  });
+  const uploadPack = `--upload-pack=${UPLOAD_PACK}`;
+  const cloned = await exec(
+    "git",
+    [...noHooks, "clone", "--quiet", "--no-local", uploadPack, "--", path, dest],
+    { timeoutMs: 10 * 60_000 },
+  );
   if (cloned.code !== 0) {
     return (cloned.stderr || cloned.stdout).trim().slice(0, 300) || "git clone failed";
   }
@@ -97,15 +107,18 @@ async function cloneProject(exec: Exec, path: string, dest: string): Promise<str
       "fetch",
       "--quiet",
       "--update-head-ok",
+      uploadPack,
       "origin",
       "+refs/heads/*:refs/heads/*",
     ],
     { timeoutMs: 5 * 60_000 },
   );
   if (branches.code !== 0) return "the checkout's branches couldn't be copied into the clone";
-  const origin = await exec("git", ["-C", path, "remote", "get-url", "origin"], {
-    timeoutMs: 15_000,
-  });
+  const origin = await exec(
+    "git",
+    ["-C", path, "config", "--no-includes", "--get", "remote.origin.url"],
+    { timeoutMs: 15_000 },
+  );
   const url = origin.code === 0 ? origin.stdout.trim() : "";
   // The clone's origin is your checkout; it becomes the project's own remote (or none).
   const set = url

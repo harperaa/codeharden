@@ -14,7 +14,7 @@ import {
   startRefusal,
 } from "../src/harden/prod-preview/eligibility";
 import { allowlistEnv } from "../src/harden/prod-preview/env";
-import { gitFacts, plainBranch, recordedRepository } from "../src/harden/prod-preview/git-facts";
+import { parseSymref, plainBranch, recordedRepository } from "../src/harden/prod-preview/git-facts";
 import { buildDir, dataDir, prodPreviewHome } from "../src/harden/prod-preview/home";
 import { previewVariables } from "../src/harden/prod-preview/make-run";
 import { protectedAmong } from "../src/harden/prod-preview/plan";
@@ -280,28 +280,6 @@ describe("the log another device may read", () => {
 });
 
 describe("what changed on the branch", () => {
-  const HEAD = "a".repeat(40);
-  const REMOTE = "e".repeat(40);
-  function remoteGit(calls: string[][], origin = "git@github.com:o/r.git") {
-    return (async (_c: string, args: string[]) => {
-      calls.push(args);
-      const out = (stdout: string, code = 0) => ({
-        code,
-        stdout,
-        stderr: "",
-        notFound: false,
-        timedOut: false,
-        path: "git",
-      });
-      if (args.includes("get-url")) return out(`${origin}\n`);
-      if (args.includes("ls-remote")) return out(`${REMOTE}\trefs/heads/harden\n`);
-      // The base commit isn't in the repository yet: it is fetched by its id.
-      if (args.includes("cat-file")) return out("", 1);
-      if (args.includes("rev-parse")) return out(`${HEAD}\n`);
-      if (args.includes(`${REMOTE}...${HEAD}`)) return out("scripts/harden/x.sh\0docs/x.sh\0");
-      return out("");
-    }) as never;
-  }
   const github = {
     owner: "o",
     repo: "r",
@@ -310,49 +288,20 @@ describe("what changed on the branch", () => {
   };
   const recorded = recordedRepository(github);
 
-  it("counts from the recorded repository's base branch, never the worktree's config", async () => {
-    const calls: string[][] = [];
-    const facts = await gitFacts(remoteGit(calls), "/w", recorded);
-    expect(facts).toMatchObject({ baseCommit: REMOTE, baseFrom: "remote", baseRepository: "o/r" });
-    // The address is the one the app built from its record, never `origin` from git config.
-    const listed = calls.find((a) => a.includes("ls-remote")) ?? [];
-    expect(listed.slice(-3)).toEqual(["--", "git@github.com:o/r.git", "refs/heads/harden"]);
-    expect(listed).not.toContain("origin");
-    const fetched = calls.find((a) => a.includes("fetch")) ?? [];
-    expect(fetched.slice(-3)).toEqual(["--", "git@github.com:o/r.git", REMOTE]);
-    expect(calls.some((a) => a.includes("--verify"))).toBe(false);
-    // No rename detection, and nothing after the options can be read as one.
-    const diff = calls.find((a) => a.includes("diff")) ?? [];
-    expect(diff).toContain("--no-renames");
-    expect(diff.indexOf("--end-of-options")).toBe(diff.indexOf(`${REMOTE}...${HEAD}`) - 1);
-    expect(facts.changed).toEqual(["docs/x.sh", "scripts/harden/x.sh"]);
+  it("reads the branch and commit HEAD names from `ls-remote --symref`, and nothing else", () => {
+    const sha = "a".repeat(40);
+    expect(parseSymref(`ref: refs/heads/harden\tHEAD\n${sha}\tHEAD\n`)).toEqual({
+      branch: "harden",
+      sha,
+    });
+    expect(parseSymref(`${sha}\tHEAD\n`)).toEqual({ branch: null, sha });
+    expect(parseSymref(`ref: refs/heads/-upload-pack=x\tHEAD\n${sha}\tHEAD\n`).branch).toBeNull();
+    expect(parseSymref(`${sha}\trefs/heads/main\n`)).toEqual({ branch: null, sha: null });
   });
 
-  it("can't tell what changed when origin isn't the recorded repository, or there is none", async () => {
-    for (const origin of [
-      "git@github.com:someone/else.git",
-      "/tmp/agent-repo",
-      "https://gitlab.com/o/r",
-    ]) {
-      const calls: string[][] = [];
-      const facts = await gitFacts(remoteGit(calls, origin), "/w", recorded);
-      expect(facts, origin).toMatchObject({
-        originMismatch: true,
-        changed: null,
-        baseCommit: null,
-      });
-      expect(calls.some((a) => a.includes("ls-remote") || a.includes("diff"))).toBe(false);
-    }
-    // The same repository by another address is the recorded one.
-    const https = await gitFacts(remoteGit([], "https://github.com/O/R.git"), "/w", recorded);
-    expect(https.originMismatch).toBe(false);
-    // A local project: nothing recorded, so nothing can be told.
-    const none = await gitFacts(remoteGit([]), "/w", null);
-    expect(none).toMatchObject({ changed: null, baseRepository: null, originMismatch: false });
-  });
-
-  it("builds the address from the record alone, and takes no name git could read as an option", () => {
-    expect(recorded?.url).toBe("git@github.com:o/r.git");
+  it("builds the https address from the record alone, and takes no name git could read as an option", () => {
+    // Over https whatever the record says, so the app's own GitHub sign-in is what reads it.
+    expect(recorded?.url).toBe("https://github.com/o/r.git");
     expect(
       recordedRepository({ ...github, remoteUrl: "https://***@github.com/o/r.git" })?.url,
     ).toBe("https://github.com/o/r.git");
@@ -534,6 +483,16 @@ describe("files that need the second tick", () => {
       "packages/providers/src/policy/harden-preview-guard.ts",
       "apps/server/src/services/sessions/launcher.ts",
       "apps/server/src/services/secure-foundation/quiet.ts",
+      // What enforces the holds and starts work, anywhere in the server, the runner, the
+      // providers and the contracts.
+      "apps/server/src/services/orchestration/loop-guard.ts",
+      "apps/server/src/mcp/tools/orchestrator/messaging.ts",
+      "apps/server/src/services/automations/scheduler.ts",
+      "apps/server/src/services/factory/loop.ts",
+      "apps/server/src/harden/prod-preview/copy-db.ts",
+      "apps/server/src/services/github/sync.ts",
+      "apps/runner/src/runner.ts",
+      "packages/contracts/src/events.ts",
       "README.md",
       "apps/web/src/app.tsx",
     ];

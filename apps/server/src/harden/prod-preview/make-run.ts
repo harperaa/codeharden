@@ -19,6 +19,7 @@ import { copyHome } from "./copy-home";
 import { previewEnvs } from "./env";
 import { buildDir, dataDir, freshHome, noteHome, readHomeNote, removeBuild } from "./home";
 import { PREVIEW_PROJECTS_FILE } from "./instance";
+import { openIsolatedGit } from "./isolated-git";
 import { ProdPreviewRun, type RunDeps, shellQuote } from "./run";
 import { verifyCopy } from "./verify";
 
@@ -73,6 +74,8 @@ export function makeRun(
     port: number;
     req: StartProdPreviewRequest;
     branch: string | null;
+    /** The project's recorded address, the build folder's `origin` (the build reads it). */
+    originUrl: string | null;
   },
 ): ProdPreviewRun {
   const { session, previewDir, port, req } = input;
@@ -139,21 +142,31 @@ export function makeRun(
         mkdirSync(emptyGh, { recursive: true, mode: 0o700 });
         mkdirSync(emptyShell, { recursive: true, mode: 0o700 });
         log(`Checking out ${req.head} to build (the session's worktree isn't used)`);
-        await exportCommit(deps.exec, session.worktreePath ?? "", req.head, build);
-        if (req.homeMode !== "copy") return;
-        const result = await copyHome({
-          from: deps.appHome,
-          to: home,
-          projectsDir: join(previewDir, "projects"),
-          credentials,
+        const isolated = await openIsolatedGit({
           exec: deps.exec,
-          now: () => new Date(deps.now()),
-          progress: log,
-          stopped: () => run?.status === "stopping" || run?.status === "off",
+          appHome: deps.appHome,
+          token: null,
         });
-        copied = result.copied;
-        log(`Copied ${result.projects} projects (${result.cloned} cloned).`);
-        for (const line of result.notCopied) log(line);
+        try {
+          const worktree = session.worktreePath ?? "";
+          await exportCommit(isolated.in(build), worktree, req.head, build, input.originUrl);
+          if (req.homeMode !== "copy") return;
+          const result = await copyHome({
+            from: deps.appHome,
+            to: home,
+            projectsDir: join(previewDir, "projects"),
+            credentials,
+            exec: isolated.exec,
+            now: () => new Date(deps.now()),
+            progress: log,
+            stopped: () => run?.status === "stopping" || run?.status === "off",
+          });
+          copied = result.copied;
+          log(`Copied ${result.projects} projects (${result.cloned} cloned).`);
+          for (const line of result.notCopied) log(line);
+        } finally {
+          isolated.dispose();
+        }
       },
       verify: (base, token) =>
         copied

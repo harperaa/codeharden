@@ -104,6 +104,15 @@ function Body({
           <dd className="font-mono" data-testid="prod-preview-repository">
             {plan.baseRepository ?? "None recorded: what changed can't be told"}
           </dd>
+          {plan.repositoryChanged && (
+            <dd
+              className="col-span-2 text-status-failed"
+              data-testid="prod-preview-repository-changed"
+            >
+              The project's repository isn't the one it had when this session was made, so what the
+              branch changes can't be told and your credentials can't be offered.
+            </dd>
+          )}
           {plan.originMismatch && (
             <dd
               className="col-span-2 text-status-failed"

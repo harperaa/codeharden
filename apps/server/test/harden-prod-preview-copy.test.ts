@@ -176,7 +176,8 @@ describe("a copied home", () => {
   function scriptedGit(calls: string[][]): Exec {
     return async (command, args) => {
       calls.push([command, ...args]);
-      const url = args.includes("get-url") ? "git@github.com:me/web.git\n" : "";
+      // `origin` is read as written: no insteadOf, no includes.
+      const url = args.includes("remote.origin.url") ? "git@github.com:me/web.git\n" : "";
       return { code: 0, stdout: url, stderr: "", notFound: false, timedOut: false, path: command };
     };
   }

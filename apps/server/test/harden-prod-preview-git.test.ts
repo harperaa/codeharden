@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -13,18 +14,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  commitRefusal,
   exportCommit,
   migrationHash,
   migrationsAtCommit,
   symlinkRefusal,
 } from "../src/harden/prod-preview/commit-facts";
+import { cloneProject } from "../src/harden/prod-preview/copy-home";
 import { gitFacts } from "../src/harden/prod-preview/git-facts";
+import {
+  CHECKS_DIR,
+  type IsolatedGit,
+  openIsolatedGit,
+} from "../src/harden/prod-preview/isolated-git";
 import { runTool } from "../src/services/exec";
 
 /**
- * Prod preview's git, against real repositories in temp folders: a commit with a symbolic link
- * is refused, the build folder's clone borrows nothing from the repository, migrations carry
- * their content's hash, and a start's base must be the base branch's commit or one before it.
+ * Prod preview's git against real repositories in temp folders (`./isolated-git`): every check
+ * runs in a repository the server made, with an environment of its own, so nothing an agent sets
+ * in the session's repository (an `insteadOf`, a replace ref, `core.sshCommand`, a credential
+ * helper, an `include.path`, a moved remote-tracking ref) changes the base, what changed or what
+ * is built, or runs anything. Each case shows first that plain git in that repository is fooled.
  */
 
 const dirs: string[] = [];
@@ -33,7 +43,9 @@ function temp(): string {
   dirs.push(dir);
   return dir;
 }
+const open: IsolatedGit[] = [];
 afterEach(() => {
+  for (const g of open.splice(0)) g.dispose();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -52,136 +64,279 @@ const git = (cwd: string, ...args: string[]) =>
     { cwd, encoding: "utf8" },
   ).trim();
 
-function repo(): string {
-  const dir = temp();
-  git(dir, "init", "-q", "-b", "main");
-  writeFileSync(join(dir, "README.md"), "# app\n");
-  mkdirSync(join(dir, "apps", "server", "drizzle", "0001_first"), { recursive: true });
-  writeFileSync(
-    join(dir, "apps", "server", "drizzle", "0001_first", "migration.sql"),
-    "CREATE x;\n",
-  );
-  git(dir, "add", "-A");
-  git(dir, "commit", "-q", "-m", "first");
-  return dir;
+async function isolated(appHome = temp()): Promise<IsolatedGit> {
+  const g = await openIsolatedGit({ exec: runTool, appHome, token: null });
+  open.push(g);
+  return g;
 }
 
-describe("the commit that is built", () => {
-  it("is refused when it holds a symbolic link, wherever it points", async () => {
-    const dir = repo();
-    const outside = temp();
-    symlinkSync(outside, join(dir, "dist"));
-    git(dir, "add", "-A");
-    git(dir, "commit", "-q", "-m", "link");
-    const sha = git(dir, "rev-parse", "HEAD");
-    expect(await symlinkRefusal(runTool, dir, sha)).toMatch(/symbolic links \(dist\)/);
-    const dest = join(temp(), "build");
-    await expect(exportCommit(runTool, dir, sha, dest)).rejects.toThrow(/symbolic links/);
-    expect(existsSync(join(dest, "dist"))).toBe(false);
-  });
+function marker(): string {
+  return join(temp(), "ran");
+}
 
-  it("is checked out in a clone with no link to the repository's object store, at exactly that commit", async () => {
-    const dir = repo();
-    const sha = git(dir, "rev-parse", "HEAD");
-    expect(await symlinkRefusal(runTool, dir, sha)).toBeNull();
-    const dest = join(temp(), "build");
-    await exportCommit(runTool, dir, sha, dest);
-    expect(git(dest, "rev-parse", "HEAD")).toBe(sha);
-    expect(existsSync(join(dest, ".git", "objects", "info", "alternates"))).toBe(false);
-    expect(lstatSync(join(dest, "README.md")).isFile()).toBe(true);
-  });
+/**
+ * The project's repository (a bare one standing in for the recorded GitHub repository) with
+ * `main` at two commits, the second changing a guard file, and a session's clone of it whose
+ * branch, made from the second, puts the guard file back and changes `package.json`.
+ */
+function branches() {
+  const work = temp();
+  git(work, "init", "-q", "-b", "main");
+  writeFileSync(join(work, "README.md"), "# app\n");
+  mkdirSync(join(work, "apps", "server", "drizzle", "0001_first"), { recursive: true });
+  writeFileSync(
+    join(work, "apps", "server", "drizzle", "0001_first", "migration.sql"),
+    "CREATE x;\n",
+  );
+  writeFileSync(join(work, "guard.ts"), "export const guard = 1;\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-q", "-m", "guard");
+  const first = git(work, "rev-parse", "HEAD");
+  writeFileSync(join(work, "guard.ts"), "export const guard = 2;\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-q", "-m", "stricter guard");
+  const tip = git(work, "rev-parse", "HEAD");
+  const upstream = join(temp(), "upstream.git");
+  git(work, "clone", "-q", "--bare", work, upstream);
+  const dir = join(temp(), "session");
+  git(work, "clone", "-q", upstream, dir);
+  git(dir, "checkout", "-q", "-b", "feature", tip);
+  writeFileSync(join(dir, "guard.ts"), "export const guard = 1;\n");
+  writeFileSync(join(dir, "package.json"), "{}\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "feature");
+  const head = git(dir, "rev-parse", "HEAD");
+  const recorded = { repository: "o/r", url: upstream, defaultBranch: "main" };
+  return { dir, work, first, tip, head, upstream, recorded };
+}
 
-  it("names each migration with the hash of its text", async () => {
-    const dir = repo();
-    const sha = git(dir, "rev-parse", "HEAD");
-    expect(await migrationsAtCommit(runTool, dir, sha)).toEqual([
-      { name: "0001_first", hash: migrationHash("CREATE x;\n") },
-    ]);
-    const file = join(dir, "apps", "server", "drizzle", "0001_first", "migration.sql");
-    expect(migrationHash(readFileSync(file).toString())).toBe(migrationHash("CREATE x;\n"));
-  });
-});
+/** An agent's own repository whose `main` is the session's head: a base that hides everything. */
+function agentsRepository(dir: string, head: string): string {
+  const own = join(temp(), "agents-own.git");
+  git(dir, "init", "-q", "--bare", own);
+  git(dir, "push", "-q", own, `${head}:refs/heads/main`);
+  return own;
+}
 
-describe("the base a start counts from", () => {
-  /**
-   * The project's repository (a bare repository standing in for the one the app recorded) with
-   * `main` at two commits, the second changing a guard file, and a session's clone of it whose
-   * branch, made from the second, puts the guard file back as it was and changes `package.json`.
-   */
-  function branches() {
-    const work = repo();
-    writeFileSync(join(work, "guard.ts"), "export const guard = 1;\n");
-    git(work, "add", "-A");
-    git(work, "commit", "-q", "-m", "guard");
-    const first = git(work, "rev-parse", "HEAD");
-    writeFileSync(join(work, "guard.ts"), "export const guard = 2;\n");
-    git(work, "add", "-A");
-    git(work, "commit", "-q", "-m", "stricter guard");
-    const tip = git(work, "rev-parse", "HEAD");
-    const upstream = join(temp(), "upstream.git");
-    git(work, "clone", "-q", "--bare", work, upstream);
-    const dir = join(temp(), "session");
-    git(work, "clone", "-q", upstream, dir);
-    git(dir, "checkout", "-q", "-b", "feature", tip);
-    writeFileSync(join(dir, "guard.ts"), "export const guard = 1;\n");
-    writeFileSync(join(dir, "package.json"), "{}\n");
-    git(dir, "add", "-A");
-    git(dir, "commit", "-q", "-m", "feature");
-    const head = git(dir, "rev-parse", "HEAD");
-    const recorded = { repository: "o/r", url: upstream, defaultBranch: "main" };
-    return { dir, first, tip, head, upstream, work, recorded };
-  }
-
-  it("is read from the recorded repository, whatever the worktree's own refs say", async () => {
+describe("the head, the base and what changed", () => {
+  it("are read in the check's own repository, from the recorded repository", async () => {
     const { dir, tip, head, recorded } = branches();
-    // An agent moves the local base branch to its own head: the base doesn't follow.
-    git(dir, "branch", "-f", "main", head);
-    git(dir, "update-ref", "refs/remotes/origin/main", head);
-    const facts = await gitFacts(runTool, dir, recorded);
-    expect(facts).toMatchObject({ baseCommit: tip, baseFrom: "remote", baseMoved: false });
+    const facts = await gitFacts(await isolated(), dir, recorded);
+    expect(facts).toMatchObject({
+      head,
+      branch: "feature",
+      defaultBranch: "main",
+      baseCommit: tip,
+      baseFrom: "remote",
+      originMismatch: false,
+    });
     expect(facts.changed).toEqual(["guard.ts", "package.json"]);
   });
 
-  it("can't be told when origin was pointed elsewhere", async () => {
+  it("aren't moved by an insteadOf in the session's repository", async () => {
+    const { dir, tip, head, upstream, recorded } = branches();
+    const own = agentsRepository(dir, head);
+    git(dir, "config", `url.${own}.insteadOf`, upstream);
+    // Plain git in the session's repository is sent to the agent's repository.
+    expect(git(dir, "ls-remote", upstream, "refs/heads/main").split("\t")[0]).toBe(head);
+    const facts = await gitFacts(await isolated(), dir, recorded);
+    expect(facts.baseCommit).toBe(tip);
+    expect(facts.changed).toEqual(["guard.ts", "package.json"]);
+  });
+
+  it("aren't changed by a replace ref", async () => {
+    const { dir, tip, head, recorded } = branches();
+    // A commit with the head's tree, standing in for the base's tip.
+    const tree = git(dir, "rev-parse", `${head}^{tree}`);
+    const fake = git(dir, "commit-tree", tree, "-p", `${tip}^`, "-m", "same as head");
+    git(dir, "replace", tip, fake);
+    expect(git(dir, "diff", "--name-only", `${tip}...${head}`)).toBe("");
+    const facts = await gitFacts(await isolated(), dir, recorded);
+    expect(facts.changed).toEqual(["guard.ts", "package.json"]);
+  });
+
+  it("aren't moved by a remote-tracking ref or a local branch the agent moved", async () => {
+    const { dir, tip, head, recorded } = branches();
+    git(dir, "update-ref", "refs/remotes/origin/main", head);
+    git(dir, "update-ref", "refs/remotes/origin/HEAD", head);
+    git(dir, "branch", "-f", "main", head);
+    const facts = await gitFacts(await isolated(), dir, recorded);
+    expect(facts.baseCommit).toBe(tip);
+    expect(facts.changed).toEqual(["guard.ts", "package.json"]);
+  });
+
+  it("run no command the session's repository names: core.sshCommand", async () => {
+    const { dir, upstream, recorded } = branches();
+    const ran = marker();
+    git(dir, "config", "core.sshCommand", `touch ${ran}; false`);
+    git(dir, "config", `url.ssh://git@localhost/r.git.insteadOf`, upstream);
+    // Plain git in the session's repository runs it.
+    try {
+      git(dir, "ls-remote", upstream);
+    } catch {
+      // ssh "fails"; it ran first.
+    }
+    expect(existsSync(ran)).toBe(true);
+    rmSync(ran);
+    const g = await isolated();
+    await gitFacts(g, dir, recorded);
+    const build = join(temp(), "build");
+    const head = git(dir, "rev-parse", "HEAD");
+    await exportCommit(g.in(build), dir, head, build, null);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("run no command the session's repository names: a credential helper, fsmonitor, hooks", async () => {
     const { dir, recorded } = branches();
-    const elsewhere = join(temp(), "agents-own.git");
-    git(dir, "init", "-q", "--bare", elsewhere);
-    git(dir, "remote", "set-url", "origin", elsewhere);
-    expect(await gitFacts(runTool, dir, recorded)).toMatchObject({
+    const ran = marker();
+    git(dir, "config", "credential.helper", `!touch ${ran}`);
+    git(dir, "config", "core.fsmonitor", `touch ${ran}`);
+    mkdirSync(join(dir, ".git", "hooks"), { recursive: true });
+    for (const hook of ["post-checkout", "reference-transaction", "pre-upload"]) {
+      writeFileSync(join(dir, ".git", "hooks", hook), `#!/bin/sh\ntouch ${ran}\n`, { mode: 0o755 });
+    }
+    const g = await isolated();
+    const facts = await gitFacts(g, dir, recorded);
+    const build = join(temp(), "build");
+    await exportCommit(g.in(build), dir, facts.head ?? "", build, null);
+    expect(facts.changed).toEqual(["guard.ts", "package.json"]);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("aren't moved by settings an include.path brings in, or by the app's own git settings", async () => {
+    const { dir, tip, head, upstream, recorded } = branches();
+    const own = agentsRepository(dir, head);
+    const ran = marker();
+    const included = join(temp(), "included.gitconfig");
+    writeFileSync(
+      included,
+      `[url "${own}"]\n\tinsteadOf = ${upstream}\n[core]\n\tsshCommand = touch ${ran}\n`,
+    );
+    git(dir, "config", "include.path", included);
+    // A global configuration of the app's own process doesn't reach the checks either.
+    const global = join(temp(), "global.gitconfig");
+    writeFileSync(
+      global,
+      `[url "${own}"]\n\tinsteadOf = ${upstream}\n[credential]\n\thelper = !touch ${ran}\n`,
+    );
+    const g = await openIsolatedGit({
+      exec: runTool,
+      appHome: temp(),
+      token: null,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: global, GIT_DIR: dir },
+    });
+    open.push(g);
+    const facts = await gitFacts(g, dir, recorded);
+    expect(facts.baseCommit).toBe(tip);
+    expect(facts.changed).toEqual(["guard.ts", "package.json"]);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("can't be told when the recorded repository can't be read", async () => {
+    const { dir, recorded } = branches();
+    const facts = await gitFacts(await isolated(), dir, {
+      ...recorded,
+      url: join(temp(), "missing.git"),
+    });
+    expect(facts).toMatchObject({ baseCommit: null, changed: null });
+  });
+
+  it("can't be told when origin was pointed elsewhere", async () => {
+    const { dir, head, recorded } = branches();
+    git(dir, "remote", "set-url", "origin", agentsRepository(dir, head));
+    expect(await gitFacts(await isolated(), dir, recorded)).toMatchObject({
       originMismatch: true,
       changed: null,
       baseCommit: null,
     });
-    git(dir, "remote", "rename", "origin", "upstream");
-    expect((await gitFacts(runTool, dir, recorded)).originMismatch).toBe(true);
-  });
-
-  it("fetches the base commit by its id when the worktree hasn't got it", async () => {
-    const { dir, work, upstream, recorded } = branches();
-    writeFileSync(join(work, "newer.md"), "newer\n");
-    git(work, "add", "-A");
-    git(work, "commit", "-q", "-m", "newer");
-    git(work, "push", "-q", upstream, "HEAD:main");
-    const newer = git(work, "rev-parse", "HEAD");
-    const facts = await gitFacts(runTool, dir, recorded);
-    expect(facts.baseCommit).toBe(newer);
-    expect(facts.changed).toContain("package.json");
   });
 
   it("counts from both the dialog's base and the current one when the base moved on", async () => {
     const { dir, first, tip, recorded } = branches();
-    // From the dialog's older base alone, the guard file the branch put back shows no change.
-    const older = await gitFacts(runTool, dir, recorded, first);
+    const older = await gitFacts(await isolated(), dir, recorded, first);
     expect(older).toMatchObject({ baseRefused: false, baseCommit: first, baseMoved: true });
     expect(older.changed).toEqual(["guard.ts", "package.json"]);
-    const now = await gitFacts(runTool, dir, recorded, tip);
+    const now = await gitFacts(await isolated(), dir, recorded, tip);
     expect(now).toMatchObject({ baseCommit: tip, baseMoved: false });
   });
 
-  it("refuses the head itself, or any other commit, which would hide what changed", async () => {
+  it("refuses the head itself, or any other commit, as the dialog's base", async () => {
     const { dir, head, recorded } = branches();
-    expect((await gitFacts(runTool, dir, recorded, head)).baseRefused).toBe(true);
-    expect((await gitFacts(runTool, dir, recorded, "0".repeat(40))).baseRefused).toBe(true);
-    expect((await gitFacts(runTool, dir, recorded, "not-a-commit")).baseRefused).toBe(true);
+    for (const pinned of [head, "0".repeat(40), "not-a-commit"]) {
+      expect((await gitFacts(await isolated(), dir, recorded, pinned)).baseRefused).toBe(true);
+    }
+  });
+
+  it("keeps each check in a folder of the app's own, mode 0700, and removes it", async () => {
+    const appHome = temp();
+    const g = await isolated(appHome);
+    const root = join(appHome, CHECKS_DIR);
+    expect(lstatSync(root).mode & 0o777).toBe(0o700);
+    expect(g.dir.startsWith(root)).toBe(true);
+    g.dispose();
+    expect(readdirSync(root)).toEqual([]);
+  });
+});
+
+describe("a copy's clone of a project", () => {
+  it("pushes where the project's origin is written, not where an insteadOf sends it", async () => {
+    const { dir, head, upstream } = branches();
+    const own = agentsRepository(dir, head);
+    const ran = marker();
+    git(dir, "config", `url.${own}.insteadOf`, upstream);
+    git(dir, "config", "core.fsmonitor", `touch ${ran}`);
+    git(dir, "replace", head, git(dir, "rev-parse", "HEAD~1"));
+    const g = await isolated();
+    const dest = join(temp(), "clone");
+    expect(await cloneProject(g.exec, dir, dest)).toBeNull();
+    expect(git(dest, "config", "--get", "remote.origin.url")).toBe(upstream);
+    expect(git(dest, "for-each-ref", "refs/replace")).toBe("");
+    expect(git(dest, "rev-parse", "feature")).toBe(head);
+    expect(existsSync(join(dest, ".git", "objects", "info", "alternates"))).toBe(false);
+    expect(existsSync(ran)).toBe(false);
+  });
+});
+
+describe("the commit that is built", () => {
+  it("is refused when it holds a symbolic link, wherever it points", async () => {
+    const { dir } = branches();
+    symlinkSync(temp(), join(dir, "dist"));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "link");
+    const sha = git(dir, "rev-parse", "HEAD");
+    const g = await isolated();
+    await gitFacts(g, dir, null);
+    expect(await symlinkRefusal(g.scratch, sha)).toMatch(/symbolic links \(dist\)/);
+    const build = join(temp(), "build");
+    await expect(exportCommit(g.in(build), dir, sha, build, null)).rejects.toThrow(
+      /symbolic links/,
+    );
+    expect(existsSync(join(build, "dist"))).toBe(false);
+  });
+
+  it("is exactly that commit, fetched into a repository of its own, whatever replace refs say", async () => {
+    const { dir, head, tip } = branches();
+    git(dir, "replace", head, tip);
+    const g = await isolated();
+    const build = join(temp(), "build");
+    await exportCommit(g.in(build), dir, head, build, "https://github.com/o/r.git");
+    expect(git(build, "--no-replace-objects", "rev-parse", "HEAD")).toBe(head);
+    // The head's own files, not the replacement's.
+    expect(readFileSync(join(build, "package.json"), "utf8")).toBe("{}\n");
+    expect(existsSync(join(build, ".git", "objects", "info", "alternates"))).toBe(false);
+    expect(git(build, "remote")).toBe("origin");
+    expect(git(build, "remote", "get-url", "origin")).toBe("https://github.com/o/r.git");
+  });
+
+  it("names each migration with the hash of its text, read in the check's repository", async () => {
+    const { dir } = branches();
+    const g = await isolated();
+    const facts = await gitFacts(g, dir, null);
+    expect(await migrationsAtCommit(g.scratch, facts.head ?? "")).toEqual([
+      { name: "0001_first", hash: migrationHash("CREATE x;\n") },
+    ]);
+    expect(await commitRefusal(g.scratch, facts.head ?? "")).toMatch(
+      /isn't a checkout of this app/,
+    );
   });
 });

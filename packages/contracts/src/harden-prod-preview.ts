@@ -13,10 +13,10 @@ import { Id, Timestamp } from "./common";
  * and wake project managers for the projects it copied, or let its agents reach the starting
  * app's home unasked.
  */
-export const HARDEN_PROD_PREVIEW_PROTOCOL = 5;
+export const HARDEN_PROD_PREVIEW_PROTOCOL = 6;
 
 /** The marker's text as it appears in this file; what the service looks for. */
-export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 5;";
+export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 6;";
 
 /** Where the marker lives, relative to a checkout of the workspace. */
 export const HARDEN_PROD_PREVIEW_MARKER_FILE = "packages/contracts/src/harden-prod-preview.ts";
@@ -77,9 +77,10 @@ export type SetProdPreviewProjectRequest = z.infer<typeof SetProdPreviewProjectR
 /**
  * Files a branch may not change without the second, named acknowledgement before it runs with
  * your credentials, besides the project's protected paths and the always-protected ones: what
- * handles credentials, what keeps a preview's agents away from the installed app (the approval
- * guard and what feeds it), and what decides which code installs, builds and runs (dependencies,
- * lockfiles, package manager settings, build tools' configuration and scripts).
+ * handles credentials or keeps a preview apart from the installed app (all of the server, the
+ * runner, the providers, the contracts and the CLI), and what decides which code installs, builds
+ * and runs (dependencies, lockfiles, package manager settings, build tools' configuration and
+ * scripts). The web app is the one part of the product that isn't on it.
  */
 export const PROD_PREVIEW_SENSITIVE_GLOBS = [
   "**/package.json",
@@ -93,20 +94,14 @@ export const PROD_PREVIEW_SENSITIVE_GLOBS = [
   "scripts/**",
   "apps/*/scripts/**",
   "packages/*/scripts/**",
-  // Whether the classifier is asked at all, and what carries the guard's home to it: every
-  // provider adapter and its policy, the runner, and the server's code that starts the runner,
-  // starts sessions on a provider and holds automatic work.
-  "packages/providers/src/**",
+  // What keeps a preview apart (the approval guard and what decides whether it is asked, the
+  // holds on automatic work and everything that starts work: sessions, the orchestrator, the
+  // PM, automations, the factory, the MCP tools, GitHub's poll, the copy) is spread through the
+  // server, the runner, the providers and the contracts, so any change there needs the tick.
+  "apps/server/src/**",
   "apps/runner/src/**",
-  "apps/server/src/runner/**",
-  "apps/server/src/services/sessions/launcher.ts",
-  "apps/server/src/services/sessions/session-service.ts",
-  "apps/server/src/services/sessions/handoff.ts",
-  "apps/server/src/services/sessions/review.ts",
-  "apps/server/src/services/orchestration/orchestration-service.ts",
-  "apps/server/src/services/secure-foundation/quiet.ts",
-  "packages/contracts/src/provider.ts",
-  "packages/contracts/src/harden-provider-capabilities.ts",
+  "packages/providers/src/**",
+  "packages/contracts/src/**",
   "**/pnpm-lock.yaml",
   "**/package-lock.json",
   "**/npm-shrinkwrap.json",
@@ -119,16 +114,7 @@ export const PROD_PREVIEW_SENSITIVE_GLOBS = [
   "**/.yarnrc.yml",
   "**/.pnpmfile.cjs",
   "**/.env*",
-  "apps/server/src/services/secrets.ts",
-  "apps/server/src/services/github/**",
-  "apps/server/src/harden/keychain-namespace.ts",
-  "apps/server/src/harden/prod-preview/**",
-  "apps/server/src/harden/sandboxes/sign-in/**",
-  "apps/server/src/harden/sandboxes/drivers/**",
-  "apps/server/src/server.ts",
   "apps/cli/src/**",
-  "packages/providers/src/util/agent-env.ts",
-  "packages/contracts/src/harden-prod-preview.ts",
 ];
 
 /** The value for a preview without credentials. */
@@ -276,6 +262,12 @@ export const ProdPreviewPlan = z.object({
    * and the credentials option is refused.
    */
   originMismatch: z.boolean().default(false),
+  /**
+   * The project's recorded repository isn't the one it had when the session was made (the record
+   * follows the folder's `origin` when the app checks the project again): what the branch
+   * changes can't be told, and the credentials option is refused.
+   */
+  repositoryChanged: z.boolean().default(false),
   /** Files the head commit changes from the base commit; null: unknown. Uncommitted work isn't built. */
   changedFiles: z.int().nonnegative().nullable(),
   /** Protected paths among them; null: what changed couldn't be told. */

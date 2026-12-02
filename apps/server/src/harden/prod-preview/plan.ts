@@ -47,6 +47,8 @@ export interface PlanFacts {
   credentialsOption: boolean;
   /** This computer can show the dialog a start with credentials must be allowed in. */
   localConfirm: boolean;
+  /** The project's recorded repository isn't the one it had when the session was made. */
+  repositoryChanged: boolean;
 }
 
 export interface PlanOptions {
@@ -143,6 +145,14 @@ export function planOptions(facts: PlanFacts): PlanOptions {
   else if (facts.git.originMismatch) {
     credentials = no(
       `This worktree's origin isn't the project's repository as the app recorded it (${facts.git.baseRepository ?? "none"}), so what the branch changes can't be told. If you didn't change origin yourself, something in a session did: find out what before you use your credentials here.`,
+    );
+  } else if (facts.repositoryChanged) {
+    credentials = no(
+      `The project's recorded repository (${facts.git.baseRepository ?? "none"}) isn't the one it had when this session was made, so what the branch changes can't be told against it.`,
+    );
+  } else if (facts.git.changed === null) {
+    credentials = no(
+      "What this branch changes couldn't be told (the base couldn't be read from the project's repository, or a check failed), so it can't run with your credentials.",
     );
   } else {
     credentials = yes([

@@ -65,8 +65,8 @@ const result = (stdout: string, code = 0): ExecResult => ({
 
 /**
  * Git over the fixture: the "commit" is the worktree's files as they were (read by `show` and
- * `ls-tree`), the head is `HEAD`, the recorded repository's base branch is at `BASE`, `diff`
- * answers `changed`. A clone makes its folder; every call is kept.
+ * `ls-tree`), the head is `HEAD`, the recorded repository's default branch `harden` is at
+ * `BASE`, `diff` answers `changed`; every call is kept, with the folder it ran in.
  */
 function fakeGit(
   wt: () => string,
@@ -82,8 +82,10 @@ function fakeGit(
   } = {},
 ) {
   const calls: string[][] = [];
-  const exec: Exec = async (_command, args) => {
+  const envs: NodeJS.ProcessEnv[] = [];
+  const exec: Exec = async (_command, args, options) => {
     calls.push(args);
+    envs.push(options?.env ?? {});
     const head = opts.head?.() ?? HEAD;
     if (args.includes("merge-base")) {
       const pinned = String(args.at(-2)).replace("^{commit}", "");
@@ -109,18 +111,18 @@ function fakeGit(
       const names = existsSync(root) ? readdirSync(root) : [];
       return result(names.map((n) => `apps/server/drizzle/${n}/migration.sql`).join("\n"));
     }
-    if (args.includes("clone")) {
-      mkdirSync(String(args.at(-1)), { recursive: true });
-      return result("");
+    if (args.includes("remote.origin.url")) return result(`${opts.origin ?? REPO_URL}\n`);
+    if (args.includes("ls-remote")) {
+      // The recorded repository on GitHub, or the worktree (listed as a place objects come from).
+      return args.includes(REPO_URL)
+        ? result(`ref: refs/heads/harden\tHEAD\n${BASE}\tHEAD\n`)
+        : result(`ref: refs/heads/codeden/feature\tHEAD\n${head}\tHEAD\n`);
     }
-    if (args.includes("get-url")) return result(`${opts.origin ?? REPO_URL}\n`);
-    if (args.includes("ls-remote")) return result(`${BASE}\trefs/heads/harden\n`);
     if (args.includes("rev-parse")) return result(`${head}\n`);
-    if (args.includes("symbolic-ref")) return result("codeden/feature\n");
     if (args.includes("diff")) return result((opts.changed ?? []).map((n) => `${n}\0`).join(""));
     return result("");
   };
-  return { exec, calls };
+  return { exec, calls, envs };
 }
 
 /** Scripted processes: install and build end at once (`buildCode`), start runs until stopped. */
@@ -220,6 +222,7 @@ function setup(
     ({
       id,
       projectId: "p1",
+      createdAt: "2026-12-01T09:00:00.000Z",
       role: "agent",
       automationRunId: null,
       issue: null,
@@ -272,6 +275,9 @@ function setup(
     alive: () => false,
     readyTimeoutMs: 5_000,
     stopGraceMs: 10,
+    githubToken: async () => "app-token",
+    // The project as recorded when the session was made: the same repository by default.
+    projectAt: () => ({ id: "p1", kind: "github", github: GITHUB }) as never,
     ...over,
   });
   const start = {
@@ -503,9 +509,56 @@ describe("what is built is what was approved", () => {
 
   it("reads the base from the recorded repository, never from the worktree's origin", async () => {
     const { service, git } = setup();
+    const plan = await service.plan("s1", false);
+    const listed = git.calls.find((a) => a.includes("ls-remote") && a.includes(REPO_URL)) ?? [];
+    expect(listed.slice(-4)).toEqual(["--symref", "--", REPO_URL, "HEAD"]);
+    // The base branch is what GitHub says the default branch is, not a field agents can set.
+    expect(plan.defaultBranch).toBe("harden");
+  });
+
+  it("runs every git call isolated, and only in repositories the server made", async () => {
+    const { service, git, wt, start } = setup();
     await service.plan("s1", false);
-    const listed = git.calls.find((a) => a.includes("ls-remote")) ?? [];
-    expect(listed.slice(-3)).toEqual(["--", REPO_URL, "refs/heads/harden"]);
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    expect(git.calls.length).toBeGreaterThan(5);
+    for (const [i, args] of git.calls.entries()) {
+      const env = git.envs[i] ?? {};
+      expect(args[0], args.join(" ")).toBe("--no-replace-objects");
+      for (const setting of ["core.hooksPath=/dev/null", "protocol.ext.allow=never"]) {
+        expect(args, args.join(" ")).toContain(setting);
+      }
+      expect(env).toMatchObject({ GIT_CONFIG_NOSYSTEM: "1", GIT_NO_REPLACE_OBJECTS: "1" });
+      expect(env.GIT_CONFIG_GLOBAL).toMatch(/empty\.gitconfig$/);
+      // Nothing of the app's own environment but PATH reaches git.
+      expect(env.GH_TOKEN).toBeUndefined();
+      expect(env.HOME).not.toBe(ENV.HOME);
+      // In the worktree, only `origin` is read, never followed and without its includes.
+      const where = args[args.indexOf("-C") + 1];
+      if (where === wt) {
+        expect(args.slice(-4)).toEqual(["config", "--no-includes", "--get", "remote.origin.url"]);
+      }
+    }
+    // The app's own GitHub sign-in reaches git only for the recorded repository's checks.
+    const withToken = git.envs.filter((e) => e.HARDEN_PREVIEW_GIT_TOKEN === "app-token");
+    expect(withToken.length).toBeGreaterThan(0);
+    await service.stop("s1", true, false);
+  });
+
+  it("can't say what changed when the recorded repository changed since the session was made", async () => {
+    const { service, session, appHome } = setup({
+      projectAt: () =>
+        ({ id: "p1", kind: "github", github: { ...GITHUB, repo: "earlier" } }) as never,
+    });
+    installed(appHome, session.worktreePath ?? "");
+    const plan = await service.plan("s1", false);
+    expect(plan).toMatchObject({
+      repositoryChanged: true,
+      baseRepository: "acme/app",
+      changedFiles: null,
+      protectedChanged: null,
+    });
+    expect(plan.credentials.reason).toMatch(/isn't the one it had when this session was made/);
   });
 });
 
@@ -524,7 +577,7 @@ describe("a worktree whose origin was pointed elsewhere", () => {
     });
     expect(plan.credentials.available).toBe(false);
     expect(plan.credentials.reason).toMatch(/origin isn't the project's repository/);
-    expect(git.calls.some((a) => a.includes("ls-remote"))).toBe(false);
+    expect(git.calls.some((a) => a.includes("ls-remote") && a.includes(REPO_URL))).toBe(false);
     const copy = { ...start, homeMode: "copy" as const, credentials: true };
     for (const acknowledgeProtected of [false, true]) {
       await expect(service.start("s1", { ...copy, acknowledgeProtected }, false)).rejects.toThrow(

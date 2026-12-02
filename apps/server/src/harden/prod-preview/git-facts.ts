@@ -1,11 +1,13 @@
 import type { GitHubRepo } from "@codeden/contracts";
-import type { Exec } from "../../services/exec";
 import { parseGitHubRemote } from "../../services/projects/detect";
+import { addSource, type GitRun, type IsolatedGit, UPLOAD_PACK } from "./isolated-git";
 
 /** What the dialog shows about the code it is about to run. */
 export interface GitFacts {
   branch: string | null;
   head: string | null;
+  /** The base branch: the recorded repository's default branch, as GitHub says now. */
+  defaultBranch: string | null;
   /** The base branch's commit the changes are counted from, and where it was read. */
   baseCommit: string | null;
   baseFrom: "remote" | "local" | null;
@@ -36,11 +38,10 @@ export interface RecordedRepository {
   repository: string;
   /** The address `ls-remote` and `fetch` use. */
   url: string;
-  /** The base branch: the repository's default branch, as recorded. */
+  /** The default branch the record names (shown when GitHub can't be asked). */
   defaultBranch: string;
 }
 
-const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 const SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[A-Za-z0-9._-]+$/;
 
@@ -57,22 +58,17 @@ export function plainBranch(name: string | null): string | null {
 }
 
 /**
- * The project's GitHub repository as the app recorded it (`Project.github`: written when the
- * project was added, and when a person checks it again or the app starts), never the worktree's
- * git config, which an agent can change. The address is built from the recorded owner and name
- * (ssh when the record is ssh, else https), so no address an agent wrote reaches git.
+ * The project's GitHub repository as the app recorded it (`Project.github`), never the worktree's
+ * git config, which an agent can change. The address is the https one built from the recorded
+ * owner and name, which the app's own GitHub sign-in works with, so no address an agent wrote
+ * reaches git.
  */
 export function recordedRepository(github: GitHubRepo | undefined): RecordedRepository | null {
   if (!github || !NAME.test(github.owner) || !NAME.test(github.repo)) return null;
   const branch = plainBranch(github.defaultBranch);
   if (!branch) return null;
   const path = `${github.owner}/${github.repo}`;
-  const ssh = /^(?:git@|ssh:\/\/)/i.test(github.remoteUrl);
-  return {
-    repository: path,
-    url: ssh ? `git@github.com:${path}.git` : `https://github.com/${path}.git`,
-    defaultBranch: branch,
-  };
+  return { repository: path, url: `https://github.com/${path}.git`, defaultBranch: branch };
 }
 
 /** Whether `origin` (as git reports it) is the recorded repository. */
@@ -85,25 +81,46 @@ function isRecorded(origin: string, recorded: RecordedRepository): boolean {
   );
 }
 
-type Git = (args: string[]) => ReturnType<Exec>;
-
-/** The base branch's commit on the recorded repository, fetched by id when missing. */
-async function baseCommit(git: Git, recorded: RecordedRepository): Promise<string | null> {
-  const ref = `refs/heads/${recorded.defaultBranch}`;
-  const listed = await git(["ls-remote", "--quiet", "--", recorded.url, ref]);
-  const sha = listed.code === 0 ? listed.stdout.trim().split(/\s+/)[0] : undefined;
-  if (!sha || !SHA.test(sha)) return null;
-  if ((await git(["cat-file", "-e", `${sha}^{commit}`])).code !== 0) {
-    const fetched = await git(["fetch", "--quiet", "--no-tags", "--", recorded.url, sha]);
-    if (fetched.code !== 0) return null;
+/** `ls-remote --symref <where> HEAD`: the branch HEAD names and its commit, or nulls. */
+export function parseSymref(stdout: string): { branch: string | null; sha: string | null } {
+  let branch: string | null = null;
+  let sha: string | null = null;
+  for (const line of stdout.split("\n")) {
+    const ref = /^ref: refs\/heads\/(\S+)\tHEAD$/.exec(line.trim());
+    if (ref?.[1]) branch = plainBranch(ref[1]);
+    const id = /^([0-9a-f]{40})\tHEAD$/.exec(line.trim());
+    if (id?.[1]) sha = id[1];
   }
-  return sha;
+  return { branch, sha };
+}
+
+/** True when `sha` names a commit the check's repository holds. */
+async function holds(run: GitRun, sha: string): Promise<boolean> {
+  return (await run(["cat-file", "-e", `${sha}^{commit}`])).code === 0;
+}
+
+/**
+ * Fetch `ref` from the remote named `remote` into the check's repository, commits and trees only
+ * (file contents come when they are read, each checked against its id), and the commit it gave:
+ * null when the fetch failed or didn't give `expected`.
+ */
+async function fetchCommit(
+  run: GitRun,
+  remote: string,
+  ref: string,
+  expected: string,
+): Promise<boolean> {
+  const fetched = await run(
+    ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", remote, ref],
+    300_000,
+  );
+  return fetched.code === 0 && (await holds(run, expected));
 }
 
 /** The files `head` changes from `base`, or null when git couldn't tell. */
-async function changedFrom(git: Git, base: string, head: string): Promise<string[] | null> {
+async function changedFrom(run: GitRun, base: string, head: string): Promise<string[] | null> {
   // No rename detection: a file moved out of a protected path is listed under both names.
-  const diff = await git([
+  const diff = await run([
     "diff",
     "--name-only",
     "--no-renames",
@@ -117,29 +134,27 @@ async function changedFrom(git: Git, base: string, head: string): Promise<string
 
 /**
  * Read the worktree's branch and head commit, and what that commit changes from the base branch,
- * with git (nothing is changed but, when needed, fetching the base commit by id). The base is
- * read from the recorded repository (`recorded`; null for a project without one, whose changes
- * can't be told). `pinnedBase` is the base commit a start's request names (the one the dialog
- * showed): it must be the base branch's commit read again now, or one before it (any other commit,
- * the head itself say, refuses the start: `baseRefused`). When the branch has moved on from it,
- * the changes are counted from both, so neither an older base nor a newer one hides a change.
+ * all in the check's own repository (`git`, `./isolated-git`): the head is listed and fetched from
+ * the worktree by its id, the base branch's name and commit are read from the recorded repository
+ * on GitHub (`ls-remote --symref HEAD`) and its commit fetched from there, and the comparisons
+ * run in the check's repository, never in the worktree's. `recorded`: null for a project without
+ * one, whose changes can't be told. `pinnedBase`: the base commit a start's request names (the one
+ * the dialog showed); it must be the base branch's commit read again now, or one before it (any
+ * other refuses the start: `baseRefused`); when the branch has moved on from it, the changes are
+ * counted from both. Anything that fails, times out or disagrees: the changes can't be told.
  * Uncommitted work isn't part of the build, so it isn't counted.
  */
 export async function gitFacts(
-  exec: Exec,
+  git: IsolatedGit,
   worktree: string,
   recorded: RecordedRepository | null,
   pinnedBase: string | null = null,
 ): Promise<GitFacts> {
-  const git: Git = (args) =>
-    exec("git", [...NO_HOOKS, "-C", worktree, ...args], { timeoutMs: 60_000 });
-  const headRes = await git(["rev-parse", "HEAD"]);
-  const head = headRes.code === 0 && SHA.test(headRes.stdout.trim()) ? headRes.stdout.trim() : null;
-  const branchRes = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
-  const branch = branchRes.code === 0 ? branchRes.stdout.trim() || null : null;
+  const run = git.scratch;
   const unknown: GitFacts = {
-    branch,
-    head,
+    branch: null,
+    head: null,
+    defaultBranch: recorded?.defaultBranch ?? null,
     baseCommit: null,
     baseFrom: null,
     baseRepository: recorded?.repository ?? null,
@@ -148,36 +163,62 @@ export async function gitFacts(
     baseMoved: false,
     baseRefused: false,
   };
-  if (!head || !recorded) return unknown;
-  const origin = await git(["remote", "get-url", "origin"]);
+  // The head: what the worktree's HEAD names, fetched by its id.
+  const listed = await run([
+    "ls-remote",
+    "--symref",
+    `--upload-pack=${UPLOAD_PACK}`,
+    "--",
+    worktree,
+    "HEAD",
+  ]);
+  const own = listed.code === 0 ? parseSymref(listed.stdout) : { branch: null, sha: null };
+  if (!own.sha) return unknown;
+  if (!(await addSource(run, worktree))) return unknown;
+  if (!(await fetchCommit(run, "src", own.sha, own.sha))) return unknown;
+  const head = own.sha;
+  const known = { ...unknown, branch: own.branch, head };
+  if (!recorded) return known;
+
+  // Only read, never followed: `origin` decides nothing but whether to warn and refuse.
+  const origin = await git.in(worktree)(["config", "--no-includes", "--get", "remote.origin.url"]);
   if (origin.code !== 0 || !isRecorded(origin.stdout.trim(), recorded)) {
-    return { ...unknown, originMismatch: true };
+    return { ...known, originMismatch: true };
   }
-  const tip = await baseCommit(git, recorded);
-  if (!tip) return unknown;
+
+  // The base: the recorded repository's default branch and its commit, as GitHub says now.
+  if ((await run(["remote", "add", "base", "--", recorded.url])).code !== 0) return known;
+  const remote = await run(["ls-remote", "--symref", "--", recorded.url, "HEAD"], 120_000);
+  const theirs = remote.code === 0 ? parseSymref(remote.stdout) : { branch: null, sha: null };
+  if (!theirs.branch || !theirs.sha) return known;
+  const tip = theirs.sha;
+  const named = { ...known, defaultBranch: theirs.branch };
+  if (!(await fetchCommit(run, "base", `refs/heads/${theirs.branch}`, tip))) return named;
+
   let base = tip;
   let baseMoved = false;
   if (pinnedBase !== null) {
     const before =
       SHA.test(pinnedBase) &&
       (pinnedBase === tip ||
-        (
-          await git([
-            "merge-base",
-            "--is-ancestor",
-            "--end-of-options",
-            `${pinnedBase}^{commit}`,
-            tip,
-          ])
-        ).code === 0);
-    if (!before) return { ...unknown, baseRefused: true };
+        ((await holds(run, pinnedBase)) &&
+          (
+            await run([
+              "merge-base",
+              "--is-ancestor",
+              "--end-of-options",
+              `${pinnedBase}^{commit}`,
+              tip,
+            ])
+          ).code === 0));
+    if (!before) return { ...named, baseRefused: true };
     base = pinnedBase;
     baseMoved = pinnedBase !== tip;
   }
-  const known = { ...unknown, baseCommit: base, baseFrom: "remote" as const, baseMoved };
+  const counted = { ...named, baseCommit: base, baseFrom: "remote" as const, baseMoved };
   const lists = await Promise.all(
-    [...new Set([base, tip])].map((from) => changedFrom(git, from, head)),
+    [...new Set([base, tip])].map((from) => changedFrom(run, from, head)),
   );
-  if (lists.some((l) => l === null)) return known;
-  return { ...known, changed: [...new Set(lists.flat() as string[])].sort() };
+  if (lists.some((l) => l === null)) return counted;
+  return { ...counted, changed: [...new Set(lists.flat() as string[])].sort() };
 }
