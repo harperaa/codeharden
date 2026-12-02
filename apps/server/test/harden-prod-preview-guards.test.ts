@@ -6,10 +6,11 @@ import {
   REFUSALS,
   startRefusal,
 } from "../src/harden/prod-preview/eligibility";
+import { gitFacts } from "../src/harden/prod-preview/git-facts";
 import { recordCredentialsStart } from "../src/harden/prod-preview/record";
 import { maskTokens } from "../src/harden/prod-preview/run";
 import { hardenPreviewSecrets } from "../src/harden/prod-preview/secrets";
-import { firstDifference } from "../src/harden/prod-preview/verify";
+import { firstDifference, sandboxesDifference } from "../src/harden/prod-preview/verify";
 import { hardenPreviewWatchdog } from "../src/harden/prod-preview/watchdog";
 import type { SecretStore } from "../src/services/secrets";
 
@@ -266,7 +267,51 @@ describe("the log another device may read", () => {
   });
 });
 
+describe("what changed on the branch", () => {
+  it("lists a renamed file under its old name too (no rename detection)", async () => {
+    const calls: string[][] = [];
+    const exec = (async (_c: string, args: string[]) => {
+      calls.push(args);
+      const out = (stdout: string) => ({
+        code: 0,
+        stdout,
+        stderr: "",
+        notFound: false,
+        timedOut: false,
+        path: "git",
+      });
+      if (args.includes("rev-parse")) return out(`${"a".repeat(40)}\n`);
+      if (args.includes("harden...HEAD")) return out("scripts/harden/x.sh\0docs/x.sh\0");
+      return out("");
+    }) as never;
+    const facts = await gitFacts(exec, "/w", "harden");
+    expect(calls.filter((a) => a.includes("diff")).every((a) => a.includes("--no-renames"))).toBe(
+      true,
+    );
+    expect(facts.changed).toEqual(["docs/x.sh", "scripts/harden/x.sh"]);
+  });
+});
+
 describe("reading a copy back", () => {
+  it("compares the default place and each backend's settings with what the preview reports", () => {
+    const copied = {
+      defaultBackend: "local",
+      backends: { "vercel-sandbox": { enabled: true, monthlyCapUsd: 20 } },
+    };
+    const view = (enabled: boolean) => ({
+      defaultBackend: "local",
+      backends: [{ backend: "vercel-sandbox", settings: { enabled, monthlyCapUsd: 20 } }],
+    });
+    expect(sandboxesDifference(copied, view(true))).toBeNull();
+    // A build that fell back to its defaults reports the backend off.
+    expect(sandboxesDifference(copied, view(false))).toBe("backends.vercel-sandbox.enabled");
+    expect(sandboxesDifference(copied, { ...view(true), defaultBackend: "docker" })).toBe(
+      "defaultBackend",
+    );
+    // A backend this build doesn't have can't be compared.
+    expect(sandboxesDifference(copied, { defaultBackend: "local", backends: [] })).toBeNull();
+  });
+
   it("names the first value the preview reports differently", () => {
     expect(firstDifference({ a: 1, b: { c: true } }, { a: 1, b: { c: true }, d: 2 })).toBeNull();
     expect(firstDifference({ a: 1, b: { c: true } }, { a: 1, b: { c: false } })).toBe("b.c");

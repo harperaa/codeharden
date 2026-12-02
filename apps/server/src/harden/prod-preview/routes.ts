@@ -47,6 +47,8 @@ export function prodPreviewOf(
       alive: processAlive,
       readyTimeoutMs: 120_000,
       stopGraceMs: 5_000,
+      // What a crash of this app left behind; starts wait for it (no start's home is swept).
+      sweep: () => sweepLeftovers({ appHome: s.paths.home, alive: processAlive, fetch }),
       ...overrides,
     });
     services.set(s, service);
@@ -66,12 +68,8 @@ export async function stopHardenProdPreviews(s: AppServices): Promise<void> {
  */
 export function hardenProdPreviewRoutes(s: AppServices) {
   const pp = () => prodPreviewOf(s);
-  // What a crash of this app left behind, looked at once, shortly after the start.
-  const timer = setTimeout(() => {
-    void sweepLeftovers({ appHome: s.paths.home, alive: processAlive, fetch }).catch(
-      () => undefined,
-    );
-  }, 2_000);
+  // Made shortly after the app starts, so what a crash left behind is swept without a visit.
+  const timer = setTimeout(() => void pp(), 2_000);
   timer.unref?.();
   return new Hono()
     .get("/", (c) => c.json<ProdPreviewList>(pp().list(isRemoteRequest(c))))

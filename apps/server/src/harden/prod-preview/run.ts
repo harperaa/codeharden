@@ -238,7 +238,8 @@ export class ProdPreviewRun {
         const problem = token
           ? await this.spec.verify(`http://127.0.0.1:${this.spec.port}`, token)
           : "The preview's install token couldn't be read.";
-        if (this.stopped) return;
+        // It may have ended while it was read back: its exit already says so.
+        if (this.stopped || exited) return;
         if (problem) {
           await this.end();
           this.fail("start", problem);

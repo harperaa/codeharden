@@ -114,10 +114,16 @@ export function ProdPreviewDetailsDialog({
   const client = useClient();
   const [full, setFull] = useState(false);
   const log = useQuery({
-    queryKey: ["prod-preview", "log", state.sessionId],
+    // The status is in the key: when it changes (a failure, ready) the log is read once more.
+    queryKey: ["prod-preview", "log", state.sessionId, state.status],
     queryFn: () => client.prodPreview.log(state.sessionId),
     enabled: open,
-    refetchInterval: state.status === "building" || state.status === "starting" ? 2_000 : false,
+    refetchInterval:
+      state.status === "building" || state.status === "starting"
+        ? 2_000
+        : state.status === "running"
+          ? 5_000
+          : false,
   });
   const lines = log.data?.lines ?? [];
   const shown = full ? lines : lines.slice(-40);

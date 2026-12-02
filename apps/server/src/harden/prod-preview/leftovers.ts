@@ -14,8 +14,24 @@ export async function sweepLeftovers(deps: {
   appHome: string;
   alive: (pid: number) => boolean;
   fetch: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  /** How long a leftover gets to end after it was asked to (default 10 s). */
+  waitMs?: number;
   log?: (message: string) => void;
 }): Promise<{ stopped: number; removed: number }> {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  /** Its server and its runner, if either still runs from this home. */
+  const running = (home: string) =>
+    livePid(join(home, "server.json"), deps.alive) ??
+    livePid(join(home, "runner", "runner.json"), deps.alive);
+  /** Wait until nothing runs from `home` any more; whether it got there. */
+  const ended = async (home: string) => {
+    const waitMs = deps.waitMs ?? 10_000;
+    for (let waited = 0; running(home) !== null && waited < waitMs; waited += 250) {
+      await sleep(250);
+    }
+    return running(home) === null;
+  };
   const root = prodPreviewRoot(deps.appHome);
   let names: string[];
   try {
@@ -52,6 +68,11 @@ export async function sweepLeftovers(deps: {
       }
     }
     if (readHomeNote(dir)?.credentials) {
+      // Never from under a process that still uses it: its token is what asks it to stop again.
+      if (!(await ended(home))) {
+        deps.log?.(`prod preview: ${name} still runs; its home is kept until it has stopped`);
+        continue;
+      }
       try {
         removeHome(dir);
         removed++;

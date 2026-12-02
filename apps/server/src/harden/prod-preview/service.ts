@@ -1,10 +1,4 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import {
-  HARDEN_PREVIEW_PARENT_ENV,
-  HARDEN_PREVIEW_SECRETS_ENV,
-  HARDEN_PREVIEW_SECRETS_NONE,
-  HardenSandboxesSettings,
   PROD_PREVIEW_COMMANDS,
   PROD_PREVIEW_MAX,
   PROD_PREVIEW_PORTS,
@@ -15,13 +9,8 @@ import {
   type Session,
   type StartProdPreviewRequest,
 } from "@codeden/contracts";
-import { previewEnv } from "@codeden/providers";
-import { readJsonFile } from "../../json-file";
 import { conflict, forbidden, notFound } from "../../services/errors";
-import type { Exec } from "../../services/exec";
 import { isHardenWorkspace } from "../../services/harden/checkout";
-import { hardenHomeMark, isDefaultHardenHome } from "../keychain-namespace";
-import { copyHome } from "./copy-home";
 import {
   credentialsStartRefusal,
   type IssueTrust,
@@ -29,37 +18,15 @@ import {
   startRefusal,
 } from "./eligibility";
 import { gitFacts } from "./git-facts";
-import {
-  dataDir,
-  freshHome,
-  noteHome,
-  prodPreviewHome,
-  prodPreviewHomeRefusal,
-  readHomeNote,
-  removeHome,
-} from "./home";
+import { dataDir, prodPreviewHome, prodPreviewHomeRefusal, readHomeNote, removeHome } from "./home";
+import { type MakeRunDeps, makeRun } from "./make-run";
 import { planOptions } from "./plan";
 import { recordCredentialsStart } from "./record";
-import { ProdPreviewRun, type RunDeps, shellQuote } from "./run";
-import { verifyCopy } from "./verify";
+import type { ProdPreviewRun } from "./run";
 
-/** Variables that carry a credential, removed from a preview without the credentials tick. */
-export const CREDENTIAL_VARS = [
-  "GH_TOKEN",
-  "GITHUB_TOKEN",
-  "GH_ENTERPRISE_TOKEN",
-  "GITHUB_ENTERPRISE_TOKEN",
-  "VERCEL_TOKEN",
-  "VERCEL_OIDC_TOKEN",
-  "ANTHROPIC_API_KEY",
-  "OPENAI_API_KEY",
-  "GEMINI_API_KEY",
-];
+export { CREDENTIAL_VARS } from "./make-run";
 
-export interface ProdPreviewDeps extends RunDeps {
-  /** The running app's home (the installed one, for the installed app). */
-  appHome: string;
-  exec: Exec;
+export interface ProdPreviewDeps extends MakeRunDeps {
   session: (id: string) => Session | undefined;
   project: (id: string) => Project | undefined;
   sandboxed: (sessionId: string) => boolean;
@@ -69,27 +36,43 @@ export interface ProdPreviewDeps extends RunDeps {
   keychain: () => boolean;
   portFree: (port: number) => Promise<boolean>;
   platform: NodeJS.Platform;
-  env: NodeJS.ProcessEnv;
-  /** The app's own process id, which the preview watches. */
-  pid: number;
+  /** What a crash of this app left behind, looked at before the first start (`leftovers.ts`). */
+  sweep?: () => Promise<unknown>;
 }
 
 /**
  * Prod previews of this app's sessions (`docs/codeharden-prod-preview.md`). One per session, at
  * most `PROD_PREVIEW_MAX` at once. Starting is for this computer only; another device sees the
- * state and the log and can stop one.
+ * state and the log and can stop one. Starts and stops run one at a time, so a session never
+ * gets two previews, two previews never get one port, and a stop never removes the home of a
+ * preview started after it.
  */
 export class ProdPreviewService {
   private readonly runs = new Map<string, ProdPreviewRun>();
+  private queue: Promise<unknown> = Promise.resolve();
+  /** The sweep of leftovers; no start before it has finished. */
+  private readonly ready: Promise<unknown>;
 
-  constructor(private readonly deps: ProdPreviewDeps) {}
+  constructor(private readonly deps: ProdPreviewDeps) {
+    this.ready = (deps.sweep?.() ?? Promise.resolve()).catch(() => undefined);
+  }
+
+  /** Run `work` after every start and stop before it has finished. */
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(work, work);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
 
   private previewDir(sessionId: string): string {
     return prodPreviewHome(this.deps.appHome, sessionId);
   }
 
+  /** Previews of other sessions that hold a slot: building, starting, running or stopping. */
   private othersActive(sessionId: string): number {
-    return [...this.runs.entries()].filter(([id, run]) => id !== sessionId && run.active).length;
+    return [...this.runs.entries()].filter(
+      ([id, run]) => id !== sessionId && (run.active || run.status === "stopping"),
+    ).length;
   }
 
   private refusal(sessionId: string, remote: boolean): string | null {
@@ -119,7 +102,7 @@ export class ProdPreviewService {
     const kept = live?.active ? null : readHomeNote(this.previewDir(sessionId));
     return {
       sessionId,
-      projectId: session.projectId ?? "",
+      projectId: session.projectId ?? null,
       status: live?.status ?? "off",
       steps: live?.steps ?? [],
       homeMode: live?.spec.homeMode ?? null,
@@ -178,9 +161,13 @@ export class ProdPreviewService {
     return { project, git, options, previewDir };
   }
 
-  /** A free port of the range, none another preview holds. */
+  /** A free port of the range, none another preview holds (a stopping one included). */
   private async port(): Promise<number | null> {
-    const taken = new Set([...this.runs.values()].filter((r) => r.active).map((r) => r.spec.port));
+    const taken = new Set(
+      [...this.runs.values()]
+        .filter((r) => r.active || r.status === "stopping")
+        .map((r) => r.spec.port),
+    );
     for (let port = PROD_PREVIEW_PORTS.from; port <= PROD_PREVIEW_PORTS.to; port++) {
       if (!taken.has(port) && (await this.deps.portFree(port))) return port;
     }
@@ -194,7 +181,6 @@ export class ProdPreviewService {
       this.refusal(sessionId, remote) ??
       (this.runs.get(sessionId)?.active ? "It is running already." : null);
     const { project, git, options, previewDir } = await this.facts(session);
-    const home = dataDir(previewDir);
     return {
       sessionId,
       refusal,
@@ -210,7 +196,7 @@ export class ProdPreviewService {
       changedFiles: git.changed?.length ?? null,
       protectedChanged: options.protectedChanged,
       port: refusal ? null : await this.port(),
-      home,
+      home: dataDir(previewDir),
       migrations: options.migrations.result,
       empty: options.empty,
       copy: options.copy,
@@ -224,34 +210,49 @@ export class ProdPreviewService {
     req: StartProdPreviewRequest,
     remote: boolean,
   ): Promise<ProdPreviewState> {
-    if (remote)
+    if (remote) {
       throw forbidden(
         "Prod previews are started on the computer running the app.",
         "this_computer_only",
       );
+    }
+    await this.ready;
+    return this.exclusive(() => this.startNow(sessionId, req, remote));
+  }
+
+  private async startNow(
+    sessionId: string,
+    req: StartProdPreviewRequest,
+    remote: boolean,
+  ): Promise<ProdPreviewState> {
     const session = this.deps.session(sessionId);
     if (!session) throw notFound("No such session");
     const refusal = this.refusal(sessionId, remote);
     if (refusal) throw conflict(refusal, "prod_preview_unavailable");
-    if (this.runs.get(sessionId)?.active)
+    const current = this.runs.get(sessionId);
+    if (current && (current.active || current.status === "stopping")) {
       throw conflict("It is running already.", "prod_preview_running");
-    const { project, git, options, previewDir } = await this.facts(session);
+    }
+    const { git, options, previewDir } = await this.facts(session);
     if (!git.head || git.head !== req.head) {
       throw conflict(
         "The branch moved since the dialog showed it. Look again before starting.",
         "prod_preview_moved",
       );
     }
-    if (req.homeMode === "copy" && !options.copy.available)
+    if (req.homeMode === "copy" && !options.copy.available) {
       throw conflict(options.copy.reason ?? "", "prod_preview_copy");
-    if (req.homeMode === "kept" && !options.kept.available)
+    }
+    if (req.homeMode === "kept" && !options.kept.available) {
       throw conflict(options.kept.reason ?? "", "prod_preview_kept");
+    }
     if (req.credentials) {
-      if (req.homeMode !== "copy")
+      if (req.homeMode !== "copy") {
         throw conflict(
           "Credentials come only with a copy of your setup.",
           "prod_preview_credentials",
         );
+      }
       const why = credentialsStartRefusal({
         refusal: options.credentials.available ? null : options.credentials.reason,
         protectedChanged: options.protectedChanged,
@@ -262,8 +263,9 @@ export class ProdPreviewService {
     const homeRefusal = prodPreviewHomeRefusal({ home: previewDir, appHome: this.deps.appHome });
     if (homeRefusal) throw conflict(homeRefusal, "prod_preview_home");
     const port = await this.port();
-    if (port === null)
+    if (port === null) {
       throw conflict("No port is free for a prod preview (43300-43349).", "prod_preview_port");
+    }
     if (req.credentials) {
       const recorded = recordCredentialsStart(this.deps.record, sessionId, {
         event: "credentials_start",
@@ -281,113 +283,38 @@ export class ProdPreviewService {
         );
       }
     }
-    const run = this.makeRun(session, project, previewDir, port, req, git);
+    const run = makeRun(this.deps, { session, previewDir, port, req, branch: git.branch });
     this.runs.set(sessionId, run);
     run.begin();
     return this.state(sessionId, remote);
   }
 
-  private makeRun(
-    session: Session,
-    project: Project | undefined,
-    previewDir: string,
-    port: number,
-    req: StartProdPreviewRequest,
-    git: { branch: string | null; head: string | null },
-  ): ProdPreviewRun {
-    const home = dataDir(previewDir);
-    const credentials = req.credentials;
-    const mark = isDefaultHardenHome(this.deps.appHome)
-      ? "default"
-      : hardenHomeMark(this.deps.appHome);
-    const emptyGh = join(previewDir, "gh-empty");
-    const env = previewEnv(
-      {
-        [HARDEN_PREVIEW_SECRETS_ENV]: credentials ? `read:${mark}` : HARDEN_PREVIEW_SECRETS_NONE,
-        [HARDEN_PREVIEW_PARENT_ENV]: String(this.deps.pid),
-        ...(credentials ? {} : { GH_CONFIG_DIR: emptyGh }),
-      },
-      this.deps.env,
-    );
-    if (!credentials) for (const name of CREDENTIAL_VARS) delete env[name];
-    const cli = "node apps/cli/dist/cli.js";
-    const copied = {
-      settings: readJsonFile(join(this.deps.appHome, "settings.json")),
-      defaultBackend: HardenSandboxesSettings.safeParse(
-        readJsonFile(join(this.deps.appHome, "harden-sandboxes.json")),
-      ).data?.defaultBackend,
-    };
-    const at = new Date(this.deps.now()).toISOString();
-    return new ProdPreviewRun(
-      {
-        sessionId: session.id,
-        projectId: project?.id ?? session.projectId ?? "",
-        cwd: session.worktreePath ?? "",
-        home,
-        port,
-        homeMode: req.homeMode,
-        credentials,
-        branch: git.branch,
-        head: req.head,
-        env,
-        commands: {
-          install: PROD_PREVIEW_COMMANDS.install,
-          build: PROD_PREVIEW_COMMANDS.build,
-          start: `${cli} --home ${shellQuote(home)} --port ${port} --no-open`,
-        },
-        stopCommand: `${cli} stop --home ${shellQuote(home)}`,
-        prepareHome: async (log) => {
-          if (req.homeMode === "kept") {
-            const note = readHomeNote(previewDir);
-            noteHome(previewDir, { mode: note?.mode ?? "empty", credentials: false, at });
-          } else {
-            freshHome(previewDir, { mode: req.homeMode, credentials, at });
-          }
-          if (!credentials) mkdirSync(emptyGh, { recursive: true, mode: 0o700 });
-          if (req.homeMode !== "copy") return;
-          const result = await copyHome({
-            from: this.deps.appHome,
-            to: home,
-            projectsDir: join(previewDir, "projects"),
-            credentials,
-            exec: this.deps.exec,
-            now: () => new Date(this.deps.now()),
-            progress: log,
-          });
-          log(`Copied ${result.projects} projects (${result.cloned} cloned).`);
-          for (const line of result.notCopied) log(line);
-        },
-        verify: (base, token) =>
-          req.homeMode === "copy"
-            ? verifyCopy({ home, base, token, ...copied, fetch: this.deps.fetch })
-            : Promise.resolve(null),
-      },
-      this.deps,
-    );
-  }
-
   /** Stop it; delete its home when asked, and always when it had your credentials. */
-  async stop(sessionId: string, deleteHome: boolean, remote: boolean): Promise<ProdPreviewState> {
-    const run = this.runs.get(sessionId);
-    const previewDir = this.previewDir(sessionId);
-    if (run) {
-      await run.stop();
-      await run.settled();
-    }
-    const note = readHomeNote(previewDir);
-    if (deleteHome || run?.spec.credentials || note?.credentials) removeHome(previewDir);
-    this.runs.delete(sessionId);
-    return this.state(sessionId, remote);
+  stop(sessionId: string, deleteHome: boolean, remote: boolean): Promise<ProdPreviewState> {
+    return this.exclusive(async () => {
+      const run = this.runs.get(sessionId);
+      const previewDir = this.previewDir(sessionId);
+      if (run) {
+        await run.stop();
+        await run.settled();
+      }
+      const note = readHomeNote(previewDir);
+      if (deleteHome || run?.spec.credentials || note?.credentials) removeHome(previewDir);
+      this.runs.delete(sessionId);
+      return this.state(sessionId, remote);
+    });
   }
 
   /** The address with the preview's install token (this computer only). */
   link(sessionId: string, remote: boolean): string {
-    if (remote)
+    if (remote) {
       throw forbidden("The preview opens on the computer running the app.", "this_computer_only");
+    }
     const run = this.runs.get(sessionId);
     const token = run?.status === "running" ? run.token() : null;
-    if (!run || !token)
+    if (!run || !token) {
       throw conflict("The prod preview isn't running.", "prod_preview_not_running");
+    }
     return `http://127.0.0.1:${run.spec.port}/?token=${encodeURIComponent(token)}`;
   }
 

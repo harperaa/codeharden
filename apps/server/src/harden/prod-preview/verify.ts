@@ -33,9 +33,34 @@ export interface VerifyInput {
   token: string;
   /** The settings that were copied (`settings.json`), or undefined when there were none. */
   settings: unknown;
-  /** The Sandboxes default that was copied, or undefined. */
-  defaultBackend: string | undefined;
+  /** The copied Sandboxes settings (`harden-sandboxes.json`), or undefined when there were none. */
+  sandboxes: unknown;
   fetch: typeof fetch;
+}
+
+/** What the Sandboxes page reports: the default place and each backend's settings. */
+interface SandboxesView {
+  defaultBackend?: unknown;
+  backends?: Array<{ backend?: unknown; settings?: unknown }>;
+}
+
+/**
+ * Where the preview's Sandboxes settings aren't the copied ones: the default place, or a setting
+ * of a backend both know (a backend this build doesn't have can't be compared). Null when equal.
+ */
+export function sandboxesDifference(copied: unknown, view: SandboxesView): string | null {
+  if (copied === null || typeof copied !== "object") return null;
+  const file = copied as { defaultBackend?: unknown; backends?: Record<string, unknown> };
+  if (file.defaultBackend !== undefined && view.defaultBackend !== file.defaultBackend) {
+    return "defaultBackend";
+  }
+  for (const [id, settings] of Object.entries(file.backends ?? {})) {
+    const shown = view.backends?.find((b) => b.backend === id);
+    if (!shown) continue;
+    const diff = firstDifference(settings, shown.settings);
+    if (diff) return `backends.${id}.${diff}`;
+  }
+  return null;
 }
 
 const UNREAD = "This build couldn't read your copied settings";
@@ -62,10 +87,11 @@ export async function verifyCopy(input: VerifyInput): Promise<string | null> {
       if (diff)
         return `${UNREAD}: "${diff}" isn't what you have. Use an empty home, or update the branch.`;
     }
-    if (input.defaultBackend !== undefined) {
-      const view = (await get("/api/harden/sandboxes/settings")) as { defaultBackend?: unknown };
-      if (view.defaultBackend !== input.defaultBackend) {
-        return `${UNREAD}: its Sandboxes settings aren't yours. Use an empty home, or update the branch.`;
+    if (input.sandboxes !== undefined) {
+      const view = (await get("/api/harden/sandboxes/settings")) as SandboxesView;
+      const diff = sandboxesDifference(input.sandboxes, view);
+      if (diff) {
+        return `${UNREAD}: its Sandboxes settings aren't yours ("${diff}"). Use an empty home, or update the branch.`;
       }
     }
   } catch (error) {

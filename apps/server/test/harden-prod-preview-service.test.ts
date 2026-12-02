@@ -332,6 +332,30 @@ describe("a copy with your credentials", () => {
   });
 });
 
+describe("starts and stops one at a time", () => {
+  it("gives a session one preview, however fast the clicks", async () => {
+    const { service, proc, start } = setup();
+    const results = await Promise.allSettled([
+      service.start("s1", start, false),
+      service.start("s1", start, false),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    expect(proc.spawned.filter((s) => s.command.includes("--port")).length).toBe(1);
+    await service.stop("s1", true, false);
+  });
+
+  it("refuses a kept home whose database can't be read", async () => {
+    const { service, appHome, start } = setup();
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    await service.stop("s1", false, false);
+    writeFileSync(join(dataDir(prodPreviewHome(appHome, "s1")), "codeden.db"), "not a database");
+    const plan = await service.plan("s1", false);
+    expect(plan.kept.available).toBe(false);
+  });
+});
+
 describe("what a start refuses", () => {
   it("another device, a moved branch, a copy that can't be made", async () => {
     const { service, start } = setup();

@@ -30,6 +30,11 @@ export interface CopyHomeInput {
   exec: Exec;
   now: () => Date;
   progress: (line: string) => void;
+  /**
+   * The preview was stopped: no further project is cloned (a clone under way runs to its end or
+   * its time limit; `Exec` can't end it early), and the copy ends with an error.
+   */
+  stopped?: () => boolean;
 }
 
 export interface CopyHomeResult {
@@ -37,16 +42,29 @@ export interface CopyHomeResult {
   cloned: number;
   /** Projects archived in the copy, with why. */
   notCopied: string[];
+  /**
+   * What the copy holds, read back from its own files: the settings and the Sandboxes settings
+   * the preview must report once it runs (`verify.ts`). Undefined when a file wasn't copied.
+   */
+  copied: { settings: unknown; sandboxes: unknown };
 }
 
 /** Why this build can't use the installed home's files for a copy; null when it can. */
 export function copyRefusal(from: string): string | null {
-  const settings = readJsonFile(join(from, "settings.json"));
-  if (settings !== undefined && !Settings.safeParse(settings).success) {
+  // A file that is there must parse and fit this build's schema; a missing one copies as nothing.
+  const unreadable = (
+    name: string,
+    schema: { safeParse: (v: unknown) => { success: boolean } },
+  ) => {
+    const file = join(from, name);
+    if (!existsSync(file)) return false;
+    const value = readJsonFile(file);
+    return value === undefined || !schema.safeParse(value).success;
+  };
+  if (unreadable("settings.json", Settings)) {
     return "Your settings.json can't be read, so it can't be copied.";
   }
-  const sandboxes = readJsonFile(join(from, "harden-sandboxes.json"));
-  if (sandboxes !== undefined && !HardenSandboxesSettings.safeParse(sandboxes).success) {
+  if (unreadable("harden-sandboxes.json", HardenSandboxesSettings)) {
     return "Your Sandboxes settings (harden-sandboxes.json) can't be read, so they can't be copied.";
   }
   if (!existsSync(join(from, "codeden.db"))) return "Your home has no database to copy.";
@@ -105,6 +123,7 @@ export async function copyHome(input: CopyHomeInput): Promise<CopyHomeResult> {
   const notCopied: string[] = [];
   let cloned = 0;
   for (const project of projects) {
+    if (input.stopped?.()) throw new Error("the preview was stopped while its home was copied");
     const dest = cloneDir(input.projectsDir, project.slug, project.id);
     // A folder that doesn't exist: an archived or uncloned project can't reach your folder.
     const absent = { path: join(input.projectsDir, `${project.id}-not-copied`), archive: true };
@@ -155,7 +174,15 @@ export async function copyHome(input: CopyHomeInput): Promise<CopyHomeResult> {
       });
     }
   }
-  return { projects: projects.length, cloned, notCopied };
+  return {
+    projects: projects.length,
+    cloned,
+    notCopied,
+    copied: {
+      settings: readJsonFile(join(to, "settings.json")),
+      sandboxes: readJsonFile(join(to, "harden-sandboxes.json")),
+    },
+  };
 }
 
 /** Copy a JSON file as text, owner-only; a missing file is skipped. */

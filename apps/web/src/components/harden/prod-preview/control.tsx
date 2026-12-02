@@ -192,13 +192,16 @@ export function ProdPreviewControl({ sessionId }: { sessionId: string }) {
         onCancel={() => setPlan(null)}
         onStart={(req) => start.mutate(req, { onSuccess: () => setPlan(null) })}
       />
-      <ProdPreviewStopDialog
-        state={state}
-        open={stopping}
-        stopping={stop.isPending}
-        onCancel={() => setStopping(false)}
-        onStop={(deleteHome) => stop.mutate(deleteHome, { onSettled: () => setStopping(false) })}
-      />
+      {/* Mounted only while asked, so each stop starts with "Delete its home" ticked. */}
+      {stopping && (
+        <ProdPreviewStopDialog
+          state={state}
+          open
+          stopping={stop.isPending}
+          onCancel={() => setStopping(false)}
+          onStop={(deleteHome) => stop.mutate(deleteHome, { onSettled: () => setStopping(false) })}
+        />
+      )}
       {details && (
         <ProdPreviewDetailsDialog state={state} open={details} onClose={() => setDetails(false)} />
       )}

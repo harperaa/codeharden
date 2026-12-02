@@ -6,7 +6,7 @@ const MOCK =
 
 const off = (sessionId: string): ProdPreviewState => ({
   sessionId,
-  projectId: "",
+  projectId: null,
   status: "off",
   steps: [],
   homeMode: null,

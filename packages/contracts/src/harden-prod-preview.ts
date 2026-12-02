@@ -102,7 +102,8 @@ export type ProdPreviewStatus = z.infer<typeof ProdPreviewStatus>;
 /** A session's prod preview, as the strip and the Dev Servers page show it. */
 export const ProdPreviewState = z.object({
   sessionId: Id,
-  projectId: Id,
+  /** Null for a session without a project (the orchestrator), which is never offered one. */
+  projectId: Id.nullable(),
   status: ProdPreviewStatus,
   steps: z.array(ProdPreviewStep),
   homeMode: ProdPreviewHomeMode.nullable(),

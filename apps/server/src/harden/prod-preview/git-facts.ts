@@ -30,8 +30,16 @@ export async function gitFacts(
   const branchRes = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
   const branch = branchRes.code === 0 ? branchRes.stdout.trim() || null : null;
   if (!head || !defaultBranch) return { branch, head, changed: null };
-  const committed = await git(["diff", "--name-only", "-z", `${defaultBranch}...HEAD`, "--"]);
-  const working = await git(["diff", "--name-only", "-z", "HEAD", "--"]);
+  // No rename detection: a file moved out of a protected path is listed under both names.
+  const committed = await git([
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    `${defaultBranch}...HEAD`,
+    "--",
+  ]);
+  const working = await git(["diff", "--name-only", "--no-renames", "-z", "HEAD", "--"]);
   const untracked = await git(["ls-files", "--others", "--exclude-standard", "-z"]);
   if ([committed, working, untracked].some((r) => r.code !== 0)) {
     return { branch, head, changed: null };

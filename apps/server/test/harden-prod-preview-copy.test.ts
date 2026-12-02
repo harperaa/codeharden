@@ -18,6 +18,7 @@ import {
   prodPreviewRoot,
   removeHome,
 } from "../src/harden/prod-preview/home";
+import { sweepLeftovers } from "../src/harden/prod-preview/leftovers";
 import type { Exec } from "../src/services/exec";
 
 const dirs: string[] = [];
@@ -253,6 +254,66 @@ describe("a copied home", () => {
     expect(copyRefusal(from)).toBeNull();
     writeFileSync(join(from, "harden-sandboxes.json"), JSON.stringify({ backends: 7 }));
     expect(copyRefusal(from)).toMatch(/Sandboxes settings/);
+    // A file that isn't JSON at all is refused too, not taken as missing.
+    writeFileSync(join(from, "settings.json"), "{not json");
+    expect(copyRefusal(from)).toMatch(/settings\.json can't be read/);
+  });
+});
+
+describe("what a crash left behind", () => {
+  function leftover(appHome: string, credentials: boolean) {
+    const dir = prodPreviewHome(appHome, "s1");
+    mkdirSync(join(dir, "home"), { recursive: true });
+    writeFileSync(
+      join(dir, "prod-preview.json"),
+      JSON.stringify({ mode: "copy", credentials, at: NOW }),
+    );
+    writeFileSync(join(dir, "home", "server.json"), JSON.stringify({ pid: 4242, port: 43300 }));
+    writeFileSync(join(dir, "home", "install-token"), "t\n");
+    return dir;
+  }
+  const fetchOk = (async () => Response.json({ ok: true })) as typeof fetch;
+
+  it("asks a live one to stop, and removes a credentials home only once it has ended", async () => {
+    const appHome = join(temp(), ".codeharden");
+    const dir = leftover(appHome, true);
+    let alive = true;
+    const calls: string[] = [];
+    const fetch = (async (url: string) => {
+      calls.push(String(url));
+      alive = false;
+      return Response.json({ ok: true });
+    }) as unknown as typeof globalThis.fetch;
+    const result = await sweepLeftovers({
+      appHome,
+      alive: () => alive,
+      fetch,
+      sleep: async () => {},
+    });
+    expect(calls).toEqual(["http://127.0.0.1:43300/api/shutdown"]);
+    expect(result).toEqual({ stopped: 1, removed: 1 });
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("keeps a credentials home while its server still runs", async () => {
+    const appHome = join(temp(), ".codeharden");
+    const dir = leftover(appHome, true);
+    const result = await sweepLeftovers({
+      appHome,
+      alive: () => true,
+      fetch: fetchOk,
+      sleep: async () => {},
+      waitMs: 500,
+    });
+    expect(result.removed).toBe(0);
+    expect(existsSync(join(dir, "home", "install-token"))).toBe(true);
+  });
+
+  it("keeps any other home for reuse", async () => {
+    const appHome = join(temp(), ".codeharden");
+    const dir = leftover(appHome, false);
+    await sweepLeftovers({ appHome, alive: () => false, fetch: fetchOk, sleep: async () => {} });
+    expect(existsSync(dir)).toBe(true);
   });
 });
 

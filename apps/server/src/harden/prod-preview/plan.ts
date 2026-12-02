@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   HardenSandboxesSettings,
@@ -91,11 +92,7 @@ export function planOptions(facts: PlanFacts): PlanOptions {
     if (billing.length > 0) {
       notes.push(
         `Sandboxes it makes (${billing.join(", ")}) bill your account and count in its own ledger, which starts at $0: your installed app's spending cap doesn't see them.`,
-      );
-    }
-    if (billing.includes("vercel-sandbox")) {
-      notes.push(
-        "A Vercel runner image it prepares stays on your team after the preview is deleted, until it expires. It never deletes your installed app's image.",
+        "A runner image it prepares for a cloud backend stays on your account after the preview is deleted, until it expires. It never deletes your installed app's images.",
       );
     }
     copy = yes(notes);
@@ -106,9 +103,10 @@ export function planOptions(facts: PlanFacts): PlanOptions {
   else if (facts.kept.credentials) kept = no("A home that had your credentials is never kept.");
   else {
     const keptDb = join(dataDir(facts.previewDir), "codeden.db");
-    const keptCompat = compareMigrations(appliedMigrations(keptDb) ?? [], branch);
-    // A kept home that never started has no database: nothing to compare.
-    const fresh = appliedMigrations(keptDb) === null;
+    // A kept home that never started has no database: nothing to compare. One that is there must
+    // be readable ("unknown" otherwise, which refuses).
+    const fresh = !existsSync(keptDb);
+    const keptCompat = compareMigrations(appliedMigrations(keptDb), branch);
     if (!fresh && keptCompat.result !== "same" && keptCompat.result !== "ahead") {
       kept = no(keptCompat.message ?? "The kept home's database can't be opened by this branch.");
     } else

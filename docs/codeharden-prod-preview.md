@@ -6,7 +6,7 @@ It exists for one kind of project: a checkout of this app's own repository (Code
 
 ## 1. What it is, and when to use it
 
-Use it to try a change to the app itself, the way it will really run, before it is released: a fix to sandboxes, sign-in, the desktop flow, anything that needs real providers, real settings or a real cloud account. [Dev preview](dev-preview.md) can't do that: for this repository it runs the development server with the Fake provider and an empty home of its own.
+Use it to try a change to the app itself, the way it will really run, before it is released: a fix to sandboxes, sign-in, the server or the web app, anything that needs real providers, real settings or a real cloud account. (A change to the desktop app's own code isn't in it: the preview is the command-line app.) [Dev preview](dev-preview.md) can't do that: for this repository it runs the development server with the Fake provider and an empty home of its own.
 
 | | Dev preview | Prod preview |
 |---|---|---|
@@ -96,7 +96,7 @@ The app's own other stores:
 |---|---|---|
 | Sandbox compute ledger, sandbox books and records | No | Nothing to read: the preview starts its own. |
 | `settings.json` | Yes | It must be readable by the installed app, or Copy is blocked. After the preview starts, the app reads the settings back from it; if the built code couldn't read them (it sets an unreadable file aside and starts from defaults), the preview is stopped and fails with "This build couldn't read your copied settings … Use an empty home, or update the branch." |
-| Sandboxes settings (`harden-sandboxes.json`) | Yes, without the list of prepared images | The same: blocked when unreadable; read back after the start (the default place for new sessions), stopped with the same message when it differs. When the build can't read it, it falls back to its defaults, in which every billing backend is off. |
+| Sandboxes settings (`harden-sandboxes.json`) | Yes, without the list of prepared images | The same: blocked when unreadable; read back after the start (the default place for new sessions and each backend's settings), stopped with the same message when it differs. When the build can't read it, it falls back to its defaults, in which every billing backend is off. |
 
 There is no way, in this feature, to run a preview on your real home.
 
