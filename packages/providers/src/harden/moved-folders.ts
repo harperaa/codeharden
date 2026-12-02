@@ -241,12 +241,15 @@ export function fromMovedFolders<T extends PathContext>(
   const folders = movedFolders(cmd, ctx);
   if (!folders) return TOO_INVOLVED;
   const size = cmd.words.reduce((sum, word) => sum + word.length + 1, 0);
+  // Redirections, here-strings and PowerShell's drive variables are opened by the shell where it
+  // is, before the command moves: `check` judges them there, in `ctx`, so they are left out here.
+  const words: SimpleCommand = { ...cmd, writes: [], reads: undefined, input: undefined };
   for (const here of folders) {
     // Each reading reads the whole command again.
     spend(size);
     // Enumerable, so a context spread from this one keeps the mark.
     const moved = Object.defineProperty({ ...here }, MOVED, { value: true, enumerable: true });
-    const found = check(cmd, moved as T, feeds);
+    const found = check(words, moved as T, feeds);
     if (found) return found;
   }
   return undefined;

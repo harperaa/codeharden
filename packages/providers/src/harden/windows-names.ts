@@ -47,12 +47,13 @@ export function withoutPrefix(value: string): string {
   if (device !== undefined) {
     const rest = value.slice(device.length);
     if (/^UNC[\\/]/i.test(rest)) out = `\\\\${rest.slice(4)}`;
-    else if (/^[a-z]:/i.test(rest)) out = rest;
+    // A drive alone is its top folder here (`\\?\C:` is `C:\`), not where the shell is on it.
+    else if (/^[a-z]:/i.test(rest)) out = /^[a-z]:$/i.test(rest) ? `${rest}\\` : rest;
   }
   // One slash too: what a POSIX reading leaves of `"\\localhost\C$"` (see `DEVICE`).
   const share = /^[\\/]{1,2}([^\\/]+)[\\/]([a-z])\$(?=[\\/]|$)/i.exec(out);
   if (share && OWN_HOST.test(share[1] as string)) {
-    out = `${(share[2] as string).toUpperCase()}:${out.slice(share[0].length)}`;
+    out = `${(share[2] as string).toUpperCase()}:${out.slice(share[0].length) || "\\"}`;
   }
   return out;
 }

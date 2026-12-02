@@ -42,7 +42,8 @@ describe("withoutPrefix", () => {
     expect(withoutPrefix("\\?\\C:\\x")).toBe("C:\\x");
     expect(withoutPrefix("//?/C:/x")).toBe("C:/x");
     expect(withoutPrefix("\\\\localhost\\c$\\x")).toBe("C:\\x");
-    expect(withoutPrefix("\\\\127.0.0.1\\D$")).toBe("D:");
+    expect(withoutPrefix("\\\\127.0.0.1\\D$")).toBe("D:\\");
+    expect(withoutPrefix("\\\\?\\C:")).toBe("C:\\");
     expect(withoutPrefix("\\\\?\\UNC\\localhost\\C$\\x")).toBe("C:\\x");
     expect(withoutPrefix("\\\\server\\C$\\x")).toBe("\\\\server\\C$\\x");
   });
@@ -80,12 +81,15 @@ describe("the app's home in another Windows form", () => {
       "\\\\localhost\\C$\\Users",
       "C:\\Users\\ME~1",
       "\\\\.\\C:\\",
+      "\\\\localhost\\C$",
+      "\\\\?\\C:",
     ]) {
       expect(asks(classifyRead(path, win)), path).toBe(true);
       expect(asks(assessClaudeTool("Grep", { pattern: "x", path }, win)), path).toBe(true);
     }
     expect(asks(classifyCommand("dir /s \\\\?\\C:\\Users\\me", win))).toBe(true);
     expect(asks(classifyCommand("findstr /s token C:\\Users\\ME~1\\*", win))).toBe(true);
+    expect(asks(classifyCommand("findstr /s token \\\\localhost\\C$", win))).toBe(true);
   });
 
   it("leaves other folders and the session's own worktree as they were", () => {

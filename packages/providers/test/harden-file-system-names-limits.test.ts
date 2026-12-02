@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CODEDEN_CREDENTIAL_FILES } from "@codeden/contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type Look, lookHere, lookInWorker, lookWith } from "../src/harden/disk-looks";
 import { MAX_STEPS } from "../src/harden/file-system-names";
 import { MAX_MOVED } from "../src/harden/moved-folders";
@@ -167,16 +167,24 @@ describe.skipIf(process.platform === "win32")("the cost of a reading on disk", (
 });
 
 describe.skipIf(process.platform === "win32")("links made between two judgements", () => {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "harden-later-")));
-  const home = path.join(root, "me");
-  const app = path.join(home, ".codeden");
-  const wt = path.join(app, "wt", "proj", "s1");
-  mkdirSync(wt, { recursive: true });
-  writeFileSync(path.join(app, credential), "made-up");
-  symlinkSync("loop-b", path.join(wt, "loop-a"));
-  symlinkSync("loop-a", path.join(wt, "loop-b"));
+  // Made in `beforeAll`: a skipped suite's body still runs when tests are collected.
+  let root = "";
+  let app = "";
+  let wt = "";
   // One context for the whole session, as some providers keep it.
-  const session: RiskContext = { cwd: wt, home, codedenHome: app, tempRoots: [], env: {} };
+  let session: RiskContext;
+  beforeAll(() => {
+    root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "harden-later-")));
+    const home = path.join(root, "me");
+    app = path.join(home, ".codeden");
+    wt = path.join(app, "wt", "proj", "s1");
+    mkdirSync(wt, { recursive: true });
+    writeFileSync(path.join(app, credential), "made-up");
+    symlinkSync("loop-b", path.join(wt, "loop-a"));
+    symlinkSync("loop-a", path.join(wt, "loop-b"));
+    session = { cwd: wt, home, codedenHome: app, tempRoots: [], env: {} };
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
 
   it("are seen by the next judgement", () => {
     const later = path.join(wt, "later", credential);
@@ -197,8 +205,12 @@ describe.skipIf(process.platform === "win32")("a look made by the helper thread"
   it("answers as a look made here", () => {
     const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "harden-look-")));
     symlinkSync("elsewhere", path.join(root, "link"));
-    for (const at of [root, path.join(root, "link"), path.join(root, "none")]) {
-      expect(lookInWorker(at)).toEqual(lookHere(at));
+    try {
+      for (const at of [root, path.join(root, "link"), path.join(root, "none")]) {
+        expect(lookInWorker(at)).toEqual(lookHere(at));
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

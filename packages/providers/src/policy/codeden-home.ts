@@ -4,6 +4,7 @@ import {
   INVALID_COPY_SUFFIX,
 } from "@codeden/contracts";
 import { asTheFileSystemNames } from "../harden/file-system-names";
+import { comparedName } from "../harden/name-fold";
 import { PRIVATE_MCP_CONFIG_NAME, PRIVATE_MCP_FOLDER_PREFIX } from "../util/private-mcp-config";
 import type { RiskAssessment } from "./assessment";
 import { isInside, isWin, type PathContext, pathApi, resolveAgainst, samePath } from "./paths";
@@ -123,7 +124,7 @@ function literalPrefix(abs: string, ctx: PathContext): number {
 
 /** `target` as an absolute path, the unknown variables it adds as wildcards. */
 export function resolvePattern(target: string, ctx: PathContext): string {
-  const abs = resolveAgainst(target, ctx);
+  const abs = comparedName(resolveAgainst(target, ctx), ctx);
   const literal = literalPrefix(abs, ctx);
   return abs.slice(0, literal) + abs.slice(literal).replace(PATH_VARIABLE, "*");
 }

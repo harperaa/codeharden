@@ -14,8 +14,8 @@ import {
  * network mount that stopped answering) would hold up every session. A look is therefore made in
  * a worker thread that the judging thread waits for with a deadline (`Atomics.wait`): a look
  * without an answer in time is `unknown`, which asks, and the worker is given up (a thread stuck
- * in the system stays stuck; the judging thread doesn't). After `MAX_STUCK` workers were given
- * up, every look is `unknown`.
+ * in the system stays stuck; the judging thread doesn't). While `MAX_STUCK` workers given up
+ * haven't ended, every look is `unknown`; one that ends after all was only slow and stops counting.
  */
 
 /** What a look found: a link and where it points, something else, or nothing to follow. */
@@ -79,8 +79,8 @@ const FIRST_WAIT_MS = 5_000;
 /** How long it waits for any later answer, in ms (a look takes microseconds; this is for a busy machine). */
 const WAIT_MS = 2_000;
 /**
- * Workers given up, over the process's life, before every look is `unknown`. Each one may be a
- * thread stuck in the system for good, so they are not replaced without end.
+ * Workers given up and not yet ended before every look is `unknown`. Each one may be a thread
+ * stuck in the system for good (it never ends), so they are not replaced without end.
  */
 const MAX_STUCK = 8;
 
@@ -95,6 +95,8 @@ interface Helper {
 
 let helper: Helper | undefined;
 let stuck = 0;
+/** Workers given up without an answer that haven't ended yet: each counts in `stuck`. */
+const abandoned = new Set<Worker>();
 
 function start(): Helper | undefined {
   try {
@@ -108,7 +110,11 @@ function start(): Helper | undefined {
     worker.unref();
     // A worker that fails or ends is replaced on the next look.
     worker.on("error", () => giveUp(worker));
-    worker.on("exit", () => giveUp(worker));
+    worker.on("exit", () => {
+      // A worker given up that ends after all was only slow, not stuck in the system.
+      if (abandoned.delete(worker)) stuck -= 1;
+      giveUp(worker);
+    });
     return { worker, port: port1, signal, answered: false };
   } catch {
     return undefined;
@@ -133,6 +139,7 @@ export function lookInWorker(path: string): Look {
   const reply = waited === "timed-out" ? undefined : receiveMessageOnPort(now.port);
   if (!reply) {
     stuck += 1;
+    abandoned.add(now.worker);
     giveUp(now.worker);
     return UNKNOWN;
   }

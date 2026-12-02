@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CODEDEN_CREDENTIAL_FILES } from "@codeden/contracts";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assessClaudeTool } from "../src/claude/tools";
 import { foldName } from "../src/harden/name-fold";
 import {
@@ -78,6 +78,8 @@ describe("the app's home on a file system that ignores case", () => {
       `cat ~/.CodeDen/${runnerFile.toUpperCase()}`,
       "ls ~/.CODEDEN",
       "grep -r x /USERS/ME",
+      "grep -r x '/USERS/m?'",
+      "grep -r x /USERS/*/.CODE*",
       "find ~/.Codeden -type f",
       "cd ~/.CODEDEN && cat codeden.db",
       "cp -r ~/.CODEDEN /tmp/x",
@@ -108,20 +110,28 @@ describe("the app's home on a file system that ignores case", () => {
 
 // Links need no special rights except on Windows.
 describe.skipIf(process.platform === "win32")("paths that lead through a link on disk", () => {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "harden-names-")));
-  const home = path.join(root, "me");
-  const app = path.join(home, ".codeden");
-  const wt = path.join(app, "wt", "proj", "s1");
-  const temp = path.join(root, "tmp");
-  mkdirSync(path.join(app, "runner"), { recursive: true });
-  mkdirSync(path.join(wt, "src"), { recursive: true });
-  mkdirSync(path.join(temp, "clone"), { recursive: true });
-  writeFileSync(path.join(app, credential), "made-up");
-  symlinkSync(app, path.join(wt, "data"));
-  symlinkSync(path.join(app, "runner"), path.join(wt, "deep"));
-  symlinkSync(path.join(wt, "src"), path.join(wt, "code"));
-  symlinkSync(path.relative(path.join(temp, "clone"), app), path.join(temp, "clone", "up"));
-  const ctx: RiskContext = { cwd: wt, home, codedenHome: app, tempRoots: [temp], env: {} };
+  // Made in `beforeAll`: a skipped suite's body still runs when tests are collected.
+  let root = "";
+  let wt = "";
+  let temp = "";
+  let ctx: RiskContext;
+  beforeAll(() => {
+    root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "harden-names-")));
+    const home = path.join(root, "me");
+    const app = path.join(home, ".codeden");
+    wt = path.join(app, "wt", "proj", "s1");
+    temp = path.join(root, "tmp");
+    mkdirSync(path.join(app, "runner"), { recursive: true });
+    mkdirSync(path.join(wt, "src"), { recursive: true });
+    mkdirSync(path.join(temp, "clone"), { recursive: true });
+    writeFileSync(path.join(app, credential), "made-up");
+    symlinkSync(app, path.join(wt, "data"));
+    symlinkSync(path.join(app, "runner"), path.join(wt, "deep"));
+    symlinkSync(path.join(wt, "src"), path.join(wt, "code"));
+    symlinkSync(path.relative(path.join(temp, "clone"), app), path.join(temp, "clone", "up"));
+    ctx = { cwd: wt, home, codedenHome: app, tempRoots: [temp], env: {} };
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
 
   it("asks where the link leads into the app's home", () => {
     expect(guarded(classifyRead(path.join(wt, "data", credential), ctx))).toBe(true);
@@ -163,5 +173,11 @@ describe("a command that moves to another folder before it reads", () => {
   it("leaves a move within the worktree as it was", () => {
     expect(command("env -C packages/x cat package.json", linux).risky).toBe(false);
     expect(command("tar -C dist -cf /tmp/x.tar .", linux).risky).toBe(false);
+  });
+
+  it("judges a redirection where the shell is, not in the folder the command moves to", () => {
+    expect(guarded(command("env -C ~ printf ok > .codeden/x", linux))).toBe(false);
+    expect(guarded(command("git -C ~ status > .codeden/x", linux))).toBe(false);
+    expect(guarded(command(`env -C ~ printf ok > ~/.codeden/${credential}`, linux))).toBe(true);
   });
 });
