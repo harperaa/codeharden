@@ -12,6 +12,7 @@ import {
   type Session,
   type StartProdPreviewRequest,
 } from "@codeden/contracts";
+import { isRealFolder } from "../../services/harden/plain-file";
 import { hardenHomeMark, isDefaultHardenHome } from "../keychain-namespace";
 import { exportCommit } from "./commit-facts";
 import { copyHome } from "./copy-home";
@@ -132,6 +133,11 @@ export function makeRun(
       },
       prepareHome: async (log, signal) => {
         if (req.homeMode === "kept") {
+          // The kept home must still be the folder it was: a link put in its place (or in the
+          // preview's folder's) would send the preview's data, and its removal, elsewhere.
+          if (!isRealFolder(previewDir) || !isRealFolder(home)) {
+            throw new Error("the kept home isn't a folder of the preview's own any more");
+          }
           const note = readHomeNote(previewDir);
           noteHome(previewDir, { mode: note?.mode ?? "empty", credentials: false, at });
           removeBuild(previewDir);

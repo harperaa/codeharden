@@ -35,6 +35,8 @@ export interface GitFacts {
    * nor one before it, so it isn't one the app would have shown. The start is refused.
    */
   baseRefused: boolean;
+  /** The worktree's `HEAD` names something other than a commit (a tag object, say). */
+  headNotCommit?: boolean;
 }
 
 /** Where the base is read: the project's repository as the app recorded it, never git config. */
@@ -245,6 +247,11 @@ export async function gitFacts(
   if (!own.sha) return unknown;
   if (!(await addSource(run, worktree))) return unknown;
   if (!(await fetchCommit(run, "src", own.sha, own.sha))) return unknown;
+  // The head must be a commit itself, not a tag (or anything else) that names one: what is
+  // shown is what is built.
+  const kind = await run(["cat-file", "-t", own.sha]);
+  if (kind.code !== 0 || kind.stdout.trim() !== "commit")
+    return { ...unknown, headNotCommit: true };
   const head = own.sha;
   const known = { ...unknown, branch: own.branch, head };
   if (!recorded) return known;

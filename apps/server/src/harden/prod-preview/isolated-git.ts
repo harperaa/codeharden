@@ -129,7 +129,7 @@ function removeStale(root: string): void {
 }
 
 /** A git call in one repository the server made; its result. */
-export type GitRun = (args: string[], timeoutMs?: number) => Promise<ExecResult>;
+export type GitRun = (args: string[], timeoutMs?: number, input?: string) => Promise<ExecResult>;
 
 /**
  * The most output a check's git call may give, per stream. Output that reaches it was cut off,
@@ -204,17 +204,29 @@ async function checkPath(
  * `signal`: cancels every call (a stop while the build folder is filled). `outputCap`: for tests
  * only, a smaller `OUTPUT_CAP`.
  */
-export async function openIsolatedGit(input: {
+export async function openIsolatedGit(input: IsolatedGitInput): Promise<IsolatedGit> {
+  const root = checksRoot(input.appHome);
+  removeStale(root);
+  const folder = mkdtempSync(join(root, "check-"));
+  try {
+    return await openIn(folder, input);
+  } catch (error) {
+    // The check's folder goes on every path that doesn't hand it on.
+    rmSync(folder, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+interface IsolatedGitInput {
   exec: GroupExec;
   appHome: string;
   token: string | null;
   env?: NodeJS.ProcessEnv;
   outputCap?: number;
   signal?: AbortSignal;
-}): Promise<IsolatedGit> {
-  const root = checksRoot(input.appHome);
-  removeStale(root);
-  const folder = mkdtempSync(join(root, "check-"));
+}
+
+async function openIn(folder: string, input: IsolatedGitInput): Promise<IsolatedGit> {
   chmodSync(folder, 0o700);
   const emptyConfig = join(folder, "empty.gitconfig");
   writeFileSync(emptyConfig, "", { mode: 0o600 });
@@ -222,10 +234,7 @@ export async function openIsolatedGit(input: {
   const base = input.env ?? process.env;
   const signal = input.signal;
   const path = await checkPath(input.exec, base, signal);
-  if (!path) {
-    rmSync(folder, { recursive: true, force: true });
-    throw new Error("git couldn't be found");
-  }
+  if (!path) throw new Error("git couldn't be found");
   const env = isolatedGitEnv({ ...base, PATH: path }, folder, emptyConfig, null);
   const withToken = input.token
     ? isolatedGitEnv({ ...base, PATH: path }, folder, emptyConfig, input.token)
@@ -235,12 +244,13 @@ export async function openIsolatedGit(input: {
   const signed = input.token ? [...plain, "-c", GITHUB_HELPER] : plain;
   const call =
     (settings: string[], callEnv: NodeJS.ProcessEnv) =>
-    async (args: string[], timeoutMs = CHECK_TIMEOUT_MS): Promise<ExecResult> => {
+    async (args: string[], timeoutMs = CHECK_TIMEOUT_MS, stdin?: string): Promise<ExecResult> => {
       const res = await input.exec("git", ["--no-replace-objects", ...settings, ...args], {
         timeoutMs,
         env: callEnv,
         maxOutput: cap,
         signal,
+        ...(stdin === undefined ? {} : { input: stdin }),
       });
       if (signal?.aborted) return { ...res, code: null, stdout: "", stderr: "cancelled" };
       // Cut off: what it would have said can't be told.
@@ -251,17 +261,17 @@ export async function openIsolatedGit(input: {
     };
   const runIn =
     (repo: string): GitRun =>
-    (args, timeoutMs) =>
-      call(plain, env)(["-C", repo, ...args], timeoutMs);
+    (args, timeoutMs, stdin) =>
+      call(plain, env)(["-C", repo, ...args], timeoutMs, stdin);
   const init = await call(plain, env)(["init", "-q", "--bare", dir], 30_000);
   if (init.code !== 0) {
-    rmSync(folder, { recursive: true, force: true });
     throw new Error(`git init: ${(init.stderr || init.stdout).trim().slice(0, 200)}`);
   }
   return {
     dir,
     scratch: runIn(dir),
-    github: (args, timeoutMs) => call(signed, withToken)(["-C", dir, ...args], timeoutMs),
+    github: (args, timeoutMs, stdin) =>
+      call(signed, withToken)(["-C", dir, ...args], timeoutMs, stdin),
     in: runIn,
     exec: (command, args, opts = {}) =>
       command === "git"

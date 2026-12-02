@@ -16,8 +16,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   commitRefusal,
   exportCommit,
+  MAX_MIGRATIONS,
   migrationHash,
   migrationsAtCommit,
+  parseBatch,
+  readBlobs,
   readFilesAtCommit,
   symlinkRefusal,
 } from "../src/harden/prod-preview/commit-facts";
@@ -26,10 +29,13 @@ import { gitFacts } from "../src/harden/prod-preview/git-facts";
 import { type GroupExec, groupExec } from "../src/harden/prod-preview/group-exec";
 import {
   CHECKS_DIR,
+  type GitRun,
   type IsolatedGit,
   openIsolatedGit,
 } from "../src/harden/prod-preview/isolated-git";
-import { runTool } from "../src/services/exec";
+
+/** The app's own exec for the previews' git (process groups, standard input). */
+const runTool = groupExec;
 
 /**
  * Prod preview's git against real repositories in temp folders (`./isolated-git`): every check
@@ -478,6 +484,81 @@ describe("a session whose repository is shallow", () => {
     expect(t.calls()).toBeLessThan(40);
     expect(t.started()).toBeGreaterThan(0);
     expect(t.started()).toBeLessThanOrEqual(t.calls() * 6);
+  });
+});
+
+describe("reading many files of a commit", () => {
+  const ok = (stdout = "") => ({
+    code: 0,
+    stdout,
+    stderr: "",
+    notFound: false,
+    timedOut: false,
+    path: "/usr/bin/git",
+  });
+
+  it("fetches and reads each object once, the ids on standard input", async () => {
+    const calls: Array<{ args: string[]; input?: string }> = [];
+    const a = "a".repeat(40);
+    const b = "b".repeat(40);
+    const run: GitRun = async (args, _timeout, input) => {
+      calls.push({ args, input });
+      if (args.includes("--batch")) return ok(`${a} blob 2\nhi\n${b} blob 3\nyo!\n`);
+      return ok();
+    };
+    const texts = await readBlobs(run, [a, b, a, b, a]);
+    expect(texts?.get(a)).toBe("hi");
+    expect(texts?.get(b)).toBe("yo!");
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call.input).toBe(`${a}\n${b}\n`);
+      expect(call.args.join(" ")).not.toContain(a);
+    }
+  });
+
+  it("can't be told when a batch answer doesn't fit what was asked", () => {
+    const a = "a".repeat(40);
+    expect(parseBatch(`${a} blob 2\nhi\n`, [a])?.get(a)).toBe("hi");
+    expect(parseBatch(`${a} missing\n`, [a])).toBeNull();
+    expect(parseBatch(`${a} blob 5\nhi\n`, [a])).toBeNull();
+    expect(parseBatch(`${a} blob 2\nhi\nextra`, [a])).toBeNull();
+    expect(parseBatch(`${"b".repeat(40)} blob 2\nhi\n`, [a])).toBeNull();
+  });
+
+  it("gives up on more migrations than the cap, before fetching any", async () => {
+    const calls: string[][] = [];
+    const entries = Array.from(
+      { length: MAX_MIGRATIONS + 1 },
+      (_, i) =>
+        `100644 blob ${i.toString(16).padStart(40, "0")}\tapps/server/drizzle/${String(i).padStart(6, "0")}_m/migration.sql\0`,
+    ).join("");
+    const run: GitRun = async (args) => {
+      calls.push(args);
+      return ok(args.includes("ls-tree") ? entries : "");
+    };
+    expect(await migrationsAtCommit(run, "c".repeat(40))).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("a command line too long to start", () => {
+  it("is a failed call, not an exception", async () => {
+    const args = Array.from({ length: 60_000 }, (_, i) => `${"x".repeat(60)}-${i}`);
+    const res = await groupExec("git", ["--version", ...args], { timeoutMs: 60_000 });
+    expect(res.code).toBeNull();
+  });
+});
+
+describe("a worktree whose HEAD is a tag", () => {
+  it("is refused in the dialog: the tag names a commit, but isn't one", async () => {
+    const { dir } = branches();
+    git(dir, "tag", "-a", "-m", "tag", "t1");
+    const tag = git(dir, "rev-parse", "t1");
+    // Git won't do it, but anything that writes the file can.
+    writeFileSync(join(dir, ".git", "HEAD"), `${tag}\n`);
+    const facts = await gitFacts(await isolated(), dir, null);
+    expect(facts.head).toBeNull();
+    expect(facts.headNotCommit).toBe(true);
   });
 });
 

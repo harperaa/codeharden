@@ -92,6 +92,8 @@ function fakeGit(
   /** The blocked calls, as they started, and those a cancel ended. */
   const blocked: string[][] = [];
   const cancelled: string[][] = [];
+  /** What each `cat-file --batch` was given on standard input. */
+  const batches: string[] = [];
   const blobPaths = new Map<string, string>();
   /** A file's id in the fake: the hash of its path, remembered so `cat-file` can read it. */
   const blobId = (path: string) => {
@@ -118,38 +120,44 @@ function fakeGit(
       const pinned = String(args.at(-2)).replace("^{commit}", "");
       return result("", (opts.ancestors ?? []).includes(pinned) ? 0 : 1);
     }
-    // The files a check reads: listed with their ids, then each read by its id.
+    // The files a check reads: listed with their ids, then read by their ids in one batch.
     if (args.includes("ls-tree") && args.includes("--full-tree")) {
       const sha = String(args[args.indexOf("--end-of-options") + 1]);
       if (sha !== head && sha !== HEAD) return result("", 128);
+      const entry = (p: string) => `100644 blob ${blobId(p)}\t${p}\0`;
+      if (args.includes("apps/server/drizzle")) {
+        const root = join(wt(), "apps", "server", "drizzle");
+        const names = existsSync(root) ? readdirSync(root) : [];
+        return result(names.map((n) => entry(`apps/server/drizzle/${n}/migration.sql`)).join(""));
+      }
       const paths = args
         .filter((a) => a.startsWith(":(literal)"))
         .map((a) => a.slice(":(literal)".length));
       return result(
         paths
           .filter((p) => existsSync(join(wt(), p)))
-          .map((p) => `100644 blob ${blobId(p)}\t${p}\0`)
+          .map(entry)
           .join(""),
       );
     }
-    const blob = args.indexOf("cat-file");
-    if (blob >= 0 && args[blob + 1] === "blob") {
-      const path = blobPaths.get(String(args[blob + 2]));
-      try {
-        return result(readFileSync(join(wt(), path ?? "\0"), "utf8"));
-      } catch {
-        return result("", 128);
+    if (args.includes("cat-file") && args.includes("--batch")) {
+      batches.push(options?.input ?? "");
+      let out = "";
+      for (const id of (options?.input ?? "").split("\n").filter(Boolean)) {
+        try {
+          const text = readFileSync(join(wt(), blobPaths.get(id) ?? "\0"));
+          out += `${id} blob ${text.length}\n${text.toString("utf8")}\n`;
+        } catch {
+          out += `${id} missing\n`;
+        }
       }
+      return result(out);
     }
+    if (args.includes("cat-file") && args.includes("-t")) return result("commit\n");
     if (args.includes("ls-tree") && args.includes("-z")) {
       return result(
         (opts.symlinks ?? []).map((p) => `120000 blob ${"e".repeat(40)}\t${p}\0`).join(""),
       );
-    }
-    if (args.includes("ls-tree")) {
-      const root = join(wt(), "apps", "server", "drizzle");
-      const names = existsSync(root) ? readdirSync(root) : [];
-      return result(names.map((n) => `apps/server/drizzle/${n}/migration.sql`).join("\n"));
     }
     if (args.includes("remote.origin.url")) return result(`${opts.origin ?? REPO_URL}\n`);
     if (args.includes("ls-remote")) {
@@ -164,7 +172,7 @@ function fakeGit(
     }
     return result("");
   };
-  return { exec, calls, envs, blocked, cancelled };
+  return { exec, calls, envs, blocked, cancelled, batches };
 }
 
 /** Scripted processes: install and build end at once (`buildCode`), start runs until stopped. */
@@ -999,5 +1007,105 @@ describe("what a start refuses", () => {
       setup({ env: { CODEDEN_HARDEN_PREVIEW_ID: "0123456789ab" } }).service.state("s1", false)
         .unavailable,
     ).toMatch(/itself a prod preview/);
+  });
+
+  it("decides who may have one before any git runs", async () => {
+    for (const over of [
+      { sandboxed: () => true },
+      { platform: "win32" as const },
+      { env: { CODEDEN_HARDEN_PREVIEW_ID: "0123456789ab" } },
+    ]) {
+      const { service, git, start } = setup(over);
+      const plan = await service.plan("s1", false);
+      expect(plan.refusal).not.toBeNull();
+      expect(plan.head).toBeNull();
+      await expect(service.start("s1", start, false)).rejects.toThrow();
+      expect(git.calls).toEqual([]);
+    }
+    const { service, git } = setup();
+    expect((await service.plan("s1", true)).refusal).toMatch(/computer running the app/);
+    expect(git.calls).toEqual([]);
+  });
+});
+
+describe("the polling of a session's state", () => {
+  it("answers at once when the worktree's package.json is a named pipe", () => {
+    const { service, wt } = setup();
+    rmSync(join(wt, "package.json"));
+    execFileSync("mkfifo", [join(wt, "package.json")]);
+    // A plain read of it would wait for a writer forever, on the server's own thread.
+    const state = service.state("s1", false);
+    expect(state.unavailable).toMatch(/isn't a checkout of this app's own repository/);
+  });
+});
+
+describe("the dialog's checks", () => {
+  const blocksHead = (args: string[]) => args.some((a) => a.startsWith("--upload-pack="));
+
+  it("run at most two at once, and the others wait their turn", async () => {
+    const { service, git, appHome } = setup({ blocks: blocksHead });
+    const dropped = [new AbortController(), new AbortController(), new AbortController()];
+    const plans = dropped.map((c) => service.plan("s1", false, c.signal).catch((e) => e));
+    await vi.waitFor(() => expect(git.blocked).toHaveLength(2));
+    // The third waits for a slot: its git hasn't started.
+    expect(git.calls.filter(blocksHead)).toHaveLength(2);
+    dropped[0]?.abort();
+    await vi.waitFor(() => expect(git.blocked).toHaveLength(3));
+    dropped[1]?.abort();
+    dropped[2]?.abort();
+    const answers = await Promise.all(plans);
+    for (const answer of answers) expect(String(answer)).toMatch(/cancelled/);
+    // Every check's scratch repository is gone.
+    expect(readdirSync(join(appHome, "harden-prod-preview-checks"))).toEqual([]);
+  });
+
+  it("end when the app quits", async () => {
+    const { service, git, appHome } = setup({ blocks: blocksHead });
+    const plan = service.plan("s1", false).catch((e) => e);
+    await vi.waitFor(() => expect(git.blocked).toHaveLength(1));
+    await service.quitAll();
+    expect(String(await plan)).toMatch(/cancelled/);
+    expect(git.cancelled).toHaveLength(1);
+    expect(readdirSync(join(appHome, "harden-prod-preview-checks"))).toEqual([]);
+  });
+
+  it("refuse a head that isn't a commit, in the dialog", async () => {
+    const { service, git } = setup();
+    const exec = git.exec;
+    const tagged = setup({
+      exec: async (command, args, options) =>
+        args.includes("cat-file") && args.includes("-t")
+          ? { ...(await exec(command, args, options)), stdout: "tag\n" }
+          : exec(command, args, options),
+    });
+    expect((await tagged.service.plan("s1", false)).refusal).toMatch(/other than a commit/);
+    expect((await service.plan("s1", false)).refusal).toBeNull();
+  });
+
+  it("read the commit's files and its migrations in one batch each, the ids on standard input", async () => {
+    const { service, git, wt } = setup();
+    mkdirSync(join(wt, "apps", "server", "drizzle", "0002_second"), { recursive: true });
+    writeFileSync(join(wt, "apps", "server", "drizzle", "0002_second", "migration.sql"), "");
+    await service.plan("s1", false);
+    expect(git.calls.filter((a) => a.includes("--batch"))).toHaveLength(2);
+    expect(git.batches.map((b) => b.split("\n").filter(Boolean).length).sort()).toEqual([2, 3]);
+    // The files' ids are fetched from the list on standard input, never named on a command line.
+    const fetches = git.calls.filter((a) => a.includes("fetch") && a.includes("--stdin"));
+    expect(fetches).toHaveLength(2);
+    for (const args of fetches) expect(args.at(-1)).toBe("src");
+  });
+});
+
+describe("a kept home", () => {
+  it("isn't offered, or started, when its home folder has become a link", async () => {
+    const { service, appHome, start } = setup();
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    await service.stop("s1", false, false);
+    const home = dataDir(prodPreviewHome(appHome, "s1"));
+    rmSync(home, { recursive: true });
+    symlinkSync(temp(), home);
+    expect((await service.plan("s1", false)).kept.available).toBe(false);
+    await expect(service.start("s1", { ...start, homeMode: "kept" }, false)).rejects.toThrow();
   });
 });

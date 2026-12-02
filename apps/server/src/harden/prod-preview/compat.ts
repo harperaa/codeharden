@@ -1,8 +1,9 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import type { ProdPreviewMigrations } from "@codeden/contracts";
+import { isRegularFile, readPlainFile } from "../../services/harden/plain-file";
 import { type MigrationEntry, migrationHash } from "./commit-facts";
 
 /**
@@ -68,18 +69,26 @@ export function compareMigrations(
   };
 }
 
-/** The migrations of a checkout (`apps/server/drizzle/<name>/migration.sql`), sorted. */
+/**
+ * The migrations of a checkout on disk (`apps/server/drizzle/<name>/migration.sql`), sorted; null
+ * when one can't be read. Each is read only as a plain file (`readPlainFile`). The app's checks
+ * read a commit's migrations through git instead (`migrationsAtCommit`); this is the tests' view
+ * of this repository.
+ */
 export function branchMigrations(worktree: string): MigrationEntry[] | null {
   const dir = join(worktree, "apps", "server", "drizzle");
   try {
-    return readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && existsSync(join(dir, e.name, "migration.sql")))
+    const names = readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && isRegularFile(join(dir, e.name, "migration.sql")))
       .map((e) => e.name)
-      .sort()
-      .map((name) => ({
-        name,
-        hash: migrationHash(readFileSync(join(dir, name, "migration.sql")).toString()),
-      }));
+      .sort();
+    const entries: MigrationEntry[] = [];
+    for (const name of names) {
+      const text = readPlainFile(join(dir, name, "migration.sql"));
+      if (text === null) return null;
+      entries.push({ name, hash: migrationHash(text) });
+    }
+    return entries;
   } catch {
     return null;
   }

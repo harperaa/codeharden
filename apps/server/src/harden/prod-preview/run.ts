@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   HealthResponse,
@@ -11,7 +10,7 @@ import {
   stripTerminalCodes,
 } from "@codeden/contracts";
 import type { PreviewProcess, SpawnPreview } from "@codeden/providers";
-import { livePid } from "./home";
+import { livePid, previewToken } from "./home";
 
 /**
  * One prod preview (`docs/codeharden-prod-preview.md`): the home step, then install, build and
@@ -141,12 +140,7 @@ export class ProdPreviewRun {
 
   /** The install token of the preview's home, for its link and its shutdown. */
   token(): string | null {
-    try {
-      const token = readFileSync(join(this.spec.home, "install-token"), "utf8").trim();
-      return token || null;
-    } catch {
-      return null;
-    }
+    return previewToken(this.spec.home);
   }
 
   private step(name: ProdPreviewStepName): ProdPreviewStep {

@@ -18,6 +18,11 @@ import {
 export interface GroupExecOptions extends ExecOptions {
   /** Cancels the call: its whole group is ended, and it resolves as failed. */
   signal?: AbortSignal;
+  /**
+   * Written to the call's standard input, which is then closed (none when absent). Long lists
+   * (object ids, refspecs) go here, never on the command line, which has a size limit.
+   */
+  input?: string;
 }
 
 /** An `Exec` that can be cancelled; any `Exec` is one (it ignores the signal). */
@@ -39,7 +44,7 @@ function killGroup(pgid: number | undefined): void {
 
 export const groupExec: GroupExec = (command, args, opts = {}) => {
   // Prod preview is refused on Windows; there the shared helper is used as it is.
-  if (process.platform === "win32") return runTool(command, args, opts);
+  if (process.platform === "win32" && opts.input === undefined) return runTool(command, args, opts);
   const env = mergeEnv(process.env, opts.env);
   const resolved = resolveTool(command, env);
   const empty = { stdout: "", stderr: "", timedOut: false };
@@ -60,18 +65,26 @@ export const groupExec: GroupExec = (command, args, opts = {}) => {
     let stderr = "";
     let timedOut = false;
     let settled = false;
-    const child = spawn(resolved, args, {
-      cwd: opts.cwd,
-      env: mergeEnv(env, {
-        NO_COLOR: "1",
-        FORCE_COLOR: "0",
-        GIT_TERMINAL_PROMPT: "0",
-        GCM_INTERACTIVE: "never",
-      }),
-      // A process group of its own, led by the child: `killGroup` ends all of it.
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(resolved, args, {
+        cwd: opts.cwd,
+        env: mergeEnv(env, {
+          NO_COLOR: "1",
+          FORCE_COLOR: "0",
+          GIT_TERMINAL_PROMPT: "0",
+          GCM_INTERACTIVE: "never",
+        }),
+        // A process group of its own, led by the child: `killGroup` ends all of it.
+        detached: process.platform !== "win32",
+        stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      });
+    } catch (error) {
+      // It couldn't be started at all (too long a command line, say): a failed call.
+      const message = error instanceof Error ? error.message : String(error);
+      resolve({ ...empty, stderr: message, code: null, notFound: false, path: resolved });
+      return;
+    }
     const pgid = child.pid;
     const finish = (code: number | null) => {
       if (settled) return;
@@ -100,8 +113,13 @@ export const groupExec: GroupExec = (command, args, opts = {}) => {
         finish(null);
       }
     };
-    child.stdout.setEncoding("utf8").on("data", take("out"));
-    child.stderr.setEncoding("utf8").on("data", take("err"));
+    child.stdout?.setEncoding("utf8").on("data", take("out"));
+    child.stderr?.setEncoding("utf8").on("data", take("err"));
+    if (opts.input !== undefined && child.stdin) {
+      // A call that ends before reading all of it: its answer (or failure) says what happened.
+      child.stdin.on("error", () => undefined);
+      child.stdin.end(opts.input);
+    }
     child.on("error", (error) => {
       stderr += error.message;
       finish(null);

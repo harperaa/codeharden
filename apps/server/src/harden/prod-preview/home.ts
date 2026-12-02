@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import {
@@ -7,7 +7,8 @@ import {
   UPSTREAM_HOME_DIRNAME,
 } from "@codeden/contracts";
 import { z } from "zod";
-import { readJsonFile, writeJsonFile } from "../../json-file";
+import { writeJsonFile } from "../../json-file";
+import { isRealFolder, readPlainFile, readPlainJson } from "../../services/harden/plain-file";
 
 /**
  * Where prod previews keep their homes (`docs/codeharden-prod-preview.md`, "Homes"): in a folder
@@ -131,8 +132,9 @@ export function removeBuild(previewDir: string): void {
 
 /** How the home in `previewDir` was made, or null when there is none to reuse. */
 export function readHomeNote(previewDir: string): HomeNote | null {
-  if (!existsSync(dataDir(previewDir))) return null;
-  const parsed = HomeNote.safeParse(readJsonFile(join(previewDir, NOTE)));
+  // A home is offered only when it is a folder (a link in its place isn't one).
+  if (!isRealFolder(dataDir(previewDir))) return null;
+  const parsed = HomeNote.safeParse(readPlainJson(join(previewDir, NOTE), PREVIEW_FILE_MAX_BYTES));
   return parsed.success ? parsed.data : null;
 }
 
@@ -174,12 +176,23 @@ export function removeHome(previewDir: string): void {
 
 /** The live pid a home's lock file names (`server.json`, `runner/runner.json`), or null. */
 export function livePid(file: string, alive: (pid: number) => boolean): number | null {
-  try {
-    const pid = (JSON.parse(readFileSync(file, "utf8")) as { pid?: unknown }).pid;
-    return typeof pid === "number" && Number.isInteger(pid) && pid > 0 && alive(pid) ? pid : null;
-  } catch {
-    return null;
-  }
+  // Written by the built branch's code: read only as a small plain file.
+  const lock = readPlainJson(file, PREVIEW_FILE_MAX_BYTES) as { pid?: unknown } | null;
+  const pid = lock?.pid;
+  return typeof pid === "number" && Number.isInteger(pid) && pid > 0 && alive(pid) ? pid : null;
+}
+
+/**
+ * The most of one of a preview's own small files (its lock files, its install token, the note
+ * beside its home) that is read. The preview runs the branch's code, which can put anything in
+ * its folder, so these are read only as plain files (`readPlainFile`).
+ */
+export const PREVIEW_FILE_MAX_BYTES = 64 * 1024;
+
+/** The preview's install token in `home`, or null. */
+export function previewToken(home: string): string | null {
+  const token = readPlainFile(join(home, "install-token"), PREVIEW_FILE_MAX_BYTES)?.trim();
+  return token || null;
 }
 
 /** A process is there (signal 0). */

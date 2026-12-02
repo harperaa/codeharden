@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 import {
   type DevPreviewRecommended,
   type DevPreviewSuggestion,
@@ -89,7 +88,8 @@ const RUNNERS: [lockfile: string, command: string, prepare: string][] = [
 export function suggestDevCommand(projectPath: string): DevPreviewSuggestion | null {
   const dev = (rootPackage(projectPath)?.scripts as Record<string, unknown> | undefined)?.dev;
   if (typeof dev !== "string" || !dev.trim()) return null;
-  const runner = RUNNERS.find(([lockfile]) => existsSync(join(projectPath, lockfile)));
+  // Only whether each is a plain file (`lstat`): nothing is opened.
+  const runner = RUNNERS.find(([lockfile]) => isPlainFile(projectPath, lockfile));
   return {
     command: runner?.[1] ?? "npm run dev",
     prepareCommand: runner?.[2] ?? null,

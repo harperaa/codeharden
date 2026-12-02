@@ -82,6 +82,12 @@ export interface ProdPreviewDeps extends MakeRunDeps {
   copyAvailable?: boolean;
 }
 
+/**
+ * The most checks (a dialog's or a start's git) running at once; more wait their turn. Each has
+ * its own scratch repository and a few git processes.
+ */
+const MAX_CHECKS = 2;
+
 /** The facts a start decides on, read before the start waits its turn. */
 type Facts = Awaited<ReturnType<ProdPreviewService["facts"]>>;
 
@@ -97,6 +103,11 @@ export class ProdPreviewService {
   private queue: Promise<unknown> = Promise.resolve();
   /** The checks of starts still under way, by session: a stop of that session ends them. */
   private readonly checking = new Map<string, Set<AbortController>>();
+  /** Aborted when the app quits: every check under way ends. */
+  private readonly closing = new AbortController();
+  /** Checks running now, and those waiting for a slot (`MAX_CHECKS`). */
+  private running = 0;
+  private readonly waiting: Array<() => void> = [];
   /** The sweep of leftovers; no start before it has finished. */
   private readonly ready: Promise<unknown>;
 
@@ -214,7 +225,9 @@ export class ProdPreviewService {
       git = await gitFacts(isolated, repo, recorded, pinnedBase);
       commit = git.head
         ? await commitRefusal(isolated.scratch, git.head)
-        : "The session's head commit couldn't be read.";
+        : git.headNotCommit
+          ? "The session's HEAD names something other than a commit (a tag, say), so there is no commit to build."
+          : "The session's head commit couldn't be read.";
       branchMigrations = git.head ? await migrationsAtCommit(isolated.scratch, git.head) : null;
     } finally {
       isolated.dispose();
@@ -313,11 +326,23 @@ export class ProdPreviewService {
     return null;
   }
 
-  async plan(sessionId: string, remote: boolean): Promise<ProdPreviewPlan> {
+  /**
+   * What the dialog shows. Who may have a preview here (this computer, the platform, a session of
+   * its own on this computer) is decided first, before any git runs; the checks then run under
+   * `signal` (the dialog's request: dropped, they end) and the service's own (the app quitting).
+   */
+  async plan(sessionId: string, remote: boolean, signal?: AbortSignal): Promise<ProdPreviewPlan> {
     const session = this.deps.session(sessionId);
     if (!session) throw notFound("No such session");
-    const { git, options, previewDir, commit, repositoryChanged, first } =
-      await this.facts(session);
+    const early =
+      this.refusal(sessionId, remote) ??
+      (this.runs.get(sessionId)?.active ? "It is running already." : null);
+    if (early) return this.refusedPlan(session, early);
+    const { git, options, previewDir, commit, repositoryChanged, first } = await this.checked(
+      session,
+      null,
+      signal,
+    );
     const refusal =
       this.refusal(sessionId, remote) ??
       (this.runs.get(sessionId)?.active ? "It is running already." : null) ??
@@ -353,10 +378,75 @@ export class ProdPreviewService {
     };
   }
 
+  /** The dialog's answer when no preview may be started here: the reason, and nothing read. */
+  private refusedPlan(session: Session, refusal: string): ProdPreviewPlan {
+    const no = { available: false, reason: refusal, notes: [] };
+    return {
+      sessionId: session.id,
+      refusal,
+      commands: [
+        { name: "install", command: PROD_PREVIEW_COMMANDS.install },
+        { name: "build", command: PROD_PREVIEW_COMMANDS.build },
+        { name: "start", command: PROD_PREVIEW_COMMANDS.start },
+      ],
+      cwd: session.worktreePath ?? "",
+      branch: null,
+      head: null,
+      defaultBranch: null,
+      baseCommit: null,
+      baseFrom: null,
+      baseRepository: null,
+      originMismatch: false,
+      repositoryChanged: false,
+      projectId: session.projectId ?? null,
+      firstRepository: null,
+      changedFiles: null,
+      protectedChanged: null,
+      port: null,
+      home: dataDir(this.previewDir(session.id)),
+      migrations: "unknown",
+      empty: no,
+      copy: no,
+      kept: no,
+      credentials: no,
+    };
+  }
+
+  /**
+   * `facts`, at most `MAX_CHECKS` at once (more wait their turn), ended when `signal` or the
+   * service's own signal (the app quitting) is aborted: every git call it started ends with it,
+   * and it throws instead of answering. Its scratch repository is removed on every path.
+   */
+  private async checked(session: Session, pinnedBase: string | null, signal?: AbortSignal) {
+    const ended = signal ? AbortSignal.any([signal, this.closing.signal]) : this.closing.signal;
+    await this.slot(ended);
+    try {
+      const facts = await this.facts(session, pinnedBase, ended);
+      if (ended.aborted) throw conflict("The check was cancelled.", "prod_preview_cancelled");
+      return facts;
+    } finally {
+      this.running--;
+      for (const wake of this.waiting.splice(0)) wake();
+    }
+  }
+
+  /** Wait for a free check slot; throws when `signal` is aborted first. */
+  private async slot(signal: AbortSignal): Promise<void> {
+    while (this.running >= MAX_CHECKS && !signal.aborted) {
+      await new Promise<void>((resolve) => {
+        this.waiting.push(resolve);
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    }
+    if (signal.aborted) throw conflict("The check was cancelled.", "prod_preview_cancelled");
+    this.running++;
+  }
+
   async start(
     sessionId: string,
     req: StartProdPreviewRequest,
     remote: boolean,
+    signal?: AbortSignal,
   ): Promise<ProdPreviewState> {
     if (remote) {
       throw forbidden(
@@ -369,6 +459,9 @@ export class ProdPreviewService {
     await this.ready;
     const session = this.deps.session(sessionId);
     if (!session) throw notFound("No such session");
+    // Who may start one is decided before any git runs (and again when its turn comes).
+    const refusal = this.refusal(sessionId, remote);
+    if (refusal) throw conflict(refusal, "prod_preview_unavailable");
     // Read before the start waits its turn, so a slow check never holds up a stop; a stop of
     // this session meanwhile ends the check's git and drops the start.
     const checking = new AbortController();
@@ -377,7 +470,13 @@ export class ProdPreviewService {
     this.checking.set(sessionId, checks);
     let facts: Facts;
     try {
-      facts = await this.facts(session, req.baseCommit, checking.signal);
+      const ended = signal ? AbortSignal.any([signal, checking.signal]) : checking.signal;
+      facts = await this.checked(session, req.baseCommit, ended);
+    } catch (error) {
+      if (checking.signal.aborted) {
+        throw conflict("It was stopped while it was being checked.", "prod_preview_stopped");
+      }
+      throw error;
     } finally {
       checks.delete(checking);
       if (checks.size === 0 && this.checking.get(sessionId) === checks) {
@@ -549,6 +648,7 @@ export class ProdPreviewService {
 
   /** The app is closing: every preview is asked to shut down, then ended; credential homes go. */
   async quitAll(): Promise<void> {
+    this.closing.abort();
     for (const checks of this.checking.values()) for (const c of checks) c.abort();
     this.checking.clear();
     await Promise.all(

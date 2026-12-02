@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   HARDEN_PREVIEW_ID_ENV,
@@ -6,7 +5,8 @@ import {
   PROD_PREVIEW_MAX,
   type Session,
 } from "@codeden/contracts";
-import { isHardenWorkspace } from "../../services/harden/checkout";
+import { isHardenWorkspace, isPlainFile } from "../../services/harden/checkout";
+import { isRealFolder } from "../../services/harden/plain-file";
 
 /**
  * Who may start a prod preview, and who may give it the stored credentials
@@ -52,10 +52,12 @@ export function startRefusal(input: {
   if (session?.role !== "agent") return REFUSALS.notAgent;
   if (input.sandboxed) return REFUSALS.sandboxed;
   if (!session.worktreePath) return REFUSALS.noWorktree;
-  if (!existsSync(session.worktreePath)) return REFUSALS.worktreeGone;
+  // Only facts of the folder's entries (`lstat`), and `package.json` read only as a plain file
+  // (`services/harden/checkout.ts`): nothing in the worktree can make this wait.
+  if (!isRealFolder(session.worktreePath)) return REFUSALS.worktreeGone;
   if (
     !isHardenWorkspace(session.worktreePath) ||
-    !existsSync(join(session.worktreePath, "apps", "cli", "package.json"))
+    !isPlainFile(session.worktreePath, join("apps", "cli", "package.json"))
   ) {
     return REFUSALS.notWorkspace;
   }

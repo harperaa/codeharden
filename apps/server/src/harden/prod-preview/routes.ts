@@ -139,11 +139,19 @@ export function hardenProdPreviewRoutes(s: AppServices) {
       c.json<ProdPreviewState>(pp().state(c.req.param("id"), isRemoteRequest(c))),
     )
     .get("/sessions/:id/plan", async (c) =>
-      c.json<ProdPreviewPlan>(await pp().plan(c.req.param("id"), isRemoteRequest(c))),
+      c.json<ProdPreviewPlan>(
+        // A dialog that is closed before the answer ends its checks.
+        await pp().plan(c.req.param("id"), isRemoteRequest(c), c.req.raw.signal),
+      ),
     )
     .post("/sessions/:id/start", jsonBody(StartProdPreviewRequest), async (c) =>
       c.json<ProdPreviewState>(
-        await pp().start(c.req.param("id"), c.req.valid("json"), isRemoteRequest(c)),
+        await pp().start(
+          c.req.param("id"),
+          c.req.valid("json"),
+          isRemoteRequest(c),
+          c.req.raw.signal,
+        ),
       ),
     )
     .post("/sessions/:id/stop", jsonBody(StopProdPreviewRequest), async (c) =>

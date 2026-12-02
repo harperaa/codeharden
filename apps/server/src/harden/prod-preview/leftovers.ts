@@ -1,9 +1,12 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { readPlainJson } from "../../services/harden/plain-file";
 import {
   dataDir,
   livePid,
+  PREVIEW_FILE_MAX_BYTES,
   previewRootRefusal,
+  previewToken,
   prodPreviewRoot,
   readHomeNote,
   removeHome,
@@ -67,11 +70,12 @@ export async function sweepLeftovers(deps: {
     const home = dataDir(dir);
     if (livePid(join(home, "server.json"), deps.alive)) {
       try {
-        const lock = JSON.parse(readFileSync(join(home, "server.json"), "utf8")) as {
+        // Written by the built branch's code: read only as small plain files.
+        const lock = readPlainJson(join(home, "server.json"), PREVIEW_FILE_MAX_BYTES) as {
           port?: unknown;
-        };
-        const token = readFileSync(join(home, "install-token"), "utf8").trim();
-        if (typeof lock.port === "number" && token) {
+        } | null;
+        const token = previewToken(home);
+        if (typeof lock?.port === "number" && token) {
           await deps.fetch(`http://127.0.0.1:${lock.port}/api/shutdown`, {
             method: "POST",
             headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

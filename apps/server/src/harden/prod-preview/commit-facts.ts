@@ -20,19 +20,82 @@ const SHA = /^[0-9a-f]{40}$/;
 
 const OID = /^[0-9a-f]{40}$/;
 
+/** The most files `readFilesAtCommit` names at once (they go on the command line as pathspecs). */
+const MAX_NAMED_FILES = 16;
+
+/** The most migrations a commit may have for them to be read; past it, they can't be told. */
+export const MAX_MIGRATIONS = 2_000;
+
+/** One entry of `ls-tree -z`: its type, object id and path. */
+function treeEntries(stdout: string): Array<{ type: string; oid: string; path: string }> {
+  const entries: Array<{ type: string; oid: string; path: string }> = [];
+  for (const entry of stdout.split("\0")) {
+    const tab = entry.indexOf("\t");
+    if (tab < 0) continue;
+    const [, type, oid] = entry.slice(0, tab).split(" ");
+    if (type && oid && OID.test(oid)) entries.push({ type, oid, path: entry.slice(tab + 1) });
+  }
+  return entries;
+}
+
+/**
+ * `cat-file --batch` output for `ids`, in that order: each object's text by its id, or null when
+ * the output isn't exactly one blob per id (a missing one, another type, a size that doesn't fit).
+ */
+export function parseBatch(stdout: string, ids: readonly string[]): Map<string, string> | null {
+  const bytes = Buffer.from(stdout, "utf8");
+  const texts = new Map<string, string>();
+  let at = 0;
+  for (const id of ids) {
+    const newline = bytes.indexOf(0x0a, at);
+    if (newline < 0) return null;
+    const header = /^([0-9a-f]{40}) blob (\d+)$/.exec(bytes.subarray(at, newline).toString("utf8"));
+    if (!header || header[1] !== id) return null;
+    const start = newline + 1;
+    const end = start + Number(header[2]);
+    if (end >= bytes.length || bytes[end] !== 0x0a) return null;
+    texts.set(id, bytes.subarray(start, end).toString("utf8"));
+    at = end + 1;
+  }
+  return at === bytes.length ? texts : null;
+}
+
+/**
+ * The contents of the blobs `oids` (duplicates read once), by id, or null when any couldn't be
+ * read. The check's repository holds commits and trees only, so they are fetched from the remote
+ * `src` (the session's worktree) by their ids in one call and read in one `cat-file --batch`, the
+ * ids on standard input, never on the command line. Git never fetches a missing object by itself
+ * here (`GIT_NO_LAZY_FETCH`), so an object the source lacks is a failure, not a fetch that starts
+ * another.
+ */
+export async function readBlobs(
+  git: GitRun,
+  oids: readonly string[],
+): Promise<Map<string, string> | null> {
+  const ids = [...new Set(oids)];
+  if (ids.length === 0) return new Map();
+  if (!ids.every((id) => OID.test(id))) return null;
+  const list = `${ids.join("\n")}\n`;
+  const fetched = await git(
+    ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--stdin", "src"],
+    undefined,
+    list,
+  );
+  if (fetched.code !== 0) return null;
+  const batch = await git(["cat-file", "--batch"], undefined, list);
+  return batch.code === 0 ? parseBatch(batch.stdout, ids) : null;
+}
+
 /**
  * The text of each of `paths` at `sha` (null for one that isn't there), or null when they couldn't
- * be read. The check's repository holds commits and trees only, so the files' contents are fetched
- * from the remote `src` (the session's worktree) by their ids, named one by one: git never fetches
- * a missing object by itself here (`GIT_NO_LAZY_FETCH`), so an object the source lacks is a
- * failure, not a fetch that starts another.
+ * be read. For a few named files only (`MAX_NAMED_FILES`); the contents come through `readBlobs`.
  */
 export async function readFilesAtCommit(
   git: GitRun,
   sha: string,
   paths: string[],
 ): Promise<Map<string, string | null> | null> {
-  if (!SHA.test(sha)) return null;
+  if (!SHA.test(sha) || paths.length > MAX_NAMED_FILES) return null;
   const found = new Map<string, string | null>(paths.map((p) => [p, null]));
   if (paths.length === 0) return found;
   const listed = await git([
@@ -45,29 +108,13 @@ export async function readFilesAtCommit(
     ...paths.map((p) => `:(literal)${p}`),
   ]);
   if (listed.code !== 0) return null;
-  const blobs: Array<{ path: string; oid: string }> = [];
-  for (const entry of listed.stdout.split("\0")) {
-    const tab = entry.indexOf("\t");
-    if (tab < 0) continue;
-    const [, type, oid] = entry.slice(0, tab).split(" ");
-    const path = entry.slice(tab + 1);
-    if (type === "blob" && oid && OID.test(oid) && found.has(path)) blobs.push({ path, oid });
-  }
-  if (blobs.length === 0) return found;
-  const fetched = await git([
-    "fetch",
-    "--quiet",
-    "--no-tags",
-    "--no-write-fetch-head",
-    "src",
-    ...new Set(blobs.map((b) => b.oid)),
-  ]);
-  if (fetched.code !== 0) return null;
-  for (const blob of blobs) {
-    const text = await git(["cat-file", "blob", blob.oid]);
-    if (text.code !== 0) return null;
-    found.set(blob.path, text.stdout);
-  }
+  const blobs = treeEntries(listed.stdout).filter((e) => e.type === "blob" && found.has(e.path));
+  const texts = await readBlobs(
+    git,
+    blobs.map((b) => b.oid),
+  );
+  if (!texts) return null;
+  for (const blob of blobs) found.set(blob.path, texts.get(blob.oid) ?? null);
   return found;
 }
 
@@ -127,27 +174,38 @@ export interface MigrationEntry {
 /**
  * The migrations at `sha` (`apps/server/drizzle/<name>/migration.sql`), sorted by name, each with
  * the hash Drizzle records when it applies one (the SHA-256 of the file's text), so a migration
- * changed under the same name doesn't pass for the one your database had.
+ * changed under the same name doesn't pass for the one your database had. Listed with their ids
+ * in one `ls-tree`, read in one `readBlobs` (each id once); null when they can't be read or there
+ * are more than `MAX_MIGRATIONS`.
  */
 export async function migrationsAtCommit(
   git: GitRun,
   sha: string,
 ): Promise<MigrationEntry[] | null> {
   if (!SHA.test(sha)) return null;
-  const res = await git(["ls-tree", "-r", "--name-only", sha, "--", "apps/server/drizzle"]);
+  const res = await git([
+    "ls-tree",
+    "-r",
+    "-z",
+    "--full-tree",
+    "--end-of-options",
+    sha,
+    "--",
+    "apps/server/drizzle",
+  ]);
   if (res.code !== 0) return null;
-  const names = res.stdout
-    .split("\n")
-    .map((line) => /^apps\/server\/drizzle\/([^/]+)\/migration\.sql$/.exec(line.trim())?.[1])
-    .filter((n): n is string => Boolean(n));
-  const sorted = [...new Set(names)].sort();
-  const path = (name: string) => `apps/server/drizzle/${name}/migration.sql`;
-  const files = await readFilesAtCommit(git, sha, sorted.map(path));
-  if (!files) return null;
+  const found = new Map<string, string>();
+  for (const entry of treeEntries(res.stdout)) {
+    const name = /^apps\/server\/drizzle\/([^/]+)\/migration\.sql$/.exec(entry.path)?.[1];
+    if (name && entry.type === "blob") found.set(name, entry.oid);
+  }
+  if (found.size > MAX_MIGRATIONS) return null;
+  const texts = await readBlobs(git, [...found.values()]);
+  if (!texts) return null;
   const entries: MigrationEntry[] = [];
-  for (const name of sorted) {
-    const text = files.get(path(name)) ?? null;
-    if (text === null) return null;
+  for (const name of [...found.keys()].sort()) {
+    const text = texts.get(found.get(name) ?? "");
+    if (text === undefined) return null;
     entries.push({ name, hash: migrationHash(text) });
   }
   return entries;
