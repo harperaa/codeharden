@@ -3,6 +3,7 @@ import {
   type ProdPreviewList,
   type ProdPreviewLog,
   type ProdPreviewPlan,
+  ProdPreviewSettings,
   type ProdPreviewState,
   StartProdPreviewRequest,
   StopProdPreviewRequest,
@@ -12,14 +13,26 @@ import { Hono } from "hono";
 import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
+import { forbidden } from "../../services/errors";
 import { runTool } from "../../services/exec";
 import { isRemoteRunner } from "../../services/runner-port";
 import { processAlive } from "./home";
 import { sweepLeftovers } from "./leftovers";
 import { type ProdPreviewDeps, ProdPreviewService } from "./service";
+import { ProdPreviewSettingsStore } from "./settings";
 
 /** One service per running app, made on first use; test seams through `overrides`. */
 const services = new WeakMap<AppServices, ProdPreviewService>();
+const settingsStores = new WeakMap<AppServices, ProdPreviewSettingsStore>();
+
+function settingsOf(s: AppServices): ProdPreviewSettingsStore {
+  let store = settingsStores.get(s);
+  if (!store) {
+    store = new ProdPreviewSettingsStore(s.paths.home);
+    settingsStores.set(s, store);
+  }
+  return store;
+}
 
 export function prodPreviewOf(
   s: AppServices,
@@ -29,6 +42,7 @@ export function prodPreviewOf(
   if (!service) {
     service = new ProdPreviewService({
       appHome: s.paths.home,
+      settings: settingsOf(s),
       exec: runTool,
       session: (id) => s.sessionRepo.find(id)?.session,
       project: (id) => s.projects.get(id),
@@ -73,6 +87,13 @@ export function hardenProdPreviewRoutes(s: AppServices) {
   timer.unref?.();
   return new Hono()
     .get("/", (c) => c.json<ProdPreviewList>(pp().list(isRemoteRequest(c))))
+    .get("/settings", (c) => c.json<ProdPreviewSettings>(settingsOf(s).get()))
+    .put("/settings", jsonBody(ProdPreviewSettings), (c) => {
+      if (isRemoteRequest(c)) {
+        throw forbidden("This is set on the computer running the app.", "this_computer_only");
+      }
+      return c.json<ProdPreviewSettings>(settingsOf(s).set(c.req.valid("json")));
+    })
     .get("/sessions/:id", (c) =>
       c.json<ProdPreviewState>(pp().state(c.req.param("id"), isRemoteRequest(c))),
     )

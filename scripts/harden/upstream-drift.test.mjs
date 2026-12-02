@@ -376,7 +376,7 @@ const CALL_SITES = [
   ["apps/server/src/services/harden/pm-guidance.ts", "the guidance itself, on unless Report everything is chosen", "PM_DECISION_GUIDANCE", "ORCHESTRATOR_DECISION_GUIDANCE", "withDecisionGuidance", /if \(style !== "resolve"\) return null;/],
   ["apps/web/src/components/settings/sections-core.tsx", "the Decision style section in Settings › General", /<DecisionStyleSettingsSection \/>/],
   // --- the sandbox in Docker: one Docker is shared by every product on the machine
-  ["apps/server/src/execution/docker/args.ts", "the sandbox image's name and the labels on images, containers and volumes", /`\$\{HARDEN_APP_SLUG\}-runner:\$\{version\}`/, /install: `\$\{HARDEN_APP_SLUG\}\.install`/, /build: `\$\{HARDEN_APP_SLUG\}\.build`/],
+  ["apps/server/src/execution/docker/args.ts", "the sandbox image's name (a prod preview's with a tag of its own, so it never replaces the installed app's) and the labels on images, containers and volumes", /`\$\{HARDEN_APP_SLUG\}-runner:\$\{hardenRunnerImageTag\(version\)\}`/, /install: `\$\{HARDEN_APP_SLUG\}\.install`/, /build: `\$\{HARDEN_APP_SLUG\}\.build`/],
   ["apps/server/src/execution/docker/backend.ts", "the names of sandbox containers (and through them their volumes)", /`\$\{HARDEN_APP_SLUG\}-\$\{recordId\}`/],
   // --- self-update: only the channel's package, only the fork's releases
   ["apps/server/src/services/updates/app-dir.ts", "the package self-update installs and may run", /PACKAGE_NAME = HARDEN_PACKAGE_NAME/, /pkg\.name !== PACKAGE_NAME/],
@@ -598,8 +598,7 @@ const CALL_SITES = [
   ["apps/server/src/server.ts", "the app's prod previews stop when it closes", holds("await stopHardenProdPreviews(services);")],
   ["apps/web/src/lib/api/client.ts", "the web client has Prod preview's calls", holds("readonly prodPreview: ProdPreviewApi;")],
   ["apps/web/src/lib/api/http-client.ts", "the web client's Prod preview calls", holds("prodPreview: httpProdPreviewApi(http),")],
-  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Prod preview (always off)", holds("prodPreview: mockProdPreviewApi(),")],
-  // --- the vision the project manager reads: the fork's own text in a file upstream ships too
+  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Prod preview (always off)", holds("prodPreview: mockProdPreviewApi(),")],  // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];
 

@@ -11,6 +11,7 @@ import {
 } from "@codeden/contracts";
 import { conflict, forbidden, notFound } from "../../services/errors";
 import { isHardenWorkspace } from "../../services/harden/checkout";
+import { commitRefusal, migrationsAtCommit } from "./commit-facts";
 import {
   credentialsStartRefusal,
   type IssueTrust,
@@ -23,10 +24,11 @@ import { type MakeRunDeps, makeRun } from "./make-run";
 import { planOptions } from "./plan";
 import { recordCredentialsStart } from "./record";
 import type { ProdPreviewRun } from "./run";
-
-export { CREDENTIAL_VARS } from "./make-run";
+import type { ProdPreviewSettingsStore } from "./settings";
 
 export interface ProdPreviewDeps extends MakeRunDeps {
+  /** Whether the credentials option is offered at all (off by default). */
+  settings: Pick<ProdPreviewSettingsStore, "get">;
   session: (id: string) => Session | undefined;
   project: (id: string) => Project | undefined;
   sandboxed: (sessionId: string) => boolean;
@@ -136,13 +138,21 @@ export class ProdPreviewService {
     return this.runs.get(sessionId)?.log() ?? [];
   }
 
-  private async facts(session: Session) {
+  /**
+   * What the dialog shows and a start decides on: the head commit and what it changes from the
+   * base commit (`pinnedBase` at a start: the one the dialog showed), and the facts of that commit
+   * itself (the marker, the migrations), never of the worktree as it is.
+   */
+  private async facts(session: Session, pinnedBase: string | null = null) {
     const project = session.projectId ? this.deps.project(session.projectId) : undefined;
-    const git = await gitFacts(
-      this.deps.exec,
-      session.worktreePath ?? "",
-      project?.defaultBranch ?? null,
-    );
+    const repo = session.worktreePath ?? "";
+    const git = await gitFacts(this.deps.exec, repo, project?.defaultBranch ?? null, pinnedBase);
+    const commit = git.head
+      ? await commitRefusal(this.deps.exec, repo, git.head)
+      : "The session's head commit couldn't be read.";
+    const branchMigrations = git.head
+      ? await migrationsAtCommit(this.deps.exec, repo, git.head)
+      : null;
     let issue: IssueTrust | null = null;
     if (session.issue && project) {
       issue = await this.deps.issueTrust(project, session.issue.number).catch(() => null);
@@ -154,11 +164,13 @@ export class ProdPreviewService {
       session,
       project,
       git,
+      branchMigrations,
       kept: readHomeNote(previewDir),
       issue,
       keychain: this.deps.keychain(),
+      credentialsOption: this.deps.settings.get().credentialsOption,
     });
-    return { project, git, options, previewDir };
+    return { project, git, options, previewDir, commit };
   }
 
   /** A free port of the range, none another preview holds (a stopping one included). */
@@ -177,10 +189,11 @@ export class ProdPreviewService {
   async plan(sessionId: string, remote: boolean): Promise<ProdPreviewPlan> {
     const session = this.deps.session(sessionId);
     if (!session) throw notFound("No such session");
+    const { project, git, options, previewDir, commit } = await this.facts(session);
     const refusal =
       this.refusal(sessionId, remote) ??
-      (this.runs.get(sessionId)?.active ? "It is running already." : null);
-    const { project, git, options, previewDir } = await this.facts(session);
+      (this.runs.get(sessionId)?.active ? "It is running already." : null) ??
+      commit;
     return {
       sessionId,
       refusal,
@@ -193,6 +206,8 @@ export class ProdPreviewService {
       branch: git.branch,
       head: git.head,
       defaultBranch: project?.defaultBranch ?? null,
+      baseCommit: git.baseCommit,
+      baseFrom: git.baseFrom,
       changedFiles: git.changed?.length ?? null,
       protectedChanged: options.protectedChanged,
       port: refusal ? null : await this.port(),
@@ -233,13 +248,14 @@ export class ProdPreviewService {
     if (current && (current.active || current.status === "stopping")) {
       throw conflict("It is running already.", "prod_preview_running");
     }
-    const { git, options, previewDir } = await this.facts(session);
+    const { git, options, previewDir, commit } = await this.facts(session, req.baseCommit);
     if (!git.head || git.head !== req.head) {
       throw conflict(
         "The branch moved since the dialog showed it. Look again before starting.",
         "prod_preview_moved",
       );
     }
+    if (commit) throw conflict(commit, "prod_preview_commit");
     if (req.homeMode === "copy" && !options.copy.available) {
       throw conflict(options.copy.reason ?? "", "prod_preview_copy");
     }

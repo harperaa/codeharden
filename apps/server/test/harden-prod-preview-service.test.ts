@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,11 +19,12 @@ import type { PreviewExit, PreviewProcess, SpawnSpec } from "@codeden/providers"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { branchMigrations } from "../src/harden/prod-preview/compat";
-import { dataDir, prodPreviewHome } from "../src/harden/prod-preview/home";
+import { buildDir, dataDir, prodPreviewHome } from "../src/harden/prod-preview/home";
 import { type ProdPreviewDeps, ProdPreviewService } from "../src/harden/prod-preview/service";
-import type { Exec } from "../src/services/exec";
+import type { Exec, ExecResult } from "../src/services/exec";
 
 const HEAD = "c".repeat(40);
+const BASE = "b".repeat(40);
 const dirs: string[] = [];
 function temp(): string {
   const dir = mkdtempSync(join(tmpdir(), "prod-preview-svc-"));
@@ -39,24 +48,57 @@ function worktree(): string {
   return dir;
 }
 
-const git: Exec = async (_command, args) => {
-  const out = (stdout: string) => ({
-    code: 0,
-    stdout,
-    stderr: "",
-    notFound: false,
-    timedOut: false,
-    path: "git",
-  });
-  if (args.includes("rev-parse")) return out(`${HEAD}\n`);
-  if (args.includes("symbolic-ref")) return out("codeden/feature\n");
-  return out("");
-};
+const result = (stdout: string, code = 0): ExecResult => ({
+  code,
+  stdout,
+  stderr: "",
+  notFound: false,
+  timedOut: false,
+  path: "git",
+});
+
+/**
+ * Git over the fixture: the "commit" is the worktree's files as they were (read by `show` and
+ * `ls-tree`), the head is `HEAD`, the base branch `BASE` (local, no remote), `diff` answers
+ * `changed`. A clone makes its folder; every call is kept.
+ */
+function fakeGit(wt: () => string, opts: { changed?: string[]; head?: () => string } = {}) {
+  const calls: string[][] = [];
+  const exec: Exec = async (_command, args) => {
+    calls.push(args);
+    const head = opts.head?.() ?? HEAD;
+    const at = args.indexOf("show");
+    if (at >= 0) {
+      const [sha, path] = String(args[at + 1]).split(":");
+      if (sha !== head && sha !== HEAD) return result("", 128);
+      try {
+        return result(readFileSync(join(wt(), path ?? ""), "utf8"));
+      } catch {
+        return result("", 128);
+      }
+    }
+    if (args.includes("ls-tree")) {
+      const root = join(wt(), "apps", "server", "drizzle");
+      const names = existsSync(root) ? readdirSync(root) : [];
+      return result(names.map((n) => `apps/server/drizzle/${n}/migration.sql`).join("\n"));
+    }
+    if (args.includes("clone")) {
+      mkdirSync(String(args.at(-1)), { recursive: true });
+      return result("");
+    }
+    if (args.includes("get-url")) return result("", 2);
+    if (args.includes("--verify")) return result(`${BASE}\n`);
+    if (args.includes("rev-parse")) return result(`${head}\n`);
+    if (args.includes("symbolic-ref")) return result("codeden/feature\n");
+    if (args.includes("diff")) return result((opts.changed ?? []).map((n) => `${n}\0`).join(""));
+    return result("");
+  };
+  return { exec, calls };
+}
 
 /** Scripted processes: install and build end at once (`buildCode`), start runs until stopped. */
 function scripted(opts: { buildCode?: number } = {}) {
   const spawned: SpawnSpec[] = [];
-  const stopped: string[] = [];
   let serverEnd: ((exit: PreviewExit) => void) | null = null;
   const spawn = (spec: SpawnSpec): PreviewProcess => {
     spawned.push(spec);
@@ -80,7 +122,6 @@ function scripted(opts: { buildCode?: number } = {}) {
       started: null,
       exited,
       async stop() {
-        stopped.push(spec.command);
         end({ code: null, signal: "SIGTERM" });
       },
       killNow() {},
@@ -89,8 +130,7 @@ function scripted(opts: { buildCode?: number } = {}) {
   const requests: Array<{ url: string; auth: string | null }> = [];
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
-    const headers = new Headers(init?.headers);
-    requests.push({ url, auth: headers.get("authorization") });
+    requests.push({ url, auth: new Headers(init?.headers).get("authorization") });
     if (url.endsWith("/api/health")) {
       return Response.json({
         ok: true,
@@ -108,36 +148,52 @@ function scripted(opts: { buildCode?: number } = {}) {
     }
     return new Response("not found", { status: 404 });
   }) as typeof globalThis.fetch;
-  return { spawn, spawned, stopped, fetch, requests };
+  return { spawn, spawned, fetch, requests };
 }
+
+const ENV = {
+  PATH: "/usr/bin",
+  HOME: "/Users/me",
+  GH_TOKEN: "user-token",
+  AWS_SECRET_ACCESS_KEY: "aws",
+  NPM_TOKEN: "npm",
+  SSH_AUTH_SOCK: "/tmp/agent.sock",
+  CODEDEN_HOME: "/elsewhere",
+};
 
 function setup(
   options: Partial<Omit<ProdPreviewDeps, "session">> & {
     session?: Partial<Session>;
     buildCode?: number;
+    changed?: string[];
+    credentialsOption?: boolean;
   } = {},
 ) {
-  const { session: sessionOver, buildCode, ...over } = options;
+  const { session: sessionOver, buildCode, changed, credentialsOption, ...over } = options;
   const user = temp();
   const appHome = join(user, "app-home");
   mkdirSync(appHome, { recursive: true });
   const wt = worktree();
-  const session = {
-    id: "s1",
-    projectId: "p1",
-    role: "agent",
-    automationRunId: null,
-    issue: null,
-    worktreePath: wt,
-    rootThreadId: "t1",
-    ...sessionOver,
-  } as Session;
+  const sessionFor = (id: string) =>
+    ({
+      id,
+      projectId: "p1",
+      role: "agent",
+      automationRunId: null,
+      issue: null,
+      worktreePath: wt,
+      rootThreadId: "t1",
+      ...sessionOver,
+    }) as Session;
+  const session = sessionFor("s1");
+  const git = fakeGit(() => wt, { changed });
   const proc = scripted({ buildCode });
   const append = vi.fn();
   const service = new ProdPreviewService({
     appHome,
-    exec: git,
-    session: (id) => (id === session.id ? session : undefined),
+    settings: { get: () => ({ credentialsOption: credentialsOption ?? true }) },
+    exec: git.exec,
+    session: (id) => (["s1", "s2", "s3"].includes(id) ? sessionFor(id) : undefined),
     project: () =>
       ({ id: "p1", defaultBranch: "harden", factoryLimits: { protectedPaths: [] } }) as never,
     sandboxed: () => false,
@@ -149,7 +205,7 @@ function setup(
     keychain: () => true,
     portFree: async () => true,
     platform: "darwin",
-    env: { PATH: "/usr/bin", GH_TOKEN: "user-token", CODEDEN_HOME: "/elsewhere" },
+    env: ENV,
     pid: 4242,
     spawn: proc.spawn,
     fetch: proc.fetch,
@@ -166,22 +222,38 @@ function setup(
     credentials: false,
     acknowledgeProtected: false,
     head: HEAD,
+    baseCommit: BASE as string | null,
   };
-  return { service, session, proc, append, appHome, start };
+  return { service, session, proc, append, appHome, start, git, wt };
 }
 
+/** The installed home: a real database, and a commit with the same migrations. */
+function installed(appHome: string, wt: string) {
+  openDatabase(join(appHome, "codeden.db")).close();
+  writeFileSync(join(appHome, "settings.json"), "{}");
+  const repo = join(import.meta.dirname, "../../..");
+  for (const name of branchMigrations(repo) ?? []) {
+    mkdirSync(join(wt, "apps", "server", "drizzle", name), { recursive: true });
+    writeFileSync(join(wt, "apps", "server", "drizzle", name, "migration.sql"), "");
+  }
+  rmSync(join(wt, "apps", "server", "drizzle", "0001_first"), { recursive: true });
+}
+
+const serverOf = (spawned: SpawnSpec[]) => spawned.find((s) => s.command.includes("--port"));
+
 describe("a prod preview's life", () => {
-  it("makes an empty home, installs, builds, starts and answers, then stops and deletes it", async () => {
-    const { service, proc, appHome, start } = setup();
+  it("makes an empty home, builds the approved commit, starts, answers, stops and deletes it", async () => {
+    const { service, proc, appHome, start, git, wt } = setup();
     const plan = await service.plan("s1", false);
     expect(plan.refusal).toBeNull();
     expect(plan).toMatchObject({
       branch: "codeden/feature",
       head: HEAD,
+      baseCommit: BASE,
+      baseFrom: "local",
       changedFiles: 0,
       port: 43300,
     });
-    expect(plan.copy.available).toBe(false);
     expect((await service.start("s1", start, false)).status).toBe("building");
     await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
     const state = service.state("s1", false);
@@ -195,30 +267,54 @@ describe("a prod preview's life", () => {
       url: "http://127.0.0.1:43300",
       version: "2026.1201.1000 (from source)",
       homeMode: "empty",
+      head: HEAD,
     });
     // No token in the state; the link (this computer only) has it.
     expect(JSON.stringify(state)).not.toContain("preview-token");
     expect(service.link("s1", false)).toBe("http://127.0.0.1:43300/?token=preview-token");
     expect(() => service.link("s1", true)).toThrow(/computer running the app/);
-
-    const [, , server] = proc.spawned;
-    expect(server?.command).toMatch(
-      /^node apps\/cli\/dist\/cli\.js --home '.+' --port 43300 --no-open$/,
-    );
-    expect(server?.env.CODEHARDEN_PREVIEW_SECRETS).toBe("none");
-    expect(server?.env.CODEHARDEN_PREVIEW_PARENT).toBe("4242");
-    expect(server?.env.GH_TOKEN).toBeUndefined();
-    expect(server?.env.CODEDEN_HOME).toBeUndefined();
-    expect(server?.env.GH_CONFIG_DIR).toContain("gh-empty");
-
-    const home = dataDir(prodPreviewHome(appHome, "s1"));
-    expect(home.startsWith(`${appHome}/`)).toBe(false);
+    // Built from the approved commit in a folder of its own, never in the worktree.
+    const build = buildDir(prodPreviewHome(appHome, "s1"));
+    expect(proc.spawned.every((s) => s.cwd === build)).toBe(true);
+    expect(proc.spawned.some((s) => s.cwd === wt)).toBe(false);
+    expect(git.calls.some((a) => a.includes("checkout") && a.includes(HEAD))).toBe(true);
+    // The home is inside the app's home, under the guard.
+    expect(dataDir(prodPreviewHome(appHome, "s1")).startsWith(`${appHome}/`)).toBe(true);
     await service.stop("s1", true, false);
     expect(proc.requests.find((r) => r.url.endsWith("/api/shutdown"))?.auth).toBe(
       "Bearer preview-token",
     );
     expect(existsSync(prodPreviewHome(appHome, "s1"))).toBe(false);
     expect(service.state("s1", false).status).toBe("off");
+  });
+
+  it("gives the preview's server its own variables, which agents never inherit", async () => {
+    const { service, proc, start } = setup();
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    const env = serverOf(proc.spawned)?.env ?? {};
+    expect(env.CODEDEN_HARDEN_PREVIEW_SECRETS).toBe("none");
+    expect(env.CODEDEN_HARDEN_PREVIEW_PARENT).toBe("4242");
+    expect(env.CODEDEN_HARDEN_PREVIEW_ID).toMatch(/^[a-f0-9]{12}$/);
+    // GitHub is never polled in a preview.
+    expect(env.CODEDEN_GITHUB_SYNC).toBe("0");
+    expect(env.CODEDEN_HOME).toBeUndefined();
+    expect(Object.keys(env).some((k) => k.startsWith("CODEHARDEN_"))).toBe(false);
+    await service.stop("s1", true, false);
+  });
+
+  it("passes only allowed variables, so no credential reaches install or build", async () => {
+    const { service, proc, start } = setup();
+    await service.start("s1", start, false);
+    await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+    for (const spec of proc.spawned) {
+      for (const name of ["GH_TOKEN", "AWS_SECRET_ACCESS_KEY", "NPM_TOKEN", "SSH_AUTH_SOCK"]) {
+        expect(spec.env[name], `${spec.command}: ${name}`).toBeUndefined();
+      }
+      expect(spec.env.PATH).toBe("/usr/bin");
+      expect(spec.env.GH_CONFIG_DIR).toContain("gh-empty");
+    }
+    await service.stop("s1", true, false);
   });
 
   it("shows the failing step when the build fails, and runs nothing after it", async () => {
@@ -233,7 +329,7 @@ describe("a prod preview's life", () => {
     });
     expect(state.steps.find((s) => s.name === "start")?.status).toBe("skipped");
     expect(state.logTail).toContain("pnpm build output");
-    expect(proc.spawned.some((s) => s.command.includes("--port"))).toBe(false);
+    expect(serverOf(proc.spawned)).toBeUndefined();
   });
 
   it("keeps a home when asked, and offers it again", async () => {
@@ -247,20 +343,24 @@ describe("a prod preview's life", () => {
   });
 });
 
-describe("a copy with your credentials", () => {
-  /** The installed home: a real database, and the branch with the same migrations. */
-  function installed(appHome: string, wt: string) {
-    openDatabase(join(appHome, "codeden.db")).close();
-    writeFileSync(join(appHome, "settings.json"), "{}");
-    const repo = join(import.meta.dirname, "../../..");
-    for (const name of branchMigrations(repo) ?? []) {
-      mkdirSync(join(wt, "apps", "server", "drizzle", name), { recursive: true });
-      writeFileSync(join(wt, "apps", "server", "drizzle", name, "migration.sql"), "");
-    }
-    rmSync(join(wt, "apps", "server", "drizzle", "0001_first"), { recursive: true });
-  }
+describe("what is built is what was approved", () => {
+  it("refuses a start when the head moved after the dialog", async () => {
+    const { service, start } = setup();
+    await expect(service.start("s1", { ...start, head: "d".repeat(40) }, false)).rejects.toThrow(
+      /moved/,
+    );
+  });
 
-  it("is recorded, read only, never remembered, and its home always goes", async () => {
+  it("refuses a commit without this version's marker, whatever the worktree holds now", async () => {
+    const { service, start, wt } = setup();
+    writeFileSync(join(wt, HARDEN_PROD_PREVIEW_MARKER_FILE), "export const OLD = 1;\n");
+    expect((await service.plan("s1", false)).refusal).toMatch(/made before this version/);
+    await expect(service.start("s1", start, false)).rejects.toThrow(/made before this version/);
+  });
+});
+
+describe("a copy with your credentials", () => {
+  it("is recorded, reaches only the built server, is never remembered, and its home always goes", async () => {
     const { service, session, proc, append, appHome, start } = setup();
     installed(appHome, session.worktreePath ?? "");
     const plan = await service.plan("s1", false);
@@ -274,15 +374,29 @@ describe("a copy with your credentials", () => {
       branch: "codeden/feature",
     });
     await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
-    const server = proc.spawned.find((s) => s.command.includes("--port"));
-    expect(server?.env.CODEHARDEN_PREVIEW_SECRETS).toMatch(/^read:[a-f0-9]{12}$/);
+    const server = serverOf(proc.spawned);
+    expect(server?.env.CODEDEN_HARDEN_PREVIEW_SECRETS).toMatch(/^read:[a-f0-9]{12}$/);
     expect(server?.env.GH_TOKEN).toBe("user-token");
     expect(server?.env.GH_CONFIG_DIR).toBeUndefined();
+    // Install and build never had them.
+    for (const spec of proc.spawned.filter((s) => s !== server)) {
+      expect(spec.env.GH_TOKEN).toBeUndefined();
+      expect(spec.env.GH_CONFIG_DIR).toContain("gh-empty");
+      expect(spec.env.CODEDEN_HARDEN_PREVIEW_SECRETS).toBeUndefined();
+    }
     // Asked to keep it: a home that had your credentials goes anyway.
     await service.stop("s1", false, false);
     expect(existsSync(prodPreviewHome(appHome, "s1"))).toBe(false);
-    const after = service.state("s1", false);
-    expect(after).toMatchObject({ credentials: false, keptHome: null });
+    expect(service.state("s1", false)).toMatchObject({ credentials: false, keptHome: null });
+  });
+
+  it("is off until the setting is switched on", async () => {
+    const { service, session, appHome, start } = setup({ credentialsOption: false });
+    installed(appHome, session.worktreePath ?? "");
+    expect((await service.plan("s1", false)).credentials.reason).toMatch(/Settings › Dev previews/);
+    await expect(
+      service.start("s1", { ...start, homeMode: "copy", credentials: true }, false),
+    ).rejects.toThrow(/Settings › Dev previews/);
   });
 
   it("stops with the app, and a home that had your credentials goes with it", async () => {
@@ -296,28 +410,27 @@ describe("a copy with your credentials", () => {
     expect(service.state("s1", false).status).toBe("off");
   });
 
-  it("needs the acknowledgement when the branch changes protected files", async () => {
-    const changed: Exec = async (command, args, opts) =>
-      args.includes("diff") && args.includes("harden...HEAD")
-        ? {
-            code: 0,
-            stdout: ".github/workflows/ci.yml\0",
-            stderr: "",
-            notFound: false,
-            timedOut: false,
-            path: "git",
-          }
-        : git(command, args, opts);
-    const { service, session, appHome, start, append } = setup({ exec: changed });
-    installed(appHome, session.worktreePath ?? "");
-    const copy = { ...start, homeMode: "copy" as const, credentials: true };
-    expect((await service.plan("s1", false)).protectedChanged).toEqual([
-      ".github/workflows/ci.yml",
-    ]);
-    await expect(service.start("s1", copy, false)).rejects.toThrow(/protected files/);
-    expect(append).not.toHaveBeenCalled();
-    await service.start("s1", { ...copy, acknowledgeProtected: true }, false);
-    expect(append.mock.calls[0]?.[0]?.[0]?.payload.item.data.protectedAcknowledged).toBe(true);
+  it("needs the acknowledgement when the commit changes protected or dependency files", async () => {
+    for (const file of [".github/workflows/ci.yml", "apps/web/package.json", "pnpm-lock.yaml"]) {
+      const { service, session, appHome, start, append } = setup({ changed: [file] });
+      installed(appHome, session.worktreePath ?? "");
+      const copy = { ...start, homeMode: "copy" as const, credentials: true };
+      expect((await service.plan("s1", false)).protectedChanged).toEqual([file]);
+      await expect(service.start("s1", copy, false)).rejects.toThrow(/protected files/);
+      expect(append).not.toHaveBeenCalled();
+      await service.start("s1", { ...copy, acknowledgeProtected: true }, false);
+      expect(append.mock.calls[0]?.[0]?.[0]?.payload.item.data.protectedAcknowledged).toBe(true);
+      await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
+      await service.stop("s1", true, false);
+    }
+  });
+
+  it("counts changes from the base commit the dialog showed", async () => {
+    const { service, start, git } = setup();
+    await service.start("s1", start, false);
+    const diff = git.calls.filter((a) => a.includes("diff")).at(-1) ?? [];
+    expect(diff).toContain(`${BASE}...${HEAD}`);
+    expect(diff).toContain("--end-of-options");
     await vi.waitFor(() => expect(service.state("s1", false).status).toBe("running"));
     await service.stop("s1", true, false);
   });
@@ -345,6 +458,17 @@ describe("starts and stops one at a time", () => {
     await service.stop("s1", true, false);
   });
 
+  it("holds to the limit when three sessions start at once", async () => {
+    const { service, start } = setup();
+    const results = await Promise.allSettled(
+      ["s1", "s2", "s3"].map((id) => service.start(id, start, false)),
+    );
+    expect(results.filter((r) => r.status === "fulfilled").length).toBe(2);
+    const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(String(refused.reason)).toMatch(/most at once/);
+    for (const id of ["s1", "s2", "s3"]) await service.stop(id, true, false);
+  });
+
   it("refuses a kept home whose database can't be read", async () => {
     const { service, appHome, start } = setup();
     await service.start("s1", start, false);
@@ -357,12 +481,9 @@ describe("starts and stops one at a time", () => {
 });
 
 describe("what a start refuses", () => {
-  it("another device, a moved branch, a copy that can't be made", async () => {
+  it("another device, and a copy that can't be made", async () => {
     const { service, start } = setup();
     await expect(service.start("s1", start, true)).rejects.toThrow(/computer running the app/);
-    await expect(service.start("s1", { ...start, head: "d".repeat(40) }, false)).rejects.toThrow(
-      /moved/,
-    );
     // The app home has no database here: no copy.
     await expect(service.start("s1", { ...start, homeMode: "copy" }, false)).rejects.toThrow(
       /no database/,
@@ -378,23 +499,13 @@ describe("what a start refuses", () => {
     expect(plan.credentials.available).toBe(false);
   });
 
-  it("a third preview at once", async () => {
-    const one = setup();
-    await one.service.start("s1", one.start, false);
-    await vi.waitFor(() => expect(one.service.state("s1", false).status).toBe("running"));
-    const others = (one.service as unknown as { runs: Map<string, { active: boolean }> }).runs;
-    others.set("s-other", { active: true });
-    others.set("s-third", { active: true });
-    await one.service.stop("s1", true, false);
-    expect((await one.service.plan("s1", false)).refusal).toMatch(/most at once/);
-  });
-
   it("a session that works in a sandbox, and a server that is itself a preview", async () => {
     expect(setup({ sandboxed: () => true }).service.state("s1", false).unavailable).toMatch(
       /sandbox/,
     );
     expect(
-      setup({ env: { CODEHARDEN_PREVIEW_SECRETS: "none" } }).service.state("s1", false).unavailable,
+      setup({ env: { CODEDEN_HARDEN_PREVIEW_ID: "0123456789ab" } }).service.state("s1", false)
+        .unavailable,
     ).toMatch(/itself a prod preview/);
   });
 });

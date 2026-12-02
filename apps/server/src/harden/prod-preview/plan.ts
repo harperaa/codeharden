@@ -2,18 +2,15 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   HardenSandboxesSettings,
+  PROD_PREVIEW_SENSITIVE_GLOBS,
   type ProdPreviewOption,
   type Project,
   type Session,
 } from "@codeden/contracts";
 import { readJsonFile } from "../../json-file";
 import { protectedPaths } from "../dashboard/sensitive";
-import {
-  appliedMigrations,
-  branchMigrations,
-  compareMigrations,
-  type MigrationCompat,
-} from "./compat";
+import { appliedMigrations, compareMigrations, type MigrationCompat } from "./compat";
+import { diskRefusal } from "./copy-db";
 import { copyRefusal } from "./copy-home";
 import { credentialsRefusal, type IssueTrust } from "./eligibility";
 import type { GitFacts } from "./git-facts";
@@ -27,17 +24,25 @@ import { dataDir, type HomeNote } from "./home";
 const yes = (notes: string[] = []): ProdPreviewOption => ({ available: true, reason: null, notes });
 const no = (reason: string): ProdPreviewOption => ({ available: false, reason, notes: [] });
 
+/** Why the credentials option is off until a person switches it on (Settings › Dev previews). */
+export const CREDENTIALS_SETTING_OFF =
+  "The credentials option is off. It can be switched on in Settings › Dev previews, after reading what it means.";
+
 export interface PlanFacts {
   appHome: string;
   previewDir: string;
   session: Session;
   project: Project | undefined;
   git: GitFacts;
+  /** The approved commit's migrations (`apps/server/drizzle/`), or null when unreadable. */
+  branchMigrations: string[] | null;
   kept: HomeNote | null;
   /** The issue's author trust, when the session is on an issue (null: couldn't be checked). */
   issue: IssueTrust | null;
   /** This app's secret store is the OS keychain (not memory). */
   keychain: boolean;
+  /** The credentials option is switched on in the settings. */
+  credentialsOption: boolean;
 }
 
 export interface PlanOptions {
@@ -60,32 +65,37 @@ function billingBackends(appHome: string): string[] {
     .map(([id]) => id);
 }
 
+/** Protected among `changed`: the project's, the always-protected ones and the sensitive ones. */
+export function protectedAmong(changed: string[] | null, project: Project | undefined) {
+  if (changed === null) return null;
+  return protectedPaths(changed, [
+    ...(project?.factoryLimits.protectedPaths ?? []),
+    ...PROD_PREVIEW_SENSITIVE_GLOBS,
+  ]);
+}
+
 export function planOptions(facts: PlanFacts): PlanOptions {
-  const worktree = facts.session.worktreePath ?? "";
-  const branch = branchMigrations(worktree);
+  const branch = facts.branchMigrations;
   const migrations = compareMigrations(
     appliedMigrations(join(facts.appHome, "codeden.db")),
     branch,
   );
-  const changed = facts.git.changed;
-  const protectedChanged =
-    changed === null
-      ? null
-      : protectedPaths(changed, facts.project?.factoryLimits.protectedPaths ?? []);
+  const protectedChanged = protectedAmong(facts.git.changed, facts.project);
 
   const empty = yes([
-    "Nothing of yours: the preview starts with the first-run setup. Projects you add there are folders it works in directly.",
+    "Nothing of yours: the preview starts with the first-run setup. A project you add there is a folder it works in directly: its sessions make worktrees and branches in that repository.",
   ]);
 
   let copy: ProdPreviewOption;
-  const refusal = copyRefusal(facts.appHome);
+  const refusal =
+    copyRefusal(facts.appHome) ?? diskRefusal(join(facts.appHome, "codeden.db"), facts.appHome);
   if (refusal) copy = no(`${refusal} Use an empty home.`);
   else if (migrations.result !== "same" && migrations.result !== "ahead") {
     copy = no(migrations.message ?? "The database can't be copied for this branch.");
   } else {
     const notes = [
       "Your projects and settings, as they are now. Each project that is a git repository is cloned into the preview's folder, so nothing it does reaches your checkout; pushes go to the project's own remote.",
-      "Automations come paused and every project in manual mode (the factory off). Sessions aren't copied.",
+      "Automations come paused, every project in manual mode (the factory off), and GitHub isn't polled. Sessions aren't copied.",
     ];
     if (migrations.message) notes.push(migrations.message);
     const billing = billingBackends(facts.appHome);
@@ -117,7 +127,8 @@ export function planOptions(facts: PlanFacts): PlanOptions {
 
   let credentials: ProdPreviewOption;
   const why = credentialsRefusal(facts.session, facts.session.issue ? facts.issue : null);
-  if (!copy.available) credentials = no("Only with a copy of your setup.");
+  if (!facts.credentialsOption) credentials = no(CREDENTIALS_SETTING_OFF);
+  else if (!copy.available) credentials = no("Only with a copy of your setup.");
   else if (!facts.keychain) {
     credentials = no(
       "This app keeps its credentials in memory, not in the keychain, so a preview can't read them.",
@@ -125,7 +136,7 @@ export function planOptions(facts: PlanFacts): PlanOptions {
   } else if (why) credentials = no(why);
   else {
     credentials = yes([
-      "The preview reads your stored credentials and your GitHub sign-in; it never changes or deletes them. Anything it pushes, comments or opens on GitHub, and any sandbox it makes, is real and under your account.",
+      "Only the built app gets them, when it starts: install and build never do. The app's own code only reads them, but code on this branch can do anything you can, your keychain and your sign-ins included. Anything the preview pushes, comments or opens on GitHub, and any sandbox it makes, is real and under your account.",
     ]);
   }
   return { migrations, empty, copy, kept, credentials, protectedChanged };

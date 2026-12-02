@@ -16,6 +16,7 @@ const toast = vi.hoisted(() =>
 vi.mock("sonner", () => ({ toast }));
 
 const HEAD = "a".repeat(40);
+const BASE = "b".repeat(40);
 const text = (id: string) => screen.getByTestId(id).textContent ?? "";
 const disabled = (id: string) => (screen.getByTestId(id) as HTMLButtonElement).disabled;
 
@@ -106,12 +107,13 @@ describe("the Prod preview strip", () => {
         port: 43300,
         url: "http://127.0.0.1:43300",
         version: "2026.1201.1000 (from source)",
+        head: HEAD,
       }),
     );
     await screen.findByTestId("prod-preview-open");
     expect(disabled("prod-preview-open")).toBe(false);
     expect(text("prod-preview-facts")).toBe(
-      "2026.1201.1000 (from source) · port 43300 · copy with your credentials",
+      `2026.1201.1000 (from source) · commit ${HEAD.slice(0, 12)} · port 43300 · copy with your credentials`,
     );
   });
 
@@ -162,6 +164,8 @@ const plan = (over: Partial<ProdPreviewPlan> = {}): ProdPreviewPlan => ({
   branch: "codeden/feature",
   head: HEAD,
   defaultBranch: "harden",
+  baseCommit: BASE,
+  baseFrom: "remote",
   changedFiles: 3,
   protectedChanged: [],
   port: 43300,
@@ -186,7 +190,8 @@ describe("the confirmation", () => {
   it("starts with an empty home and no credentials by default", () => {
     const onStart = dialog(plan());
     expect(text("prod-preview-branch")).toBe(`codeden/feature @ ${HEAD.slice(0, 12)}`);
-    expect(text("prod-preview-changed")).toBe("3 from harden");
+    expect(text("prod-preview-changed")).toBe(`3 from harden (its remote at ${BASE.slice(0, 12)})`);
+    expect(text("prod-preview-confirm")).toContain("Uncommitted work in the worktree isn't built");
     expect(screen.queryByTestId("prod-preview-credentials")).toBeNull();
     fireEvent.click(screen.getByTestId("prod-preview-confirm-start"));
     expect(onStart).toHaveBeenCalledWith({
@@ -195,6 +200,7 @@ describe("the confirmation", () => {
       credentials: false,
       acknowledgeProtected: false,
       head: HEAD,
+      baseCommit: BASE,
     });
   });
 
@@ -228,6 +234,7 @@ describe("the confirmation", () => {
       credentials: true,
       acknowledgeProtected: true,
       head: HEAD,
+      baseCommit: BASE,
     });
   });
 

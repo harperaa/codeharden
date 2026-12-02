@@ -7,6 +7,7 @@ import {
   ProdPreviewCredentialsRecord,
   ProdPreviewList,
   ProdPreviewPlan,
+  ProdPreviewSettings,
   ProdPreviewState,
   StartProdPreviewRequest,
   StopProdPreviewRequest,
@@ -64,6 +65,8 @@ describe("prod preview contracts", () => {
       branch: "b",
       head: "a".repeat(40),
       defaultBranch: "harden",
+      baseCommit: "e".repeat(40),
+      baseFrom: "remote",
       changedFiles: 3,
       protectedChanged: [],
       port: 43300,
@@ -84,8 +87,13 @@ describe("prod preview contracts", () => {
       credentials: false,
       acknowledgeProtected: false,
       head: "b".repeat(40),
+      baseCommit: "e".repeat(40),
     };
     expect(StartProdPreviewRequest.parse(start)).toEqual(start);
+    expect(StartProdPreviewRequest.safeParse({ ...start, baseCommit: "main" }).success).toBe(false);
+    expect(ProdPreviewSettings.parse({ credentialsOption: false })).toEqual({
+      credentialsOption: false,
+    });
     expect(StartProdPreviewRequest.safeParse({ ...start, confirm: false }).success).toBe(false);
     expect(StartProdPreviewRequest.safeParse({ ...start, head: "abc" }).success).toBe(false);
     expect(StopProdPreviewRequest.parse({ deleteHome: true })).toEqual({ deleteHome: true });

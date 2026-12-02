@@ -1,9 +1,9 @@
 import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { HardenSandboxesSettings, Settings } from "@codeden/contracts";
 import { readJsonFile, writeJsonFile } from "../../json-file";
 import type { Exec } from "../../services/exec";
-import { listProjects, snapshotDatabase, trimCopy } from "./copy-db";
+import { copyDatabase, diskRefusal, listProjects } from "./copy-db";
 
 /**
  * Fill a "Copy of my setup" home from the installed one (`docs/codeharden-prod-preview.md`). The
@@ -148,13 +148,16 @@ export async function copyHome(input: CopyHomeInput): Promise<CopyHomeResult> {
     cloned++;
     placed.set(project.id, { path: dest, archive: false });
   }
-  const db = join(to, "codeden.db");
+  if (input.stopped?.()) throw new Error("the preview was stopped while its home was copied");
+  const space = diskRefusal(join(from, "codeden.db"), to);
+  if (space) throw new Error(space);
   input.progress("Copying the database (a snapshot; yours is only read)");
-  snapshotDatabase(join(from, "codeden.db"), db);
-  trimCopy(db, {
+  await copyDatabase({
+    source: join(from, "codeden.db"),
+    target: join(to, "codeden.db"),
     now: at,
-    projectPath: (id) =>
-      placed.get(id) ?? { path: join(input.projectsDir, `${id}-not-copied`), archive: true },
+    placements: Object.fromEntries(placed),
+    missingPrefix: join(input.projectsDir, sep),
   });
   for (const name of [...COPIED_FILES, ...(input.credentials ? CREDENTIAL_FILES : [])]) {
     copyJson(join(from, name), join(to, name));

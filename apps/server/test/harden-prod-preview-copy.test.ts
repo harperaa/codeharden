@@ -10,7 +10,7 @@ import {
   branchMigrations,
   compareMigrations,
 } from "../src/harden/prod-preview/compat";
-import { snapshotDatabase, trimCopy } from "../src/harden/prod-preview/copy-db";
+import { copyDatabase, diskRefusal } from "../src/harden/prod-preview/copy-db";
 import { copyHome, copyRefusal } from "../src/harden/prod-preview/copy-home";
 import {
   prodPreviewHome,
@@ -80,17 +80,21 @@ describe("migrations compared with a branch", () => {
 });
 
 describe("the database copy", () => {
-  it("snapshots a live database without writing to it, and keeps only what is safe", () => {
+  it("snapshots a live database in a worker without writing to it, and keeps only what is safe", async () => {
     const home = temp();
     const live = seed(home);
     // The installed server keeps it open (WAL) while the copy is taken.
     const before = [sha(join(home, "codeden.db")), sha(join(home, "codeden.db-wal"))];
     const copy = join(temp(), "codeden.db");
-    snapshotDatabase(join(home, "codeden.db"), copy);
-    const result = trimCopy(copy, {
+    const result = await copyDatabase({
+      source: join(home, "codeden.db"),
+      target: copy,
       now: NOW,
-      projectPath: (id) =>
-        id === "p1" ? { path: "/clones/web", archive: false } : { path: "/none", archive: true },
+      placements: {
+        p1: { path: "/clones/web", archive: false },
+        p2: { path: "/none", archive: true },
+      },
+      missingPrefix: "/missing/",
     });
     expect([sha(join(home, "codeden.db")), sha(join(home, "codeden.db-wal"))]).toEqual(before);
     // The original is as it was.
@@ -132,12 +136,29 @@ describe("the database copy", () => {
     db.close();
   });
 
-  it("refuses to write over an existing file", () => {
+  it("refuses to write over an existing file", async () => {
     const home = temp();
     seed(home).close();
     const copy = join(temp(), "codeden.db");
     writeFileSync(copy, "x");
-    expect(() => snapshotDatabase(join(home, "codeden.db"), copy)).toThrow(/exists/);
+    await expect(
+      copyDatabase({
+        source: join(home, "codeden.db"),
+        target: copy,
+        now: NOW,
+        placements: {},
+        missingPrefix: "/missing/",
+      }),
+    ).rejects.toThrow(/exists/);
+  });
+
+  it("asks for twice the database and a margin free on the disk", () => {
+    const home = temp();
+    seed(home).close();
+    const db = join(home, "codeden.db");
+    const MB = 1024 * 1024;
+    expect(diskRefusal(db, home, () => 10_000 * MB)).toBeNull();
+    expect(diskRefusal(db, home, () => 100 * MB)).toMatch(/needs about \d+ MB free/);
   });
 });
 
@@ -318,21 +339,19 @@ describe("what a crash left behind", () => {
 });
 
 describe("a preview's home", () => {
-  it("sits beside the app's home, never inside a real one", () => {
+  it("sits in a folder of its own inside the app's home, where the guard covers it", () => {
     const user = temp();
     const appHome = join(user, ".codeharden");
-    expect(prodPreviewRoot(appHome)).toBe(join(user, ".codeharden-prod-previews"));
+    expect(prodPreviewRoot(appHome)).toBe(join(appHome, "harden-prod-previews"));
     const home = prodPreviewHome(appHome, "s1");
     expect(prodPreviewHomeRefusal({ home, appHome, userHome: user })).toBeNull();
-    expect(prodPreviewHomeRefusal({ home: join(appHome, "x"), appHome, userHome: user })).toMatch(
-      /is \(or is inside\) the real home/,
-    );
-    expect(
-      prodPreviewHomeRefusal({ home: join(user, ".codeden"), appHome, userHome: user }),
-    ).toMatch(/real home/);
-    expect(prodPreviewHomeRefusal({ home: user, appHome, userHome: user })).toMatch(
-      /inside the preview/,
-    );
+    // Anywhere else is refused: the app's home itself, one of its folders, a real home.
+    for (const other of [appHome, join(appHome, "wt"), join(user, ".codeden"), user]) {
+      expect(
+        prodPreviewHomeRefusal({ home: other, appHome, userHome: user }),
+        other,
+      ).not.toBeNull();
+    }
     expect(() => prodPreviewHome(appHome, "../x")).toThrow();
   });
 

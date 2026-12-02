@@ -7,30 +7,77 @@ import { Id, Timestamp } from "./common";
  */
 
 /**
- * The marker a branch's code carries when its server honours `CODEHARDEN_PREVIEW_SECRETS`. The
- * service looks for this exact text in the worktree's copy of this file before it builds: a
- * branch without it is refused, since its build would read the keychain whatever it is told.
+ * The marker a commit carries when its server honours the preview variables below. The service
+ * looks for this exact text in the approved commit's copy of this file before it builds: a commit
+ * without it is refused, since its build would read the keychain whatever it is told.
  */
-export const HARDEN_PROD_PREVIEW_PROTOCOL = 1;
+export const HARDEN_PROD_PREVIEW_PROTOCOL = 2;
 
 /** The marker's text as it appears in this file; what the service looks for. */
-export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 1;";
+export const HARDEN_PROD_PREVIEW_MARKER = "export const HARDEN_PROD_PREVIEW_PROTOCOL = 2;";
 
 /** Where the marker lives, relative to a checkout of the workspace. */
 export const HARDEN_PROD_PREVIEW_MARKER_FILE = "packages/contracts/src/harden-prod-preview.ts";
 
-/**
- * The environment variable that tells a preview's server which secrets it may use: `none` (an
- * in-memory store, nothing read or written in the keychain) or `read:<mark>` (the installed
- * home's entries, read only; `default` for the installed app's default home).
+/*
+ * The preview's variables start with `CODEDEN_`: the preview's own server reads them, and
+ * everything it starts in turn (agents, terminals, dev previews, its runner's tools) never gets
+ * them, since agent environments drop every `CODEDEN_` variable.
  */
-export const HARDEN_PREVIEW_SECRETS_ENV = "CODEHARDEN_PREVIEW_SECRETS";
+
+/**
+ * Which secrets a preview's server may use: `none` (an in-memory store, nothing read or written
+ * in the keychain) or `read:<mark>` (the installed home's entries, read only; `default` for the
+ * installed app's default home).
+ */
+export const HARDEN_PREVIEW_SECRETS_ENV = "CODEDEN_HARDEN_PREVIEW_SECRETS";
 
 /**
  * The process id of the app that started a prod preview. The preview's server watches it and
  * shuts itself down (with its runner) when that app is gone, so a crash leaves no preview behind.
  */
-export const HARDEN_PREVIEW_PARENT_ENV = "CODEHARDEN_PREVIEW_PARENT";
+export const HARDEN_PREVIEW_PARENT_ENV = "CODEDEN_HARDEN_PREVIEW_PARENT";
+
+/**
+ * A preview's own id (12 hex digits): set for every preview, it marks the server as one, and
+ * gives its Docker runner image a tag of its own so it never replaces the installed app's.
+ */
+export const HARDEN_PREVIEW_ID_ENV = "CODEDEN_HARDEN_PREVIEW_ID";
+
+/** GitHub is not polled in a preview (upstream's own switch, `0`: off). */
+export const HARDEN_PREVIEW_GITHUB_SYNC_ENV = "CODEDEN_GITHUB_SYNC";
+
+/**
+ * Files a branch may not change without the second, named acknowledgement before it runs with
+ * your credentials, besides the project's protected paths and the always-protected ones: what
+ * handles credentials, and what decides which code installs and runs (dependencies, lockfiles,
+ * package manager settings).
+ */
+export const PROD_PREVIEW_SENSITIVE_GLOBS = [
+  "**/package.json",
+  "**/pnpm-lock.yaml",
+  "**/package-lock.json",
+  "**/npm-shrinkwrap.json",
+  "**/yarn.lock",
+  "**/bun.lock",
+  "**/bun.lockb",
+  "**/pnpm-workspace.yaml",
+  "**/.npmrc",
+  "**/.yarnrc",
+  "**/.yarnrc.yml",
+  "**/.pnpmfile.cjs",
+  "**/.env*",
+  "apps/server/src/services/secrets.ts",
+  "apps/server/src/services/github/**",
+  "apps/server/src/harden/keychain-namespace.ts",
+  "apps/server/src/harden/prod-preview/**",
+  "apps/server/src/harden/sandboxes/sign-in/**",
+  "apps/server/src/harden/sandboxes/drivers/**",
+  "apps/server/src/server.ts",
+  "apps/cli/src/**",
+  "packages/providers/src/util/agent-env.ts",
+  "packages/contracts/src/harden-prod-preview.ts",
+];
 
 /** The value for a preview without credentials. */
 export const HARDEN_PREVIEW_SECRETS_NONE = "none";
@@ -41,7 +88,7 @@ export const HardenPreviewSecretsRead = z.string().regex(/^read:(default|[a-f0-9
 /** The ports prod previews are given, first free one first. Outside the app's own and Dev preview's. */
 export const PROD_PREVIEW_PORTS = { from: 43300, to: 43349 } as const;
 
-/** At most this many prod previews build, start or run at once on the computer. */
+/** At most this many prod previews build, start or run at once, per app (not per computer). */
 export const PROD_PREVIEW_MAX = 2;
 
 /** The lines a prod preview keeps of its output (in memory only). */
@@ -158,7 +205,16 @@ export const ProdPreviewPlan = z.object({
   branch: z.string().nullable(),
   head: z.string().nullable(),
   defaultBranch: z.string().nullable(),
-  /** Files that differ from the default branch (committed, uncommitted and new); null: unknown. */
+  /**
+   * The base branch's commit the changes are counted from, resolved now: from the project's
+   * remote when it has one (`remote`), else the local branch (`local`); null when it couldn't be.
+   */
+  baseCommit: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .nullable(),
+  baseFrom: z.enum(["remote", "local"]).nullable(),
+  /** Files the head commit changes from the base commit; null: unknown. Uncommitted work isn't built. */
   changedFiles: z.int().nonnegative().nullable(),
   /** Protected paths among them; null: what changed couldn't be told. */
   protectedChanged: z.array(z.string()).nullable(),
@@ -181,10 +237,23 @@ export const StartProdPreviewRequest = z.object({
   credentials: z.boolean(),
   /** The second, named acknowledgement for protected paths. */
   acknowledgeProtected: z.boolean(),
-  /** The head the dialog showed; a moved branch is refused. */
+  /** The commit the dialog showed: exactly this commit is built; a moved branch is refused. */
   head: z.string().regex(/^[0-9a-f]{40}$/),
+  /** The base commit the dialog counted the changes from (the plan's `baseCommit`). */
+  baseCommit: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .nullable(),
 });
 export type StartProdPreviewRequest = z.infer<typeof StartProdPreviewRequest>;
+
+/**
+ * `GET|PUT /api/harden/prod-preview/settings` (`PUT` on this computer only): whether the
+ * credentials option is offered at all. Off until a person switches it on in Settings › Dev
+ * previews, after reading why (`docs/codeharden-prod-preview.md`, "The credentials option").
+ */
+export const ProdPreviewSettings = z.object({ credentialsOption: z.boolean() });
+export type ProdPreviewSettings = z.infer<typeof ProdPreviewSettings>;
 
 /** `POST /api/harden/prod-preview/sessions/:id/stop`. A copy with credentials is always deleted. */
 export const StopProdPreviewRequest = z.object({ deleteHome: z.boolean() });

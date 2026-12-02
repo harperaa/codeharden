@@ -1,12 +1,17 @@
 import { HARDEN_PROD_PREVIEW_NOTICE, type SecretKey, type Session } from "@codeden/contracts";
+import { agentEnv, classifyRead, classifyWrite } from "@codeden/providers";
 import { describe, expect, it, vi } from "vitest";
+import { hardenRunnerImageTag } from "../src/harden/prod-preview/docker-tag";
 import {
   credentialsRefusal,
   credentialsStartRefusal,
   REFUSALS,
   startRefusal,
 } from "../src/harden/prod-preview/eligibility";
-import { gitFacts } from "../src/harden/prod-preview/git-facts";
+import { allowlistEnv } from "../src/harden/prod-preview/env";
+import { gitFacts, plainBranch } from "../src/harden/prod-preview/git-facts";
+import { buildDir, dataDir, prodPreviewHome } from "../src/harden/prod-preview/home";
+import { previewVariables } from "../src/harden/prod-preview/make-run";
 import { recordCredentialsStart } from "../src/harden/prod-preview/record";
 import { maskTokens } from "../src/harden/prod-preview/run";
 import { hardenPreviewSecrets } from "../src/harden/prod-preview/secrets";
@@ -42,7 +47,7 @@ describe("a preview's secret store", () => {
   it("without credentials, never touches the keychain", async () => {
     for (const value of ["none", "read:../../x", "anything"]) {
       const { store, calls } = keychain({ "github.token": "real" });
-      const preview = hardenPreviewSecrets(store, { CODEHARDEN_PREVIEW_SECRETS: value });
+      const preview = hardenPreviewSecrets(store, { CODEDEN_HARDEN_PREVIEW_SECRETS: value });
       expect(await preview.get("github.token")).toBeNull();
       await preview.set("github.token", "fake");
       await preview.delete("github.token");
@@ -52,7 +57,7 @@ describe("a preview's secret store", () => {
 
   it("with credentials, reads the installed home's entries and never writes there", async () => {
     const { store, calls } = keychain({ "github.token": "real", "anthropic.apiKey": "k" });
-    const preview = hardenPreviewSecrets(store, { CODEHARDEN_PREVIEW_SECRETS: "read:default" });
+    const preview = hardenPreviewSecrets(store, { CODEDEN_HARDEN_PREVIEW_SECRETS: "read:default" });
     expect(await preview.get("github.token")).toBe("real");
     await preview.set("github.token", "changed");
     expect(await preview.get("github.token")).toBe("changed");
@@ -65,7 +70,7 @@ describe("a preview's secret store", () => {
     const key = "harden.vercel.token" as SecretKey;
     const { store, calls } = keychain();
     const preview = hardenPreviewSecrets(store, {
-      CODEHARDEN_PREVIEW_SECRETS: "read:0123456789ab",
+      CODEDEN_HARDEN_PREVIEW_SECRETS: "read:0123456789ab",
     });
     await preview.get(key);
     await preview.get("github.token");
@@ -211,7 +216,7 @@ describe("the watchdog in a preview", () => {
     const exit = vi.fn();
     const watching = hardenPreviewWatchdog(
       close,
-      { CODEHARDEN_PREVIEW_PARENT: "4242" },
+      { CODEDEN_HARDEN_PREVIEW_PARENT: "4242" },
       {
         alive: () => alive,
         started: () => "Mon Dec  1 10:00:00 2026",
@@ -238,7 +243,7 @@ describe("the watchdog in a preview", () => {
     const exit = vi.fn();
     hardenPreviewWatchdog(
       async () => {},
-      { CODEHARDEN_PREVIEW_PARENT: "4242" },
+      { CODEDEN_HARDEN_PREVIEW_PARENT: "4242" },
       {
         alive: () => true,
         started: () => started,
@@ -268,27 +273,109 @@ describe("the log another device may read", () => {
 });
 
 describe("what changed on the branch", () => {
-  it("lists a renamed file under its old name too (no rename detection)", async () => {
-    const calls: string[][] = [];
-    const exec = (async (_c: string, args: string[]) => {
+  const HEAD = "a".repeat(40);
+  const REMOTE = "e".repeat(40);
+  function remoteGit(calls: string[][]) {
+    return (async (_c: string, args: string[]) => {
       calls.push(args);
-      const out = (stdout: string) => ({
-        code: 0,
+      const out = (stdout: string, code = 0) => ({
+        code,
         stdout,
         stderr: "",
         notFound: false,
         timedOut: false,
         path: "git",
       });
-      if (args.includes("rev-parse")) return out(`${"a".repeat(40)}\n`);
-      if (args.includes("harden...HEAD")) return out("scripts/harden/x.sh\0docs/x.sh\0");
+      if (args.includes("get-url")) return out("git@github.com:o/r.git\n");
+      if (args.includes("ls-remote")) return out(`${REMOTE}\trefs/heads/harden\n`);
+      // The base commit isn't in the repository yet: it is fetched by its id.
+      if (args.includes("cat-file")) return out("", 1);
+      if (args.includes("rev-parse")) return out(`${HEAD}\n`);
+      if (args.includes(`${REMOTE}...${HEAD}`)) return out("scripts/harden/x.sh\0docs/x.sh\0");
       return out("");
     }) as never;
-    const facts = await gitFacts(exec, "/w", "harden");
-    expect(calls.filter((a) => a.includes("diff")).every((a) => a.includes("--no-renames"))).toBe(
-      true,
-    );
+  }
+
+  it("counts from the remote base branch, never a local ref the agent can move", async () => {
+    const calls: string[][] = [];
+    const facts = await gitFacts(remoteGit(calls), "/w", "harden");
+    expect(facts).toMatchObject({ baseCommit: REMOTE, baseFrom: "remote" });
+    expect(calls.some((a) => a.includes("fetch") && a.includes(REMOTE))).toBe(true);
+    expect(calls.some((a) => a.includes("--verify"))).toBe(false);
+    // No rename detection, and nothing after the options can be read as one.
+    const diff = calls.find((a) => a.includes("diff")) ?? [];
+    expect(diff).toContain("--no-renames");
+    expect(diff.indexOf("--end-of-options")).toBe(diff.indexOf(`${REMOTE}...${HEAD}`) - 1);
     expect(facts.changed).toEqual(["docs/x.sh", "scripts/harden/x.sh"]);
+  });
+
+  it("takes no base branch name git could read as an option", async () => {
+    for (const name of ["-upload-pack=x", "a..b", "x y", "/abs", "main.lock", ""]) {
+      expect(plainBranch(name), name).toBeNull();
+    }
+    expect(plainBranch("feature/x-1.2")).toBe("feature/x-1.2");
+    const calls: string[][] = [];
+    const facts = await gitFacts(remoteGit(calls), "/w", "--output=/tmp/x");
+    expect(facts.changed).toBeNull();
+    expect(calls.some((a) => a.includes("ls-remote") || a.includes("diff"))).toBe(false);
+  });
+});
+
+describe("the approval guard covers a preview's files", () => {
+  const home = "/Users/me/.codeharden";
+  const ctx = {
+    cwd: "/Users/me/.codeharden/wt/p/s9",
+    codedenHome: home,
+    platform: "darwin" as const,
+  };
+  const dir = prodPreviewHome(home, "s1");
+  it("asks at every level before an agent reads a preview's tokens or writes its build", () => {
+    for (const file of [
+      `${dataDir(dir)}/install-token`,
+      `${dataDir(dir)}/runner/runner.json`,
+      `${dataDir(dir)}/server.json`,
+    ]) {
+      expect(classifyRead(file, ctx), file).toMatchObject({ risky: true, codeden: true });
+    }
+    const write = classifyWrite(`${buildDir(dir)}/apps/cli/src/cli.ts`, ctx);
+    expect(write).toMatchObject({ risky: true, codeden: true });
+  });
+});
+
+describe("what the preview's processes inherit", () => {
+  it("keeps the preview's variables from everything the preview starts", () => {
+    const vars = previewVariables({ appHome: "/h", sessionId: "s1", credentials: true, pid: 1 });
+    expect(Object.keys(vars).every((k) => k.startsWith("CODEDEN_"))).toBe(true);
+    const agent = agentEnv({}, { PATH: "/bin", ...vars });
+    expect(Object.keys(agent).filter((k) => k.includes("PREVIEW"))).toEqual([]);
+    expect(agent.CODEDEN_GITHUB_SYNC).toBeUndefined();
+  });
+
+  it("passes install and build only named variables", () => {
+    const env = allowlistEnv(
+      {
+        PATH: "/bin",
+        HOME: "/h",
+        LC_ALL: "C",
+        AWS_SECRET_ACCESS_KEY: "x",
+        NPM_TOKEN: "y",
+        SSH_AUTH_SOCK: "/s",
+        GITHUB_TOKEN: "z",
+        DOPPLER_TOKEN: "w",
+      },
+      { GH_CONFIG_DIR: "/empty" },
+    );
+    expect(env).toEqual({ PATH: "/bin", HOME: "/h", LC_ALL: "C", GH_CONFIG_DIR: "/empty" });
+  });
+});
+
+describe("a preview's Docker runner image", () => {
+  it("has a tag of its own, so the installed app's image is never replaced", () => {
+    expect(hardenRunnerImageTag("0.7.11", {})).toBe("0.7.11");
+    expect(hardenRunnerImageTag("0.7.11", { CODEDEN_HARDEN_PREVIEW_ID: "0123456789ab" })).toBe(
+      "0.7.11-preview-0123456789ab",
+    );
+    expect(hardenRunnerImageTag("0.7.11", { CODEDEN_HARDEN_PREVIEW_ID: "x;y" })).toBe("0.7.11");
   });
 });
 

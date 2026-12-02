@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  HARDEN_PREVIEW_GITHUB_SYNC_ENV,
+  HARDEN_PREVIEW_ID_ENV,
   HARDEN_PREVIEW_PARENT_ENV,
   HARDEN_PREVIEW_SECRETS_ENV,
   HARDEN_PREVIEW_SECRETS_NONE,
@@ -8,26 +11,14 @@ import {
   type Session,
   type StartProdPreviewRequest,
 } from "@codeden/contracts";
-import { previewEnv } from "@codeden/providers";
 import type { Exec } from "../../services/exec";
 import { hardenHomeMark, isDefaultHardenHome } from "../keychain-namespace";
+import { exportCommit } from "./commit-facts";
 import { copyHome } from "./copy-home";
-import { dataDir, freshHome, noteHome, readHomeNote } from "./home";
+import { previewEnvs } from "./env";
+import { buildDir, dataDir, freshHome, noteHome, readHomeNote, removeBuild } from "./home";
 import { ProdPreviewRun, type RunDeps, shellQuote } from "./run";
 import { verifyCopy } from "./verify";
-
-/** Variables that carry a credential, removed from a preview without the credentials tick. */
-export const CREDENTIAL_VARS = [
-  "GH_TOKEN",
-  "GITHUB_TOKEN",
-  "GH_ENTERPRISE_TOKEN",
-  "GITHUB_ENTERPRISE_TOKEN",
-  "VERCEL_TOKEN",
-  "VERCEL_OIDC_TOKEN",
-  "ANTHROPIC_API_KEY",
-  "OPENAI_API_KEY",
-  "GEMINI_API_KEY",
-];
 
 export interface MakeRunDeps extends RunDeps {
   appHome: string;
@@ -37,10 +28,31 @@ export interface MakeRunDeps extends RunDeps {
   pid: number;
 }
 
+/** A preview's id: 12 hex digits of the app's home and the session (`HARDEN_PREVIEW_ID_ENV`). */
+export function previewId(appHome: string, sessionId: string): string {
+  return createHash("sha256").update(`${appHome}\0${sessionId}`).digest("hex").slice(0, 12);
+}
+
+/** The preview's own variables: its secrets, its parent, its id, and GitHub not polled. */
+export function previewVariables(input: {
+  appHome: string;
+  sessionId: string;
+  credentials: boolean;
+  pid: number;
+}): Record<string, string> {
+  const mark = isDefaultHardenHome(input.appHome) ? "default" : hardenHomeMark(input.appHome);
+  return {
+    [HARDEN_PREVIEW_SECRETS_ENV]: input.credentials ? `read:${mark}` : HARDEN_PREVIEW_SECRETS_NONE,
+    [HARDEN_PREVIEW_PARENT_ENV]: String(input.pid),
+    [HARDEN_PREVIEW_ID_ENV]: previewId(input.appHome, input.sessionId),
+    [HARDEN_PREVIEW_GITHUB_SYNC_ENV]: "0",
+  };
+}
+
 /**
- * One prod preview, ready to begin (`docs/codeharden-prod-preview.md`): its environment (what it
- * may use of your credentials), its commands with its home and port filled in, how its home is
- * made, and what it must report back once it answers.
+ * One prod preview, ready to begin (`docs/codeharden-prod-preview.md`): its environments (what
+ * each step may use), its commands with its home and port filled in, how its home and its build
+ * folder are made (the approved commit, checked out fresh), and what it must report back.
  */
 export function makeRun(
   deps: MakeRunDeps,
@@ -54,18 +66,20 @@ export function makeRun(
 ): ProdPreviewRun {
   const { session, previewDir, port, req } = input;
   const home = dataDir(previewDir);
+  const build = buildDir(previewDir);
   const credentials = req.credentials;
-  const mark = isDefaultHardenHome(deps.appHome) ? "default" : hardenHomeMark(deps.appHome);
   const emptyGh = join(previewDir, "gh-empty");
-  const env = previewEnv(
-    {
-      [HARDEN_PREVIEW_SECRETS_ENV]: credentials ? `read:${mark}` : HARDEN_PREVIEW_SECRETS_NONE,
-      [HARDEN_PREVIEW_PARENT_ENV]: String(deps.pid),
-      ...(credentials ? {} : { GH_CONFIG_DIR: emptyGh }),
-    },
-    deps.env,
-  );
-  if (!credentials) for (const name of CREDENTIAL_VARS) delete env[name];
+  const envs = previewEnvs({
+    base: deps.env,
+    credentials,
+    preview: previewVariables({
+      appHome: deps.appHome,
+      sessionId: session.id,
+      credentials,
+      pid: deps.pid,
+    }),
+    emptyGh,
+  });
   const cli = "node apps/cli/dist/cli.js";
   const at = new Date(deps.now()).toISOString();
   // What the copy holds, as it was written: the preview must report these once it runs.
@@ -75,14 +89,14 @@ export function makeRun(
     {
       sessionId: session.id,
       projectId: session.projectId ?? "",
-      cwd: session.worktreePath ?? "",
+      cwd: build,
       home,
       port,
       homeMode: req.homeMode,
       credentials,
       branch: input.branch,
       head: req.head,
-      env,
+      envs,
       commands: {
         install: PROD_PREVIEW_COMMANDS.install,
         build: PROD_PREVIEW_COMMANDS.build,
@@ -93,10 +107,13 @@ export function makeRun(
         if (req.homeMode === "kept") {
           const note = readHomeNote(previewDir);
           noteHome(previewDir, { mode: note?.mode ?? "empty", credentials: false, at });
+          removeBuild(previewDir);
         } else {
           freshHome(previewDir, { mode: req.homeMode, credentials, at });
         }
-        if (!credentials) mkdirSync(emptyGh, { recursive: true, mode: 0o700 });
+        mkdirSync(emptyGh, { recursive: true, mode: 0o700 });
+        log(`Checking out ${req.head} to build (the session's worktree isn't used)`);
+        await exportCommit(deps.exec, session.worktreePath ?? "", req.head, build);
         if (req.homeMode !== "copy") return;
         const result = await copyHome({
           from: deps.appHome,

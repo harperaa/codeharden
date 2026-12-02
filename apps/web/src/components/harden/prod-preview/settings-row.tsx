@@ -1,0 +1,39 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { SettingRow } from "@/components/settings/settings-ui";
+import { Switch } from "@/components/ui/switch";
+import { useClient } from "@/lib/api";
+import { prodPreviewKey } from "./use-prod-preview";
+
+/**
+ * Settings › Dev previews: whether a prod preview may be offered your stored credentials at all.
+ * Off by default; on this computer only. The help says why before anyone switches it on
+ * (`docs/codeharden-prod-preview.md`, "The credentials option").
+ */
+export function ProdPreviewCredentialsSetting({ remote }: { remote: boolean }) {
+  const client = useClient();
+  const queryClient = useQueryClient();
+  const key = [...prodPreviewKey, "settings"] as const;
+  const settings = useQuery({ queryKey: key, queryFn: () => client.prodPreview.settings() });
+  const save = useMutation({
+    mutationFn: (credentialsOption: boolean) =>
+      client.prodPreview.setSettings({ credentialsOption }),
+    onSuccess: (next) => queryClient.setQueryData(key, next),
+    onError: (error: Error) => toast.error("Not saved", { description: error.message }),
+  });
+  return (
+    <SettingRow
+      label="Prod preview: offer my stored credentials"
+      help="A prod preview runs a branch's code as you. With this on, the copy-of-my-setup start can let that code's server read your stored sign-ins (read only, asked each time). On macOS the keychain may ask whether node may read them: choose Allow, never Always Allow, which would let every node program read them from then on. Off by default."
+    >
+      <Switch
+        size="sm"
+        aria-label="Offer my stored credentials to prod previews"
+        data-testid="prod-preview-credentials-setting"
+        checked={settings.data?.credentialsOption ?? false}
+        disabled={remote || !settings.data || save.isPending}
+        onCheckedChange={(on) => save.mutate(on)}
+      />
+    </SettingRow>
+  );
+}

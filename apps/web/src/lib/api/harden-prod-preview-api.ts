@@ -3,6 +3,7 @@ import {
   ProdPreviewList,
   ProdPreviewLog,
   ProdPreviewPlan,
+  ProdPreviewSettings,
   ProdPreviewState,
   type StartProdPreviewRequest,
 } from "@codeden/contracts";
@@ -19,6 +20,10 @@ export interface ProdPreviewApi {
   log(sessionId: string): Promise<ProdPreviewLog>;
   /** The address with the preview's install token (this computer only). */
   link(sessionId: string): Promise<ProdPreviewLink>;
+  /** Whether the credentials option is offered (off by default). */
+  settings(): Promise<ProdPreviewSettings>;
+  /** Switch it on or off (this computer only). */
+  setSettings(settings: ProdPreviewSettings): Promise<ProdPreviewSettings>;
 }
 
 export function httpProdPreviewApi(http: Fetcher): ProdPreviewApi {
@@ -33,5 +38,8 @@ export function httpProdPreviewApi(http: Fetcher): ProdPreviewApi {
       http.post(`${s(id)}/stop`, { deleteHome }, (v) => ProdPreviewState.parse(v)),
     log: (id) => http.get(`${s(id)}/log`, (v) => ProdPreviewLog.parse(v)),
     link: (id) => http.post(`${s(id)}/link`, {}, (v) => ProdPreviewLink.parse(v)),
+    settings: () => http.get(`${base}/settings`, (v) => ProdPreviewSettings.parse(v)),
+    setSettings: (settings) =>
+      http.call("PUT", `${base}/settings`, settings, (v) => ProdPreviewSettings.parse(v)),
   };
 }

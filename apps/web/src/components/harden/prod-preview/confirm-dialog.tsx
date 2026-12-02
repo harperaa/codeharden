@@ -75,10 +75,13 @@ function Body({
         <AlertDialogHeader>
           <AlertDialogTitle>Build this branch and run it beside the app?</AlertDialogTitle>
           <AlertDialogDescription>
-            The app builds this session's worktree as the real package and starts it as a second
-            instance, on its own port and home, while this one keeps running. It runs the branch's
-            code as you, with access to everything you can read, including what an agent wrote. It
-            is a source build: it never updates itself, and it isn't the signed desktop app.
+            The app checks out the commit below in a folder of its own, builds it as the real
+            package and starts it as a second instance, on its own port and home, while this one
+            keeps running. Uncommitted work in the worktree isn't built. It runs that commit's code
+            as you, with access to everything you can read, including what an agent wrote; install
+            runs the dependencies' install scripts, as the release build does, without your stored
+            credentials. It is a source build: it never updates itself, and it isn't the signed
+            desktop app.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {plan.refusal && (
@@ -87,7 +90,7 @@ function Body({
           </p>
         )}
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-          <dt className="text-muted-foreground">Branch</dt>
+          <dt className="text-muted-foreground">Builds</dt>
           <dd className="font-mono" data-testid="prod-preview-branch">
             {plan.branch ?? "(detached)"} @ {plan.head?.slice(0, 12) ?? "?"}
           </dd>
@@ -95,7 +98,7 @@ function Body({
           <dd data-testid="prod-preview-changed">
             {plan.changedFiles === null
               ? "Unknown"
-              : `${plan.changedFiles} from ${plan.defaultBranch ?? "the default branch"}`}
+              : `${plan.changedFiles} from ${plan.defaultBranch ?? "the default branch"}${plan.baseCommit ? ` (${plan.baseFrom === "remote" ? "its remote" : "the local branch"} at ${plan.baseCommit.slice(0, 12)})` : ""}`}
           </dd>
           <dt className="text-muted-foreground">Port</dt>
           <dd className="font-mono">{plan.port ?? "none free"}</dd>
@@ -176,11 +179,12 @@ function Body({
                 className="text-2xs text-status-failed"
                 data-testid="prod-preview-credentials-warning"
               >
-                Asked on every start, never remembered, and recorded in this session's timeline. The
-                preview reads them and can't change them, but code on this branch could take them:
-                tick this only for code you would run yourself. Anything it pushes, comments or
-                opens on GitHub, and any sandbox it makes, is real and under your account. Its home
-                is deleted when it stops.
+                Asked on every start, never remembered, and recorded in this session's timeline.
+                Only the built server gets them, when it starts. The app's own code only reads them,
+                but this commit's code runs as you and could read or use them, and your other
+                sign-ins: tick this only for code you would run yourself. Anything it pushes,
+                comments or opens on GitHub, and any sandbox it makes, is real and under your
+                account. Its home is deleted when it stops.
               </p>
             )}
             {needsAck && (
@@ -193,8 +197,8 @@ function Body({
                 />
                 <span>
                   {protectedChanged === null
-                    ? "What this branch changes couldn't be told. Run it with my credentials anyway."
-                    : `This branch changes protected files that aren't on ${plan.defaultBranch ?? "the default branch"}: ${protectedChanged.slice(0, 8).join(", ")}${protectedChanged.length > 8 ? ` and ${protectedChanged.length - 8} more` : ""}. Run it with my credentials anyway.`}
+                    ? "What this commit changes couldn't be told. Run it with my credentials anyway."
+                    : `This commit changes protected, credential or dependency files that aren't on ${plan.defaultBranch ?? "the default branch"}:${protectedChanged.slice(0, 8).join(", ")}${protectedChanged.length > 8 ? ` and ${protectedChanged.length - 8} more` : ""}. Run it with my credentials anyway.`}
                 </span>
               </label>
             )}
@@ -215,6 +219,7 @@ function Body({
               credentials: withCredentials,
               acknowledgeProtected: needsAck && acknowledged,
               head: plan.head,
+              baseCommit: plan.baseCommit,
             });
           }}
         >

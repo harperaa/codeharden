@@ -1,9 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  HARDEN_PREVIEW_ID_ENV,
   HARDEN_PREVIEW_SECRETS_ENV,
-  HARDEN_PROD_PREVIEW_MARKER,
-  HARDEN_PROD_PREVIEW_MARKER_FILE,
   PROD_PREVIEW_MAX,
   type Session,
 } from "@codeden/contracts";
@@ -28,25 +27,12 @@ export const REFUSALS = {
     "This session's worktree isn't there (it was cleaned up). Send it a message to make it again.",
   notWorkspace:
     "This session's worktree isn't a checkout of this app's own repository, so there is no app to build.",
-  noMarker:
-    "This branch was made before Prod preview, so its build couldn't be told to keep away from your stored credentials. Update the branch from the base branch first.",
-  limit: `${PROD_PREVIEW_MAX} prod previews are running already, the most at once. Stop one first.`,
+  limit: `${PROD_PREVIEW_MAX} prod previews of this app are running already, the most at once. Stop one first.`,
 } as const;
 
 /** This server runs as a prod preview itself (the app that started it told it so). */
 export function isPreviewInstance(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[HARDEN_PREVIEW_SECRETS_ENV] !== undefined;
-}
-
-/** The worktree's copy of the contracts file carries the marker: its server honours the variable. */
-export function hasMarker(worktree: string): boolean {
-  try {
-    return readFileSync(join(worktree, HARDEN_PROD_PREVIEW_MARKER_FILE), "utf8").includes(
-      HARDEN_PROD_PREVIEW_MARKER,
-    );
-  } catch {
-    return false;
-  }
+  return env[HARDEN_PREVIEW_SECRETS_ENV] !== undefined || env[HARDEN_PREVIEW_ID_ENV] !== undefined;
 }
 
 /** Why a session's prod preview can't be switched on now; null when it can. */
@@ -73,7 +59,8 @@ export function startRefusal(input: {
   ) {
     return REFUSALS.notWorkspace;
   }
-  if (!hasMarker(session.worktreePath)) return REFUSALS.noMarker;
+  // The approved commit itself is checked when the dialog asks and again at the start
+  // (`commit-facts.ts`): the marker, the workspace and the CLI must be in that commit.
   if (input.othersActive >= PROD_PREVIEW_MAX) return REFUSALS.limit;
   return null;
 }

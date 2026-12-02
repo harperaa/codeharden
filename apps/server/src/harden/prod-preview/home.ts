@@ -10,16 +10,19 @@ import { z } from "zod";
 import { readJsonFile, writeJsonFile } from "../../json-file";
 
 /**
- * Where prod previews keep their homes: beside the app's home, never inside it
- * (`docs/codeharden-prod-preview.md`, "Homes"). The rule is the sandbox trial's: a second
- * server's home is never a real install's home or inside one. Worktrees live inside the app's
- * home, so a preview home is never inside a worktree either.
+ * Where prod previews keep their homes (`docs/codeharden-prod-preview.md`, "Homes"): in a folder
+ * of their own inside the app's home, `<home>/harden-prod-previews/<session>`. Inside the home,
+ * the approval guard asks before any agent of the app reads or writes there, at every permission
+ * level, so a preview's install token, runner lock, build folder and clones are guarded like the
+ * app's own files. A preview's home is never the app's home itself, nor a folder the app uses.
  */
 
-/** `<app home>-prod-previews`: the folder of every prod preview's home. */
+/** The folder name of the previews' root inside the app's home. */
+export const PROD_PREVIEW_ROOT_DIR = "harden-prod-previews";
+
+/** `<app home>/harden-prod-previews`: the folder of every prod preview's home. */
 export function prodPreviewRoot(appHome: string): string {
-  const home = resolve(appHome);
-  return join(dirname(home), `${basename(home)}-prod-previews`);
+  return join(resolve(appHome), PROD_PREVIEW_ROOT_DIR);
 }
 
 /** A session's preview home: `<root>/<session id>`. */
@@ -45,8 +48,9 @@ function comparable(path: string, platform: NodeJS.Platform): string {
 }
 
 /**
- * Why `home` may not be a preview's home, or null when it may: it is (or is inside) the app's
- * own home, the installed app's default home or upstream's, or the app's home is inside it.
+ * Why `home` (a preview's folder) may not be used, or null when it may: it must be a folder
+ * directly in the previews' root inside the app's home (links followed), and never be, or hold,
+ * a real home (the app's, the installed app's default one, or upstream's).
  */
 export function prodPreviewHomeRefusal(opts: {
   home: string;
@@ -57,18 +61,18 @@ export function prodPreviewHomeRefusal(opts: {
   const platform = opts.platform ?? process.platform;
   const userHome = opts.userHome ?? homedir();
   const home = comparable(opts.home, platform);
-  const guarded = [
+  const root = comparable(prodPreviewRoot(opts.appHome), platform);
+  if (dirname(home) !== root || !/^[a-z0-9_-]+$/i.test(basename(home))) {
+    return `The preview's home ${resolve(opts.home)} isn't a folder of the previews' own (${prodPreviewRoot(opts.appHome)}).`;
+  }
+  for (const dir of [
     opts.appHome,
     join(userHome, HARDEN_HOME_DIRNAME),
     join(userHome, UPSTREAM_HOME_DIRNAME),
-  ];
-  for (const dir of guarded) {
+  ]) {
     const real = comparable(dir, platform);
-    if (home === real || home.startsWith(`${real}${sep}`)) {
-      return `The preview's home ${resolve(opts.home)} is (or is inside) the real home ${dir}: a preview never runs over a real install's data.`;
-    }
-    if (real.startsWith(`${home}${sep}`)) {
-      return `The real home ${dir} is inside the preview's home ${resolve(opts.home)}.`;
+    if (home === real || real.startsWith(`${home}${sep}`)) {
+      return `The preview's home ${resolve(opts.home)} is, or holds, the real home ${dir}.`;
     }
   }
   return null;
@@ -83,6 +87,26 @@ const NOTE = "prod-preview.json";
 /** The preview's data folder inside its folder: `<root>/<session>/home`. */
 export function dataDir(previewDir: string): string {
   return join(previewDir, "home");
+}
+
+/**
+ * Where the approved commit is checked out and built: `<root>/<session>/build`, inside the app's
+ * home (so guarded), never the session's worktree. Made again for every start.
+ */
+export function buildDir(previewDir: string): string {
+  return join(previewDir, "build");
+}
+
+/** Remove the build folder of `previewDir` (a kept home keeps its data, never its build). */
+export function removeBuild(previewDir: string): void {
+  const dir = buildDir(previewDir);
+  try {
+    if (!lstatSync(dir).isDirectory()) throw new Error(`Not a folder: ${dir}`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  rmSync(dir, { recursive: true, force: true });
 }
 
 /** How the home in `previewDir` was made, or null when there is none to reuse. */
@@ -112,7 +136,7 @@ export function noteHome(previewDir: string, note: HomeNote): void {
  */
 export function removeHome(previewDir: string): void {
   const name = basename(previewDir);
-  if (!/^[A-Za-z0-9_-]+$/.test(name) || !basename(dirname(previewDir)).endsWith("-prod-previews")) {
+  if (!/^[A-Za-z0-9_-]+$/.test(name) || basename(dirname(previewDir)) !== PROD_PREVIEW_ROOT_DIR) {
     throw new Error(`Not a prod preview's folder: ${previewDir}`);
   }
   let stat: ReturnType<typeof lstatSync>;

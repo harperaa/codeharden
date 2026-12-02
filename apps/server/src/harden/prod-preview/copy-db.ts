@@ -1,20 +1,23 @@
-import { existsSync } from "node:fs";
+import { statfsSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 
 /**
  * The database of a "Copy of my setup" home (`docs/codeharden-prod-preview.md`, "Copy of my
  * setup"). The installed database is opened read-only and copied with `VACUUM INTO`, SQLite's
  * own consistent snapshot of a live WAL database; everything after that happens in the copy.
+ * The work runs in a worker thread, so the installed app keeps answering while a large database
+ * is copied.
  */
 
 /**
  * Tables the copy keeps (the rest are emptied): the projects and their migration history, the
  * automations' definitions and their schedule state (paused below), and GitHub's synced issues
- * and pull requests with the sync's cursor, so the preview's first sync is not a flood of "new"
- * issues. Sessions, their runners, transcripts, checkpoints, the event log, factory state,
- * inbox, notices, tokens and usage stay out. A table added later is emptied unless listed here.
+ * and pull requests with the sync's cursor. Sessions, their runners, transcripts, checkpoints,
+ * the event log, factory state, inbox, notices, tokens and usage stay out. A table added later is
+ * emptied unless listed here.
  */
-export const KEPT_TABLES: ReadonlySet<string> = new Set([
+export const KEPT_TABLES: readonly string[] = [
   "__drizzle_migrations",
   "projects",
   "automations",
@@ -23,57 +26,57 @@ export const KEPT_TABLES: ReadonlySet<string> = new Set([
   "github_issues",
   "github_prs",
   "github_sync_state",
-]);
+];
 
-/** What a copy changed, for the dialog and the log. */
+/** What a copy changed, for the log and the tests. */
 export interface CopiedDb {
   projects: number;
   automations: number;
   emptied: string[];
 }
 
-/** Snapshot `source` into `target` (which must not exist) without writing to `source`. */
-export function snapshotDatabase(source: string, target: string): void {
-  if (existsSync(target)) throw new Error(`${target} exists already`);
-  const db = new DatabaseSync(source, { readOnly: true });
-  try {
-    db.prepare("VACUUM INTO ?").run(target);
-  } finally {
-    db.close();
-  }
+/** What the worker is given: plain data only. */
+export interface CopyDbInput {
+  source: string;
+  target: string;
+  now: string;
+  /** Every project's folder in the copy, and whether it is archived there. */
+  placements: Record<string, { path: string; archive: boolean }>;
+  /** The folder a project without a placement points at (`<prefix><id>-not-copied`). */
+  missingPrefix: string;
 }
 
-/** Quote an SQL name. */
-const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
-
 /**
- * Make the copy safe to open beside the installed instance:
+ * The job, as the worker runs it: plain JavaScript in a string, so no bundler can rename what it
+ * needs. It never writes to `source` (read-only connection); `target` must not exist.
  * - every table outside `KEPT_TABLES` emptied (a virtual table through its own `DELETE`, its
  *   shadow tables left to it);
- * - every project in manual mode (the factory off), its automation switch off, and every
- *   automation schedule paused with no next run;
- * - pull requests no longer linked to a session (none is copied);
- * - `projectPath(id, path)` decides each project's folder in the copy (its clone, or a folder
- *   that doesn't exist), and `archive` the projects that get no clone.
+ * - every project in manual mode (the factory off), placed where `placements` says, its
+ *   automation switch off, and every automation schedule paused with no next run;
+ * - pull requests no longer linked to a session (none is copied).
  */
-export function trimCopy(
-  file: string,
-  opts: { now: string; projectPath: (id: string) => { path: string; archive: boolean } },
-): CopiedDb {
-  const db = new DatabaseSync(file);
+const JOB = `
+const { workerData: input, parentPort } = require("node:worker_threads");
+const { DatabaseSync } = require("node:sqlite");
+const { existsSync } = require("node:fs");
+const KEPT = new Set(${JSON.stringify(KEPT_TABLES)});
+const ident = (name) => '"' + String(name).replaceAll('"', '""') + '"';
+try {
+  if (existsSync(input.target)) throw new Error(input.target + " exists already");
+  const source = new DatabaseSync(input.source, { readOnly: true });
+  try { source.prepare("VACUUM INTO ?").run(input.target); } finally { source.close(); }
+  const db = new DatabaseSync(input.target);
   try {
-    const tables = db
-      .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table'")
-      .all()
+    const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table'").all()
       .map((row) => ({ name: String(row.name), sql: String(row.sql ?? "") }));
     const virtual = tables.filter((t) => /^CREATE VIRTUAL TABLE/i.test(t.sql)).map((t) => t.name);
-    const shadow = (name: string) => virtual.some((v) => name.startsWith(`${v}_`));
-    const emptied: string[] = [];
+    const shadow = (name) => virtual.some((v) => name.startsWith(v + "_"));
+    const emptied = [];
     db.exec("BEGIN");
     try {
       for (const { name } of tables) {
-        if (KEPT_TABLES.has(name) || name.startsWith("sqlite_") || shadow(name)) continue;
-        db.exec(`DELETE FROM ${ident(name)}`);
+        if (KEPT.has(name) || name.startsWith("sqlite_") || shadow(name)) continue;
+        db.exec("DELETE FROM " + ident(name));
         emptied.push(name);
       }
       const projects = db.prepare("SELECT id FROM projects").all();
@@ -85,13 +88,11 @@ export function trimCopy(
       );
       for (const row of projects) {
         const id = String(row.id);
-        const { path, archive } = opts.projectPath(id);
-        setProject.run(path, archive ? 1 : 0, opts.now, opts.now, id);
-        switchOff.run(id, opts.now);
+        const placed = input.placements[id] ?? { path: input.missingPrefix + id + "-not-copied", archive: true };
+        setProject.run(placed.path, placed.archive ? 1 : 0, input.now, input.now, id);
+        switchOff.run(id, input.now);
       }
-      db.prepare(
-        "UPDATE automation_schedules SET paused = 1, next_run_at = NULL, skip_at = NULL, updated_at = ?",
-      ).run(opts.now);
+      db.prepare("UPDATE automation_schedules SET paused = 1, next_run_at = NULL, skip_at = NULL, updated_at = ?").run(input.now);
       db.exec("UPDATE github_prs SET session_id = NULL");
       db.exec("COMMIT");
     } catch (error) {
@@ -99,19 +100,37 @@ export function trimCopy(
       throw error;
     }
     db.exec("VACUUM");
-    const automations = Number(
-      (db.prepare("SELECT COUNT(*) AS n FROM automations").get()?.n as number | undefined) ?? 0,
-    );
-    const count = Number(
-      (db.prepare("SELECT COUNT(*) AS n FROM projects").get()?.n as number | undefined) ?? 0,
-    );
-    return { projects: count, automations, emptied };
+    const count = (table) => Number(db.prepare("SELECT COUNT(*) AS n FROM " + ident(table)).get()?.n ?? 0);
+    parentPort.postMessage({ ok: true, result: { projects: count("projects"), automations: count("automations"), emptied } });
   } finally {
     db.close();
   }
+} catch (error) {
+  parentPort.postMessage({ ok: false, error: error && error.message ? error.message : String(error) });
+}
+`;
+
+/** Snapshot, trim and vacuum the copy in a worker thread; rejects with the reason. */
+export function copyDatabase(input: CopyDbInput): Promise<CopiedDb> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(JOB, { eval: true, workerData: input });
+    let answered = false;
+    worker.once("message", (message: { ok: boolean; result?: CopiedDb; error?: string }) => {
+      answered = true;
+      if (message.ok && message.result) resolve(message.result);
+      else reject(new Error(message.error ?? "the database couldn't be copied"));
+    });
+    worker.once("error", (error) => {
+      answered = true;
+      reject(error);
+    });
+    worker.once("exit", (code) => {
+      if (!answered) reject(new Error(`the copy's worker ended with code ${code}`));
+    });
+  });
 }
 
-/** The projects of a database, read-only: what the copy clones. */
+/** The projects of a database, read-only: what the copy clones (a small read). */
 export function listProjects(
   file: string,
 ): Array<{ id: string; slug: string; path: string; isGitRepo: boolean; archived: boolean }> {
@@ -130,4 +149,38 @@ export function listProjects(
   } finally {
     db.close();
   }
+}
+
+const MB = 1024 * 1024;
+
+/**
+ * Why there isn't room for a copy, or null: `VACUUM INTO` writes the whole database once and the
+ * second `VACUUM` needs about as much again, so twice the database (with its WAL) and 256 MB to
+ * spare must be free where the copy goes. Clones of the projects come on top of that.
+ */
+export function diskRefusal(
+  dbFile: string,
+  where: string,
+  freeBytes: (where: string) => number = (dir) => {
+    const fs = statfsSync(dir);
+    return Number(fs.bavail) * Number(fs.bsize);
+  },
+): string | null {
+  let size = 0;
+  for (const file of [dbFile, `${dbFile}-wal`]) {
+    try {
+      size += statSync(file).size;
+    } catch {
+      // No WAL: nothing to add.
+    }
+  }
+  let free: number;
+  try {
+    free = freeBytes(where);
+  } catch {
+    return null;
+  }
+  const needed = size * 2 + 256 * MB;
+  if (free >= needed) return null;
+  return `A copy needs about ${Math.ceil(needed / MB)} MB free on this disk, and ${Math.floor(free / MB)} MB are.`;
 }

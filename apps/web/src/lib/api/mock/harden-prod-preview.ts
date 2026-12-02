@@ -38,5 +38,7 @@ export function mockProdPreviewApi(): ProdPreviewApi {
     stop: async (sessionId) => off(sessionId),
     log: async (sessionId) => ({ sessionId, lines: [] }),
     link: refuse,
+    settings: async () => ({ credentialsOption: false }),
+    setSettings: async (settings) => settings,
   };
 }

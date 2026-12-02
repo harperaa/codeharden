@@ -35,6 +35,7 @@ export interface RunDeps {
 export interface RunSpec {
   sessionId: string;
   projectId: string;
+  /** The build folder: the approved commit's checkout (never the session's worktree). */
   cwd: string;
   /** The preview's data folder (`--home`). */
   home: string;
@@ -42,8 +43,13 @@ export interface RunSpec {
   homeMode: ProdPreviewHomeMode;
   credentials: boolean;
   branch: string | null;
+  /** The commit that is built. */
   head: string;
-  env: NodeJS.ProcessEnv;
+  /**
+   * `build`: install, build and the CLI's own stop (no credential, ever). `start`: the built
+   * server (your credentials only with the tick).
+   */
+  envs: { build: NodeJS.ProcessEnv; start: NodeJS.ProcessEnv };
   /** The commands, by step (the app's own text, with the home and port filled in). */
   commands: Record<Exclude<ProdPreviewStepName, "home">, string>;
   /** The built CLI's `stop --home <home>`, for a runner left after the server ended. */
@@ -186,7 +192,7 @@ export class ProdPreviewRun {
   /** Run a command to its end; its exit code (null when it couldn't start or was ended). */
   private async runToEnd(command: string): Promise<number | null> {
     this.note(`$ ${command}`);
-    const proc = this.spawn(command);
+    const proc = this.spawn(command, this.spec.envs.build);
     const exit = await proc.exited;
     // Whatever it left running in its group ends with it.
     proc.killNow();
@@ -195,11 +201,11 @@ export class ProdPreviewRun {
     return exit.error ? null : exit.code;
   }
 
-  private spawn(command: string): PreviewProcess {
+  private spawn(command: string, env: NodeJS.ProcessEnv): PreviewProcess {
     const proc = this.deps.spawn({
       command,
       cwd: this.spec.cwd,
-      env: this.spec.env,
+      env,
       onOutput: (text) => this.output(text),
     });
     this.proc = proc;
@@ -210,7 +216,7 @@ export class ProdPreviewRun {
     this.mark("start", "running");
     this.status = "starting";
     this.note(`$ ${this.spec.commands.start}`);
-    const proc = this.spawn(this.spec.commands.start);
+    const proc = this.spawn(this.spec.commands.start, this.spec.envs.start);
     let exited = false;
     void proc.exited.then((exit) => {
       exited = true;
@@ -363,7 +369,11 @@ export function maskTokens(line: string): string {
 }
 
 function homeText(mode: ProdPreviewHomeMode): string {
-  if (mode === "copy") return "Copy your projects and settings into a new home";
-  if (mode === "kept") return "Reuse the home kept from the last run";
-  return "Make a new, empty home";
+  const home =
+    mode === "copy"
+      ? "Copy your projects and settings into a new home"
+      : mode === "kept"
+        ? "Reuse the home kept from the last run"
+        : "Make a new, empty home";
+  return `${home}; check out the approved commit to build`;
 }

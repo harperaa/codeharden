@@ -133,7 +133,12 @@ export function ProdPreviewControl({ sessionId }: { sessionId: string }) {
         )}
         {state.status === "running" && (
           <span className="text-muted-foreground" data-testid="prod-preview-facts">
-            {[state.version, state.port ? `port ${state.port}` : null, home]
+            {[
+              state.version,
+              state.head ? `commit ${state.head.slice(0, 12)}` : null,
+              state.port ? `port ${state.port}` : null,
+              home,
+            ]
               .filter(Boolean)
               .join(" · ")}
           </span>
