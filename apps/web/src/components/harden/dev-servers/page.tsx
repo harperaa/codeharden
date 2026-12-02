@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { plural } from "@/lib/format";
 import { useSnapshot } from "@/lib/queries";
 import { PageHeader } from "@/routes/page-header";
+import { ProdPreviewsSection } from "../prod-preview/dev-servers-section";
 import { DevServersHint, DevServersHowTo } from "./how-to";
 import { DevServerRow } from "./row";
 import { devServerActive, useDevServers } from "./use-dev-servers";
@@ -107,6 +108,7 @@ export function DevServersPage() {
           className="mx-auto w-full max-w-5xl space-y-3 px-4 py-5 sm:px-6"
           data-testid="dev-servers-page"
         >
+          <ProdPreviewsSection />
           {!list ? (
             error ? (
               <p className="text-xs text-status-failed" role="alert">

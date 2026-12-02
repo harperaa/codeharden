@@ -15,6 +15,9 @@ import { EventStore } from "./events/store";
 import type { ExecutionBackend } from "./execution/backend";
 import { DockerBackend } from "./execution/docker/backend";
 import { stopHardenDashboard } from "./harden/dashboard/routes";
+import { stopHardenProdPreviews } from "./harden/prod-preview/routes";
+import { hardenPreviewSecrets } from "./harden/prod-preview/secrets";
+import { hardenPreviewWatchdog } from "./harden/prod-preview/watchdog";
 import { startHardenSandboxLifecycle } from "./harden/sandboxes/hooks";
 import { hardenSandboxes } from "./harden/sandboxes/wrapper";
 import { writeJsonFile } from "./json-file";
@@ -223,10 +226,11 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     updateStatus: () => services.updates.snapshot(),
     artifacts: { artifactForPath: (path) => services.artifacts.artifactForPath(path) },
   });
-  const secrets =
+  const secrets = hardenPreviewSecrets(
     opts.secrets === "memory"
       ? new MemorySecretStore()
-      : (opts.secrets ?? (await createSecretStore(log)));
+      : (opts.secrets ?? (await createSecretStore(log))),
+  );
   const builtin = opts.builtinProviders ?? process.env.CODEDEN_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
   const sandboxes = hardenSandboxes({
@@ -405,6 +409,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   writeJsonFile(paths.serverLock, lock);
   log(`server listening on ${url}`);
   services.devPreview.start({ port });
+  hardenPreviewWatchdog(() => close({ stopRunner: true }));
   // Index transcript items the search index hasn't seen yet, a batch at a time (§6).
   const searchBackfill = new SearchBackfill(database.db, { log });
   searchBackfill.start();
@@ -468,6 +473,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       services.updates.stop();
       hardenLifecycle.stop();
       stopHardenDashboard(services);
+      await stopHardenProdPreviews(services);
       await services.devPreview.stop();
       await searchBackfill.stop();
       await services.localStt.stop();

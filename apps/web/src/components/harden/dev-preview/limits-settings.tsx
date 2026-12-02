@@ -6,6 +6,8 @@ import { NumberField } from "@/components/common/number-field";
 import { SettingRow, SettingsSection } from "@/components/settings/settings-ui";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
+import { ProdPreviewInstanceSettings } from "../prod-preview/instance-settings";
+import { ProdPreviewCredentialsSetting } from "../prod-preview/settings-row";
 import { devPreviewKey } from "./use-dev-preview";
 
 const field = { wrapperClassName: "w-24", className: "h-8 text-xs" };
@@ -133,7 +135,9 @@ export function DevPreviewLimitsSettings() {
             Stop all
           </Button>
         </SettingRow>
+        <ProdPreviewCredentialsSetting remote={remote} />
       </SettingsSection>
+      <ProdPreviewInstanceSettings />
     </div>
   );
 }

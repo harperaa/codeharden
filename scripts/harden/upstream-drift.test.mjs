@@ -376,7 +376,7 @@ const CALL_SITES = [
   ["apps/server/src/services/harden/pm-guidance.ts", "the guidance itself, on unless Report everything is chosen", "PM_DECISION_GUIDANCE", "ORCHESTRATOR_DECISION_GUIDANCE", "withDecisionGuidance", /if \(style !== "resolve"\) return null;/],
   ["apps/web/src/components/settings/sections-core.tsx", "the Decision style section in Settings › General", /<DecisionStyleSettingsSection \/>/],
   // --- the sandbox in Docker: one Docker is shared by every product on the machine
-  ["apps/server/src/execution/docker/args.ts", "the sandbox image's name and the labels on images, containers and volumes", /`\$\{HARDEN_APP_SLUG\}-runner:\$\{version\}`/, /install: `\$\{HARDEN_APP_SLUG\}\.install`/, /build: `\$\{HARDEN_APP_SLUG\}\.build`/],
+  ["apps/server/src/execution/docker/args.ts", "the sandbox image's name (a prod preview's with a tag of its own, so it never replaces the installed app's) and the labels on images, containers and volumes", /`\$\{HARDEN_APP_SLUG\}-runner:\$\{hardenRunnerImageTag\(version\)\}`/, /install: `\$\{HARDEN_APP_SLUG\}\.install`/, /build: `\$\{HARDEN_APP_SLUG\}\.build`/],
   ["apps/server/src/execution/docker/backend.ts", "the names of sandbox containers (and through them their volumes)", /`\$\{HARDEN_APP_SLUG\}-\$\{recordId\}`/],
   // --- self-update: only the channel's package, only the fork's releases
   ["apps/server/src/services/updates/app-dir.ts", "the package self-update installs and may run", /PACKAGE_NAME = HARDEN_PACKAGE_NAME/, /pkg\.name !== PACKAGE_NAME/],
@@ -590,6 +590,28 @@ const CALL_SITES = [
   // --- a sandbox's runner speaks only for what is still open in its session; apps/server/test/harden-ingest-guard.test.ts runs them. When upstream ships the same rules in ingest.ts and those tests still pass, take upstream's form and remove these two entries (the Fake's with them when upstream's Fake gives a resumed session ids of its own)
   ["apps/server/src/events/ingest.ts", "an untrusted runner's event that would change a turn or an item that finished is refused, inside the routing check's transaction", holds("return hardenFinishedHistoryRefusal(reader, sessionId, event);")],
   ["packages/providers/src/fake/session.ts", "a resumed Fake session counts its ids from a point of its own, so a woken sandbox's new turns never reuse the earlier turns' ids", holds("this.counter = fakeCounterStart(opts.resumeToken);")],
+  // --- Prod preview (docs/codeharden-prod-preview.md); apps/server/test/harden-prod-preview-*.test.ts run them
+  ["packages/contracts/src/index.ts", "exports Prod preview's contracts", /export \* from "\.\/harden-prod-preview"/],
+  ["apps/server/src/routes/api.ts", "Prod preview's routes", holds('.route("/harden/prod-preview", hardenProdPreviewRoutes(s))')],
+  ["apps/server/src/server.ts", "a server started as a prod preview keeps its secrets in memory, or reads the installed home's read-only", holds("const secrets = hardenPreviewSecrets(")],
+  ["apps/server/src/server.ts", "a server started as a prod preview shuts down when the app that started it is gone", holds("hardenPreviewWatchdog(() => close({ stopRunner: true }));")],
+  ["apps/server/src/server.ts", "the app's prod previews stop when it closes", holds("await stopHardenProdPreviews(services);")],
+  ["apps/web/src/lib/api/client.ts", "the web client has Prod preview's calls", holds("readonly prodPreview: ProdPreviewApi;")],
+  ["apps/web/src/lib/api/http-client.ts", "the web client's Prod preview calls", holds("prodPreview: httpProdPreviewApi(http),")],
+  ["apps/web/src/lib/api/mock/index.ts", "the mock client's Prod preview (always off)", holds("prodPreview: mockProdPreviewApi(),")],
+  ["apps/server/src/services/github/sync.ts", "a prod preview polls GitHub for a project only after a person turned its automatic work on there", holds("if (hardenPreviewHolds(project.id)) continue;")],
+  ["packages/providers/src/policy/risk.ts", "inside a prod preview a command is also judged with the starting app's home guarded (it can only add asks)", holds("return withPreviewGuard(given, (ctx) => classifyBounded(command, ctx));")],
+  ["packages/providers/src/policy/risk.ts", "inside a prod preview a file read, write or listing is also judged with the starting app's home guarded", holds('export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./harden-preview-guard";')],
+  ["packages/providers/src/claude/tools.ts", "inside a prod preview Claude's search tool is also judged with the starting app's home guarded", holds('import { searchReaches, searchReachesHome } from "../policy/harden-preview-guard";')],
+  ["packages/contracts/src/provider.ts", "the fork's provider capabilities (`hardenClassifiesEveryCall`)", holds("...HARDEN_PROVIDER_CAPABILITIES,")],
+  ["packages/providers/src/adapter.ts", "the runner reports the capabilities an adapter declares on its class", holds("capabilities: { ...adapter.capabilities(), ...hardenCapabilities(adapter) },")],
+  ["packages/providers/src/claude/adapter.ts", "Claude's adapter puts every tool call to the approval classifier, so it may run in a prod preview", holds("readonly hardenClassifiesEveryCall = true;")],
+  ["packages/providers/src/fake/adapter.ts", "the Fake provider runs nothing on the computer, so it may run in a prod preview", holds("readonly hardenClassifiesEveryCall = true;")],
+  ["apps/server/src/services/sessions/session-service.ts", "a prod preview starts sessions only on a provider whose every call goes through the approval check", holds("hardenPreviewAssertProvider(this.provider(provider));")],
+  ["apps/server/src/services/sessions/handoff.ts", "a prod preview moves a session only to such a provider", holds("hardenPreviewAssertProvider(target);")],
+  ["apps/server/src/services/sessions/review.ts", "a prod preview reviews only on such a provider", holds("hardenPreviewAssertProvider(target);")],
+  ["apps/server/src/services/orchestration/orchestration-service.ts", "in a prod preview message_pm to a held project needs a turn a person led", holds("hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(origin));")],
+  ["apps/server/src/services/orchestration/orchestration-service.ts", "in a prod preview ask_pm to a held project needs a turn a person led", holds("hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(opts.origin));")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];

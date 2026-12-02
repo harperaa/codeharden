@@ -11,6 +11,7 @@ import { dumpsEnvironment } from "./env-dumps";
 import { type ListOutput, namesOnly } from "./env-names";
 import { feedOf, firstInList, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
 import { classifyGit } from "./git";
+import { withPreviewGuard } from "./harden-preview-guard";
 import { bounded, followedBy, MAX_COMMAND_CHARS, TOO_INVOLVED, TOO_LONG } from "./harden-scan";
 import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
 import { inlineScripts } from "./inline-scripts";
@@ -43,7 +44,7 @@ import { classifyRead, classifyWrite, type RiskContext } from "./targets";
 import { UNRESOLVED, unresolvedTarget } from "./variables";
 import { gitWrites, toolWrites } from "./write-tools";
 
-export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./targets";
+export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./harden-preview-guard";
 /**
  * Risky-action classifier for the `auto` and `full` autonomy levels (§11.2). Provider-neutral:
  * adapters translate their tool calls into `classifyCommand` / `classifyWrite` /
@@ -67,6 +68,11 @@ const UNKNOWN = "Runs a command that is only known when it runs";
  */
 export function classifyCommand(command: string, given: RiskContext): RiskAssessment {
   if (command.length > MAX_COMMAND_CHARS) return TOO_LONG;
+  return withPreviewGuard(given, (ctx) => classifyBounded(command, ctx));
+}
+
+/** `classifyWithin` within the work limit (`./harden-scan`). */
+function classifyBounded(command: string, given: RiskContext): RiskAssessment {
   return bounded(() => classifyWithin(command, given), TOO_INVOLVED);
 }
 

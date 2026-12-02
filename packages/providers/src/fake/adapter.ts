@@ -58,6 +58,7 @@ const capabilities: ProviderCapabilities = {
 export class FakeProvider implements ProviderAdapter {
   readonly id = "fake";
   readonly displayName = "Fake (scripted)";
+  readonly hardenClassifiesEveryCall = true; // CodeHarden: scripted, it runs nothing here
 
   constructor(private readonly options: FakeProviderOptions = {}) {}
 

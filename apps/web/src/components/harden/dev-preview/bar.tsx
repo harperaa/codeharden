@@ -15,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { Tone } from "@/lib/format";
 import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { ProdPreviewControl } from "../prod-preview/control";
 import { DevPreviewPublicLink } from "./public-link";
 import { DevPreviewSandboxChip, DevPreviewSandboxLink } from "./sandbox-link";
 import { devPreviewSettingsHref as settingsHref, useDevPreviewSetup } from "./setup";
@@ -229,6 +230,8 @@ function DevPreviewStrip(target: PreviewTarget) {
       )}
       {logOpen && <LogDialog previewKey={state.key} onClose={() => setLogOpen(false)} />}
       {setup.dialog}
+      {/* A session of this app's own repository: its Prod preview, under Dev preview. */}
+      {target.sessionId && <ProdPreviewControl sessionId={target.sessionId} />}
     </div>
   );
 }

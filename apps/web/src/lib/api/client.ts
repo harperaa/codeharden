@@ -78,6 +78,7 @@ import type {
   VoiceApi,
 } from "./feature-apis";
 import type { DashboardApi } from "./harden-dashboard-api";
+import type { ProdPreviewApi } from "./harden-prod-preview-api";
 import type { HardenSandboxesApi } from "./harden-sandboxes-api";
 import type { AuthApi, NetworkApi } from "./network-api";
 import type { QueueApi } from "./queue-api";
@@ -287,6 +288,8 @@ export interface CodeDenClient {
   readonly hardenSandboxes: HardenSandboxesApi;
   /** The Dashboard: everything that waits on you, across projects. */
   readonly dashboard: DashboardApi;
+  /** Prod preview: a session's worktree built and run beside the app (CodeHarden). */
+  readonly prodPreview: ProdPreviewApi;
   loginCommand(tool: LoginToolId): Promise<LoginCommandResponse>;
   /** Ask a provider for its models again (a model was released, the CLI was updated). */
   refreshModels(providerId: string): Promise<RefreshModelsResponse>;

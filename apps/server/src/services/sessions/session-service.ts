@@ -25,6 +25,7 @@ import type {
   WorkspaceRequest,
 } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
+import { hardenPreviewAssertProvider } from "../../harden/prod-preview/instance";
 import { hardenAnswerWake, hardenTurnHeld, hardenWake } from "../../harden/sandboxes/hooks";
 import { hardenStartPlacement } from "../../harden/sandboxes/start";
 import type { McpTokenStore } from "../../mcp/tokens";
@@ -816,6 +817,7 @@ export class SessionService {
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
     this.assertReadOnlySupported(req.role, provider, autonomy);
+    hardenPreviewAssertProvider(this.provider(provider));
     // Either value is refused where plan mode doesn't exist, as for PATCH.
     if (req.planMode !== undefined) this.assertPlanModeSupported(req.role, provider);
     return {

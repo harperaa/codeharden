@@ -72,7 +72,13 @@ export interface PreviewProcess {
 }
 
 export interface SpawnSpec {
+  /** The command as shown; run in the person's shell unless `argv` is given. */
   command: string;
+  /**
+   * A program and its arguments, started directly, with no shell: nothing reads a shell profile
+   * (`~/.zshenv`, `~/.zprofile`), so the process gets exactly `env`. Prod preview's fixed steps.
+   */
+  argv?: { file: string; args: string[] };
   cwd: string;
   env: NodeJS.ProcessEnv;
   onOutput: (text: string) => void;
@@ -138,10 +144,14 @@ export function killFamilyNow(
   for (const row of targets.values()) ops.signal(row.pid, "SIGKILL");
 }
 
-/** Start `spec.command` in the person's shell, in its own process group, with no stdin. */
+/**
+ * Start `spec.command` in the person's shell (or `spec.argv` directly, with no shell), in its own
+ * process group, with no stdin.
+ */
 export const spawnPreview: SpawnPreview = (spec) => {
   // The shell is chosen from the environment the command gets, as a terminal's would be.
-  const { file, args } = shellInvocation(spec.command, { ...process.env, ...spec.env });
+  const { file, args } =
+    spec.argv ?? shellInvocation(spec.command, { ...process.env, ...spec.env });
   const child = spawn(file, args, {
     cwd: spec.cwd,
     env: spec.env,
