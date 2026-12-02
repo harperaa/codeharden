@@ -7,7 +7,9 @@ import {
   type HardenSandboxBackendInfo,
   type HardenSandboxBackendStatus,
   type HardenSandboxSecretKey,
+  VERCEL_CREDENTIAL_FIELDS,
   VERCEL_REGION_RATES,
+  VERCEL_SETUP_GUIDE,
   VERCEL_SIZES,
 } from "@codeden/contracts";
 import { mockSpend } from "./harden-compute";
@@ -42,29 +44,8 @@ const CAPABILITIES: CloudCapabilities = {
   arch: "x64",
 };
 
-const FIELDS: HardenSandboxBackendInfo["credentials"] = [
-  {
-    key: "harden.vercel.token",
-    label: "Access token",
-    help: "Create one at vercel.com/account/tokens, scoped to the team that runs the sandboxes, with an expiry.",
-    required: true,
-    set: false,
-  },
-  {
-    key: "harden.vercel.team-id",
-    label: "Team ID",
-    help: "Team › Settings › General › Team ID.",
-    required: true,
-    set: false,
-  },
-  {
-    key: "harden.vercel.project-id",
-    label: "Project ID",
-    help: "Project › Settings › General › Project ID.",
-    required: true,
-    set: false,
-  },
-];
+/** The server's own fields and guide (the contracts hold them for both). */
+const FIELDS = VERCEL_CREDENTIAL_FIELDS;
 
 const STEPS = [
   "Making a builder sandbox from vercel/sandbox/node:24 in iad1",
@@ -108,7 +89,26 @@ export class MockVercel {
       credentials: FIELDS.map((f) => ({ ...f, set: this.values.has(f.key) })),
       settings: this.settings,
       snapshots: this.snapshots,
+      setupGuide: VERCEL_SETUP_GUIDE,
     };
+  }
+
+  /**
+   * As the server: a team or project id that changes (or goes) while sandboxes are there is
+   * refused with their names; once it changes, the prepared runner image is forgotten.
+   */
+  scopeRefusal(key: string, next: string | null, sandboxes: string[]): string | null {
+    const field = FIELDS.find((f) => f.key === key);
+    const current = this.values.get(key);
+    if (!field?.scope || current === undefined || next?.trim() === current) return null;
+    if (this.progress.state === "running") {
+      return `Vercel Sandbox is preparing its runner image under the ${field.label} now. Nothing was changed; change it once that has finished.`;
+    }
+    if (sandboxes.length > 0) {
+      return `${sandboxes.length} sandbox${sandboxes.length === 1 ? "" : "es"} of this install under the current ${field.label} (${sandboxes.join(", ")}). Delete them first in Live sandboxes on this page. Nothing was changed.`;
+    }
+    this.snapshots = [];
+    return null;
   }
 
   save(next: CloudBackendSettings | undefined): void {

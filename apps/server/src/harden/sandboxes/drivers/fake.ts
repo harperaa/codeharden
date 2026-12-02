@@ -94,6 +94,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
         label: "Test token",
         help: "Any value: the scripted backend checks it only when a test asks it to.",
         required: this.cloud.acceptToken !== null,
+        ...(this.cloud.tokenIsScope ? { scope: true } : {}),
       },
     ];
   }
@@ -252,6 +253,7 @@ export class FakeSandboxDriver implements CloudSandboxDriver {
 
   async list(): Promise<CloudSandboxSummary[]> {
     await this.cloud.hung("list");
+    if (this.cloud.failList) throw this.cloud.failList;
     const names = existsSync(this.root)
       ? readdirSync(this.root)
           .filter((file) => file.endsWith(".json"))

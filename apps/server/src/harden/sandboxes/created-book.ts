@@ -181,6 +181,13 @@ export class CreatedBook {
       .map(([name]) => name);
   }
 
+  /** The names it holds whose create wasn't abandoned: sandboxes this install made. */
+  names(): string[] {
+    return Object.entries(this.entries ?? {})
+      .filter(([, entry]) => !entry.abandoned)
+      .map(([name]) => name);
+  }
+
   /** It is gone at its provider. */
   delete(name: string): void {
     if (!this.entries?.[name]) return;

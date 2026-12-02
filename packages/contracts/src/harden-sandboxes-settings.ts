@@ -43,10 +43,17 @@ export const CloudCredentialField = z.object({
   key: HardenSandboxSecretKey,
   /** How it is labelled on the page, e.g. "Access token". */
   label: z.string().min(1),
-  /** Where to get it, shown under the field. */
+  /** What it is for and where to get it, shown under the field. */
   help: z.string().nullable(),
   /** The backend can't be used without it. */
   required: z.boolean(),
+  /**
+   * It says where the backend's sandboxes and runner images are made (a team, a project): what
+   * was made under one value stays there when it changes. The server refuses to change or remove
+   * it while this install has sandboxes there, and forgets the runner images it prepared there
+   * once it changes; the page warns before. Absent: false.
+   */
+  scope: z.boolean().optional(),
 });
 export type CloudCredentialField = z.infer<typeof CloudCredentialField>;
 

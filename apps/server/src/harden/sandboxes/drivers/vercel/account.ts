@@ -2,6 +2,7 @@ import {
   type CloudBackendStatus,
   type CloudCapabilities,
   type CloudCredentialField,
+  VERCEL_CREDENTIAL_FIELDS,
   VERCEL_DEFAULT_REGION,
   VERCEL_MAX_RUN_MS,
   VERCEL_REGION_RATES,
@@ -14,28 +15,11 @@ import type { VercelPlan } from "./port";
  * What the Sandboxes page asks for Vercel, and what the account allows (design §5.1, §9.1): the
  * credential fields, the capabilities for the team's plan, and the test's wording. Vercel's own
  * docs name an access token for code that runs outside Vercel, with the team and project it
- * works in; the page's help says where to find each.
+ * works in; the fields' help and the setup guide (`VERCEL_SETUP_GUIDE`, in the contracts so the
+ * mock client shows the same) say what each is for and where to find it. The team and the project
+ * say where sandboxes are made (`scope`).
  */
-export const VERCEL_CREDENTIALS: CloudCredentialField[] = [
-  {
-    key: "harden.vercel.token",
-    label: "Access token",
-    help: "Create one at vercel.com/account/tokens: scope it to the team that runs the sandboxes (the docs ask for a token \"with access to the team\") and give it an expiry. Only this computer's server uses it, for Vercel's API; it never enters a sandbox.",
-    required: true,
-  },
-  {
-    key: "harden.vercel.team-id",
-    label: "Team ID",
-    help: "Team › Settings › General › Team ID (starts with team_).",
-    required: true,
-  },
-  {
-    key: "harden.vercel.project-id",
-    label: "Project ID",
-    help: "A project of its own for CodeHarden's sandboxes keeps the bill easy to read: Project › Settings › General › Project ID (starts with prj_).",
-    required: true,
-  },
-];
+export const VERCEL_CREDENTIALS: CloudCredentialField[] = VERCEL_CREDENTIAL_FIELDS;
 
 const paid = (plan: VercelPlan) => plan === "pro" || plan === "enterprise";
 

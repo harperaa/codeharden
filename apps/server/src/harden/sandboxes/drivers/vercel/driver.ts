@@ -9,6 +9,7 @@ import {
   CODEDEN_VERSION,
   type SandboxSize,
   VERCEL_DEFAULT_REGION,
+  VERCEL_SETUP_GUIDE,
 } from "@codeden/contracts";
 import type { LinkProcess } from "../../../../runner/transport-exec";
 import { SANDBOX_LABELS } from "../../backend";
@@ -100,6 +101,7 @@ export class VercelSandboxDriver extends VercelApi implements CloudSandboxDriver
   readonly description =
     "Persistent cloud sandboxes on your Vercel team, billed to it. Off until you turn it on.";
   readonly credentials = CREDENTIALS;
+  readonly setupGuide = VERCEL_SETUP_GUIDE;
   /** It bills an account: off until a person turns it on. */
   readonly defaultEnabled = false;
   private readonly links: LinkBook;

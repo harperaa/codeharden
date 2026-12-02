@@ -10,6 +10,7 @@ import {
   CloudRunnerSnapshot,
   HardenSandboxProjectSettings,
 } from "./harden-sandboxes-settings";
+import { CloudSetupGuide } from "./harden-sandboxes-setup";
 import { CloudBackendStatus } from "./harden-sandboxes-status";
 import { HardenBackendSpend, HardenLedgerStatus } from "./harden-sandboxes-usage";
 import { WorktreeCleanupOutcome } from "./orchestration-api";
@@ -37,6 +38,8 @@ export const HardenSandboxBackendInfo = z.object({
   settings: CloudBackendSettings,
   /** The runner images it prepared, newest first. */
   snapshots: z.array(CloudRunnerSnapshot),
+  /** How to set it up, step by step; absent or null when it needs no guide. */
+  setupGuide: CloudSetupGuide.nullable().optional(),
 });
 export type HardenSandboxBackendInfo = z.infer<typeof HardenSandboxBackendInfo>;
 

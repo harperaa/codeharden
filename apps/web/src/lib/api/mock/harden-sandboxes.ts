@@ -354,16 +354,24 @@ export function mockHardenSandboxesApi(
     },
     runnerLog: async (backend, name) => mockRunnerLog(backend, name),
     setCredential: async (key, value) => {
-      if (vercel.owns(key)) vercel.setCredential(key, value);
-      else {
+      if (vercel.owns(key)) {
+        const here = live.filter((s) => s.backend === MOCK_VERCEL).map((s) => s.name);
+        const refused = vercel.scopeRefusal(key, value, here);
+        if (refused) throw new Error(refused);
+        vercel.setCredential(key, value);
+      } else {
         token = value;
         lastTest = null;
       }
       return view();
     },
     removeCredential: async (key) => {
-      if (vercel.owns(key)) vercel.setCredential(key, null);
-      else {
+      if (vercel.owns(key)) {
+        const here = live.filter((s) => s.backend === MOCK_VERCEL).map((s) => s.name);
+        const refused = vercel.scopeRefusal(key, null, here);
+        if (refused) throw new Error(refused);
+        vercel.setCredential(key, null);
+      } else {
         token = null;
         lastTest = null;
       }

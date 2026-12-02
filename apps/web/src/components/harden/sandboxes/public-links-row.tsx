@@ -1,3 +1,4 @@
+import { HARDEN_DEFAULT_PUBLIC_LINK_MINUTES } from "@codeden/contracts";
 import { NumberField } from "@/components/common/number-field";
 import { SettingRow } from "@/components/settings/settings-ui";
 import { Switch } from "@/components/ui/switch";
@@ -47,7 +48,7 @@ export function PublicLinksRow({
         help={
           remote && !on
             ? "Public preview links are allowed on the computer running the app."
-            : "A person may give a running dev preview a public link behind a one-time token (never for factory or automation sessions). Anyone with the link can see that preview until it ends; the provider adds no access control of its own. A link ends when its time is up, when it is revoked, when its preview or sandbox stops, and when this is switched off. The link alone never keeps a sandbox running: only requests through it do, and a preview nobody uses lets the sandbox stop when idle."
+            : "A person may give a running dev preview a public link behind a one-time token (never for factory or automation sessions). Anyone with the link can see that preview until it ends; the provider adds no access control of its own. A link ends when its time is up, when it is revoked, when its preview or sandbox stops, and when this is switched off. The link alone never keeps a sandbox running: only requests through it do, and a preview nobody uses lets the sandbox stop when idle. Default: off."
         }
       >
         <Switch
@@ -61,7 +62,7 @@ export function PublicLinksRow({
       {on && (
         <SettingRow
           label="Public link lifetime (minutes)"
-          help={`A public link is revoked this long after it was made, whatever else happens. A shorter time applies to open links at once.${remote ? " From another device it can only be shortened." : ""}`}
+          help={`A public link is revoked this long after it was made, whatever else happens. A shorter time applies to open links at once. Default: ${HARDEN_DEFAULT_PUBLIC_LINK_MINUTES}.${remote ? " From another device it can only be shortened." : ""}`}
         >
           <NumberField
             wrapperClassName="w-24"

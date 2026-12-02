@@ -1,4 +1,9 @@
-import type { CloudBackendSettings, HardenBackendSpend } from "@codeden/contracts";
+import {
+  type CloudBackendSettings,
+  HARDEN_DEFAULT_HOURLY_WARN_USD,
+  HARDEN_DEFAULT_MONTHLY_CAP_USD,
+  type HardenBackendSpend,
+} from "@codeden/contracts";
 import { NumberField } from "@/components/common/number-field";
 import { SettingRow } from "@/components/settings/settings-ui";
 import { cn } from "@/lib/utils";
@@ -67,7 +72,7 @@ export function SpendRows({
       {spend?.uncountableRun && <SettleRun spend={spend} label={label} remote={remote} />}
       <SettingRow
         label="Monthly spending cap ($)"
-        help={`At the cap no new sandbox or turn starts, and at the next minute's tick every running sandbox stops except one running a turn, which stops once the turn ends (or at its run's expiry). A session waiting on you keeps its place and resumes when the cap allows. Any amount in dollars and cents; empty: no cap.${onlyLower}`}
+        help={`At the cap no new sandbox or turn starts, and at the next minute's tick every running sandbox stops except one running a turn, which stops once the turn ends (or at its run's expiry). A session waiting on you keeps its place and resumes when the cap allows. Any amount in dollars and cents; empty: no cap. Default: ${usd(HARDEN_DEFAULT_MONTHLY_CAP_USD)}.${onlyLower}`}
       >
         <NumberField
           {...field}
@@ -82,7 +87,7 @@ export function SpendRows({
       </SettingRow>
       <SettingRow
         label="Warn at ($ an hour)"
-        help={`A session's timeline is warned once its sandbox costs this much an hour. Empty: no warning.${onlyLower}`}
+        help={`A session's timeline is warned once its sandbox costs this much an hour. Empty: no warning. Default: ${usd(HARDEN_DEFAULT_HOURLY_WARN_USD)}.${onlyLower}`}
       >
         <NumberField
           {...field}
