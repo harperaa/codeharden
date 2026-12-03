@@ -33,16 +33,23 @@ export function daySpans(start: number, end: number, tz: string): { day: string;
   return spans;
 }
 
-/** `total` shared out by `weights`, whole numbers that add up to it; null stays null. */
+/**
+ * `total` shared out by `weights`, whole numbers that add up to it; null stays null. Each part is
+ * the rounded running total minus the one before it, so no part is negative and a weight of 0
+ * gets 0 (rounding each part alone could book more than `total` before the last day, leaving
+ * that day a negative share).
+ */
 export function share(total: number | null, weights: number[]): (number | null)[] {
   if (total === null) return weights.map(() => null);
   const sum = weights.reduce((a, w) => a + w, 0);
   if (sum === 0) return weights.map((_, i) => (i === 0 ? total : 0));
-  let left = total;
+  let weightSoFar = 0;
+  let bookedSoFar = 0;
   return weights.map((w, i) => {
-    if (i === weights.length - 1) return left;
-    const part = Math.round((total * w) / sum);
-    left -= part;
+    weightSoFar += w;
+    const upTo = i === weights.length - 1 ? total : Math.round((total * weightSoFar) / sum);
+    const part = upTo - bookedSoFar;
+    bookedSoFar = upTo;
     return part;
   });
 }
