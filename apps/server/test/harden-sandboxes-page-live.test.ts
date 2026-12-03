@@ -8,8 +8,11 @@ import { type SandboxesLiveDeps, SandboxesPageLive } from "../src/harden/sandbox
  * no runner.
  */
 
-const KEPT: WorktreeCleanupOutcome = { removed: false, reason: "unpushed" } as never;
-const GONE: WorktreeCleanupOutcome = { removed: true } as never;
+const KEPT: WorktreeCleanupOutcome = {
+  status: "kept_changes",
+  message: "Its clone holds work that isn't pushed",
+};
+const GONE: WorktreeCleanupOutcome = { status: "removed", message: null };
 
 interface Listed {
   name: string;
