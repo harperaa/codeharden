@@ -92,7 +92,10 @@ export function linkInfo(
 export function linkedPort(preview: LinkedPreview): number | null {
   if (!preview.url) return null;
   try {
-    const port = Number(new URL(preview.url).port);
+    const { port: text } = new URL(preview.url);
+    // A URL without a port has "" here, which must not read as port 0.
+    if (!text) return null;
+    const port = Number(text);
     return preview.ports.includes(port) ? port : null;
   } catch {
     return null;
@@ -105,8 +108,9 @@ export function linkedPort(preview: LinkedPreview): number | null {
  */
 export function linkOrigin(url: string): string | null {
   try {
-    const origin = new URL(url).origin;
-    return isHardenGateOrigin(origin) && !new URL(url).username ? origin : null;
+    const parsed = new URL(url);
+    if (parsed.username || parsed.password) return null;
+    return isHardenGateOrigin(parsed.origin) ? parsed.origin : null;
   } catch {
     return null;
   }
