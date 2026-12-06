@@ -111,13 +111,14 @@ The built product is installed and run, not only its tests.
 
 **Updates**
 
-- After a CLI update restarts the server, the new version must answer `/api/health` with its version; a new version that exits first is rolled back to the previous one (`apps/cli/src/restart.ts`, `apps/server/src/services/updates/app-dir.ts`). **Code.**
+- After a CLI update restarts the server, the new version is watched for 90 seconds until it answers `/api/health` with its version; a new version that exits first is rolled back to the previous one (`apps/cli/src/restart.ts`, `apps/server/src/services/updates/app-dir.ts`). **Code.**
 
 ### Not in place
 
 - `pnpm e2e`, `pnpm e2e:desktop` and `pnpm test:slow` are not in CI (AGENTS.md, "Commands").
 - The Windows and Linux installers are built, not started. Of the macOS files, the app inside each `.dmg` is started; the `.zip` files are checked for their signatures.
 - Nothing installs the published npm package by itself after a publish: that check is the owner's step.
+- After a CLI update, only a new version that exits is rolled back. One that keeps running without answering `/api/health` with its version within 90 seconds is no longer watched and stays.
 - There is no feature list written from a user's point of view for reviewers and agents to check against.
 
 ### Planned
@@ -166,7 +167,7 @@ A step that can't be taken back either waits for a person or is refused by code.
 | A Dashboard merge | The blockers and the acknowledgements, the head and the fingerprint of what was shown, never a sync (`apps/server/src/harden/dashboard/merge-rule.ts`, `actions.ts`) | Person, then Code |
 | Tagging a release | `scripts/harden/release.sh`: a clean tree, a new tag, the last release read from `origin`'s tags, upstream's tip as GitHub reports it, the sync rule for everything merged since; one atomic push, never forced | Code, run by a person |
 | Publishing to npm | `scripts/harden/publish.sh`: a clean checkout of the tag `v<VERSION>`, the tarball checks, the version typed by hand, the person's own npm sign-in and second factor | Person, checked by Code |
-| Signing and publishing the installers | The environment `release` with required reviewers, checked by the workflow; the release code typed by the owner as the approval's comment (`scripts/harden/release-code.mjs`) | GitHub setting, Person, Code |
+| Signing and publishing the installers | The environment `release` with required reviewers, checked by the workflow; the release code typed by the owner as the approval's comment (`scripts/harden/release-code.mjs`). A repository that sets `RELEASE_APPROVAL` to `none` (not set here) publishes without either | GitHub setting, Person, Code |
 | Waiving the quarantine | The "Waive sync quarantine" workflow, which waits for an approval in the environment `sync-waiver` by someone who may waive, and checks the environment is a real gate | GitHub setting, Person, Code |
 | Deleting a sandbox or a worktree | Archiving keeps a container or a cloud sandbox whose clone has uncommitted changes, unpushed commits or stashes unless forced (`apps/server/src/execution/clone-check.ts`); a local worktree with uncommitted changes is kept unless forced, and its branch stays (`apps/server/src/services/sessions/worktree-cleanup.ts`) | Code |
 
@@ -185,7 +186,7 @@ A step that can't be taken back either waits for a person or is refused by code.
 **Releases**
 
 - `release.sh` and `publish.sh`, above. **Code** and **Person.**
-- The installers are signed only after the owner approves the run in the environment `release` and types the release code; the workflow then checks the approval itself (`scripts/harden/release-code.mjs`). **Person**, checked by **Code**; the environment is a **GitHub setting.**
+- The installers are signed only after the owner approves the run in the environment `release` and types the release code; the workflow then checks the approval itself (`scripts/harden/release-code.mjs`). A fork that sets the repository variable `RELEASE_APPROVAL` to `none` publishes without an approval or a release code; this repository does not set it ([Publishing the desktop installers](codeharden-desktop-release.md)). **Person**, checked by **Code**; the environment is a **GitHub setting.**
 
 **Updates**
 
@@ -211,7 +212,7 @@ A mistake found once is turned into a test that fails by itself the next time, n
 
 ### In place
 
-All of these run inside `pnpm test`, so in CI on every pull request into `harden` that is ready for review. **Code.**
+All of these run inside `pnpm test`, so in CI on every pull request into `harden` that is ready for review and changes more than documentation. **Code.**
 
 **Upstream syncs**
 
@@ -428,8 +429,8 @@ An upstream commit is processed only after it has been on upstream's branch for 
 |---|---|---|---|
 | The release commit and tag | Version `YYYY.MMDD.HHMM` in America/New_York; tracked files clean; the tag new here and on `origin`; the last release is the newest release tag `origin` has on `harden`'s own line, and `VERSION` and `state/upstream-base` unchanged since; upstream's tip fetched into a scratch repository must be the tip GitHub reports; one upstream commit contains everything upstream on the branch, and the base doesn't move back; the sync rule for everything merged since (above). `--push` pushes the commit and the tag in one atomic push, never forced | Code, run by a person | `scripts/harden/release.sh`, `sync-cooldown-release.sh`; [Publishing to npm](codeharden-npm-release.md), step 1 |
 | npm | A clean checkout of exactly the tag `v<VERSION>`; `pnpm install --frozen-lockfile` and `pnpm build`; the package renamed in a staging copy; the tarball's name, version, command, repository, files and the files it must not have; the bundle built for this package and `VERSION`; its CLI starts and reports both versions; the version not published yet; the version typed by hand; `npm publish` on the public registry with the person's own sign-in, approved in the browser. No token is stored and nothing publishes from CI | Person, checked by Code | `scripts/harden/publish.sh`, `npm-release.mjs`; [Publishing to npm](codeharden-npm-release.md) |
-| Desktop: the tag | Started by hand only, dry by default. The tag has the release shape, exists, is part of `harden`'s default branch, and its `VERSION` matches; for a real run, the run was started on the default branch and the environment `release` exists, has required reviewers and admits that branch alone. A dry run reports what a real run would stop on | Code | `.github/workflows/harden-desktop.yml`, job "Check the tag" |
-| Desktop: build and sign | A dry run builds all three systems unsigned, with no environment and no secret. A real run builds Linux at once and waits for the approval before the macOS and Windows jobs start; their first step checks the release code: an approval of `release` by the repository's owner whose comment is the current six-digit code of `RELEASE_TOTP_SECRET`. Each system gets only its own signing secrets; half-configured signing stops; a system listed in `SIGNED_INSTALLERS` (`macos` when unset) must be signed. Every build checks it builds the commit the tag job examined, and uses no cache | GitHub setting, Person, Code | `harden-desktop.yml`, `scripts/harden/release-code.mjs`; [Publishing the desktop installers](codeharden-desktop-release.md) |
+| Desktop: the tag | Started by hand only, dry by default. The tag has the release shape, exists, is part of `harden`'s default branch, and its `VERSION` matches; for a real run, the run was started on the default branch and the environment `release` exists, has required reviewers and admits that branch alone (not checked when `RELEASE_APPROVAL` is `none`). A dry run reports what a real run would stop on | Code | `.github/workflows/harden-desktop.yml`, job "Check the tag" |
+| Desktop: build and sign | A dry run builds all three systems unsigned, with no environment and no secret. A real run builds Linux at once and waits for the approval before the macOS and Windows jobs start; their first step checks the release code: an approval of `release` by the repository's owner whose comment is the current six-digit code of `RELEASE_TOTP_SECRET`. With `RELEASE_APPROVAL` set to `none` (not set here), a run nobody approved needs neither; an approval that does exist still needs the code. Each system gets only its own signing secrets; half-configured signing stops; a system listed in `SIGNED_INSTALLERS` (`macos` when unset) must be signed. Every build checks it builds the commit the tag job examined, and uses no cache | GitHub setting, Person, Code | `harden-desktop.yml`, `scripts/harden/release-code.mjs`; [Publishing the desktop installers](codeharden-desktop-release.md) |
 | Desktop: the macOS check | The signatures of the apps in the `.dmg` and `.zip` files, the hardened runtime and entitlements, every executable inside signed; Gatekeeper's verdict as if downloaded; with a Developer ID, the signature's authority and a stapled notarization ticket. The app from each `.dmg` is started (its native modules, then the app with the Fake provider until its server and runner answer) and must quit | Code | `apps/desktop/scripts/check-mac-signature.sh` |
 | Desktop: publish | After every system built and signed: the tag still names the commit; the installers, the `.dmg` and `.zip` files for both architectures and the three update files are there; the GitHub release is created as a draft if the tag has none, the installers attached, the update files last, then published as the latest | Code | `harden-desktop.yml`, job "release" |
 
@@ -440,14 +441,14 @@ An upstream commit is processed only after it has been on upstream's branch for 
 | Which package | The npm package name is fixed when the app is built, from `PACKAGE_NAME` (`codeharden` in this repository); no setting changes it at run time. A pack outside this repository refuses without its own `PACKAGE_NAME` | Code | `packages/contracts/src/harden-channel.ts`, `scripts/harden/channel-define.mjs` |
 | Which version | The registry's `latest` tag, offered only when it is newer than the running version | Code | `apps/server/src/services/updates/registry.ts`, `packages/contracts/src/updates.ts` |
 | When | By default a check on start and every six hours, and an install only when a person presses Update or runs `codeharden update`; the background install is a setting | Code, Person | `apps/server/src/services/updates/` |
-| Install and switch | Installed into its own folder under the home, in a staging folder first; the installed package's name, version and files are checked, and its `--version` must report that version, before the pointer to the running version is moved. The launcher starts the newest valid version; after a restart the new version must answer `/api/health` with its version, and a version that exits first is rolled back | Code | `apps/server/src/services/updates/installer.ts`, `app-dir.ts`, `apps/cli/src/launcher.ts`, `restart.ts` |
+| Install and switch | Installed into its own folder under the home, in a staging folder first; the installed package's name, version and files are checked, and its `--version` must report that version, before the pointer to the running version is moved. The launcher starts the newest valid version; after a restart the new version is watched for 90 seconds until it answers `/api/health` with its version, and only a version that exits first is rolled back | Code | `apps/server/src/services/updates/installer.ts`, `app-dir.ts`, `apps/cli/src/launcher.ts`, `restart.ts` |
 | Desktop | The update feed is the GitHub releases of the repository fixed when the app was built. Nothing downloads by itself unless the background mode is on; on macOS only a build signed with a Developer ID updates itself | Code | `apps/desktop/src/main/`, `apps/desktop/electron-builder.config.mjs`; [The desktop app](desktop.md) |
 
 ### What depends on settings outside the repository
 
 These live in the repository's settings on GitHub. This page says what the code expects; whether a setting is switched on today is read on GitHub, not here.
 
-- **The environment `release`** (Settings › Environments): required reviewers, the administrators' bypass off, only `harden` may use it, and the secrets `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` and `RELEASE_TOTP_SECRET`. The workflow refuses a real run when it is missing, has no reviewers or admits anything else. The owner creates it by hand ([Set it up, once](codeharden-desktop-release.md#set-it-up-once)).
+- **The environment `release`** (Settings › Environments): required reviewers, the administrators' bypass off, only `harden` may use it, and the secrets `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` and `RELEASE_TOTP_SECRET`. The workflow refuses a real run when it is missing, has no reviewers or admits anything else, unless `RELEASE_APPROVAL` is `none`. The owner creates it by hand ([Set it up, once](codeharden-desktop-release.md#set-it-up-once)).
 - **The environment `sync-waiver`**: required reviewers, the bypass off, only `harden`, no secrets. The waiver workflow refuses when it isn't a real gate ([The environment](codeharden-sync-cooldown.md#the-environment)).
 - **The repository variables** `UPSTREAM_REPO`, `UPSTREAM_BRANCH`, `PACKAGE_NAME`, optionally `HARDEN_BRANCH`, `MIRROR_BRANCH`, `SYNC_WAIVER_APPROVERS`, `SIGNED_INSTALLERS` and `RELEASE_APPROVAL`.
 - **Required status checks on `harden`** ("CI result", "Sync quarantine"), through branch protection or a ruleset. The code is built so they can be required: every pull request into `harden` gets "Sync quarantine" green unless it brings upstream commits, and "CI result" always runs. `scripts/harden/setup-fork.sh` does not create branch protection, rulesets or environments ([In a fork](codeharden-sync-cooldown.md#in-a-fork)).
