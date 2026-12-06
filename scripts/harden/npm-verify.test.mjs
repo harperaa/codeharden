@@ -13,7 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { expectedVersionLine, metadataProblem, versionProblems } from "./npm-verify.mjs";
+import {
+  expectedVersionLine,
+  metadataProblem,
+  metadataUrl,
+  versionProblems,
+} from "./npm-verify.mjs";
 
 const release = {
   packageName: "codeharden",
@@ -35,6 +40,13 @@ function metadata({ versions = ["2026.105.518"], latest = "2026.105.518" } = {})
 describe("the check of a published package", () => {
   it("writes the version line the build prints", () => {
     expect(expectedVersionLine(release)).toBe(LINE);
+  });
+
+  it("asks the registry for the package's document, a scoped name encoded whole", () => {
+    const registry = "https://registry.npmjs.org";
+    expect(metadataUrl(registry, "codeharden")).toBe(`${registry}/codeharden`);
+    expect(metadataUrl(registry, "@acme/harden")).toBe(`${registry}/@acme%2fharden`);
+    expect(metadataUrl(registry, "@acme/a/b")).toBe(`${registry}/@acme%2fa%2fb`);
   });
 
   it("accepts a published version that latest points to", () => {

@@ -49,6 +49,16 @@ export function metadataProblem(meta, { packageName, version, expectLatest = tru
   return null;
 }
 
+/**
+ * The registry's document for a package: `<registry>/codeharden`, `<registry>/@acme%2fharden`.
+ * Every character of the name is encoded except a scope's leading `@`.
+ */
+export function metadataUrl(registry, packageName) {
+  const scoped = packageName.startsWith("@");
+  const encoded = encodeURIComponent(scoped ? packageName.slice(1) : packageName);
+  return `${registry}/${scoped ? "@" : ""}${encoded.replaceAll("%2F", "%2f")}`;
+}
+
 /** What the installed CLI reported wrong; empty when both versions are right. */
 export function versionProblems({ bare, line }, release) {
   const problems = [];
@@ -83,7 +93,7 @@ const shell = process.platform === "win32";
 class Retryable extends Error {}
 
 async function fetchMetadata(registry, packageName) {
-  const url = `${registry}/${packageName.replace("/", "%2f")}`;
+  const url = metadataUrl(registry, packageName);
   let response;
   try {
     response = await fetch(url, { headers: { accept: "application/json" } });
