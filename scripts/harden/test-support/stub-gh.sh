@@ -32,11 +32,11 @@ fi
 
 [ "$1" = "api" ] || { echo "stub gh: unexpected call: $*" >&2; exit 2; }
 shift
-method="GET" path="" fields=""
+method="GET" path="" fields="" filter=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --method) method="$2"; shift ;;
-    --jq) shift ;;
+    --jq) filter="$2"; shift ;;
     --raw-field | --field | -f) fields="${fields}$2
 "; shift ;;
     --paginate) ;;
@@ -45,6 +45,8 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+# A JSON answer, through the caller's --jq filter as gh applies it (jq -r).
+json() { if [ -n "$filter" ]; then jq -r "$filter" < "$1"; else cat "$1"; fi; }
 field() { printf '%s' "$fields" | sed -n "s/^$1=//p" | head -n 1; }
 rest="${path#repos/*/*/}"
 [ "$rest" != "$path" ] || rest=""
@@ -63,6 +65,22 @@ case "$method $rest" in
   "GET environments/release/secrets")
     [ -f "$state/release-secrets" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     cat "$state/release-secrets" ;;
+  # The working branch's protection, as JSON files: protection.json (none: not protected),
+  # rules.json (none: no rules), rulesets.json and ruleset-<id>.json; deny-<name> answers 403.
+  "GET branches/"*/protection)
+    [ ! -f "$state/deny-protection" ] || { echo "gh: Must have admin rights to Repository. (HTTP 403)" >&2; exit 1; }
+    [ -f "$state/protection.json" ] || { echo "gh: Branch not protected (HTTP 404)" >&2; exit 1; }
+    json "$state/protection.json" ;;
+  "GET rules/branches/"*)
+    [ ! -f "$state/deny-rules" ] || { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }
+    if [ -f "$state/rules.json" ]; then json "$state/rules.json"; else echo '[]' > "$state/empty.json"; json "$state/empty.json"; fi ;;
+  "GET rulesets?"*)
+    [ ! -f "$state/deny-rulesets" ] || { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }
+    if [ -f "$state/rulesets.json" ]; then json "$state/rulesets.json"; else echo '[]' > "$state/empty.json"; json "$state/empty.json"; fi ;;
+  "GET rulesets/"*)
+    file="$state/ruleset-${rest#rulesets/}.json"
+    [ -f "$file" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    json "$file" ;;
   "GET actions/permissions") cat "$state/actions_enabled" ;;
   "PUT actions/permissions") field enabled > "$state/actions_enabled" ;;
   "GET actions/workflows/"*)
