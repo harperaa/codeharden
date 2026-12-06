@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { addedAllowances, type HarnessChanges, unionCorpus } from "./base-harness";
 import type { Case } from "./cases";
 import type { Allowance } from "./compare";
 import { generateCases } from "./generate";
@@ -60,4 +62,29 @@ export function allCases(): Case[] {
 /** The committed allowances. */
 export function committedAllowances(): Allowance[] {
   return parseAllowances(readJson("allowances.json"));
+}
+
+/** What the check judges, with the base's harness files (`./place-base.mjs`) when `baseDir` has them. */
+export function casesWithBase(baseDir: string | undefined): {
+  cases: Case[];
+  allowances: Allowance[];
+  changes: HarnessChanges;
+} {
+  const headCorpus = parseCorpus(readJson("corpus.json"));
+  const allowances = committedAllowances();
+  const at = (name: string) => (baseDir ? path.join(baseDir, name) : "");
+  const baseCorpus = baseDir && existsSync(at("corpus.json")) ? at("corpus.json") : undefined;
+  const baseAllowances =
+    baseDir && existsSync(at("allowances.json")) ? at("allowances.json") : undefined;
+  const union = baseCorpus
+    ? unionCorpus(headCorpus, parseCorpus(JSON.parse(readFileSync(baseCorpus, "utf8"))))
+    : { cases: headCorpus, removed: [] };
+  const added = baseAllowances
+    ? addedAllowances(allowances, parseAllowances(JSON.parse(readFileSync(baseAllowances, "utf8"))))
+    : [];
+  return {
+    cases: [...union.cases, ...generateCases()],
+    allowances,
+    changes: { removed: union.removed, added },
+  };
 }

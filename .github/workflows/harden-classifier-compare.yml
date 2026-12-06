@@ -15,9 +15,17 @@ name: Classifier comparison
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    # The classifier's folders, the files outside them it imports a verdict's inputs from (the
+    # workflow-shape test follows its imports and fails when one is missing here), the harness
+    # and this file.
     paths:
       - "packages/providers/src/policy/**"
       - "packages/providers/src/harden/**"
+      - "packages/providers/src/util/git-head.ts"
+      - "packages/providers/src/util/private-mcp-config.ts"
+      - "packages/contracts/src/provider.ts"
+      - "packages/contracts/src/harden-prod-preview.ts"
+      - "packages/contracts/package.json"
       - "packages/providers/test/harden-compare/**"
       - ".github/workflows/harden-classifier-compare.yml"
 
@@ -40,19 +48,18 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Put the base branch's classifier beside the pull request's
-        shell: bash
-        run: |
-          mkdir -p packages/providers/.classifier-base
-          git archive --format=tar HEAD^1 packages/providers/src | tar -x -C packages/providers/.classifier-base --strip-components=2
-          test -f packages/providers/.classifier-base/src/policy/risk.ts
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The base's classifier with the base's own contracts, and, when the base has the harness,
+      # its corpus (every case still judged) and allowances (new ones shown for review).
+      - name: Put the base branch's classifier beside the pull request's
+        run: node packages/providers/test/harden-compare/place-base.mjs HEAD^1
       - name: Compare the base branch's verdicts with the pull request's
         env:
           CLASSIFIER_BASE_DIR: .classifier-base/src
+          CLASSIFIER_BASE_HARNESS: .classifier-base/harness
         run: pnpm exec vitest run --project @codeden/providers test/harden-compare/run.test.ts

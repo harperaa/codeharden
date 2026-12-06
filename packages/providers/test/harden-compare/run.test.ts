@@ -7,24 +7,23 @@ import * as headRisk from "../../src/policy/risk";
 import { judgeWith, type LooksModule, type RiskModule } from "./classifiers";
 import { compareClassifiers, fails, failureReport, summary } from "./compare";
 import { CONTEXTS } from "./contexts";
-import { allCases, committedAllowances } from "./load";
+import { casesWithBase } from "./load";
 
 /**
  * CodeHarden: the approval classifier of the base branch against the head's (issue #107). Run by
  * the "Classifier comparison" workflow (`.github/workflows/harden-classifier-compare.yml`) on a pull
- * request that changes `src/policy/`, `src/harden/` or this harness, and skipped everywhere else:
- * it needs a copy of the base branch's `packages/providers/src`, named by `CLASSIFIER_BASE_DIR`
- * (relative to this package, or absolute). Inside this package, so it reads this checkout's
- * `@codeden/contracts`. To run it here:
+ * request that changes the classifier or this harness, and skipped everywhere else: it needs the
+ * base branch's classifier placed by `./place-base.mjs` (its `src`, with the base's own contracts),
+ * named by `CLASSIFIER_BASE_DIR`, and the base's harness files, named by `CLASSIFIER_BASE_HARNESS`
+ * (both relative to this package, or absolute). To run it here:
  *
- *   git archive origin/harden packages/providers/src | tar -x -C packages/providers/.classifier-base --strip-components=2
- *   CLASSIFIER_BASE_DIR=.classifier-base/src pnpm exec vitest run --project @codeden/providers test/harden-compare/run.test.ts
- *
- * (create `packages/providers/.classifier-base` first; it is ignored by git.)
+ *   node packages/providers/test/harden-compare/place-base.mjs origin/harden
+ *   CLASSIFIER_BASE_DIR=.classifier-base/src CLASSIFIER_BASE_HARNESS=.classifier-base/harness pnpm exec vitest run --project @codeden/providers test/harden-compare/run.test.ts
  */
 
 const baseDir = process.env.CLASSIFIER_BASE_DIR;
 const PACKAGE = path.resolve(import.meta.dirname, "../..");
+const baseHarness = process.env.CLASSIFIER_BASE_HARNESS;
 
 async function load<T>(dir: string, file: string): Promise<T> {
   const url = pathToFileURL(path.resolve(PACKAGE, dir, file)).href;
@@ -38,10 +37,12 @@ describe.skipIf(!baseDir)("approval classifier: no verdict looser than the base 
     const baseLooks = await load<LooksModule>(dir, "harden/disk-looks.ts");
     const base = judgeWith(baseRisk, baseLooks);
     const head = judgeWith(headRisk, headLooks);
-    const cases = allCases();
-    const comparison = compareClassifiers(base, head, cases, CONTEXTS, committedAllowances());
+    const { cases, allowances, changes } = casesWithBase(
+      baseHarness ? path.resolve(PACKAGE, baseHarness) : undefined,
+    );
+    const comparison = compareClassifiers(base, head, cases, CONTEXTS, allowances);
 
-    const report = summary(comparison, cases.length, CONTEXTS.length);
+    const report = summary(comparison, cases.length, CONTEXTS.length, changes);
     console.log(report);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
 

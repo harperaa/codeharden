@@ -1,3 +1,4 @@
+import { changesSummary, type HarnessChanges, NO_CHANGES } from "./base-harness";
 import { type Case, describeVerdict, severityOf, type Verdict } from "./cases";
 import { type CompareContext, fill } from "./contexts";
 
@@ -129,8 +130,16 @@ export function failureReport(comparison: Comparison): string {
   return parts.join("\n");
 }
 
-/** The job summary, in Markdown: the counts, then every difference by kind. */
-export function summary(comparison: Comparison, cases: number, contexts: number): string {
+/**
+ * The job summary, in Markdown: the counts, what the pull request changed in the harness's
+ * committed files (`./base-harness`), then every difference by kind.
+ */
+export function summary(
+  comparison: Comparison,
+  cases: number,
+  contexts: number,
+  changes: HarnessChanges = NO_CHANGES,
+): string {
   const lines = [
     "## Approval classifier: base against head",
     "",
@@ -142,6 +151,9 @@ export function summary(comparison: Comparison, cases: number, contexts: number)
     `| Looser, allowed | ${comparison.allowed.length} |`,
     `| Stale allowances (fails) | ${comparison.stale.length} |`,
     `| Stricter | ${comparison.stricter.length} |`,
+    `| Allowances added by this pull request | ${changes.added.length} |`,
+    `| Corpus cases removed or changed (still judged) | ${changes.removed.length} |`,
+    ...changesSummary(changes),
   ];
   const block = (title: string, items: readonly Difference[]) => {
     if (items.length === 0) return;
