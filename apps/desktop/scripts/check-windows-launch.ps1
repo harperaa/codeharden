@@ -153,8 +153,8 @@ function Test-Launch([string]$label, [string]$exe) {
   # The runner outlives the app by design (it keeps sessions going); this check ends it.
   if ($runner) { Stop-Process -Id $runner -Force -ErrorAction SilentlyContinue }
   $deadline = (Get-Date).AddSeconds($limit)
-  while ((Get-Date) -lt $deadline -and (Processes-In $appDir).Count -gt 0) { Start-Sleep -Seconds 1 }
-  $left = Processes-In $appDir
+  while ((Get-Date) -lt $deadline -and @(Processes-In $appDir).Count -gt 0) { Start-Sleep -Seconds 1 }
+  $left = @(Processes-In $appDir)
   if ($left.Count -gt 0) {
     Fail "${label}: $($left.Count) process(es) of the app were still running $limit s after it was stopped: $(($left | ForEach-Object { "$($_.Name) ($($_.Id))" }) -join ', ')"
     $left | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
@@ -214,6 +214,9 @@ try {
       }
     }
   }
+} catch {
+  # The check's own error (not the app's) still fails the step, with where it happened.
+  Fail "the check stopped on an error: $($_.Exception.Message) ($($_.InvocationInfo.PositionMessage -replace '\s+', ' '))"
 } finally {
   Remove-Item -Recurse -Force -Path $work -ErrorAction SilentlyContinue
 }
