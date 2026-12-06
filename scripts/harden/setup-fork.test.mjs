@@ -427,6 +427,7 @@ describe("setup-fork.sh: the working branch's protection", () => {
         { id: 7, name: "Working branch", target: "branch" },
         { id: 8, name: "Forgotten rules", target: "branch" },
         { id: 9, name: "Tags", target: "tag" },
+        { id: 10, name: "Trial run", target: "branch" },
       ]),
     );
     set(
@@ -434,6 +435,7 @@ describe("setup-fork.sh: the working branch's protection", () => {
       json({
         id: 7,
         name: "Working branch",
+        enforcement: "active",
         conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
       }),
     );
@@ -442,6 +444,18 @@ describe("setup-fork.sh: the working branch's protection", () => {
       json({
         id: 8,
         name: "Forgotten rules",
+        enforcement: "active",
+        conditions: { ref_name: { include: [], exclude: [] } },
+      }),
+    );
+    // Empty too, but in evaluate mode: it enforces nothing anyway, so its state is named and
+    // it gets no step of its own.
+    set(
+      "ruleset-10.json",
+      json({
+        id: 10,
+        name: "Trial run",
+        enforcement: "evaluate",
         conditions: { ref_name: { include: [], exclude: [] } },
       }),
     );
@@ -449,10 +463,17 @@ describe("setup-fork.sh: the working branch's protection", () => {
     expect(report(empty.out)).toContain(
       'no target     the ruleset "Forgotten rules" targets no branch, so it protects nothing',
     );
+    expect(report(empty.out)).toContain(
+      'no target     the ruleset "Trial run" targets no branch and is not enforced (evaluate)',
+    );
+    expect(report(empty.out)).not.toContain(
+      '"Trial run" targets no branch, so it protects nothing',
+    );
     expect(report(empty.out)).not.toContain("Working branch");
     expect(left(empty.out)).toContain(
       'The ruleset "Forgotten rules" targets no branch: add harden under Target branches',
     );
+    expect(left(empty.out)).not.toContain("Trial run");
     expect(w.tools.ghCalls().some((call) => call.includes("rulesets/9"))).toBe(false);
 
     // Unreadable: said, nothing claimed either way, and the script goes on to its summary.

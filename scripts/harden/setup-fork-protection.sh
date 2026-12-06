@@ -96,16 +96,23 @@ $(printf '%s\n' "$rules" | sed -n 's/^check //p')"
 
   # The repository's own branch rulesets, each read for its target branches: one whose
   # include list is empty applies to no branch, so whatever rules it has protect nothing.
+  # Only an enforced one (`enforcement` active) is said to "protect nothing" and given a step:
+  # one in evaluate or disabled mode enforces nothing wherever it points, so its state is named.
   # https://docs.github.com/en/rest/repos/rules#get-all-repository-rulesets
-  # https://docs.github.com/en/rest/repos/rules#get-a-repository-ruleset
-  local ids id row empty=""
+  # https://docs.github.com/en/rest/repos/rules#get-a-repository-ruleset (its `enforcement`)
+  local ids id row count rest state rname empty=""
   if ids=$(gh api --paginate "repos/${repo}/rulesets?includes_parents=false&per_page=100" --jq '.[] | select(.target == "branch") | .id' 2> "$err_file"); then
     for id in $ids; do
       case "$id" in *[!0-9]*) continue ;; esac
-      if row=$(gh api "repos/${repo}/rulesets/${id}" --jq '((.conditions.ref_name.include // []) | length | tostring)+" "+.name' 2> "$err_file"); then
-        if [ "${row%% *}" = 0 ]; then
-          protection_line "no target" "the ruleset \"${row#* }\" targets no branch, so it protects nothing"
-          empty="${empty}${empty:+, }\"${row#* }\""
+      if row=$(gh api "repos/${repo}/rulesets/${id}" --jq '((.conditions.ref_name.include // []) | length | tostring)+" "+(.enforcement // "unknown")+" "+.name' 2> "$err_file"); then
+        count="${row%% *}" rest="${row#* }"
+        state="${rest%% *}" rname="${rest#* }"
+        [ "$count" = 0 ] || continue
+        if [ "$state" = active ]; then
+          protection_line "no target" "the ruleset \"${rname}\" targets no branch, so it protects nothing"
+          empty="${empty}${empty:+, }\"${rname}\""
+        else
+          protection_line "no target" "the ruleset \"${rname}\" targets no branch and is not enforced (${state})"
         fi
       else
         protection_line "unread" "the ruleset ${id}: gh couldn't read it ($(why))"
