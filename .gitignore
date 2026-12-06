@@ -19,3 +19,5 @@ apps/cli/README.md
 # Desktop app packaging (apps/desktop/scripts/package.mjs)
 apps/desktop/.stage/
 apps/desktop/release/
+# The base branch's classifier for the comparison check (packages/providers/test/harden-compare/)
+packages/providers/.classifier-base/

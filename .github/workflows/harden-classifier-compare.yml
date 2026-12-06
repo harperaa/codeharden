@@ -1,0 +1,58 @@
+name: Classifier comparison
+
+# CodeHarden (issue #107): the approval classifier may only add asks. On a pull request into the
+# working branch that changes the classifier (`packages/providers/src/policy/`,
+# `packages/providers/src/harden/`) or this check, every case of the comparison harness
+# (`packages/providers/test/harden-compare/`) is judged by the base branch's classifier and by the
+# pull request's, in every context. The job fails when any case gets a looser verdict on the pull
+# request (less severe, or no longer asking), printing both verdicts, unless
+# `packages/providers/test/harden-compare/allowances.json` names that exact case with a reason; an
+# allowance that matches nothing fails as stale. Stricter cases are listed in the job summary.
+#
+# Safety: `pull_request` only (never `pull_request_target`), so a pull request's code runs without
+# the repository's secrets and with a read-only token; no secret is used; checkout leaves no
+# credentials behind. Uses only actions this repository's other workflows already use.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "packages/providers/src/policy/**"
+      - "packages/providers/src/harden/**"
+      - "packages/providers/test/harden-compare/**"
+      - ".github/workflows/harden-classifier-compare.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: classifier-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: No looser classifier verdicts
+    if: ${{ github.base_ref == (vars.HARDEN_BRANCH || 'harden') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The pull request's merge commit; its first parent is the base branch it merges into.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Put the base branch's classifier beside the pull request's
+        shell: bash
+        run: |
+          mkdir -p packages/providers/.classifier-base
+          git archive --format=tar HEAD^1 packages/providers/src | tar -x -C packages/providers/.classifier-base --strip-components=2
+          test -f packages/providers/.classifier-base/src/policy/risk.ts
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Compare the base branch's verdicts with the pull request's
+        env:
+          CLASSIFIER_BASE_DIR: .classifier-base/src
+        run: pnpm exec vitest run --project @codeden/providers test/harden-compare/run.test.ts
