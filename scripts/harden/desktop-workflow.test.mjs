@@ -941,3 +941,123 @@ describe.skipIf(!hasJq)("the release code step, run as written", () => {
     expect(run.log).toContain("RELEASE_APPROVAL is none");
   });
 });
+
+describe("the start-and-quit checks of the Linux and Windows apps", () => {
+  const all = jobs(workflow);
+  const CHECKS = [
+    { os: "Linux", matrix: "ubuntu-latest", script: "check-linux-launch.sh" },
+    { os: "Windows", matrix: "windows-latest", script: "check-windows-launch.ps1" },
+  ];
+  const stepName = (os) => `Check the ${os} app starts and quits`;
+
+  /** One step of a job, from its `- name:` line up to the next step. */
+  function step(job, name) {
+    const lines = job.split("\n");
+    const start = lines.indexOf(`      - name: ${name}`);
+    expect(start, name).toBeGreaterThan(-1);
+    expect(lines.filter((l) => l === `      - name: ${name}`)).toHaveLength(1);
+    const body = [lines[start]];
+    for (const line of lines.slice(start + 1)) {
+      if (/^ {6}(- |#)/.test(line) || (line.trim() !== "" && line.search(/\S/) < 6)) break;
+      body.push(line);
+    }
+    return body.join("\n");
+  }
+  const at = (job, name) => job.indexOf(`      - name: ${name}\n`);
+
+  it("starts the app on both systems, in the dry-run job and the signing job alike", () => {
+    for (const job of [all.build, all.sign]) {
+      for (const { os } of CHECKS) {
+        const text = step(job, stepName(os));
+        expect(text).toContain(`        if: runner.os == '${os}'\n`);
+        // No dry-run condition: a rehearsal performs exactly the checks a real run does.
+        expect(text).not.toContain("dry-run");
+      }
+    }
+    // Where each system is built: a dry run builds all three in `build`; a real run builds
+    // Linux in `build` and Windows in `sign`. Each of those jobs has the step.
+    const matrix = /^ {8}os: (\$\{\{ .+ \}\})$/m.exec(all.build)[1];
+    expect(evaluate(matrix, { dryRun: true })).toEqual(
+      expect.arrayContaining(["ubuntu-latest", "windows-latest"]),
+    );
+    expect(evaluate(matrix, { dryRun: false })).toEqual(["ubuntu-latest"]);
+    expect(all.sign).toMatch(/matrix:\n\s+os: \[windows-latest, macos-latest\]\n/);
+  });
+
+  it("checks after packaging and before the files are collected and uploaded", () => {
+    for (const job of [all.build, all.sign]) {
+      for (const { os } of CHECKS) {
+        const here = at(job, stepName(os));
+        expect(here).toBeGreaterThan(at(job, "Build the installers"));
+        expect(here).toBeLessThan(at(job, "Collect the release files"));
+        expect(here).toBeLessThan(at(job, "Upload the installers"));
+      }
+    }
+  });
+
+  it("gives the checks no secret, only the job's read-only token to read the script", () => {
+    for (const job of [all.build, all.sign]) {
+      for (const { os, script } of CHECKS) {
+        const text = step(job, stepName(os));
+        expect(text).not.toMatch(SECRET);
+        for (const name of [...MAC, ...WIN, "RELEASE_TOTP_SECRET", "CSC_NAME"]) {
+          expect(text).not.toContain(name);
+        }
+        expect([...text.matchAll(/\$\{\{ (.+?) \}\}/g)].map((m) => m[1])).toEqual(["github.token"]);
+        expect(text).toContain(`          GH_TOKEN: \${{ github.token }}\n`);
+        // From this run's own commit (the tag being built may predate the script).
+        expect(text).toContain(
+          `repos/\${GITHUB_REPOSITORY}/contents/apps/desktop/scripts/${script}?ref=\${GITHUB_SHA}`,
+        );
+      }
+    }
+    expect(permissions(all.build)).toEqual(["contents: read"]);
+  });
+
+  it("runs scripts that start the app isolated, with the Fake provider, and require it to answer", () => {
+    for (const { script } of CHECKS) {
+      const text = readFileSync(
+        new URL(`../../apps/desktop/scripts/${script}`, import.meta.url),
+        "utf8",
+      );
+      for (const piece of [
+        "--fake",
+        "--hidden",
+        "--home",
+        "CODEDEN_UPDATE_CHECK",
+        "CODEDEN_GITHUB_SYNC",
+        "CODEDEN_BUILTIN_PROVIDERS",
+        "CODEDEN_HOME",
+        "/api/health",
+        "runner.json",
+        "install-token",
+        "GITHUB_STEP_SUMMARY",
+        "::error::",
+        "logs",
+      ]) {
+        expect(text, `${script}: ${piece}`).toContain(piece);
+      }
+    }
+    const linux = readFileSync(
+      new URL("../../apps/desktop/scripts/check-linux-launch.sh", import.meta.url),
+      "utf8",
+    );
+    expect(linux).toContain("linux-unpacked");
+    expect(linux).toContain("*.AppImage");
+    expect(linux).toContain("Xvfb");
+    expect(linux).toContain('kill -TERM "$app_pid"');
+    expect(linux).toContain("did not quit within $limit s of SIGTERM");
+    const windows = readFileSync(
+      new URL("../../apps/desktop/scripts/check-windows-launch.ps1", import.meta.url),
+      "utf8",
+    );
+    expect(windows).toContain("win-unpacked");
+    expect(windows).toContain('"/S /D=$target"');
+    expect(windows).toContain("only the unpacked app was started");
+    // The workflow installs on its throw-away runner; a person's own run never does by default.
+    expect(scripts(workflow)).toContain(
+      'pwsh -NoProfile -File "$check" apps/desktop/release -Install',
+    );
+    expect(scripts(workflow)).toContain('bash "$check" apps/desktop/release');
+  });
+});
