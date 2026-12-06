@@ -9,7 +9,7 @@ It covers four systems:
 - **Releases**: the release commit and tag, the npm package and the desktop installers ([Publishing to npm](codeharden-npm-release.md), [Publishing the desktop installers](codeharden-desktop-release.md)).
 - **Updates**: how an installed CodeHarden takes a new version ([The desktop app](desktop.md), [Reference](reference.md)).
 
-The first half is organised by six principles. Each has three parts: **In place** (what the code does today), **Not in place** (what that principle does not cover today) and **Planned** (proposed work; nothing there is approved until it says so). [Planned: how verification runs, is measured and improves](#planned-how-verification-runs-is-measured-and-improves) sets what happens today beside proposals for the order of checks, reruns, measures, learning, a Verification page and a verification mode. The last part, [Reference: every check by phase](#reference-every-check-by-phase), lists every check in the order a change meets it.
+The first half is organised by six principles. Each has three parts: **In place** (what the code does today), **Not in place** (what that principle does not cover today) and **Planned** (proposed and approved work; the [Roadmap](#roadmap) has each item's status). [Planned: how verification runs, is measured and improves](#planned-how-verification-runs-is-measured-and-improves) sets what happens today beside proposals for the order of checks, reruns, measures, learning, a Verification page and a verification mode. The last part, [Reference: every check by phase](#reference-every-check-by-phase), lists every check in the order a change meets it.
 
 ## Who enforces a check
 
@@ -30,6 +30,26 @@ The first half is organised by six principles. Each has three parts: **In place*
 | [4. Irreversible steps get a person or a hard block](#4-irreversible-steps-get-a-person-or-a-hard-block) | Refusals in front of every one-way step; the owner's yes, approvals and second factors | The owner's yes and who set a label aren't checked in code; the quarantine status blocks nothing unless required | Required checks on `harden`; `setup-fork.sh` reports them; a checkable record of the owner's yes |
 | [5. Every correction becomes a check](#5-every-correction-becomes-a-check) | The drift guard; workflow-shape, prompt-pinning and migration tests; hook tests; regression tests | Some standing rules are still only written instructions | A classifier comparison in CI; a docs guard; more rules moved into tests |
 | [6. Code before model calls](#6-code-before-model-calls) | The quarantine, the merge and release rules, the classifier, most factory and Dashboard checks are code; model verdicts are fenced by code | The sync reviews' mechanical steps are carried out by a model following instructions | One script for the reviews' mechanical steps; code first for new checks |
+
+## Roadmap
+
+This table is the single place for the status of planned work; the sections below say what an item is and point here instead of repeating its status.
+
+| Item | Principle | Order | Status | Tracked in |
+|---|---|---|---|---|
+| Check the published npm package after a publish | 1 | 1 | in progress | #105 |
+| `setup-fork.sh` reports whether the required checks are set on the working branch | 4 | 1 | in progress | #106 |
+| CI fails when a classifier change loosens a verdict against the base branch | 6 | 1 | in progress | #107 |
+| Docs guard: fail on text that describes removed behaviour | 5 | 2 | approved | #108 |
+| One script for the mechanical steps of the sync reviews | 6 | 2 | approved | #109 |
+| Start-and-quit check for the Windows and Linux installers | 2 | 2 | approved | #110 |
+| Scheduled end-to-end run on the working branch | 2 | 2 | approved | #111 |
+| Design: verification mode, verification records, Verification page, learning loop | 1, 3, 5 | 3 | in progress (design) | design doc, own pull request |
+| Verification mode for pull requests made outside the factory (toggle on the PM tab, and on request in the PM thread) | 3 | 4 | proposed | after the design |
+| Verification page under Dashboard, by project | 1 | 5 | proposed | after the design |
+| Faster reruns: only what a change affects, full run on the final head | 6 | 6 | proposed | after the design |
+| Learning loop: every correction recorded with its cause and measured | 5 | 7 | proposed | after the design |
+| Required status checks on the working branch (a GitHub setting, applied by the owner) | 4 | 1 | proposed | owner |
 
 ## 1. Done means proven
 
@@ -102,9 +122,9 @@ The built product is installed and run, not only its tests.
 
 ### Planned
 
-- A scheduled end-to-end run on `harden`. *Proposed, not yet approved.*
-- A start-and-quit smoke check for the Windows and Linux installers in the desktop workflow. *Proposed, not yet approved.*
-- An automatic check after a publish that installs the published version and compares its `--version`. *Proposed, not yet approved.*
+- A scheduled end-to-end run on `harden`. *Tracked in #111.*
+- A start-and-quit smoke check for the Windows and Linux installers in the desktop workflow. *Tracked in #110.*
+- An automatic check after a publish that installs the published version and compares its `--version`. *Tracked in #105.*
 - A user-facing feature map in `docs/`, used by reviewers. *Proposed, not yet approved.*
 
 ## 3. The builder does not grade its own work
@@ -123,10 +143,6 @@ Review comes from something that did not write the change.
 - The factory's reviewer is picked on another provider than the builder's when one is available (`apps/server/src/services/factory/reviewer-choice.ts`), in a fresh session, and each revise round is reviewed again. **Code.**
 - Code scanning and a review bot run on pull requests. **GitHub setting** (no workflow file in this repository).
 - The Dashboard rebuilds the item before it merges and refuses when the head or the facts it showed changed (`apps/server/src/harden/dashboard/actions.ts`). **Code.**
-
-**Releases**
-
-- The installers are signed only after the owner approves the run and types the release code; the workflow then checks the approval itself (`scripts/harden/release-code.mjs`). **Person**, checked by **Code**.
 
 ### Not in place
 
@@ -168,7 +184,8 @@ A step that can't be taken back either waits for a person or is refused by code.
 
 **Releases**
 
-- `release.sh`, `publish.sh` and the desktop workflow's environment and release code, above. **Code**, **Person**, **GitHub setting.**
+- `release.sh` and `publish.sh`, above. **Code** and **Person.**
+- The installers are signed only after the owner approves the run in the environment `release` and types the release code; the workflow then checks the approval itself (`scripts/harden/release-code.mjs`). **Person**, checked by **Code**; the environment is a **GitHub setting.**
 
 **Updates**
 
@@ -185,7 +202,7 @@ A step that can't be taken back either waits for a person or is refused by code.
 ### Planned
 
 - Required status checks ("CI result", "Sync quarantine") through a ruleset on `harden`. *Proposed, not yet approved.*
-- `scripts/harden/setup-fork.sh` reports whether they are required. *Proposed, not yet approved.*
+- `scripts/harden/setup-fork.sh` reports whether they are required. *Tracked in #106.*
 - Record the owner's yes for a sync in a form a script can check, as the waiver already is. *Proposed, not yet approved.*
 
 ## 5. Every correction becomes a check
@@ -219,8 +236,8 @@ All of these run inside `pnpm test`, so in CI on every pull request into `harden
 
 ### Planned
 
-- A CI comparison that fails when a change to the approval classifier loosens a verdict against the base branch. *Proposed, not yet approved.*
-- A small docs guard that fails when a doc describes removed behaviour, starting with the automatic merge of syncs that no longer exists. *Proposed, not yet approved.*
+- A CI comparison that fails when a change to the approval classifier loosens a verdict against the base branch. *Tracked in #107.*
+- A small docs guard that fails when a doc describes removed behaviour, starting with the automatic merge of syncs that no longer exists. *Tracked in #108.*
 - Move further AGENTS.md rules into tests as they are corrected. *Proposed, not yet approved.*
 
 ## 6. Code before model calls
@@ -250,14 +267,16 @@ Where a check can be decided by code, code decides it. A model's judgement is us
 
 ### Planned
 
-- One script the sync reviews must run that performs the mechanical steps (eligibility, the head's shape, CI ran the tests on this exact head, labels and pushes since the verdict) and prints a result the prompt only reports, so the model judges only the diff. *Proposed, not yet approved.*
+- One script the sync reviews must run that performs the mechanical steps (eligibility, the head's shape, CI ran the tests on this exact head, labels and pushes since the verdict) and prints a result the prompt only reports, so the model judges only the diff. *Tracked in #109.*
 - Sync label changes made by that script, not by hand. *Proposed, not yet approved.*
 - A standing rule for new verification work: write the check as code first, and say why whenever a model call is used instead. *Proposed, not yet approved.*
 - Review each existing prompt step once and move every mechanical one into a script with a test. *Proposed, not yet approved.*
 
 ## Planned: how verification runs, is measured and improves
 
-**Everything in this part is proposed, not yet approved.** Each subsection says what happens today, as the code does it, and then what is proposed.
+**Everything in this part is proposed, not yet approved**; the [Roadmap](#roadmap) has its status. Each subsection says what happens today, as the code does it, and then what is proposed.
+
+The build order, each after the design is agreed: verification mode first, then the Verification page, then faster reruns, then the learning loop.
 
 ### A. The order of checks
 
