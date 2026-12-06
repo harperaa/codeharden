@@ -101,7 +101,15 @@ Stage 0 failures of evidence (`test_results`, `ui_evidence`) don't hold back sta
 
 **CI.** `ci` passes only when GitHub reports success with at least one check run that concluded `success` on this head (the Dashboard's reading in `facts.ts`: only a real success is a pass); all checks skipped or neutral counts as no CI (the factory's `requireCi` and its start timeout then apply). On a failure, the failed jobs are re-run once per head through GitHub's "re-run failed jobs"; a pass on that re-run records `ci` as passed with `flaky: true` and the job names. Verification never edits CI's workflow: CI stays the authority for the full suite on every head.
 
-**Local tests (optional, off by default).** Two commands per project, `test` and `testRelated` (with a `{files}` placeholder), stored only in `<home>/harden-verification.json`, written only by a person on this computer through the settings route with `confirm: true`, never read from the repository and never set by an agent (the same rule as the dev preview's command). The page offers a suggestion for a Vitest repository (`pnpm exec vitest run`, `pnpm exec vitest related --run {files}`) through that confirmation. They run in a detached worktree of the head that the service creates and removes, only for projects whose sessions run on this computer, and only for heads from the project's own sessions or trusted authors; otherwise `local_tests` is `skipped` with the reason.
+**Local tests (optional, off by default).** Two commands per project, `test` and `testRelated` (with a `{files}` placeholder), stored only in `<home>/harden-verification.json`, written only by a person on this computer through the settings route with `confirm: true`, never read from the repository and never set by an agent (the same rule as the dev preview's command). The page offers a suggestion for a Vitest repository (`pnpm exec vitest run`, `pnpm exec vitest related --run {files}`) through that confirmation. They run only for heads from the project's own sessions or trusted authors; otherwise `local_tests` is `skipped`, with the reason. Where they run follows where the project's sessions run:
+
+- **A project on this computer:** in a detached worktree of the head that the service creates and removes.
+- **A sandboxed project (Docker or a cloud sandbox):** inside the review session's sandbox, on the pull request's head, through that session's runner, the way the dev preview runs a sandboxed session's command (`harden.preview.*`, `apps/runner/src/harden/preview.ts`, on the shared engine in `packages/providers/src/harden/dev-preview/`). The runner gets new commands, `harden.verify.start`, `harden.verify.status` and `harden.verify.stop`. Never on this computer (section 10, decision 2).
+  - The server sends only the stored, confirmed commands, and the file list for `testRelated`.
+  - It believes only answers about the job it started, from that session's own runner.
+  - A job's processes are ended only through the engine's process table.
+  - No runner, agent or request can name a command.
+  - If the review session's sandbox is gone before the job ends, the job runs again in the next review session's sandbox.
 
 **Flaky tests.** A failed local test run is run once more for the failing files only (Vitest's JSON reporter names them; without it, the whole command once more). A pass on the retry records `local_tests` as `pass` with `flaky: true` and the test files. A flaky result is shown on the run, counted, listed on the page, and named in the status text ("verified; 1 flaky test recorded"); it is never a plain pass. A test file flaky three times in 14 days becomes a finding for the owner on the page.
 
@@ -215,6 +223,10 @@ New files `packages/contracts/src/harden-verification.ts` (records) and `harden-
 - `VerificationSettingsFile`: `version`, `projects` (record by project id).
 - `VerifyPullRequestInput`: `number` (positive int), `reason?` (≤ 200). `GetVerificationInput`: `number`.
 - `VerificationMeasures`: the measures of section 3.3, each nullable when its denominator is 0. `VerificationProjectView`: `projectId`, `mode`, `measures`, `series` (per day), `stages`, `failingChecks`, `slowestChecks`, `causes`, `flaky`, `lessons` (with `VerificationLessonEffect`: `origin` `verification` | `factory`, `before` and `after` `{ runs, failures, per10 }`, `verdict` `reduces` | `no_effect` | `too_early`), `proposals`, `open` (runs not finished, needs-you, failed). `VerificationPage`: `days`, `all` (measures and series), `projects`.
+- Runner protocol, for a sandboxed project's test job (phase 4):
+  - `HardenVerifyStartCommand`: `sessionId`, `jobId`, `kind` (`test` | `testRelated`), `command` (from the confirmed settings only), `files` (≤ 500 paths, for `testRelated`), `headSha`, `timeoutMs`.
+  - `HardenVerifyStatusCommand` and `HardenVerifyStopCommand`: `sessionId`, `jobId`.
+  - `HardenVerifyJobState`: `jobId`, `state` (`running` | `passed` | `failed` | `timed_out` | `stopped`), `exitCode` (nullable), `failedFiles` (≤ 50), `logTail` (≤ 40 lines, secrets masked), `durationMs`.
 - Requests: `VerificationSettingsPatch` (`mode?`; `localTests?` only with `confirm: true`), `VerificationAcceptRequest` (`prNumber`, `headSha`, `reason`), `VerificationEscapeRequest`, `VerificationLessonAction` (`retire` | `restore`).
 
 Routes, all inside the fork's `hardenDashboardRoutes` under `/api/harden/dashboard/verification/`: `GET /?days=` (the page), `GET /projects/:id/prs/:n` (a PR's runs), `GET|PATCH /projects/:id/settings` (local test commands this computer only), `POST /projects/:id/prs/:n/verify`, `POST /accept` (this computer only), `POST /escapes`, `POST /lessons/:id/:action`.
@@ -230,8 +242,9 @@ Everything else is in fork files. The server's routes, service start and stop ri
 | 3 | `apps/web/src/router.tsx` | the lazy route `/dashboard/verification` | new | 3 |
 | 4 | `apps/server/src/services/factory/lessons.ts` | `lessonsInBriefs` appends the verification lessons in force (at most 5) | new | 5 |
 | 5 | `apps/server/src/services/sessions/launcher.ts` | the existing `withDecisionGuidance(...)` call passes `session` as a fourth argument, so agent sessions of a project in verification mode get its lessons | changed (pattern widened) | 5 |
+| 6 | `apps/runner/src/commands.ts` | `case "harden.verify.start"`, `"harden.verify.status"` and `"harden.verify.stop"` hand off to `executeHardenVerify`, as `harden.preview.*` hands off to `executeHardenPreview` | new | 4 |
 
-**Four new call sites and one changed.** No new `ALLOWED` entry: nothing here names an upstream identity value. Each phase adds its entries in the same pull request.
+**Five new call sites and one changed.** No new `ALLOWED` entry: nothing here names an upstream identity value. Each phase adds its entries in the same pull request.
 
 ## 6. Storage
 
@@ -265,7 +278,7 @@ Settings and the confirmed local test commands are small and are replaced as a w
 | Situation | What happens |
 |---|---|
 | The server restarts mid-verification | Runs are in the file, so on start every `running` run is picked up: stage 0 is recomputed, a local job whose result was never written runs again, a stored verdict is used, and a reviewer session that was interrupted is resumed or, if it can't be, replaced by a fresh one (recorded as `reviewer_stalled`, no round used). |
-| The runner restarts | Its sessions come back `interrupted`; the stall rule below covers them. Local jobs run in the server's process tree and are unaffected. |
+| The runner restarts | Its sessions come back `interrupted`; the stall rule below covers them. Test jobs on this computer run in the server's process tree and are unaffected. A test job in a sandbox whose runner restarted has no result recorded, so it runs again once the session's runner answers. |
 | A push during the review | The run for the old head ends `superseded`; the reviewer is not stopped, its verdict is stored for the head it was asked about, and the new head's run reuses it as the base of a delta review (section 3.2), in the same session when it is still open. |
 | A stalled reviewer | No verdict after `stallMinutes` while the session is idle: one nudge (the factory's wording). Another `stallMinutes`: the session is stopped and a fresh reviewer starts, on another provider when one is available. A second stall: `review` needs a person, cause `reviewer_stalled`; no fix round is used. |
 | CI missing or skipped | No CI reported: the factory's rule (`requireCi`, the start timeout, then "CI never started", which goes to a person without a round). Only skipped or neutral check runs: counted as no CI, never as a pass. A draft is not verified until it is ready. |
@@ -288,7 +301,7 @@ Model calls per pull request, with R the cost of one whole review session:
 | Push that only merges the default branch in | R | 0 (`diffKey` unchanged) |
 | On request | R | R, reused on a later request for an unchanged change |
 
-Waiting for the verdict before a fix round removes rounds that would carry only CI's failures and then a second one for the review's. The PM is woken only for requests and for `needs_person` (one short message each). Measures, causes, effects and proposals are code: no model calls. Lessons add at most 5 × 300 characters to a brief. Not model cost: the one CI re-run of failed jobs per head (CI minutes) and the optional local tests (this computer's time; `testRelated` takes seconds where `test` takes minutes, and the full run still happens once per green result).
+Waiting for the verdict before a fix round removes rounds that would carry only CI's failures and then a second one for the review's. The PM is woken only for requests and for `needs_person` (one short message each). Measures, causes, effects and proposals are code: no model calls. Lessons add at most 5 × 300 characters to a brief. Not model cost: the one CI re-run of failed jobs per head (CI minutes) and the optional local tests (this computer's time, or the sandbox's compute time, which is billed for a cloud sandbox; `testRelated` takes seconds where `test` takes minutes, and the full run still happens once per green result).
 
 The figures above are relative; the page's cost per verified PR is the measured answer, and the comparison of first-time and reuse paths is shown there once there is data.
 
@@ -308,9 +321,9 @@ Each phase is one pull request under about 1,500 lines, with its `CALL_SITES` en
 *Accepted when:* the page shows section 3.5 per project from real records, loads only with its route, and accept is refused from another device.
 *Tests:* the page route's response shape; the web page's empty, loading, error and data states; the entry-chunk test unchanged.
 
-**Phase 4: faster reruns.** Input keys, the reuse table, delta reviews, the "never green from reuse" rule with the full run, the local test commands and their confirmation, flaky retries for local tests and CI.
+**Phase 4: faster reruns.** Input keys, the reuse table, delta reviews, the "never green from reuse" rule with the full run, the local test commands and their confirmation, the runner's `harden.verify.*` for sandboxed projects (`apps/runner/src/harden/verify.ts`, call site 6), flaky retries for local tests and CI.
 *Accepted when:* a push that only merges the default branch in costs no review; a push of new commits gets a delta review and `testRelated`; the status turns green only after the full run on that head; a flaky pass is recorded and shown.
-*Tests:* the reuse rule, one case per row and per "never reused" condition; descendant detection; the full-run rule; the flaky retry recording; local test settings written only with `confirm: true` from this computer.
+*Tests:* the reuse rule, one case per row and per "never reused" condition; descendant detection; the full-run rule; the flaky retry recording; local test settings written only with `confirm: true` from this computer; in a sandboxed project, the job is sent to the runner of the review session with only the stored commands, and an answer about another job or from another runner is ignored (a scripted runner port, as the dev preview's sandbox tests do; plus one runner test of `harden.verify.*`).
 
 **Phase 5: the learning loop.** Corrections, verification lessons with causes, briefs and system prompts, the effect measure, retirement and restore, factory lessons flagged, code-check proposals and **File issue**. Call sites 4 and 5.
 *Accepted when:* a lesson enters briefs a day after it is recorded, only from trusted work and only with `learnFromReviews` on; its before and after figures show on the page; one without effect is retired; a cause repeated three times in an area is proposed as a check.
@@ -321,16 +334,9 @@ Each phase is one pull request under about 1,500 lines, with its `CALL_SITES` en
 **Decided by the owner, 2026-12-06:**
 
 - **Decision 1. Pull requests from automations are verified**, the same as the others, while the project is in software factory or dark factory mode. Upstream sync pull requests still never qualify (section 3.1).
+- **Decision 2. In a sandboxed project, the test jobs run in the sandbox**, through the runner, as the dev preview's commands already do (section 3.2, call site 6), never on this computer. A project on this computer runs them in a worktree of the head. Either way they are opt-in per project and off by default, and run only for heads from the project's own sessions or trusted authors. The other option, skipping them in sandboxed projects and relying on CI alone, was set aside.
 - **Decision 3. One automatic CI re-run of failed jobs per head: on.**
 - **Decision 4. The `CodeHarden verification` status is not required on `harden` yet.** Decide after 30 days of first-pass and escape figures on the page.
 - **Decision 5. The record is a separate fork database file**, `<home>/harden-verification.db`, made and versioned as the compute ledger is (section 6). The alternatives that were set aside: a JSON file like the Dashboard's (rewritten whole and bounded, so old records would be dropped), upstream's `events` table (three more upstream touch points), and a Drizzle migration in `codeden.db` (it would sit in upstream's migration chain).
 
-**Still open:**
-
-**Decision 2. Where the local test jobs run in a sandboxed project.** As written, the jobs run in the CodeHarden server's own process on this computer. A project is put in a sandbox (Docker or a cloud sandbox) so that its code doesn't run on this computer. Running its tests here would undo that, which is why the design skips the jobs for a sandboxed project and leaves CI as the only test result. There are two ways to run them instead:
-   - **(a) In the sandbox, through the runner.** This is how the dev preview already runs a sandboxed session's command (`harden.preview.*`, `apps/runner/src/harden/preview.ts`). The jobs would run in the review session's sandbox, on the pull request's head, with the same commands the person confirmed. It costs one more upstream call site (`harden.verify.*` in `apps/runner/src/commands.ts`), runner protocol contracts, and the sandbox's own compute time, which is billed for a cloud sandbox.
-   - **(b) Skip them, as now.** CI is still the authority for the full suite on every head; only the faster reruns of tests are lost for these projects.
-
-   *Recommendation:* (a), added in phase 4. That makes 5 new call sites and 1 changed.
-
-   For any project, the jobs stay opt-in per project and off by default, and run only for heads from the project's own sessions or trusted authors.
+Nothing is left open.
