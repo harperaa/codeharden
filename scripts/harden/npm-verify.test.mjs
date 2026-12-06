@@ -113,7 +113,7 @@ describe.skipIf(process.platform === "win32")("npm-verify.mjs", () => {
     writeFileSync(
       join(dir, "npm"),
       `#!/bin/sh
-echo "$* | cwd=$PWD | userconfig=$npm_config_userconfig | cache=$npm_config_cache | token=$npm_config__authToken" >> "$STUB_CALLS"
+echo "$* | cwd=$PWD | userconfig=$npm_config_userconfig | cache=$npm_config_cache | token=$npm_config__authToken | tmpdir=$TMPDIR | temp=$TEMP | tmp=$TMP | xdgcache=$XDG_CACHE_HOME | devdir=$npm_config_devdir | home=$HOME" >> "$STUB_CALLS"
 [ "$1" = install ] || exit 1
 if [ -n "$STUB_INSTALL_FAIL" ]; then echo "npm error 404 Not Found" >&2; exit 1; fi
 mkdir -p node_modules/codeharden/dist
@@ -152,6 +152,11 @@ JS
       STUB_LINE: line,
       // A sign-in in the caller's environment must never reach the install.
       npm_config__authToken: "secret-from-the-caller",
+      // Places outside the folder that an install script would otherwise write to.
+      TEMP: "/outside/temp",
+      TMP: "/outside/tmp",
+      XDG_CACHE_HOME: "/outside/xdg-cache",
+      npm_config_devdir: "/outside/node-gyp",
       ...(installFail ? { STUB_INSTALL_FAIL: "1" } : {}),
     };
     const child = spawn(
@@ -201,6 +206,10 @@ JS
     expect(call).toMatch(/cwd=\S*codeharden-npm-verify-\w+\/project /);
     expect(call).toMatch(/userconfig=\S*codeharden-npm-verify-\w+\/npmrc /);
     expect(call).toMatch(/cache=\S*codeharden-npm-verify-\w+\/npm-cache /);
+    for (const name of ["tmpdir", "temp", "tmp", "xdgcache", "devdir", "home"]) {
+      expect(call).toMatch(new RegExp(`${name}=\\S*codeharden-npm-verify-\\w+/\\S+`));
+    }
+    expect(call).not.toContain("/outside/");
     expect(result.leftover).toEqual([]);
   });
 
@@ -272,5 +281,10 @@ describe("publish.sh", () => {
     expect(verify).toBeGreaterThan(publish);
     expect(script.slice(verify)).toMatch(/--retries \d+ --retry-delay \d+/);
     expect(script.slice(verify)).toContain("WAS published, but the check");
+    // A fork's command to copy names the package and repository publish.sh resolved.
+    expect(script.slice(verify)).toMatch(
+      /rerun="PACKAGE_NAME=\$\{PACKAGE_NAME\} RELEASE_REPOSITORY=\$\{RELEASE_REPOSITORY\} \$\{rerun\}"/,
+    );
+    expect(script.slice(verify)).toContain('"$PACKAGE_NAME" != "$CODEHARDEN_PACKAGE_NAME"');
   });
 });

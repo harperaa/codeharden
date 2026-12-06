@@ -84,5 +84,11 @@ node "$script" publish --confirm "$npm_version"
 # registry can take a minute to show a new version, so it tries again for a while.
 echo
 if ! node scripts/harden/npm-verify.mjs --version "$version" --retries 7 --retry-delay 15; then
-  die "${name}@${npm_version} WAS published, but the check of the published package failed (above). Nothing is rolled back; run the check again by hand: node scripts/harden/npm-verify.mjs --version ${version}"
+  # A fork's package and repository were resolved here (fork-config.sh): name them in the command
+  # to copy, which would otherwise refuse outside CodeHarden's own repository.
+  rerun="node scripts/harden/npm-verify.mjs --version ${version}"
+  if [ "$PACKAGE_NAME" != "$CODEHARDEN_PACKAGE_NAME" ] || [ "$RELEASE_REPOSITORY" != "$CODEHARDEN_REPO" ]; then
+    rerun="PACKAGE_NAME=${PACKAGE_NAME} RELEASE_REPOSITORY=${RELEASE_REPOSITORY} ${rerun}"
+  fi
+  die "${name}@${npm_version} WAS published, but the check of the published package failed (above). Nothing is rolled back; run the check again by hand: ${rerun}"
 fi

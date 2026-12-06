@@ -125,16 +125,28 @@ function install(dir, { packageName, version, registry }) {
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^npm_config_/i.test(key)),
   );
+  // Install scripts (node-gyp, prebuilt downloads) write caches and temporary files where these
+  // say: all of them point inside the folder too.
+  const temp = join(dir, "tmp");
   const env = {
     ...inherited,
     HOME: join(dir, "home"),
     USERPROFILE: join(dir, "home"),
+    TMPDIR: temp,
+    TEMP: temp,
+    TMP: temp,
+    XDG_CACHE_HOME: join(dir, "xdg-cache"),
+    XDG_CONFIG_HOME: join(dir, "xdg-config"),
+    XDG_DATA_HOME: join(dir, "xdg-data"),
+    LOCALAPPDATA: join(dir, "local-app-data"),
+    APPDATA: join(dir, "app-data"),
+    npm_config_devdir: join(dir, "node-gyp"),
     npm_config_userconfig: join(dir, "npmrc"),
     npm_config_globalconfig: join(dir, "global-npmrc"),
     npm_config_cache: join(dir, "npm-cache"),
     npm_config_update_notifier: "false",
   };
-  mkdirSync(env.HOME);
+  for (const folder of [env.HOME, temp]) mkdirSync(folder);
   const args = [
     "install",
     `${packageName}@${version}`,
