@@ -32,8 +32,8 @@
 #      contains) had been on upstream's branch for QUARANTINE_HOURS at T, by GitHub's record of
 #      the branch. Upstream's history rewritten in the QUARANTINE_HOURS before T, or a record
 #      that can't be read, is not a yes.
-# `sync-needs-review` is not part of the rule: it says that a person merges the pull request,
-# and they may once the rule holds.
+# `sync-needs-review` is not part of the rule: it asks the owner to look at something in
+# particular before they decide. Neither this rule nor the merge script reads it.
 #
 # Or the owner waived condition 4, and only that one: a waiver stands in for the quarantine's
 # answer (in quarantine, rewritten, can't be told), never for a hold, a missing approval or a

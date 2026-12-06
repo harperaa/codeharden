@@ -12,7 +12,10 @@
 /** The fork's configuration for its shell scripts, relative to the checkout. */
 export const HARDEN_FORK_CONFIG_SCRIPT = "scripts/harden/fork-config.sh";
 
-/** The workflow that merges an approved sync after its cooldown, relative to the checkout. */
+/**
+ * The daily sync workflow, relative to the checkout: it mirrors upstream and says which sync
+ * pull requests are ready for the owner's decision. It merges nothing.
+ */
 export const HARDEN_SYNC_WORKFLOW = ".github/workflows/upstream-sync-merge.yml";
 
 /**
@@ -45,13 +48,19 @@ export const HARDEN_SYNC_AUTOMATIONS: readonly HardenSyncAutomation[] = [
   { id: "upstream-sync-second-review", workKey: "automation:upstream-sync-second-review" },
 ];
 
-/** The labels the reviews and the merge job use on a sync pull request. */
+/** The labels the reviews and the sync rule use on a sync pull request. */
 export const HARDEN_SYNC_LABELS = {
-  /** The approval, set by the second review only; the cooldown starts when it is applied. */
+  /**
+   * The second review's verdict, set by it only (or by the session carrying out the owner's yes
+   * on a `sync-needs-review` sync). Not a go-ahead: the owner decides whether it is merged.
+   */
   approved: "sync-approved",
-  /** The first review's proposal to approve. The merge job ignores it. */
+  /** The first review's proposal to approve. The rule and the merge script ignore it. */
   firstPass: "sync-first-pass",
-  /** A person must look, and merge by hand. */
+  /**
+   * The owner must look at something in particular before deciding, for example a head that is
+   * not one plain merge or a change to a protected path.
+   */
   needsReview: "sync-needs-review",
   /** Held: a security concern, or a dependency that should not be installed. */
   hold: "sync-hold",

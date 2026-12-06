@@ -8,9 +8,9 @@
 #   state/upstream-base      the upstream commit this branch now contains, where the next
 #                            release's upstream section starts
 #
-# The sync workflow (.github/workflows/upstream-sync-merge.yml) runs it after merging a sync,
-# and a maintainer runs it after merging our own changes. Publishing to npm is separate
-# (scripts/harden/publish.sh).
+# No workflow runs it, and no workflow merges a sync: a maintainer runs it after a merge, a
+# sync's (merged on the owner's yes with scripts/harden/sync-merge.sh) or our own, or an agent
+# the owner asked for that release. Publishing to npm is separate (scripts/harden/publish.sh).
 #
 #   scripts/harden/release.sh             commit and tag locally, push nothing
 #   scripts/harden/release.sh --dry-run   print what it would write, change nothing

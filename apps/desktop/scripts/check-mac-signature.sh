@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Checks the macOS desktop builds the way a user gets them (macOS only; release.yml runs it
-# after packaging). For every .dmg (what people install) and .zip (what the updater
-# downloads) in the release folder, it takes the app out and:
+# Checks the macOS desktop builds the way a user gets them (macOS only; the "Desktop
+# installers" workflow, harden-desktop.yml, runs it after packaging). For every .dmg (what
+# people install) and .zip (what the updater downloads) in the release folder, it takes the
+# app out and:
 #
 #   1. verifies the code signature (codesign --verify --deep --strict), that it uses the
 #      hardened runtime with our entitlements, and that every executable and native module
