@@ -6,7 +6,7 @@
 
 **Goals**
 
-1. **Verification mode.** In a project in software factory or dark factory mode, a switch on the PM thread ("Verification mode") puts every pull request opened by a session that a person or the PM started through the checks the factory applies to its own work: protected paths, size, CI, an independent review by a session that did not write the change, tests, test results, a security pass, UI evidence, and fix rounds up to a limit. With the switch off, "verify PR 123" or "verify this" in the PM thread runs the same verification once, for that pull request.
+1. **Verification mode.** In a project in software factory or dark factory mode, a switch on the PM thread ("Verification mode") puts every pull request opened by a session that a person, the PM or an automation started through the checks the factory applies to its own work: protected paths, size, CI, an independent review by a session that did not write the change, tests, test results, a security pass, UI evidence, and fix rounds up to a limit. With the switch off, "verify PR 123" or "verify this" in the PM thread runs the same verification once, for that pull request.
 2. **Fast and accurate.** Cheap code checks first, code jobs and the model review in parallel, a person last. On a new push, only what the push can affect runs again; a green result always comes from a full run on that head. A flaky test is retried once and recorded.
 3. **Observable and measurable.** An append-only record of every verification run and every check in it, and the measures of section 3.3 computed from it.
 4. **Learning.** Each failure gets a cause; corrections are recorded and reach later agent sessions; each lesson is measured and retired when it doesn't reduce its failure; a repeated correction is proposed as a code check first.
@@ -61,11 +61,11 @@ Missing today: any check, review or record for pull requests made outside the fa
 **Which pull requests qualify (mode on).** Decided by code, `qualifies(pr, session, project)`:
 
 - open, not a draft (a draft starts when it is marked ready, as CI does), base branch is the project's default branch;
-- opened by a session of this project (`Session.pr.number` equals the PR's number) whose `startedBy.kind` is `user`, `pm` or `orchestrator`, and whose `workKey` does not start with `factory:` or `harden:verify:`;
+- opened by a session of this project (`Session.pr.number` equals the PR's number) whose `startedBy.kind` is `user`, `pm`, `orchestrator` or `automation`, and whose `workKey` does not start with `factory:` or `harden:verify:`;
 - not a factory item's pull request (the factory verifies those already);
 - not an upstream sync, by the Dashboard's own test, reused (`isSyncPr` in `apps/server/src/harden/dashboard/facts.ts`: a `sync/` head branch, a title naming an upstream sync, a `sync-*` label, or a "Sync quarantine" status that says the quarantine applies or reports anything but a pass).
 
-Automation sessions are left out (section 10, decision 1).
+Pull requests from automation sessions are verified like any other (section 10, decision 1). A pull request opened by the upstream-sync review automations is a sync, which the last rule refuses.
 
 **On request (mode off, or a pull request that doesn't qualify).** The PM tool `verify_pull_request { number, reason? }` (role `pm`). "verify this" is resolved by the PM to a number from its thread; the tool never guesses. It refuses a sync pull request (with the reason), a closed or merged one, and a project without GitHub; for a factory item's PR it answers with the factory's current checks instead. It starts one run for the current head, or joins the run already active for it, and returns the run id. The result is posted back to the PM's session as one message when the run ends. On request there are no automatic fix rounds and no re-runs on later pushes ("once"); the PM decides what to do with the findings and may ask again, which then reuses what it can (section 3.2). A pull request whose author is not the project's own session and not a trusted author (`FactoryLimits.trustedAuthors` or the app's own account) is verified without the local code jobs: CI and the review only.
 
@@ -318,13 +318,19 @@ Each phase is one pull request under about 1,500 lines, with its `CALL_SITES` en
 
 ## 10. Decisions for the owner
 
-1. **Pull requests from automations in verification mode.** The requirement names PM- and user-started sessions; automations open pull requests too (not syncs, which never qualify). *Recommendation:* leave them out at first and add a per-project switch once the measures show the cost per verified pull request.
-2. **Local test jobs run a project's code on this computer.** Opt-in per project, off by default, only for heads from the project's own sessions or trusted authors, never in a sandboxed project. *Recommendation:* allow it on those terms; without it, reruns are faster only for the review, not for tests.
-3. **One automatic CI re-run of failed jobs per head.** It costs CI minutes and is what makes a flaky CI test visible. *Recommendation:* on.
-4. **Requiring the `CodeHarden verification` status on `harden`** is a GitHub setting and yours. *Recommendation:* not yet; decide after 30 days of first-pass and escape figures on the page.
-5. **A second fork database file, `<home>/harden-verification.db`.** The mechanism is the compute ledger's, reused (section 6), but it is a new file in every user's home, outside upstream's migrations and backups. The alternatives:
-   - **A JSON file like the Dashboard's.** It can't be appended to, it is rewritten whole and it has to be bounded, which would mean dropping old records and the history the measures need.
-   - **Upstream's `events` table.** No migration, but three more upstream touch points (the event union, the projector, the UI clients).
-   - **A Drizzle migration in `codeden.db`.** It would sit in upstream's migration chain and conflict on every sync.
+**Decided by the owner, 2026-12-06:**
 
-   *Recommendation:* the separate file, made and versioned exactly as the ledger is.
+- **Decision 1. Pull requests from automations are verified**, the same as the others, while the project is in software factory or dark factory mode. Upstream sync pull requests still never qualify (section 3.1).
+- **Decision 3. One automatic CI re-run of failed jobs per head: on.**
+- **Decision 4. The `CodeHarden verification` status is not required on `harden` yet.** Decide after 30 days of first-pass and escape figures on the page.
+- **Decision 5. The record is a separate fork database file**, `<home>/harden-verification.db`, made and versioned as the compute ledger is (section 6). The alternatives that were set aside: a JSON file like the Dashboard's (rewritten whole and bounded, so old records would be dropped), upstream's `events` table (three more upstream touch points), and a Drizzle migration in `codeden.db` (it would sit in upstream's migration chain).
+
+**Still open:**
+
+**Decision 2. Where the local test jobs run in a sandboxed project.** As written, the jobs run in the CodeHarden server's own process on this computer. A project is put in a sandbox (Docker or a cloud sandbox) so that its code doesn't run on this computer. Running its tests here would undo that, which is why the design skips the jobs for a sandboxed project and leaves CI as the only test result. There are two ways to run them instead:
+   - **(a) In the sandbox, through the runner.** This is how the dev preview already runs a sandboxed session's command (`harden.preview.*`, `apps/runner/src/harden/preview.ts`). The jobs would run in the review session's sandbox, on the pull request's head, with the same commands the person confirmed. It costs one more upstream call site (`harden.verify.*` in `apps/runner/src/commands.ts`), runner protocol contracts, and the sandbox's own compute time, which is billed for a cloud sandbox.
+   - **(b) Skip them, as now.** CI is still the authority for the full suite on every head; only the faster reruns of tests are lost for these projects.
+
+   *Recommendation:* (a), added in phase 4. That makes 5 new call sites and 1 changed.
+
+   For any project, the jobs stay opt-in per project and off by default, and run only for heads from the project's own sessions or trusted authors.
