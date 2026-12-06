@@ -161,7 +161,7 @@ If the check wrongly refuses a correct code, don't take it out by hand: report i
 
 ## What each run starts
 
-Every build job starts what it built, after packaging and before anything is uploaded: a dry run and a real run alike. Each start uses a new, empty home in a temporary folder, a random port, the Fake provider and no window (`--hidden`), with the update check, GitHub sync and built-in providers off, so the app makes no network use beyond its own server on 127.0.0.1. Within a limit, the app must start its server, which must answer `/api/health` (public) and `/api/settings` with the new home's install token, and a runner that is alive; then it must stop. A start that fails, a missing answer, a dead runner or a hang fails the job, and the job summary shows the app's output and the tails of its logs.
+Every build job starts what it built, after packaging and before anything is uploaded: a dry run and a real run alike. Each start uses a new, empty home in a temporary folder, a random port, the Fake provider and no window (`--hidden`), with the update check, GitHub sync and built-in providers off, so the app makes no network use beyond its own server on 127.0.0.1. Within a limit, the app must start its server, which must answer `/api/health`, and a runner that is alive; then it must stop. On Linux and Windows the server must also answer `/api/settings` with the new home's install token (`/api/health` needs no token); the macOS check (`check-mac-signature.sh`, read from the tag being built) asks `/api/health` only. A start that fails, a missing answer, a dead runner or a hang fails the job, and the job summary shows the app's output and the tails of its logs.
 
 | System | Started | Not started | How it is stopped |
 |---|---|---|---|
