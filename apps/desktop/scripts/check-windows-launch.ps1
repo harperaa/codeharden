@@ -12,7 +12,8 @@
 # Each start uses a new, empty home in a temporary folder, a random port, the Fake provider,
 # no window (--hidden), no update check, no GitHub sync and no built-in providers. The check
 # requires, within the limit: the home's install token and runner lock, an answer from the
-# server's /api/health with that token, and a live runner process.
+# server's /api/health (which needs no token) and from /api/settings with that token, and a
+# live runner process.
 #
 # Then it stops the app. Windows has no SIGTERM: it first sends the close request `taskkill`
 # sends without /F (what Windows asks a program that should close). The app's window closes
@@ -80,6 +81,18 @@ function Executable-In([string]$dir) {
     Select-Object -First 1
 }
 
+# The runner's pid from a home's runner lock, or $null when there is none (yet) or it can't be
+# read.
+function Runner-Of([string]$appHome) {
+  $lock = Join-Path $appHome "runner\runner.json"
+  if (-not (Test-Path $lock)) { return $null }
+  try {
+    $value = Get-Content -Raw $lock | ConvertFrom-Json
+    if ($value.PSObject.Properties.Name -contains "pid") { return [int]$value.pid }
+  } catch { }
+  return $null
+}
+
 function Quote([string]$arg) { if ($arg -match '\s') { '"' + $arg + '"' } else { $arg } }
 
 # Starts one build, requires its server and runner, then requires it to stop.
@@ -108,29 +121,44 @@ function Test-Launch([string]$label, [string]$exe) {
 
   $healthy = $false
   $runner = $null
+  $broke = $null
   $deadline = (Get-Date).AddSeconds($limit)
-  while ((Get-Date) -lt $deadline -and -not $app.HasExited) {
-    $tokenFile = Join-Path $appHome "install-token"
-    $lockFile = Join-Path $appHome "runner\runner.json"
-    if ((Test-Path $tokenFile) -and (Test-Path $lockFile)) {
-      $token = (Get-Content -Raw $tokenFile).Trim()
-      try {
-        Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri "http://127.0.0.1:$port/api/health" `
-          -Headers @{ authorization = "Bearer $token" } | Out-Null
-        $runner = (Get-Content -Raw $lockFile | ConvertFrom-Json).pid
-        $healthy = $true
-        break
-      } catch { }
+  # Whatever goes wrong while waiting (a file that can't be read), the app is still stopped and
+  # its logs reported below: an error here is a failed check, not a skipped cleanup.
+  try {
+    while ((Get-Date) -lt $deadline -and -not $app.HasExited) {
+      $tokenFile = Join-Path $appHome "install-token"
+      if ((Test-Path $tokenFile) -and (Runner-Of $appHome)) {
+        try {
+          $token = (Get-Content -Raw $tokenFile).Trim()
+          $left = [Math]::Min(5, [int][Math]::Floor(($deadline - (Get-Date)).TotalSeconds))
+          if ($left -lt 1) { break }
+          # /api/health answers without a token; /api/settings only with the install token.
+          Invoke-WebRequest -UseBasicParsing -TimeoutSec $left -Uri "http://127.0.0.1:$port/api/health" | Out-Null
+          Invoke-WebRequest -UseBasicParsing -TimeoutSec $left -Uri "http://127.0.0.1:$port/api/settings" `
+            -Headers @{ authorization = "Bearer $token" } | Out-Null
+          if ((Get-Date) -le $deadline) {
+            $runner = Runner-Of $appHome
+            $healthy = $true
+          }
+          break
+        } catch { }
+      }
+      Start-Sleep -Seconds 1
     }
-    Start-Sleep -Seconds 1
+  } catch {
+    $broke = $_.Exception.Message
   }
 
   $ok = $true
-  if ($app.HasExited) {
+  if ($broke) {
+    Fail "${label}: the check stopped while waiting for the app: $broke"
+    $ok = $false
+  } elseif ($app.HasExited) {
     Fail "${label}: the app exited (code $($app.ExitCode)) before its server and runner answered"
     $ok = $false
   } elseif (-not $healthy) {
-    Fail "${label}: the app's server did not answer /api/health within $limit s"
+    Fail "${label}: the app's server did not answer /api/health and, with the install token, /api/settings within $limit s"
     $ok = $false
   } elseif (-not $runner -or -not (Get-Process -Id $runner -ErrorAction SilentlyContinue)) {
     Fail "${label}: the server answered, but no runner is alive"
@@ -150,8 +178,11 @@ function Test-Launch([string]$label, [string]$exe) {
       $how = "kept running in the tray on the close request (as designed), then was ended with taskkill /T /F"
     }
   }
-  # The runner outlives the app by design (it keeps sessions going); this check ends it.
-  if ($runner) { Stop-Process -Id $runner -Force -ErrorAction SilentlyContinue }
+  # The runner outlives the app by design (it keeps sessions going); this check ends it, also
+  # one that wrote its lock late or when the server never answered.
+  foreach ($pid_ in @($runner, (Runner-Of $appHome)) | Where-Object { $_ } | Select-Object -Unique) {
+    Stop-Process -Id $pid_ -Force -ErrorAction SilentlyContinue
+  }
   $deadline = (Get-Date).AddSeconds($limit)
   while ((Get-Date) -lt $deadline -and @(Processes-In $appDir).Count -gt 0) { Start-Sleep -Seconds 1 }
   $left = @(Processes-In $appDir)

@@ -14,7 +14,8 @@ const check = fileURLToPath(
   new URL("../../apps/desktop/scripts/check-linux-launch.sh", import.meta.url),
 );
 
-// STUB_MODE: ok (answers, quits on SIGTERM), crash (exits at once), hang (ignores SIGTERM).
+// STUB_MODE: ok (answers, quits on SIGTERM), crash (exits at once), hang (ignores SIGTERM),
+// wrong-token (its protected routes refuse the home's install token).
 const STUB = `#!/usr/bin/env node
 const { spawn } = require("node:child_process");
 const { mkdirSync, writeFileSync } = require("node:fs");
@@ -38,7 +39,11 @@ writeFileSync(join(home, "install-token"), "tok");
 writeFileSync(join(home, "runner", "runner.json"), JSON.stringify({ pid: runner.pid }));
 http
   .createServer((req, res) => {
-    const ok = req.url === "/api/health" && req.headers.authorization === "Bearer tok";
+    // As the server: /api/health is public, everything else needs the install token.
+    const token = mode === "wrong-token" ? "another" : "tok";
+    const ok =
+      req.url === "/api/health" ||
+      (req.url === "/api/settings" && req.headers.authorization === "Bearer " + token);
     res.writeHead(ok ? 200 : 401).end();
   })
   .listen(Number(arg("--port")), "127.0.0.1");
@@ -115,6 +120,14 @@ describe.skipIf(process.platform === "win32")(
       );
       expect(summary).toContain("stub: could not open the database");
       expect(summary).toContain("**2 check(s) failed.**");
+    });
+
+    it("fails an app whose server answers /api/health but refuses the home's install token", () => {
+      const { status, log } = run("wrong-token");
+      expect(status).toBe(1);
+      expect(log).toContain(
+        "::error::linux-unpacked: the app's server did not answer /api/health and, with the install token, /api/settings within 3 s",
+      );
     });
 
     it("fails an app that does not quit on SIGTERM, and does not wait for it", () => {

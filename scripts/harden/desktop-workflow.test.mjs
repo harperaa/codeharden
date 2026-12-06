@@ -1029,6 +1029,7 @@ describe("the start-and-quit checks of the Linux and Windows apps", () => {
         "CODEDEN_BUILTIN_PROVIDERS",
         "CODEDEN_HOME",
         "/api/health",
+        "/api/settings",
         "runner.json",
         "install-token",
         "GITHUB_STEP_SUMMARY",

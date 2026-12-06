@@ -13,8 +13,8 @@
 # Each start uses a new, empty home in a temporary folder, a random port, the Fake provider,
 # no window (--hidden), no update check, no GitHub sync and no built-in providers, under a
 # virtual display (Xvfb) when there is no $DISPLAY. The check requires, within the limit:
-# the home's install token and runner lock, an answer from the server's /api/health with that
-# token, and a live runner process. Then it sends SIGTERM and requires the app to exit within
+# the home's install token and runner lock, an answer from the server's /api/health (which
+# needs no token) and from /api/settings with that token, and a live runner process. Then it sends SIGTERM and requires the app to exit within
 # the limit; a watchdog ends it instead of waiting forever. The .deb is not started (it needs
 # a system-wide install).
 #
@@ -105,6 +105,21 @@ executable_in() {
   return 1
 }
 
+# The runner's pid from a home's runner lock (empty when there is none yet).
+runner_of() {
+  [ -f "$1/runner/runner.json" ] || return 0
+  node -p "require(process.argv[1]).pid" "$1/runner/runner.json" 2> /dev/null || true
+}
+
+# Adds a home's runner to the processes this check ends, as soon as its lock appears, whether
+# or not the server ever answers: the runner outlives the app by design.
+track_runner() {
+  local pid
+  pid="$(runner_of "$1")"
+  case " $pids " in *" $pid "*) return 0 ;; esac
+  if [ -n "$pid" ]; then pids="$pids $pid"; fi
+}
+
 # Starts one build, requires its server and runner, then requires it to quit on SIGTERM.
 #   launch <label> <program> [extra args...]
 launch() {
@@ -119,28 +134,37 @@ launch() {
   local app_pid=$!
   pids="$pids $app_pid"
 
-  local healthy=false runner_pid="" token
-  for _ in $(seq 1 "$limit"); do
+  # The limit is elapsed time: each request gets only what is left of it, and an answer after
+  # the deadline does not count.
+  local healthy=false runner_pid="" token left deadline=$((SECONDS + limit))
+  while [ "$SECONDS" -lt "$deadline" ]; do
     if ! kill -0 "$app_pid" 2> /dev/null; then break; fi
+    track_runner "$home"
     if [ -f "$home/install-token" ] && [ -f "$home/runner/runner.json" ]; then
       token="$(cat "$home/install-token")"
-      if curl -sf --max-time 5 -H "authorization: Bearer $token" \
-        "http://127.0.0.1:$port/api/health" > /dev/null; then
-        runner_pid="$(node -p "require(process.argv[1]).pid" "$home/runner/runner.json" 2> /dev/null || true)"
+      left=$((deadline - SECONDS))
+      [ "$left" -gt 5 ] && left=5
+      # /api/health answers without a token; /api/settings only with the install token.
+      if [ "$left" -gt 0 ] &&
+        curl -sf --max-time "$left" "http://127.0.0.1:$port/api/health" > /dev/null &&
+        curl -sf --max-time "$left" -H "authorization: Bearer $token" \
+          "http://127.0.0.1:$port/api/settings" > /dev/null &&
+        [ "$SECONDS" -le "$deadline" ]; then
+        runner_pid="$(runner_of "$home")"
         healthy=true
         break
       fi
     fi
     sleep 1
   done
-  if [ -n "$runner_pid" ]; then pids="$pids $runner_pid"; fi
+  track_runner "$home"
 
   local ok=true
   if ! kill -0 "$app_pid" 2> /dev/null; then
     fail "$label: the app exited before its server and runner answered"
     ok=false
   elif [ "$healthy" != true ]; then
-    fail "$label: the app's server did not answer /api/health within $limit s"
+    fail "$label: the app's server did not answer /api/health and, with the install token, /api/settings within $limit s"
     ok=false
   elif [ -z "$runner_pid" ] || ! kill -0 "$runner_pid" 2> /dev/null; then
     fail "$label: the server answered, but no runner is alive"
@@ -157,8 +181,11 @@ launch() {
   local watchdog=$!
   wait "$app_pid" 2> /dev/null || status=$?
   kill "$watchdog" 2> /dev/null || true
-  # The runner outlives the app by design (it keeps sessions going); this check ends it.
-  if [ -n "$runner_pid" ]; then kill "$runner_pid" 2> /dev/null || true; fi
+  # The runner outlives the app by design (it keeps sessions going); this check ends it, also
+  # one that wrote its lock late or when the server never answered.
+  track_runner "$home"
+  local runner
+  for runner in $(runner_of "$home") $runner_pid; do kill "$runner" 2> /dev/null || true; done
 
   if [ -f "$killed" ]; then
     fail "$label: the app did not quit within $limit s of SIGTERM"
