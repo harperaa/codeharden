@@ -14,7 +14,13 @@ name: Classifier comparison
 # credentials behind. Uses only actions this repository's other workflows already use.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # `edited` too: "the base branch of a pull request was changed" is an `edited` event, so a pull
+    # request retargeted to the working branch without a new push is compared as well
+    # (https://docs.github.com/en/webhooks/webhook-events-and-payloads#pull_request; the activity
+    # types: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
+    # It also fires on a title or body edit; the payload's way to tell those apart isn't documented,
+    # so those run the comparison again (only for pull requests that touch the paths below).
+    types: [opened, synchronize, reopened, ready_for_review, edited]
     # The classifier's folders, the files outside them it imports a verdict's inputs from (the
     # workflow-shape test follows its imports and fails when one is missing here), the harness
     # and this file.

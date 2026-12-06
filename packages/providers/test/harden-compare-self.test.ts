@@ -114,7 +114,23 @@ describe("the comparison's cases and contexts", () => {
       ).toBe(true);
     }
     const inputs = (family: string) => all.filter((c) => c.family === family);
-    expect(inputs("filler").some((c) => c.input.length > 30_000)).toBe(true);
+    // Valid command lists: one separator between whole commands, none doubled or dangling, and
+    // under the classifier's 32 768 cap, so the read at the end is really judged.
+    const fillers = inputs("filler");
+    expect(fillers.some((c) => c.input.length > 30_000)).toBe(true);
+    expect(fillers.every((c) => c.input.length <= 32_768)).toBe(true);
+    // Split at the separators the generator writes; every piece must be a whole command.
+    const pieces = (input: string) => input.split(/ \|\| | && | \| |; |\n/);
+    const whole = (piece: string) => /^[A-Za-z]/.test(piece) && !/[;&|]\s*$/.test(piece);
+    for (const c of fillers) {
+      expect(
+        pieces(c.input).filter((p) => !whole(p)),
+        c.id,
+      ).toEqual([]);
+    }
+    const malformed = inputs("malformed-filler");
+    expect(malformed.length).toBeGreaterThan(0);
+    expect(malformed.every((c) => pieces(c.input).some((p) => !whole(p)))).toBe(true);
     const options = inputs("folder-option");
     expect(options.every((c) => c.from === "sub")).toBe(true);
     for (const option of [/ -C /, /--dir /, /--prefix/, / -d /]) {

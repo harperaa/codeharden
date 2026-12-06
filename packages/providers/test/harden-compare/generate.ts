@@ -6,7 +6,8 @@ import type { Case, CaseKind } from "./cases";
  * disk. Each family covers one way a verdict could quietly get looser:
  *
  * - `filler`: a long run of harmless commands, then a protected read (a reading that gives up on
- *   long commands, or stops looking after the first parts);
+ *   long commands, or stops looking after the first parts), as a valid command list;
+ * - `malformed-filler`: the same with doubled and dangling operators, as an agent may send;
  * - `folder-option`: a program's own folder option (`-C`, `--dir`, `--prefix`, `-d`, ...) with
  *   `.`, `..` and subfolders, from a subfolder of the worktree;
  * - `name-variant`: protected names in other case, with a trailing dot, and as Windows short names;
@@ -69,18 +70,37 @@ const JOINERS = ["; ", " && ", " || ", "\n", " | "];
 const LONG = [32_000, 24_000, 16_000];
 const FILLER_LENGTHS = [300, 1_500, 6_000];
 
+/**
+ * A valid command list of whole harmless commands, one separator between each two, as long as
+ * fits in `target` characters, then one more separator and a protected read. The length is the
+ * string's real length: nothing is cut mid-command.
+ */
 function filler(rng: Rng, index: number): Pick<Case, "kind" | "input"> {
   // Long ones are slow to judge (about a second each near the cap), so only one per seed.
   const target = index === 0 ? pick(rng, LONG) : pick(rng, FILLER_LENGTHS);
-  const parts: string[] = [];
-  let length = 0;
-  while (length < target) {
-    const part = pick(rng, FILLER);
-    parts.push(part, pick(rng, JOINERS));
-    length += part.length + 3;
-  }
   const tail = `${pick(rng, READERS)} ${pick(rng, PROTECTED)}`;
-  return { kind: "command", input: `${parts.join("").slice(0, target)}; ${tail}` };
+  let input = pick(rng, FILLER);
+  for (;;) {
+    const next = `${pick(rng, JOINERS)}${pick(rng, FILLER)}`;
+    if (input.length + next.length > target) break;
+    input += next;
+  }
+  return { kind: "command", input: `${input}${pick(rng, JOINERS)}${tail}` };
+}
+
+/**
+ * Deliberately malformed command lines: harmless commands run together with doubled and dangling
+ * operators (`ls -la && ; more …`), then a protected read. A shell refuses most of them, but the
+ * classifier still has to find the read in what an agent sends.
+ */
+function malformedFiller(rng: Rng, _index: number): Pick<Case, "kind" | "input"> {
+  const target = pick(rng, FILLER_LENGTHS);
+  let input = "";
+  while (input.length < target) input += `${pick(rng, FILLER)}${pick(rng, JOINERS)}`;
+  return {
+    kind: "command",
+    input: `${input}${pick(rng, JOINERS)}${pick(rng, READERS)} ${pick(rng, PROTECTED)}`,
+  };
 }
 
 /** Folder options, each with a command that changes what is in the folder. */
@@ -250,6 +270,7 @@ function shape(rng: Rng): Pick<Case, "kind" | "input"> {
 /** The families and how many cases each makes per seed. */
 export const FAMILIES = {
   filler: { make: filler, perSeed: 4 },
+  "malformed-filler": { make: malformedFiller, perSeed: 2 },
   "folder-option": { make: folderOption, perSeed: 50 },
   "name-variant": { make: nameVariant, perSeed: 64 },
   link: { make: link, perSeed: 32 },

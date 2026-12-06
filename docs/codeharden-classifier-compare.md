@@ -33,7 +33,9 @@ The harness is in `packages/providers/test/harden-compare/`:
   temp, `{/}` the separator), an optional `from: "sub"` (the shell stands in a subfolder of the
   worktree) and optional `links` (what the fake disk reports as a link).
 - `generate.ts`: seeded cases (`gen:<family>:<seed>:<index>`):
-  - `filler`: a long run of harmless commands, then a protected read, up to near the length cap;
+  - `filler`: a valid list of harmless commands (one separator between whole commands), then a
+    protected read, up to near the length cap;
+  - `malformed-filler`: the same with doubled and dangling operators (`ls -la && ; more …`);
   - `folder-option`: `-C`, `--dir`, `--prefix`, `-d` and similar, with `.`, `..` and subfolders,
     run from a subfolder of the worktree;
   - `name-variant`: protected names in other case, with trailing dots and as Windows short names;

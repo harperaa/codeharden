@@ -83,6 +83,9 @@ describe("the classifier comparison workflow", () => {
     const on = triggers(workflow);
     expect(on).toMatch(/\non:\n {2}pull_request:\n/);
     expect(on).not.toMatch(/pull_request_target|push:|schedule:|workflow_dispatch:|workflow_run:/);
+    // `edited` is how GitHub reports a pull request retargeted to the working branch without a
+    // new push; without it the comparison would never run for such a pull request.
+    expect(on).toMatch(/^ {4}types: \[opened, synchronize, reopened, ready_for_review, edited\]$/m);
     expect(triggerPaths()).toEqual([
       "packages/providers/src/policy/**",
       "packages/providers/src/harden/**",
