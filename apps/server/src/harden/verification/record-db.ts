@@ -198,14 +198,20 @@ export class VerificationRecordDb {
 
   /**
    * Read and decode every record again. When all of them can be read, a store made unavailable
-   * by an undecodable row is usable again; otherwise it stays unavailable. Returns the status.
+   * by an undecodable row is usable again only once that full read has succeeded; any failure on
+   * the way (the open, a lock, a row that still can't be decoded) leaves it unavailable. Returns
+   * the status.
    */
   recheck(): VerificationRecordStatus {
+    const before = this.undecodable;
+    // The flag would make `records()` refuse at once; it is lifted only for this read.
     this.undecodable = null;
     try {
       this.records();
     } catch {
-      // `use` recorded why; `status()` reports it.
+      // A row that still can't be decoded set the flag again in `use`; any other failure leaves
+      // the flag as it was, since no full read proved the record readable.
+      if (this.undecodable === null) this.undecodable = before;
     }
     return this.status();
   }

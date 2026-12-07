@@ -283,6 +283,40 @@ describe("a stored row this build can't decode", () => {
     expect(db.records()).toHaveLength(vHistory().length + 1);
   });
 
+  it("stays unavailable when recheck() can't open the record, until a full read succeeds", () => {
+    for (const r of vHistory()) db.append(r);
+    db.close();
+    const read = new DatabaseSync(file(), { readOnly: true });
+    const good = String(read.prepare("SELECT data FROM records WHERE seq = 2").get()?.data);
+    read.close();
+    setRow("{ not json");
+    expect(() => db.records()).toThrow(VerificationRecordUnavailable);
+
+    // Another connection holds the write lock, so recheck()'s open fails once (SQLITE_BUSY).
+    const holder = new DatabaseSync(file());
+    holder.exec("BEGIN IMMEDIATE");
+    try {
+      expect(db.recheck().state).toBe("unreadable");
+    } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
+    // The lock is gone and the record opens, but no full read has proved it readable.
+    expect(db.status().state).toBe("unreadable");
+    const input: VerificationRecordInput = {
+      projectId: "p1",
+      at: at(70),
+      kind: "mode.changed",
+      payload: { mode: false, by: "person" },
+    };
+    expect(() => db.append(input)).toThrow(VerificationRecordUnavailable);
+
+    setRow(good);
+    expect(db.recheck()).toEqual({ state: "ok", reason: null });
+    db.append(input);
+    expect(db.records()).toHaveLength(vHistory().length + 1);
+  });
+
   it("is cleared by Start a new record", () => {
     for (const r of vHistory()) db.append(r);
     db.close();
