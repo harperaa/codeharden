@@ -68,7 +68,7 @@ Node 24+ and pnpm 10 (`corepack enable`).
   - create and edit files with the file tools, never with shell redirection; search with the search tools or a single `grep -n` / `git grep -n`;
   - put anything longer in a script file (in the repository, or a temp folder) and run that file with one command, then delete it.
 
-  At Auto, the agent's own CLI asks about those forms and CodeDen passes the question on to a person; CodeDen's own classifier also asks about any write or delete outside the worktree and any command that is only known when it runs (`eval`). This is guidance only: it changes no check.
+  Sessions here have stopped on each of those forms. CodeDen's own classifier asks about writes and deletes outside the worktree and the temp folders, and about commands only known when they run (`eval`). This is guidance only: it changes no check.
 - **Never mention other harnesses or products as inspiration** anywhere: code, comments, docs, commits. Describe CodeDen on its own terms.
 - **Commits:** conventional commits (`feat(server): ...`, `fix(runner): ...`, `chore: ...`), one logical change per commit. `pnpm typecheck && pnpm lint && pnpm test` must pass; the first two are checked before a push and all three in CI (see "Checks before a push and in CI").
 - **Changelog notes are fragments.** A user-facing change adds its note as its own file, `changes/<issue>-<slug>.md` (front matter `section: added | changed | deprecated | removed | fixed | security`, then `- ` bullets in the style of `CHANGELOG.md`). Never edit `CHANGELOG.md` for unreleased work, so pull requests never conflict on it. Docs-only and internal changes need no note. Format: `changes/README.md`; `pnpm test` checks it.
