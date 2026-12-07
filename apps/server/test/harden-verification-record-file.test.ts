@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -19,6 +20,7 @@ import {
   VerificationRecordDb,
   VerificationRecordUnavailable,
 } from "../src/harden/verification/record-db";
+import { moveAside } from "../src/harden/verification/record-file";
 import { T0, vHistory, vStarted } from "./support/verification-fixtures";
 
 /**
@@ -219,6 +221,32 @@ describe("Start a new record", () => {
     expect(readFileSync(aside(), "utf8")).toBe("first");
     expect(readFileSync(`${aside()}-2`, "utf8")).toBe("second");
     expect(readFileSync(`${aside()}-3`, "utf8")).toBe("third");
+  });
+
+  it("takes the next name when another file appears at the chosen one before the move", () => {
+    writeFileSync(file(), "ours");
+    const tried: string[] = [];
+    const racingLink = (from: string, to: string) => {
+      tried.push(to);
+      // Another process creates the first name between the choice and the move.
+      if (tried.length === 1) writeFileSync(to, "theirs");
+      linkSync(from, to);
+    };
+    expect(moveAside(file(), now, racingLink)).toBe(`${aside()}-2`);
+    expect(tried).toEqual([aside(), `${aside()}-2`]);
+    expect(readFileSync(aside(), "utf8")).toBe("theirs");
+    expect(readFileSync(`${aside()}-2`, "utf8")).toBe("ours");
+    expect(existsSync(file())).toBe(false);
+  });
+
+  it("falls back to a rename where the file system has no hard links", () => {
+    writeFileSync(file(), "ours");
+    const noLinks = () => {
+      throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
+    };
+    expect(moveAside(file(), now, noLinks)).toBe(aside());
+    expect(readFileSync(aside(), "utf8")).toBe("ours");
+    expect(existsSync(file())).toBe(false);
   });
 
   it("works when the file is missing", () => {

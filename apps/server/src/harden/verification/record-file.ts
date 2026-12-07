@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, renameSync, statSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { VerificationRecordMarkerFile, VerificationRecordState } from "@codeden/contracts";
 import { writeJsonFile } from "../../json-file";
@@ -156,15 +156,56 @@ export function openRecordFile(
 
 /** A set-aside name for `file` at `now` that no existing file has. */
 export function setAsideName(file: string, now: Date): string {
-  const base = `${file}.set-aside-${now.toISOString().replace(/[:.]/g, "-")}`;
+  const base = setAsideBase(file, now);
   let name = base;
   for (let n = 2; existsSync(name); n += 1) name = `${base}-${n}`;
   return name;
 }
 
+const setAsideBase = (file: string, now: Date) =>
+  `${file}.set-aside-${now.toISOString().replace(/[:.]/g, "-")}`;
+
+const codeOf = (error: unknown) => (error as { code?: unknown } | null)?.code;
+
+/** Errors that mean the file system can't make a hard link here (not that the name is taken). */
+const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS"]);
+
 /**
- * Move `file` aside (renamed, never deleted or overwritten) when it is there, and make an empty
- * record in its place, mode 0600 from its creation, then the marker.
+ * Move `file` to the first free set-aside name for `now`, never replacing a file that is there.
+ * The move is a hard link to the new name, which fails with `EEXIST` when the name is taken (then
+ * the next `-n` suffix is tried), followed by removing the old name: the content is never
+ * removed, only the name `file`. Where the file system has no hard links (`EPERM`, `ENOTSUP`,
+ * `EXDEV` and the like), it falls back to choosing a free name and renaming, which can't rule out
+ * another process creating that name in between. `link` is injectable for tests.
+ */
+export function moveAside(
+  file: string,
+  now: Date,
+  link: (from: string, to: string) => void = linkSync,
+): string {
+  const base = setAsideBase(file, now);
+  for (let n = 1; ; n += 1) {
+    const name = n === 1 ? base : `${base}-${n}`;
+    try {
+      link(file, name);
+    } catch (error) {
+      const code = codeOf(error);
+      if (code === "EEXIST") continue;
+      if (typeof code === "string" && NO_HARD_LINKS.has(code)) {
+        const free = setAsideName(file, now);
+        renameSync(file, free);
+        return free;
+      }
+      throw error;
+    }
+    unlinkSync(file);
+    return name;
+  }
+}
+
+/**
+ * Move `file` aside (`moveAside`: never deleted, never over another file) when it is there, and
+ * make an empty record in its place, mode 0600 from its creation, then the marker.
  */
 export function makeNewRecordFile(
   file: string,
@@ -172,10 +213,7 @@ export function makeNewRecordFile(
   now: Date,
 ): { movedTo: string | null } {
   let movedTo: string | null = null;
-  if (existsSync(file)) {
-    movedTo = setAsideName(file, now);
-    renameSync(file, movedTo);
-  }
+  if (existsSync(file)) movedTo = moveAside(file, now);
   const db = new DatabaseSync(file);
   try {
     chmodPrivate(file);
