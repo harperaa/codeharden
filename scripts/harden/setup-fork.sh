@@ -28,10 +28,13 @@
 #   - Actions enabled, the "Upstream sync merge" workflow enabled, the Release workflow
 #     disabled;
 #   - a look, by name only, for the secret RELEASE_TOTP_SECRET (the release code's key) in
-#     the `release` environment, when that environment exists.
-# It creates no environment and touches no secret: the `release` environment that the Desktop
-# installers workflow signs and publishes behind, and its secrets, are made by the owner, by
-# hand (they are named under "Left for you").
+#     the `release` environment, when that environment exists;
+#   - a report, read only, of the working branch's protection: whether "CI result" and "Sync
+#     quarantine" are required status checks there, whether deleting and force-pushing it are
+#     blocked, and any ruleset that targets no branch (setup-fork-protection.sh).
+# It creates no environment, branch protection or ruleset, and touches no secret: the
+# `release` environment that the Desktop installers workflow signs and publishes behind, and
+# its secrets, are made by the owner, by hand (they are named under "Left for you").
 # It never forces a push, never deletes or rewrites anything and stores no token: the one
 # upstream commit is fetched over HTTPS without credentials, by its id, and everything else
 # uses your own sign-in. A step
@@ -46,6 +49,8 @@ FORK_CONFIG_WHO="setup-fork"
 script_dir=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/harden/fork-config.sh
 . "${script_dir}/fork-config.sh"
+# shellcheck source=scripts/harden/setup-fork-protection.sh
+. "${script_dir}/setup-fork-protection.sh"
 
 die() { fork_config_die "$@"; }
 
@@ -59,7 +64,7 @@ while [ $# -gt 0 ]; do
     --branch) branch="${2:-}"; shift ;;
     --mirror-branch) mirror="${2:-}"; shift ;;
     --dry-run) dry_run=1 ;;
-    -h | --help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "setup-fork: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -365,6 +370,12 @@ else
 fi
 echo
 
+# --- The working branch's protection (read only) ---------------------------------------------
+
+echo "Protection of ${branch} (read only; this script never changes it)"
+protection_report
+echo
+
 # --- Summary -------------------------------------------------------------------------------
 
 if [ "$dry_run" = 1 ]; then
@@ -381,6 +392,7 @@ echo
 echo "Left for you:"
 [ "$has_issues" = "true" ] || echo "  - Issues are off in ${repo}. Turn them on under Settings > General if you want bug reports there."
 [ "$allow_merge" = "true" ] || echo "  - Merge commits are not allowed in ${repo}. Allow them under Settings > General > Pull Requests: sync pull requests merge with a merge commit."
+printf '%s' "$protection_left"
 cat << EOF
   - Sync pull requests: branches named sync/..., opened against ${branch}, each reviewed and
     then labelled sync-approved (it then waits for your decision), sync-needs-review or

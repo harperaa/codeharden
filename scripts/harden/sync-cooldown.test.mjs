@@ -315,7 +315,7 @@ describe("the rule, for an open pull request", () => {
     expect(gh.calls().filter((call) => call.includes(`repos/${UPSTREAM}/`))).toEqual([]);
   });
 
-  it("does not look at sync-needs-review: a person merges that one, once it is green", () => {
+  it("does not look at sync-needs-review: the owner decides on that one, once it is green", () => {
     const { ask, gh, head } = approvedSync({ arrived: at(23, "10:00") });
     gh.pull(7, { head, ref: SYNC, labels: ["sync-approved", "sync-needs-review"] });
     gh.labelEvents(7, [

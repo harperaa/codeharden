@@ -63,12 +63,21 @@ The package is `codeharden`. The repository's `apps/cli/package.json` keeps upst
 
    It repeats the build, pack and checks, asks you to type the version, then runs `npm publish --access public`. npm prints another URL (`https://www.npmjs.com/auth/cli/...`) and waits while you approve with your second factor in the browser. No one-time code goes on the command line.
 
-6. **Check it**, in an empty folder:
+6. **The check of the published package runs by itself.** Right after a successful publish, `publish.sh` runs `scripts/harden/npm-verify.mjs`, which uses the package the way a person would, from the public registry:
+   - it reads the package's metadata: the version must be published and `latest` must point to it;
+   - it installs exactly that version into a new empty temporary folder, with the registry named and npm's config and cache inside that folder (no sign-in, no token, nothing written anywhere else), and removes the folder afterwards;
+   - it runs the installed CLI's `--version` and compares both versions it reports with `VERSION` (in its npm form) and the upstream version of the release tag (`CodeHarden 2026.0105.0518 · CodeDen 0.7.11 (upstream)`).
+
+   The registry can take a minute to show a new version, so it tries again for a while (7 tries, 15 seconds apart). If the check still fails, `publish.sh` says that the version **was published** and the check failed, with the difference it found; nothing is rolled back (fix it with a newer release, see "Good to know").
+
+   Run it by hand for any published version, from a checkout of this repository:
 
    ```sh
-   npm view codeharden version
-   npx codeharden@2026.105.518 --version
+   node scripts/harden/npm-verify.mjs                                         # the release in VERSION
+   node scripts/harden/npm-verify.mjs --version 2026.0105.0518 --no-expect-latest   # an older one
    ```
+
+   `--no-expect-latest` skips the `latest` check (a version that is no longer the newest). The upstream version is read from the tag `v<version>` (fetch the tags first); `--upstream-version <ver>` sets it instead. `--retries <n> --retry-delay <seconds>` waits for a version that was just published.
 
    Then go back to your branch: `git checkout harden`.
 
