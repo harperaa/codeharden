@@ -467,6 +467,72 @@ describe("label: the review's verdict, and only an allowed one", () => {
       );
     });
 
+    it("takes approved off again when the pull request can't be read after the write", () => {
+      const sync = syncPullRequest();
+      sync.gh.failRead(7, 4);
+      const result = sync.run([
+        "label",
+        "7",
+        "--head",
+        sync.head,
+        "--review",
+        "second",
+        "--verdict",
+        "approved",
+      ]);
+      expect(result.code).toBe(2);
+      expect(result.state).toBe("unknown");
+      expect(result.short).toContain(
+        "sync-approved was taken off again. Set it again once the pull request can be read.",
+      );
+      expect(sync.gh.edits()).toEqual([
+        "7 add=sync-approved remove=",
+        "7 add= remove=sync-approved",
+      ]);
+      expect(sync.gh.labelsOf(7)).toEqual(["sync-first-pass"]);
+    });
+
+    it("says to take the label off by hand when neither the read nor the removal works", () => {
+      const sync = syncPullRequest();
+      sync.gh.failRead(7, 4);
+      sync.gh.fail("EDIT-REMOVE");
+      const result = sync.run([
+        "label",
+        "7",
+        "--head",
+        sync.head,
+        "--review",
+        "second",
+        "--verdict",
+        "approved",
+      ]);
+      expect(result.code).toBe(2);
+      expect(result.state).toBe("unknown");
+      expect(result.short).toContain(
+        "may be on a head nobody reviewed. Take sync-approved off by hand.",
+      );
+    });
+
+    it("keeps hold on when the pull request can't be read after the write", () => {
+      const sync = syncPullRequest();
+      sync.gh.failRead(7, 2);
+      const result = sync.run([
+        "label",
+        "7",
+        "--head",
+        sync.head,
+        "--review",
+        "second",
+        "--verdict",
+        "hold",
+      ]);
+      expect(result.code).toBe(2);
+      expect(result.state).toBe("unknown");
+      expect(result.short).toContain("it stays on");
+      expect(sync.gh.edits()).toEqual(["7 add=sync-hold remove="]);
+      expect(sync.gh.labelsOf(7)).toEqual(["sync-first-pass", "sync-hold"]);
+    });
+
     it("leaves hold on the new head and says the head moved", () => {
       const sync = syncPullRequest();
       // Reads for hold: the label's own and the one after the write.

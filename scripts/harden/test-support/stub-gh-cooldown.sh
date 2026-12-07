@@ -122,6 +122,11 @@ case "$method $rest" in
       echo x >> "$state/reads/$pull"
       k=$(wc -l < "$state/reads/$pull" | tr -d ' ')
       [ ! -f "$state/on-read/$pull/$k.json" ] || cp "$state/on-read/$pull/$k.json" "$state/pulls/$pull.json"
+      # on-read/<n>/<k>.fail: that read fails, as in an outage.
+      if [ -f "$state/on-read/$pull/$k.fail" ]; then
+        echo "gh: Bad Gateway (HTTP 502)" >&2
+        exit 1
+      fi
     fi
     body=$(answer "pulls/${pull}.json") ;;
   "GET issues/"*/timeline*)

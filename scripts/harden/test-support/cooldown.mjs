@@ -190,6 +190,8 @@ export function github() {
         JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), changed_files: changed }),
       );
     },
+    /** The `k`-th read of a pull request (1 is the first) fails, as in an outage. */
+    failRead: (number, k) => put(`on-read/${number}/${k}.fail`, {}),
     /** Labels the repository has (`gh label create` adds one). */
     labels: (...names) => {
       for (const name of names) put(`labels/${name}.json`, { name });
