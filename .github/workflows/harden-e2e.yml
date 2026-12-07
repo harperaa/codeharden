@@ -46,12 +46,17 @@ jobs:
       # installs (same Playwright version across the workspace).
       - name: Install Chromium
         run: pnpm --filter @codeden/web exec playwright install --with-deps chromium
+      # Into a file, not through a pipe: a runner process the suites start detached inherits the
+      # output, and a pipe's reader would wait for it after the tests are done.
       - name: pnpm test:slow
         id: tests
         shell: bash
+        timeout-minutes: 30
         run: |
-          set -o pipefail
-          pnpm test:slow 2>&1 | tee "$RUNNER_TEMP/slow.log"
+          status=0
+          pnpm test:slow > "$RUNNER_TEMP/slow.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/slow.log"
+          exit "$status"
       - name: List the failing suites
         id: failures
         if: failure() && steps.tests.outcome == 'failure'
@@ -59,7 +64,9 @@ jobs:
         run: |
           {
             echo "list<<FAILURES_END"
-            grep -E '^ *(FAIL|×) ' "$RUNNER_TEMP/slow.log" | sed -E 's/\x1b\[[0-9;]*m//g' | sort -u | head -n 40 || true
+            # Vitest's closing summary: one "FAIL <project> <file> > <test>" line per failed test.
+            sed -E 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/slow.log" \
+              | grep -E '^ *FAIL ' | sed -E 's/^ +//' | awk '!seen[$0]++' | head -n 40 || true
             echo "FAILURES_END"
           } >> "$GITHUB_OUTPUT"
 
@@ -79,16 +86,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install Chromium
         run: pnpm --filter @codeden/web exec playwright install --with-deps chromium
+      - name: TEMPORARY probe of the e2e server start
+        run: bash scripts/harden/tmp-e2e-probe.sh
       # CI=true: the Playwright config then writes the HTML report, retries a failed test once
       # and keeps the traces and screenshots of failures in test-results/.
       - name: pnpm e2e
         id: tests
         shell: bash
+        timeout-minutes: 35
         env:
           CI: "true"
         run: |
-          set -o pipefail
-          pnpm e2e 2>&1 | tee "$RUNNER_TEMP/e2e.log"
+          status=0
+          pnpm e2e > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/e2e.log"
+          exit "$status"
       - name: List the failing specs
         id: failures
         if: failure() && steps.tests.outcome == 'failure'

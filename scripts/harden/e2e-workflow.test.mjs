@@ -75,9 +75,20 @@ describe("harden-e2e.yml", () => {
       expect(byJob[job]).toContain("playwright install --with-deps chromium");
       expect(byJob[job]).toMatch(/timeout-minutes: \d+/);
     }
-    expect(byJob.slow).toMatch(/pnpm test:slow 2>&1 \| tee/);
-    expect(byJob.e2e).toMatch(/pnpm e2e 2>&1 \| tee/);
+    expect(byJob.slow).toContain('pnpm test:slow > "$RUNNER_TEMP/slow.log" 2>&1 || status=$?');
+    expect(byJob.e2e).toContain('pnpm e2e > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?');
     expect(byJob.e2e).toMatch(/CI: "true"/);
+  });
+
+  it("writes the suites' output to a file, never through a pipe a detached runner holds open", () => {
+    // The first run on GitHub: the slow suites ended in 110 s, and `| tee` then waited for
+    // the detached runner they had started until the job was cancelled at 45 minutes.
+    expect(workflow).not.toMatch(/\|\s*tee\b/);
+    for (const job of ["slow", "e2e"]) {
+      const step = byJob[job].slice(byJob[job].indexOf("id: tests"));
+      expect(step).toMatch(/^\s+timeout-minutes: \d+$/m);
+      expect(step).toContain('exit "$status"');
+    }
   });
 
   it("keeps Playwright's report and traces of a failed run", () => {
