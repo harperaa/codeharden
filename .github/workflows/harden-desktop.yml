@@ -513,6 +513,44 @@ jobs:
         shell: bash
         run: bash apps/desktop/scripts/check-mac-signature.sh apps/desktop/release
 
+      # The Linux and Windows apps as a person starts them, after packaging and before
+      # anything is uploaded: each must start its server and runner (Fake provider, a new
+      # temporary home, no window) and stop again within a limit. Linux: the unpacked app and
+      # the .AppImage; Windows: the unpacked app and the app the installer puts in a temporary
+      # folder (docs/codeharden-desktop-release.md, "What each run starts"). A dry run does the
+      # same. The script is read from this run's own commit, as the release-code checker is:
+      # the tag being built may be older than it. The steps get the job's read-only token and
+      # nothing else; the app makes no network use beyond its own 127.0.0.1 server.
+      - name: Check the Linux app starts and quits
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          check="${RUNNER_TEMP}/check-linux-launch.sh"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/apps/desktop/scripts/check-linux-launch.sh?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$check"; then
+            echo "::error::Could not read apps/desktop/scripts/check-linux-launch.sh at ${GITHUB_SHA}, so the Linux app can't be checked."
+            exit 1
+          fi
+          bash "$check" apps/desktop/release
+
+      - name: Check the Windows app starts and quits
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          check="${RUNNER_TEMP}/check-windows-launch.ps1"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/apps/desktop/scripts/check-windows-launch.ps1?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$check"; then
+            echo "::error::Could not read apps/desktop/scripts/check-windows-launch.ps1 at ${GITHUB_SHA}, so the Windows app can't be checked."
+            exit 1
+          fi
+          pwsh -NoProfile -File "$check" apps/desktop/release -Install
+
       - name: Collect the release files
         id: files
         shell: bash
@@ -762,6 +800,44 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: bash apps/desktop/scripts/check-mac-signature.sh apps/desktop/release
+
+      # The Linux and Windows apps as a person starts them, after packaging and before
+      # anything is uploaded: each must start its server and runner (Fake provider, a new
+      # temporary home, no window) and stop again within a limit. Linux: the unpacked app and
+      # the .AppImage; Windows: the unpacked app and the app the installer puts in a temporary
+      # folder (docs/codeharden-desktop-release.md, "What each run starts"). A dry run does the
+      # same. The script is read from this run's own commit, as the release-code checker is:
+      # the tag being built may be older than it. The steps get the job's read-only token and
+      # nothing else; the app makes no network use beyond its own 127.0.0.1 server.
+      - name: Check the Linux app starts and quits
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          check="${RUNNER_TEMP}/check-linux-launch.sh"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/apps/desktop/scripts/check-linux-launch.sh?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$check"; then
+            echo "::error::Could not read apps/desktop/scripts/check-linux-launch.sh at ${GITHUB_SHA}, so the Linux app can't be checked."
+            exit 1
+          fi
+          bash "$check" apps/desktop/release
+
+      - name: Check the Windows app starts and quits
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          check="${RUNNER_TEMP}/check-windows-launch.ps1"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/apps/desktop/scripts/check-windows-launch.ps1?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$check"; then
+            echo "::error::Could not read apps/desktop/scripts/check-windows-launch.ps1 at ${GITHUB_SHA}, so the Windows app can't be checked."
+            exit 1
+          fi
+          pwsh -NoProfile -File "$check" apps/desktop/release -Install
 
       - name: Collect the release files
         id: files
