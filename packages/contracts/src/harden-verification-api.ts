@@ -1,0 +1,158 @@
+import { z } from "zod";
+import { Id, Timestamp } from "./common";
+import { VerificationCause, VerificationCheckName } from "./harden-verification";
+
+/**
+ * Verification settings, measures and the record file's state
+ * (`docs/codeharden-verification-design.md` §3.3, §4, §6). The page, its routes and the runner's
+ * test-job protocol come in later phases.
+ */
+
+/** The local test commands a person confirmed for a project (§3.2); off until confirmed. */
+export const VerificationLocalTests = z.object({
+  /** The whole suite, run once per green result. */
+  test: z.string().min(1).max(500).nullable(),
+  /** Tests related to given files, for faster reruns. */
+  testRelated: z.string().min(1).max(500).nullable(),
+  confirmedAt: Timestamp.nullable(),
+});
+export type VerificationLocalTests = z.infer<typeof VerificationLocalTests>;
+
+/** Words in CI's failed job or check names that map to a cause, unless the page changes them. */
+export const DEFAULT_VERIFICATION_CI_CAUSE_NAMES: Partial<Record<VerificationCause, string[]>> = {
+  type_error: ["typecheck"],
+  lint: ["lint"],
+  test_failure: ["test"],
+  build: ["build"],
+};
+
+/** The check names that count as CI on a head (§3.2), and where they came from. */
+export const VerificationCiChecks = z.object({
+  names: z.array(z.string().min(1).max(200)).max(100),
+  /** Filled once by code from merged pull requests, or confirmed by a person. */
+  source: z.enum(["merged_prs", "person"]),
+  confirmedAt: Timestamp.nullable(),
+});
+export type VerificationCiChecks = z.infer<typeof VerificationCiChecks>;
+
+/** One project's verification settings; every field has its default. */
+export const VerificationProjectSettings = z.object({
+  /** Verification mode: verify every qualifying pull request. Off by default. */
+  mode: z.boolean().default(false),
+  localTests: VerificationLocalTests.default({ test: null, testRelated: null, confirmedAt: null }),
+  ciCauseNames: z
+    .partialRecord(VerificationCause, z.array(z.string().min(1).max(100)).max(20))
+    .default(() => structuredClone(DEFAULT_VERIFICATION_CI_CAUSE_NAMES)),
+  /** Null until filled from merged pull requests or confirmed by a person. */
+  ciChecks: VerificationCiChecks.nullable().default(null),
+  /** How long a fix round waits for the review's verdict to join CI's failures. */
+  waitForReviewMinutes: z.int().min(0).max(240).default(10),
+  /** How long an idle reviewer may go without a verdict before it is nudged, then replaced. */
+  stallMinutes: z.int().min(1).max(1440).default(30),
+  /** How long CI may stay pending before the run goes to a person. */
+  ciPendingMinutes: z.int().min(1).max(1440).default(120),
+});
+export type VerificationProjectSettings = z.infer<typeof VerificationProjectSettings>;
+
+/** `<home>/harden-verification.json`, written whole with `writeJsonAtomic`. */
+export const VerificationSettingsFile = z.object({
+  version: z.literal(1),
+  projects: z.record(Id, VerificationProjectSettings).default({}),
+});
+export type VerificationSettingsFile = z.infer<typeof VerificationSettingsFile>;
+
+/** The PM's `verify_pull_request` tool: verify one pull request now. */
+export const VerifyPullRequestInput = z.object({
+  number: z.int().positive(),
+  reason: z.string().max(200).optional(),
+});
+export type VerifyPullRequestInput = z.infer<typeof VerifyPullRequestInput>;
+
+/** The PM's `get_verification` tool: where one pull request's verification stands. */
+export const GetVerificationInput = z.object({ number: z.int().positive() });
+export type GetVerificationInput = z.infer<typeof GetVerificationInput>;
+
+/**
+ * Whether the record file can be used (§6): `ok`; `missing` (it was made in this home and is
+ * gone); `unreadable`; `foreign` (it holds another program's tables); `newer` (a newer build made
+ * it). Anything but `ok` starts no run until a person puts the file back or starts a new record.
+ */
+export const VerificationRecordState = z.enum(["ok", "missing", "unreadable", "foreign", "newer"]);
+export type VerificationRecordState = z.infer<typeof VerificationRecordState>;
+
+export const VerificationRecordStatus = z.object({
+  state: VerificationRecordState,
+  /** Why it can't be used and what to do; null when it is `ok`. */
+  reason: z.string().nullable(),
+});
+export type VerificationRecordStatus = z.infer<typeof VerificationRecordStatus>;
+
+/** `<home>/harden-verification-record.json`: says a record was made in this home. */
+export const VerificationRecordMarkerFile = z.object({
+  version: z.literal(1),
+  createdAt: Timestamp,
+});
+export type VerificationRecordMarkerFile = z.infer<typeof VerificationRecordMarkerFile>;
+
+const Rate = z.number().min(0).max(1).nullable();
+const Ms = z.number().nonnegative().nullable();
+
+/**
+ * The measures of §3.3 over one window. A figure whose denominator is 0 is null ("no data"),
+ * never 0. Percentiles are nearest-rank.
+ */
+export const VerificationMeasures = z.object({
+  /** Pull requests finished in the window (last run ended passed, failed or needs_person, or merged). */
+  finishedPrs: z.int().nonnegative(),
+  /** Finished pull requests with a passed run that ended in the window. */
+  verifiedPrs: z.int().nonnegative(),
+  /** Finished PRs whose first run passed with no fix round ÷ finished PRs. */
+  firstPassRate: Rate,
+  /** First passed run's end − the PR's first run's start, over verified PRs. */
+  timeToVerified: z.object({ medianMs: Ms, p90Ms: Ms }),
+  /** Median of first failing check's end − its run's start, over runs started in the window. */
+  timeToFirstFeedbackMs: Ms,
+  /** Model cost of every run and fix round of the finished PRs ÷ verified PRs. */
+  costPerVerifiedUsd: z.number().nonnegative().nullable(),
+  /** Fix rounds per finished PR. `limitReached`: at the limit and not passed. */
+  fixRounds: z.object({
+    mean: z.number().nonnegative().nullable(),
+    zero: z.int().nonnegative(),
+    one: z.int().nonnegative(),
+    twoOrMore: z.int().nonnegative(),
+    limitReached: z.int().nonnegative(),
+  }),
+  /** Failed results, one per check per head. */
+  failuresByCheck: z.partialRecord(VerificationCheckName, z.int().nonnegative()),
+  failuresByCause: z.partialRecord(VerificationCause, z.int().nonnegative()),
+  /** Reused ÷ (reused + executed) among `review`, `security` and `local_tests`. */
+  reuseRate: Rate,
+  /** Results marked flaky ÷ executed `ci` and `local_tests` results. */
+  flakyRate: Rate,
+  overrides: z.object({
+    accept: z.int().nonnegative(),
+    acknowledge: z.int().nonnegative(),
+    merged_unverified: z.int().nonnegative(),
+  }),
+  escapes: z.object({
+    /** Escapes recorded against pull requests merged in the window. */
+    count: z.int().nonnegative(),
+    /** Merges in the window of pull requests with a passed run. */
+    verifiedMerges: z.int().nonnegative(),
+    rate: z.number().nonnegative().nullable(),
+    byCheck: z.partialRecord(
+      z.union([VerificationCheckName, z.literal("unknown")]),
+      z.int().nonnegative(),
+    ),
+  }),
+  /** Durations of executed (not reused) results, slowest p90 first. */
+  slowestChecks: z.array(
+    z.object({
+      check: VerificationCheckName,
+      results: z.int().positive(),
+      p50Ms: z.number().nonnegative(),
+      p90Ms: z.number().nonnegative(),
+    }),
+  ),
+});
+export type VerificationMeasures = z.infer<typeof VerificationMeasures>;
