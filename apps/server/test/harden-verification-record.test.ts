@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -291,5 +291,33 @@ describe("a stored row this build can't decode", () => {
     db.startNew(new Date("2026-12-06T12:00:00.000Z"));
     expect(db.status().state).toBe("ok");
     expect(db.records()).toEqual([]);
+  });
+
+  // A home the server can't write to makes the set-aside move fail (EACCES); root ignores modes.
+  const canMakeReadOnly = process.platform !== "win32" && process.getuid?.() !== 0;
+  it.skipIf(!canMakeReadOnly)("stays unavailable when Start a new record fails", () => {
+    for (const r of vHistory()) db.append(r);
+    db.close();
+    setRow("{ not json");
+    expect(() => db.records()).toThrow(VerificationRecordUnavailable);
+
+    chmodSync(home, 0o500);
+    try {
+      expect(() => db.startNew(new Date("2026-12-06T12:00:00.000Z"))).toThrow();
+    } finally {
+      chmodSync(home, 0o700);
+    }
+    expect(db.status().state).toBe("unreadable");
+    expect(() =>
+      db.append({
+        projectId: "p1",
+        at: at(70),
+        kind: "mode.changed",
+        payload: { mode: false, by: "person" },
+      }),
+    ).toThrow(VerificationRecordUnavailable);
+    expect(readdirSync(home)).not.toContain(
+      `${VERIFICATION_RECORD_FILE}.set-aside-2026-12-06T12-00-00-000Z`,
+    );
   });
 });

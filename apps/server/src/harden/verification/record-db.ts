@@ -299,12 +299,14 @@ export class VerificationRecordDb {
   /**
    * Start a new record (a person's action on the Verification page): a file that is there is
    * moved aside as `.set-aside-<time>` (renamed, never deleted, and never over an earlier
-   * set-aside file), and an empty record is made in its place. Nothing is carried over.
+   * set-aside file), and an empty record is made in its place. Nothing is carried over. An
+   * undecodable row stops blocking the store only once that has succeeded: on a throw the
+   * record stays unavailable.
    */
   startNew(now: Date): { movedTo: string | null } {
     this.close();
-    this.undecodable = null;
     const result = makeNewRecordFile(this.file, this.marker, now);
+    this.undecodable = null;
     this.opts.log?.(
       `verification: started a new record${result.movedTo ? "; the old one was set aside" : ""}`,
     );
