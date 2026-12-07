@@ -17,6 +17,18 @@ echo "probe: ready=$ready after $(( $(date +%s) - start ))s; alive=$(kill -0 "$p
 echo "--- server output ---"
 cat "$base/out.log"
 if [ "$ready" = no ] && kill -0 "$pid" 2>/dev/null; then
+  echo "--- process tree ---"
+  ps -eo pid,ppid,stat,etimes,wchan:32,args --forest | grep -v ' ps -eo' | awk -v p="$pid" '$1==p || $2==p || f {print} $1==p {f=1}' | head -n 40
+  echo "--- wchan / syscall of the server and its threads ---"
+  for t in /proc/"$pid"/task/*; do echo "$t $(cat "$t/comm") wchan=$(cat "$t/wchan" 2>/dev/null) syscall=$(cut -d' ' -f1 "$t/syscall" 2>/dev/null)"; done
+  echo "--- open files (non-library) ---"
+  ls -l /proc/"$pid"/fd 2>/dev/null | grep -v -E 'anon_inode|/dev/null' | head -n 40
+  echo "--- gdb backtrace of the main thread ---"
+  if command -v gdb >/dev/null; then
+    sudo gdb -p "$pid" -batch -ex "bt 40" 2>&1 | grep -E '^#' | head -n 40
+  else
+    echo "no gdb"
+  fi
   kill -USR2 "$pid"
   sleep 5
   for report in "$base"/report.*.json; do
