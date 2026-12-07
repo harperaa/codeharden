@@ -75,18 +75,27 @@ describe("harden-e2e.yml", () => {
       expect(byJob[job]).toContain("playwright install --with-deps chromium");
       expect(byJob[job]).toMatch(/timeout-minutes: \d+/);
     }
-    expect(byJob.slow).toContain('pnpm test:slow > "$RUNNER_TEMP/slow.log" 2>&1 || status=$?');
-    expect(byJob.e2e).toContain('pnpm e2e > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?');
+    expect(byJob.slow).toMatch(
+      /timeout --kill-after=30s \d+m pnpm test:slow > "\$RUNNER_TEMP\/slow\.log" 2>&1 \|\| status=\$\?/,
+    );
+    expect(byJob.e2e).toMatch(
+      /timeout --kill-after=30s \d+m pnpm e2e > "\$RUNNER_TEMP\/e2e\.log" 2>&1 \|\| status=\$\?/,
+    );
     expect(byJob.e2e).toMatch(/CI: "true"/);
   });
 
   it("writes the suites' output to a file, never through a pipe a detached runner holds open", () => {
-    // The first run on GitHub: the slow suites ended in 110 s, and `| tee` then waited for
-    // the detached runner they had started until the job was cancelled at 45 minutes.
+    // The first runs on GitHub: the slow suites printed their summary after about two
+    // minutes and then did not exit until the job was cancelled. `timeout` ends such a hang
+    // inside the step (124), so the log is still printed and the failures still listed;
+    // the step's own limit is longer than the command's.
     expect(workflow).not.toMatch(/\|\s*tee\b/);
     for (const job of ["slow", "e2e"]) {
       const step = byJob[job].slice(byJob[job].indexOf("id: tests"));
-      expect(step).toMatch(/^\s+timeout-minutes: \d+$/m);
+      const stepLimit = Number(/^\s+timeout-minutes: (\d+)$/m.exec(step)[1]);
+      const commandLimit = Number(/timeout --kill-after=30s (\d+)m /.exec(step)[1]);
+      expect(stepLimit).toBeGreaterThan(commandLimit);
+      expect(step).toContain('if [ "$status" = 124 ]');
       expect(step).toContain('exit "$status"');
     }
   });

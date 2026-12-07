@@ -46,16 +46,21 @@ jobs:
       # installs (same Playwright version across the workspace).
       - name: Install Chromium
         run: pnpm --filter @codeden/web exec playwright install --with-deps chromium
-      # Into a file, not through a pipe: a runner process the suites start detached inherits the
-      # output, and a pipe's reader would wait for it after the tests are done.
+      # Into a file, not through a pipe (a runner the suites start detached inherits the output,
+      # and a pipe's reader waits for it), and under `timeout`: on the runner, Vitest has been
+      # seen not to exit after its summary. A hang then ends with 124 and the log is still shown.
       - name: pnpm test:slow
         id: tests
         shell: bash
         timeout-minutes: 30
         run: |
           status=0
-          pnpm test:slow > "$RUNNER_TEMP/slow.log" 2>&1 || status=$?
+          timeout --kill-after=30s 20m pnpm test:slow > "$RUNNER_TEMP/slow.log" 2>&1 || status=$?
           cat "$RUNNER_TEMP/slow.log"
+          if [ "$status" = 124 ]; then
+            echo "::error::pnpm test:slow did not exit within 20 minutes"
+            touch "$RUNNER_TEMP/slow.timed-out"
+          fi
           exit "$status"
       - name: List the failing suites
         id: failures
@@ -67,6 +72,13 @@ jobs:
             # Vitest's closing summary: one "FAIL <project> <file> > <test>" line per failed test.
             sed -E 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/slow.log" \
               | grep -E '^ *FAIL ' | sed -E 's/^ +//' | awk '!seen[$0]++' | head -n 40 || true
+            if [ -e "$RUNNER_TEMP/slow.timed-out" ]; then
+              if grep -q 'Test Files' "$RUNNER_TEMP/slow.log"; then
+                echo "(Vitest printed its summary, then did not exit within 20 minutes)"
+              else
+                echo "(stopped after 20 minutes, before Vitest's summary)"
+              fi
+            fi
             echo "FAILURES_END"
           } >> "$GITHUB_OUTPUT"
 
@@ -86,8 +98,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install Chromium
         run: pnpm --filter @codeden/web exec playwright install --with-deps chromium
-      - name: TEMPORARY probe of the e2e server start
-        run: bash scripts/harden/tmp-e2e-probe.sh
       # CI=true: the Playwright config then writes the HTML report, retries a failed test once
       # and keeps the traces and screenshots of failures in test-results/.
       - name: pnpm e2e
@@ -98,8 +108,9 @@ jobs:
           CI: "true"
         run: |
           status=0
-          pnpm e2e > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?
+          timeout --kill-after=30s 30m pnpm e2e > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?
           cat "$RUNNER_TEMP/e2e.log"
+          if [ "$status" = 124 ]; then echo "::error::pnpm e2e did not exit within 30 minutes"; fi
           exit "$status"
       - name: List the failing specs
         id: failures
