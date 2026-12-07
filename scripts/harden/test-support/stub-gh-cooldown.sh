@@ -25,7 +25,8 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "merge" ]; then
 fi
 # `gh pr edit <n> --repo <r> --add-label <a> [--remove-label <b>]`: the labels of
 # pulls/<n>.json change, the timeline gets the events (at the test's clock), and the call is
-# written to $GH_STATE/edits. A line "EDIT" in $GH_STATE/fail makes it fail.
+# written to $GH_STATE/edits. A line "EDIT" in $GH_STATE/fail makes it fail; "EDIT-REMOVE" only
+# a call that takes a label off and adds none.
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "edit" ]; then
   if [ -f "$state/fail" ] && grep -qx "EDIT" "$state/fail"; then
     echo "gh: could not add label (HTTP 502)" >&2
@@ -42,6 +43,11 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "edit" ]; then
     esac
     shift
   done
+  # "EDIT-REMOVE" in $GH_STATE/fail fails only a call that takes a label off and adds none.
+  if [ -z "$add" ] && [ -f "$state/fail" ] && grep -qx "EDIT-REMOVE" "$state/fail"; then
+    echo "gh: could not remove label (HTTP 502)" >&2
+    exit 1
+  fi
   if [ -n "$add" ] && [ ! -f "$state/labels/${add}.json" ]; then
     echo "could not add label: '${add}' not found" >&2
     exit 1

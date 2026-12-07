@@ -410,6 +410,86 @@ describe("label: the review's verdict, and only an allowed one", () => {
     }
   });
 
+  describe("a push between the last read and the write", () => {
+    const MOVED = "b".repeat(40);
+    // Reads of #7 for first-pass and approved: the label's own, the one in `facts`, the last one
+    // before the write, and the one after it.
+    const cases = [
+      [
+        "approved",
+        "second",
+        { labels: [["sync-first-pass", at(23, "15:00")]] },
+        ["sync-first-pass"],
+      ],
+      ["first-pass", "first", { labels: [] }, []],
+    ];
+    for (const [verdict, review, setup, before] of cases) {
+      it(`takes ${verdict} off again and refuses, naming the new head`, () => {
+        const sync = syncPullRequest(setup);
+        const label = `sync-${verdict}`;
+        sync.gh.pull(7, { head: MOVED, ref: SYNC, labels: [...before, label] }, 4);
+        const result = sync.run([
+          "label",
+          "7",
+          "--head",
+          sync.head,
+          "--review",
+          review,
+          "--verdict",
+          verdict,
+        ]);
+        expect(result.code).toBe(1);
+        expect(result.state).toBe("refused");
+        expect(result.short).toContain(`moved to ${MOVED} while the label was written`);
+        expect(sync.gh.edits()).toEqual([`7 add=${label} remove=`, `7 add= remove=${label}`]);
+        expect(sync.gh.labelsOf(7)).toEqual(before);
+      });
+    }
+
+    it("says it can't tell, and to take the label off by hand, when taking it off fails", () => {
+      const sync = syncPullRequest();
+      sync.gh.pull(7, { head: MOVED, ref: SYNC, labels: ["sync-first-pass", "sync-approved"] }, 4);
+      sync.gh.fail("EDIT-REMOVE");
+      const result = sync.run([
+        "label",
+        "7",
+        "--head",
+        sync.head,
+        "--review",
+        "second",
+        "--verdict",
+        "approved",
+      ]);
+      expect(result.code).toBe(2);
+      expect(result.state).toBe("unknown");
+      expect(result.short).toContain(
+        "may be on a head nobody reviewed. Take sync-approved off by hand.",
+      );
+    });
+
+    it("leaves hold on the new head and says the head moved", () => {
+      const sync = syncPullRequest();
+      // Reads for hold: the label's own and the one after the write.
+      sync.gh.pull(7, { head: MOVED, ref: SYNC, labels: ["sync-first-pass", "sync-hold"] }, 2);
+      const result = sync.run([
+        "label",
+        "7",
+        "--head",
+        sync.head,
+        "--review",
+        "second",
+        "--verdict",
+        "hold",
+      ]);
+      expect(result.code).toBe(0);
+      expect(result.state).toBe("labelled");
+      expect(result.short).toBe(`#7 at ${MOVED.slice(0, 8)}: sync-hold.`);
+      expect(result.moved).toContain(`from ${sync.head} to ${MOVED}`);
+      expect(sync.gh.edits()).toEqual(["7 add=sync-hold remove="]);
+      expect(sync.gh.labelsOf(7)).toEqual(["sync-first-pass", "sync-hold"]);
+    });
+  });
+
   it("refuses the first review's proposal when a verdict arrives after the facts were read", () => {
     const sync = syncPullRequest({ labels: [] });
     sync.gh.pull(7, { head: sync.head, ref: SYNC, labels: ["sync-hold"] }, 3);

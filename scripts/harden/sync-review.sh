@@ -27,7 +27,11 @@
 #       moved, when the verdict is not the calling review's, when first-pass would follow a
 #       verdict already given, for first-pass when `facts --review first` is not clear, and for
 #       approved when `facts` is not clear. Those two read the pull request again after `facts`
-#       and refuse if the head or its labels changed meanwhile. Labels only go up:
+#       and refuse if the head or its labels changed meanwhile. That read can't rule out a push
+#       between it and the write (GitHub's label call has no head condition), so the pull
+#       request is read once more after the write: if the head moved, first-pass and approved
+#       are taken off again and refused (`unknown` when that fails: take the label off by hand),
+#       while needs-review and hold stay on the new head, said in a `moved` line. Labels only go up:
 #       hold and needs-review take sync-approved off; sync-needs-review and sync-hold are never
 #       taken off, and sync-approved is never put next to them.
 #
@@ -457,8 +461,29 @@ label() {
     cd_problem "$(head -n 1 "$CD_TMP/edit.log")"
     untold "The labels of #${number} could not be changed."
   fi
-  read_pull "$number" || untold "Pull request #${number} could not be read after the label."
-  printf 'state: labelled\nshort: #%s at %s: %s%s.\nlabels: %s\n' "$number" "${head:0:8}" "$add" "${remove:+, ${remove} taken off}" "$SR_LABELS"
+  # GitHub's label call has no head condition, and the read before it can't rule out a push in
+  # between: the pull request is read once more, after the write.
+  if ! read_pull "$number"; then
+    untold "Pull request #${number} could not be read after the label, so it can't be told which head ${add} reached: check the head and take ${add} off by hand if it moved."
+  fi
+  if [ "$SR_HEAD" != "$head" ]; then
+    case "$verdict" in
+      first-pass | approved)
+        # The label is the only thing this call takes back: on a head nobody reviewed it would
+        # read as a verdict.
+        if ! gh pr edit "$number" --repo "$CD_REPO" --remove-label "$add" > /dev/null 2> "$CD_TMP/edit.log"; then
+          cd_problem "$(head -n 1 "$CD_TMP/edit.log")"
+          untold "#${number} moved to ${SR_HEAD} while ${add} was written, and ${add} could not be taken off again: it may be on a head nobody reviewed. Take ${add} off by hand."
+        fi
+        read_pull "$number" || true
+        refuse "#${number} moved to ${SR_HEAD} while the label was written; ${add} was taken off again. Review the new head." ;;
+      *)
+        printf 'state: labelled\nshort: #%s at %s: %s%s.\nmoved: the head moved from %s to %s while the label was written; %s stays on the new head.\nlabels: %s\n' \
+          "$number" "${SR_HEAD:0:8}" "$add" "${remove:+, ${remove} taken off}" "$head" "$SR_HEAD" "$add" "$SR_LABELS"
+        return 0 ;;
+    esac
+  fi
+  printf 'state: labelled\nshort: #%s at %s: %s%s.\nlabels: %s\n' "$number" "${SR_HEAD:0:8}" "$add" "${remove:+, ${remove} taken off}" "$SR_LABELS"
 }
 
 case "$mode" in
