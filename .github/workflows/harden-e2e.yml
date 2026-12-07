@@ -6,6 +6,8 @@ name: Nightly end-to-end
 # pull request CI (`ci.yml`) because they are slow and flakier; here a failure is reported, not
 # blocking: one issue, "Nightly end-to-end run failed", is opened on the first red run, gets a
 # comment on every later red run (never a second issue) and is closed by the next green run.
+# The workflow owns its issue by the label `nightly-e2e`, which only people with triage access
+# can set: an issue with the same title but without the label is never touched.
 #
 # Read-only everywhere except the `report` job, which may write issues and nothing else. It
 # uses no secret. A scheduled run uses the default branch (the working branch); a person can
@@ -19,7 +21,8 @@ on:
 permissions:
   contents: read
 
-# Never two runs of the same branch at once; a second waits instead of cancelling the first.
+# Never two runs of the same branch at once: a running one is never cancelled, and GitHub keeps
+# at most one waiting run per group, a newer one replacing it.
 concurrency:
   group: harden-e2e-${{ github.ref }}
   cancel-in-progress: false
@@ -151,6 +154,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TITLE: Nightly end-to-end run failed
+          LABEL: nightly-e2e
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SLOW_RESULT: ${{ needs.slow.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
@@ -158,9 +162,14 @@ jobs:
           E2E_FAILURES: ${{ needs.e2e.outputs.failures }}
         run: |
           set -euo pipefail
-          # The one open issue with exactly this title, if there is one (the oldest, should a
-          # person have opened a second by hand). Listed, not searched: search lags behind.
-          existing=$(gh issue list --state open --limit 500 --json number,title \
+          # The label marks the workflow's own issue; only people with triage access can set
+          # it. `--force` updates it when it exists instead of failing.
+          gh label create "$LABEL" --force --color B60205 \
+            --description "Opened and closed by the Nightly end-to-end workflow"
+          # The one open issue with the label and exactly this title, if there is one (the
+          # oldest). Listed, not searched: search lags behind. An issue with the title but
+          # without the label is never touched.
+          existing=$(gh issue list --state open --label "$LABEL" --limit 500 --json number,title \
             --jq '[.[] | select(.title == env.TITLE)] | sort_by(.number) | .[0].number // empty')
 
           if [ "$SLOW_RESULT" = "success" ] && [ "$E2E_RESULT" = "success" ]; then
@@ -188,5 +197,5 @@ jobs:
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body-file "$body"
           else
-            gh issue create --title "$TITLE" --body-file "$body"
+            gh issue create --title "$TITLE" --label "$LABEL" --body-file "$body"
           fi

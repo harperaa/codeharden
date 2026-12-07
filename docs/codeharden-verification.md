@@ -106,7 +106,7 @@ The built product is installed and run, not only its tests.
 
 **Every night**
 
-- `pnpm test:slow` (the real-browser and real-process suites) and `pnpm e2e` (Playwright against a real server and runner with the Fake provider) run on `harden` at 07:17 UTC, and when a person starts the workflow (`.github/workflows/harden-e2e.yml`). A red run uploads the Playwright report and traces and opens the issue "Nightly end-to-end run failed" with the failing suites and specs and the run's link, or comments on it when it is already open (never a second one); the next green run comments and closes it. Read-only, no secrets; only its reporting job may write issues. `scripts/harden/e2e-workflow.test.mjs` holds the workflow to that. **Code**; fixing a failure is a **Person**'s or an agent's.
+- `pnpm test:slow` (the real-browser and real-process suites) and `pnpm e2e` (Playwright against a real server and runner with the Fake provider) run on `harden` at 07:17 UTC, and when a person starts the workflow (`.github/workflows/harden-e2e.yml`). A red run uploads the Playwright report and traces and opens the issue "Nightly end-to-end run failed" with the failing suites and specs and the run's link, or comments on it when it is already open (never a second one); the next green run comments and closes it. The workflow owns that issue by the label `nightly-e2e`, which only people with triage access can set, so an issue with the same title but without the label is never touched. Read-only, no secrets; only its reporting job may write issues. `scripts/harden/e2e-workflow.test.mjs` holds the workflow to that. **Code**; fixing a failure is a **Person**'s or an agent's.
 
 **Releases**
 

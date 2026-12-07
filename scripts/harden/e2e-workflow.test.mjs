@@ -134,6 +134,32 @@ describe("harden-e2e.yml", () => {
     expect(script).toContain("$E2E_FAILURES");
   });
 
+  it("owns its issue by a label: lists by the label and the title, creates with the label", () => {
+    // Anyone can open an issue with the title on a public repository; only people with triage
+    // access can set a label, so the label is what makes an issue the workflow's own.
+    const script = byJob.report;
+    expect(script).toContain("LABEL: nightly-e2e");
+    // The label exists before it is used, and creating it again does not fail.
+    const label = script.indexOf('gh label create "$LABEL" --force');
+    expect(label).toBeGreaterThan(0);
+    const lists = [...script.matchAll(/gh issue list\b[^\n]*/g)].map((m) => m[0]);
+    expect(lists).toHaveLength(1);
+    expect(lists[0]).toContain('--label "$LABEL"');
+    expect(lists[0]).toContain("--state open");
+    expect(label).toBeLessThan(script.indexOf("gh issue list"));
+    // And the title filter is applied to what that labelled list returned.
+    expect(script).toMatch(
+      /--label "\$LABEL"[^\n]*\\\n\s+--jq '\[\.\[\] \| select\(\.title == env\.TITLE\)\]/,
+    );
+    expect(script).toContain(
+      'gh issue create --title "$TITLE" --label "$LABEL" --body-file "$body"',
+    );
+    // No other way to find an issue: no search, no lookup by number or title elsewhere.
+    expect(script).not.toMatch(/gh issue (view|edit|reopen)\b|gh search|--search/);
+    for (const m of script.matchAll(/gh issue (comment|close) (\S+)/g))
+      expect(m[2]).toBe('"$existing"');
+  });
+
   it("closes the issue with a comment when a run is green", () => {
     const green = byJob.report.slice(byJob.report.indexOf('[ "$SLOW_RESULT" = "success" ]'));
     expect(green).toMatch(/&& \[ "\$E2E_RESULT" = "success" \]/);
