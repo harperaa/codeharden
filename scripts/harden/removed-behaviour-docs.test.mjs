@@ -91,9 +91,12 @@ const FULL_TEXT = [
   /^README\.md$/,
   /^AGENTS\.md$/,
   /^apps\/server\/templates\/harden-sync\//,
-  /^scripts\/harden\/.+\.md$/,
 ];
-const COMMENTS_ONLY = [/^scripts\/harden\//, /^packages\/contracts\/src\/harden-[^/]+\.ts$/];
+/** The fork's scripts (shell, JS/TS, and extensionless ones such as the hook) and contracts. */
+const COMMENTS_ONLY = [
+  /^scripts\/harden\/(?:[^/]+\/)*(?:[^/]+\.(?:sh|[cm]?[jt]s)|[^/.]+)$/,
+  /^packages\/contracts\/src\/harden-[^/]+\.ts$/,
+];
 /** Tests and their fixtures spell the phrases on purpose. */
 const SKIPPED = [/\.test\.[cm]?[jt]s$/, /(?:^|\/)test-support\//, /\.(?:svg|png|ico|icns)$/];
 
@@ -147,7 +150,7 @@ function filterAllowed(hits, allowed = ALLOWED, used = new Set()) {
 }
 
 function describeHit(hit) {
-  return `${hit.file}:${hit.line}: describes removed behaviour "${hit.entry.what}" (${hit.entry.id}).\n    Now: ${hit.entry.replacedBy}\n    Line: ${hit.text.slice(0, 200)}`;
+  return `${hit.file}:${hit.line}: describes removed behaviour "${hit.entry.what}" (${hit.entry.id}); now: ${hit.entry.replacedBy}`;
 }
 
 function trackedFiles() {
@@ -238,7 +241,9 @@ describe("docs and comments don't describe removed behaviour", () => {
         const hit = hits.find((h) => h.entry.id === id);
         expect(hit.line).toBe(2);
         expect(describeHit(hit)).toMatch(/^docs\/example\.md:2: describes removed behaviour/);
-        expect(describeHit(hit)).toContain(`Now: ${hit.entry.replacedBy}`);
+        expect(describeHit(hit)).toContain(`"${hit.entry.what}"`);
+        expect(describeHit(hit)).toContain(`now: ${hit.entry.replacedBy}`);
+        expect(describeHit(hit)).not.toContain("\n");
       }
     }
   });
@@ -269,6 +274,9 @@ describe("docs and comments don't describe removed behaviour", () => {
     expect(scanMode("scripts/harden/sync-merge.test.mjs")).toBeNull();
     expect(scanMode("scripts/harden/test-support/stub-gh-cooldown.sh")).toBeNull();
     expect(scanMode("CODEHARDEN-CHANGELOG.md")).toBeNull();
+    expect(scanMode("scripts/harden/brand/README.md")).toBeNull();
+    expect(scanMode("scripts/harden/brand/mark.svg")).toBeNull();
+    expect(scanMode("scripts/harden/dashboard-preview/server.ts")).toBe("comments");
     expect(scanMode("apps/server/src/server.ts")).toBeNull();
 
     const sh =

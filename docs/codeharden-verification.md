@@ -40,7 +40,7 @@ This table is the single place for the status of planned work; the sections belo
 | Check the published npm package after a publish | 1 | 1 | in progress | #105 |
 | `setup-fork.sh` reports whether the required checks are set on the working branch | 4 | 1 | in progress | #106 |
 | CI fails when a classifier change loosens a verdict against the base branch | 6 | 1 | in progress | #107 |
-| Docs guard: fail on text that describes removed behaviour | 5 | 2 | in progress | #108 |
+| Docs guard: fails on text that describes removed behaviour (`scripts/harden/removed-behaviour-docs.test.mjs`, see [principle 5](#5-every-correction-becomes-a-check)) | 5 | 2 | done | #108 |
 | One script for the mechanical steps of the sync reviews | 6 | 2 | approved | #109 |
 | Start-and-quit check for the Windows and Linux installers | 2 | 2 | approved | #110 |
 | Scheduled end-to-end run on the working branch | 2 | 2 | approved | #111 |
