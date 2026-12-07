@@ -25,7 +25,7 @@ The first half is organised by six principles. Each has three parts: **In place*
 | Principle | In place | Not in place | Planned |
 |---|---|---|---|
 | [1. Done means proven](#1-done-means-proven) | CI's "CI result" gate; the factory's test, test-result and screenshot checks; the sync merge needs every check passed; the release and tarball checks | Tests skip drafts, pushes and the release path; no evidence rule outside the factory | Require "CI result"; evidence for every code pull request; tests on the release commit |
-| [2. Use it the way a person would](#2-use-it-the-way-a-person-would) | CI installs and starts the packed CLI; the desktop workflow starts the macOS, Linux and Windows apps and requires each to stop; the self-update test; factory screenshots; the published npm package installed and run after a publish | End-to-end suites not in CI; the `.deb` and the macOS `.zip` files not started | Scheduled end-to-end run; a feature map |
+| [2. Use it the way a person would](#2-use-it-the-way-a-person-would) | CI installs and starts the packed CLI; the desktop workflow starts the macOS, Linux and Windows apps and requires each to stop; the self-update test; factory screenshots; the published npm package installed and run after a publish; the nightly end-to-end run | End-to-end suites only nightly, after a merge; the `.deb` and the macOS `.zip` files not started | A feature map |
 | [3. The builder does not grade its own work](#3-the-builder-does-not-grade-its-own-work) | A factory reviewer on another provider; two separate sync reviews; code scanning; the Dashboard rebuilds what it shows before a merge | The review can fall back to the builder's provider; review outside the factory is a practice; labels don't record who set them | Wait for another provider on sensitive paths; an automatic review of sensitive changes as a check |
 | [4. Irreversible steps get a person or a hard block](#4-irreversible-steps-get-a-person-or-a-hard-block) | Refusals in front of every one-way step; the owner's yes, approvals and second factors; `setup-fork.sh` reports which checks are required | The owner's yes and who set a label aren't checked in code; the quarantine status blocks nothing unless required | Required checks on `harden`; a checkable record of the owner's yes |
 | [5. Every correction becomes a check](#5-every-correction-becomes-a-check) | The drift guard; workflow-shape, prompt-pinning and migration tests; hook tests; regression tests; the classifier comparison in CI | Some standing rules are still only written instructions | A docs guard; more rules moved into tests |
@@ -102,7 +102,11 @@ The built product is installed and run, not only its tests.
 - CI packs the CLI, installs the tarball in an empty folder, runs `doctor`, installs Claude Code support on demand, starts the server, and checks `/api/health`, the page title and the automation templates route (`.github/workflows/ci.yml`). **Code.**
 - CI runs the self-update integration test against a local fake npm registry (`apps/cli/test/self-update.integration.test.ts`). **Code.**
 - The factory requires screenshots when UI files changed (`ui_evidence`). **Code**, the screenshots made by an agent.
-- `pnpm e2e` (Playwright against a real server and runner with the Fake provider) and `pnpm e2e:desktop` (the packaged desktop app) exist and are run by hand. **Person.**
+- `pnpm e2e:desktop` (the packaged desktop app) exists and is run by hand. **Person.**
+
+**Every night**
+
+- `pnpm test:slow` (the real-browser and real-process suites) and `pnpm e2e` (Playwright against a real server and runner with the Fake provider) run on `harden` at 07:17 UTC, and when a person starts the workflow (`.github/workflows/harden-e2e.yml`). A red run uploads the Playwright report and traces and opens the issue "Nightly end-to-end run failed" with the failing suites and specs and the run's link, or comments on it when it is already open (never a second one); the next green run comments and closes it. Read-only, no secrets; only its reporting job may write issues. `scripts/harden/e2e-workflow.test.mjs` holds the workflow to that. **Code**; fixing a failure is a **Person**'s or an agent's.
 
 **Releases**
 
@@ -117,14 +121,13 @@ The built product is installed and run, not only its tests.
 
 ### Not in place
 
-- `pnpm e2e`, `pnpm e2e:desktop` and `pnpm test:slow` are not in CI (AGENTS.md, "Commands").
+- `pnpm e2e`, `pnpm e2e:desktop` and `pnpm test:slow` are not in pull request CI; `pnpm e2e` and `pnpm test:slow` run nightly, after a change has merged, and `pnpm e2e:desktop` only by hand (AGENTS.md, "Commands").
 - The `.deb` is not started (it needs a system-wide install), and the macOS `.zip` files are checked for their signatures, not started. On Windows the check requires the app to start and stop cleanly, not to quit by itself on a close request, and the silent uninstall after it is best effort. A quit that only the app's own watchdog completed (exit status 137) is a warning on macOS and Linux, not a failure.
 - After a CLI update, only a new version that exits is rolled back. One that keeps running without answering `/api/health` with its version within 90 seconds is no longer watched and stays.
 - There is no feature list written from a user's point of view for reviewers and agents to check against.
 
 ### Planned
 
-- A scheduled end-to-end run on `harden`. *Tracked in #111.*
 - A user-facing feature map in `docs/`, used by reviewers. *Proposed, not yet approved.*
 
 ## 3. The builder does not grade its own work
@@ -426,7 +429,8 @@ An upstream commit is processed only after it has been on upstream's branch for 
 | Classifier comparison | On a pull request into `harden` that touches the approval classifier, the files it reads or the harness: no case may get a less strict verdict than on the base branch, unless `allowances.json` names it with a reason | Code | `.github/workflows/harden-classifier-compare.yml`, `packages/providers/test/harden-compare/`; [The classifier comparison check](codeharden-classifier-compare.md) |
 | Code scanning | Runs on GitHub | GitHub setting | Repository settings (no workflow file) |
 | Inside `pnpm test` | The drift guard, the changelog fragments' format, the migration chain, the entry chunk, the versions kept in step, the workflow-shape tests, the prompt-pinning tests, the brand files | Code | See [principle 5](#5-every-correction-becomes-a-check) |
-| Not in CI | `pnpm test:slow`, `pnpm e2e`, `pnpm e2e:desktop` | Person | AGENTS.md, "Commands" |
+| Nightly on `harden` | `pnpm test:slow`, `pnpm e2e` | Code (`harden-e2e.yml`) | AGENTS.md, "Commands" |
+| Not in CI | `pnpm e2e:desktop` | Person | AGENTS.md, "Commands" |
 | Factory merge checks | `protected_paths` (fails and goes to a person: `.codeden/`, license files, the project's protected paths and the vision's, deploy and release files unless allowed); `size` (over 5,000 changed lines by default: the PM splits or allows it); `ci` (CI passed; required by default); `review` (an approval for the current head; skipped for docs-only work); `tests`; `test_results`; `security` (the reviewer's security pass, and an audit command when one is set); `ui_evidence`. Up to two revise rounds; auto-merge off by default and only for trusted work; five merges a day; a pause after three failures in a row; a daily budget. These apply to factory work items only | Code, with the reviewer's verdict as input | `apps/server/src/services/factory/checks.ts`, `reviewer-choice.ts`, `trust.ts`; [The software factory](software-factory.md), [The factory loop](factory-loop.md) |
 | Dashboard merge | Never offered for a sync, a security hold, a draft, a failed, running or missing check, conflicts or unknown mergeability, changes requested, a linked issue on hold, files or labels not read yet, more files than it reads, unusual file names, more than 200 protected or sensitive files, or a review it still needs. Offered with an acknowledgement for protected and sensitive files, an untrusted author, a change over 2,000 lines or 50 files, and source changed without tests. The merge is pinned to the head shown and the fingerprint of the facts shown, and the acknowledgements must be exactly the ones the server computes then | Person, then Code | `apps/server/src/harden/dashboard/merge-rule.ts`, `ack-files.ts`, `sensitive.ts`, `actions.ts`; [The Dashboard](codeharden-dashboard.md) |
 

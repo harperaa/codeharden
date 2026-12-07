@@ -40,8 +40,8 @@ Node 24+ and pnpm 10 (`corepack enable`).
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm lint` / `pnpm format` | Biome check / Biome fix + format |
 | `pnpm test` | Vitest, the fast suites (what CI and the release run) |
-| `pnpm test:slow` | The real-browser and real-process suites (Chromium, terminals, detached runners). Not in CI; run them when working in those areas |
-| `pnpm e2e` | Not in CI. Build the web app and the CLI, then Playwright (`apps/web/e2e`) against a real server + runner with an isolated home and the Fake provider; the update spec also runs the built CLI against a local fake npm registry (first run: `pnpm --filter @codeden/web exec playwright install chromium`) |
+| `pnpm test:slow` | The real-browser and real-process suites (Chromium, terminals, detached runners). Not in pull request CI; they run nightly on `harden` (`.github/workflows/harden-e2e.yml`). Run them when working in those areas |
+| `pnpm e2e` | Not in pull request CI; runs nightly on `harden` with `pnpm test:slow` (`harden-e2e.yml`: a failure opens or updates the one issue "Nightly end-to-end run failed", with the Playwright report and traces as the run's artifacts; a green run closes it). Build the web app and the CLI, then Playwright (`apps/web/e2e`) against a real server + runner with an isolated home and the Fake provider; the update spec also runs the built CLI against a local fake npm registry (first run: `pnpm --filter @codeden/web exec playwright install chromium`) |
 | `pnpm desktop:dev` | Build the web UI and the desktop bundle, then run the desktop app from the checkout with home `.codeden-dev/` and the Fake provider (attaches to `pnpm dev`'s server when it runs). Pass options after `--`, e.g. `pnpm desktop:dev -- --home <dir>` |
 | `pnpm desktop:build` | `pnpm build`, then the unpacked desktop app for this OS in `apps/desktop/release/` (`pnpm desktop:dist` builds the installers) |
 | `pnpm e2e:desktop` | `pnpm desktop:build`, then Playwright's Electron smoke test against the unpacked app with an isolated home and the Fake provider (plus a local update feed test on Windows). Separate from `pnpm e2e` because packaging is slow |
