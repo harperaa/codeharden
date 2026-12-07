@@ -411,9 +411,8 @@ function publish(flags) {
   }
   const command = commandName(rel.channel.packageName);
   console.log(`\nPublished ${rel.channel.packageName}@${rel.version}.`);
-  console.log(`Check it:  npm view ${rel.channel.packageName} version`);
   console.log(
-    `Try it:    npx ${rel.channel.packageName}@${rel.version} --version   (the command is ${command})`,
+    `Check it:  node scripts/harden/npm-verify.mjs --version ${rel.hardenVersion}   (publish.sh runs it; the command is ${command})`,
   );
 }
 

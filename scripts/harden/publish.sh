@@ -5,6 +5,8 @@
 #   scripts/harden/publish.sh             build, pack, check, then publish (asks first)
 #   scripts/harden/publish.sh --dry-run   build, pack, check and show what npm would publish
 #
+# After a real publish it checks the published package from the registry (npm-verify.mjs).
+#
 # It refuses unless the tree is clean and HEAD is the release tag `v<VERSION>`, so the package
 # always matches a tagged release. The package is renamed only in a staging copy at pack time
 # (scripts/harden/npm-release.mjs, which does the work); the repository is not modified.
@@ -19,7 +21,7 @@ dry_run=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
-    -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "publish: unknown option $arg" >&2; exit 2 ;;
   esac
 done
@@ -76,3 +78,17 @@ printf 'Type the version to publish, or anything else to stop: '
 read -r answer
 [ "$answer" = "$npm_version" ] || die "stopped; nothing was published"
 node "$script" publish --confirm "$npm_version"
+
+# The publish is done and final. Now use it the way a person would: read the registry, install
+# that version into an empty temporary folder and run it (scripts/harden/npm-verify.mjs). The
+# registry can take a minute to show a new version, so it tries again for a while.
+echo
+if ! node scripts/harden/npm-verify.mjs --version "$version" --retries 7 --retry-delay 15; then
+  # A fork's package and repository were resolved here (fork-config.sh): name them in the command
+  # to copy, which would otherwise refuse outside CodeHarden's own repository.
+  rerun="node scripts/harden/npm-verify.mjs --version ${version}"
+  if [ "$PACKAGE_NAME" != "$CODEHARDEN_PACKAGE_NAME" ] || [ "$RELEASE_REPOSITORY" != "$CODEHARDEN_REPO" ]; then
+    rerun="PACKAGE_NAME=${PACKAGE_NAME} RELEASE_REPOSITORY=${RELEASE_REPOSITORY} ${rerun}"
+  fi
+  die "${name}@${npm_version} WAS published, but the check of the published package failed (above). Nothing is rolled back; run the check again by hand: ${rerun}"
+fi
