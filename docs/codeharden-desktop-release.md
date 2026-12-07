@@ -13,7 +13,7 @@ The desktop app's installers are built on GitHub, by the "Desktop installers" wo
    gh run watch --repo harperaa/codeharden
    ```
 
-   It builds on Windows, macOS and Linux, checks that the update files (`latest*.yml`) carry the release's version, checks the signatures of the macOS apps in the `.dmg` and `.zip` files, starts the app taken out of each `.dmg` until its server and runner answer and checks that it quits (`apps/desktop/scripts/check-mac-signature.sh`), and keeps the installers as artifacts of the run for 14 days (`desktop-windows-latest`, `desktop-macos-latest`, `desktop-ubuntu-latest`). No release is created or changed. A dry run is always **unsigned**: it reads no signing secret and nobody is asked to approve it. Its first job, "Check the tag", also says whether the approval is set up: a notice that the environment `release` requires a review, or a warning that names what a real run would stop on.
+   It builds on Windows, macOS and Linux, checks that the update files (`latest*.yml`) carry the release's version, checks the signatures of the macOS apps in the `.dmg` and `.zip` files, starts the app taken out of each `.dmg` until its server and runner answer and checks that it quits (`apps/desktop/scripts/check-mac-signature.sh`), starts the Linux and Windows apps the same way and requires each to answer and stop ([What each run starts](#what-each-run-starts)), and keeps the installers as artifacts of the run for 14 days (`desktop-windows-latest`, `desktop-macos-latest`, `desktop-ubuntu-latest`). No release is created or changed. A dry run is always **unsigned**: it reads no signing secret and nobody is asked to approve it. Its first job, "Check the tag", also says whether the approval is set up: a notice that the environment `release` requires a review, or a warning that names what a real run would stop on.
 
 3. **Publish.** Run it again for the same tag with **dry-run** off (`-f dry-run=false`), on `harden`. The run stops and waits for you: open its page, press **Review deployments**, tick `release`, type the current six-digit code from your authenticator app as the comment ([the release code](#the-release-code)) and press **Approve and deploy** ([what approving looks like](#approving-a-run)). Then the macOS and Windows installers are built and signed. After all three systems have built, one job creates the GitHub release as a draft (if the tag has none; its notes are the version's entry in `CODEHARDEN-CHANGELOG.md`), attaches every file, the update files last, and only then publishes the release and marks it latest.
 
@@ -160,6 +160,25 @@ If your phone is lost or the key may be known to someone, make a new one: steps 
 - **It trusts the job's clock and GitHub's record of the review.** A runner whose clock is far off would refuse good codes; GitHub's hosted runners keep their clocks synchronised.
 
 If the check wrongly refuses a correct code, don't take it out by hand: report it, and the fix goes through a pull request into `harden` like any other change to this workflow.
+
+## What each run starts
+
+Every build job starts what it built, after packaging and before anything is uploaded: a dry run and a real run alike. Each start uses a new, empty home in a temporary folder, a random port, the Fake provider and no window (`--hidden`), with the update check, GitHub sync and built-in providers off, so the app makes no network use beyond its own server on 127.0.0.1. Within a limit, the app must start its server, which must answer `/api/health`, and a runner that is alive; then it must stop. On Linux and Windows the server must also answer `/api/settings` with the new home's install token (`/api/health` needs no token); the macOS check (`check-mac-signature.sh`, read from the tag being built) asks `/api/health` only. A start that fails, a missing answer, a dead runner or a hang fails the job. On Linux and Windows the job summary shows the app's output and the tails of its logs; on macOS they are in the step log of "Check the macOS signatures".
+
+| System | Started | Not started | How it is stopped |
+|---|---|---|---|
+| macOS | The app from each `.dmg`: arm64 natively, x64 under Rosetta (its slow quit there is only a warning). | The `.zip` files (the updater's): their signatures and Gatekeeper's verdict are checked, they are not started. | SIGTERM; it must exit within the limit. |
+| Linux | `linux-unpacked/<app>`, with Chromium's sandbox made setuid root as the `.deb` installs it (or `--no-sandbox` where there is no `sudo`, which the summary says). Each `.AppImage`, unpacked with its own `--appimage-extract` (GitHub's runners have no FUSE to mount it) and started through its `AppRun` with `--no-sandbox`. Both under a virtual display (Xvfb). | The `.deb`: it needs a system-wide install. | SIGTERM; it must exit within the limit. |
+| Windows | `win-unpacked/<Product>.exe`, then the installer `*Setup*.exe` run silently into a temporary folder (`/S /D=<folder>`) and the app it installed, uninstalled silently afterwards. | | Windows has no SIGTERM. The check first sends the close request (`taskkill` without `/F`); the app's window closes into the tray by design, so it then ends the app's process tree (`taskkill /T /F`) and requires every process of the app to be gone. The summary says which of the two ended it: Windows checks that the app starts and stops cleanly, not a graceful quit. |
+
+The checks are `apps/desktop/scripts/check-mac-signature.sh`, `check-linux-launch.sh` and `check-windows-launch.ps1`. The workflow reads the Linux and Windows ones from the commit the run started on, not from the tag it builds, so a tag made before they existed is checked too. Run one yourself against a `pnpm desktop:dist` folder:
+
+```sh
+bash apps/desktop/scripts/check-linux-launch.sh apps/desktop/release
+pwsh -NoProfile -File apps/desktop/scripts/check-windows-launch.ps1 apps/desktop/release
+```
+
+On your own Windows computer the installer is not run unless you add `-Install` (it could replace an installed copy of the app); without it only the unpacked app is started, and the summary says so. `LAUNCH_LIMIT` sets the limit in seconds (90 on Linux, 120 on Windows).
 
 ## Signing
 
