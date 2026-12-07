@@ -1,43 +1,41 @@
-import { chmodSync, existsSync, renameSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import {
   VerificationCheckResult,
   VerificationLesson,
   VerificationRecord,
   type VerificationRecordInput,
   type VerificationRecordKind,
-  type VerificationRecordMarkerFile,
-  type VerificationRecordState,
   type VerificationRecordStatus,
   VerificationRun,
 } from "@codeden/contracts";
-import { writeJsonFile } from "../../json-file";
 import { errorMessage } from "../../services/errors";
 import {
   PROJECTION_TABLES,
   ProjectionConflict,
   project,
+  RecordDecodeError,
+  readRecords,
   recordKeys,
-  VERIFICATION_SCHEMA,
-  VERIFICATION_SCHEMA_VERSION,
+  replay,
 } from "./projections";
+import {
+  makeNewRecordFile,
+  missingRecord,
+  OFFER,
+  openRecordFile,
+  rollbackQuietly,
+  VERIFICATION_RECORD_FILE,
+  VERIFICATION_RECORD_MARKER_FILE,
+  VerificationRecordUnavailable,
+} from "./record-file";
 
-/** The verification record's file in the server's home (design §6, decision 5). */
-export const VERIFICATION_RECORD_FILE = "harden-verification.db";
-
-/** The file that says a record was made in this home (`VerificationRecordMarkerFile`). */
-export const VERIFICATION_RECORD_MARKER_FILE = "harden-verification-record.json";
-
-/** Thrown when the record can't be used; `state` says why and the message is safe to show. */
-export class VerificationRecordUnavailable extends Error {
-  constructor(
-    readonly state: Exclude<VerificationRecordState, "ok">,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export {
+  VERIFICATION_RECORD_FILE,
+  VERIFICATION_RECORD_MARKER_FILE,
+  VerificationRecordUnavailable,
+} from "./record-file";
 
 export interface VerificationRecordDbOptions {
   home: string;
@@ -52,9 +50,6 @@ export interface RecordFilter {
   afterSeq?: number;
 }
 
-const OFFER =
-  "Put a readable copy back, or start a new record on the Verification page. Until then no verification starts and no status turns green";
-
 /** SQLite's primary result code for a broken constraint (a unique index, a primary key). */
 const SQLITE_CONSTRAINT = 19;
 
@@ -64,20 +59,30 @@ const isConstraint = (error: unknown): boolean => {
 };
 
 const parseRows = <T>(rows: Record<string, unknown>[], parse: (v: unknown) => T): T[] =>
-  rows.map((row) => parse(JSON.parse(String(row.data))));
+  rows.map((row) => {
+    try {
+      return parse(JSON.parse(String(row.data)));
+    } catch (error) {
+      throw new RecordDecodeError(errorMessage(error));
+    }
+  });
 
 /**
  * `<home>/harden-verification.db`: the fork's own SQLite file, made and versioned as the compute
  * ledger is (`sandboxes/ledger-db.ts`), never a Drizzle migration in `codeden.db`. Opened on
- * first use, mode 0600. A file that is foreign, newer, unreadable, or made here and now gone is
- * never replaced on its own: `status()` names the cause, every read and write throws
- * `VerificationRecordUnavailable`, and it is tried again on the next use, so a file put back
- * works at once. Only `startNew()`, a person's action, sets it aside; nothing here deletes one.
+ * first use by the rules of `record-file.ts`. A file that is foreign, newer, unreadable, or made
+ * here and now gone is never replaced on its own: `status()` names the cause, every read and
+ * write throws `VerificationRecordUnavailable`, and it is tried again on the next use, so a file
+ * put back works at once. A stored row this build can't decode keeps the store unavailable until
+ * `recheck()` reads every record cleanly or `startNew()` (a person's action) sets the file aside.
+ * Nothing here deletes a record file.
  */
 export class VerificationRecordDb {
   readonly file: string;
   private readonly marker: string;
   private db: DatabaseSync | null = null;
+  /** Why a stored row couldn't be decoded; set until `recheck()` or `startNew()`. */
+  private undecodable: string | null = null;
 
   constructor(private readonly opts: VerificationRecordDbOptions) {
     this.file = join(opts.home, VERIFICATION_RECORD_FILE);
@@ -97,75 +102,20 @@ export class VerificationRecordDb {
     }
   }
 
-  private writeMarker(): void {
-    const value: VerificationRecordMarkerFile = { version: 1, createdAt: new Date().toISOString() };
-    writeJsonFile(this.marker, value, 0o600);
-  }
-
   private open(): DatabaseSync {
-    if (this.db) return this.db;
-    const exists = existsSync(this.file);
-    if (!exists && existsSync(this.marker)) {
-      throw new VerificationRecordUnavailable(
-        "missing",
-        `The verification record ${VERIFICATION_RECORD_FILE} is missing. ${OFFER}`,
-      );
-    }
-    let db: DatabaseSync | undefined;
-    try {
-      db = new DatabaseSync(this.file);
-      const tables = db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .all()
-        .map((row) => String(row.name));
-      if (tables.length > 0 && !tables.includes("meta")) {
-        throw new VerificationRecordUnavailable(
-          "foreign",
-          `${VERIFICATION_RECORD_FILE} holds another program's tables, so it was left as it is. ${OFFER}`,
-        );
-      }
-      const row = tables.includes("meta")
-        ? db.prepare("SELECT value FROM meta WHERE key = 'schema'").get()
-        : undefined;
-      const version = row ? Number(row.value) : null;
-      if (version !== null && !(version <= VERIFICATION_SCHEMA_VERSION)) {
-        throw new VerificationRecordUnavailable(
-          "newer",
-          `${VERIFICATION_RECORD_FILE} was made by a newer build (schema ${row?.value}), so it was left as it is. Update the app, or start a new record on the Verification page`,
-        );
-      }
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        for (const statement of VERIFICATION_SCHEMA) db.exec(statement);
-        // An older file keeps every record; projections a newer schema added are filled from them.
-        if (version !== null && version < VERIFICATION_SCHEMA_VERSION) this.replay(db);
-        db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)").run(
-          String(VERIFICATION_SCHEMA_VERSION),
-        );
-        db.exec("COMMIT");
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    } catch (error) {
-      db?.close();
-      if (error instanceof VerificationRecordUnavailable) throw error;
+    if (this.undecodable !== null) {
       throw new VerificationRecordUnavailable(
         "unreadable",
-        `The verification record ${VERIFICATION_RECORD_FILE} can't be read (${errorMessage(error)}). ${OFFER}`,
+        `The verification record has a row this build can't read (${this.undecodable}). ${OFFER}`,
       );
     }
-    try {
-      chmodSync(this.file, 0o600);
-    } catch {
-      // Windows: the profile's own access rules apply.
+    if (this.db) {
+      if (existsSync(this.file)) return this.db;
+      this.close();
+      throw missingRecord();
     }
-    if (!exists) {
-      this.writeMarker();
-      this.opts.log?.(`verification: made the record ${VERIFICATION_RECORD_FILE}`);
-    }
-    this.db = db;
-    return db;
+    this.db = openRecordFile(this.file, this.marker, this.opts.log);
+    return this.db;
   }
 
   /** Run `work` on the open record; a failure of the file closes it so the next use reopens. */
@@ -177,6 +127,7 @@ export class VerificationRecordDb {
       if (error instanceof ProjectionConflict) throw error;
       if (isConstraint(error)) throw new ProjectionConflict(errorMessage(error));
       this.close();
+      if (error instanceof RecordDecodeError) this.undecodable = error.message;
       throw new VerificationRecordUnavailable(
         "unreadable",
         `The verification record couldn't be used: ${errorMessage(error)}`,
@@ -184,37 +135,45 @@ export class VerificationRecordDb {
     }
   }
 
-  /**
-   * Append one record and apply it to the projections in the same transaction: both are written
-   * or neither is. A record that contradicts the projections (a check for an unknown run, a
-   * second active run for a pull request) throws `ProjectionConflict` and leaves nothing.
-   */
-  append(input: VerificationRecordInput): VerificationRecord {
-    const checked = VerificationRecord.parse({ ...input, seq: 1 });
+  /** Run `work` in one `BEGIN IMMEDIATE` transaction; a failed rollback never hides the cause. */
+  private transaction<T>(work: (db: DatabaseSync) => T): T {
     return this.use((db) => {
       db.exec("BEGIN IMMEDIATE");
       try {
-        const keys = recordKeys(checked);
-        const inserted = db
-          .prepare(
-            "INSERT INTO records (project_id, pr_number, run_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?)",
-          )
-          .run(
-            checked.projectId,
-            keys.prNumber,
-            keys.runId,
-            checked.kind,
-            checked.at,
-            JSON.stringify(checked.payload),
-          );
-        const stored = { ...checked, seq: Number(inserted.lastInsertRowid) } as VerificationRecord;
-        project(db, stored);
+        const result = work(db);
         db.exec("COMMIT");
-        return stored;
+        return result;
       } catch (error) {
-        db.exec("ROLLBACK");
+        rollbackQuietly(db);
         throw error;
       }
+    });
+  }
+
+  /**
+   * Append one record and apply it to the projections in the same transaction: both are written
+   * or neither is. A record that contradicts the projections (a check for an unknown run, a
+   * second active run for a pull request, another project's run) throws `ProjectionConflict`.
+   */
+  append(input: VerificationRecordInput): VerificationRecord {
+    const checked = VerificationRecord.parse({ ...input, seq: 1 });
+    return this.transaction((db) => {
+      const keys = recordKeys(checked);
+      const inserted = db
+        .prepare(
+          "INSERT INTO records (project_id, pr_number, run_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          checked.projectId,
+          keys.prNumber,
+          keys.runId,
+          checked.kind,
+          checked.at,
+          JSON.stringify(checked.payload),
+        );
+      const stored = { ...checked, seq: Number(inserted.lastInsertRowid) } as VerificationRecord;
+      project(db, stored);
+      return stored;
     });
   }
 
@@ -235,6 +194,20 @@ export class VerificationRecordDb {
           .all(...args),
       ),
     );
+  }
+
+  /**
+   * Read and decode every record again. When all of them can be read, a store made unavailable
+   * by an undecodable row is usable again; otherwise it stays unavailable. Returns the status.
+   */
+  recheck(): VerificationRecordStatus {
+    this.undecodable = null;
+    try {
+      this.records();
+    } catch {
+      // `use` recorded why; `status()` reports it.
+    }
+    return this.status();
   }
 
   /** Runs, oldest first; optionally of one project or one pull request. */
@@ -267,13 +240,12 @@ export class VerificationRecordDb {
 
   /** Verification lessons as they now stand; optionally of one project. */
   lessons(projectId?: string): VerificationLesson[] {
-    return this.use((db) => {
-      const rows =
-        projectId === undefined
-          ? db.prepare("SELECT data FROM lessons ORDER BY id").all()
-          : db.prepare("SELECT data FROM lessons WHERE project_id = ? ORDER BY id").all(projectId);
-      return parseRows(rows, (v) => VerificationLesson.parse(v));
-    });
+    const { sql, args } = whereOf([["project_id = ?", projectId]]);
+    return this.use((db) =>
+      parseRows(db.prepare(`SELECT data FROM lessons${sql} ORDER BY id`).all(...args), (v) =>
+        VerificationLesson.parse(v),
+      ),
+    );
   }
 
   /** The newest executed result of `check` with this input key in the project, if any. */
@@ -321,55 +293,22 @@ export class VerificationRecordDb {
 
   /** Empty the projections and replay every record in `seq` order; returns how many. */
   rebuild(): number {
-    return this.use((db) => {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        const count = this.replay(db);
-        db.exec("COMMIT");
-        return count;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    });
-  }
-
-  /** Inside a transaction: empty the projections and apply every record again. */
-  private replay(db: DatabaseSync): number {
-    for (const table of PROJECTION_TABLES) db.exec(`DELETE FROM ${table}`);
-    const records = readRecords(
-      db.prepare("SELECT seq, project_id, kind, at, data FROM records ORDER BY seq").all(),
-    );
-    for (const record of records) project(db, record);
-    return records.length;
+    return this.transaction((db) => replay(db));
   }
 
   /**
    * Start a new record (a person's action on the Verification page): a file that is there is
-   * moved aside as `.set-aside-<time>` (renamed, never deleted, so its rows can be recovered by
-   * hand), and an empty record is made in its place. Nothing is carried over.
+   * moved aside as `.set-aside-<time>` (renamed, never deleted, and never over an earlier
+   * set-aside file), and an empty record is made in its place. Nothing is carried over.
    */
   startNew(now: Date): { movedTo: string | null } {
     this.close();
-    let movedTo: string | null = null;
-    if (existsSync(this.file)) {
-      movedTo = `${this.file}.set-aside-${now.toISOString().replace(/[:.]/g, "-")}`;
-      renameSync(this.file, movedTo);
-    }
-    const db = new DatabaseSync(this.file);
-    try {
-      for (const statement of VERIFICATION_SCHEMA) db.exec(statement);
-      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)").run(
-        String(VERIFICATION_SCHEMA_VERSION),
-      );
-    } finally {
-      db.close();
-    }
-    this.writeMarker();
+    this.undecodable = null;
+    const result = makeNewRecordFile(this.file, this.marker, now);
     this.opts.log?.(
-      `verification: started a new record${movedTo ? "; the old one was set aside" : ""}`,
+      `verification: started a new record${result.movedTo ? "; the old one was set aside" : ""}`,
     );
-    return { movedTo };
+    return result;
   }
 
   close(): void {
@@ -400,16 +339,4 @@ function whereOf(
     args.push(...anyOf.map(([, value]) => value));
   }
   return { sql: parts.length ? ` WHERE ${parts.join(" AND ")}` : "", args };
-}
-
-function readRecords(rows: Record<string, unknown>[]): VerificationRecord[] {
-  return rows.map((row) =>
-    VerificationRecord.parse({
-      seq: Number(row.seq),
-      at: String(row.at),
-      projectId: String(row.project_id),
-      kind: String(row.kind),
-      payload: JSON.parse(String(row.data)),
-    }),
-  );
 }

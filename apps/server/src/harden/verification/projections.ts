@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { VerificationRecord } from "@codeden/contracts";
+import { VerificationRecord } from "@codeden/contracts";
+import { errorMessage } from "../../services/errors";
 
 /**
  * The record file's tables (`docs/codeharden-verification-design.md` §6). `records` is the log:
@@ -87,6 +88,9 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
   switch (record.kind) {
     case "run.started": {
       const r = record.payload;
+      if (r.state !== "running" || r.finishedAt !== null) {
+        throw new ProjectionConflict(`run.started for ${r.id} isn't a running run`);
+      }
       db.prepare(
         "INSERT INTO runs (id, project_id, pr_number, head_sha, state, started_at, finished_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
@@ -103,20 +107,23 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
     }
     case "run.finished": {
       const r = record.payload;
-      if (r.state === "running" || r.finishedAt === null) {
-        throw new ProjectionConflict(`run.finished for ${r.id} has no end`);
+      // The contract gives it an end state and time (`VerificationRunFinished`). Only a running run ends, once; a retry after `error` is a new run (trigger `retry`).
+      const stored = sameRun(db, r.id, r);
+      if (stored.state !== "running") {
+        throw new ProjectionConflict(`run ${r.id} already ended ${stored.state}`);
       }
-      const changed = db
-        .prepare("UPDATE runs SET state = ?, finished_at = ?, data = ? WHERE id = ?")
-        .run(r.state, r.finishedAt, JSON.stringify(r), r.id);
-      if (Number(changed.changes) === 0) throw new ProjectionConflict(`no run ${r.id}`);
+      db.prepare("UPDATE runs SET state = ?, finished_at = ?, data = ? WHERE id = ?").run(
+        r.state,
+        r.finishedAt,
+        JSON.stringify(r),
+        r.id,
+      );
       return;
     }
     case "check.finished": {
       const c = record.payload;
-      if (!db.prepare("SELECT 1 FROM runs WHERE id = ?").get(c.runId)) {
-        throw new ProjectionConflict(`no run ${c.runId}`);
-      }
+      // A late result for a run that has ended (superseded) is still a fact about its head.
+      sameRun(db, c.runId, c);
       db.prepare(
         "INSERT INTO checks (id, run_id, project_id, pr_number, head_sha, check_name, state, cause, finished_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
@@ -152,14 +159,78 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
     case "lesson.changed": {
       const l = record.payload;
       const changed = db
-        .prepare("UPDATE lessons SET state = ?, data = ? WHERE id = ?")
-        .run(l.state, JSON.stringify(l), l.id);
-      if (Number(changed.changes) === 0) throw new ProjectionConflict(`no lesson ${l.id}`);
+        .prepare("UPDATE lessons SET state = ?, data = ? WHERE id = ? AND project_id = ?")
+        .run(l.state, JSON.stringify(l), l.id, l.projectId);
+      if (Number(changed.changes) === 0) {
+        throw new ProjectionConflict(`no lesson ${l.id} in project ${l.projectId}`);
+      }
+      return;
+    }
+    case "fix.started":
+    case "fix.finished": {
+      // No table of their own, but a round must belong to a run of the same pull request.
+      const f = record.payload;
+      sameRun(db, f.runId, { projectId: record.projectId, prNumber: f.prNumber });
       return;
     }
     default:
       return;
   }
+}
+
+/**
+ * The stored run `runId`; throws when there is none, or when it is of another project, pull
+ * request or (when `expected` names one) head.
+ */
+function sameRun(
+  db: DatabaseSync,
+  runId: string,
+  expected: { projectId: string; prNumber: number; headSha?: string },
+): { state: string } {
+  const row = db
+    .prepare("SELECT project_id, pr_number, head_sha, state FROM runs WHERE id = ?")
+    .get(runId);
+  if (!row) throw new ProjectionConflict(`no run ${runId}`);
+  if (
+    String(row.project_id) !== expected.projectId ||
+    Number(row.pr_number) !== expected.prNumber ||
+    (expected.headSha !== undefined && String(row.head_sha) !== expected.headSha)
+  ) {
+    throw new ProjectionConflict(`run ${runId} is of another project, pull request or head`);
+  }
+  return { state: String(row.state) };
+}
+
+/** Thrown when a stored row can't be decoded by this build. */
+export class RecordDecodeError extends Error {}
+
+/** Decode `records` rows; a row this build can't read throws `RecordDecodeError`. */
+export function readRecords(rows: Record<string, unknown>[]): VerificationRecord[] {
+  return rows.map((row) => {
+    try {
+      return VerificationRecord.parse({
+        seq: Number(row.seq),
+        at: String(row.at),
+        projectId: String(row.project_id),
+        kind: String(row.kind),
+        payload: JSON.parse(String(row.data)),
+      });
+    } catch (error) {
+      throw new RecordDecodeError(
+        `record ${String(row.seq)} can't be read: ${errorMessage(error)}`,
+      );
+    }
+  });
+}
+
+/** Inside a transaction: empty the projections and apply every record again; returns how many. */
+export function replay(db: DatabaseSync): number {
+  for (const table of PROJECTION_TABLES) db.exec(`DELETE FROM ${table}`);
+  const records = readRecords(
+    db.prepare("SELECT seq, project_id, kind, at, data FROM records ORDER BY seq").all(),
+  );
+  for (const record of records) project(db, record);
+  return records.length;
 }
 
 /** The pull request and run a record is about, for the `records` row's columns. */

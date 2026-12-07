@@ -16,9 +16,12 @@ import type {
  *
  * Definitions, where the design leaves a choice:
  * - The window is `[from, to)`.
+ * - Only pull requests the record knows (with at least one run) count: a merge the record never
+ *   saw is not a verification fact.
  * - A pull request is *finished* in it when its last run (by start) ended `passed`, `failed` or
  *   `needs_person` in it, or it merged in it. It is *verified* when it is finished and a `passed`
- *   run of it ended in the window.
+ *   run of it ended in the window. Time to verified runs to the first such run's end: a pass
+ *   before the window doesn't make a pull request verified in it.
  * - Percentiles are nearest-rank over the sorted values (the median is p50).
  */
 
@@ -78,7 +81,9 @@ function runsByPr(runs: VerificationRun[]): Map<string, VerificationRun[]> {
   const out = new Map<string, VerificationRun[]>();
   for (const run of runs) {
     const key = prKey(run.projectId, run.prNumber);
-    out.set(key, [...(out.get(key) ?? []), run]);
+    const list = out.get(key);
+    if (list) list.push(run);
+    else out.set(key, [run]);
   }
   for (const list of out.values()) {
     list.sort((a, b) => ms(a.startedAt) - ms(b.startedAt) || a.id.localeCompare(b.id));
@@ -181,7 +186,9 @@ export function computeMeasures(rows: MeasureRows, window: MeasureWindow): Verif
   const durations = new Map<VerificationCheckName, number[]>();
   for (const c of windowChecks) {
     if (c.reused !== null || !decided(c)) continue;
-    durations.set(c.check, [...(durations.get(c.check) ?? []), c.durationMs]);
+    const list = durations.get(c.check);
+    if (list) list.push(c.durationMs);
+    else durations.set(c.check, [c.durationMs]);
   }
   const slowestChecks = [...durations]
     .map(([check, values]) => ({

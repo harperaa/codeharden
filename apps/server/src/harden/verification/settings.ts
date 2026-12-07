@@ -14,6 +14,9 @@ const empty = (): VerificationSettingsFile => ({ version: 1, projects: {} });
  * whole with `writeJsonAtomic`. Missing: every project at its defaults (mode off). Unreadable:
  * the defaults, with `problem()` saying why; the file is left as it is until the next change,
  * which first sets it aside as `.corrupt-<time>` so nothing a person wrote is lost.
+ *
+ * One store per server process, as with the Dashboard's settings file: it caches the file and
+ * writes it whole, so two stores on the same home would overwrite each other's changes.
  */
 export class VerificationSettingsStore {
   readonly file: string;
@@ -49,7 +52,10 @@ export class VerificationSettingsStore {
 
   /** One project's settings, at their defaults when it has none. */
   project(projectId: string): VerificationProjectSettings {
-    return this.read().projects[projectId] ?? VerificationProjectSettings.parse({});
+    const projects = this.read().projects;
+    return Object.hasOwn(projects, projectId)
+      ? (projects[projectId] as VerificationProjectSettings)
+      : VerificationProjectSettings.parse({});
   }
 
   /** Replace one project's settings (validated) and write the file whole. */

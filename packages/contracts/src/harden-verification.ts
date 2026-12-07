@@ -257,24 +257,49 @@ const record = <K extends string, P extends z.ZodType>(kind: K, payload: P) =>
     payload,
   });
 
+/** A run as it starts: `running`, not finished. */
+export const VerificationRunStarted = VerificationRun.extend({
+  state: z.literal("running"),
+  finishedAt: z.null(),
+});
+export type VerificationRunStarted = z.infer<typeof VerificationRunStarted>;
+
+/** A run as it ends: any state but `running`, with its end time. */
+export const VerificationRunFinished = VerificationRun.extend({
+  state: VerificationRunState.exclude(["running"]),
+  finishedAt: Timestamp,
+});
+export type VerificationRunFinished = z.infer<typeof VerificationRunFinished>;
+
 /**
  * One fact, as stored. `run.started` carries the run as it started; `run.finished` the run as
- * it ended (`state` other than `running`, `finishedAt` set); `fix.started` and `fix.finished`
- * the round at that moment; `lesson.recorded` and `lesson.changed` the lesson as it now is.
+ * it ended; `fix.started` and `fix.finished` the round at that moment; `lesson.recorded` and
+ * `lesson.changed` the lesson as it now is. A payload that names a project names the record's.
  */
-export const VerificationRecord = z.discriminatedUnion("kind", [
-  record("run.started", VerificationRun),
-  record("check.finished", VerificationCheckResult),
-  record("run.finished", VerificationRun),
-  record("fix.started", VerificationFixRound),
-  record("fix.finished", VerificationFixRound),
-  record("override.recorded", VerificationOverride),
-  record("escape.recorded", VerificationEscape),
-  record("flaky.recorded", VerificationFlaky),
-  record("lesson.recorded", VerificationLesson),
-  record("lesson.changed", VerificationLesson),
-  record("mode.changed", VerificationModeChange),
-]);
+export const VerificationRecord = z
+  .discriminatedUnion("kind", [
+    record("run.started", VerificationRunStarted),
+    record("check.finished", VerificationCheckResult),
+    record("run.finished", VerificationRunFinished),
+    record("fix.started", VerificationFixRound),
+    record("fix.finished", VerificationFixRound),
+    record("override.recorded", VerificationOverride),
+    record("escape.recorded", VerificationEscape),
+    record("flaky.recorded", VerificationFlaky),
+    record("lesson.recorded", VerificationLesson),
+    record("lesson.changed", VerificationLesson),
+    record("mode.changed", VerificationModeChange),
+  ])
+  .superRefine((value, ctx) => {
+    const payload = value.payload as { projectId?: unknown };
+    if ("projectId" in payload && payload.projectId !== value.projectId) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["payload", "projectId"],
+        message: "The payload's project must be the record's project",
+      });
+    }
+  });
 export type VerificationRecord = z.infer<typeof VerificationRecord>;
 
 /** The record kinds. */

@@ -163,6 +163,37 @@ describe("verification records", () => {
     });
   });
 
+  it("refuses a started run that isn't running, a finished one that is, and another project", () => {
+    const rec = (kind: string, payload: unknown, projectId = "p1") => ({
+      seq: 1,
+      at,
+      projectId,
+      kind,
+      payload,
+    });
+    expect(() =>
+      VerificationRecord.parse(rec("run.started", { ...run, state: "passed", finishedAt: at })),
+    ).toThrow();
+    expect(() =>
+      VerificationRecord.parse(rec("run.started", { ...run, finishedAt: at })),
+    ).toThrow();
+    expect(() => VerificationRecord.parse(rec("run.finished", run))).toThrow();
+    expect(() =>
+      VerificationRecord.parse(rec("run.finished", { ...run, state: "passed", finishedAt: null })),
+    ).toThrow();
+    for (const [kind, payload] of [
+      ["run.started", run],
+      ["check.finished", check],
+      ["override.recorded", override],
+      ["escape.recorded", escapeRow],
+      ["lesson.recorded", lesson],
+    ] as const) {
+      expect(() => VerificationRecord.parse(rec(kind, payload, "p2"))).toThrow(/project/);
+    }
+    // Payloads without a project of their own take the record's.
+    expect(VerificationRecord.parse(rec("fix.started", fix, "p2")).projectId).toBe("p2");
+  });
+
   it("refuses a payload of another kind, and limits", () => {
     expect(() =>
       VerificationRecord.parse({

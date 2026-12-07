@@ -4,7 +4,10 @@ import type {
   VerificationFixRound,
   VerificationLesson,
   VerificationOverride,
+  VerificationRecordInput,
   VerificationRun,
+  VerificationRunFinished,
+  VerificationRunStarted,
 } from "@codeden/contracts";
 
 /** Builders for verification rows with every field set; tests override what they are about. */
@@ -32,6 +35,103 @@ export function vRun(over: Partial<VerificationRun> = {}): VerificationRun {
     finishedAt: null,
     ...over,
   };
+}
+
+/** A run as `run.started` carries it. */
+export function vStarted(
+  over: Partial<Omit<VerificationRun, "state" | "finishedAt">> = {},
+): VerificationRunStarted {
+  return { ...vRun(over), state: "running", finishedAt: null };
+}
+
+/** `run` as `run.finished` carries it. */
+export function vFinished(
+  run: VerificationRun,
+  state: VerificationRunFinished["state"],
+  finishedAt: string,
+): VerificationRunFinished {
+  return { ...run, state, finishedAt };
+}
+
+/** A mixed history: two pull requests, a fix round, a superseded head, a lesson and its change. */
+export function vHistory(): VerificationRecordInput[] {
+  const base = { projectId: "p1" } as const;
+  const run1 = vStarted();
+  const run2 = vStarted({
+    id: "run-2",
+    headSha: "b".repeat(40),
+    startedAt: at(20),
+    previousRunId: "run-1",
+  });
+  const run3 = vStarted({ id: "run-3", prNumber: 2, startedAt: at(1) });
+  return [
+    { ...base, at: T0, kind: "mode.changed", payload: { mode: true, by: "person" } },
+    { ...base, at: T0, kind: "run.started", payload: run1 },
+    { ...base, at: at(1), kind: "run.started", payload: run3 },
+    {
+      ...base,
+      at: at(5),
+      kind: "check.finished",
+      payload: vCheck({ state: "fail", cause: "test_failure", inputKey: "k-ci" }),
+    },
+    {
+      ...base,
+      at: at(8),
+      kind: "check.finished",
+      payload: vCheck({
+        id: "check-r1",
+        check: "review",
+        stage: 2,
+        inputKey: "k-review",
+        costUsd: 0.5,
+      }),
+    },
+    {
+      ...base,
+      at: at(10),
+      kind: "fix.started",
+      payload: vFix({ finishedAt: null, outcome: null }),
+    },
+    { ...base, at: at(15), kind: "lesson.recorded", payload: vLesson() },
+    { ...base, at: at(20), kind: "fix.finished", payload: vFix() },
+    { ...base, at: at(20), kind: "run.finished", payload: vFinished(run1, "superseded", at(20)) },
+    { ...base, at: at(20), kind: "run.started", payload: run2 },
+    {
+      ...base,
+      at: at(25),
+      kind: "check.finished",
+      payload: vCheck({ id: "check-2", runId: "run-2", headSha: run2.headSha, inputKey: "k-ci" }),
+    },
+    {
+      ...base,
+      at: at(26),
+      kind: "check.finished",
+      payload: vCheck({
+        id: "check-r2",
+        runId: "run-2",
+        headSha: run2.headSha,
+        check: "review",
+        stage: 2,
+        inputKey: "k-review",
+        reused: { fromRunId: "run-1", inputKey: "k-review" },
+      }),
+    },
+    { ...base, at: at(30), kind: "run.finished", payload: vFinished(run2, "passed", at(30)) },
+    {
+      ...base,
+      at: at(31),
+      kind: "flaky.recorded",
+      payload: { check: "ci", items: ["a.test.ts"], runId: "run-2" },
+    },
+    {
+      ...base,
+      at: at(40),
+      kind: "lesson.changed",
+      payload: vLesson({ state: "in_briefs", changedAt: at(40) }),
+    },
+    { ...base, at: at(50), kind: "override.recorded", payload: vOverride({ prNumber: 2 }) },
+    { ...base, at: at(60), kind: "escape.recorded", payload: vEscape() },
+  ];
 }
 
 export function vCheck(over: Partial<VerificationCheckResult> = {}): VerificationCheckResult {
