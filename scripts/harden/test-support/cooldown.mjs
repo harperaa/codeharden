@@ -149,12 +149,56 @@ export function github() {
         })),
       );
     },
-    /** The check runs of a commit: `[name, status, conclusion]`. */
+    /** The check runs of a commit: `[name, status, conclusion, id = 100 + its place]`. */
     checkRuns(sha, runs) {
       put(`check-runs/${sha}.json`, {
-        check_runs: runs.map(([name, status, conclusion]) => ({ name, status, conclusion })),
+        check_runs: runs.map(([name, status, conclusion, id], i) => ({
+          id: id ?? 100 + i,
+          name,
+          status,
+          conclusion,
+        })),
       });
     },
+    /** The steps of an Actions job (a check run's id): `[name, status, conclusion]`. */
+    job(id, steps) {
+      put(`jobs/${id}.json`, {
+        id,
+        steps: steps.map(([name, status, conclusion]) => ({ name, status, conclusion })),
+      });
+    },
+    /** A commit as GitHub's git API has it: its parents. */
+    commit(sha, parents) {
+      put(`git-commits/${sha}.json`, { sha, parents: parents.map((p) => ({ sha: p })) });
+    },
+    /**
+     * The files a pull request changes (`[filename, previous_filename?]`), and how many GitHub
+     * counts (`changed`, by default as many as listed). Call it after `pull`.
+     */
+    files(number, files, changed = files.length) {
+      put(
+        `pulls/${number}/files.json`,
+        files.map(([filename, previous_filename]) =>
+          previous_filename ? { filename, previous_filename } : { filename },
+        ),
+      );
+      const file = join(state, "pulls", `${number}.json`);
+      writeFileSync(
+        file,
+        JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), changed_files: changed }),
+      );
+    },
+    /** Labels the repository has (`gh label create` adds one). */
+    labels: (...names) => {
+      for (const name of names) put(`labels/${name}.json`, { name });
+    },
+    /** The label changes asked for with `gh pr edit`: `<n> add=<a> remove=<b>`. */
+    edits: () => read("edits").split("\n").filter(Boolean),
+    /** The labels made with `gh label create`. */
+    labelsCreated: () => read("labels-created").split("\n").filter(Boolean),
+    /** A pull request's labels now. */
+    labelsOf: (number) =>
+      JSON.parse(read(`pulls/${number}.json`) || "{}").labels?.map((l) => l.name) ?? [],
     /** The merges asked for with `gh pr merge`, as their command lines. */
     merges: () => read("merges").split("\n").filter(Boolean),
     /** The pull requests GitHub ties to a commit of the default branch. */
