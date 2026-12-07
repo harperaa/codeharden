@@ -4,7 +4,7 @@ The desktop app's installers are built on GitHub, by the "Desktop installers" wo
 
 ## Every time
 
-1. **Have a release tag.** A CodeHarden release is a tag `v<VERSION>` on `harden` (`scripts/harden/release.sh --push`, or the one the sync workflow made). The tag must contain this workflow's packaging: `v2026.1122.2240` and earlier build an app that is still named CodeDen, and the workflow refuses them.
+1. **Have a release tag.** A CodeHarden release is a tag `v<VERSION>` on `harden`, made with `scripts/harden/release.sh --push` (no workflow makes one). The tag must contain this workflow's packaging: `v2026.1122.2240` and earlier build an app that is still named CodeDen, so don't run the workflow for them.
 
 2. **Rehearse.** On GitHub: **Actions › Desktop installers › Run workflow**, on the branch `harden`, with the tag and **dry-run** ticked (the default). Or from a terminal:
 
@@ -13,7 +13,7 @@ The desktop app's installers are built on GitHub, by the "Desktop installers" wo
    gh run watch --repo harperaa/codeharden
    ```
 
-   It builds on Windows, macOS and Linux, checks that the files carry the release's version, checks the macOS apps' signatures and that they start, and keeps the installers as artifacts of the run for 14 days (`desktop-windows-latest`, `desktop-macos-latest`, `desktop-ubuntu-latest`). No release is created or changed. A dry run is always **unsigned**: it reads no signing secret and nobody is asked to approve it. Its first job, "Check the tag", also says whether the approval is set up: a notice that the environment `release` requires a review, or a warning that names what a real run would stop on.
+   It builds on Windows, macOS and Linux, checks that the update files (`latest*.yml`) carry the release's version, checks the signatures of the macOS apps in the `.dmg` and `.zip` files, starts the app taken out of each `.dmg` until its server and runner answer and checks that it quits (`apps/desktop/scripts/check-mac-signature.sh`), and keeps the installers as artifacts of the run for 14 days (`desktop-windows-latest`, `desktop-macos-latest`, `desktop-ubuntu-latest`). No release is created or changed. A dry run is always **unsigned**: it reads no signing secret and nobody is asked to approve it. Its first job, "Check the tag", also says whether the approval is set up: a notice that the environment `release` requires a review, or a warning that names what a real run would stop on.
 
 3. **Publish.** Run it again for the same tag with **dry-run** off (`-f dry-run=false`), on `harden`. The run stops and waits for you: open its page, press **Review deployments**, tick `release`, type the current six-digit code from your authenticator app as the comment ([the release code](#the-release-code)) and press **Approve and deploy** ([what approving looks like](#approving-a-run)). Then the macOS and Windows installers are built and signed. After all three systems have built, one job creates the GitHub release as a draft (if the tag has none; its notes are the version's entry in `CODEHARDEN-CHANGELOG.md`), attaches every file, the update files last, and only then publishes the release and marks it latest.
 
@@ -24,6 +24,8 @@ The desktop app's installers are built on GitHub, by the "Desktop installers" wo
    | Windows | `CodeHarden-Setup-<version>.exe`, its `.blockmap`, `latest.yml` |
    | macOS | `CodeHarden-<version>-arm64.dmg`, `CodeHarden-<version>-x64.dmg`, the two `.zip` files the updater downloads, their `.blockmap` files, `latest-mac.yml` |
    | Linux | `CodeHarden-<version>-x86_64.AppImage`, `codeharden_<version>_amd64.deb`, `latest-linux.yml` |
+
+   The publishing job refuses to go on unless the installers, the `.dmg` and `.zip` files for both architectures and the three `latest*.yml` files are there (by pattern); the `.blockmap` files are attached when the build made them.
 
    `<version>` is the npm form of the release (`2026.105.518` for the tag `v2026.0105.0518`): leading zeros are stripped, because the app's version must be valid semver.
 
@@ -229,7 +231,7 @@ A Windows code-signing certificate is a separate purchase from a certificate aut
 - **What may write.** The build jobs run the repository's code with a read-only token. One job has `contents: write`; it runs no code from the repository and only moves the built files onto the release.
 - **What holds a secret.** Only a real run's macOS and Windows jobs, after the approval. The job that checks the tag, a dry run's builds, the Linux build and the publishing job hold none.
 - **Installed apps** read the latest *published* release. A release with no installers is "up to date" to them, quietly, so a CodeHarden release without desktop installers is fine.
-- **Sync pull requests.** The workflow file, `apps/desktop/scripts/` and `apps/desktop/electron-builder.config.mjs` are protected paths of the "Upstream sync merge" workflow: an upstream change to how the app is packaged is merged by a person, not by the workflow, once it meets the sync rule ([The 48-hour quarantine](codeharden-sync-cooldown.md)). The quarantine report and waiver workflows are protected the same way.
+- **Sync pull requests.** The workflow file, `apps/desktop/scripts/` and `apps/desktop/electron-builder.config.mjs` are protected paths of the "Upstream sync merge" workflow (`PROTECTED_PATHS`): no workflow merges a sync, and `scripts/harden/sync-merge.sh` refuses one that changes a protected path unless the owner said yes to that head after the second review named the paths (`--owner-reviewed`), and the sync rule holds ([The 48-hour quarantine](codeharden-sync-cooldown.md)). The quarantine report and waiver workflows are protected the same way.
 - **A fork's own app.** In a fork the installers are the fork's: named after its `PACKAGE_NAME` repository variable (and the optional `PRODUCT_NAME`, `APP_ID`, `DEFAULT_PORT`), updating from the fork's own releases. The workflow refuses to run in another repository until `PACKAGE_NAME` is set. A fork's real run needs its own `release` environment, or the two variables that say it publishes unsigned and unapproved ([Two repository variables](#two-repository-variables)).
 - **Build one yourself:** `pnpm desktop:dist` makes the installers for the system you are on, in `apps/desktop/release/`.
 - **Installers are a release, also on your own computer.** Every packaging run that makes installers (`pnpm desktop:dist`, and this workflow with or without `dry-run`) sets `HARDEN_RELEASE_PACK=1` for itself (`apps/desktop/scripts/package.mjs`; the rule is in `scripts/harden/channel-define.mjs`). In a checkout whose `origin` is not CodeHarden's repository it then stops until `PACKAGE_NAME` is set (and `RELEASE_REPOSITORY`, when the checkout has no GitHub `origin`), instead of packing the fork's app with CodeHarden's update channel. A dry run is strict too, because it rehearses the release. The unpacked app (`pnpm desktop:build`), `pnpm desktop:dev` and the tests only warn. The check reads the variables at packaging time: build and package with the same ones, as `pnpm desktop:dist` and the workflow do.
