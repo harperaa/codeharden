@@ -1,6 +1,6 @@
 // setup-fork.sh against a stub `gh` and scratch git repositories standing in for the upstream
 // and the fork on GitHub. Nothing here touches this checkout or GitHub.
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -322,5 +322,183 @@ describe("setup-fork.sh", () => {
     expect(w.fork.git("for-each-ref", "--format=%(refname)")).toBe(
       "refs/heads/harden\nrefs/heads/main",
     );
+  });
+});
+
+describe("setup-fork.sh: the working branch's protection", () => {
+  // The report's lines, and the lines under "Left for you".
+  const report = (out) => out.split("Protection of harden (read only")[1].split("\n\n")[0];
+  const left = (out) => out.split("Left for you:")[1];
+  const json = (value) => JSON.stringify(value);
+  const protection = (contexts, { deletions = false, force = false } = {}) =>
+    json({
+      required_status_checks: {
+        contexts,
+        checks: contexts.map((context) => ({ context, app_id: null })),
+      },
+      allow_deletions: { enabled: deletions },
+      allow_force_pushes: { enabled: force },
+    });
+
+  it("names the two checks as they are written elsewhere", () => {
+    const script = readFileSync(new URL("./setup-fork-protection.sh", import.meta.url), "utf8");
+    const cooldown = readFileSync(new URL("./sync-cooldown.sh", import.meta.url), "utf8");
+    const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+    expect(script).toContain('PROTECTION_CHECKS="CI result\nSync quarantine"');
+    expect(cooldown).toContain('STATUS_CONTEXT="Sync quarantine"');
+    expect(ci).toMatch(/^ {4}name: CI result$/m);
+  });
+
+  it("reports the required checks, the blocks and empty rulesets, reading only", () => {
+    const w = world();
+    const set = (name, value) => w.tools.set(name, value);
+    const unset = (name) => rmSync(join(w.tools.state, name), { force: true });
+    w.run(["--package", "example-harden"]);
+
+    // None: no branch protection (404), no rules, no rulesets.
+    w.tools.clearLogs();
+    const none = w.run();
+    expect(none.code).toBe(0);
+    expect(report(none.out)).toContain(
+      'not required  "CI result" is not a required status check on harden',
+    );
+    expect(report(none.out)).toContain(
+      'not required  "Sync quarantine" is not a required status check',
+    );
+    expect(report(none.out)).toContain("not blocked   deleting harden");
+    expect(report(none.out)).toContain("not blocked   force pushes to harden");
+    expect(left(none.out)).toContain(
+      'Require "CI result" and "Sync quarantine" on harden: Settings > Branches > branch protection rule for harden',
+    );
+    expect(left(none.out)).toContain(
+      "Block deleting harden and force pushes to harden: a ruleset under Settings > Rules > Rulesets targeting harden with Restrict deletions and Block force pushes",
+    );
+    // Read only, and the report is no failure: the counts are the rest of the script's.
+    expect(none.out).toContain("Done: 0 changed, 12 already set, 0 not done.");
+    const calls = w.tools.ghCalls().filter((call) => /protection|rules/.test(call));
+    expect(calls.map((call) => call.split(" --jq")[0])).toEqual([
+      "api repos/example/example-harden/branches/harden/protection",
+      "api --paginate repos/example/example-harden/rules/branches/harden?per_page=100",
+      "api --paginate repos/example/example-harden/rulesets?includes_parents=false&per_page=100",
+    ]);
+
+    // Both required, by classic protection, which also blocks deletion and force pushes.
+    set("protection.json", protection(["CI result", "Sync quarantine"]));
+    const both = w.run();
+    expect(both.code).toBe(0);
+    expect(report(both.out)).toContain(
+      'required      "CI result" is a required status check on harden',
+    );
+    expect(report(both.out)).toContain(
+      'required      "Sync quarantine" is a required status check on harden',
+    );
+    expect(report(both.out)).toContain("blocked       deleting harden");
+    expect(report(both.out)).toContain("blocked       force pushes to harden");
+    expect(left(both.out)).not.toContain("Require ");
+    expect(left(both.out)).not.toContain("Restrict deletions");
+
+    // One missing: "CI result" from a ruleset's rule, no classic protection.
+    unset("protection.json");
+    set(
+      "rules.json",
+      json([
+        { type: "deletion", ruleset_id: 7 },
+        {
+          type: "required_status_checks",
+          ruleset_id: 7,
+          parameters: { required_status_checks: [{ context: "CI result" }] },
+        },
+      ]),
+    );
+    const one = w.run();
+    expect(report(one.out)).toContain('required      "CI result" is a required status check');
+    expect(report(one.out)).toContain(
+      'not required  "Sync quarantine" is not a required status check',
+    );
+    expect(report(one.out)).toContain("blocked       deleting harden");
+    expect(report(one.out)).toContain("not blocked   force pushes to harden");
+    expect(left(one.out)).toContain('Require "Sync quarantine" on harden: Settings > Branches');
+    expect(left(one.out)).toContain("Block force pushes to harden: a ruleset");
+
+    // A ruleset whose branch list is empty is named; one with a target is not.
+    set(
+      "rulesets.json",
+      json([
+        { id: 7, name: "Working branch", target: "branch" },
+        { id: 8, name: "Forgotten rules", target: "branch" },
+        { id: 9, name: "Tags", target: "tag" },
+        { id: 10, name: "Trial run", target: "branch" },
+      ]),
+    );
+    set(
+      "ruleset-7.json",
+      json({
+        id: 7,
+        name: "Working branch",
+        enforcement: "active",
+        conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
+      }),
+    );
+    set(
+      "ruleset-8.json",
+      json({
+        id: 8,
+        name: "Forgotten rules",
+        enforcement: "active",
+        conditions: { ref_name: { include: [], exclude: [] } },
+      }),
+    );
+    // Empty too, but in evaluate mode: it enforces nothing anyway, so its state is named and
+    // it gets no step of its own.
+    set(
+      "ruleset-10.json",
+      json({
+        id: 10,
+        name: "Trial run",
+        enforcement: "evaluate",
+        conditions: { ref_name: { include: [], exclude: [] } },
+      }),
+    );
+    const empty = w.run();
+    expect(report(empty.out)).toContain(
+      'no target     the ruleset "Forgotten rules" targets no branch, so it protects nothing',
+    );
+    expect(report(empty.out)).toContain(
+      'no target     the ruleset "Trial run" targets no branch and is not enforced (evaluate)',
+    );
+    expect(report(empty.out)).not.toContain(
+      '"Trial run" targets no branch, so it protects nothing',
+    );
+    expect(report(empty.out)).not.toContain("Working branch");
+    expect(left(empty.out)).toContain(
+      'The ruleset "Forgotten rules" targets no branch: add harden under Target branches',
+    );
+    expect(left(empty.out)).not.toContain("Trial run");
+    expect(w.tools.ghCalls().some((call) => call.includes("rulesets/9"))).toBe(false);
+
+    // Unreadable: said, nothing claimed either way, and the script goes on to its summary.
+    set("deny-protection", "1");
+    set("deny-rules", "1");
+    set("deny-rulesets", "1");
+    const unread = w.run();
+    expect(unread.code).toBe(0);
+    expect(report(unread.out)).toContain(
+      "unread        the branch protection of harden: gh couldn't read it (gh: Must have admin rights",
+    );
+    expect(report(unread.out)).toContain(
+      "unread        the rules that apply to harden: gh couldn't read them",
+    );
+    expect(report(unread.out)).toContain(
+      "unread        the rulesets of example/example-harden: gh couldn't list them",
+    );
+    expect(report(unread.out)).toContain(
+      'unknown       whether "Sync quarantine" is a required status check on harden',
+    );
+    expect(report(unread.out)).toContain("unknown       whether deleting harden is blocked");
+    expect(report(unread.out)).not.toMatch(/not required|not blocked/);
+    expect(left(unread.out)).toContain("Check the protection of harden yourself");
+    expect(unread.out).toContain("Done: 0 changed, 12 already set, 0 not done.");
+    // Never a write to any of them, in any of the runs above.
+    expect(w.tools.ghCalls().filter((call) => /--method (?!GET)/.test(call))).toEqual([]);
   });
 });
