@@ -136,8 +136,9 @@ jobs:
   report:
     name: Report to the issue
     needs: [slow, e2e]
-    # Every run of the working branch, red or green; never a run of another branch.
-    if: always() && github.ref == 'refs/heads/harden'
+    # Every run of the working branch (`HARDEN_BRANCH`, default harden), red or green; never a
+    # run of another branch.
+    if: ${{ always() && github.ref_name == (vars.HARDEN_BRANCH || 'harden') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

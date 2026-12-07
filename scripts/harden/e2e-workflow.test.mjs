@@ -110,7 +110,8 @@ describe("harden-e2e.yml", () => {
 
   it("reports every run of the working branch, and no other branch's", () => {
     expect(byJob.report).toMatch(/needs: \[slow, e2e\]/);
-    expect(byJob.report).toContain("if: always() && github.ref == 'refs/heads/harden'");
+    const expr = "always() && github.ref_name == (vars.HARDEN_BRANCH || 'harden')";
+    expect(byJob.report).toContain(`if: \${{ ${expr} }}`);
   });
 
   it("keeps one issue: found by its exact title, commented on, never duplicated", () => {
