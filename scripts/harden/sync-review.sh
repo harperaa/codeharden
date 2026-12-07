@@ -25,7 +25,9 @@
 #       sets the review's verdict: first-pass, needs-review or hold for the first review;
 #       approved, needs-review or hold for the second. Refuses, writing nothing, when the head
 #       moved, when the verdict is not the calling review's, when first-pass would follow a
-#       verdict already given, and for approved when `facts` is not clear. Labels only go up:
+#       verdict already given, for first-pass when `facts --review first` is not clear, and for
+#       approved when `facts` is not clear. Those two read the pull request again after `facts`
+#       and refuse if the head or its labels changed meanwhile. Labels only go up:
 #       hold and needs-review take sync-approved off; sync-needs-review and sync-hold are never
 #       taken off, and sync-approved is never put next to them.
 #
@@ -391,8 +393,37 @@ refuse() {
   exit 1
 }
 
+# The checks of the labels read last (SR_LABELS): asked before `facts` and again right before
+# the write, so a label another review added meanwhile still refuses.
+no_verdict_yet() {
+  if has "$SR_LABELS" "$APPROVED_LABEL" || has "$SR_LABELS" "$NEEDS_LABEL" || has "$SR_LABELS" "$HOLD_LABEL"; then
+    refuse "#${number} already has a verdict (${SR_LABELS}); labels only go up."
+  fi
+}
+not_beside_hold() {
+  if has "$SR_LABELS" "$HOLD_LABEL" || has "$SR_LABELS" "$NEEDS_LABEL"; then
+    refuse "#${number} has ${SR_LABELS}; ${APPROVED_LABEL} is never put next to ${HOLD_LABEL} or ${NEEDS_LABEL} by a review."
+  fi
+}
+
+# `facts` for review $1 must be clear; $2 starts the refusal. Then the pull request is read
+# again, right before the label: the head must still be the one asked about.
+facts_clear() {
+  local out
+  out=$(bash "${script_dir}/sync-review.sh" facts "$number" --head "$head" --review "$1" --target-ref "$target_ref") || true
+  case "$(sed -n 's/^state: //p' <<< "$out")" in
+    clear) ;;
+    blocked | head-moved | not-a-sync) refuse "$2: $(grep -E '^(blocking|short):' <<< "$out" | sed 's/^[a-z]*: //' | tr '\n' ';' | sed 's/;$//')" ;;
+    *) printf 'state: unknown\nshort: %s: the facts about #%s could not all be read.\ndetail: %s\nlabels: %s\n' \
+      "$2" "$number" "$(sed -n 's/^detail: //p' <<< "$out")" "$SR_LABELS"
+      exit 2 ;;
+  esac
+  read_pull "$number" || untold "Pull request #${number} could not be read again."
+  [ "$SR_HEAD" = "$head" ] || refuse "#${number} moved to ${SR_HEAD:0:8} while it was looked at."
+}
+
 label() {
-  local add remove="" out code=0
+  local add remove=""
   case "$verdict" in
     first-pass) add="$FIRST_PASS_LABEL" ;;
     approved) add="$APPROVED_LABEL" ;;
@@ -404,24 +435,13 @@ label() {
   [ "$SR_HEAD" = "$head" ] || refuse "#${number} is at ${SR_HEAD:0:8}, not ${head:0:8}: something was pushed. Review the new head."
   case "$verdict" in
     first-pass)
-      if has "$SR_LABELS" "$APPROVED_LABEL" || has "$SR_LABELS" "$NEEDS_LABEL" || has "$SR_LABELS" "$HOLD_LABEL"; then
-        refuse "#${number} already has a verdict (${SR_LABELS}); labels only go up."
-      fi ;;
+      no_verdict_yet
+      facts_clear first "Not proposed"
+      no_verdict_yet ;;
     approved)
-      if has "$SR_LABELS" "$HOLD_LABEL" || has "$SR_LABELS" "$NEEDS_LABEL"; then
-        refuse "#${number} has ${SR_LABELS}; ${APPROVED_LABEL} is never put next to ${HOLD_LABEL} or ${NEEDS_LABEL} by a review."
-      fi
-      out=$(bash "${script_dir}/sync-review.sh" facts "$number" --head "$head" --review second --target-ref "$target_ref") || code=$?
-      case "$(sed -n 's/^state: //p' <<< "$out")" in
-        clear) ;;
-        blocked | head-moved | not-a-sync) refuse "Not approved: $(grep -E '^(blocking|short):' <<< "$out" | sed 's/^[a-z]*: //' | tr '\n' ';' | sed 's/;$//')" ;;
-        *) printf 'state: unknown\nshort: Not approved: the facts about #%s could not all be read.\ndetail: %s\nlabels: %s\n' \
-          "$number" "$(sed -n 's/^detail: //p' <<< "$out")" "$SR_LABELS"
-          exit 2 ;;
-      esac
-      # The facts were read afresh: the head again, right before the label.
-      read_pull "$number" || untold "Pull request #${number} could not be read again."
-      [ "$SR_HEAD" = "$head" ] || refuse "#${number} moved to ${SR_HEAD:0:8} while it was looked at." ;;
+      not_beside_hold
+      facts_clear second "Not approved"
+      not_beside_hold ;;
     needs-review | hold) has "$SR_LABELS" "$APPROVED_LABEL" && remove="$APPROVED_LABEL" ;;
   esac
   if has "$SR_LABELS" "$add" && [ -z "$remove" ]; then

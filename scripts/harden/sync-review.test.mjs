@@ -378,6 +378,45 @@ describe("label: the review's verdict, and only an allowed one", () => {
     refused(sync, ["--review", "first", "--verdict", "first-pass"]);
   });
 
+  it("proposes approval for the first review only when its facts are clear", () => {
+    const blocked = syncPullRequest({ labels: [] });
+    blocked.gh.checkRuns(blocked.head, [[TEST_JOB, "completed", "failure"]]);
+    const result = refused(blocked, ["--review", "first", "--verdict", "first-pass"]);
+    expect(result.short).toMatch(/^Not proposed: .*check failed: completed failure/);
+    expect(blocked.gh.labelsCreated()).toEqual([]);
+    // The same pull request, clear: labelled (the label is made too: see below).
+    const clear = syncPullRequest({ labels: [] });
+    const done = clear.run([
+      "label",
+      "7",
+      "--head",
+      clear.head,
+      "--review",
+      "first",
+      "--verdict",
+      "first-pass",
+    ]);
+    expect(done.state).toBe("labelled");
+  });
+
+  it("refuses when another review adds hold or needs-review after the facts were read", () => {
+    for (const label of ["sync-hold", "sync-needs-review"]) {
+      const sync = syncPullRequest();
+      // Reads of #7: the label's own, the one in `facts`, and the last one before the write.
+      sync.gh.pull(7, { head: sync.head, ref: SYNC, labels: ["sync-first-pass", label] }, 3);
+      const result = refused(sync, ["--review", "second", "--verdict", "approved"]);
+      expect(result.short).toContain("is never put next to");
+      expect(sync.gh.labelsOf(7)).toEqual(["sync-first-pass", label]);
+    }
+  });
+
+  it("refuses the first review's proposal when a verdict arrives after the facts were read", () => {
+    const sync = syncPullRequest({ labels: [] });
+    sync.gh.pull(7, { head: sync.head, ref: SYNC, labels: ["sync-hold"] }, 3);
+    const result = refused(sync, ["--review", "first", "--verdict", "first-pass"]);
+    expect(result.short).toContain("already has a verdict");
+  });
+
   it("takes sync-approved off for hold or needs-review, and never takes off needs-review or hold", () => {
     const sync = syncPullRequest({
       labels: [

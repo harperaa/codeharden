@@ -294,6 +294,15 @@ describe("the shipped upstream-sync review definitions", () => {
       `\`${script} label <number> --head <head> --review first --verdict first-pass|needs-review|hold\``,
     );
     expect(first).not.toContain("--review second");
+    // A commit that came out of quarantine while the first review waited for CI: fetched by its
+    // id so that `facts` can answer, and nothing more; the sync's target stays the one built.
+    const stepSix = first.slice(first.indexOf("## Step 6:"), first.indexOf("## Step 7:"));
+    expect(stepSix).toContain(
+      "If it printed `eligibility: unknown <newest>` with a full id, a newer upstream commit came out of quarantine while you worked and is not in this clone: fetch exactly that commit by its full id, written out, from upstream over HTTPS without credentials (`git fetch --no-tags https://github.com/<UPSTREAM_REPO> <newest>`; that one is out of quarantine), read and run nothing of it, and run `facts` again. The sync's upstream commit stays ELIGIBLE, the one you built: the newer commit is for a later sync.",
+    );
+    expect(first).toContain(
+      "The one exception is step 6's: a commit `facts` names as the newest out of quarantine may be fetched by its id so that `facts` can answer, and nothing of it is read or run.",
+    );
     // The script answers what the prompts read from it.
     const code = readFileSync(join(REPO_ROOT, script), "utf8");
     for (const key of [

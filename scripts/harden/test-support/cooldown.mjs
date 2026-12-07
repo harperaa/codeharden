@@ -88,6 +88,8 @@ export function github() {
         mergeable = true,
         mergeableState = "clean",
       },
+      /** From the `atRead`-th read of this pull request on (1 is the first), not before. */
+      atRead = null,
     ) {
       const pr = {
         number,
@@ -100,7 +102,7 @@ export function github() {
         base: { ref: base },
         labels: labels.map((name) => ({ name })),
       };
-      put(`pulls/${number}.json`, pr);
+      put(atRead ? `on-read/${number}/${atRead}.json` : `pulls/${number}.json`, pr);
       return pr;
     },
     /**

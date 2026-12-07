@@ -108,7 +108,16 @@ case "$method $rest" in
   "GET pulls") body=$(answer closed-pulls.json '[]') ;;
   "GET pulls/"*)
     pull="${rest#pulls/}"
-    body=$(answer "pulls/${pull%%\?*}.json") ;;
+    pull="${pull%%\?*}"
+    # The k-th read of pulls/<n> first takes on-read/<n>/<k>.json, when there is one: the pull
+    # request changes between two reads (a label another review added, say).
+    if [[ "$pull" =~ ^[0-9]+$ ]]; then
+      mkdir -p "$state/reads"
+      echo x >> "$state/reads/$pull"
+      k=$(wc -l < "$state/reads/$pull" | tr -d ' ')
+      [ ! -f "$state/on-read/$pull/$k.json" ] || cp "$state/on-read/$pull/$k.json" "$state/pulls/$pull.json"
+    fi
+    body=$(answer "pulls/${pull}.json") ;;
   "GET issues/"*/timeline*)
     number="${rest#issues/}"
     body=$(answer "timeline/${number%%/*}.json" '[]') ;;
