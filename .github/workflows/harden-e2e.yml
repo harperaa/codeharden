@@ -15,9 +15,6 @@ on:
     # 07:17 UTC, after the night in America/New_York.
     - cron: "17 7 * * *"
   workflow_dispatch:
-  # TEMPORARY: first run on the pull request's branch; removed before review.
-  push:
-    branches: [codeden/scheduled-end-to-end-run-on-the-615c]
 
 permissions:
   contents: read
