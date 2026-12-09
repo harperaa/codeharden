@@ -12,6 +12,7 @@ import {
   VerificationRun,
 } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
+import type { MarkerState } from "./ownership";
 import {
   PROJECTION_TABLES,
   ProjectionConflict,
@@ -327,9 +328,9 @@ export class VerificationRecordDb {
    * moved aside as `.set-aside-<time>` (renamed, never deleted, and never over an earlier
    * set-aside file), and an empty record is made in its place. Nothing is carried over. An
    * undecodable row stops blocking the store only once that has succeeded: on a throw the
-   * record stays unavailable. `movedId` is the id this home's marker named for the old file.
+   * record stays unavailable. `oldMarker` is what this home's marker said before (`ownsRecord`).
    */
-  startNew(now: Date): { movedTo: string | null; movedId: string | null } {
+  startNew(now: Date): { movedTo: string | null; oldMarker: MarkerState } {
     this.close();
     const result = makeNewRecordFile(this.file, this.marker, now);
     this.undecodable = null;

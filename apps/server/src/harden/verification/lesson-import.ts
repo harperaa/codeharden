@@ -2,40 +2,44 @@ import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { VerificationLesson, type VerificationStartNewResult } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
+import { type FileIdentity, type MarkerState, ownsRecord } from "./ownership";
 import type { VerificationRecordDb } from "./record-db";
-import { readShape, tablesOf } from "./record-file";
+import { identityOf, readShape, tablesOf } from "./record-file";
+
+const NOT_CONFIRMED =
+  "The set-aside file isn't confirmed as this home's verification record, so nothing was carried over from it";
 
 /**
  * The lessons a set-aside record held, as they last stood: read from its `records` log (never
- * its projections, which an older schema may lack), with the file opened read-only. The file
- * passes the same rules as opening the record (`record-file.ts`, rules 3 to 5) before anything is
- * read: a file that isn't a verification record, was made by a newer build, or doesn't hold the
- * id this home's marker named (`expectedId`; null when none was named) gives none and says why.
- * A row this build can't read is skipped and counted. Nothing in the file is changed.
+ * its projections, which an older schema may lack), with the file opened read-only. Whether
+ * anything is read is `ownsRecord(oldMarker, <the file's id>, "set-aside")` alone, decided before
+ * any lesson is read: only `own` is read (a file with no id is never adopted from a set-aside
+ * place). A file that can't be read, isn't a verification record or was made by a newer build
+ * has no id to give and is foreign. A row this build can't read is skipped and counted. Nothing
+ * in the file is changed.
  */
 export function readSetAsideLessons(
   path: string,
-  expectedId: string | null,
+  oldMarker: MarkerState,
 ): {
   lessons: VerificationLesson[];
   problem: string | null;
 } {
   let db: DatabaseSync | undefined;
   try {
-    db = new DatabaseSync(path, { readOnly: true });
-    const shape = readShape(db, tablesOf(db));
-    if (shape.kind === "foreign") {
-      return { lessons: [], problem: "The set-aside file isn't a verification record" };
+    let identity: FileIdentity = { kind: "unreadable" };
+    let unreadable: string | null = null;
+    try {
+      db = new DatabaseSync(path, { readOnly: true });
+      const shape = readShape(db, tablesOf(db));
+      identity = identityOf(shape);
+      if (shape.kind === "foreign") unreadable = "The set-aside file isn't a verification record";
+      if (shape.kind === "newer") unreadable = "The set-aside file was made by a newer build";
+    } catch (error) {
+      unreadable = `The set-aside file couldn't be read (${errorMessage(error)})`;
     }
-    if (shape.kind === "newer") {
-      return { lessons: [], problem: "The set-aside file was made by a newer build" };
-    }
-    if (expectedId === null || shape.recordId !== expectedId) {
-      return {
-        lessons: [],
-        problem:
-          "The set-aside file isn't confirmed as this home's verification record, so nothing was carried over from it",
-      };
+    if (ownsRecord(oldMarker, identity, "set-aside") !== "own" || !db) {
+      return { lessons: [], problem: unreadable ?? NOT_CONFIRMED };
     }
     const byId = new Map<string, VerificationLesson>();
     let skipped = 0;
@@ -69,9 +73,9 @@ export function readSetAsideLessons(
  * `importedFrom` naming the set-aside file. Runs, checks and findings stay in the old file.
  */
 export function startNewRecord(db: VerificationRecordDb, now: Date): VerificationStartNewResult {
-  const { movedTo, movedId } = db.startNew(now);
+  const { movedTo, oldMarker } = db.startNew(now);
   if (!movedTo) return { movedTo: null, importedLessons: 0, importProblem: null };
-  const { lessons, problem } = readSetAsideLessons(movedTo, movedId);
+  const { lessons, problem } = readSetAsideLessons(movedTo, oldMarker);
   const from = basename(movedTo);
   let imported = 0;
   let failed: string | null = null;

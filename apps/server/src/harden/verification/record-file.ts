@@ -7,11 +7,13 @@ import {
   renameSync,
   statSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { VerificationRecordMarkerFile, type VerificationRecordState } from "@codeden/contracts";
 import { writeJsonFile } from "../../json-file";
 import { errorMessage } from "../../services/errors";
+import { type FileIdentity, foreignReason, type MarkerState, ownsRecord } from "./ownership";
 import { replay, VERIFICATION_SCHEMA, VERIFICATION_SCHEMA_VERSION } from "./projections";
 
 /**
@@ -24,20 +26,16 @@ import { replay, VERIFICATION_SCHEMA, VERIFICATION_SCHEMA_VERSION } from "./proj
  *    table; anything else (an unversioned file, another program's `meta`) is `foreign`.
  * 4. A schema newer than this build's is `newer`. 3 and 4 are read under the same
  *    `BEGIN IMMEDIATE` as the schema statements, and a refusal rolls back, so nothing is written.
- * 5. Each record has an id, kept in its `meta` (`record_id`) and in the marker
- *    (`identityProblem`). When the marker names one, a file with another id, or none, is
- *    `foreign`: the same shape isn't enough. A marker that is there but names none (written
- *    before ids existed, or unreadable) is migrated only beside a file that has no id either: the
- *    next open gives both the same new id. A file that already has an id beside such a marker is
- *    `foreign`.
+ * 5. Whose record it is: `ownsRecord` (`ownership.ts`), the one rule, which the import from a
+ *    set-aside file (`lesson-import.ts`) uses too. `own` is opened; `legacy` (no id, at this
+ *    path, no marker naming another record) is adopted, a new id stamped into the file and the
+ *    marker; `foreign` is refused and left as it is.
  *
- * Rules 3 to 5 are `readShape` plus the id comparison, and the import from a set-aside file
- * (`lesson-import.ts`) applies the same ones before it reads anything.
- *
- * The first open creates the file and its schema, then writes the marker. An interruption
- * between the two leaves a valid, versioned file without a marker, which the next open accepts
- * as ours (rule 3) and gives its marker before any use. The other order (marker first) would
- * turn the same interruption into a false `missing`.
+ * A new file is made as a `legacy` one and adopted like any other: its schema is committed with
+ * no id, then the id is written into the file and the marker in one step (`adopt`). An
+ * interruption before that step leaves a file with no id and no marker, which the next open
+ * adopts. Writing the id first and the marker after would leave an id-bearing file with no
+ * marker, which the rule refuses.
  */
 
 /** The verification record's file in the server's home (design §6, decision 5). */
@@ -100,16 +98,7 @@ export function writeMarker(marker: string, recordId: string): void {
   writeJsonFile(marker, value, 0o600);
 }
 
-/**
- * What the marker says: none there; written before ids existed (`legacy`, valid but naming no
- * id); `unreadable` (there, but not a marker this build can read); or the id it names.
- */
-export type MarkerState =
-  | { kind: "absent" }
-  | { kind: "legacy" }
-  | { kind: "unreadable" }
-  | { kind: "named"; id: string };
-
+/** What this home's marker says (`MarkerState`). */
 export function readMarker(marker: string): MarkerState {
   // Not a file (nothing there, or a folder in its place): no marker. The open then has to write
   // one, and a place it can't write refuses the record.
@@ -123,29 +112,6 @@ export function readMarker(marker: string): MarkerState {
   }
 }
 
-/** The record id the marker names; null when it names none or can't be read. */
-export function readMarkerId(marker: string): string | null {
-  const state = readMarker(marker);
-  return state.kind === "named" ? state.id : null;
-}
-
-/**
- * Rule 5 for a file of ours by shape: null when it is this home's record, else why not. A marker
- * that names an id needs exactly that id. A marker that is there but names none (from before ids,
- * or unreadable) can only stand beside a file from before ids too: a file that already has an id
- * was made by an open that wrote it into a marker, so it isn't the record this marker was for.
- * With no marker at all (a first open interrupted before the marker) the file is taken as ours.
- */
-export function identityProblem(marker: MarkerState, fileId: string | null): string | null {
-  if (marker.kind === "named") {
-    return fileId === marker.id
-      ? null
-      : "isn't this home's verification record (another record's id, or none)";
-  }
-  if (marker.kind === "absent" || fileId === null) return null;
-  return "has a record id this home's marker doesn't name, so it isn't this home's verification record";
-}
-
 /** The `meta` key of a record's id (rule 5). */
 const RECORD_ID_KEY = "record_id";
 
@@ -154,6 +120,12 @@ export type RecordShape =
   | { kind: "foreign" }
   | { kind: "newer"; schema: string }
   | { kind: "ours"; version: number; recordId: string | null };
+
+/** The id a file's shape gives `ownsRecord`: a file that isn't readable as ours has none to give. */
+export function identityOf(shape: RecordShape): FileIdentity {
+  if (shape.kind !== "ours") return { kind: "unreadable" };
+  return shape.recordId === null ? { kind: "none" } : { kind: "id", id: shape.recordId };
+}
 
 export function readShape(db: DatabaseSync, tables: readonly string[]): RecordShape {
   const meta = (key: string) =>
@@ -178,18 +150,55 @@ export function tablesOf(db: DatabaseSync): string[] {
     .map((row) => String(row.name));
 }
 
-/** The schema at this build's version, and an id when the file has none yet; returns the id. */
-function applySchema(db: DatabaseSync): string {
+/** The schema at this build's version. Never writes an id: only `adopt` does. */
+function applySchema(db: DatabaseSync): void {
   for (const statement of VERIFICATION_SCHEMA) db.exec(statement);
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)").run(
     String(VERIFICATION_SCHEMA_VERSION),
   );
-  db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(
-    RECORD_ID_KEY,
-    randomUUID(),
-  );
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(RECORD_ID_KEY);
-  return String(row?.value);
+}
+
+const markerBytes = (marker: string): Buffer | null =>
+  isFile(marker) ? readFileSync(marker) : null;
+
+/** Put the marker back as it was before a failed adoption (best effort: the cause is rethrown). */
+function restoreMarker(marker: string, before: Buffer | null): void {
+  try {
+    if (before === null) unlinkSync(marker);
+    else writeFileSync(marker, before, { mode: 0o600 });
+  } catch {
+    // Nothing more can be done here; the next open decides by what is there.
+  }
+}
+
+/**
+ * Adopt a file `ownsRecord` called `legacy`: a new id goes into its `meta` and into the marker,
+ * in one transaction that commits only after the marker is written. A marker that can't be
+ * written rolls the id back, so the file stays as it was; a commit that fails after the marker was
+ * written puts the marker back. Returns the id.
+ */
+function adopt(db: DatabaseSync, marker: string): string {
+  const id = randomUUID();
+  const before = markerBytes(marker);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (db.prepare("SELECT value FROM meta WHERE key = ?").get(RECORD_ID_KEY)) {
+      throw new Error("the record gained an id while it was being adopted");
+    }
+    db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").run(RECORD_ID_KEY, id);
+    writeMarker(marker, id);
+  } catch (error) {
+    rollbackQuietly(db);
+    throw error;
+  }
+  try {
+    db.exec("COMMIT");
+  } catch (error) {
+    rollbackQuietly(db);
+    restoreMarker(marker, before);
+    throw error;
+  }
+  return id;
 }
 
 const notOurs = (why: string) =>
@@ -200,7 +209,8 @@ const notOurs = (why: string) =>
 
 /**
  * Open the record file by the rules above, upgrading an older schema (every record kept, the
- * projections filled again from them), and make sure the marker exists before returning. On any
+ * projections filled again from them). Whose file it is comes from `ownsRecord` alone, decided
+ * before anything is written: `own` is opened, `legacy` is adopted, `foreign` is refused. On any
  * refusal or failure the connection is closed and `VerificationRecordUnavailable` is thrown.
  */
 export function openRecordFile(
@@ -213,31 +223,31 @@ export function openRecordFile(
   const markerState = readMarker(marker);
   let db: DatabaseSync | undefined;
   let made = false;
-  let recordId: string;
+  let ownership: ReturnType<typeof ownsRecord>;
   try {
     db = new DatabaseSync(file);
     db.exec("BEGIN IMMEDIATE");
     try {
       const tables = tablesOf(db);
       let version: number | null = null;
+      let identity: FileIdentity = { kind: "none" };
       if (tables.length === 0) {
         if (hasMarker) throw missingRecord();
         made = true;
       } else {
         const shape = readShape(db, tables);
-        if (shape.kind === "foreign") throw notOurs("isn't a verification record");
         if (shape.kind === "newer") {
           throw new VerificationRecordUnavailable(
             "newer",
             `${VERIFICATION_RECORD_FILE} was made by a newer build (schema ${shape.schema}), so it was left as it is. Update the app, or start a new record on the Verification page`,
           );
         }
-        // Rule 5: the same shape isn't enough; the file's id must be the one the marker allows.
-        const problem = identityProblem(markerState, shape.recordId);
-        if (problem) throw notOurs(problem);
-        version = shape.version;
+        identity = identityOf(shape);
+        if (shape.kind === "ours") version = shape.version;
       }
-      recordId = applySchema(db);
+      ownership = ownsRecord(markerState, identity, "home");
+      if (ownership === "foreign") throw notOurs(foreignReason(markerState, identity));
+      applySchema(db);
       // An older file keeps every record; projections a newer schema added are filled from them.
       if (version !== null && version < VERIFICATION_SCHEMA_VERSION) replay(db);
       db.exec("COMMIT");
@@ -247,10 +257,8 @@ export function openRecordFile(
     }
     // Only a file accepted as ours gets its mode changed; a refused one is left as it is.
     chmodPrivate(file);
-    // No use without a marker naming this record: a file of ours whose marker is missing (a
-    // first open that was interrupted, a marker deleted by hand) or names no id yet (written
-    // before ids existed) gets it now, and a marker that can't be written refuses.
-    if (!isFile(marker) || markerState.kind !== "named") writeMarker(marker, recordId);
+    // No use of a legacy file before it is adopted; a marker that can't be written refuses.
+    if (ownership === "legacy") adopt(db, marker);
   } catch (error) {
     db?.close();
     if (error instanceof VerificationRecordUnavailable) throw error;
@@ -314,34 +322,33 @@ export function moveAside(
 
 /**
  * Move `file` aside (`moveAside`: never deleted, never over another file) when it is there, and
- * make an empty record in its place, mode 0600 from its creation, then the marker naming it.
- * `movedId` is the id the old marker named: the set-aside file is this home's record only when
- * it holds that id (null: nothing can be confirmed, so nothing is imported from it).
+ * make an empty record in its place, mode 0600 from its creation, adopted like any new file (its
+ * id in the file and a new marker). `oldMarker` is what the marker said before: whether the
+ * set-aside file is this home's record is `ownsRecord(oldMarker, <its id>, "set-aside")`.
  */
 export function makeNewRecordFile(
   file: string,
   marker: string,
   now: Date,
-): { movedTo: string | null; movedId: string | null } {
-  const movedId = readMarkerId(marker);
+): { movedTo: string | null; oldMarker: MarkerState } {
+  const oldMarker = readMarker(marker);
   let movedTo: string | null = null;
   if (existsSync(file)) movedTo = moveAside(file, now);
   const db = new DatabaseSync(file);
-  let recordId: string;
   try {
     chmodPrivate(file);
     db.exec("BEGIN IMMEDIATE");
     try {
-      recordId = applySchema(db);
+      applySchema(db);
       db.exec("COMMIT");
     } catch (error) {
       rollbackQuietly(db);
       throw error;
     }
+    adopt(db, marker);
   } finally {
     db.close();
   }
   chmodPrivate(file);
-  writeMarker(marker, recordId);
-  return { movedTo, movedId: movedTo ? movedId : null };
+  return { movedTo, oldMarker };
 }
