@@ -24,10 +24,12 @@ import { replay, VERIFICATION_SCHEMA, VERIFICATION_SCHEMA_VERSION } from "./proj
  *    table; anything else (an unversioned file, another program's `meta`) is `foreign`.
  * 4. A schema newer than this build's is `newer`. 3 and 4 are read under the same
  *    `BEGIN IMMEDIATE` as the schema statements, and a refusal rolls back, so nothing is written.
- * 5. Each record has an id, kept in its `meta` (`record_id`) and in the marker. When the marker
- *    names one, a file with another id, or none, is `foreign`: the same shape isn't enough. A
- *    marker written before ids existed names none; the next open gives the file its id and the
- *    marker the same one.
+ * 5. Each record has an id, kept in its `meta` (`record_id`) and in the marker
+ *    (`identityProblem`). When the marker names one, a file with another id, or none, is
+ *    `foreign`: the same shape isn't enough. A marker that is there but names none (written
+ *    before ids existed, or unreadable) is migrated only beside a file that has no id either: the
+ *    next open gives both the same new id. A file that already has an id beside such a marker is
+ *    `foreign`.
  *
  * Rules 3 to 5 are `readShape` plus the id comparison, and the import from a set-aside file
  * (`lesson-import.ts`) applies the same ones before it reads anything.
@@ -98,14 +100,50 @@ export function writeMarker(marker: string, recordId: string): void {
   writeJsonFile(marker, value, 0o600);
 }
 
-/** The record id the marker names; null when it names none or can't be read. */
-export function readMarkerId(marker: string): string | null {
+/**
+ * What the marker says: none there; written before ids existed (`legacy`, valid but naming no
+ * id); `unreadable` (there, but not a marker this build can read); or the id it names.
+ */
+export type MarkerState =
+  | { kind: "absent" }
+  | { kind: "legacy" }
+  | { kind: "unreadable" }
+  | { kind: "named"; id: string };
+
+export function readMarker(marker: string): MarkerState {
+  // Not a file (nothing there, or a folder in its place): no marker. The open then has to write
+  // one, and a place it can't write refuses the record.
+  if (!isFile(marker)) return { kind: "absent" };
   try {
     const parsed = VerificationRecordMarkerFile.safeParse(JSON.parse(readFileSync(marker, "utf8")));
-    return parsed.success ? (parsed.data.recordId ?? null) : null;
+    if (!parsed.success) return { kind: "unreadable" };
+    return parsed.data.recordId ? { kind: "named", id: parsed.data.recordId } : { kind: "legacy" };
   } catch {
-    return null;
+    return { kind: "unreadable" };
   }
+}
+
+/** The record id the marker names; null when it names none or can't be read. */
+export function readMarkerId(marker: string): string | null {
+  const state = readMarker(marker);
+  return state.kind === "named" ? state.id : null;
+}
+
+/**
+ * Rule 5 for a file of ours by shape: null when it is this home's record, else why not. A marker
+ * that names an id needs exactly that id. A marker that is there but names none (from before ids,
+ * or unreadable) can only stand beside a file from before ids too: a file that already has an id
+ * was made by an open that wrote it into a marker, so it isn't the record this marker was for.
+ * With no marker at all (a first open interrupted before the marker) the file is taken as ours.
+ */
+export function identityProblem(marker: MarkerState, fileId: string | null): string | null {
+  if (marker.kind === "named") {
+    return fileId === marker.id
+      ? null
+      : "isn't this home's verification record (another record's id, or none)";
+  }
+  if (marker.kind === "absent" || fileId === null) return null;
+  return "has a record id this home's marker doesn't name, so it isn't this home's verification record";
 }
 
 /** The `meta` key of a record's id (rule 5). */
@@ -172,7 +210,7 @@ export function openRecordFile(
 ): DatabaseSync {
   const hasMarker = existsSync(marker);
   if (!existsSync(file) && hasMarker) throw missingRecord();
-  const markerId = hasMarker ? readMarkerId(marker) : null;
+  const markerState = readMarker(marker);
   let db: DatabaseSync | undefined;
   let made = false;
   let recordId: string;
@@ -194,10 +232,9 @@ export function openRecordFile(
             `${VERIFICATION_RECORD_FILE} was made by a newer build (schema ${shape.schema}), so it was left as it is. Update the app, or start a new record on the Verification page`,
           );
         }
-        // Rule 5: the same shape isn't enough when the marker names this home's record.
-        if (markerId !== null && shape.recordId !== markerId) {
-          throw notOurs("isn't this home's verification record (another record's id, or none)");
-        }
+        // Rule 5: the same shape isn't enough; the file's id must be the one the marker allows.
+        const problem = identityProblem(markerState, shape.recordId);
+        if (problem) throw notOurs(problem);
         version = shape.version;
       }
       recordId = applySchema(db);
@@ -213,7 +250,7 @@ export function openRecordFile(
     // No use without a marker naming this record: a file of ours whose marker is missing (a
     // first open that was interrupted, a marker deleted by hand) or names no id yet (written
     // before ids existed) gets it now, and a marker that can't be written refuses.
-    if (!isFile(marker) || markerId === null) writeMarker(marker, recordId);
+    if (!isFile(marker) || markerState.kind !== "named") writeMarker(marker, recordId);
   } catch (error) {
     db?.close();
     if (error instanceof VerificationRecordUnavailable) throw error;

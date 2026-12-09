@@ -320,6 +320,30 @@ describe("whose record it is (rule 5)", () => {
     });
   }
 
+  for (const [label, text] of [
+    ["from before ids existed", JSON.stringify({ version: 1, createdAt: T0 })],
+    ["that can't be read", "not a marker"],
+  ] as const) {
+    it(`refuses a foreign file with an id beside a marker ${label}, and imports nothing`, () => {
+      withLesson(db, "Our lesson");
+      const { other, bytes } = foreignRecord(false);
+      writeFileSync(file(), bytes);
+      writeFileSync(marker(), text);
+      const store = new VerificationRecordDb({ home });
+      expectUnusable(store, "foreign");
+      expect(store.status().reason).toContain("doesn't name");
+      // Nothing was adopted: the marker still names no id.
+      expect(readFileSync(marker(), "utf8")).toBe(text);
+
+      const result = startNewRecord(store, now);
+      expect(result.importedLessons).toBe(0);
+      expect(result.importProblem).toMatch(/isn't confirmed as this home's/);
+      expect(store.lessons("p1")).toEqual([]);
+      store.close();
+      rmSync(other, { recursive: true, force: true });
+    });
+  }
+
   it("gives a file and marker from before ids existed one id, and still carries its lessons over", () => {
     withLesson(db, "Our lesson");
     const raw = new DatabaseSync(file());
