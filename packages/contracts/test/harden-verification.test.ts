@@ -1,0 +1,305 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_VERIFICATION_CI_CAUSE_NAMES,
+  GetVerificationInput,
+  MergeCheckName,
+  VerificationCheckName,
+  VerificationCheckResult,
+  VerificationEscape,
+  VerificationFixRound,
+  VerificationLesson,
+  VerificationMeasures,
+  VerificationOverride,
+  VerificationProjectSettings,
+  VerificationRecord,
+  VerificationRecordMarkerFile,
+  VerificationRecordStatus,
+  VerificationRun,
+  VerificationSettingsFile,
+  VerifyPullRequestInput,
+} from "../src/index";
+
+/** Verification phase 1 contracts (`docs/codeharden-verification-design.md` §4). */
+
+const roundTrip = <T>(schema: { parse: (v: unknown) => T }, value: unknown): T =>
+  schema.parse(JSON.parse(JSON.stringify(schema.parse(value))));
+
+const at = "2026-12-01T10:00:00.000Z";
+const sha = "a".repeat(40);
+
+const run: VerificationRun = {
+  id: "run-1",
+  projectId: "p1",
+  prNumber: 12,
+  headSha: sha,
+  diffKey: null,
+  trigger: "request",
+  requestedBy: { kind: "pm", sessionId: "pm-1" },
+  prSession: { sessionId: null, startedBy: null },
+  full: true,
+  previousRunId: null,
+  state: "running",
+  startedAt: at,
+  finishedAt: null,
+};
+
+const check: VerificationCheckResult = {
+  id: "c1",
+  runId: "run-1",
+  projectId: "p1",
+  prNumber: 12,
+  headSha: sha,
+  check: "local_tests",
+  stage: 3,
+  state: "fail",
+  escalate: false,
+  detail: "2 files failed",
+  cause: "test_failure",
+  startedAt: at,
+  finishedAt: at,
+  durationMs: 1200,
+  costUsd: null,
+  tokens: null,
+  inputKey: "k",
+  checkVersion: 1,
+  reused: { fromRunId: "run-0", inputKey: "k" },
+  flaky: true,
+  flakyItems: ["a.test.ts"],
+  auditSkipped: null,
+  actor: { kind: "model", provider: "codex", model: "gpt", sessionId: "s2", crossProvider: true },
+};
+
+const fix: VerificationFixRound = {
+  id: "f1",
+  runId: "run-1",
+  prNumber: 12,
+  round: 1,
+  failures: [{ check: "review", cause: null }],
+  fixer: { kind: "fixer_session", sessionId: "s3", provider: "claude-code" },
+  startedAt: at,
+  finishedAt: null,
+  outcome: null,
+  newHead: null,
+  turnedGreen: [],
+  costUsd: 0.3,
+};
+
+const override: VerificationOverride = {
+  id: "o1",
+  projectId: "p1",
+  prNumber: 12,
+  headSha: sha,
+  kind: "merged_unverified",
+  checks: [],
+  reason: "",
+  at,
+};
+
+const escapeRow: VerificationEscape = {
+  id: "e1",
+  projectId: "p1",
+  prNumber: 12,
+  mergeSha: sha,
+  source: "issue",
+  ref: 40,
+  shouldHaveCaught: "unknown",
+  cause: "defect",
+  note: "",
+  at,
+};
+
+const lesson: VerificationLesson = {
+  id: "l1",
+  projectId: "p1",
+  text: "Run lint before pushing.",
+  key: "run lint before pushing",
+  cause: "lint",
+  area: null,
+  runId: "run-1",
+  prNumber: 12,
+  reviewerProvider: null,
+  times: 2,
+  state: "replaced_by_check",
+  createdAt: at,
+  lastSeenAt: at,
+  changedAt: at,
+  replacedBy: { issue: 50, pr: 51 },
+};
+
+describe("verification records", () => {
+  it("adds local_tests to the factory's merge checks", () => {
+    expect(VerificationCheckName.options).toEqual([...MergeCheckName.options, "local_tests"]);
+  });
+
+  it("round-trips every record shape", () => {
+    expect(roundTrip(VerificationRun, run)).toEqual(run);
+    expect(roundTrip(VerificationCheckResult, check)).toEqual(check);
+    expect(roundTrip(VerificationFixRound, fix)).toEqual(fix);
+    expect(roundTrip(VerificationOverride, override)).toEqual(override);
+    expect(roundTrip(VerificationEscape, escapeRow)).toEqual(escapeRow);
+    expect(roundTrip(VerificationLesson, lesson)).toEqual(lesson);
+  });
+
+  it("round-trips every record kind", () => {
+    const payloads: [VerificationRecord["kind"], unknown][] = [
+      ["run.started", run],
+      ["check.finished", check],
+      ["run.finished", { ...run, state: "needs_person", finishedAt: at }],
+      ["fix.started", fix],
+      [
+        "fix.finished",
+        { ...fix, finishedAt: at, outcome: "pushed", newHead: sha, turnedGreen: ["review"] },
+      ],
+      ["override.recorded", override],
+      ["escape.recorded", escapeRow],
+      ["flaky.recorded", { check: "ci", items: ["x"], runId: "run-1" }],
+      ["lesson.recorded", lesson],
+      ["lesson.changed", { ...lesson, state: "retired" }],
+      ["mode.changed", { mode: true, by: "person" }],
+    ];
+    payloads.forEach(([kind, payload], i) => {
+      const record = { seq: i + 1, at, projectId: "p1", kind, payload };
+      expect(roundTrip(VerificationRecord, record)).toEqual(record);
+    });
+  });
+
+  it("refuses a started run that isn't running, a finished one that is, and another project", () => {
+    const rec = (kind: string, payload: unknown, projectId = "p1") => ({
+      seq: 1,
+      at,
+      projectId,
+      kind,
+      payload,
+    });
+    expect(() =>
+      VerificationRecord.parse(rec("run.started", { ...run, state: "passed", finishedAt: at })),
+    ).toThrow();
+    expect(() =>
+      VerificationRecord.parse(rec("run.started", { ...run, finishedAt: at })),
+    ).toThrow();
+    expect(() => VerificationRecord.parse(rec("run.finished", run))).toThrow();
+    expect(() =>
+      VerificationRecord.parse(rec("run.finished", { ...run, state: "passed", finishedAt: null })),
+    ).toThrow();
+    for (const [kind, payload] of [
+      ["run.started", run],
+      ["check.finished", check],
+      ["override.recorded", override],
+      ["escape.recorded", escapeRow],
+      ["lesson.recorded", lesson],
+    ] as const) {
+      expect(() => VerificationRecord.parse(rec(kind, payload, "p2"))).toThrow(/project/);
+    }
+    // Payloads without a project of their own take the record's.
+    expect(VerificationRecord.parse(rec("fix.started", fix, "p2")).projectId).toBe("p2");
+  });
+
+  it("refuses a payload of another kind, and limits", () => {
+    expect(() =>
+      VerificationRecord.parse({
+        seq: 1,
+        at,
+        projectId: "p1",
+        kind: "run.started",
+        payload: check,
+      }),
+    ).toThrow();
+    expect(() =>
+      VerificationRecord.parse({
+        seq: 0,
+        at,
+        projectId: "p1",
+        kind: "mode.changed",
+        payload: { mode: true, by: "person" },
+      }),
+    ).toThrow();
+    expect(() =>
+      VerificationRecord.parse({
+        seq: 1,
+        at,
+        projectId: "p1",
+        kind: "mode.changed",
+        payload: { mode: true, by: "pm" },
+      }),
+    ).toThrow();
+    expect(() => VerificationCheckResult.parse({ ...check, detail: "x".repeat(501) })).toThrow();
+    expect(() =>
+      VerificationCheckResult.parse({ ...check, flakyItems: Array(21).fill("a") }),
+    ).toThrow();
+    expect(() => VerificationLesson.parse({ ...lesson, text: "x".repeat(301) })).toThrow();
+    expect(() => VerificationCheckResult.parse({ ...check, cause: "made_up" })).toThrow();
+  });
+});
+
+describe("verification settings and measures", () => {
+  it("fills every default for an empty project", () => {
+    const settings = VerificationProjectSettings.parse({});
+    expect(settings).toEqual({
+      mode: false,
+      localTests: { test: null, testRelated: null, confirmedAt: null },
+      ciCauseNames: DEFAULT_VERIFICATION_CI_CAUSE_NAMES,
+      ciChecks: null,
+      waitForReviewMinutes: 10,
+      stallMinutes: 30,
+      ciPendingMinutes: 120,
+    });
+    // The defaults are a copy: changing one project's doesn't change another's.
+    settings.ciCauseNames.lint?.push("biome");
+    expect(VerificationProjectSettings.parse({}).ciCauseNames.lint).toEqual(["lint"]);
+  });
+
+  it("round-trips the settings file", () => {
+    const file = {
+      version: 1,
+      projects: {
+        p1: {
+          ...VerificationProjectSettings.parse({ mode: true }),
+          localTests: { test: "pnpm test", testRelated: "pnpm vitest related", confirmedAt: at },
+          ciChecks: { names: ["CI result"], source: "person", confirmedAt: at },
+        },
+      },
+    };
+    expect(roundTrip(VerificationSettingsFile, file)).toEqual(file);
+    expect(VerificationSettingsFile.parse({ version: 1 })).toEqual({ version: 1, projects: {} });
+    expect(() => VerificationSettingsFile.parse({ version: 2, projects: {} })).toThrow();
+  });
+
+  it("round-trips the tools' inputs, the record status and its marker", () => {
+    expect(roundTrip(VerifyPullRequestInput, { number: 3, reason: "before merge" })).toEqual({
+      number: 3,
+      reason: "before merge",
+    });
+    expect(() => VerifyPullRequestInput.parse({ number: 0 })).toThrow();
+    expect(() => VerifyPullRequestInput.parse({ number: 1, reason: "x".repeat(201) })).toThrow();
+    expect(roundTrip(GetVerificationInput, { number: 3 })).toEqual({ number: 3 });
+    expect(roundTrip(VerificationRecordStatus, { state: "newer", reason: "why" })).toEqual({
+      state: "newer",
+      reason: "why",
+    });
+    expect(roundTrip(VerificationRecordMarkerFile, { version: 1, createdAt: at })).toEqual({
+      version: 1,
+      createdAt: at,
+    });
+  });
+
+  it("round-trips measures, with null for empty denominators", () => {
+    const measures = {
+      finishedPrs: 0,
+      verifiedPrs: 0,
+      firstPassRate: null,
+      timeToVerified: { medianMs: null, p90Ms: null },
+      timeToFirstFeedbackMs: null,
+      costPerVerifiedUsd: null,
+      fixRounds: { mean: null, zero: 0, one: 0, twoOrMore: 0, limitReached: 0 },
+      failuresByCheck: { ci: 2 },
+      failuresByCause: { test_failure: 2 },
+      reuseRate: null,
+      flakyRate: 0.1,
+      overrides: { accept: 0, acknowledge: 1, merged_unverified: 0 },
+      escapes: { count: 0, verifiedMerges: 0, rate: null, byCheck: { unknown: 1 } },
+      slowestChecks: [{ check: "ci", results: 2, p50Ms: 10, p90Ms: 20 }],
+    };
+    expect(roundTrip(VerificationMeasures, measures)).toEqual(measures);
+    expect(() => VerificationMeasures.parse({ ...measures, firstPassRate: 1.5 })).toThrow();
+  });
+});
