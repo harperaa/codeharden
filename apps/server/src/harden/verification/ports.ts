@@ -1,0 +1,137 @@
+import type {
+  FactoryTuning,
+  MergeCheck,
+  Project,
+  ProtectedAreas,
+  Session,
+} from "@codeden/contracts";
+import type { Commenter, FactoryPr, PrEvidence } from "../../services/factory/github-port";
+import type { HeadChecks } from "./ci";
+import type { PrFacts } from "./rules";
+
+/**
+ * What the verification service needs from the rest of the app
+ * (`docs/codeharden-verification-design.md` §3.1), as ports so its tests run against a scripted
+ * GitHub and scripted sessions (the factory test env's pattern). `services-ports.ts` implements
+ * them over the app's services, reaching the factory through `s.factory.ctx` without changing it.
+ */
+
+/** A pull request's files and size, plus the files it adds (`changeClass`'s "no new file"). */
+export interface VerifyPr extends FactoryPr {
+  addedFiles: string[];
+}
+
+/** Everything `qualifies` and the sync test read about one pull request, from GitHub now. */
+export interface PrRead extends PrFacts {
+  /** The rule's "Sync quarantine" status text on the head; null when there is none. */
+  quarantine: string | null;
+}
+
+export interface VerificationGithub {
+  isGithubProject(projectId: string): boolean;
+  /** `owner/repo` and the default branch. */
+  repo(projectId: string): { fullName: string; defaultBranch: string };
+  viewerLogin(): Promise<string | null>;
+  read(projectId: string, number: number): Promise<PrRead>;
+  details(projectId: string, number: number): Promise<VerifyPr>;
+  evidence(projectId: string, number: number): Promise<PrEvidence>;
+  headChecks(projectId: string, sha: string): Promise<HeadChecks>;
+  /** Post the `CodeHarden verification` commit status on a head. */
+  postStatus(
+    projectId: string,
+    sha: string,
+    state: "pending" | "success" | "failure",
+    description: string,
+  ): Promise<void>;
+  /** Check runs on the heads of the most recently merged pull requests (`ciChecks`' first fill). */
+  mergedHeads(projectId: string, limit: number): Promise<HeadChecks[]>;
+  /** Everyone who commented on or reviewed the pull request. */
+  commenters(projectId: string, number: number): Promise<Commenter[]>;
+  /** Open pull requests as last synced (no API call): number, head and linked session. */
+  openPrs(
+    projectId: string,
+  ): Array<{ number: number; headSha: string | null; sessionId: string | null }>;
+  /** A merged pull request's title, description and merge commit; null when it isn't merged. */
+  mergedPr(
+    projectId: string,
+    number: number,
+  ): Promise<{ title: string; body: string; mergeSha: string } | null>;
+}
+
+/** A session verification starts: its reviewer or its fixer. */
+export interface StartSpec {
+  projectId: string;
+  kind: "review" | "fix";
+  runId: string;
+  prNumber: number;
+  headBranch: string;
+  provider: string;
+  model: string | null;
+  title: string;
+  /** The first message; null starts the session idle (an outside reviewer waits for its place). */
+  brief: string | null;
+  /** An outside pull request's reviewer: read-only, in this sandbox backend. */
+  sandbox: string | null;
+}
+
+export interface VerificationSessions {
+  get(id: string): Session | null;
+  /** The project's newest session with this work key (a run's reviewer after a restart). */
+  byWorkKey(projectId: string, workKey: string): Session | null;
+  /** The session the GitHub sync linked to the pull request (`Session.pr`, then its branch). */
+  linked(projectId: string, number: number, headBranch: string): Session | null;
+  /** The session's own branch tip in its own checkout, as its runner reports it. */
+  branchTip(session: Session): Promise<string | null>;
+  /** On this computer: whether `sha` is an ancestor of `tip` in the project's repository. */
+  isAncestor(session: Session, sha: string, tip: string): Promise<boolean>;
+  /** Where the session runs, from the fork's placement record: a sandbox, here, or unknown. */
+  place(sessionId: string): "sandbox" | "local" | "unknown";
+  /** The sandbox backend an outside reviewer may use in this project; null when none is set up. */
+  sandboxFor(projectId: string): string | null;
+  /** `pickReviewer` over the providers available now. */
+  reviewer(
+    projectId: string,
+    author: { provider: string | null; model: string | null },
+  ): { provider: string; model: string | null; crossProvider: boolean } | { wait: string };
+  start(spec: StartSpec): Promise<string>;
+  /** Queue a message (it waits while a turn runs). */
+  message(sessionId: string, text: string): Promise<void>;
+  stop(sessionId: string): Promise<void>;
+  /** Not working, nothing queued for it. */
+  idle(sessionId: string): boolean;
+  /** Exists, isn't archived, and its provider can take work now. */
+  usable(sessionId: string): boolean;
+  /** Model cost of these sessions so far (USD); null when unknown. */
+  cost(sessionIds: readonly string[]): number | null;
+}
+
+export interface VerificationPorts {
+  now(): Date;
+  projects(): Project[];
+  github: VerificationGithub;
+  sessions: VerificationSessions;
+  /** The factory item for this pull request, if one owns it, with its current checks. */
+  factoryItem(
+    projectId: string,
+    number: number,
+  ): { title: string; stage: string; checks: MergeCheck[] } | null;
+  /** The project's factory tuning (`maxFixAttempts`, `requireCi`, the audit, the reviewer). */
+  tuning(projectId: string): FactoryTuning;
+  /** The protected areas the project's vision names. */
+  areas(projectId: string): ProtectedAreas;
+  /** The factory's CI start grace (`FactoryContext.ciGraceMs`). */
+  ciGraceMs: number;
+  /** Run the project's audit command in a checkout; null when it can't run there. */
+  audit(command: string, cwd: string): Promise<{ ok: boolean; detail: string }>;
+  /** Raise or refresh an inbox item for a person. */
+  inbox(item: {
+    id: string;
+    projectId: string;
+    title: string;
+    body: string;
+    prNumber: number;
+  }): void;
+  /** One message to the project's PM session (queued while it is in a turn); none without one. */
+  tellPm(projectId: string, text: string, sessionId?: string): Promise<void>;
+  log(message: string): void;
+}

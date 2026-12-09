@@ -7,6 +7,7 @@ import {
   DashboardRefreshResult,
   DashboardRollup,
   DashboardSettings,
+  VerificationModeView,
 } from "@codeden/contracts";
 import type { Fetcher } from "./http";
 
@@ -21,6 +22,10 @@ export interface DashboardApi {
   refresh(itemId?: string): Promise<DashboardRefreshResult>;
   settings(): Promise<DashboardSettings>;
   setSettings(settings: DashboardSettings): Promise<DashboardSettings>;
+  /** The project's Verification mode, for the PM strip's switch. */
+  verificationMode(projectId: string): Promise<VerificationModeView>;
+  /** Switch it (this computer only). */
+  setVerificationMode(projectId: string, mode: boolean): Promise<VerificationModeView>;
 }
 
 export function httpDashboardApi(http: Fetcher): DashboardApi {
@@ -37,5 +42,16 @@ export function httpDashboardApi(http: Fetcher): DashboardApi {
     settings: () => http.get(`${base}/settings`, (v) => DashboardSettings.parse(v)),
     setSettings: (settings) =>
       http.call("PUT", `${base}/settings`, settings, (v) => DashboardSettings.parse(v)),
+    verificationMode: (projectId) =>
+      http.get(`${base}/verification/projects/${encodeURIComponent(projectId)}/settings`, (v) =>
+        VerificationModeView.parse(v),
+      ),
+    setVerificationMode: (projectId, mode) =>
+      http.call(
+        "PATCH",
+        `${base}/verification/projects/${encodeURIComponent(projectId)}/settings`,
+        { mode },
+        (v) => VerificationModeView.parse(v),
+      ),
   };
 }

@@ -24,5 +24,8 @@ export function lazyMockDashboardApi(): DashboardApi {
     refresh: async (itemId) => (await api()).refresh(itemId),
     settings: async () => (await api()).settings(),
     setSettings: async (settings) => (await api()).setSettings(settings),
+    verificationMode: async (projectId) => (await api()).verificationMode(projectId),
+    setVerificationMode: async (projectId, mode) =>
+      (await api()).setVerificationMode(projectId, mode),
   };
 }

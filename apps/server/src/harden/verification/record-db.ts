@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   VerificationCheckResult,
+  VerificationFinding,
   VerificationLesson,
   VerificationRecord,
   type VerificationRecordInput,
@@ -224,7 +225,8 @@ export class VerificationRecordDb {
     ]);
     return this.use((db) =>
       parseRows(
-        db.prepare(`SELECT data FROM runs${sql} ORDER BY started_at, id`).all(...args),
+        // Runs started in the same millisecond keep the order they were recorded in.
+        db.prepare(`SELECT data FROM runs${sql} ORDER BY started_at, rowid`).all(...args),
         (v) => VerificationRun.parse(v),
       ),
     );
@@ -250,6 +252,19 @@ export class VerificationRecordDb {
     return this.use((db) =>
       parseRows(db.prepare(`SELECT data FROM lessons${sql} ORDER BY id`).all(...args), (v) =>
         VerificationLesson.parse(v),
+      ),
+    );
+  }
+
+  /** Findings, oldest first; optionally of one project or one pull request. */
+  findings(filter: { projectId?: string; prNumber?: number } = {}): VerificationFinding[] {
+    const { sql, args } = whereOf([
+      ["project_id = ?", filter.projectId],
+      ["pr_number = ?", filter.prNumber],
+    ]);
+    return this.use((db) =>
+      parseRows(db.prepare(`SELECT data FROM findings${sql} ORDER BY rowid`).all(...args), (v) =>
+        VerificationFinding.parse(v),
       ),
     );
   }
@@ -285,6 +300,7 @@ export class VerificationRecordDb {
         checks: "id",
         lessons: "id",
         reuse_index: "project_id, check_name, input_key",
+        findings: "id",
       };
       const out = {} as Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>[]>;
       for (const table of PROJECTION_TABLES) {

@@ -13,6 +13,11 @@ import { Hono } from "hono";
 import { jsonBody, queryOf } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
+import {
+  startHardenVerification,
+  stopHardenVerification,
+  verificationRoutes,
+} from "../verification/routes";
 import { DashboardService } from "./service";
 import { servicesDeps } from "./services-deps";
 
@@ -26,6 +31,8 @@ export function stopHardenDashboard(s: AppServices): void {
   const timer = replays.get(s);
   if (timer) clearTimeout(timer);
   replays.delete(s);
+  // Verification rides on the Dashboard's start and stop (its design §5): no call site of its own.
+  stopHardenVerification(s);
 }
 
 export function dashboardOf(s: AppServices): DashboardService {
@@ -56,7 +63,9 @@ export function hardenDashboardRoutes(s: AppServices) {
   }, 5_000);
   timer.unref?.();
   replays.set(s, timer);
+  startHardenVerification(s);
   return new Hono()
+    .route("/verification", verificationRoutes(s))
     .get("/", async (c) =>
       c.json<DashboardRollup>(await dashboard().rollup({ remote: isRemoteRequest(c) })),
     )

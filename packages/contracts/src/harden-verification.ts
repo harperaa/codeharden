@@ -81,19 +81,47 @@ export const VerificationRunState = z.enum([
 ]);
 export type VerificationRunState = z.infer<typeof VerificationRunState>;
 
+/**
+ * Whose work a row describes (§3.3): `verification` (this service's own runs) or `factory` (read
+ * from the factory's history, phase 3). Rows stored before phase 2 have none and read as
+ * `verification`.
+ */
+export const VerificationOrigin = z.enum(["verification", "factory"]);
+export type VerificationOrigin = z.infer<typeof VerificationOrigin>;
+
+/**
+ * A change's class, decided by code from the diff alone (§3.1, "Review effort by change
+ * class"): `sensitive` first, then `docs_only`, `small`, `ordinary`.
+ */
+export const VerificationChangeClass = z.enum(["docs_only", "small", "ordinary", "sensitive"]);
+export type VerificationChangeClass = z.infer<typeof VerificationChangeClass>;
+
+/** The reviewer a run used: its provider, model and reasoning effort (null: the default). */
+export const VerificationReviewerUsed = z.object({
+  provider: ProviderId,
+  model: z.string().min(1).nullable(),
+  effort: z.string().min(1).nullable(),
+});
+export type VerificationReviewerUsed = z.infer<typeof VerificationReviewerUsed>;
+
 /** One verification of one head of a pull request. */
 export const VerificationRun = z.object({
   id: Id,
   projectId: Id,
+  origin: VerificationOrigin.default("verification"),
   prNumber: z.int().positive(),
   headSha: z.string().min(1),
   /** The change's own diff key (unchanged by merging the default branch in); null: unknown. */
   diffKey: z.string().min(1).nullable(),
   trigger: z.enum(["mode", "request", "push", "full", "retry"]),
   requestedBy: z.object({
-    kind: z.enum(["mode", "pm", "person"]),
+    kind: z.enum(["mode", "pm", "person", "session"]),
     sessionId: Id.optional(),
   }),
+  /** The change's class (§3.1); null on rows stored before phase 2. */
+  changeClass: VerificationChangeClass.nullable().default(null),
+  /** The reviewer it used; null before one started, and on rows stored before phase 2. */
+  reviewerUsed: VerificationReviewerUsed.nullable().default(null),
   /** The session that opened the pull request and how it was started, when known. */
   prSession: z.object({
     sessionId: Id.nullable(),
@@ -158,9 +186,12 @@ export type VerificationFixer = z.infer<typeof VerificationFixer>;
 export const VerificationFixRound = z.object({
   id: Id,
   runId: Id,
+  origin: VerificationOrigin.default("verification"),
   prNumber: z.int().positive(),
-  /** 1-based, counted across the pull request's heads. */
-  round: z.int().positive(),
+  /** 1-based, counted across the pull request's heads; null for an update (no round used). */
+  round: z.int().positive().nullable(),
+  /** `fix`: a fix round; `update`: bringing a verified pull request up to date (phase 4). */
+  kind: z.enum(["fix", "update"]).default("fix"),
   failures: z.array(
     z.object({ check: VerificationCheckName, cause: VerificationCause.nullable() }),
   ),
@@ -178,6 +209,7 @@ export type VerificationFixRound = z.infer<typeof VerificationFixRound>;
 export const VerificationOverride = z.object({
   id: Id,
   projectId: Id,
+  origin: VerificationOrigin.default("verification"),
   prNumber: z.int().positive(),
   headSha: z.string().min(1),
   kind: z.enum(["accept", "acknowledge", "merged_unverified"]),
@@ -191,6 +223,7 @@ export type VerificationOverride = z.infer<typeof VerificationOverride>;
 export const VerificationEscape = z.object({
   id: Id,
   projectId: Id,
+  origin: VerificationOrigin.default("verification"),
   prNumber: z.int().positive(),
   mergeSha: z.string().min(1),
   source: z.enum(["revert", "issue", "person"]),
@@ -217,6 +250,7 @@ export type VerificationLessonState = z.infer<typeof VerificationLessonState>;
 export const VerificationLesson = z.object({
   id: Id,
   projectId: Id,
+  origin: VerificationOrigin.default("verification"),
   text: z.string().min(1).max(LESSON_MAX),
   /** `lessonKey(text)`. */
   key: z.string().min(1),
@@ -232,8 +266,36 @@ export const VerificationLesson = z.object({
   lastSeenAt: Timestamp,
   changedAt: Timestamp.nullable(),
   replacedBy: z.object({ issue: z.int().positive(), pr: z.int().positive() }).nullable(),
+  /** The set-aside record file a **Start a new record** imported it from; null otherwise. */
+  importedFrom: z.string().min(1).max(300).nullable().default(null),
 });
 export type VerificationLesson = z.infer<typeof VerificationLesson>;
+
+/**
+ * Something a reviewer found on a head (§4). Phase 2a records the verification reviewer's own
+ * findings (`source: reviewer`); outside review tools' come with phase 2b. A reviewer's `text`
+ * is our own reviewer's and goes to the fixer, as the factory passes its reviewer's findings.
+ */
+export const VerificationFinding = z.object({
+  id: Id,
+  projectId: Id,
+  origin: VerificationOrigin.default("verification"),
+  prNumber: z.int().positive(),
+  runId: Id.nullable(),
+  headSha: z.string().min(1),
+  source: z.enum(["reviewer", "outside_review"]),
+  tool: z.string().min(1).max(200).nullable(),
+  ruleId: z.string().min(1).max(200).nullable(),
+  severity: z.string().min(1).max(50).nullable(),
+  cause: VerificationCause,
+  path: z.string().min(1).max(1000).nullable(),
+  lines: z.object({ start: z.int().positive(), end: z.int().positive() }).nullable(),
+  text: z.string().max(VERIFICATION_TEXT_MAX),
+  url: z.string().min(1).max(2000).nullable(),
+  state: z.enum(["open", "possibly_addressed", "addressed", "dismissed", "listed_for_person"]),
+  at: Timestamp,
+});
+export type VerificationFinding = z.infer<typeof VerificationFinding>;
 
 /** `flaky.recorded`: a check that passed only on a retry, and what was flaky. */
 export const VerificationFlaky = z.object({
@@ -289,6 +351,7 @@ export const VerificationRecord = z
     record("lesson.recorded", VerificationLesson),
     record("lesson.changed", VerificationLesson),
     record("mode.changed", VerificationModeChange),
+    record("finding.recorded", VerificationFinding),
   ])
   .superRefine((value, ctx) => {
     const payload = value.payload as { projectId?: unknown };

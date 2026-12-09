@@ -1,0 +1,147 @@
+import type { ChecksState, VerificationCause } from "@codeden/contracts";
+
+/**
+ * CI on a head as verification counts it (`docs/codeharden-verification-design.md` §3.2, "CI").
+ * Not the factory's combined state, which counts every status (its own included) and takes a
+ * skipped or neutral run as a success. Pure.
+ */
+
+/** The commit status verification posts on a head. */
+export const VERIFICATION_STATUS_CONTEXT = "CodeHarden verification";
+
+/** A check run on the head, as GitHub lists it. */
+export interface HeadCheckRun {
+  name: string;
+  /** `queued`, `in_progress`, `completed`. */
+  status: string;
+  conclusion: string | null;
+  /** The app that reported it (`github-actions`); null when unknown. */
+  app: string | null;
+}
+
+/** A commit status on the head. */
+export interface HeadStatus {
+  context: string;
+  /** `success`, `pending`, `failure`, `error`. */
+  state: string;
+}
+
+export interface HeadChecks {
+  runs: HeadCheckRun[];
+  statuses: HeadStatus[];
+}
+
+export interface CiInput extends HeadChecks {
+  /** The confirmed CI check names (`VerificationProjectSettings.ciChecks`); null or empty: none. */
+  listed: readonly string[] | null;
+  /** When the run first saw this head (ms). */
+  firstSeenMs: number;
+  nowMs: number;
+  /** The factory's CI start grace. */
+  graceMs: number;
+  /** `ciPendingMinutes`. */
+  pendingMinutes: number;
+}
+
+export interface CiResult {
+  /** What `evaluateChecks` reads as `pr.checks`. */
+  state: ChecksState;
+  failed: string[];
+  /** The `ci` check needs a person, with this cause and detail (no fix round). */
+  person: { cause: VerificationCause; detail: string } | null;
+  /** Why it is pending, for the check's detail; null otherwise. */
+  pendingWhy: string | null;
+}
+
+const PASSED = new Set(["success"]);
+const NOT_FAILED = new Set(["success", "neutral", "skipped"]);
+
+/** Whether a check run or status failed. Its own status never counts. */
+function failures(i: HeadChecks): string[] {
+  return [
+    ...i.runs
+      .filter((r) => r.status === "completed" && !NOT_FAILED.has(r.conclusion ?? ""))
+      .map((r) => r.name),
+    ...i.statuses
+      .filter((s) => s.context !== VERIFICATION_STATUS_CONTEXT)
+      .filter((s) => s.state === "failure" || s.state === "error")
+      .map((s) => s.context),
+  ];
+}
+
+function pending(i: HeadChecks): boolean {
+  return (
+    i.runs.some((r) => r.status !== "completed") ||
+    i.statuses.some((s) => s.context !== VERIFICATION_STATUS_CONTEXT && s.state === "pending")
+  );
+}
+
+/** How a listed name reported on the head: passed, skipped, or not at all (neutral counts so). */
+function reportOf(i: HeadChecks, name: string): "passed" | "skipped" | "missing" {
+  const runs = i.runs.filter((r) => r.name === name && r.status === "completed");
+  const statuses = i.statuses.filter((s) => s.context === name);
+  if (
+    runs.some((r) => PASSED.has(r.conclusion ?? "")) ||
+    statuses.some((s) => s.state === "success")
+  ) {
+    return "passed";
+  }
+  if (runs.length > 0 && runs.every((r) => r.conclusion === "skipped")) return "skipped";
+  return "missing";
+}
+
+export function computeCi(i: CiInput): CiResult {
+  const failed = failures(i);
+  if (failed.length > 0) return { state: "failure", failed, person: null, pendingWhy: null };
+  const waited = i.nowMs - i.firstSeenMs;
+  const listed = i.listed ?? [];
+  if (listed.length === 0) {
+    const detail = "CI checks not confirmed: confirm the project's CI check names first";
+    return {
+      state: "pending",
+      failed,
+      pendingWhy: detail,
+      person: waited >= i.graceMs ? { cause: "ci_unconfirmed", detail } : null,
+    };
+  }
+  if (pending(i)) {
+    const stuck = waited >= i.pendingMinutes * 60_000;
+    return {
+      state: "pending",
+      failed,
+      pendingWhy: "CI is running",
+      person: stuck
+        ? { cause: "ci_stuck", detail: `CI still running after ${i.pendingMinutes} minutes` }
+        : null,
+    };
+  }
+  const reports = listed.map((name) => ({ name, report: reportOf(i, name) }));
+  const passed = reports.filter((r) => r.report === "passed");
+  const missing = reports.filter((r) => r.report === "missing").map((r) => r.name);
+  // No listed check reported, or every one was skipped: no CI ran (the factory's `none`).
+  if (passed.length === 0) return { state: "none", failed, person: null, pendingWhy: null };
+  if (missing.length > 0) {
+    const detail = `Listed CI checks didn't report on this head: ${missing.join(", ")}`;
+    return {
+      state: "pending",
+      failed,
+      pendingWhy: detail,
+      person: waited >= i.graceMs ? { cause: "ci_not_started", detail } : null,
+    };
+  }
+  return { state: "success", failed, person: null, pendingWhy: null };
+}
+
+/**
+ * The CI check names to list for a project (§3.2, "How the list is filled"): the check runs
+ * GitHub Actions reported on the heads of recently merged pull requests, de-duplicated in order.
+ */
+export function ciNamesFromMerged(heads: readonly HeadChecks[]): string[] {
+  const names: string[] = [];
+  for (const head of heads) {
+    for (const run of head.runs) {
+      if (run.app === "github-actions" && !names.includes(run.name)) names.push(run.name);
+    }
+  }
+  return names.slice(0, 100);
+}

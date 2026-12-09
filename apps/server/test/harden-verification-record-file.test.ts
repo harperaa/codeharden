@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { VERIFICATION_SCHEMA_VERSION } from "../src/harden/verification/projections";
 import {
   VERIFICATION_RECORD_FILE,
   VERIFICATION_RECORD_MARKER_FILE,
@@ -286,7 +287,26 @@ describe("a schema upgrade", () => {
     expect(db.projectionRows()).toEqual(live);
     db.close();
     const check = new DatabaseSync(file(), { readOnly: true });
-    expect(check.prepare("SELECT value FROM meta WHERE key = 'schema'").get()?.value).toBe("1");
+    expect(check.prepare("SELECT value FROM meta WHERE key = 'schema'").get()?.value).toBe(
+      String(VERIFICATION_SCHEMA_VERSION),
+    );
     check.close();
+  });
+
+  it("reads a phase 1 file (schema 1) and gives its rows the new fields' defaults", () => {
+    const records = vHistory();
+    for (const r of records) db.append(r);
+    db.close();
+    const raw = new DatabaseSync(file());
+    raw.exec("DROP TABLE findings");
+    raw.prepare("UPDATE meta SET value = '1' WHERE key = 'schema'").run();
+    raw.close();
+
+    const again = new VerificationRecordDb({ home });
+    expect(again.status().state).toBe("ok");
+    expect(again.records()).toHaveLength(records.length);
+    expect(again.runs().every((r) => r.origin === "verification")).toBe(true);
+    expect(again.findings({})).toEqual([]);
+    again.close();
   });
 });

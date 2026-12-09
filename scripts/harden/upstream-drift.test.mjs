@@ -469,6 +469,8 @@ const CALL_SITES = [
   ["apps/web/src/router.tsx", "the Dev Servers page, as a lazy route", /import\("@\/components\/harden\/dev-servers\/page"\)/, /path: "\/dev-servers", component: DevServersPage/],
   // --- Verification records: fork-only contracts (docs/codeharden-verification-design.md §5, call site 1)
   ["packages/contracts/src/index.ts", "exports the verification records' and settings' contracts", /export \* from "\.\/harden-verification"/, /export \* from "\.\/harden-verification-api"/],
+  // --- Verification mode and the on-request path (phase 2a, call site 2)
+  ["apps/server/src/mcp/tools/index.ts", "the PM's verify_pull_request and get_verification, and the reviewer's submit tool", /import \{ hardenVerificationTools \} from "\.\.\/\.\.\/harden\/verification\/tools";/, /\.\.\.hardenVerificationTools,/],
   // --- The Dashboard: a fork-only page in upstream's sidebar and router, with its own API (docs/codeharden-dashboard.md)
   ["packages/contracts/src/index.ts", "exports the Dashboard's contracts", /export \* from "\.\/harden-dashboard"/, /export \* from "\.\/harden-dashboard-scores"/],
   ["apps/server/src/routes/api.ts", "the Dashboard's routes", /\.route\("\/harden\/dashboard", hardenDashboardRoutes\(s\)\)/],

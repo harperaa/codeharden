@@ -1,0 +1,302 @@
+import {
+  DEFAULT_VERIFICATION_CI_CAUSE_NAMES,
+  type MergeCheck,
+  type ReviewVerdict,
+} from "@codeden/contracts";
+import { describe, expect, it } from "vitest";
+import {
+  ciNamesFromMerged,
+  computeCi,
+  VERIFICATION_STATUS_CONTEXT,
+} from "../src/harden/verification/ci";
+import {
+  causeOf,
+  outcomeOf,
+  SKIPPED_AUDIT_PASS,
+  withSkippedAudit,
+} from "../src/harden/verification/outcome";
+import { outsideReviewerRefusal } from "../src/harden/verification/outside-gate";
+import { changeClass, ownership, type PrFacts, qualifies } from "../src/harden/verification/rules";
+import type { FactoryPr } from "../src/services/factory/github-port";
+
+/**
+ * Verification phase 2a's pure rules (`docs/codeharden-verification-design.md` §3.1-§3.3): which
+ * pull requests the mode takes, the ownership test, the change class, CI as verification counts
+ * it, the outcome with a skipped audit, causes, and the outside reviewer's write gate.
+ */
+
+const sha = "a".repeat(40);
+
+const pr = (over: Partial<PrFacts> = {}): PrFacts => ({
+  number: 7,
+  state: "open",
+  draft: false,
+  baseBranch: "main",
+  headBranch: "codeden/feature",
+  headSha: sha,
+  headRepo: "me/app",
+  author: "me",
+  title: "Add a feature",
+  labels: [],
+  ...over,
+});
+
+const session = { startedBy: { kind: "user" as const }, workKey: "issue:7", projectId: "p1" };
+
+const q = (over: Partial<Parameters<typeof qualifies>[0]> = {}) =>
+  qualifies({
+    pr: pr(),
+    session,
+    projectId: "p1",
+    defaultBranch: "main",
+    factoryItem: false,
+    sync: false,
+    owned: true,
+    ...over,
+  });
+
+describe("qualifies", () => {
+  it("takes an open, ready pull request into the default branch from a person's session it owns", () => {
+    expect(q()).toEqual({ qualifies: true });
+  });
+
+  it("says why not, in its order: sync first, then factory, state, draft, base, session, ownership", () => {
+    expect(q({ sync: true, factoryItem: true })).toMatchObject({ kind: "sync" });
+    expect(q({ factoryItem: true, pr: pr({ state: "closed" }) })).toMatchObject({
+      kind: "factory",
+    });
+    expect(q({ pr: pr({ state: "merged", draft: true }) })).toMatchObject({ kind: "closed" });
+    expect(q({ pr: pr({ draft: true }) })).toMatchObject({ kind: "draft" });
+    expect(q({ pr: pr({ baseBranch: "release" }) })).toMatchObject({ kind: "base" });
+    expect(q({ session: null })).toMatchObject({ kind: "session" });
+    expect(q({ owned: false })).toMatchObject({ kind: "outside" });
+  });
+
+  it("skips the factory's sessions, its own sessions, another project's and unknown starters", () => {
+    expect(q({ session: { ...session, workKey: "factory:item-1" } })).toMatchObject({
+      kind: "session",
+    });
+    expect(q({ session: { ...session, workKey: "harden:verify:fix:r1" } })).toMatchObject({
+      kind: "session",
+    });
+    expect(q({ session: { ...session, projectId: "p2" } })).toMatchObject({ kind: "session" });
+    for (const kind of ["pm", "orchestrator", "automation"] as const) {
+      expect(q({ session: { ...session, startedBy: { kind } } })).toEqual({ qualifies: true });
+    }
+  });
+});
+
+describe("ownership", () => {
+  const own = (over: Partial<Parameters<typeof ownership>[0]> = {}) =>
+    ownership({
+      headRepo: "me/app",
+      repo: "Me/App",
+      author: "me",
+      viewer: "me",
+      limits: { trustedAuthors: [] },
+      headSha: sha,
+      tip: sha,
+      tipHolds: false,
+      ...over,
+    });
+
+  it("owns a head in this repository by this account that is the session's tip", () => {
+    expect(own()).toEqual({ owned: true });
+    expect(own({ tip: "b".repeat(40), tipHolds: true })).toEqual({ owned: true });
+  });
+
+  it("refuses a fork, an untrusted author, and a head the session doesn't hold", () => {
+    expect(own({ headRepo: "someone/app" })).toMatchObject({ owned: false });
+    expect(own({ headRepo: null })).toMatchObject({ owned: false });
+    expect(own({ author: "stranger" })).toMatchObject({ owned: false });
+    expect(own({ author: "friend", limits: { trustedAuthors: ["friend"] } })).toEqual({
+      owned: true,
+    });
+    expect(own({ tip: null })).toMatchObject({ owned: false });
+    expect(own({ tip: "b".repeat(40) })).toMatchObject({ owned: false });
+  });
+});
+
+const factoryPr = (over: Partial<FactoryPr> = {}): FactoryPr => ({
+  ref: { number: 7, url: "https://github.com/acme/p1/pull/7", state: "open" },
+  title: "t",
+  body: "",
+  headSha: sha,
+  headBranch: "b",
+  checks: "success",
+  failedChecks: [],
+  mergeable: "mergeable",
+  additions: 10,
+  deletions: 2,
+  files: ["src/a.ts"],
+  ...over,
+});
+const cls = (p: FactoryPr, added: string[] = [], globs: string[] = []) =>
+  changeClass(p, added, { protectedGlobs: globs, smallChangeLines: 50 });
+
+describe("changeClass", () => {
+  it("is sensitive for a protected path, a workflow or a dependency file", () => {
+    expect(cls(factoryPr({ files: ["src/auth/login.ts"] }), [], ["**/auth/**"])).toBe("sensitive");
+    expect(cls(factoryPr({ files: [".github/workflows/ci.yml"] }))).toBe("sensitive");
+    expect(cls(factoryPr({ files: ["package.json", "pnpm-lock.yaml"] }))).toBe("sensitive");
+  });
+
+  it("is docs_only, small or ordinary from the diff", () => {
+    expect(cls(factoryPr({ files: ["docs/guide.md"] }))).toBe("docs_only");
+    expect(cls(factoryPr())).toBe("small");
+    expect(cls(factoryPr(), ["src/new.ts"])).toBe("ordinary");
+    expect(cls(factoryPr({ additions: 200 }))).toBe("ordinary");
+  });
+});
+
+describe("computeCi", () => {
+  const base = {
+    listed: ["test"],
+    firstSeenMs: 0,
+    nowMs: 60_000,
+    graceMs: 300_000,
+    pendingMinutes: 30,
+  };
+  const run = (name: string, conclusion: string | null, status = "completed") => ({
+    name,
+    status,
+    conclusion,
+    app: "github-actions",
+  });
+
+  it("fails on any failure but never on its own status", () => {
+    const r = computeCi({ ...base, runs: [run("lint", "failure")], statuses: [] });
+    expect(r).toMatchObject({ state: "failure", failed: ["lint"] });
+    const own = computeCi({
+      ...base,
+      runs: [run("test", "success")],
+      statuses: [{ context: VERIFICATION_STATUS_CONTEXT, state: "failure" }],
+    });
+    expect(own.state).toBe("success");
+  });
+
+  it("waits for a list, then asks a person once the grace is over", () => {
+    const r = computeCi({ ...base, listed: null, runs: [], statuses: [] });
+    expect(r).toMatchObject({ state: "pending", person: null });
+    expect(
+      computeCi({ ...base, listed: [], nowMs: 400_000, runs: [], statuses: [] }).person?.cause,
+    ).toBe("ci_unconfirmed");
+  });
+
+  it("is stuck when CI runs past the pending minutes", () => {
+    const pending = { ...base, runs: [run("test", null, "in_progress")], statuses: [] };
+    expect(computeCi(pending).person).toBeNull();
+    expect(computeCi({ ...pending, nowMs: 31 * 60_000 }).person?.cause).toBe("ci_stuck");
+  });
+
+  it("is none when no listed check passed, and asks when one never reported", () => {
+    expect(computeCi({ ...base, runs: [run("test", "skipped")], statuses: [] }).state).toBe("none");
+    const two = {
+      ...base,
+      listed: ["test", "build"],
+      runs: [run("test", "success")],
+      statuses: [],
+    };
+    expect(computeCi(two)).toMatchObject({ state: "pending", person: null });
+    expect(computeCi({ ...two, nowMs: 400_000 }).person?.cause).toBe("ci_not_started");
+  });
+
+  it("succeeds when every listed check passed", () => {
+    expect(computeCi({ ...base, runs: [run("test", "success")], statuses: [] }).state).toBe(
+      "success",
+    );
+  });
+
+  it("lists GitHub Actions' check names from merged heads, once each", () => {
+    const heads = [
+      {
+        runs: [run("test", "success"), { ...run("other", "success"), app: "codecov" }],
+        statuses: [],
+      },
+      { runs: [run("test", "success"), run("lint", "success")], statuses: [] },
+    ];
+    expect(ciNamesFromMerged(heads)).toEqual(["test", "lint"]);
+  });
+});
+
+const check = (over: Partial<MergeCheck>): MergeCheck =>
+  ({ name: "ci", state: "pass", escalate: false, detail: "", ...over }) as MergeCheck;
+
+const verdict = (over: Partial<ReviewVerdict> = {}): ReviewVerdict =>
+  ({
+    verdict: "approve",
+    summary: "ok",
+    criteria: [],
+    vision: { aligned: true },
+    tests: { adequate: true },
+    security: { concerns: [] },
+    lessons: [],
+    ...over,
+  }) as ReviewVerdict;
+
+describe("outcome and causes", () => {
+  it("decides a skipped audit from the review alone", () => {
+    const checks = [check({ name: "ci" }), check({ name: "security", state: "pending" })];
+    expect(withSkippedAudit(checks, null, "outside").outcome).toBe("pending");
+    const passed = withSkippedAudit(checks, verdict(), "outside");
+    expect(passed.outcome).toBe("pass");
+    expect(passed.checks[1]?.detail).toContain(SKIPPED_AUDIT_PASS);
+    const concern = withSkippedAudit(
+      checks,
+      verdict({ security: { concerns: ["eval of input"] } }),
+      "x",
+    );
+    expect(concern.outcome).toBe("fail");
+  });
+
+  it("orders escalate before fail before pending", () => {
+    expect(outcomeOf([check({ state: "fail" }), check({ escalate: true })])).toBe("escalate");
+    expect(outcomeOf([check({ state: "fail" }), check({ state: "pending" })])).toBe("fail");
+  });
+
+  it("sets a cause by code for each failed check", () => {
+    const ctx = {
+      review: null,
+      failedCi: ["unit test"],
+      ciCauseNames: DEFAULT_VERIFICATION_CI_CAUSE_NAMES,
+    };
+    expect(causeOf(check({ state: "pass" }), ctx)).toBeNull();
+    expect(causeOf(check({ state: "fail" }), ctx)).toBe("test_failure");
+    expect(causeOf(check({ state: "fail" }), { ...ctx, failedCi: ["deploy"] })).toBe("ci_other");
+    expect(causeOf(check({ name: "size", state: "fail" }), ctx)).toBe("oversize");
+    expect(
+      causeOf(check({ name: "security", state: "fail", detail: "Audit failed: 2" }), ctx),
+    ).toBe("vulnerable_dependency");
+    const unmet = verdict({ criteria: [{ criterion: "x", met: false }] } as Partial<ReviewVerdict>);
+    expect(causeOf(check({ name: "review", state: "fail" }), { ...ctx, review: unmet })).toBe(
+      "criterion_unmet",
+    );
+    expect(
+      causeOf(check({ name: "review", state: "fail" }), {
+        ...ctx,
+        review: verdict({ vision: { aligned: false } } as Partial<ReviewVerdict>),
+      }),
+    ).toBe("vision");
+  });
+});
+
+describe("the outside reviewer's write gate", () => {
+  const reviewer = { workKey: "harden:verify:review:r1", autonomy: "read_only" as const };
+
+  it("refuses a read-only verification reviewer that isn't confirmed in a sandbox", () => {
+    expect(outsideReviewerRefusal(reviewer, undefined)).toMatch(/sandbox/);
+    expect(outsideReviewerRefusal(reviewer, "local")).toMatch(/sandbox/);
+    expect(outsideReviewerRefusal(reviewer, "docker")).toBeNull();
+    expect(outsideReviewerRefusal(reviewer, "vercel-sandbox")).toBeNull();
+  });
+
+  it("leaves every other session alone", () => {
+    expect(
+      outsideReviewerRefusal({ ...reviewer, autonomy: "auto" } as never, undefined),
+    ).toBeNull();
+    expect(
+      outsideReviewerRefusal({ workKey: "issue:7", autonomy: "read_only" } as never, undefined),
+    ).toBeNull();
+    expect(outsideReviewerRefusal(undefined, undefined)).toBeNull();
+  });
+});

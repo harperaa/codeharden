@@ -16,6 +16,7 @@ import type { Tone } from "@/lib/format";
 import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { ProdPreviewControl } from "../prod-preview/control";
+import { VerificationModeSwitch } from "../verification/mode-switch";
 import { DevPreviewPublicLink } from "./public-link";
 import { DevPreviewSandboxChip, DevPreviewSandboxLink } from "./sandbox-link";
 import { devPreviewSettingsHref as settingsHref, useDevPreviewSetup } from "./setup";
@@ -192,6 +193,8 @@ function DevPreviewStrip(target: PreviewTarget) {
             {blocked}
           </span>
         )}
+        {/* The PM thread's strip also carries the project's Verification mode. */}
+        {base && <VerificationModeSwitch projectId={target.projectId} />}
         <span className="ml-auto flex items-center gap-1">
           {state.base && state.enabled && (
             <span className="mr-1 text-muted-foreground" data-testid="dev-preview-base">

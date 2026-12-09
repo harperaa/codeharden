@@ -7,9 +7,10 @@ import {
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import type { AppServices } from "../../services/container";
-import { errorMessage } from "../../services/errors";
+import { errorMessage, ServiceError } from "../../services/errors";
 import type { Answerer } from "../../services/sessions/questions";
 import { sourceOf } from "../../services/usage/ledger";
+import { outsideReviewerRefusal } from "../verification/outside-gate";
 import { HardenHandoffs } from "./handoff/handoff";
 import { SandboxLifecycle, type WakeMode } from "./lifecycle";
 import { sandboxRequests } from "./lifecycle-requests";
@@ -31,6 +32,8 @@ interface Entry {
   sandboxes: HardenSandboxService;
   lifecycle: SandboxLifecycle;
   project: (id: string) => Project | undefined;
+  /** A session by id (the outside reviewer's gate reads its work key and autonomy). */
+  session: (id: string) => Session | undefined;
   /** Each cloud backend's name, read from its driver once the lifecycle starts. */
   labels: Map<string, string>;
 }
@@ -122,7 +125,13 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
   sandboxes.publicLinks = links;
   // "Continue on …" (C10): a running session handed over to another place.
   sandboxes.handoffs = new HardenHandoffs({ sandboxes, services, cloneUrl: opts.cloneUrl, log });
-  const entry: Entry = { sandboxes, lifecycle, project, labels: new Map() };
+  const entry: Entry = {
+    sandboxes,
+    lifecycle,
+    project,
+    session: (id) => services.sessionRepo.find(id)?.session,
+    labels: new Map(),
+  };
   for (const key of [sandboxes, sandboxes.hub, sandboxes.db, services.sessionRepo]) {
     ENTRIES.set(key, entry);
   }
@@ -263,6 +272,12 @@ export function hardenAssertWritable(key: unknown, sessionId: string | undefined
   const sandboxes = hardenSandboxesOf(key);
   sandboxes?.holds?.assertNotHeld(sessionId);
   sandboxes?.handoffs?.assertWritable(sessionId);
+  // Verification's outside reviewer takes no message outside a confirmed sandbox (its design §3.1).
+  const entry = key && typeof key === "object" ? ENTRIES.get(key) : undefined;
+  const refusal = entry
+    ? outsideReviewerRefusal(entry.session(sessionId), entry.sandboxes.placements.get(sessionId))
+    : null;
+  if (refusal) throw new ServiceError(409, "outside_reviewer_place", refusal);
 }
 
 /**

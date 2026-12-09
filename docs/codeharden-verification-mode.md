@@ -1,0 +1,68 @@
+# Verification mode
+
+Verification mode gives pull requests opened outside the software factory the same checks a factory item gets: protected paths, size, CI, an independent review by another session, tests, test results, a security pass and UI evidence. Failures go back to the work as fix rounds, and the result is one commit status on the head. Verification never merges anything.
+
+It is part of [How CodeHarden verifies changes](codeharden-verification.md) (principle 3, "The builder does not grade its own work"). [The verification design](codeharden-verification-design.md) has the reasoning; this page says what it does today (phase 2a).
+
+## Switching it on
+
+The project manager's thread has a strip at the top. In a project in the **software factory** or **dark factory** mode, it carries a **Verification mode** switch beside **Dev preview**.
+
+- It is off by default.
+- Only a person changes it, on the computer running the app. No agent tool changes it, and from another device the change is refused.
+- In any other autonomy mode the switch is disabled and says why. The stored setting is kept, so it applies again when the project goes back to a factory mode.
+
+## Which pull requests it verifies
+
+With the mode on, a pull request is verified by itself when all of these hold:
+
+- it is open, not a draft, and its base is the project's default branch;
+- it isn't an upstream sync (syncs keep [their own process](codeharden-sync-cooldown.md)) and isn't a factory item (the factory checks those);
+- a session of this project opened it: one a person, the project manager, the orchestrator or an automation started (never the factory's own sessions or verification's);
+- that session owns it: the head is in this repository, its author is this install's GitHub account or a trusted author, and the head is the session's own branch tip (or, on this computer, an ancestor of it). The branch name decides nothing.
+
+Each head is verified once. A push starts a new run on the new head, and the run on the older head ends `superseded`.
+
+## What one run does
+
+1. **Stage 0, before any model call**: protected paths and size. A failure here goes to a person at once.
+2. **Stage 1**: CI on the head, and the project's audit command when one is set. CI counts only the check names listed for the project, filled once from the GitHub Actions checks of recently merged pull requests. The audit runs in the owning session's checkout on this computer when it holds the head; otherwise it is skipped, with the reason, and the security check is decided by the review.
+3. **Stage 2**: an independent reviewer, a session of its own on the provider the factory would choose, which submits its verdict with `verification_submit_review`: the verdict, the criteria, the vision, the tests, security concerns, each problem as a finding with its cause and file, and optionally a few general lessons.
+4. The factory's own rules (`evaluateChecks`) decide the outcome. The status `CodeHarden verification` shows **pending** while it runs, **success** when every check passed, **failure** when a check failed, and stays **pending** when a person is needed.
+
+## Fix rounds and when a person is needed
+
+- When a check fails and the mode is on, the run waits up to 10 minutes for the reviewer, so one round carries CI's failures and the reviewer's findings together.
+- The fixer is chosen by code: the session that opened the pull request when it still exists and can work (the message waits while it is in a turn); otherwise a new session on the pull request's branch.
+- Rounds are counted per pull request, across heads, up to the factory's `maxFixAttempts` (2 by default).
+- A person is needed (an inbox item, and one message to the project manager) when the rounds are used up, when a failure isn't the author's to fix (CI that never started, a protected path, the size limit), when CI stays pending for 2 hours, when no CI check names are listed, or when two reviewers in a row stop without a verdict. An idle reviewer is nudged after 30 minutes and replaced after another 30.
+
+## On request: `verify_pull_request`
+
+With the mode on or off, the project manager can verify a named pull request once:
+
+- `verify_pull_request` runs one full verification on the current head and sends its result to the project manager as one message. It starts no fix rounds: the project manager decides what to do with the findings. Asking again while it runs joins the same run.
+- `get_verification` shows the latest run, every recorded check with its result and cause, and the reviewer's findings.
+- An upstream sync is refused with the reason, and a factory item is answered with the factory's own checks.
+- **A pull request from outside the project's sessions** (a fork, an untrusted author, a head no session holds) is reviewed read-only, and only in a sandbox: its reviewer starts idle, read-only, in the project's sandbox backend, and gets its brief only once its place is confirmed as a sandbox. A reviewer found on this computer is stopped. With no sandbox backend set up, the review goes to a person. Its code is never installed, built or tested here, so its audit is skipped, and its reviewer's lessons aren't kept.
+
+## What is recorded
+
+Every run is recorded from the first one, in `<home>/harden-verification.db`:
+
+- the run, its trigger, its change class (`docs_only`, `small`, `ordinary` or `sensitive`) and the reviewer used;
+- each check's result, with a cause set by code;
+- fix rounds, and on the next head which of their failures turned green;
+- the reviewer's findings;
+- the reviewer's lessons, cleaned like the factory's and kept as `listed` only when every commenter on the pull request is trusted. No lesson reaches any brief yet;
+- a merge before verification passed (`merged_unverified`, with the checks that hadn't passed), and a merged `Revert "…"` pull request that names a verified one (an escape).
+
+**Start a new record** (`POST /api/harden/dashboard/verification/record/start-new`, this computer only) sets the old file aside, never deleting it, and starts an empty one. The lessons the old file held are carried over with their state and the name of the file they came from; runs, checks and findings stay in the set-aside file.
+
+## Known limits
+
+- The reviewer's verdict is held in memory until the run ends. After a restart a running run is picked up again, and its reviewer is asked to submit its verdict again.
+- The audit is skipped when the head's checkout isn't on this computer.
+- An outside reviewer uses only the project's own sandbox backend.
+- A fix that only edits the description (a missing test-results section) is picked up on the next push or request.
+- Every change class gets today's reviewer; choosing a reviewer per class, reusing results across heads, preflight, outside review tools and the Verification page are later phases ([Roadmap](codeharden-verification.md#roadmap)).

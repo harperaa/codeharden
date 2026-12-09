@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
-import { VerificationCause, VerificationCheckName } from "./harden-verification";
+import { ReviewVerdictSubmission } from "./factory-api";
+import {
+  VERIFICATION_TEXT_MAX,
+  VerificationCause,
+  VerificationCheckName,
+} from "./harden-verification";
 
 /**
  * Verification settings, measures and the record file's state
@@ -51,8 +56,70 @@ export const VerificationProjectSettings = z.object({
   stallMinutes: z.int().min(1).max(1440).default(30),
   /** How long CI may stay pending before the run goes to a person. */
   ciPendingMinutes: z.int().min(1).max(1440).default(120),
+  /** Most changed lines of a `small` change (§3.1, "Review effort by change class"). */
+  smallChangeLines: z.int().min(0).max(10_000).default(50),
 });
 export type VerificationProjectSettings = z.infer<typeof VerificationProjectSettings>;
+
+/**
+ * A change to a project's verification settings (`PATCH …/verification/projects/:id/settings`,
+ * this computer only). Phase 2a takes the mode only; no MCP tool can send it.
+ */
+export const VerificationSettingsPatch = z.strictObject({ mode: z.boolean() });
+export type VerificationSettingsPatch = z.infer<typeof VerificationSettingsPatch>;
+
+/**
+ * What the PM strip's switch shows (`GET …/verification/projects/:id/settings`): the stored mode,
+ * whether it applies now (only in a software or dark factory), and why it doesn't.
+ */
+export const VerificationModeView = z.object({
+  projectId: Id,
+  mode: z.boolean(),
+  /** The mode applies now: on, and the project is a software or dark factory. */
+  active: z.boolean(),
+  /** Why the switch can't apply now ("off while the project isn't a factory"); null otherwise. */
+  blocked: z.string().nullable(),
+  /** Why the record can't be used now; null when it can. */
+  record: z.string().nullable(),
+});
+export type VerificationModeView = z.infer<typeof VerificationModeView>;
+
+/**
+ * What the verification reviewer sends (`verification_submit_review`): the factory's
+ * `ReviewVerdictSubmission`, plus findings with a cause each and lessons with a cause. Lessons
+ * are cleaned as the factory's are, and recorded `listed`: phase 2 puts none into any brief.
+ */
+export const VerificationReviewSubmission = ReviewVerdictSubmission.extend({
+  findings: z
+    .array(
+      z.object({
+        cause: VerificationCause,
+        path: z.string().min(1).max(1000).optional(),
+        text: z.string().min(1).max(VERIFICATION_TEXT_MAX),
+      }),
+    )
+    .max(20)
+    .default([])
+    .describe(
+      "Each problem you found, with a cause (`defect`, `criterion_unmet`, `missing_tests`, `security_concern`, `docs_mismatch`, `vision` or `other`), the file it is in when there is one, and what is wrong (up to 500 characters).",
+    ),
+  lessons: z
+    .array(z.object({ text: z.string(), cause: VerificationCause }))
+    .default([])
+    .describe(
+      "Up to 3 general rules for this repository later work should know, each with the cause it prevents; not findings about this change alone.",
+    ),
+});
+export type VerificationReviewSubmission = z.infer<typeof VerificationReviewSubmission>;
+
+/** What **Start a new record** did (§6): where the old file went and what was imported. */
+export const VerificationStartNewResult = z.object({
+  movedTo: z.string().nullable(),
+  importedLessons: z.int().nonnegative(),
+  /** Why nothing could be imported from the old file; null when it was read. */
+  importProblem: z.string().nullable(),
+});
+export type VerificationStartNewResult = z.infer<typeof VerificationStartNewResult>;
 
 /** `<home>/harden-verification.json`, written whole with `writeJsonAtomic`. */
 export const VerificationSettingsFile = z.object({

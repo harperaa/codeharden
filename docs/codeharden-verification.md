@@ -46,7 +46,8 @@ This table is the single place for the status of planned work; the sections belo
 | Scheduled end-to-end run on the working branch | 2 | 2 | in progress | #111 |
 | Design: verification mode, verification records, Verification page, learning loop | 1, 3, 5 | 3 | done | [the design](codeharden-verification-design.md), PR #114 |
 | Verification phase 1: records and contracts (the record file, its projections and rebuild, the measures, the settings file; no behaviour or UI yet) | 1, 5 | 4 | done | #118, PR #120 |
-| Verification mode for pull requests made outside the factory (toggle on the PM tab, and on request in the PM thread) | 3 | 4 | proposed | after the design |
+| Verification phase 2a: verification mode's core run and the on-request path (the switch on the PM strip, `verify_pull_request` and `get_verification`, fix rounds, the `CodeHarden verification` status, recording from the first run; [Verification mode](codeharden-verification-mode.md)) | 3 | 4 | done | #133 |
+| Verification phase 2b: preflight, outside review tools and the late-alert run | 3 | 4 | proposed | after phase 2a |
 | Verification page under Dashboard, by project | 1 | 5 | proposed | after the design |
 | Faster reruns: only what a change affects, full run on the final head | 6 | 6 | proposed | after the design |
 | Learning loop: every correction recorded with its cause and measured | 5 | 7 | proposed | after the design |
@@ -150,7 +151,7 @@ Review comes from something that did not write the change.
 ### Not in place
 
 - **Pull requests:** when the reviewer's provider is unavailable, the default (`reviewerFallback: builder`) reviews on the builder's provider and model in a fresh session ([The software factory](software-factory.md)).
-- **Pull requests:** an independent review of a pull request opened outside the factory is a working practice, not a check.
+- **Pull requests:** an independent review of a pull request opened outside the factory is a check only when the project is in [verification mode](codeharden-verification-mode.md) or the project manager asks for one (`verify_pull_request`); otherwise it is a working practice.
 - **Upstream syncs:** the two reviews may run on the same provider, and nothing checks who applied `sync-approved` ([What is enforced, and what is an instruction](codeharden-sync-cooldown.md#what-is-enforced-and-what-is-an-instruction)).
 
 ### Planned
@@ -382,15 +383,16 @@ The cheapest checks come first, everything inside a stage runs in parallel, and 
 
 ### F. Verification mode
 
-**Today**
+**Today** (phase 2a, #133; [Verification mode](codeharden-verification-mode.md) has the details)
 
-- The factory's checks, independent review and revise rounds apply to factory work items only. A pull request opened by a project manager's session, a session a person starts or an automation gets CI and whatever the person merging it does.
+- A **Verification mode** switch on the project manager's strip, off by default and usable in the software factory and dark factory modes. Only a person changes it, on the computer running the app; no agent tool does.
+- When on, every pull request a session of the project opened (a person's, the project manager's, the orchestrator's or an automation's), into the default branch, ready for review and owned by that session, goes through the factory's checks, an independent review in a session of its own and fix rounds (up to the factory's `maxFixAttempts`, the fixer chosen by code), reported as the commit status `CodeHarden verification`. It never merges anything. Upstream syncs and factory items keep their own process.
+- On or off, the project manager verifies a named pull request once with `verify_pull_request` and reads where it stands with `get_verification`; a pull request from outside the project's sessions is reviewed read-only, in a sandbox only.
+- Every run is recorded from the first one: checks with their causes, fix rounds and what turned green, the reviewer's findings, lessons (listed, in no brief yet), merges before verification passed and reverts of verified work.
 
 **Proposed**
 
-- A switch on the project manager's tab, available in the software factory and dark factory modes.
-- When on, every pull request opened outside the factory (project manager sessions, sessions a person starts, automations) goes through the same checks, independent review and revise rounds as a factory item, reported as one commit status. It never merges by itself. Upstream sync pull requests keep their own process.
-- When off, the project manager runs the same verification on request, for a named pull request.
+- Phase 2b: a preflight before the pull request, outside review tools and the late-alert run.
 
 ### The design point, decided
 
@@ -432,6 +434,7 @@ An upstream commit is processed only after it has been on upstream's branch for 
 | Nightly on `harden` | `pnpm test:slow`, `pnpm e2e` | Code (`harden-e2e.yml`) | AGENTS.md, "Commands" |
 | Not in CI | `pnpm e2e:desktop` | Person | AGENTS.md, "Commands" |
 | Factory merge checks | `protected_paths` (fails and goes to a person: `.codeden/`, license files, the project's protected paths and the vision's, deploy and release files unless allowed); `size` (over 5,000 changed lines by default: the PM splits or allows it); `ci` (CI passed; required by default); `review` (an approval for the current head; skipped for docs-only work); `tests`; `test_results`; `security` (the reviewer's security pass, and an audit command when one is set); `ui_evidence`. Up to two revise rounds; auto-merge off by default and only for trusted work; five merges a day; a pause after three failures in a row; a daily budget. These apply to factory work items only | Code, with the reviewer's verdict as input | `apps/server/src/services/factory/checks.ts`, `reviewer-choice.ts`, `trust.ts`; [The software factory](software-factory.md), [The factory loop](factory-loop.md) |
+| Verification (outside the factory) | The factory's merge checks on a pull request a project's session opened, with an independent reviewer and fix rounds, when the project is in verification mode; once, without fix rounds, when the project manager asks (`verify_pull_request`). An outside pull request is reviewed read-only and only in a sandbox. Reported as the commit status `CodeHarden verification`; never merges | Code, with the reviewer's verdict as input; the switch is a person's | `apps/server/src/harden/verification/`; [Verification mode](codeharden-verification-mode.md) |
 | Dashboard merge | Never offered for a sync, a security hold, a draft, a failed, running or missing check, conflicts or unknown mergeability, changes requested, a linked issue on hold, files or labels not read yet, more files than it reads, unusual file names, more than 200 protected or sensitive files, or a review it still needs. Offered with an acknowledgement for protected and sensitive files, an untrusted author, a change over 2,000 lines or 50 files, and source changed without tests. The merge is pinned to the head shown and the fingerprint of the facts shown, and the acknowledgements must be exactly the ones the server computes then | Person, then Code | `apps/server/src/harden/dashboard/merge-rule.ts`, `ack-files.ts`, `sensitive.ts`, `actions.ts`; [The Dashboard](codeharden-dashboard.md) |
 
 ### Releases
