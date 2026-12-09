@@ -33,10 +33,14 @@ export function VerificationModeSwitch({ projectId }: { projectId: string }) {
   });
   const turn = useMutation({
     mutationFn: (on: boolean) => client.dashboard.setVerificationMode(projectId, on),
-    onSuccess: (next) => queryClient.setQueryData(key, next),
+    onSuccess: (next) => {
+      queryClient.setQueryData(key, next);
+      // Every autonomy's entry of this project is stale now, not only the current one.
+      void queryClient.invalidateQueries({ queryKey: ["harden-verification-mode", projectId] });
+    },
     onError: (error: Error) => {
       toast.error("Verification mode not changed", { description: error.message });
-      void queryClient.invalidateQueries({ queryKey: key });
+      void queryClient.invalidateQueries({ queryKey: ["harden-verification-mode", projectId] });
     },
   });
   const data = view.data;

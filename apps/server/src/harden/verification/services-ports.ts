@@ -14,6 +14,9 @@ import type { VerificationPorts } from "./ports";
 /** Who starts verification's sessions: a mark of its own, outside the factory's. */
 const VERIFY_STARTER = { kind: "pm", id: "harden-verification" } as const;
 
+/** Commit statuses read per head at most: 100 a page (GitHub keeps 1,000 per commit and context). */
+const COMBINED_STATUS_PAGES = 10;
+
 const input = (text: string) => ({ text, attachments: [], from: "factory" as const });
 
 /**
@@ -33,9 +36,19 @@ export function servicesPorts(s: AppServices): VerificationPorts {
     const { owner, repo: name } = repo(projectId);
     return run(async (o) => {
       const page = { owner, repo: name, ref: sha, per_page: 100 };
-      // `paginate` flattens both endpoints' lists (`statuses`, `check_runs`) across pages.
+      // The combined status isn't a list response: `paginate` keeps its wrapper (its `state`,
+      // not each status's `context`), so its `statuses` are read page by page here.
+      const combined = async () => {
+        const all: Array<{ context: string; state: string }> = [];
+        for (let n = 1; n <= COMBINED_STATUS_PAGES; n += 1) {
+          const { data } = await o.rest.repos.getCombinedStatusForRef({ ...page, page: n });
+          all.push(...data.statuses);
+          if (data.statuses.length < page.per_page || all.length >= data.total_count) break;
+        }
+        return all;
+      };
       const [statuses, checkRuns] = await Promise.all([
-        o.paginate(o.rest.repos.getCombinedStatusForRef, page),
+        combined(),
         o.paginate(o.rest.checks.listForRef, page),
       ]);
       return {

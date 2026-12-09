@@ -30,6 +30,12 @@ export class RunEnd {
     private readonly remove: (a: ActiveRun, state: VerificationRunFinished["state"]) => void,
     /** The project is in verification mode now (on, and a factory). */
     readonly modeActive: (projectId: string) => boolean,
+    /**
+     * A merge seen by an active run: the `merged_unverified` decision made from the record and
+     * the head that actually merged (`facts.ts`'s `mergedAfterEnd`), never this run's own head.
+     */
+    private readonly merged: (projectId: string, number: number) => Promise<void> = async () =>
+      undefined,
   ) {}
 
   async finish(
@@ -94,24 +100,26 @@ export class RunEnd {
     }
   }
 
-  /** Closed or merged during the run: `abandoned`; a merge before it passed is `merged_unverified`. */
+  /**
+   * Closed or merged during the run: `abandoned`. A merge is then judged like any merge after a
+   * run ended: on the head that merged (which may be newer than this run's), once per head, and
+   * not at all when a run passed on it.
+   */
   async closed(a: ActiveRun, merged: boolean): Promise<void> {
     if (a.ended) return;
     this.closeEarlierFix(a, [], "stopped");
-    if (merged) {
-      this.recorder.override(
-        a.run,
-        "merged_unverified",
-        notPassedOn(this.db, a.run.id),
-        "Merged before verification passed",
-      );
-    }
     await this.finish(a, "abandoned", merged ? "merged before it was verified" : "closed", []);
+    if (merged) await this.merged(a.run.projectId, a.run.prNumber);
   }
 
-  /** Fix rounds this pull request used so far, across its heads, from the record. */
+  /**
+   * Fix rounds this pull request used so far, across its heads, from the record. A round whose
+   * dispatch was refused (`not_sent`) was released and isn't counted.
+   */
   roundsUsed(projectId: string, prNumber: number): number {
-    return this.fixes(projectId, prNumber).filter((f) => f.started.kind === "fix").length;
+    return this.fixes(projectId, prNumber).filter(
+      (f) => f.started.kind === "fix" && f.finished?.outcome !== "not_sent",
+    ).length;
   }
 
   private fixes(projectId: string, prNumber: number) {
@@ -184,6 +192,8 @@ export async function failedAndFixed(
   failedCi: readonly string[],
 ) {
   const { run } = a;
+  // A run superseded (or let go by a new record) while its step waited dispatches nothing.
+  if (a.ended) return;
   const failures = checks.filter((c) => c.state === "fail");
   const summary = failures.map((c) => c.name).join(", ");
   if (run.trigger === "request" || !end.modeActive(run.projectId)) {
@@ -239,15 +249,28 @@ export async function failedAndFixed(
     cause,
   }));
   if (owner && ownerWorks) {
-    // Recorded before the message goes: a restart in between can't send it twice uncounted.
-    end.recorder.fixStarted(run, round, recorded, {
+    // Reserved before the message goes, so a restart in between can't send it twice uncounted;
+    // a message that is refused releases the round (`not_sent`) and the next step tries again.
+    const reserved = end.recorder.fixStarted(run, round, recorded, {
       kind: "owning_session",
       sessionId: owner.id,
       provider: owner.provider,
     });
-    await sessions.message(owner.id, message);
+    try {
+      await sessions.message(owner.id, message);
+    } catch (error) {
+      end.recorder.fixFinished(run.projectId, reserved, {
+        outcome: "not_sent",
+        newHead: null,
+        turnedGreen: [],
+        costUsd: null,
+      });
+      end.ports.log(`verification: #${run.prNumber}: fix round not sent: ${errorMessage(error)}`);
+      return;
+    }
   } else {
     // The fixer's work key is the run's: a second start for this round is refused, never doubled.
+    // A start that fails records nothing, so no round is used; the step tries again.
     const id = await sessions.start({
       projectId: run.projectId,
       kind: "fix",
@@ -261,6 +284,11 @@ export async function failedAndFixed(
       brief: message,
       sandbox: null,
     });
+    if (a.ended) {
+      // Let go while the fixer started: it isn't wanted, and no round is used.
+      await sessions.stop(id).catch(() => undefined);
+      return;
+    }
     end.recorder.fixStarted(run, round, recorded, { kind: "fixer_session", sessionId: id });
   }
   return end.finish(a, "failed", `fix round ${round} of ${limit}: ${summary}`, checks);

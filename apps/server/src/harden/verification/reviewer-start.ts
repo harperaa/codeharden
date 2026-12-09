@@ -9,6 +9,12 @@ import { outsideReviewerBrief, reviewerBrief } from "./prompts";
  * reviewer briefed only once its sandbox checkout is confirmed to be that commit.
  */
 
+/** How long an outside reviewer may take to be ready in its sandbox before a person reviews. */
+export const OUTSIDE_READY_MINUTES = 30;
+
+/** Session statuses that never become ready again. */
+const ENDED = new Set(["completed", "failed", "stopped"]);
+
 /** Start the run's reviewer, or say why it waits or goes to a person. */
 export async function startReviewer(
   ports: VerificationPorts,
@@ -88,6 +94,7 @@ export async function startReviewer(
     idleSinceMs: null,
     nudged: false,
     ...(fork ? { fork: { fetched: false } } : {}),
+    ...(outside ? { startedMs: ports.now().getTime() } : {}),
   };
 }
 
@@ -100,11 +107,12 @@ export async function briefOutsideReviewer(
   ports: VerificationPorts,
   a: ActiveRun,
   r: NonNullable<ActiveRun["reviewer"]>,
+  nowMs: number,
 ): Promise<void> {
   const sessions = ports.sessions;
   const place = sessions.place(r.sessionId);
   const stopFor = async (detail: string) => {
-    await sessions.stop(r.sessionId);
+    await sessions.stop(r.sessionId).catch(() => undefined);
     a.reviewPerson = { cause: "no_safe_place", detail };
   };
   if (place === "local") {
@@ -112,8 +120,18 @@ export async function briefOutsideReviewer(
       "The outside pull request's reviewer wasn't in a sandbox, so it was stopped: a person reviews it",
     );
   }
-  if (place !== "sandbox") return;
   const session = sessions.get(r.sessionId);
+  // Its start failed (its workspace couldn't be made, it was stopped): it will never be ready.
+  if (!session || session.archivedAt || ENDED.has(session.status)) {
+    return stopFor("The outside pull request's reviewer couldn't start: a person reviews it");
+  }
+  // Still getting ready (its sandbox, its clone) past the deadline: a person reviews.
+  if (nowMs - (r.startedMs ?? nowMs) >= OUTSIDE_READY_MINUTES * 60_000) {
+    return stopFor(
+      `The outside pull request's reviewer wasn't ready in its sandbox within ${OUTSIDE_READY_MINUTES} minutes, so it was stopped: a person reviews it`,
+    );
+  }
+  if (place !== "sandbox") return;
   if (r.fork && !r.fork.fetched) {
     // Its clone isn't ready yet: the fetch and the brief wait.
     if (!session || !(session.worktreePath ?? session.cwd) || !session.branch) return;
@@ -124,6 +142,7 @@ export async function briefOutsideReviewer(
         checkedOut: false,
         detail: errorMessage(error),
       }));
+    if (a.ended) return;
     if (!got.checkedOut || got.commit !== a.run.headSha) {
       const at = got.commit
         ? `is at ${got.commit.slice(0, 7)}`
@@ -134,8 +153,10 @@ export async function briefOutsideReviewer(
     }
     r.fork.fetched = true;
   }
-  const tip = session ? await sessions.branchTip(session).catch(() => null) : null;
-  // Its checkout isn't ready (or can't be read) yet: the brief waits.
+  const tip = await sessions.branchTip(session).catch(() => null);
+  // The run ended (superseded, a new record) while the tip was read: no brief for it.
+  if (a.ended || a.reviewer !== r) return;
+  // Its checkout isn't ready (or can't be read) yet: the brief waits, up to the deadline.
   if (tip === null) return;
   if (tip !== a.run.headSha) {
     return stopFor(

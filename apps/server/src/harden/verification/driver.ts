@@ -51,9 +51,17 @@ export class RunDriver {
       this.headMoved(run.projectId, run.prNumber);
       return;
     }
-    // The pull request may have been retargeted: the briefs name the branch it targets now.
+    // Retargeted without a push: everything judged against the old base (the diff, stage 0, the
+    // review) is dropped and judged again against the branch it targets now.
+    if (a.pr && read.baseBranch !== a.baseBranch) await this.rebased(a, read.baseBranch);
     a.baseBranch = read.baseBranch;
-    a.pr ??= await gh.details(run.projectId, run.prNumber);
+    if (!a.pr) {
+      const pr = await gh.details(run.projectId, run.prNumber);
+      if (a.ended) return;
+      // Details of a newer head aren't this run's; the next step sees the push.
+      if (pr.headSha !== run.headSha) return;
+      a.pr = pr;
+    }
     const nowMs = this.ports.now().getTime();
     const tuning = this.ports.tuning(run.projectId);
     const evaluate = (
@@ -113,6 +121,8 @@ export class RunDriver {
       pendingMinutes: a.settings.ciPendingMinutes,
     });
     const evidence = await gh.evidence(run.projectId, run.prNumber);
+    // Superseded or let go while GitHub answered: nothing more of this run is recorded or sent.
+    if (a.ended) return;
     let { checks } = evaluate(ci.state, ci.failed, evidence);
     if (a.auditSkipped) ({ checks } = withSkippedAudit(checks, a.verdict, a.auditSkipped));
     checks = checks.map((c): MergeCheck => {
@@ -189,7 +199,7 @@ export class RunDriver {
     if (a.verdict || a.reviewPerson) return;
     if (!a.reviewer) return startReviewer(this.ports, a, read);
     const r = a.reviewer;
-    if (!r.briefSent) return briefOutsideReviewer(this.ports, a, r);
+    if (!r.briefSent) return briefOutsideReviewer(this.ports, a, r, nowMs);
     if (!sessions.idle(r.sessionId)) {
       r.idleSinceMs = null;
       return;
@@ -210,6 +220,34 @@ export class RunDriver {
         cause: "reviewer_stalled",
         detail: "Two reviewers stopped without a verdict: a person reviews it",
       };
+    }
+  }
+
+  /**
+   * The pull request now targets `base`: its details, stage 0, the verdict and its findings were
+   * for the old comparison. They are dropped, the reviewer is stopped (a late verdict is then
+   * refused: it isn't the run's reviewer), and the next pass reads, checks and reviews again.
+   * The audit stays: it judged the head's own commit, which didn't change.
+   */
+  private async rebased(a: ActiveRun, base: string): Promise<void> {
+    this.ports.log(
+      `verification: #${a.run.prNumber} now targets ${base}: its checks and review start again`,
+    );
+    const r = a.reviewer;
+    a.reviewer = null;
+    a.pr = null;
+    a.stage0Done = false;
+    a.verdict = null;
+    a.findings = [];
+    a.reviewPerson = null;
+    a.stalls = 0;
+    a.failSinceMs = null;
+    if (r) {
+      await this.ports.sessions
+        .stop(r.sessionId)
+        .catch((error: unknown) =>
+          this.ports.log(`verification: stop the reviewer: ${errorMessage(error)}`),
+        );
     }
   }
 

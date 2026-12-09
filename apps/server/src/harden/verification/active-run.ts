@@ -43,6 +43,8 @@ export interface ActiveRun {
      * (`fetchPrHead`) in its sandbox before its brief; `fetched` once that was confirmed.
      */
     fork?: { fetched: boolean };
+    /** When an outside reviewer was started: it must be ready for its brief within a deadline. */
+    startedMs?: number;
   } | null;
   /** Fresh reviewers started after a stall. */
   stalls: number;

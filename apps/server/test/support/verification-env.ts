@@ -120,6 +120,8 @@ export function createVerificationEnv() {
     prRef: null as string | null,
     /** `fetchPrHead` calls: the session and the head it was asked for. */
     fetches: [] as Array<{ sessionId: string; number: number; sha: string }>,
+    /** Messages to sessions are refused while true. */
+    failMessage: false,
   };
   const owner = {
     id: "owner",
@@ -238,6 +240,7 @@ export function createVerificationEnv() {
         return id;
       },
       message: async (sessionId, text) => {
+        if (state.failMessage) throw new Error("the session refused the message");
         state.messages.push({ sessionId, text });
       },
       stop: async (sessionId) => {

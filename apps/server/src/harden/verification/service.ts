@@ -56,6 +56,10 @@ export class VerificationService {
     { head: string | null; kind: string; at: number }
   >();
   private readonly considering = new Set<string>();
+  /** The reset in flight (`startNew`), shared by every request made while it runs. */
+  private resetting: Promise<VerificationStartNewResult> | null = null;
+  /** Bumped by each new record: a write begun before it is dropped. */
+  private generation = 0;
 
   constructor(
     private readonly ports: VerificationPorts,
@@ -76,6 +80,7 @@ export class VerificationService {
         if (state === "error") this.considered.delete(`${a.run.projectId}:${a.run.prNumber}`);
       },
       (id) => this.modeActive(id),
+      (projectId, number) => mergedAfterEnd(ports, this.db, this.recorder, projectId, number),
     );
     this.driver = new RunDriver(
       ports,
@@ -153,9 +158,21 @@ export class VerificationService {
    * records nothing and a reviewer whose start is pending is stopped when it returns) and its
    * reviewer stopped. Then the old file is set aside and its lessons carried over.
    */
-  async startNew(): Promise<VerificationStartNewResult> {
+  startNew(): Promise<VerificationStartNewResult> {
+    // One at a time, whole: a second request while one runs shares it, so nothing reopens
+    // admission (or swaps the file again) before the reset that owns it has finished.
+    this.resetting ??= this.resetRecord().finally(() => {
+      this.resetting = null;
+    });
+    return this.resetting;
+  }
+
+  private async resetRecord(): Promise<VerificationStartNewResult> {
     await this.admission.drain();
     try {
+      // Work begun against the old record (a verdict waiting on GitHub) checks this before it
+      // writes, so nothing of a retired run lands in the new file.
+      this.generation += 1;
       const runs = [...this.active.values()];
       this.active.clear();
       this.considered.clear();
@@ -335,12 +352,15 @@ export class VerificationService {
     a.findings = this.db
       .findings({ projectId: a.run.projectId, prNumber: a.run.prNumber })
       .filter((f) => f.runId === a.run.id);
+    const generation = this.generation;
     const note = await keepLessons(
       this.ports,
       this.recorder,
       a,
       lessons,
       findings.flatMap((f) => (f.path ? [f.path] : [])),
+      // Asked after GitHub's answers, right before the write: a new record started meanwhile.
+      () => this.generation === generation,
     );
     void this.driver.step(a);
     return {

@@ -83,6 +83,8 @@ export async function keepLessons(
   a: ActiveRun,
   lessons: VerificationReviewSubmission["lessons"],
   paths: string[],
+  /** False once a new record was started after the verdict came: its lessons aren't written. */
+  sameRecord: () => boolean = () => true,
 ): Promise<string> {
   if (lessons.length === 0) return "";
   if (a.outside) return " Lessons from an outside pull request aren't kept.";
@@ -96,6 +98,7 @@ export async function keepLessons(
   } catch {
     return " Lessons weren't kept: GitHub couldn't say who commented.";
   }
+  if (!sameRecord()) return " Lessons weren't kept: a new record was started meanwhile.";
   recorder.lessons(a.run, lessons, areaOf(paths), a.run.reviewerUsed?.provider ?? null);
   return "";
 }

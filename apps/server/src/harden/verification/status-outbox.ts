@@ -15,17 +15,26 @@ interface Undelivered {
   state: StatusState;
   text: string;
   tries: number;
+  /** Order of the posts: a later post of the same run replaces an earlier one, never the reverse. */
+  seq: number;
 }
 
 /**
  * The `CodeHarden verification` commit status, delivered until GitHub takes it
  * (`docs/codeharden-verification-mode.md`, "The commit status"). A write that fails is kept, one
  * per run (a later state replaces an earlier one), and tried again on each tick while its run is
- * still the newest run of its pull request; a newer run's status is never overwritten. Kept in
- * memory: after a restart a run that was still running posts its own status again.
+ * still the newest run of its pull request. Writes to one commit go one at a time, in the order
+ * they were made, so an older write can't land after a newer one; a retry removes only the entry
+ * it sent, so a newer state queued meanwhile stays; and when the record can't say which run is
+ * newest, the entry is kept for a later tick. Kept in memory: after a restart a run that was
+ * still running posts its own status again.
  */
 export class StatusOutbox {
   private readonly undelivered = new Map<string, Undelivered>();
+  private readonly lanes = new Map<string, Promise<unknown>>();
+  /** The newest post of each run: an older one is never sent after it (a few bytes per run). */
+  private readonly latest = new Map<string, number>();
+  private seq = 0;
 
   constructor(
     private readonly ports: VerificationPorts,
@@ -37,6 +46,7 @@ export class StatusOutbox {
     state: StatusState,
     text: string,
   ): Promise<void> {
+    this.seq += 1;
     const entry: Undelivered = {
       projectId: run.projectId,
       prNumber: run.prNumber,
@@ -45,22 +55,32 @@ export class StatusOutbox {
       state,
       text,
       tries: 0,
+      seq: this.seq,
     };
-    this.undelivered.delete(run.id);
-    if (!(await this.send(entry))) this.undelivered.set(run.id, entry);
+    this.latest.set(run.id, entry.seq);
+    // A newer post supersedes whatever of this run is still waiting.
+    if ((this.undelivered.get(run.id)?.seq ?? 0) < entry.seq) this.undelivered.delete(run.id);
+    if (await this.send(entry)) return;
+    const queued = this.undelivered.get(run.id);
+    if (!queued || queued.seq < entry.seq) this.undelivered.set(run.id, entry);
   }
 
-  /** Try every undelivered status once more; one whose run isn't the newest is dropped. */
+  /** Try every undelivered status once more; one whose run is known not to be the newest is dropped. */
   async retry(): Promise<void> {
-    for (const [runId, entry] of [...this.undelivered]) {
-      if (!this.isNewest(entry)) {
-        this.undelivered.delete(runId);
+    for (const entry of [...this.undelivered.values()]) {
+      // Replaced or delivered while an earlier entry was being sent.
+      if (this.undelivered.get(entry.runId) !== entry) continue;
+      const newest = this.isNewest(entry);
+      // The record couldn't say: kept, and asked again next tick.
+      if (newest === null) continue;
+      if (!newest) {
+        this.removeIfSame(entry);
         continue;
       }
       entry.tries += 1;
-      if (await this.send(entry)) this.undelivered.delete(runId);
+      if (await this.send(entry)) this.removeIfSame(entry);
       else if (entry.tries >= STATUS_RETRIES) {
-        this.undelivered.delete(runId);
+        this.removeIfSame(entry);
         this.ports.log(`verification: gave up the status on ${entry.sha.slice(0, 7)}`);
       }
     }
@@ -71,16 +91,35 @@ export class StatusOutbox {
     return this.undelivered.size;
   }
 
-  private isNewest(entry: Undelivered): boolean {
+  private removeIfSame(entry: Undelivered): void {
+    if (this.undelivered.get(entry.runId) === entry) this.undelivered.delete(entry.runId);
+  }
+
+  /** True or false from the record; null when the record can't be read now. */
+  private isNewest(entry: Undelivered): boolean | null {
     try {
       const runs = this.db.runs({ projectId: entry.projectId, prNumber: entry.prNumber });
       return runs.at(-1)?.id === entry.runId;
     } catch {
-      return false;
+      return null;
     }
   }
 
-  private async send(entry: Undelivered): Promise<boolean> {
+  /** One write, after every earlier write to the same commit has ended. */
+  private send(entry: Undelivered): Promise<boolean> {
+    const lane = `${entry.projectId}:${entry.sha}`;
+    const before = this.lanes.get(lane) ?? Promise.resolve();
+    const mine = before.then(() => this.write(entry));
+    this.lanes.set(lane, mine);
+    void mine.then(() => {
+      if (this.lanes.get(lane) === mine) this.lanes.delete(lane);
+    });
+    return mine;
+  }
+
+  private async write(entry: Undelivered): Promise<boolean> {
+    // A newer post of this run was made while this one waited its turn: this one isn't sent.
+    if ((this.latest.get(entry.runId) ?? 0) > entry.seq) return true;
     try {
       await this.ports.github.postStatus(entry.projectId, entry.sha, entry.state, entry.text);
       return true;

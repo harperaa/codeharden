@@ -21,10 +21,15 @@ const view = (over: Partial<VerificationModeView> = {}): VerificationModeView =>
 
 function clientWith(first: VerificationModeView) {
   const client = createMockClient();
-  const set = vi.fn(async (_id: string, mode: boolean) => view({ mode, active: mode }));
+  // Remembers what was set, as the server does: a refetch after a switch reads the new state.
+  let current = first;
+  const set = vi.fn(async (_id: string, mode: boolean) => {
+    current = view({ ...current, mode, active: mode && current.blocked === null });
+    return current;
+  });
   const dashboard = {
     ...client.dashboard,
-    verificationMode: async () => first,
+    verificationMode: async () => current,
     setVerificationMode: set,
   };
   return { client: { ...client, dashboard } as CodeDenClient, set };
@@ -68,6 +73,16 @@ describe("Verification mode switch", () => {
     fireEvent.click(sw);
     await waitFor(() => expect(set).toHaveBeenCalledWith("p1", false));
     expect(set).not.toHaveBeenCalledWith("p1", true);
+  });
+
+  it("marks the project's answer stale for every autonomy after a switch", async () => {
+    const { client, set } = clientWith(view());
+    const { queryClient } = renderWithClient(<VerificationModeSwitch projectId="p1" />, client);
+    const other = ["harden-verification-mode", "p1", "dark_factory"];
+    queryClient.setQueryData(other, view());
+    fireEvent.click(await screen.findByTestId("verification-mode-switch"));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("p1", true));
+    await waitFor(() => expect(queryClient.getQueryState(other)?.isInvalidated).toBe(true));
   });
 
   it("asks the server again when the project's autonomy changes in the live snapshot", async () => {

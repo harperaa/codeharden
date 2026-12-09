@@ -115,6 +115,9 @@ export class Admission {
     for (const old of this.activeOn(project.id, read.number)) {
       await end.finish(old, "superseded", "a new head was pushed", []);
     }
+    // Stopping the old reviewer is awaited: the mode (or a new record) may have changed meanwhile.
+    if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };
+    if (this.resetting) return { kind: "not_started", why: "a new record is being started" };
     const run = recorder.startRun({
       projectId: project.id,
       origin: "verification",

@@ -180,13 +180,44 @@ describe("verification mode", () => {
     await env.service.consider("p1", 7);
     await env.settle();
     env.state.pr.state = "merged";
+    const merge = {
+      title: "Add a feature",
+      body: "",
+      mergeSha: "c".repeat(40),
+      baseBranch: "main",
+    };
+    env.state.merged.set(7, { ...merge, headSha: SHA_A });
     await env.settle();
     expect(lastRun()?.state).toBe("abandoned");
     const overrides = env.service.db.records({ kinds: ["override.recorded"] });
-    expect(overrides[0]?.payload).toMatchObject({ kind: "merged_unverified", prNumber: 7 });
+    expect(overrides).toHaveLength(1);
+    expect(overrides[0]?.payload).toMatchObject({
+      kind: "merged_unverified",
+      prNumber: 7,
+      headSha: SHA_A,
+    });
     expect((overrides[0]?.payload as { checks?: string[] } | undefined)?.checks).toContain(
       "review",
     );
+  });
+
+  it("records a merge mid-run on the head that merged, not the run's own", async () => {
+    modeOn();
+    await env.service.consider("p1", 7);
+    await env.settle();
+    // Head B was pushed and merged before the run saw the push.
+    env.state.pr.state = "merged";
+    const merge = {
+      title: "Add a feature",
+      body: "",
+      mergeSha: "c".repeat(40),
+      baseBranch: "main",
+    };
+    env.state.merged.set(7, { ...merge, headSha: SHA_B });
+    await env.settle();
+    const overrides = env.service.db.records({ kinds: ["override.recorded"] });
+    expect(overrides).toHaveLength(1);
+    expect(overrides[0]?.payload).toMatchObject({ kind: "merged_unverified", headSha: SHA_B });
   });
 
   it("nudges a stalled reviewer, starts a fresh one, and asks a person after two", async () => {

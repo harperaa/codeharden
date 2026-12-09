@@ -203,7 +203,12 @@ export const VerificationFixRound = z.object({
   fixer: VerificationFixer,
   startedAt: Timestamp,
   finishedAt: Timestamp.nullable(),
-  outcome: z.enum(["pushed", "no_change", "gave_up", "stopped"]).nullable(),
+  /**
+   * How the round ended. `not_sent`: the owning session refused its message, so the round was
+   * released and doesn't count against `maxFixAttempts` (a fixer that fails to start records no
+   * round at all).
+   */
+  outcome: z.enum(["pushed", "no_change", "gave_up", "stopped", "not_sent"]).nullable(),
   newHead: z.string().min(1).nullable(),
   turnedGreen: z.array(VerificationCheckName),
   costUsd: z.number().nonnegative().nullable(),

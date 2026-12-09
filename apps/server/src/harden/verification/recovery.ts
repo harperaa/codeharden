@@ -6,6 +6,9 @@ import { latestPerCheck, type VerificationRecordDb } from "./record-db";
 import type { RunEnd } from "./run-end";
 import type { VerificationSettingsStore } from "./settings";
 
+/** Session statuses that can't take a reviewer's work again. */
+const ENDED = new Set(["completed", "failed", "stopped"]);
+
 /** Why an outside run ends after a restart instead of going on. */
 export const OUTSIDE_NOT_RESUMED =
   "the app restarted during an outside pull request's verification; it isn't resumed, ask for it again";
@@ -50,12 +53,19 @@ export async function resumeRuns(ctx: {
       await ctx.end.finish(a, "error", OUTSIDE_NOT_RESUMED, []);
       continue;
     }
-    if (reviewer) {
+    // Only a reviewer that can still work is picked up again; one that had stopped (a stall
+    // replaced, a failed start) leaves the run without one, and the next pass starts a new one.
+    if (reviewer && !reviewer.archivedAt && !ENDED.has(reviewer.status)) {
       a.reviewer = { sessionId: reviewer.id, briefSent: true, idleSinceMs: null, nudged: false };
       a.run.reviewerUsed ??= { provider: reviewer.provider, model: reviewer.model, effort: null };
     }
     // Each check's last recorded result, so an unchanged one isn't recorded again.
     for (const c of latestPerCheck(db.checks({ runId: run.id }))) a.recorded.set(c.check, c.state);
+    // The findings the reviewer had recorded, so a fix round still carries them; the verdict
+    // itself was in memory and isn't taken as given.
+    a.findings = db
+      .findings({ projectId: run.projectId, prNumber: run.prNumber })
+      .filter((f) => f.runId === run.id);
     ctx.active.set(run.id, a);
   }
 }

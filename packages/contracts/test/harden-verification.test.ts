@@ -169,6 +169,8 @@ describe("verification records", () => {
     expect(roundTrip(VerificationRun, run)).toEqual(run);
     expect(roundTrip(VerificationCheckResult, check)).toEqual(check);
     expect(roundTrip(VerificationFixRound, fix)).toEqual(fix);
+    const released = { ...fix, outcome: "not_sent" as const };
+    expect(roundTrip(VerificationFixRound, released)).toEqual(released);
     expect(roundTrip(VerificationOverride, override)).toEqual(override);
     expect(roundTrip(VerificationEscape, escapeRow)).toEqual(escapeRow);
     expect(roundTrip(VerificationLesson, lesson)).toEqual(lesson);
