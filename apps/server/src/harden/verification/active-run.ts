@@ -38,6 +38,11 @@ export interface ActiveRun {
     briefSent: boolean;
     idleSinceMs: number | null;
     nudged: boolean;
+    /**
+     * The head is in a fork: the reviewer started on the base branch and is moved onto the head
+     * (`fetchPrHead`) in its sandbox before its brief; `fetched` once that was confirmed.
+     */
+    fork?: { fetched: boolean };
   } | null;
   /** Fresh reviewers started after a stall. */
   stalls: number;

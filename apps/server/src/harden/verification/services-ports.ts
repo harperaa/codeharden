@@ -3,6 +3,7 @@ import type { AppServices } from "../../services/container";
 import { raiseInbox, visionOf } from "../../services/factory/context";
 import { runAudit } from "../../services/factory/outcomes";
 import { pickReviewer } from "../../services/factory/reviewer-choice";
+import { githubCloneUrl } from "../../services/git-broker";
 import { syncRuleStatus } from "../dashboard/services-deps";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
@@ -191,6 +192,25 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           .request({ name: "git.branches", cwd }, 30_000);
         return (
           branches.branches.find((b) => !b.remote && b.name === session.branch)?.commit ?? null
+        );
+      },
+      fetchPrHead: async (session, number, sha) => {
+        const cwd = session.worktreePath ?? session.cwd;
+        if (!cwd || !session.branch || !session.projectId) {
+          return { commit: null, checkedOut: false, detail: "the reviewer has no checkout yet" };
+        }
+        // The base repository's own URL, from the server's record: never one a pull request names.
+        const { owner, repo: name } = repo(session.projectId);
+        return s.runners.forSession(session.id).request(
+          {
+            name: "harden.git.fetchPr",
+            cwd,
+            url: githubCloneUrl(owner, name),
+            number,
+            sha,
+            branch: session.branch,
+          },
+          11 * 60_000,
         );
       },
       isAncestor: async (session, sha, tip) => {

@@ -227,9 +227,37 @@ describe("computeCi", () => {
       failed: ["lint"],
       person: { cause: "ci_not_started" },
     });
-    // While something still runs, a failure is a failure now (the rest reports on the next head).
-    const running = { ...failing, runs: [run("lint", "failure"), run("x", null, "in_progress")] };
-    expect(computeCi(running).state).toBe("failure");
+    // An unrelated check still running doesn't hide the missing listed one.
+    const unrelated = { ...failing, runs: [run("lint", "failure"), run("x", null, "in_progress")] };
+    expect(computeCi({ ...unrelated, nowMs: 400_000 })).toMatchObject({
+      state: "pending",
+      person: { cause: "ci_not_started" },
+    });
+    // The listed check itself under way has started: a failure is a failure now.
+    const started = { ...failing, runs: [run("lint", "failure"), run("test", null, "queued")] };
+    expect(computeCi(started).state).toBe("failure");
+  });
+
+  it("lets a missing listed check decide the pending reason over an unrelated running one", () => {
+    const input = {
+      ...base,
+      listed: ["test", "build"],
+      runs: [run("test", "success"), run("deploy-preview", null, "in_progress")],
+      statuses: [{ context: "external", state: "pending" }],
+    };
+    const now = computeCi(input);
+    expect(now).toMatchObject({ state: "pending", person: null });
+    expect(now.pendingWhy).toMatch(/^Listed CI checks didn't report on this head: build/);
+    expect(now.pendingWhy).toContain("other checks still running");
+    // After the grace it goes to a person as not started, never as CI still running.
+    const later = computeCi({ ...input, nowMs: 400_000 });
+    expect(later.person).toMatchObject({ cause: "ci_not_started" });
+    expect(later.person?.detail).toContain("build");
+    // Long past the pending minutes too: the missing check still decides.
+    expect(computeCi({ ...input, nowMs: 31 * 60_000 }).person?.cause).toBe("ci_not_started");
+    // Once the listed check runs, the running state is CI running again.
+    const running = { ...input, runs: [...input.runs, run("build", null, "in_progress")] };
+    expect(computeCi(running).pendingWhy).toBe("CI is running");
   });
 
   it("counts only GitHub Actions runs for names filled from merged pull requests", () => {

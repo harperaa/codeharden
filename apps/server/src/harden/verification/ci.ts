@@ -109,23 +109,54 @@ function reportOf(i: CiInput, name: string): "passed" | "failed" | "skipped" | "
   return "missing";
 }
 
+/** Whether a check run of this listed name is queued or running on the head. */
+function startedListed(i: CiInput, name: string): boolean {
+  const actionsOnly = i.listedSource === "merged_prs";
+  return (
+    i.runs.some(
+      (r) =>
+        r.name === name && r.status !== "completed" && (!actionsOnly || r.app === "github-actions"),
+    ) ||
+    (!actionsOnly && i.statuses.some((s) => s.context === name && s.state === "pending"))
+  );
+}
+
+/**
+ * Listed checks with no report and no run under way on the head. A missing one decides CI's
+ * pending reason and its escalation (`ci_not_started` after the grace); anything else still
+ * running, listed or not, may only add to the detail, never replace it.
+ */
+function missingListed(i: CiInput, listed: readonly string[], failed: string[]): CiResult | null {
+  const missing = listed.filter((n) => reportOf(i, n) === "missing" && !startedListed(i, n));
+  if (missing.length === 0) return null;
+  const also = [
+    ...(failed.length > 0 ? [`failing: ${failed.join(", ")}`] : []),
+    ...(pending(i) ? ["other checks still running"] : []),
+  ];
+  const detail = `Listed CI checks didn't report on this head: ${missing.join(", ")}${also.length ? ` (${also.join("; ")})` : ""}`;
+  return {
+    state: "pending",
+    failed,
+    pendingWhy: detail,
+    person: i.nowMs - i.firstSeenMs >= i.graceMs ? { cause: "ci_not_started", detail } : null,
+  };
+}
+
 export function computeCi(i: CiInput): CiResult {
   const failed = failures(i);
   const waited = i.nowMs - i.firstSeenMs;
   const listed = i.listed ?? [];
   if (failed.length > 0) {
-    // A failure beside a listed check that never reported (and nothing still running) waits for
-    // it like any missing check, then asks a person (`ci_not_started`): a fix round now would
-    // leave the missing check unreported.
-    const missing = pending(i) ? [] : listed.filter((name) => reportOf(i, name) === "missing");
-    if (missing.length === 0) return { state: "failure", failed, person: null, pendingWhy: null };
-    const detail = `Listed CI checks didn't report on this head: ${missing.join(", ")} (failing: ${failed.join(", ")})`;
-    return {
-      state: "pending",
-      failed,
-      pendingWhy: detail,
-      person: waited >= i.graceMs ? { cause: "ci_not_started", detail } : null,
-    };
+    // A failure beside a listed check that never reported waits for it like any missing check,
+    // then asks a person (`ci_not_started`): a fix round now would leave it unreported.
+    return (
+      missingListed(i, listed, failed) ?? {
+        state: "failure",
+        failed,
+        person: null,
+        pendingWhy: null,
+      }
+    );
   }
   if (listed.length === 0) {
     const detail = "CI checks not confirmed: confirm the project's CI check names first";
@@ -136,6 +167,8 @@ export function computeCi(i: CiInput): CiResult {
       person: waited >= i.graceMs ? { cause: "ci_unconfirmed", detail } : null,
     };
   }
+  const absent = missingListed(i, listed, failed);
+  if (absent) return absent;
   if (pending(i)) {
     const stuck = waited >= i.pendingMinutes * 60_000;
     return {
@@ -147,20 +180,8 @@ export function computeCi(i: CiInput): CiResult {
         : null,
     };
   }
-  const reports = listed.map((name) => ({ name, report: reportOf(i, name) }));
-  const passed = reports.filter((r) => r.report === "passed");
-  const missing = reports.filter((r) => r.report === "missing").map((r) => r.name);
-  // A listed check that hasn't reported keeps CI pending, whatever the others did (all missing,
-  // or missing beside skipped ones), and asks a person once the grace is over.
-  if (missing.length > 0) {
-    const detail = `Listed CI checks didn't report on this head: ${missing.join(", ")}`;
-    return {
-      state: "pending",
-      failed,
-      pendingWhy: detail,
-      person: waited >= i.graceMs ? { cause: "ci_not_started", detail } : null,
-    };
-  }
+  // Nothing runs and no listed check is missing (`missingListed` above): every one reported.
+  const passed = listed.filter((name) => reportOf(i, name) === "passed");
   // Every listed check reported, and every one was skipped: no CI ran (the factory's `none`).
   if (passed.length === 0) return { state: "none", failed, person: null, pendingWhy: null };
   return { state: "success", failed, person: null, pendingWhy: null };

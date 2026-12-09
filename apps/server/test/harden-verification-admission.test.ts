@@ -185,13 +185,49 @@ describe("the reviewer", () => {
     expect(lastRun()).toMatchObject({ state: "passed", reviewerUsed: { provider: "codex" } });
   });
 
-  it("sends a fork's head to a person: no reviewer can check it out by its commit", async () => {
+  it("reviews a fork's head in the sandbox, fetched from the pull request's ref", async () => {
     env.state.sandbox = "docker";
     env.state.linked = false;
     env.state.pr.headRepo = "someone/p1-fork";
     await env.service.request("p1", 7, "pm-1");
     await env.settle();
-    expect(env.state.started).toEqual([]);
+    // Started idle and read-only in the sandbox, on the base branch: the base repository's
+    // branches don't hold a fork's commit.
+    expect(env.state.started[0]).toMatchObject({
+      kind: "review",
+      sandbox: "docker",
+      brief: null,
+      baseRef: "origin/main",
+    });
+    const id = env.reviewer();
+    // Not fetched, not briefed until its place reads as a sandbox.
+    await env.settle();
+    expect(env.state.fetches).toEqual([]);
+    env.state.place.set(id, "sandbox");
+    env.state.tips.set(id, "d".repeat(40));
+    await env.settle();
+    expect(env.state.fetches).toEqual([{ sessionId: id, number: 7, sha: SHA_A }]);
+    const briefs = env.state.messages.filter((m) => m.sessionId === id);
+    expect(briefs).toHaveLength(1);
+    expect(env.state.stopped).not.toContain(id);
+    await env.service.submitReview(id, APPROVE);
+    await env.settle();
+    expect(lastRun()?.state).toBe("passed");
+  });
+
+  it("sends a fork's head to a person when the pull request's ref isn't the run's head", async () => {
+    env.state.sandbox = "docker";
+    env.state.linked = false;
+    env.state.pr.headRepo = "someone/p1-fork";
+    env.state.prRef = SHA_B;
+    await env.service.request("p1", 7, "pm-1");
+    await env.settle();
+    const id = env.reviewer();
+    env.state.place.set(id, "sandbox");
+    await env.settle();
+    expect(env.state.fetches).toHaveLength(1);
+    expect(env.state.messages.filter((m) => m.sessionId === id)).toEqual([]);
+    expect(env.state.stopped).toContain(id);
     expect(lastRun()?.state).toBe("needs_person");
     const review = env.service.db
       .checks({ runId: lastRun()?.id })

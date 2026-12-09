@@ -75,7 +75,9 @@ export interface StartSpec {
   headBranch: string;
   /**
    * Where its checkout starts: a reviewer's is the run's exact head commit (git refuses one it
-   * can't find, so a reviewer never reads other code); a fixer's is `origin/<head branch>`.
+   * can't find, so a reviewer never reads other code), except a fork's head, which the base
+   * repository's branches don't hold: that reviewer starts on `origin/<base branch>`, idle, and
+   * is moved onto the head with `fetchPrHead` before any brief; a fixer's is `origin/<head branch>`.
    */
   baseRef: string;
   provider: string;
@@ -98,6 +100,16 @@ export interface VerificationSessions {
    * as its runner reports it; null when it can't be read (yet).
    */
   branchTip(session: Session): Promise<string | null>;
+  /**
+   * A fork's pull request head, in a sandboxed reviewer's clone: its runner fetches the base
+   * repository's `refs/pull/<number>/head` and moves the reviewer's branch onto it only when it
+   * is `sha` (`harden.git.fetchPr`). `commit` is what the ref read as; null when not fetched.
+   */
+  fetchPrHead(
+    session: Session,
+    number: number,
+    sha: string,
+  ): Promise<{ commit: string | null; checkedOut: boolean; detail: string | null }>;
   /** On this computer: whether `sha` is an ancestor of `tip` in the project's repository. */
   isAncestor(session: Session, sha: string, tip: string): Promise<boolean>;
   /** Where the session runs, from the fork's placement record: a sandbox, here, or unknown. */

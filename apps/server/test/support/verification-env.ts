@@ -116,6 +116,10 @@ export function createVerificationEnv() {
     detailsCalls: 0,
     /** The head `details` describes; defaults to the pull request's. */
     detailsHead: null as string | null,
+    /** What `refs/pull/<n>/head` reads as in a sandbox clone; defaults to the pull request's head. */
+    prRef: null as string | null,
+    /** `fetchPrHead` calls: the session and the head it was asked for. */
+    fetches: [] as Array<{ sessionId: string; number: number; sha: string }>,
   };
   const owner = {
     id: "owner",
@@ -193,6 +197,14 @@ export function createVerificationEnv() {
       linked: () => (state.linked ? owner : null),
       branchTip: async (session) =>
         state.tips.has(session.id) ? (state.tips.get(session.id) ?? null) : state.pr.headSha,
+      fetchPrHead: async (session, number, sha) => {
+        state.fetches.push({ sessionId: session.id, number, sha });
+        const commit = state.prRef ?? state.pr.headSha;
+        if (commit !== sha) return { commit, checkedOut: false, detail: "another head" };
+        // The reviewer's branch now points at the fetched head.
+        state.tips.set(session.id, sha);
+        return { commit, checkedOut: true, detail: null };
+      },
       isAncestor: async () => false,
       place: (id) => state.place.get(id) ?? "unknown",
       sandboxFor: () => state.sandbox,
@@ -218,6 +230,8 @@ export function createVerificationEnv() {
           startedBy: { kind: "pm", id: "harden-verification" },
           workKey: `${prefix}${spec.runId}`,
           autonomy: spec.sandbox ? "read_only" : "auto",
+          cwd: `/ws/${id}`,
+          branch: `codeden/verify-${id}`,
         } as unknown as Session);
         // A new session is at work on its brief until a test says it went idle.
         state.busy.add(id);

@@ -32,18 +32,15 @@ export async function startReviewer(
     a.run = { ...a.run, reviewerUsed: used };
     a.reviewerWait = null;
   }
-  if (read.headRepo !== ports.github.repo(a.run.projectId).fullName) {
-    // The head lives in another repository: the project's clone has no ref for it, and fetching
-    // a fork's commit into a sandbox is phase 2b's outside review tooling.
-    a.reviewPerson = {
-      cause: "no_safe_place",
-      detail:
-        "The head is in another repository (a fork), which a reviewer can't check out by its commit yet: a person reviews it",
-    };
-    return;
-  }
-  const sandbox = a.outside ? sessions.sandboxFor(a.run.projectId) : null;
-  if (a.outside && !sandbox) {
+  // A head in another repository (a fork) is outside whatever else is true, and the base
+  // repository's branches don't hold it: its reviewer starts on the base branch in a sandbox and
+  // is moved onto the head there (`refs/pull/<n>/head`) before its brief.
+  // (GitHub's names ignore case; a head whose fork was deleted has no repository and is one too.)
+  const fork =
+    read.headRepo?.toLowerCase() !== ports.github.repo(a.run.projectId).fullName.toLowerCase();
+  const outside = a.outside || fork;
+  const sandbox = outside ? sessions.sandboxFor(a.run.projectId) : null;
+  if (outside && !sandbox) {
     a.reviewPerson = {
       cause: "no_safe_place",
       detail:
@@ -59,12 +56,12 @@ export async function startReviewer(
     prNumber: a.run.prNumber,
     headBranch: pr.headBranch,
     // The exact commit: git refuses a start point it can't find, so the reviewer reads the head
-    // or doesn't start (the step fails and is tried again).
-    baseRef: a.run.headSha,
+    // or doesn't start (the step fails and is tried again). A fork's starts on the base branch.
+    baseRef: fork ? `origin/${a.baseBranch}` : a.run.headSha,
     provider: used.provider,
     model: used.model,
     title: `Verify #${a.run.prNumber}: ${pr.title}`.slice(0, 200),
-    brief: a.outside
+    brief: outside
       ? null
       : reviewerBrief({
           ...pr,
@@ -83,7 +80,15 @@ export async function startReviewer(
       );
     return;
   }
-  a.reviewer = { sessionId: id, briefSent: !a.outside, idleSinceMs: null, nudged: false };
+  // Already so: a fork's head is never owned (`rules.ts`); kept in step all the same.
+  a.outside = outside;
+  a.reviewer = {
+    sessionId: id,
+    briefSent: !outside,
+    idleSinceMs: null,
+    nudged: false,
+    ...(fork ? { fork: { fetched: false } } : {}),
+  };
 }
 
 /**
@@ -109,6 +114,26 @@ export async function briefOutsideReviewer(
   }
   if (place !== "sandbox") return;
   const session = sessions.get(r.sessionId);
+  if (r.fork && !r.fork.fetched) {
+    // Its clone isn't ready yet: the fetch and the brief wait.
+    if (!session || !(session.worktreePath ?? session.cwd) || !session.branch) return;
+    const got = await sessions
+      .fetchPrHead(session, a.run.prNumber, a.run.headSha)
+      .catch((error: unknown) => ({
+        commit: null,
+        checkedOut: false,
+        detail: errorMessage(error),
+      }));
+    if (!got.checkedOut || got.commit !== a.run.headSha) {
+      const at = got.commit
+        ? `is at ${got.commit.slice(0, 7)}`
+        : `couldn't be fetched (${got.detail ?? "no detail"})`;
+      return stopFor(
+        `The fork's pull request head ${at}, not the run's head ${a.run.headSha.slice(0, 7)}, so the reviewer was stopped: a person reviews it`,
+      );
+    }
+    r.fork.fetched = true;
+  }
   const tip = session ? await sessions.branchTip(session).catch(() => null) : null;
   // Its checkout isn't ready (or can't be read) yet: the brief waits.
   if (tip === null) return;
