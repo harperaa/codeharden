@@ -40,7 +40,7 @@ This table is the single place for the status of planned work; the sections belo
 | Check the published npm package after a publish | 1 | 1 | in progress | #105 |
 | `setup-fork.sh` reports whether the required checks are set on the working branch | 4 | 1 | in progress | #106 |
 | CI fails when a classifier change loosens a verdict against the base branch | 6 | 1 | in progress | #107 |
-| Docs guard: fail on text that describes removed behaviour | 5 | 2 | approved | #108 |
+| Docs guard: fails on text that describes removed behaviour (`scripts/harden/removed-behaviour-docs.test.mjs`, see [principle 5](#5-every-correction-becomes-a-check)) | 5 | 2 | done | #108 |
 | One script for the mechanical steps of the sync reviews | 6 | 2 | approved | #109 |
 | Start-and-quit check for the Windows and Linux installers | 2 | 2 | approved | #110 |
 | Scheduled end-to-end run on the working branch | 2 | 2 | approved | #111 |
@@ -217,6 +217,7 @@ All of these run inside `pnpm test`, so in CI on every pull request into `harden
 **Upstream syncs**
 
 - The drift guard, `scripts/harden/upstream-drift.test.mjs`: fails when upstream's identity values come back outside its `ALLOWED` list, when a file in `CALL_SITES` no longer reads the fork's symbol, or when the README loses its credit or names upstream outside `README_ALLOWED`.
+- The docs guard, `scripts/harden/removed-behaviour-docs.test.mjs`: fails when a doc (`docs/`, `README.md`, `AGENTS.md`, the sync reviews' prompts) or a comment in the fork's scripts and contracts describes behaviour in its `REMOVED` list (the automatic merge of syncs, a wait after the approval, a workflow that releases after a sync, upstream's `release.yml` as the release path), with the file, the line and what replaced it. A pull request that removes behaviour adds it to the list. It is part of `pnpm test`, so a pull request that changes documentation only doesn't run it; the next one that changes code does.
 - Prompt-pinning tests for the two sync reviews (`apps/server/test/harden-sync-automations.test.ts`): the "never" rules, the quarantine rule, step 7, the protected paths as the workflow lists them.
 - The sync scripts' own tests against a stub `gh` (`scripts/harden/sync-cooldown.test.mjs`, `sync-merge.test.mjs`, `sync-mirror.test.mjs`, `sync-waiver.test.mjs`, `upstream-eligible.test.mjs`, `upstream-eligible-readme.test.mjs`).
 
@@ -233,12 +234,11 @@ All of these run inside `pnpm test`, so in CI on every pull request into `harden
 
 ### Not in place
 
-- Some standing rules live only as written instructions, in AGENTS.md or in the reviewers' prompts: that changes to the approval classifier may only add asks, that docs match the code, what a pull request's description must contain.
+- Some standing rules live only as written instructions, in AGENTS.md or in the reviewers' prompts: that changes to the approval classifier may only add asks, that docs match the code (the docs guard above covers only the behaviour it lists), what a pull request's description must contain.
 
 ### Planned
 
 - A CI comparison that fails when a change to the approval classifier loosens a verdict against the base branch. *Tracked in #107.*
-- A small docs guard that fails when a doc describes removed behaviour, starting with the automatic merge of syncs that no longer exists. *Tracked in #108.*
 - Move further AGENTS.md rules into tests as they are corrected. *Proposed, not yet approved.*
 
 ## 6. Code before model calls
