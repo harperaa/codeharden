@@ -92,6 +92,8 @@ export function createVerificationEnv() {
     merged: new Map<number, { title: string; body: string; mergeSha: string }>(),
     tuning: FactoryTuning.parse({}),
     linked: true,
+    /** Session starts fail (the app stopping before a reviewer exists). */
+    failStart: false,
   };
   const owner = {
     id: "owner",
@@ -163,6 +165,7 @@ export function createVerificationEnv() {
       sandboxFor: () => state.sandbox,
       reviewer: () => ({ provider: "codex", model: null, crossProvider: true }),
       start: async (spec) => {
+        if (state.failStart) throw new Error("stopping");
         state.started.push(spec);
         const id = `${spec.kind}-${state.started.length}`;
         const prefix = spec.kind === "review" ? "harden:verify:review:" : "harden:verify:fix:";

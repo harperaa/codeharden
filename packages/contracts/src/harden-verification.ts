@@ -122,6 +122,11 @@ export const VerificationRun = z.object({
   changeClass: VerificationChangeClass.nullable().default(null),
   /** The reviewer it used; null before one started, and on rows stored before phase 2. */
   reviewerUsed: VerificationReviewerUsed.nullable().default(null),
+  /**
+   * An outside pull request (it failed the ownership test): reviewed read-only, only in a
+   * sandbox. Recorded so a restart never resumes it as an ordinary run.
+   */
+  outside: z.boolean().default(false),
   /** The session that opened the pull request and how it was started, when known. */
   prSession: z.object({
     sessionId: Id.nullable(),

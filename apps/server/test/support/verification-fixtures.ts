@@ -30,6 +30,7 @@ export function vRun(over: Partial<VerificationRun> = {}): VerificationRun {
     requestedBy: { kind: "mode" },
     changeClass: null,
     reviewerUsed: null,
+    outside: false,
     prSession: { sessionId: "s1", startedBy: "user" },
     full: true,
     previousRunId: null,

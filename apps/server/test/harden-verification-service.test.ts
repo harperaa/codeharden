@@ -343,11 +343,55 @@ describe("what is recorded", () => {
     await env.settle();
     const id = env.reviewer();
     const service = env.restart();
-    service.resume();
+    await service.resume();
     expect(service.isReviewer(id)).toBe(true);
     expect((await service.submitReview(id, APPROVE)).recorded).toBe(true);
     await env.settle();
     expect(lastRun()?.state).toBe("passed");
     expect(SHA_A).toBe(lastRun()?.headSha);
+  });
+
+  it("records an outside run as outside before any reviewer exists", async () => {
+    env.state.linked = false;
+    env.state.sandbox = "docker";
+    env.state.failStart = true;
+    await env.service.request("p1", 7, "pm-1");
+    await env.settle();
+    expect(lastRun()).toMatchObject({ state: "running", outside: true });
+    expect(env.state.started).toEqual([]);
+  });
+
+  it("never resumes an outside run after a restart that came before its reviewer started", async () => {
+    env.state.linked = false;
+    env.state.sandbox = "docker";
+    env.state.failStart = true;
+    await env.service.request("p1", 7, "pm-1");
+    await env.settle();
+    // The crash window: the run is recorded, no reviewer exists. After the restart, starts work
+    // again and the PR's session would even look like an owner.
+    env.state.failStart = false;
+    env.state.linked = true;
+    const service = env.restart();
+    await service.resume();
+    await env.settle(3);
+    expect(lastRun()?.state).toBe("error");
+    expect(env.state.started).toEqual([]);
+    expect(env.state.messages).toEqual([]);
+    expect(env.state.pm.at(-1)?.sessionId).toBe("pm-1");
+  });
+
+  it("stops an outside run's reviewer on restart instead of resuming it", async () => {
+    env.state.linked = false;
+    env.state.sandbox = "docker";
+    await env.service.request("p1", 7, null);
+    await env.settle();
+    const id = env.reviewer();
+    const service = env.restart();
+    await service.resume();
+    await env.settle(2);
+    expect(env.state.stopped).toContain(id);
+    expect(lastRun()?.state).toBe("error");
+    expect(env.state.messages).toEqual([]);
+    expect((await service.submitReview(id, APPROVE)).recorded).toBe(false);
   });
 });

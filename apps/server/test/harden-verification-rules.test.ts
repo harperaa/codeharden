@@ -189,16 +189,26 @@ describe("computeCi", () => {
     expect(computeCi({ ...pending, nowMs: 31 * 60_000 }).person?.cause).toBe("ci_stuck");
   });
 
-  it("is none when no listed check passed, and asks when one never reported", () => {
+  it("is none only when every listed check reported and was skipped", () => {
     expect(computeCi({ ...base, runs: [run("test", "skipped")], statuses: [] }).state).toBe("none");
-    const two = {
-      ...base,
-      listed: ["test", "build"],
-      runs: [run("test", "success")],
-      statuses: [],
-    };
-    expect(computeCi(two)).toMatchObject({ state: "pending", person: null });
-    expect(computeCi({ ...two, nowMs: 400_000 }).person?.cause).toBe("ci_not_started");
+    const both = { ...base, listed: ["test", "build"], statuses: [] };
+    const skipped = [run("test", "skipped"), run("build", "skipped")];
+    expect(computeCi({ ...both, runs: skipped }).state).toBe("none");
+  });
+
+  it("stays pending while a listed check hasn't reported, then asks a person after the grace", () => {
+    const two = { ...base, listed: ["test", "build"], statuses: [] };
+    // Missing beside a passed one, beside a skipped one, and every listed check missing.
+    for (const runs of [[run("test", "success")], [run("test", "skipped")], []]) {
+      expect(computeCi({ ...two, runs })).toMatchObject({ state: "pending", person: null });
+      expect(computeCi({ ...two, runs, nowMs: 400_000 })).toMatchObject({
+        state: "pending",
+        person: { cause: "ci_not_started" },
+      });
+    }
+    // A check from another app that isn't listed doesn't count as reporting.
+    const other = [{ ...run("test", "success"), name: "deploy" }];
+    expect(computeCi({ ...base, runs: other, statuses: [] }).state).toBe("pending");
   });
 
   it("succeeds when every listed check passed", () => {

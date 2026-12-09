@@ -118,8 +118,8 @@ export function computeCi(i: CiInput): CiResult {
   const reports = listed.map((name) => ({ name, report: reportOf(i, name) }));
   const passed = reports.filter((r) => r.report === "passed");
   const missing = reports.filter((r) => r.report === "missing").map((r) => r.name);
-  // No listed check reported, or every one was skipped: no CI ran (the factory's `none`).
-  if (passed.length === 0) return { state: "none", failed, person: null, pendingWhy: null };
+  // A listed check that hasn't reported keeps CI pending, whatever the others did (all missing,
+  // or missing beside skipped ones), and asks a person once the grace is over.
   if (missing.length > 0) {
     const detail = `Listed CI checks didn't report on this head: ${missing.join(", ")}`;
     return {
@@ -129,6 +129,8 @@ export function computeCi(i: CiInput): CiResult {
       person: waited >= i.graceMs ? { cause: "ci_not_started", detail } : null,
     };
   }
+  // Every listed check reported, and every one was skipped: no CI ran (the factory's `none`).
+  if (passed.length === 0) return { state: "none", failed, person: null, pendingWhy: null };
   return { state: "success", failed, person: null, pendingWhy: null };
 }
 

@@ -42,6 +42,7 @@ const run: VerificationRun = {
   requestedBy: { kind: "pm", sessionId: "pm-1" },
   changeClass: "small",
   reviewerUsed: { provider: "codex", model: null, effort: null },
+  outside: true,
   prSession: { sessionId: null, startedBy: null },
   full: true,
   previousRunId: null,
@@ -177,10 +178,13 @@ describe("verification records", () => {
   it("reads rows stored under phase 1's contract with the new fields' defaults", () => {
     const strip = <T extends object>(v: T, keys: string[]) =>
       Object.fromEntries(Object.entries(v).filter(([k]) => !keys.includes(k)));
-    expect(VerificationRun.parse(strip(run, ["origin", "changeClass", "reviewerUsed"]))).toEqual({
+    expect(
+      VerificationRun.parse(strip(run, ["origin", "changeClass", "reviewerUsed", "outside"])),
+    ).toEqual({
       ...run,
       changeClass: null,
       reviewerUsed: null,
+      outside: false,
     });
     expect(VerificationFixRound.parse(strip(fix, ["origin", "kind"]))).toEqual(fix);
     expect(VerificationLesson.parse(strip(lesson, ["origin", "importedFrom"]))).toEqual(lesson);

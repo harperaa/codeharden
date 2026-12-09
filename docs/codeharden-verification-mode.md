@@ -26,7 +26,7 @@ Each head is verified once. A push starts a new run on the new head, and the run
 ## What one run does
 
 1. **Stage 0, before any model call**: protected paths and size. A failure here goes to a person at once.
-2. **Stage 1**: CI on the head, and the project's audit command when one is set. CI counts only the check names listed for the project, filled once from the GitHub Actions checks of recently merged pull requests. The audit runs in the owning session's checkout on this computer when it holds the head; otherwise it is skipped, with the reason, and the security check is decided by the review.
+2. **Stage 1**: CI on the head, and the project's audit command when one is set. CI counts only the check names listed for the project, filled once from the GitHub Actions checks of recently merged pull requests. CI stays pending while any listed check hasn't reported on the head, and goes to a person (`ci_not_started`) after the factory's start grace; it counts as "no CI" only when every listed check reported and was skipped. The audit runs in the owning session's checkout on this computer when it holds the head; otherwise it is skipped, with the reason, and the security check is decided by the review.
 3. **Stage 2**: an independent reviewer, a session of its own on the provider the factory would choose, which submits its verdict with `verification_submit_review`: the verdict, the criteria, the vision, the tests, security concerns, each problem as a finding with its cause and file, and optionally a few general lessons.
 4. The factory's own rules (`evaluateChecks`) decide the outcome. The status `CodeHarden verification` shows **pending** while it runs, **success** when every check passed, **failure** when a check failed, and stays **pending** when a person is needed.
 
@@ -61,7 +61,7 @@ Every run is recorded from the first one, in `<home>/harden-verification.db`:
 
 ## Known limits
 
-- The reviewer's verdict is held in memory until the run ends. After a restart a running run is picked up again, and its reviewer is asked to submit its verdict again.
+- The reviewer's verdict is held in memory until the run ends. After a restart, a running run of a project's own pull request is picked up again, and its reviewer is asked to submit its verdict again. An outside pull request's run is never resumed: whether or not its reviewer had started (the run records that it is outside from its start), it ends with an error, its reviewer is stopped, and the project manager is told to ask again.
 - The audit is skipped when the head's checkout isn't on this computer.
 - An outside reviewer uses only the project's own sandbox backend.
 - A fix that only edits the description (a missing test-results section) is picked up on the next push or request.

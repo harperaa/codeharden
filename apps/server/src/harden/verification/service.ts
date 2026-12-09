@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import {
   type Project,
   ReviewVerdict,
@@ -9,17 +8,16 @@ import {
   type VerificationStartNewResult,
 } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
-import { isTrustedCommenter } from "../../services/factory/comment-trust";
-import { trustedLogins } from "../../services/factory/trust";
-import { isSyncPr } from "../dashboard/facts";
 import { type ActiveRun, newActive, REVIEW_WORK_KEY_PREFIX } from "./active-run";
-import { ciNamesFromMerged, type HeadChecks } from "./ci";
+import { ciNamesFromMerged } from "./ci";
 import { RunDriver } from "./driver";
+import { isSync, keepLessons, ownershipOf, revertEscape } from "./facts";
 import { startNewRecord } from "./lesson-import";
 import type { PrRead, VerificationPorts } from "./ports";
 import { VerificationRecordDb } from "./record-db";
-import { areaOf, Recorder } from "./recorder";
-import { changeClass, ownership, qualifies } from "./rules";
+import { Recorder } from "./recorder";
+import { resumeRuns } from "./recovery";
+import { changeClass, qualifies } from "./rules";
 import { RunEnd } from "./run-end";
 import { VerificationSettingsStore } from "./settings";
 
@@ -131,40 +129,16 @@ export class VerificationService {
     return startNewRecord(this.db, this.ports.now());
   }
 
-  /** After a restart: every `running` run is picked up again (its reviewer found by work key). */
-  resume(): void {
-    // Opened on first use only (design §6): a home that never verified anything gets no file.
-    if (!existsSync(this.db.file) || this.db.status().state !== "ok") return;
-    for (const run of this.db.runs().filter((r) => r.state === "running")) {
-      const project = this.project(run.projectId);
-      if (!project || this.active.has(run.id)) continue;
-      const owner = run.prSession.sessionId
-        ? this.ports.sessions.get(run.prSession.sessionId)
-        : null;
-      const a = newActive(run, project, this.settings.project(run.projectId), {
-        outside: false,
-        owner,
-        ownerAtHead: false,
-        pmSessionId: run.requestedBy.sessionId ?? null,
-        nowMs: Date.parse(run.startedAt),
-      });
-      const reviewer = this.ports.sessions.byWorkKey(
-        run.projectId,
-        `${REVIEW_WORK_KEY_PREFIX}${run.id}`,
-      );
-      // Its verdict was in memory: an idle reviewer is nudged to submit again. An outside one (it
-      // runs read-only) gets nothing until its place is read again as a sandbox.
-      a.outside = reviewer?.autonomy === "read_only";
-      if (reviewer) {
-        a.reviewer = {
-          sessionId: reviewer.id,
-          briefSent: !a.outside,
-          idleSinceMs: null,
-          nudged: false,
-        };
-      }
-      this.active.set(run.id, a);
-    }
+  /** After a restart (`recovery.ts`): own runs go on; outside runs end and are never resumed. */
+  resume(): Promise<void> {
+    return resumeRuns({
+      ports: this.ports,
+      db: this.db,
+      settings: this.settings,
+      end: this.end,
+      active: this.active,
+      project: (id) => this.project(id),
+    });
   }
 
   /** One pass: every active run takes a step, and mode projects' open pull requests are looked at. */
@@ -187,7 +161,9 @@ export class VerificationService {
           void this.driver.step(a);
       }
     }
-    if (type === "pr.merged") void this.revertEscape(pr.projectId, pr.number);
+    if (type === "pr.merged") {
+      void revertEscape(this.ports, this.db, this.recorder, pr.projectId, pr.number);
+    }
   }
 
   /** Mode on: verify this pull request's head when it qualifies and has no run yet. */
@@ -218,14 +194,14 @@ export class VerificationService {
       }
       const project = this.project(projectId) as Project;
       const head = await gh.headChecks(projectId, read.headSha);
-      const own = await this.ownershipOf(project, read);
+      const own = await ownershipOf(this.ports, project, read);
       const q = qualifies({
         pr: read,
         session: own.session,
         projectId,
         defaultBranch: gh.repo(projectId).defaultBranch,
         factoryItem: this.ports.factoryItem(projectId, number) !== null,
-        sync: this.isSync(read, head),
+        sync: isSync(read, head),
         owned: own.owned,
       });
       this.considered.set(key, { head: read.headSha, kind: q.qualifies ? "run" : q.kind, at: now });
@@ -271,7 +247,7 @@ export class VerificationService {
       };
     if (!read.headSha) return { kind: "refused", text: `#${number} has no head commit yet.` };
     const head = await gh.headChecks(projectId, read.headSha);
-    if (this.isSync(read, head)) {
+    if (isSync(read, head)) {
       return {
         kind: "refused",
         text: `#${number} is an upstream sync: it keeps its own path (the 48-hour quarantine, two reviews and the owner's decision) and is never verified here.`,
@@ -303,7 +279,7 @@ export class VerificationService {
         text: `A verification of #${number} at ${read.headSha.slice(0, 7)} is already running (run ${joined.run.id}); its result comes to you when it ends.`,
       };
     const project = this.project(projectId) as Project;
-    const own = await this.ownershipOf(project, read);
+    const own = await ownershipOf(this.ports, project, read);
     const previous = this.db.runs({ projectId, prNumber: number }).at(-1) ?? null;
     const run = await this.startRun(project, read, {
       trigger: "request",
@@ -373,7 +349,9 @@ export class VerificationService {
     a.findings = this.db
       .findings({ projectId: a.run.projectId, prNumber: a.run.prNumber })
       .filter((f) => f.runId === a.run.id);
-    const note = await this.recordLessons(
+    const note = await keepLessons(
+      this.ports,
+      this.recorder,
       a,
       lessons,
       findings.flatMap((f) => (f.path ? [f.path] : [])),
@@ -382,75 +360,6 @@ export class VerificationService {
     return {
       recorded: true,
       message: `Verdict recorded for #${a.run.prNumber} at ${a.run.headSha.slice(0, 7)}.${note}`,
-    };
-  }
-
-  /** Lessons only from trusted work with no untrusted commenter, as the factory keeps its own. */
-  private async recordLessons(
-    a: ActiveRun,
-    lessons: VerificationReviewSubmission["lessons"],
-    paths: string[],
-  ): Promise<string> {
-    if (lessons.length === 0) return "";
-    if (a.outside) return " Lessons from an outside pull request aren't kept.";
-    try {
-      const viewer = await this.ports.github.viewerLogin();
-      const trusted = trustedLogins(a.project.factoryLimits, viewer);
-      const commenters = await this.ports.github.commenters(a.run.projectId, a.run.prNumber);
-      if (commenters.some((c) => !isTrustedCommenter(c, trusted)))
-        return " Lessons weren't kept: someone the project doesn't trust commented.";
-    } catch {
-      return " Lessons weren't kept: GitHub couldn't say who commented.";
-    }
-    this.recorder.lessons(a.run, lessons, areaOf(paths), a.run.reviewerUsed?.provider ?? null);
-    return "";
-  }
-
-  private isSync(read: PrRead, head: HeadChecks): boolean {
-    const checks = head.runs.map((r) => ({
-      name: r.name,
-      status: r.status,
-      conclusion: r.conclusion,
-      url: null,
-    }));
-    return isSyncPr(
-      { headBranch: read.headBranch, title: read.title, checks: { checks } },
-      read.labels,
-      read.quarantine,
-    );
-  }
-
-  private async ownershipOf(project: Project, read: PrRead) {
-    const sessions = this.ports.sessions;
-    const session = sessions.linked(project.id, read.number, read.headBranch);
-    if (!session)
-      return {
-        owned: false,
-        why: "no session of this project opened it",
-        session: null,
-        atHead: false,
-      };
-    const tip = await sessions.branchTip(session).catch(() => null);
-    const local = sessions.place(session.id) !== "sandbox";
-    const holds =
-      tip && read.headSha && tip !== read.headSha && local
-        ? await sessions.isAncestor(session, read.headSha, tip).catch(() => false)
-        : false;
-    const result = ownership({
-      headRepo: read.headRepo,
-      repo: this.ports.github.repo(project.id).fullName,
-      author: read.author,
-      viewer: await this.ports.github.viewerLogin(),
-      limits: project.factoryLimits,
-      headSha: read.headSha,
-      tip,
-      tipHolds: holds,
-    });
-    return {
-      owned: result.owned,
-      why: result.owned ? "" : result.why,
-      session,
-      atHead: tip === read.headSha,
     };
   }
 
@@ -489,6 +398,8 @@ export class VerificationService {
         protectedGlobs: project.factoryLimits.protectedPaths,
         smallChangeLines: settings.smallChangeLines,
       }),
+      // Recorded at once, so a restart before the reviewer starts still knows it.
+      outside: o.outside,
       // Today's reviewer for every class (the per-class setting is phase 4).
       reviewerUsed:
         "wait" in choice ? null : { provider: choice.provider, model: choice.model, effort: null },
@@ -514,30 +425,5 @@ export class VerificationService {
       { ...current, ciChecks: { names, source: "merged_prs", confirmedAt: null } },
       this.ports.now(),
     );
-  }
-
-  /** A merged `Revert "…"` pull request that names a verified, merged one records an escape. */
-  private async revertEscape(projectId: string, number: number): Promise<void> {
-    try {
-      if (this.db.status().state !== "ok") return;
-      const merged = await this.ports.github.mergedPr(projectId, number);
-      if (!merged || !/^Revert "/.test(merged.title)) return;
-      const named = [...merged.body.matchAll(/(?:^|[^\w])#(\d+)\b/g)].map((m) => Number(m[1]));
-      for (const target of new Set(named)) {
-        if (!this.db.runs({ projectId, prNumber: target }).some((r) => r.state === "passed"))
-          continue;
-        const original = await this.ports.github.mergedPr(projectId, target);
-        if (!original) continue;
-        this.recorder.escape(
-          projectId,
-          target,
-          original.mergeSha,
-          number,
-          `Reverted by #${number}: ${merged.title}`,
-        );
-      }
-    } catch (error) {
-      this.ports.log(`verification: revert of #${number}: ${errorMessage(error)}`);
-    }
   }
 }

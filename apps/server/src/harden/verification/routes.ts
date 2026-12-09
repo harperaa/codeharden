@@ -39,11 +39,11 @@ export function startHardenVerification(s: AppServices): void {
     }
   });
   const first = setTimeout(() => {
-    try {
-      service().resume();
-    } catch (error) {
-      console.warn(`[codeharden] verification: resume: ${errorMessage(error)}`);
-    }
+    void Promise.resolve()
+      .then(() => service().resume())
+      .catch((error: unknown) =>
+        console.warn(`[codeharden] verification: resume: ${errorMessage(error)}`),
+      );
   }, 5_000);
   const tick = setInterval(() => {
     void service()
