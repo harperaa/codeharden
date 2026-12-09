@@ -14,7 +14,12 @@ import {
   VERIFICATION_RECORD_MARKER_FILE,
   VerificationRecordDb,
 } from "../src/harden/verification/record-db";
-import { readMarker, writeMarker } from "../src/harden/verification/record-file";
+import {
+  makeNewRecordFile,
+  type ResetStep,
+  readMarker,
+  writeMarker,
+} from "../src/harden/verification/record-file";
 import { T0, vLesson } from "./support/verification-fixtures";
 
 /**
@@ -215,6 +220,54 @@ describe("an adoption that stops between the marker and the file's commit", () =
       expect(store.lessons("p1").map((l) => l.text)).toEqual(["A lesson"]);
     } finally {
       store.close();
+    }
+  });
+});
+
+describe("Start a new record that stops between its steps", () => {
+  it("leaves no replacement holding the old id, and runs again to a consistent new pair", () => {
+    const steps: ResetStep[] = ["moved-aside", "marker-written", "file-created"];
+    for (const step of steps) {
+      const dir = mkdtempSync(join(home, "reset-"));
+      const path = join(dir, VERIFICATION_RECORD_FILE);
+      const markerPath = join(dir, VERIFICATION_RECORD_MARKER_FILE);
+      const first = new VerificationRecordDb({ home: dir });
+      first.append({
+        projectId: "p1",
+        at: T0,
+        kind: "lesson.recorded",
+        payload: vLesson({ text: "A lesson" }),
+      });
+      first.close();
+      const oldMarker = readMarker(markerPath);
+      if (oldMarker.kind !== "named") throw new Error("the first open names its record");
+
+      expect(() =>
+        makeNewRecordFile(path, markerPath, now, (at) => {
+          if (at === step) throw new Error(`stopped at ${step}`);
+        }),
+      ).toThrow(`stopped at ${step}`);
+
+      // Reopened: no replacement was adopted or finished with the old id; the record is missing.
+      const store = new VerificationRecordDb({ home: dir });
+      try {
+        expect(store.status().state, step).toBe("missing");
+        expect(fileIdOf(path), step).toBeNull();
+        // The set-aside file is untouched and still the old marker's record.
+        const aside = join(dir, `${VERIFICATION_RECORD_FILE}.set-aside-2026-12-06T12-00-00-000Z`);
+        expect(fileIdOf(aside), step).toBe(oldMarker.id);
+        expect(readSetAsideLessons(aside, oldMarker).lessons, step).toHaveLength(1);
+
+        // Run again: the new pair names one new id.
+        // Only the last stop left a (still empty) replacement file for the second run to set aside.
+        expect(startNewRecord(store, now).movedTo !== null, step).toBe(step === "file-created");
+        expect(store.status().state, step).toBe("ok");
+        const marker = readMarker(markerPath);
+        expect(marker.kind === "named" && marker.id !== oldMarker.id, step).toBe(true);
+        expect(fileIdOf(path), step).toBe(marker.kind === "named" ? marker.id : "");
+      } finally {
+        store.close();
+      }
     }
   });
 });

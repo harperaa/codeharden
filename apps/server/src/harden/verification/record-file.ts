@@ -327,32 +327,49 @@ export function moveAside(
   }
 }
 
+/** The points between Start a new record's steps, where a test may stop it (`makeNewRecordFile`). */
+export type ResetStep = "moved-aside" | "marker-written" | "file-created";
+
 /**
- * Move `file` aside (`moveAside`: never deleted, never over another file) when it is there, and
- * make an empty record in its place, mode 0600 from its creation, adopted like any new file (its
- * id in the file and a new marker). `oldMarker` is what the marker said before: whether the
- * set-aside file is this home's record is `ownsRecord(oldMarker, <its id>, "set-aside")`.
+ * Move `file` aside (`moveAside`: never deleted, never over another file) when it is there, then
+ * write the marker naming a new id, then make the empty record in its place, mode 0600 from its
+ * creation, with its schema and that id committed together. `oldMarker` is what the marker said
+ * before: whether the set-aside file is this home's record is
+ * `ownsRecord(oldMarker, <its id>, "set-aside")`.
+ *
+ * The order is what makes a stop safe. The replacement never exists without its id: before its
+ * commit it is missing or has no tables, which beside a marker is `missing`, so nothing is
+ * adopted or finished into it and Start a new record can simply be run again. (Making the file
+ * first and its marker after would leave an empty file with no id beside the old marker, which
+ * `finish` would stamp with the old record's id.) `stop` is for tests: called at each point
+ * between the steps, a throw there stops the reset as a crash would.
  */
 export function makeNewRecordFile(
   file: string,
   marker: string,
   now: Date,
+  stop?: (step: ResetStep) => void,
 ): { movedTo: string | null; oldMarker: MarkerState } {
   const oldMarker = readMarker(marker);
   let movedTo: string | null = null;
   if (existsSync(file)) movedTo = moveAside(file, now);
+  stop?.("moved-aside");
+  const id = randomUUID();
+  writeMarker(marker, id);
+  stop?.("marker-written");
   const db = new DatabaseSync(file);
   try {
     chmodPrivate(file);
     db.exec("BEGIN IMMEDIATE");
     try {
       applySchema(db);
+      db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").run(RECORD_ID_KEY, id);
+      stop?.("file-created");
       db.exec("COMMIT");
     } catch (error) {
       rollbackQuietly(db);
       throw error;
     }
-    adopt(db, marker);
   } finally {
     db.close();
   }
