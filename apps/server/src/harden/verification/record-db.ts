@@ -236,7 +236,9 @@ export class VerificationRecordDb {
   /**
    * Check results, oldest first (in the order recorded); optionally of one project or one run.
    * A check whose result changed during a run has a row per result: `latestPerCheck` reads the
-   * current one.
+   * current one. The order is the record's (`seq`): rows are projected in `seq` order, on append
+   * and on replay alike, so `rowid` follows it. A result's own time isn't used, since a clock that
+   * moved back would put an older result last.
    */
   checks(filter: { projectId?: string; runId?: string } = {}): VerificationCheckResult[] {
     const { sql, args } = whereOf([
@@ -244,9 +246,8 @@ export class VerificationRecordDb {
       ["run_id = ?", filter.runId],
     ]);
     return this.use((db) =>
-      parseRows(
-        db.prepare(`SELECT data FROM checks${sql} ORDER BY finished_at, rowid`).all(...args),
-        (v) => VerificationCheckResult.parse(v),
+      parseRows(db.prepare(`SELECT data FROM checks${sql} ORDER BY rowid`).all(...args), (v) =>
+        VerificationCheckResult.parse(v),
       ),
     );
   }

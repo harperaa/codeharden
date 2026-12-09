@@ -29,15 +29,21 @@ export type RecordLocation = "home" | "set-aside";
  * - `legacy`: a file from before ids, at the home's own path, with no marker naming another
  *   record. It is adopted: a new id is stamped into both the file and the marker, and from then on
  *   it is `own`.
+ * - `finish`: a file with no id at the home's own path beside a marker that names an id. Adoption
+ *   writes the marker first and commits the file's id after, so this is an adoption that stopped
+ *   between the two: it is finished by stamping the marker's id into the file, and the marker is
+ *   left as it is.
  * - `foreign`: never adopted, never imported from, never changed.
  */
-export type Ownership = "own" | "legacy" | "foreign";
+export type Ownership = "own" | "legacy" | "finish" | "foreign";
 
 /**
  * The rule. The marker names the record id this home made, and a file is the home's own only when
- * its id is that id. A file with no id is adopted only when the marker names none (legacy or
- * absent) and the file is at the home's own record path. Everything else is foreign: an id the
- * marker doesn't name, an id-bearing file with no marker, an unreadable marker, an unreadable file.
+ * its id is that id. A file with no id is taken only at the home's own record path: beside a
+ * marker that names none (legacy or absent) it is adopted with a new id, and beside a marker that
+ * names one it finishes an interrupted adoption with that id. Everything else is foreign: an id
+ * the marker doesn't name, an id-bearing file with no marker, a file with no id anywhere but the
+ * home's own path, an unreadable marker, an unreadable file.
  */
 export function ownsRecord(
   marker: MarkerState,
@@ -45,9 +51,11 @@ export function ownsRecord(
   location: RecordLocation,
 ): Ownership {
   if (marker.kind === "unreadable" || file.kind === "unreadable") return "foreign";
-  if (marker.kind === "named")
-    return file.kind === "id" && file.id === marker.id ? "own" : "foreign";
-  return file.kind === "none" && location === "home" ? "legacy" : "foreign";
+  if (file.kind === "none") {
+    if (location !== "home") return "foreign";
+    return marker.kind === "named" ? "finish" : "legacy";
+  }
+  return marker.kind === "named" && file.id === marker.id ? "own" : "foreign";
 }
 
 /** Why a file the rule calls foreign isn't this home's record, in words safe to show. */

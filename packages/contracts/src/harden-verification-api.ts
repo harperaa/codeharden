@@ -159,9 +159,11 @@ export const VerificationRecordMarkerFile = z.object({
   version: z.literal(1),
   createdAt: Timestamp,
   /**
-   * The id this home's record keeps in its own `meta` (`record_id`). A file whose id differs, or
-   * that has none, isn't this home's record: it isn't opened, and nothing is imported from it
-   * after it is set aside. Absent in a marker written before ids existed; the next open adds it.
+   * The id this home's record keeps in its own `meta` (`record_id`). A file whose id differs isn't
+   * this home's record: it isn't opened, and nothing is imported from it after it is set aside. A
+   * file with none at the record's own place is an adoption that stopped after writing this
+   * marker, finished with this id; set aside, it is never imported from. Absent in a marker
+   * written before ids existed; the next open adds it.
    */
   recordId: z.string().min(1).optional(),
 });

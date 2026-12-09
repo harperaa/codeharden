@@ -14,7 +14,7 @@ import {
   VERIFICATION_RECORD_MARKER_FILE,
   VerificationRecordDb,
 } from "../src/harden/verification/record-db";
-import { readMarker } from "../src/harden/verification/record-file";
+import { readMarker, writeMarker } from "../src/harden/verification/record-file";
 import { T0, vLesson } from "./support/verification-fixtures";
 
 /**
@@ -22,6 +22,7 @@ import { T0, vLesson } from "./support/verification-fixtures";
  * §6), every case: this home's marker × the file's id × where the file is. Each cell checks the
  * decision, whether the file was adopted, and how many of its lessons were carried over, through
  * the real startup open and Start a new record (at the home's path) or the set-aside import.
+ * `finish` is an adoption that stopped after writing its marker, finished with the marker's id.
  */
 
 type MarkerKind = "absent" | "legacy" | "unreadable" | "named A";
@@ -52,7 +53,8 @@ const EXPECTED: Record<MarkerKind, Record<FileKind, [Ownership, Ownership]>> = {
     unreadable: ["foreign", "foreign"],
   },
   "named A": {
-    "no id": ["foreign", "foreign"],
+    // At the home's path: an adoption that stopped after its marker, finished with A.
+    "no id": ["finish", "foreign"],
     "id A": ["own", "own"],
     "id B": ["foreign", "foreign"],
     unreadable: ["foreign", "foreign"],
@@ -162,6 +164,11 @@ function runCell(marker: MarkerKind, kind: FileKind, location: Location): Outcom
     const markerNow = readMarker(markerPath);
     const adopted =
       kind === "no id" && idNow !== null && markerNow.kind === "named" && markerNow.id === idNow;
+    // Finishing keeps the marker's id and the marker itself.
+    if (decision === "finish") {
+      expect(idNow).toBe("A");
+      expect(read(markerPath)?.toString() ?? null).toBe(text);
+    }
     if (decision === "foreign") {
       expect(state).not.toBe("ok");
       // A foreign file and the marker are left exactly as they were.
@@ -177,12 +184,47 @@ function runCell(marker: MarkerKind, kind: FileKind, location: Location): Outcom
   }
 }
 
+describe("an adoption that stops between the marker and the file's commit", () => {
+  it("is finished at the next open: the same record, with its lessons", () => {
+    const path = join(home, VERIFICATION_RECORD_FILE);
+    const markerPath = join(home, VERIFICATION_RECORD_MARKER_FILE);
+    // This home's record from before ids: a lesson, no id, a marker naming none.
+    writeFileSync(path, recordBytes("no id"));
+    writeFileSync(markerPath, MARKER_TEXT.legacy ?? "");
+
+    // Adoption's own steps, stopped after the marker: the connection closes with the id never
+    // committed, as when the process ends there, and SQLite rolls the id back.
+    const raw = new DatabaseSync(path);
+    raw.exec("BEGIN IMMEDIATE");
+    raw.prepare("INSERT INTO meta (key, value) VALUES ('record_id', 'A')").run();
+    writeMarker(markerPath, "A");
+    raw.close();
+    expect(fileIdOf(path)).toBeNull();
+    expect(readMarker(markerPath)).toEqual({ kind: "named", id: "A" });
+
+    const store = new VerificationRecordDb({ home });
+    try {
+      expect(store.status().state).toBe("ok");
+      expect(fileIdOf(path)).toBe("A");
+      expect(readMarker(markerPath)).toEqual({ kind: "named", id: "A" });
+      expect(store.records().map((r) => r.kind)).toEqual(["lesson.recorded"]);
+      expect(store.lessons("p1").map((l) => l.text)).toEqual(["A lesson"]);
+
+      const result = startNewRecord(store, now);
+      expect(result).toMatchObject({ importedLessons: 1, importProblem: null });
+      expect(store.lessons("p1").map((l) => l.text)).toEqual(["A lesson"]);
+    } finally {
+      store.close();
+    }
+  });
+});
+
 describe("whose record a file is: every marker × file × location", () => {
   for (const marker of MARKERS) {
     for (const kind of FILES) {
       for (const location of ["home path", "set-aside"] as const) {
         const decision = EXPECTED[marker][kind][location === "home path" ? 0 : 1];
-        const adopted = decision === "legacy";
+        const adopted = decision === "legacy" || decision === "finish";
         const imported = decision === "foreign" ? 0 : 1;
         it(`marker ${marker} × file ${kind} × ${location} → ${decision}, adopted ${adopted}, ${imported} imported`, () => {
           expect(runCell(marker, kind, location)).toEqual({ decision, adopted, imported });

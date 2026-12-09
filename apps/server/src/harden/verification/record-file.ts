@@ -28,13 +28,15 @@ import { replay, VERIFICATION_SCHEMA, VERIFICATION_SCHEMA_VERSION } from "./proj
  *    `BEGIN IMMEDIATE` as the schema statements, and a refusal rolls back, so nothing is written.
  * 5. Whose record it is: `ownsRecord` (`ownership.ts`), the one rule, which the import from a
  *    set-aside file (`lesson-import.ts`) uses too. `own` is opened; `legacy` (no id, at this
- *    path, no marker naming another record) is adopted, a new id stamped into the file and the
- *    marker; `foreign` is refused and left as it is.
+ *    path, no marker naming an id) is adopted, a new id stamped into the file and the marker;
+ *    `finish` (no id, at this path, a marker naming one) is an adoption that stopped, finished
+ *    with the marker's id; `foreign` is refused and left as it is.
  *
  * A new file is made as a `legacy` one and adopted like any other: its schema is committed with
- * no id, then the id is written into the file and the marker in one step (`adopt`). An
- * interruption before that step leaves a file with no id and no marker, which the next open
- * adopts. Writing the id first and the marker after would leave an id-bearing file with no
+ * no id, then the marker naming the id is written and the file's id committed after it
+ * (`adopt`). A stop before the marker leaves a file with no id and no marker (adopted next
+ * time); a stop between the two leaves the marker naming the id beside a file with none
+ * (finished next time). Writing the file's id first would leave an id-bearing file with no
  * marker, which the rule refuses.
  */
 
@@ -175,18 +177,20 @@ function restoreMarker(marker: string, before: Buffer | null): void {
  * Adopt a file `ownsRecord` called `legacy`: a new id goes into its `meta` and into the marker,
  * in one transaction that commits only after the marker is written. A marker that can't be
  * written rolls the id back, so the file stays as it was; a commit that fails after the marker was
- * written puts the marker back. Returns the id.
+ * written puts the marker back. A stop between the marker and the commit leaves a marker naming
+ * the id beside the file with none, which the next open finishes (`finishId`: the marker's id,
+ * stamped into the file, the marker left as it is). Returns the id.
  */
-function adopt(db: DatabaseSync, marker: string): string {
-  const id = randomUUID();
-  const before = markerBytes(marker);
+function adopt(db: DatabaseSync, marker: string, finishId?: string): string {
+  const id = finishId ?? randomUUID();
+  const before = finishId ? null : markerBytes(marker);
   db.exec("BEGIN IMMEDIATE");
   try {
     if (db.prepare("SELECT value FROM meta WHERE key = ?").get(RECORD_ID_KEY)) {
       throw new Error("the record gained an id while it was being adopted");
     }
     db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").run(RECORD_ID_KEY, id);
-    writeMarker(marker, id);
+    if (!finishId) writeMarker(marker, id);
   } catch (error) {
     rollbackQuietly(db);
     throw error;
@@ -195,7 +199,7 @@ function adopt(db: DatabaseSync, marker: string): string {
     db.exec("COMMIT");
   } catch (error) {
     rollbackQuietly(db);
-    restoreMarker(marker, before);
+    if (!finishId) restoreMarker(marker, before);
     throw error;
   }
   return id;
@@ -210,8 +214,9 @@ const notOurs = (why: string) =>
 /**
  * Open the record file by the rules above, upgrading an older schema (every record kept, the
  * projections filled again from them). Whose file it is comes from `ownsRecord` alone, decided
- * before anything is written: `own` is opened, `legacy` is adopted, `foreign` is refused. On any
- * refusal or failure the connection is closed and `VerificationRecordUnavailable` is thrown.
+ * before anything is written: `own` is opened, `legacy` is adopted, `finish` has its interrupted
+ * adoption finished, `foreign` is refused. On any refusal or failure the connection is closed and
+ * `VerificationRecordUnavailable` is thrown.
  */
 export function openRecordFile(
   file: string,
@@ -257,8 +262,10 @@ export function openRecordFile(
     }
     // Only a file accepted as ours gets its mode changed; a refused one is left as it is.
     chmodPrivate(file);
-    // No use of a legacy file before it is adopted; a marker that can't be written refuses.
+    // No use of a legacy file before it is adopted; a marker that can't be written refuses. An
+    // adoption that stopped after its marker is finished with the id that marker names.
     if (ownership === "legacy") adopt(db, marker);
+    if (ownership === "finish" && markerState.kind === "named") adopt(db, marker, markerState.id);
   } catch (error) {
     db?.close();
     if (error instanceof VerificationRecordUnavailable) throw error;
