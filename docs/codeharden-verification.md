@@ -25,10 +25,10 @@ The first half is organised by six principles. Each has three parts: **In place*
 | Principle | In place | Not in place | Planned |
 |---|---|---|---|
 | [1. Done means proven](#1-done-means-proven) | CI's "CI result" gate; the factory's test, test-result and screenshot checks; the sync merge needs every check passed; the release and tarball checks | Tests skip drafts, pushes and the release path; no evidence rule outside the factory | Require "CI result"; evidence for every code pull request; tests on the release commit |
-| [2. Use it the way a person would](#2-use-it-the-way-a-person-would) | CI installs and starts the packed CLI; the macOS release check starts the app; the self-update test; factory screenshots | End-to-end suites not in CI; Windows and Linux installers not started; no check after an npm publish | Scheduled end-to-end run; installer smoke checks; post-publish check; a feature map |
+| [2. Use it the way a person would](#2-use-it-the-way-a-person-would) | CI installs and starts the packed CLI; the desktop workflow starts the macOS, Linux and Windows apps and requires each to stop; the self-update test; factory screenshots; the published npm package installed and run after a publish | End-to-end suites not in CI; the `.deb` and the macOS `.zip` files not started | Scheduled end-to-end run; a feature map |
 | [3. The builder does not grade its own work](#3-the-builder-does-not-grade-its-own-work) | A factory reviewer on another provider; two separate sync reviews; code scanning; the Dashboard rebuilds what it shows before a merge | The review can fall back to the builder's provider; review outside the factory is a practice; labels don't record who set them | Wait for another provider on sensitive paths; an automatic review of sensitive changes as a check |
-| [4. Irreversible steps get a person or a hard block](#4-irreversible-steps-get-a-person-or-a-hard-block) | Refusals in front of every one-way step; the owner's yes, approvals and second factors | The owner's yes and who set a label aren't checked in code; the quarantine status blocks nothing unless required | Required checks on `harden`; `setup-fork.sh` reports them; a checkable record of the owner's yes |
-| [5. Every correction becomes a check](#5-every-correction-becomes-a-check) | The drift guard; workflow-shape, prompt-pinning and migration tests; hook tests; regression tests | Some standing rules are still only written instructions | A classifier comparison in CI; a docs guard; more rules moved into tests |
+| [4. Irreversible steps get a person or a hard block](#4-irreversible-steps-get-a-person-or-a-hard-block) | Refusals in front of every one-way step; the owner's yes, approvals and second factors; `setup-fork.sh` reports which checks are required | The owner's yes and who set a label aren't checked in code; the quarantine status blocks nothing unless required | Required checks on `harden`; a checkable record of the owner's yes |
+| [5. Every correction becomes a check](#5-every-correction-becomes-a-check) | The drift guard; workflow-shape, prompt-pinning and migration tests; hook tests; regression tests; the classifier comparison in CI | Some standing rules are still only written instructions | A docs guard; more rules moved into tests |
 | [6. Code before model calls](#6-code-before-model-calls) | The quarantine, the merge and release rules, the classifier, most factory and Dashboard checks are code; model verdicts are fenced by code | The sync reviews' mechanical steps are carried out by a model following instructions | One script for the reviews' mechanical steps; code first for new checks |
 
 ## Roadmap
@@ -37,15 +37,15 @@ This table is the single place for the status of planned work; the sections belo
 
 | Item | Principle | Order | Status | Tracked in |
 |---|---|---|---|---|
-| Check the published npm package after a publish | 1 | 1 | in progress | #105 |
-| `setup-fork.sh` reports whether the required checks are set on the working branch | 4 | 1 | in progress | #106 |
-| CI fails when a classifier change loosens a verdict against the base branch | 6 | 1 | in progress | #107 |
-| Docs guard: fails on text that describes removed behaviour (`scripts/harden/removed-behaviour-docs.test.mjs`, see [principle 5](#5-every-correction-becomes-a-check)) | 5 | 2 | done | #108 |
-| One script for the mechanical steps of the sync reviews | 6 | 2 | approved | #109 |
-| Start-and-quit check for the Windows and Linux installers | 2 | 2 | approved | #110 |
-| Scheduled end-to-end run on the working branch | 2 | 2 | approved | #111 |
-| Design: verification mode, verification records, Verification page, learning loop | 1, 3, 5 | 3 | done | [design](codeharden-verification-design.md), #114 |
-| Verification phase 1: records and contracts (the record file, its projections and rebuild, the measures, the settings file; no behaviour or UI yet) | 1, 5 | 4 | in progress | #118 |
+| Check the published npm package after a publish | 1 | 1 | done | #105, PR #113 |
+| `setup-fork.sh` reports whether the required checks are set on the working branch | 4 | 1 | done | #106, PR #115 |
+| CI fails when a classifier change loosens a verdict against the base branch | 6 | 1 | done | #107, PR #116 |
+| Docs guard: fails on text that describes removed behaviour (`scripts/harden/removed-behaviour-docs.test.mjs`, see [principle 5](#5-every-correction-becomes-a-check)) | 5 | 2 | done | #108, PR #121 |
+| One script for the mechanical steps of the sync reviews | 6 | 2 | in progress | #109 |
+| Start-and-quit check for the Windows and Linux installers | 2 | 2 | done | #110, PR #117 |
+| Scheduled end-to-end run on the working branch | 2 | 2 | in progress | #111 |
+| Design: verification mode, verification records, Verification page, learning loop | 1, 3, 5 | 3 | done | [the design](codeharden-verification-design.md), PR #114 |
+| Verification phase 1: records and contracts (the record file, its projections and rebuild, the measures, the settings file; no behaviour or UI yet) | 1, 5 | 4 | done | #118, PR #120 |
 | Verification mode for pull requests made outside the factory (toggle on the PM tab, and on request in the PM thread) | 3 | 4 | proposed | after the design |
 | Verification page under Dashboard, by project | 1 | 5 | proposed | after the design |
 | Faster reruns: only what a change affects, full run on the final head | 6 | 6 | proposed | after the design |
@@ -108,7 +108,8 @@ The built product is installed and run, not only its tests.
 
 - `scripts/harden/npm-release.mjs` starts the packed CLI and checks the version it reports. **Code.**
 - `apps/desktop/scripts/check-mac-signature.sh` takes the app out of each `.dmg`, starts it as Node.js with its native modules, then starts the app itself with the Fake provider until its server and runner answer, and checks that it quits. **Code.**
-- After a publish, the owner checks the published version in an empty folder (`npm view`, `npx codeharden@<version> --version`). **Person** ([Publishing to npm](codeharden-npm-release.md), step 6).
+- In every build job, a dry run and a real run alike, the Linux and Windows apps are started before anything is uploaded (`apps/desktop/scripts/check-linux-launch.sh`, `check-windows-launch.ps1`): on Linux the unpacked app and each `.AppImage`, on Windows the unpacked app and the installer run silently into a temporary folder and the app it installed. Each must answer `/api/health` and, with its install token, `/api/settings`, have a live runner, and then stop within the limit (on Linux on SIGTERM; on Windows the close request first and, since the window closes into the tray, then its process tree is ended, and every process of the app must be gone). **Code** ([What each run starts](codeharden-desktop-release.md#what-each-run-starts)).
+- Right after a publish, `scripts/harden/publish.sh` runs `scripts/harden/npm-verify.mjs`: the version must be published and `latest` must point to it, and that version is installed from the public registry into an empty temporary folder and its `--version` must report both versions of the release. It tries again for a while, since the registry can take a minute; when it still fails, the script says the version was published and the check failed (nothing is rolled back). **Code** ([Publishing to npm](codeharden-npm-release.md), step 6).
 
 **Updates**
 
@@ -117,16 +118,13 @@ The built product is installed and run, not only its tests.
 ### Not in place
 
 - `pnpm e2e`, `pnpm e2e:desktop` and `pnpm test:slow` are not in CI (AGENTS.md, "Commands").
-- The Windows and Linux installers are built, not started. Of the macOS files, the app inside each `.dmg` is started; the `.zip` files are checked for their signatures.
-- Nothing installs the published npm package by itself after a publish: that check is the owner's step.
+- The `.deb` is not started (it needs a system-wide install), and the macOS `.zip` files are checked for their signatures, not started. On Windows the check requires the app to start and stop cleanly, not to quit by itself on a close request, and the silent uninstall after it is best effort. A quit that only the app's own watchdog completed (exit status 137) is a warning on macOS and Linux, not a failure.
 - After a CLI update, only a new version that exits is rolled back. One that keeps running without answering `/api/health` with its version within 90 seconds is no longer watched and stays.
 - There is no feature list written from a user's point of view for reviewers and agents to check against.
 
 ### Planned
 
 - A scheduled end-to-end run on `harden`. *Tracked in #111.*
-- A start-and-quit smoke check for the Windows and Linux installers in the desktop workflow. *Tracked in #110.*
-- An automatic check after a publish that installs the published version and compares its `--version`. *Tracked in #105.*
 - A user-facing feature map in `docs/`, used by reviewers. *Proposed, not yet approved.*
 
 ## 3. The builder does not grade its own work
@@ -193,6 +191,10 @@ A step that can't be taken back either waits for a person or is refused by code.
 
 - By default an update is offered and installed only when a person presses Update (CLI and desktop); installing in the background is a setting a person switches on. **Code.**
 
+**The working branch's protection**
+
+- `scripts/harden/setup-fork.sh` reports, read only, whether "CI result" and "Sync quarantine" are required status checks on the working branch (by branch protection or a ruleset), whether deleting and force-pushing it are blocked, and any ruleset that targets no branch, and lists what is missing under "Left for you" (`setup-fork-protection.sh`). It changes none of it. **Code**; the protection itself is a **GitHub setting.**
+
 ### Not in place
 
 - The owner's yes is given in CodeHarden and carried out with the owner's GitHub sign-in; GitHub can't tell that merge from one an agent made alone, and nothing checks who applied `sync-approved` ([What is enforced, and what is an instruction](codeharden-sync-cooldown.md#what-is-enforced-and-what-is-an-instruction)).
@@ -204,7 +206,6 @@ A step that can't be taken back either waits for a person or is refused by code.
 ### Planned
 
 - Required status checks ("CI result", "Sync quarantine") through a ruleset on `harden`. *Proposed, not yet approved.*
-- `scripts/harden/setup-fork.sh` reports whether they are required. *Tracked in #106.*
 - Record the owner's yes for a sync in a form a script can check, as the waiver already is. *Proposed, not yet approved.*
 
 ## 5. Every correction becomes a check
@@ -213,7 +214,7 @@ A mistake found once is turned into a test that fails by itself the next time, n
 
 ### In place
 
-All of these run inside `pnpm test`, so in CI on every pull request into `harden` that is ready for review and changes more than documentation (a change to the root `README.md` still runs it). **Code.**
+All of these run inside `pnpm test`, so in CI on every pull request into `harden` that is ready for review and changes more than documentation (a change to the root `README.md` still runs it), except the classifier comparison, a workflow of its own (below). **Code.**
 
 **Upstream syncs**
 
@@ -233,9 +234,13 @@ All of these run inside `pnpm test`, so in CI on every pull request into `harden
 
 - `scripts/harden/release.test.mjs`, `npm-release.test.mjs`, `release-code.test.mjs`, `channel-define.test.mjs`.
 
+**The approval classifier**
+
+- The "Classifier comparison" workflow (`.github/workflows/harden-classifier-compare.yml`) runs on every pull request into `harden` that touches the classifier, the few files it reads, or the harness. The harness (`packages/providers/test/harden-compare/`) judges a committed corpus and generated cases with the base branch's classifier and the head's, and fails on any case the head judges less strictly, unless `allowances.json` names it with a reason ([The classifier comparison check](codeharden-classifier-compare.md)). `scripts/harden/classifier-compare-workflow.test.mjs`, inside `pnpm test`, keeps the workflow's trigger list complete. **Code.**
+
 ### Not in place
 
-- Some standing rules live only as written instructions, in AGENTS.md or in the reviewers' prompts: that changes to the approval classifier may only add asks, that docs match the code (the docs guard above covers only the behaviour it lists), what a pull request's description must contain.
+- Some standing rules live only as written instructions, in AGENTS.md or in the reviewers' prompts: that changes to the approval classifier may only add asks, that docs match the code (the docs guard covers the behaviour it lists), what a pull request's description must contain.
 
 ### Planned
 
@@ -276,9 +281,9 @@ Where a check can be decided by code, code decides it. A model's judgement is us
 
 ## Planned: how verification runs, is measured and improves
 
-**Everything in this part is proposed, not yet approved**; the [Roadmap](#roadmap) has its status. Each subsection says what happens today, as the code does it, and then what is proposed.
+**Nothing in this part is built yet**; the [Roadmap](#roadmap) has its status, and [the verification design](codeharden-verification-design.md) has the details. Each subsection says what happens today, as the code does it, and then what is proposed.
 
-The build order, each after the design is agreed: verification mode first, then the Verification page, then faster reruns, then the learning loop.
+The build order follows the design's phases: records and contracts first, then verification mode, the Verification page, faster reruns, the learning loop, and lessons and checks across projects.
 
 ### A. The order of checks
 
@@ -384,9 +389,9 @@ The cheapest checks come first, everything inside a stage runs in parallel, and 
 - When on, every pull request opened outside the factory (project manager sessions, sessions a person starts, automations) goes through the same checks, independent review and revise rounds as a factory item, reported as one commit status. It never merges by itself. Upstream sync pull requests keep their own process.
 - When off, the project manager runs the same verification on request, for a named pull request.
 
-### An open design point
+### The design point, decided
 
-Most of this part touches upstream code: the factory (`apps/server/src/services/factory/`), the project manager and the sidebar are upstream's. A fork keeps its own code apart, in files of its own, and reaches upstream code through small call sites, which every daily merge from upstream has to keep (the drift guard checks the call sites it knows). New tables need a migration, which waits for a design decision. How much of this can live in fork-only files, reuse the factory through call sites, and record without a new migration is open, and is decided before any of it is built.
+Most of this part touches upstream code: the factory (`apps/server/src/services/factory/`), the project manager and the sidebar are upstream's. A fork keeps its own code apart, in files of its own, and reaches upstream code through small call sites, which every daily merge from upstream has to keep (the drift guard checks the call sites it knows). [The verification design](codeharden-verification-design.md) decides it: the code lives in fork-only files, reuses the factory's functions by import and reaches upstream code through the few call sites it lists (its section 5), and records in a separate fork database file, with no Drizzle migration (its section 6).
 
 ## Reference: every check by phase
 
@@ -418,6 +423,7 @@ An upstream commit is processed only after it has been on upstream's branch for 
 | Detect changes | A pull request that changes only documentation skips the checks; one that changes the root `README.md` does not, because the drift guard reads it | Code | `.github/workflows/ci.yml`, job "Detect changes" |
 | Build, test and install | `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`; `pnpm test` only for a pull request into `harden` that is not a draft; `pnpm build`; the self-update test against a fake registry; the packed tarball checked for what it must not contain, installed in an empty folder, `doctor` run, started, and its health, page title and templates route checked | Code | `ci.yml`, job "Build, test and install" |
 | CI result | Green when the build passed, or was skipped as documentation-only; red when the tests should have run and didn't | Code | `ci.yml`, job "CI result" |
+| Classifier comparison | On a pull request into `harden` that touches the approval classifier, the files it reads or the harness: no case may get a less strict verdict than on the base branch, unless `allowances.json` names it with a reason | Code | `.github/workflows/harden-classifier-compare.yml`, `packages/providers/test/harden-compare/`; [The classifier comparison check](codeharden-classifier-compare.md) |
 | Code scanning | Runs on GitHub | GitHub setting | Repository settings (no workflow file) |
 | Inside `pnpm test` | The drift guard, the changelog fragments' format, the migration chain, the entry chunk, the versions kept in step, the workflow-shape tests, the prompt-pinning tests, the brand files | Code | See [principle 5](#5-every-correction-becomes-a-check) |
 | Not in CI | `pnpm test:slow`, `pnpm e2e`, `pnpm e2e:desktop` | Person | AGENTS.md, "Commands" |
@@ -429,10 +435,11 @@ An upstream commit is processed only after it has been on upstream's branch for 
 | Phase | What is checked | Enforced by | Where |
 |---|---|---|---|
 | The release commit and tag | Version `YYYY.MMDD.HHMM` in America/New_York; tracked files clean; the tag new here and on `origin`; the last release is the newest release tag `origin` has on `harden`'s own line, and `VERSION` and `state/upstream-base` unchanged since; upstream's tip fetched into a scratch repository must be the tip GitHub reports; one upstream commit contains everything upstream on the branch, and the base doesn't move back; the sync rule for everything merged since (above). `--push` pushes the commit and the tag in one atomic push, never forced | Code, run by a person | `scripts/harden/release.sh`, `sync-cooldown-release.sh`; [Publishing to npm](codeharden-npm-release.md), step 1 |
-| npm | A clean checkout of exactly the tag `v<VERSION>`; `pnpm install --frozen-lockfile` and `pnpm build`; the package renamed in a staging copy; the tarball's name, version, command, repository, files and the files it must not have; the bundle built for this package and `VERSION`; its CLI starts and reports both versions; the version not published yet; the version typed by hand; `npm publish` on the public registry with the person's own sign-in, approved in the browser. No token is stored and nothing publishes from CI | Person, checked by Code | `scripts/harden/publish.sh`, `npm-release.mjs`; [Publishing to npm](codeharden-npm-release.md) |
+| npm | A clean checkout of exactly the tag `v<VERSION>`; `pnpm install --frozen-lockfile` and `pnpm build`; the package renamed in a staging copy; the tarball's name, version, command, repository, files and the files it must not have; the bundle built for this package and `VERSION`; its CLI starts and reports both versions; the version not published yet; the version typed by hand; `npm publish` on the public registry with the person's own sign-in, approved in the browser. No token is stored and nothing publishes from CI. After the publish: the version published and `latest` pointing to it, installed from the registry into an empty temporary folder, its `--version` reporting both versions (retried for a while; a failure says the version was published and is not rolled back) | Person, checked by Code | `scripts/harden/publish.sh`, `npm-release.mjs`, `npm-verify.mjs`; [Publishing to npm](codeharden-npm-release.md) |
 | Desktop: the tag | Started by hand only, dry by default. The tag has the release shape, exists, is part of `harden`'s default branch, and its `VERSION` matches; for a real run, the run was started on the default branch and the environment `release` exists, has required reviewers and admits that branch alone (not checked when `RELEASE_APPROVAL` is `none`). A dry run reports the tag, the branch and the environment's rules, warning where a real run would stop. It reads no secret, so it can't tell whether the environment has the signing secrets or `RELEASE_TOTP_SECRET`: a dry run can pass where a real run stops on a missing one | Code | `.github/workflows/harden-desktop.yml`, job "Check the tag" |
 | Desktop: build and sign | A dry run builds all three systems unsigned, with no environment and no secret. A real run builds Linux at once and waits for the approval before the macOS and Windows jobs start; their first step checks the release code: an approval of `release` by the repository's owner whose comment is the current six-digit code of `RELEASE_TOTP_SECRET`. With `RELEASE_APPROVAL` set to `none` (not set here), a run nobody approved needs no release code; the jobs still use `release`, so reviewers required on it still have to approve, and an approval that does exist still needs the code. Each system gets only its own signing secrets; half-configured signing stops; a system listed in `SIGNED_INSTALLERS` (`macos` when unset) must be signed. Every build checks it builds the commit the tag job examined, and uses no cache | GitHub setting, Person, Code | `harden-desktop.yml`, `scripts/harden/release-code.mjs`; [Publishing the desktop installers](codeharden-desktop-release.md) |
-| Desktop: the macOS check | The signatures of the apps in the `.dmg` and `.zip` files, the hardened runtime and entitlements, every executable inside signed; Gatekeeper's verdict as if downloaded; with a Developer ID, the signature's authority and a stapled notarization ticket. The app from each `.dmg` is started (its native modules, then the app with the Fake provider until its server and runner answer) and must quit | Code | `apps/desktop/scripts/check-mac-signature.sh` |
+| Desktop: the macOS check | The signatures of the apps in the `.dmg` and `.zip` files, the hardened runtime and entitlements, every executable inside signed; Gatekeeper's verdict as if downloaded; with a Developer ID, the signature's authority and a stapled notarization ticket. The app from each `.dmg` is started (its native modules, then the app with the Fake provider until its server and runner answer) and must quit on SIGTERM; a quit its own watchdog completed (exit 137), or a slow quit under Rosetta, is a warning | Code | `apps/desktop/scripts/check-mac-signature.sh` |
+| Desktop: the Linux and Windows checks | In each build job, dry and real, before anything is uploaded: on Linux the unpacked app (with Chromium's sandbox setuid root where `sudo` works, else `--no-sandbox`) and each `.AppImage` (extracted, started through `AppRun` with `--no-sandbox`) under a virtual display; on Windows the unpacked app, then the installer run silently into a temporary folder and the app it installed, uninstalled afterwards (best effort). Each starts with a new empty home, a random port and the Fake provider, must answer `/api/health` and, with its install token, `/api/settings`, have a live runner, and stop within the limit: on Linux on SIGTERM (exit 137 from its own watchdog is a warning), on Windows by the close request or then `taskkill /T /F`, with every process of the app gone. The `.deb` is not started. The scripts are read from the commit the run started on | Code | `apps/desktop/scripts/check-linux-launch.sh`, `check-windows-launch.ps1`, `harden-desktop.yml` steps "Check the Linux app starts and quits" and "Check the Windows app starts and quits"; [What each run starts](codeharden-desktop-release.md#what-each-run-starts) |
 | Desktop: publish | After every system built and signed: the tag still names the commit; the installers, the `.dmg` and `.zip` files for both architectures and the three update files are there; the GitHub release is created as a draft if the tag has none, the installers attached, the update files last, then published as the latest | Code | `harden-desktop.yml`, job "release" |
 
 ### Updates on the user's machine
@@ -452,7 +459,7 @@ These live in the repository's settings on GitHub. This page says what the code 
 - **The environment `release`** (Settings › Environments): required reviewers, the administrators' bypass off, only `harden` may use it, and the secrets `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` and `RELEASE_TOTP_SECRET`. The workflow refuses a real run when it is missing, has no reviewers or admits anything else, unless `RELEASE_APPROVAL` is `none`. The owner creates it by hand ([Set it up, once](codeharden-desktop-release.md#set-it-up-once)).
 - **The environment `sync-waiver`**: required reviewers, the bypass off, only `harden`, no secrets. The waiver workflow refuses when it isn't a real gate ([The environment](codeharden-sync-cooldown.md#the-environment)).
 - **The repository variables** `UPSTREAM_REPO`, `UPSTREAM_BRANCH`, `PACKAGE_NAME`, optionally `HARDEN_BRANCH`, `MIRROR_BRANCH`, `SYNC_WAIVER_APPROVERS`, `SIGNED_INSTALLERS` and `RELEASE_APPROVAL`.
-- **Required status checks on `harden`** ("CI result", "Sync quarantine"), through branch protection or a ruleset. The code is built so they can be required: every pull request into `harden` gets "Sync quarantine" green unless it brings upstream commits, and "CI result" always runs. `scripts/harden/setup-fork.sh` does not create branch protection, rulesets or environments ([In a fork](codeharden-sync-cooldown.md#in-a-fork)).
+- **Required status checks on `harden`** ("CI result", "Sync quarantine"), through branch protection or a ruleset. The code is built so they can be required: every pull request into `harden` gets "Sync quarantine" green unless it brings upstream commits, and "CI result" always runs. `scripts/harden/setup-fork.sh` does not create branch protection, rulesets or environments; it reports whether the two checks are required and lists what is missing ([In a fork](codeharden-sync-cooldown.md#in-a-fork)).
 - **Code scanning and the review bot**, switched on in the repository's settings.
 - **Upstream's Release workflow** (`.github/workflows/release.yml`) is disabled; `setup-fork.sh` disables it in a fork, and nothing publishes from CI.
 - **Merge methods**: with squash and rebase merging off, a sync can only be merged with its history ([Requiring the status](codeharden-sync-cooldown.md#requiring-the-status-on-the-working-branch)).
