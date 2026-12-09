@@ -1,6 +1,15 @@
-import { chmodSync, existsSync, linkSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import type { VerificationRecordMarkerFile, VerificationRecordState } from "@codeden/contracts";
+import { VerificationRecordMarkerFile, type VerificationRecordState } from "@codeden/contracts";
 import { writeJsonFile } from "../../json-file";
 import { errorMessage } from "../../services/errors";
 import { replay, VERIFICATION_SCHEMA, VERIFICATION_SCHEMA_VERSION } from "./projections";
@@ -15,6 +24,13 @@ import { replay, VERIFICATION_SCHEMA, VERIFICATION_SCHEMA_VERSION } from "./proj
  *    table; anything else (an unversioned file, another program's `meta`) is `foreign`.
  * 4. A schema newer than this build's is `newer`. 3 and 4 are read under the same
  *    `BEGIN IMMEDIATE` as the schema statements, and a refusal rolls back, so nothing is written.
+ * 5. Each record has an id, kept in its `meta` (`record_id`) and in the marker. When the marker
+ *    names one, a file with another id, or none, is `foreign`: the same shape isn't enough. A
+ *    marker written before ids existed names none; the next open gives the file its id and the
+ *    marker the same one.
+ *
+ * Rules 3 to 5 are `readShape` plus the id comparison, and the import from a set-aside file
+ * (`lesson-import.ts`) applies the same ones before it reads anything.
  *
  * The first open creates the file and its schema, then writes the marker. An interruption
  * between the two leaves a valid, versioned file without a marker, which the next open accepts
@@ -72,18 +88,77 @@ const isFile = (path: string): boolean => {
   }
 };
 
-/** Write the marker; throws when it can't be written. */
-export function writeMarker(marker: string): void {
-  const value: VerificationRecordMarkerFile = { version: 1, createdAt: new Date().toISOString() };
+/** Write the marker, naming the record's id; throws when it can't be written. */
+export function writeMarker(marker: string, recordId: string): void {
+  const value: VerificationRecordMarkerFile = {
+    version: 1,
+    createdAt: new Date().toISOString(),
+    recordId,
+  };
   writeJsonFile(marker, value, 0o600);
 }
 
-function applySchema(db: DatabaseSync): void {
+/** The record id the marker names; null when it names none or can't be read. */
+export function readMarkerId(marker: string): string | null {
+  try {
+    const parsed = VerificationRecordMarkerFile.safeParse(JSON.parse(readFileSync(marker, "utf8")));
+    return parsed.success ? (parsed.data.recordId ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The `meta` key of a record's id (rule 5). */
+const RECORD_ID_KEY = "record_id";
+
+/** What a file with tables is, by rules 3 and 4, and its id (rule 5). Reads only. */
+export type RecordShape =
+  | { kind: "foreign" }
+  | { kind: "newer"; schema: string }
+  | { kind: "ours"; version: number; recordId: string | null };
+
+export function readShape(db: DatabaseSync, tables: readonly string[]): RecordShape {
+  const meta = (key: string) =>
+    tables.includes("meta")
+      ? db.prepare("SELECT value FROM meta WHERE key = ?").get(key)
+      : undefined;
+  const schema = meta("schema");
+  if (!schema || !tables.includes("records")) return { kind: "foreign" };
+  const version = Number(schema.value);
+  if (!(Number.isInteger(version) && version <= VERIFICATION_SCHEMA_VERSION)) {
+    return { kind: "newer", schema: String(schema.value) };
+  }
+  const id = meta(RECORD_ID_KEY);
+  return { kind: "ours", version, recordId: id ? String(id.value) : null };
+}
+
+/** The names of a file's tables. */
+export function tablesOf(db: DatabaseSync): string[] {
+  return db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+    .all()
+    .map((row) => String(row.name));
+}
+
+/** The schema at this build's version, and an id when the file has none yet; returns the id. */
+function applySchema(db: DatabaseSync): string {
   for (const statement of VERIFICATION_SCHEMA) db.exec(statement);
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)").run(
     String(VERIFICATION_SCHEMA_VERSION),
   );
+  db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(
+    RECORD_ID_KEY,
+    randomUUID(),
+  );
+  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(RECORD_ID_KEY);
+  return String(row?.value);
 }
+
+const notOurs = (why: string) =>
+  new VerificationRecordUnavailable(
+    "foreign",
+    `${VERIFICATION_RECORD_FILE} ${why}, so it was left as it is. ${OFFER}`,
+  );
 
 /**
  * Open the record file by the rules above, upgrading an older schema (every record kept, the
@@ -97,39 +172,35 @@ export function openRecordFile(
 ): DatabaseSync {
   const hasMarker = existsSync(marker);
   if (!existsSync(file) && hasMarker) throw missingRecord();
+  const markerId = hasMarker ? readMarkerId(marker) : null;
   let db: DatabaseSync | undefined;
   let made = false;
+  let recordId: string;
   try {
     db = new DatabaseSync(file);
     db.exec("BEGIN IMMEDIATE");
     try {
-      const tables = db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .all()
-        .map((row) => String(row.name));
+      const tables = tablesOf(db);
       let version: number | null = null;
       if (tables.length === 0) {
         if (hasMarker) throw missingRecord();
         made = true;
       } else {
-        const row = tables.includes("meta")
-          ? db.prepare("SELECT value FROM meta WHERE key = 'schema'").get()
-          : undefined;
-        if (!row || !tables.includes("records")) {
-          throw new VerificationRecordUnavailable(
-            "foreign",
-            `${VERIFICATION_RECORD_FILE} isn't a verification record (it holds other tables), so it was left as it is. ${OFFER}`,
-          );
-        }
-        version = Number(row.value);
-        if (!(Number.isInteger(version) && version <= VERIFICATION_SCHEMA_VERSION)) {
+        const shape = readShape(db, tables);
+        if (shape.kind === "foreign") throw notOurs("isn't a verification record");
+        if (shape.kind === "newer") {
           throw new VerificationRecordUnavailable(
             "newer",
-            `${VERIFICATION_RECORD_FILE} was made by a newer build (schema ${String(row.value)}), so it was left as it is. Update the app, or start a new record on the Verification page`,
+            `${VERIFICATION_RECORD_FILE} was made by a newer build (schema ${shape.schema}), so it was left as it is. Update the app, or start a new record on the Verification page`,
           );
         }
+        // Rule 5: the same shape isn't enough when the marker names this home's record.
+        if (markerId !== null && shape.recordId !== markerId) {
+          throw notOurs("isn't this home's verification record (another record's id, or none)");
+        }
+        version = shape.version;
       }
-      applySchema(db);
+      recordId = applySchema(db);
       // An older file keeps every record; projections a newer schema added are filled from them.
       if (version !== null && version < VERIFICATION_SCHEMA_VERSION) replay(db);
       db.exec("COMMIT");
@@ -139,9 +210,10 @@ export function openRecordFile(
     }
     // Only a file accepted as ours gets its mode changed; a refused one is left as it is.
     chmodPrivate(file);
-    // No use without a marker: a file of ours that has none (a first open that was interrupted,
-    // or a marker deleted by hand) gets it now, and a marker that can't be written refuses.
-    if (!isFile(marker)) writeMarker(marker);
+    // No use without a marker naming this record: a file of ours whose marker is missing (a
+    // first open that was interrupted, a marker deleted by hand) or names no id yet (written
+    // before ids existed) gets it now, and a marker that can't be written refuses.
+    if (!isFile(marker) || markerId === null) writeMarker(marker, recordId);
   } catch (error) {
     db?.close();
     if (error instanceof VerificationRecordUnavailable) throw error;
@@ -205,21 +277,25 @@ export function moveAside(
 
 /**
  * Move `file` aside (`moveAside`: never deleted, never over another file) when it is there, and
- * make an empty record in its place, mode 0600 from its creation, then the marker.
+ * make an empty record in its place, mode 0600 from its creation, then the marker naming it.
+ * `movedId` is the id the old marker named: the set-aside file is this home's record only when
+ * it holds that id (null: nothing can be confirmed, so nothing is imported from it).
  */
 export function makeNewRecordFile(
   file: string,
   marker: string,
   now: Date,
-): { movedTo: string | null } {
+): { movedTo: string | null; movedId: string | null } {
+  const movedId = readMarkerId(marker);
   let movedTo: string | null = null;
   if (existsSync(file)) movedTo = moveAside(file, now);
   const db = new DatabaseSync(file);
+  let recordId: string;
   try {
     chmodPrivate(file);
     db.exec("BEGIN IMMEDIATE");
     try {
-      applySchema(db);
+      recordId = applySchema(db);
       db.exec("COMMIT");
     } catch (error) {
       rollbackQuietly(db);
@@ -229,6 +305,6 @@ export function makeNewRecordFile(
     db.close();
   }
   chmodPrivate(file);
-  writeMarker(marker);
-  return { movedTo };
+  writeMarker(marker, recordId);
+  return { movedTo, movedId: movedTo ? movedId : null };
 }

@@ -154,10 +154,16 @@ export const VerificationRecordStatus = z.object({
 });
 export type VerificationRecordStatus = z.infer<typeof VerificationRecordStatus>;
 
-/** `<home>/harden-verification-record.json`: says a record was made in this home. */
+/** `<home>/harden-verification-record.json`: says a record was made in this home, and which. */
 export const VerificationRecordMarkerFile = z.object({
   version: z.literal(1),
   createdAt: Timestamp,
+  /**
+   * The id this home's record keeps in its own `meta` (`record_id`). A file whose id differs, or
+   * that has none, isn't this home's record: it isn't opened, and nothing is imported from it
+   * after it is set aside. Absent in a marker written before ids existed; the next open adds it.
+   */
+  recordId: z.string().min(1).optional(),
 });
 export type VerificationRecordMarkerFile = z.infer<typeof VerificationRecordMarkerFile>;
 

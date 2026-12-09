@@ -360,6 +360,9 @@ describe("verification settings and measures", () => {
       version: 1,
       createdAt: at,
     });
+    const named = { version: 1 as const, createdAt: at, recordId: "rec-1" };
+    expect(roundTrip(VerificationRecordMarkerFile, named)).toEqual(named);
+    expect(VerificationRecordMarkerFile.safeParse({ ...named, recordId: "" }).success).toBe(false);
   });
 
   it("round-trips measures, with null for empty denominators", () => {

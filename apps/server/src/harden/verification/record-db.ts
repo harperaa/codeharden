@@ -327,9 +327,9 @@ export class VerificationRecordDb {
    * moved aside as `.set-aside-<time>` (renamed, never deleted, and never over an earlier
    * set-aside file), and an empty record is made in its place. Nothing is carried over. An
    * undecodable row stops blocking the store only once that has succeeded: on a throw the
-   * record stays unavailable.
+   * record stays unavailable. `movedId` is the id this home's marker named for the old file.
    */
-  startNew(now: Date): { movedTo: string | null } {
+  startNew(now: Date): { movedTo: string | null; movedId: string | null } {
     this.close();
     const result = makeNewRecordFile(this.file, this.marker, now);
     this.undecodable = null;

@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startNewRecord } from "../src/harden/verification/lesson-import";
 import { VERIFICATION_SCHEMA_VERSION } from "../src/harden/verification/projections";
 import {
   VERIFICATION_RECORD_FILE,
@@ -22,7 +23,7 @@ import {
   VerificationRecordUnavailable,
 } from "../src/harden/verification/record-db";
 import { moveAside } from "../src/harden/verification/record-file";
-import { T0, vHistory, vStarted } from "./support/verification-fixtures";
+import { T0, vHistory, vLesson, vStarted } from "./support/verification-fixtures";
 
 /**
  * Verification phase 1: whose file `<home>/harden-verification.db` is, and what is refused
@@ -258,6 +259,85 @@ describe("Start a new record", () => {
     expect(fresh.startNew(now).movedTo).toBeNull();
     expect(fresh.status().state).toBe("ok");
     fresh.close();
+  });
+});
+
+describe("whose record it is (rule 5)", () => {
+  const now = new Date("2026-12-06T12:00:00.000Z");
+  const markerJson = () => JSON.parse(readFileSync(marker(), "utf8")) as { recordId?: string };
+  const fileId = (path: string) => {
+    const raw = new DatabaseSync(path, { readOnly: true });
+    const id = raw.prepare("SELECT value FROM meta WHERE key = 'record_id'").get()?.value;
+    raw.close();
+    return id === undefined ? null : String(id);
+  };
+  const withLesson = (store: VerificationRecordDb, text: string) => {
+    store.append({ projectId: "p1", at: T0, kind: "lesson.recorded", payload: vLesson({ text }) });
+    store.close();
+  };
+
+  /**
+   * A record with the same schema and a lesson in it, made in another home: as this home's file it
+   * holds another id, or (`dropId`) none, like a file of an earlier build.
+   */
+  const foreignRecord = (dropId: boolean) => {
+    const other = mkdtempSync(join(tmpdir(), "harden-verification-other-"));
+    const theirs = new VerificationRecordDb({ home: other });
+    withLesson(theirs, "Foreign lesson");
+    const path = join(other, VERIFICATION_RECORD_FILE);
+    if (dropId) {
+      const raw = new DatabaseSync(path);
+      raw.prepare("DELETE FROM meta WHERE key = 'record_id'").run();
+      raw.close();
+    }
+    return { other, bytes: readFileSync(path) };
+  };
+
+  it("names the record's id in the marker and the file", () => {
+    expect(db.status().state).toBe("ok");
+    db.close();
+    expect(markerJson().recordId).toBeTruthy();
+    expect(fileId(file())).toBe(markerJson().recordId);
+  });
+
+  for (const dropId of [false, true]) {
+    const label = dropId ? "with no id" : "with another id";
+    it(`refuses a schema-compatible foreign file ${label}, and imports nothing from it`, () => {
+      withLesson(db, "Our lesson");
+      const { other, bytes } = foreignRecord(dropId);
+      writeFileSync(file(), bytes);
+      const store = new VerificationRecordDb({ home });
+      expectUnusable(store, "foreign");
+      expect(store.status().reason).toContain("isn't this home's verification record");
+
+      const result = startNewRecord(store, now);
+      expect(result.movedTo).toMatch(/set-aside/);
+      expect(result.importedLessons).toBe(0);
+      expect(result.importProblem).toMatch(/isn't confirmed as this home's/);
+      expect(store.lessons("p1")).toEqual([]);
+      store.close();
+      rmSync(other, { recursive: true, force: true });
+    });
+  }
+
+  it("gives a file and marker from before ids existed one id, and still carries its lessons over", () => {
+    withLesson(db, "Our lesson");
+    const raw = new DatabaseSync(file());
+    raw.prepare("DELETE FROM meta WHERE key = 'record_id'").run();
+    raw.close();
+    writeFileSync(marker(), JSON.stringify({ version: 1, createdAt: T0 }));
+
+    const store = new VerificationRecordDb({ home });
+    expect(store.status().state).toBe("ok");
+    const id = markerJson().recordId;
+    expect(id).toBeTruthy();
+    expect(fileId(file())).toBe(id);
+
+    const result = startNewRecord(store, now);
+    expect(result).toMatchObject({ importedLessons: 1, importProblem: null });
+    expect(store.lessons("p1").map((l) => l.text)).toEqual(["Our lesson"]);
+    expect(markerJson().recordId).not.toBe(id);
+    store.close();
   });
 });
 

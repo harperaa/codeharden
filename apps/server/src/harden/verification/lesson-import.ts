@@ -2,35 +2,40 @@ import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { VerificationLesson, type VerificationStartNewResult } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
-import { VERIFICATION_SCHEMA_VERSION } from "./projections";
 import type { VerificationRecordDb } from "./record-db";
+import { readShape, tablesOf } from "./record-file";
 
 /**
  * The lessons a set-aside record held, as they last stood: read from its `records` log (never
- * its projections, which an older schema may lack), with the file opened read-only. A file that
- * isn't a verification record, or was made by a newer build, gives none and says why; a row this
- * build can't read is skipped and counted. Nothing in the file is changed.
+ * its projections, which an older schema may lack), with the file opened read-only. The file
+ * passes the same rules as opening the record (`record-file.ts`, rules 3 to 5) before anything is
+ * read: a file that isn't a verification record, was made by a newer build, or doesn't hold the
+ * id this home's marker named (`expectedId`; null when none was named) gives none and says why.
+ * A row this build can't read is skipped and counted. Nothing in the file is changed.
  */
-export function readSetAsideLessons(path: string): {
+export function readSetAsideLessons(
+  path: string,
+  expectedId: string | null,
+): {
   lessons: VerificationLesson[];
   problem: string | null;
 } {
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(path, { readOnly: true });
-    const tables = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-      .all()
-      .map((row) => String(row.name));
-    const schema = tables.includes("meta")
-      ? db.prepare("SELECT value FROM meta WHERE key = 'schema'").get()
-      : undefined;
-    if (!schema || !tables.includes("records")) {
+    const shape = readShape(db, tablesOf(db));
+    if (shape.kind === "foreign") {
       return { lessons: [], problem: "The set-aside file isn't a verification record" };
     }
-    const version = Number(schema.value);
-    if (!(Number.isInteger(version) && version <= VERIFICATION_SCHEMA_VERSION)) {
+    if (shape.kind === "newer") {
       return { lessons: [], problem: "The set-aside file was made by a newer build" };
+    }
+    if (expectedId === null || shape.recordId !== expectedId) {
+      return {
+        lessons: [],
+        problem:
+          "The set-aside file isn't confirmed as this home's verification record, so nothing was carried over from it",
+      };
     }
     const byId = new Map<string, VerificationLesson>();
     let skipped = 0;
@@ -64,9 +69,9 @@ export function readSetAsideLessons(path: string): {
  * `importedFrom` naming the set-aside file. Runs, checks and findings stay in the old file.
  */
 export function startNewRecord(db: VerificationRecordDb, now: Date): VerificationStartNewResult {
-  const { movedTo } = db.startNew(now);
+  const { movedTo, movedId } = db.startNew(now);
   if (!movedTo) return { movedTo: null, importedLessons: 0, importProblem: null };
-  const { lessons, problem } = readSetAsideLessons(movedTo);
+  const { lessons, problem } = readSetAsideLessons(movedTo, movedId);
   const from = basename(movedTo);
   let imported = 0;
   let failed: string | null = null;
