@@ -165,8 +165,16 @@ describe("computeCi", () => {
   });
 
   it("fails on any failure but never on its own status", () => {
-    const r = computeCi({ ...base, runs: [run("lint", "failure")], statuses: [] });
+    const r = computeCi({
+      ...base,
+      runs: [run("lint", "failure"), run("test", "success")],
+      statuses: [],
+    });
     expect(r).toMatchObject({ state: "failure", failed: ["lint"] });
+    // A listed check that failed itself has reported.
+    expect(computeCi({ ...base, runs: [run("test", "failure")], statuses: [] }).state).toBe(
+      "failure",
+    );
     const own = computeCi({
       ...base,
       runs: [run("test", "success")],
@@ -209,6 +217,33 @@ describe("computeCi", () => {
     // A check from another app that isn't listed doesn't count as reporting.
     const other = [{ ...run("test", "success"), name: "deploy" }];
     expect(computeCi({ ...base, runs: other, statuses: [] }).state).toBe("pending");
+  });
+
+  it("waits for a listed check that never reported even beside a failure, then asks a person", () => {
+    const failing = { ...base, runs: [run("lint", "failure")], statuses: [] };
+    expect(computeCi(failing)).toMatchObject({ state: "pending", failed: ["lint"], person: null });
+    expect(computeCi({ ...failing, nowMs: 400_000 })).toMatchObject({
+      state: "pending",
+      failed: ["lint"],
+      person: { cause: "ci_not_started" },
+    });
+    // While something still runs, a failure is a failure now (the rest reports on the next head).
+    const running = { ...failing, runs: [run("lint", "failure"), run("x", null, "in_progress")] };
+    expect(computeCi(running).state).toBe("failure");
+  });
+
+  it("counts only GitHub Actions runs for names filled from merged pull requests", () => {
+    const fromActions = { ...base, listedSource: "merged_prs" as const };
+    const otherApp = [{ ...run("test", "success"), app: "someone-else" }];
+    const status = [{ context: "test", state: "success" }];
+    expect(computeCi({ ...fromActions, runs: otherApp, statuses: [] }).state).toBe("pending");
+    expect(computeCi({ ...fromActions, runs: [], statuses: status }).state).toBe("pending");
+    expect(computeCi({ ...fromActions, runs: [run("test", "success")], statuses: [] }).state).toBe(
+      "success",
+    );
+    // Names a person listed count any publisher.
+    const byPerson = { ...base, listedSource: "person" as const };
+    expect(computeCi({ ...byPerson, runs: [], statuses: status }).state).toBe("success");
   });
 
   it("succeeds when every listed check passed", () => {

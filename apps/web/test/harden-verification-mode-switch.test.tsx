@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { VerificationModeSwitch } from "@/components/harden/verification/mode-switch";
 import type { CodeDenClient } from "@/lib/api";
 import { createMockClient } from "@/lib/api/mock";
+import { snapshotKey } from "@/lib/queries";
 import { renderWithClient } from "./utils";
 
 /** The PM strip's Verification mode switch: off by default, a person's switch, blocked off a factory. */
@@ -67,5 +68,22 @@ describe("Verification mode switch", () => {
     fireEvent.click(sw);
     await waitFor(() => expect(set).toHaveBeenCalledWith("p1", false));
     expect(set).not.toHaveBeenCalledWith("p1", true);
+  });
+
+  it("asks the server again when the project's autonomy changes in the live snapshot", async () => {
+    const { client } = clientWith(view({ blocked: why }));
+    const ask = vi.fn(async () => view({ blocked: why }));
+    client.dashboard.verificationMode = ask;
+    const { queryClient } = renderWithClient(<VerificationModeSwitch projectId="p1" />, client);
+    await screen.findByTestId("verification-mode-switch");
+    const snapshot = await client.getSnapshot();
+    const project = snapshot.projects[0];
+    if (!project) throw new Error("the mock snapshot has no project");
+    const asked = ask.mock.calls.length;
+    queryClient.setQueryData(snapshotKey, {
+      ...snapshot,
+      projects: [{ ...project, id: "p1", autonomyMode: "software_factory" }],
+    });
+    await waitFor(() => expect(ask.mock.calls.length).toBeGreaterThan(asked));
   });
 });

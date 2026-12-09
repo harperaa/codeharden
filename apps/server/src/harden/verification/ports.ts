@@ -51,11 +51,19 @@ export interface VerificationGithub {
   openPrs(
     projectId: string,
   ): Array<{ number: number; headSha: string | null; sessionId: string | null }>;
-  /** A merged pull request's title, description and merge commit; null when it isn't merged. */
-  mergedPr(
-    projectId: string,
-    number: number,
-  ): Promise<{ title: string; body: string; mergeSha: string } | null>;
+  /**
+   * A merged pull request's title, description, merge commit, the branch it merged into and its
+   * head; null when it isn't merged.
+   */
+  mergedPr(projectId: string, number: number): Promise<MergedPr | null>;
+}
+
+export interface MergedPr {
+  title: string;
+  body: string;
+  mergeSha: string;
+  baseBranch: string;
+  headSha: string;
 }
 
 /** A session verification starts: its reviewer or its fixer. */
@@ -65,6 +73,11 @@ export interface StartSpec {
   runId: string;
   prNumber: number;
   headBranch: string;
+  /**
+   * Where its checkout starts: a reviewer's is the run's exact head commit (git refuses one it
+   * can't find, so a reviewer never reads other code); a fixer's is `origin/<head branch>`.
+   */
+  baseRef: string;
   provider: string;
   model: string | null;
   title: string;
@@ -80,7 +93,10 @@ export interface VerificationSessions {
   byWorkKey(projectId: string, workKey: string): Session | null;
   /** The session the GitHub sync linked to the pull request (`Session.pr`, then its branch). */
   linked(projectId: string, number: number, headBranch: string): Session | null;
-  /** The session's own branch tip in its own checkout, as its runner reports it. */
+  /**
+   * The session's own branch tip in its own checkout (its worktree, or a sandbox clone's folder),
+   * as its runner reports it; null when it can't be read (yet).
+   */
   branchTip(session: Session): Promise<string | null>;
   /** On this computer: whether `sha` is an ancestor of `tip` in the project's repository. */
   isAncestor(session: Session, sha: string, tip: string): Promise<boolean>;
@@ -93,6 +109,7 @@ export interface VerificationSessions {
     projectId: string,
     author: { provider: string | null; model: string | null },
   ): { provider: string; model: string | null; crossProvider: boolean } | { wait: string };
+  /** The new session's id; a start queued behind a sandbox's limit is accepted work too. */
   start(spec: StartSpec): Promise<string>;
   /** Queue a message (it waits while a turn runs). */
   message(sessionId: string, text: string): Promise<void>;
@@ -121,8 +138,16 @@ export interface VerificationPorts {
   areas(projectId: string): ProtectedAreas;
   /** The factory's CI start grace (`FactoryContext.ciGraceMs`). */
   ciGraceMs: number;
-  /** Run the project's audit command in a checkout; null when it can't run there. */
-  audit(command: string, cwd: string): Promise<{ ok: boolean; detail: string }>;
+  /**
+   * Run the project's audit command on exactly this head, in a checkout of its own made for the
+   * audit and removed after it (never a session's working tree); `skipped` with the reason when
+   * that checkout can't be made on this computer.
+   */
+  auditHead(
+    command: string,
+    projectId: string,
+    sha: string,
+  ): Promise<{ ok: boolean; detail: string } | { skipped: string }>;
   /** Raise or refresh an inbox item for a person. */
   inbox(item: {
     id: string;

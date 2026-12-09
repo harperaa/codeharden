@@ -34,6 +34,12 @@ export interface HeadChecks {
 export interface CiInput extends HeadChecks {
   /** The confirmed CI check names (`VerificationProjectSettings.ciChecks`); null or empty: none. */
   listed: readonly string[] | null;
+  /**
+   * Where the names came from. Names filled from merged pull requests' GitHub Actions runs count
+   * only GitHub Actions runs, so another publisher using the same name can't stand in for the
+   * check that was expected; names a person listed count any run or status of that name.
+   */
+  listedSource?: "merged_prs" | "person" | null;
   /** When the run first saw this head (ms). */
   firstSeenMs: number;
   nowMs: number;
@@ -76,15 +82,28 @@ function pending(i: HeadChecks): boolean {
   );
 }
 
-/** How a listed name reported on the head: passed, skipped, or not at all (neutral counts so). */
-function reportOf(i: HeadChecks, name: string): "passed" | "skipped" | "missing" {
-  const runs = i.runs.filter((r) => r.name === name && r.status === "completed");
-  const statuses = i.statuses.filter((s) => s.context === name);
+/**
+ * How a listed name reported on the head: passed, failed, skipped, or not at all (a neutral
+ * run counts as not at all).
+ */
+function reportOf(i: CiInput, name: string): "passed" | "failed" | "skipped" | "missing" {
+  const actionsOnly = i.listedSource === "merged_prs";
+  const runs = i.runs.filter(
+    (r) =>
+      r.name === name && r.status === "completed" && (!actionsOnly || r.app === "github-actions"),
+  );
+  const statuses = actionsOnly ? [] : i.statuses.filter((s) => s.context === name);
   if (
     runs.some((r) => PASSED.has(r.conclusion ?? "")) ||
     statuses.some((s) => s.state === "success")
   ) {
     return "passed";
+  }
+  if (
+    runs.some((r) => !NOT_FAILED.has(r.conclusion ?? "")) ||
+    statuses.some((s) => s.state === "failure" || s.state === "error")
+  ) {
+    return "failed";
   }
   if (runs.length > 0 && runs.every((r) => r.conclusion === "skipped")) return "skipped";
   return "missing";
@@ -92,9 +111,22 @@ function reportOf(i: HeadChecks, name: string): "passed" | "skipped" | "missing"
 
 export function computeCi(i: CiInput): CiResult {
   const failed = failures(i);
-  if (failed.length > 0) return { state: "failure", failed, person: null, pendingWhy: null };
   const waited = i.nowMs - i.firstSeenMs;
   const listed = i.listed ?? [];
+  if (failed.length > 0) {
+    // A failure beside a listed check that never reported (and nothing still running) waits for
+    // it like any missing check, then asks a person (`ci_not_started`): a fix round now would
+    // leave the missing check unreported.
+    const missing = pending(i) ? [] : listed.filter((name) => reportOf(i, name) === "missing");
+    if (missing.length === 0) return { state: "failure", failed, person: null, pendingWhy: null };
+    const detail = `Listed CI checks didn't report on this head: ${missing.join(", ")} (failing: ${failed.join(", ")})`;
+    return {
+      state: "pending",
+      failed,
+      pendingWhy: detail,
+      person: waited >= i.graceMs ? { cause: "ci_not_started", detail } : null,
+    };
+  }
   if (listed.length === 0) {
     const detail = "CI checks not confirmed: confirm the project's CI check names first";
     return {

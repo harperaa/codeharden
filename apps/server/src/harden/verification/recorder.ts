@@ -319,5 +319,6 @@ export function areaOf(paths: readonly string[]): string | null {
     if (folders.every((f) => f[i] === first[i])) common.push(first[i] as string);
     else break;
   }
-  return common.length ? common.join("/") : null;
+  // A leading "/" leaves an empty first folder: paths that share only the root share no area.
+  return common.join("/") || null;
 }

@@ -22,10 +22,13 @@ export interface ActiveRun {
   outside: boolean;
   /** The session that opened it, when it owns it. */
   owner: Session | null;
-  /** The owning session's branch tip equals the head (the audit can run in its checkout). */
-  ownerAtHead: boolean;
-  /** The PM session that asked for it (`verify_pull_request`), for the one report. */
-  pmSessionId: string | null;
+  /**
+   * Who asked for it (`verify_pull_request`): each gets one report when it ends. A PM session's
+   * id, or null for "the project's PM"; a request that joins the run adds itself once.
+   */
+  requesters: Array<string | null>;
+  /** The branch the pull request targets, as GitHub last said: both reviewer briefs name it. */
+  baseBranch: string;
   pr: VerifyPr | null;
   firstSeenMs: number;
   stage0Done: boolean;
@@ -47,21 +50,29 @@ export interface ActiveRun {
   audit: { ok: boolean; detail: string } | null;
   auditRunning: boolean;
   auditSkipped: string | null;
-  /** Checks already recorded on this run. */
-  recorded: Set<string>;
+  /**
+   * Each check's last recorded state on this run, set only once its record was written: an
+   * unchanged result isn't recorded twice, a changed one is.
+   */
+  recorded: Map<string, string>;
   /** When a failure was first seen while the review was still running. */
   failSinceMs: number | null;
   /** Port failures in a row; three end the run `error`. */
   errors: number;
   /** A step is running (one at a time per run). */
   busy: boolean;
+  /**
+   * The run ended (or its record was set aside): a step still in flight records nothing more,
+   * and a reviewer whose start was pending is stopped as soon as its start returns.
+   */
+  ended: boolean;
 }
 
 export function newActive(
   run: VerificationRun,
   project: Project,
   settings: VerificationProjectSettings,
-  opts: Pick<ActiveRun, "outside" | "owner" | "ownerAtHead" | "pmSessionId"> & { nowMs: number },
+  opts: Pick<ActiveRun, "outside" | "owner" | "requesters" | "baseBranch"> & { nowMs: number },
 ): ActiveRun {
   return {
     run,
@@ -69,8 +80,8 @@ export function newActive(
     settings,
     outside: opts.outside,
     owner: opts.owner,
-    ownerAtHead: opts.ownerAtHead,
-    pmSessionId: opts.pmSessionId,
+    requesters: opts.requesters,
+    baseBranch: opts.baseBranch,
     pr: null,
     firstSeenMs: opts.nowMs,
     stage0Done: false,
@@ -83,11 +94,17 @@ export function newActive(
     audit: null,
     auditRunning: false,
     auditSkipped: null,
-    recorded: new Set(),
+    recorded: new Map(),
     failSinceMs: null,
     errors: 0,
     busy: false,
+    ended: false,
   };
+}
+
+/** Add a requester once (the same PM asking twice still gets one report). */
+export function addRequester(a: ActiveRun, sessionId: string | null): void {
+  if (!a.requesters.includes(sessionId)) a.requesters.push(sessionId);
 }
 
 /** The work key of a run's reviewer; `verification_submit_review` is offered only to it. */

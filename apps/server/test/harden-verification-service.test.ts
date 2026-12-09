@@ -83,11 +83,18 @@ describe("verification mode", () => {
     modeOn();
     env.state.pr.draft = true;
     await env.service.consider("p1", 7);
-    env.state.pr.draft = false;
+    expect(runs()).toEqual([]);
+    // A new, ready head that no session owns: past the draft's cached answer, ownership refuses.
+    env.state.pr = { ...env.state.pr, draft: false, headSha: SHA_B };
     env.state.linked = false;
     await env.service.consider("p1", 7);
     await env.settle();
     expect(runs()).toEqual([]);
+    // The same head once owned qualifies (after the cached answer's lifetime).
+    env.state.linked = true;
+    env.minutes(11);
+    await env.settle();
+    expect(runs().map((r) => r.headSha)).toEqual([SHA_B]);
   });
 
   it("sends one fix round to the owning session with CI's failures and the findings, then records what turned green", async () => {
@@ -326,12 +333,26 @@ describe("what is recorded", () => {
     await env.settle();
     await env.service.submitReview(env.reviewer(), APPROVE);
     await env.settle();
-    env.state.merged.set(7, { title: "Add a feature", body: "", mergeSha: "c".repeat(40) });
-    env.state.merged.set(9, {
+    env.state.merged.set(7, {
+      title: "Add a feature",
+      body: "",
+      mergeSha: "c".repeat(40),
+      baseBranch: "main",
+      headSha: SHA_A,
+    });
+    // A revert merged into a release branch leaves the default branch as it was: no escape.
+    const revert = {
       title: 'Revert "Add a feature"',
       body: "Reverts #7",
       mergeSha: "d".repeat(40),
-    });
+      baseBranch: "release/1.x",
+      headSha: "e".repeat(40),
+    };
+    env.state.merged.set(9, revert);
+    env.service.onEvent("pr.merged", { projectId: "p1", number: 9 });
+    await env.settle();
+    expect(env.service.db.records({ kinds: ["escape.recorded"] })).toEqual([]);
+    env.state.merged.set(9, { ...revert, baseBranch: "main" });
     env.service.onEvent("pr.merged", { projectId: "p1", number: 9 });
     await env.settle();
     const escapes = env.service.db.records({ kinds: ["escape.recorded"] });

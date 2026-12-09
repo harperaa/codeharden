@@ -15,10 +15,11 @@ export function reviewerBrief(pr: {
   title: string;
   body: string;
   headBranch: string;
+  headSha: string;
   baseBranch: string;
 }): string {
   return [
-    `Review pull request #${pr.number}, "${pr.title}", independently: you did not write it. Its head branch is \`${pr.headBranch}\`, checked out here; compare it with \`origin/${pr.baseBranch}\`.`,
+    `Review pull request #${pr.number}, "${pr.title}", independently: you did not write it. Its head commit \`${pr.headSha.slice(0, 12)}\` (branch \`${pr.headBranch}\`) is checked out here; compare it with \`origin/${pr.baseBranch}\`.`,
     "Its acceptance criteria are what its description says it does:",
     "```text",
     pr.body.slice(0, 6000) || "(no description)",

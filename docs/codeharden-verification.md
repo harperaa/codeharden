@@ -285,7 +285,7 @@ Where a check can be decided by code, code decides it. A model's judgement is us
 
 ## Planned: how verification runs, is measured and improves
 
-**Nothing in this part is built yet**; the [Roadmap](#roadmap) has its status, and [the verification design](codeharden-verification-design.md) has the details. Each subsection says what happens today, as the code does it, and then what is proposed.
+**Most of this part isn't built yet.** The records and contracts (phase 1) and verification mode's core run with the on-request path (phase 2a, [Verification mode](codeharden-verification-mode.md)) are; the [Roadmap](#roadmap) has the status of the rest, and [the verification design](codeharden-verification-design.md) has the details. Each subsection says what happens today, as the code does it, and then what is proposed.
 
 The build order follows the design's phases: records and contracts first, then verification mode, the Verification page, faster reruns, the learning loop, and lessons and checks across projects.
 

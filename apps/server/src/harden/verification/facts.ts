@@ -1,4 +1,9 @@
-import type { Project, Session, VerificationReviewSubmission } from "@codeden/contracts";
+import {
+  MergeCheckName,
+  type Project,
+  type Session,
+  type VerificationReviewSubmission,
+} from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
 import { isTrustedCommenter } from "../../services/factory/comment-trust";
 import { trustedLogins } from "../../services/factory/trust";
@@ -9,6 +14,7 @@ import type { PrRead, VerificationPorts } from "./ports";
 import type { VerificationRecordDb } from "./record-db";
 import { areaOf, type Recorder } from "./recorder";
 import { ownership } from "./rules";
+import { notPassedOn } from "./run-end";
 
 /**
  * What the service reads through its ports to decide (`docs/codeharden-verification-design.md`
@@ -35,8 +41,6 @@ export interface OwnershipRead {
   owned: boolean;
   why: string;
   session: Session | null;
-  /** The session's branch tip is the head. */
-  atHead: boolean;
 }
 
 /** The ownership test for the session the GitHub sync linked to the pull request. */
@@ -48,12 +52,7 @@ export async function ownershipOf(
   const sessions = ports.sessions;
   const session = sessions.linked(project.id, read.number, read.headBranch);
   if (!session) {
-    return {
-      owned: false,
-      why: "no session of this project opened it",
-      session: null,
-      atHead: false,
-    };
+    return { owned: false, why: "no session of this project opened it", session: null };
   }
   const tip = await sessions.branchTip(session).catch(() => null);
   const local = sessions.place(session.id) !== "sandbox";
@@ -71,12 +70,7 @@ export async function ownershipOf(
     tip,
     tipHolds: holds,
   });
-  return {
-    owned: result.owned,
-    why: result.owned ? "" : result.why,
-    session,
-    atHead: tip === read.headSha,
-  };
+  return { owned: result.owned, why: result.owned ? "" : result.why, session };
 }
 
 /**
@@ -106,7 +100,10 @@ export async function keepLessons(
   return "";
 }
 
-/** A merged `Revert "…"` pull request that names a verified, merged one records an escape. */
+/**
+ * A merged `Revert "…"` pull request into the default branch that names a verified, merged one
+ * records an escape (a revert on a release branch doesn't: the default branch kept the change).
+ */
 export async function revertEscape(
   ports: VerificationPorts,
   db: VerificationRecordDb,
@@ -118,6 +115,7 @@ export async function revertEscape(
     if (db.status().state !== "ok") return;
     const merged = await ports.github.mergedPr(projectId, number);
     if (!merged || !/^Revert "/.test(merged.title)) return;
+    if (merged.baseBranch !== ports.github.repo(projectId).defaultBranch) return;
     const named = [...merged.body.matchAll(/(?:^|[^\w])#(\d+)\b/g)].map((m) => Number(m[1]));
     for (const target of new Set(named)) {
       if (!db.runs({ projectId, prNumber: target }).some((r) => r.state === "passed")) continue;
@@ -133,5 +131,48 @@ export async function revertEscape(
     }
   } catch (error) {
     ports.log(`verification: revert of #${number}: ${errorMessage(error)}`);
+  }
+}
+
+/**
+ * A pull request merged after its run had already ended (a person was needed, it failed): when
+ * no run passed on the head that merged, that merge is `merged_unverified`, recorded once per
+ * merged head. An active run records its own (`RunEnd.closed`).
+ */
+export async function mergedAfterEnd(
+  ports: VerificationPorts,
+  db: VerificationRecordDb,
+  recorder: Recorder,
+  projectId: string,
+  number: number,
+): Promise<void> {
+  try {
+    if (db.status().state !== "ok") return;
+    const runs = db.runs({ projectId, prNumber: number });
+    if (runs.length === 0 || runs.some((r) => r.state === "running")) return;
+    const merged = await ports.github.mergedPr(projectId, number);
+    if (!merged) return;
+    if (runs.some((r) => r.headSha === merged.headSha && r.state === "passed")) return;
+    const already = db
+      .records({ projectId, kinds: ["override.recorded"] })
+      .some(
+        (r) =>
+          r.kind === "override.recorded" &&
+          r.payload.prNumber === number &&
+          r.payload.kind === "merged_unverified" &&
+          r.payload.headSha === merged.headSha,
+      );
+    if (already) return;
+    const onHead = runs.filter((r) => r.headSha === merged.headSha).at(-1);
+    recorder.override(
+      { projectId, prNumber: number, headSha: merged.headSha },
+      "merged_unverified",
+      onHead ? notPassedOn(db, onHead.id) : [...MergeCheckName.options],
+      onHead
+        ? "Merged after verification ended without passing"
+        : "Merged on a head never verified",
+    );
+  } catch (error) {
+    ports.log(`verification: merge of #${number}: ${errorMessage(error)}`);
   }
 }

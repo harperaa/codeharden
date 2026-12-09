@@ -1,13 +1,13 @@
 import type { ChecksState, MergeCheck, VerificationCause } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
 import { evaluateChecks } from "../../services/factory/checks";
-import { baseBranchOf } from "../../services/factory/context";
 import type { ActiveRun } from "./active-run";
 import { computeCi } from "./ci";
 import { causeOf, outcomeOf, withSkippedAudit } from "./outcome";
-import type { VerificationPorts } from "./ports";
-import { outsideReviewerBrief, REVIEW_NUDGE, reviewerBrief } from "./prompts";
+import type { PrRead, VerificationPorts } from "./ports";
+import { REVIEW_NUDGE } from "./prompts";
 import type { Recorder } from "./recorder";
+import { briefOutsideReviewer, startReviewer } from "./reviewer-start";
 import { failedAndFixed, type RunEnd } from "./run-end";
 
 /**
@@ -26,7 +26,7 @@ export class RunDriver {
   ) {}
 
   async step(a: ActiveRun): Promise<void> {
-    if (a.busy) return;
+    if (a.busy || a.ended) return;
     a.busy = true;
     try {
       await this.advance(a);
@@ -51,6 +51,8 @@ export class RunDriver {
       this.headMoved(run.projectId, run.prNumber);
       return;
     }
+    // The pull request may have been retargeted: the briefs name the branch it targets now.
+    a.baseBranch = read.baseBranch;
     a.pr ??= await gh.details(run.projectId, run.prNumber);
     const nowMs = this.ports.now().getTime();
     const tuning = this.ports.tuning(run.projectId);
@@ -96,13 +98,15 @@ export class RunDriver {
       a.stage0Done = true;
     }
 
-    await this.reviewer(a, nowMs);
+    await this.reviewer(a, read, nowMs);
+    if (a.ended) return;
     this.audit(a, tuning.auditCommand);
 
     const head = await gh.headChecks(run.projectId, run.headSha);
     const ci = computeCi({
       ...head,
       listed: a.settings.ciChecks?.names ?? null,
+      listedSource: a.settings.ciChecks?.source ?? null,
       firstSeenMs: a.firstSeenMs,
       nowMs,
       graceMs: this.ports.ciGraceMs,
@@ -135,19 +139,22 @@ export class RunDriver {
     const reviewOpen = !a.verdict && !a.reviewPerson;
     a.failSinceMs ??= nowMs;
     if (reviewOpen && nowMs - a.failSinceMs < a.settings.waitForReviewMinutes * 60_000) return;
-    return failedAndFixed(this.end, a, checks);
+    return failedAndFixed(this.end, a, checks, ci.failed);
   }
 
-  /** Record a check once it is decided (pass, fail or skipped); once per check per run. */
+  /**
+   * Record a check once it is decided (pass, fail or skipped), and again whenever its result
+   * changes (CI that passed, then failed); an unchanged result isn't recorded twice. It counts as
+   * recorded only once its record was written, so a refused write is tried again next step.
+   */
   private record(
     a: ActiveRun,
     c: MergeCheck,
     failedCi: readonly string[],
     ciPersonCause?: VerificationCause,
   ): void {
-    if (c.state === "pending" || a.recorded.has(c.name)) return;
     // The review is decided by a verdict or a person, never by a check that is still waiting.
-    a.recorded.add(c.name);
+    if (a.ended || c.state === "pending" || a.recorded.get(c.name) === c.state) return;
     const reviewer = a.run.reviewerUsed;
     const byModel = c.name === "review" || c.name === "tests";
     const cause =
@@ -173,69 +180,16 @@ export class RunDriver {
             }
           : { kind: c.name === "ci" ? "ci" : c.escalate && byModel ? "person" : "code" },
     });
+    a.recorded.set(c.name, c.state);
   }
 
   /** Start the reviewer, send an outside reviewer its brief once its place is a sandbox, and handle a stall. */
-  private async reviewer(a: ActiveRun, nowMs: number): Promise<void> {
+  private async reviewer(a: ActiveRun, read: PrRead, nowMs: number): Promise<void> {
     const sessions = this.ports.sessions;
     if (a.verdict || a.reviewPerson) return;
-    if (!a.reviewer) {
-      const used = a.run.reviewerUsed;
-      if (!used) {
-        a.reviewerWait = "no review provider is available";
-        return;
-      }
-      const pr = a.pr as NonNullable<ActiveRun["pr"]>;
-      const sandbox = a.outside ? sessions.sandboxFor(a.run.projectId) : null;
-      if (a.outside && !sandbox) {
-        a.reviewPerson = {
-          cause: "no_safe_place",
-          detail:
-            "An outside pull request is reviewed only in a sandbox, and no sandbox backend is set up: a person reviews it",
-        };
-        return;
-      }
-      const id = await sessions.start({
-        projectId: a.run.projectId,
-        kind: "review",
-        runId: a.run.id,
-        prNumber: a.run.prNumber,
-        headBranch: pr.headBranch,
-        provider: used.provider,
-        model: used.model,
-        title: `Verify #${a.run.prNumber}: ${pr.title}`.slice(0, 200),
-        brief: a.outside
-          ? null
-          : reviewerBrief({ ...pr, number: a.run.prNumber, baseBranch: baseBranchOf(a.project) }),
-        sandbox,
-      });
-      a.reviewer = { sessionId: id, briefSent: !a.outside, idleSinceMs: null, nudged: false };
-      return;
-    }
+    if (!a.reviewer) return startReviewer(this.ports, a, read);
     const r = a.reviewer;
-    if (!r.briefSent) {
-      // An outside reviewer gets its first message only once its place reads as a sandbox.
-      const place = sessions.place(r.sessionId);
-      if (place === "sandbox") {
-        await sessions.message(
-          r.sessionId,
-          outsideReviewerBrief({
-            number: a.run.prNumber,
-            title: a.pr?.title ?? "",
-            baseBranch: baseBranchOf(a.project),
-          }),
-        );
-        r.briefSent = true;
-      } else if (place === "local") {
-        await sessions.stop(r.sessionId);
-        a.reviewPerson = {
-          cause: "no_safe_place",
-          detail:
-            "The outside pull request's reviewer wasn't in a sandbox, so it was stopped: a person reviews it",
-        };
-      }
-      return;
-    }
+    if (!r.briefSent) return briefOutsideReviewer(this.ports, a, r);
     if (!sessions.idle(r.sessionId)) {
       r.idleSinceMs = null;
       return;
@@ -260,25 +214,22 @@ export class RunDriver {
   }
 
   /**
-   * The audit, in the owning session's checkout on this computer when it holds the head; skipped
-   * with the reason otherwise (an outside pull request's dependencies are never installed here).
+   * The audit, on exactly the run's head in a checkout made for it (never a session's working
+   * tree, whose uncommitted changes aren't the head's); skipped with the reason when that
+   * checkout can't be made, and always for an outside pull request (nothing of it runs here).
    */
   private audit(a: ActiveRun, command: string | null): void {
     if (!command || a.audit || a.auditRunning || a.auditSkipped) return;
-    const cwd = a.owner?.worktreePath ?? null;
     if (a.outside) {
       a.auditSkipped = "an outside pull request: its dependencies aren't installed here";
       return;
     }
-    if (!cwd || !a.ownerAtHead || this.ports.sessions.place(a.owner?.id ?? "") === "sandbox") {
-      a.auditSkipped = "the head's checkout isn't on this computer";
-      return;
-    }
     a.auditRunning = true;
     void this.ports
-      .audit(command, cwd)
+      .auditHead(command, a.run.projectId, a.run.headSha)
       .then((result) => {
-        a.audit = result;
+        if ("skipped" in result) a.auditSkipped = result.skipped;
+        else a.audit = result;
       })
       .catch((error: unknown) => {
         a.audit = { ok: false, detail: errorMessage(error) };

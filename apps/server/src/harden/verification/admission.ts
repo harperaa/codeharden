@@ -1,0 +1,184 @@
+import type { Project, VerificationRun } from "@codeden/contracts";
+import { type ActiveRun, addRequester, newActive } from "./active-run";
+import { ciNamesFromMerged } from "./ci";
+import type { RunDriver } from "./driver";
+import type { PrRead, VerificationPorts } from "./ports";
+import type { VerificationRecordDb } from "./record-db";
+import type { Recorder } from "./recorder";
+import { changeClass } from "./rules";
+import type { RunEnd } from "./run-end";
+import type { VerificationSettingsStore } from "./settings";
+
+/** How many times the mode tries a head again after its run ended `error`. */
+export const ERROR_RETRIES = 2;
+
+export type AdmitOptions = Pick<VerificationRun, "trigger" | "requestedBy" | "previousRunId"> &
+  Pick<ActiveRun, "outside" | "owner"> & {
+    /** The PM session that asked (`verify_pull_request`); undefined for the mode. */
+    requester?: string | null;
+  };
+
+export type AdmitResult =
+  | { kind: "started" | "joined"; run: VerificationRun }
+  | { kind: "not_started"; why: string };
+
+/**
+ * The one place a run starts (`docs/codeharden-verification-design.md` §3.1, "One run per
+ * head"). Admission is serialized per pull request, across every lookup it awaits: a request and
+ * the mode on the same head can't both start a run. Under that turn it looks again: an active
+ * run on the same head is joined (a requester is added once), one on another head is
+ * superseded, the mode is asked again before an automatic run, and the head GitHub's details
+ * describe must still be the head that was read. While a new record is being started nothing is
+ * admitted.
+ */
+export class Admission {
+  private readonly turns = new Map<string, Promise<unknown>>();
+  private resetting = false;
+
+  constructor(
+    private readonly c: {
+      ports: VerificationPorts;
+      db: VerificationRecordDb;
+      settings: VerificationSettingsStore;
+      recorder: Recorder;
+      end: RunEnd;
+      driver: () => RunDriver;
+      active: Map<string, ActiveRun>;
+      modeActive: (projectId: string) => boolean;
+    },
+  ) {}
+
+  /** Run `work` after every earlier admission of this pull request has finished. */
+  serial<T>(projectId: string, number: number, work: () => Promise<T>): Promise<T> {
+    const key = `${projectId}:${number}`;
+    const before = this.turns.get(key) ?? Promise.resolve();
+    const mine = before.catch(() => undefined).then(work);
+    this.turns.set(key, mine);
+    void mine
+      .catch(() => undefined)
+      .then(() => {
+        if (this.turns.get(key) === mine) this.turns.delete(key);
+      });
+    return mine;
+  }
+
+  /** Hold every new admission and wait for those in flight (a new record is being started). */
+  async drain(): Promise<void> {
+    this.resetting = true;
+    await Promise.allSettled([...this.turns.values()]);
+  }
+
+  release(): void {
+    this.resetting = false;
+  }
+
+  admit(project: Project, read: PrRead, o: AdmitOptions): Promise<AdmitResult> {
+    return this.serial(project.id, read.number, () => this.admitNow(project, read, o));
+  }
+
+  private activeOn(projectId: string, number: number): ActiveRun[] {
+    return [...this.c.active.values()].filter(
+      (a) => a.run.projectId === projectId && a.run.prNumber === number,
+    );
+  }
+
+  private async admitNow(project: Project, read: PrRead, o: AdmitOptions): Promise<AdmitResult> {
+    const { ports, end, recorder } = this.c;
+    const automatic = o.requestedBy.kind === "mode";
+    const head = read.headSha as string;
+    const stillMode = () => !automatic || this.c.modeActive(project.id);
+    if (this.resetting) return { kind: "not_started", why: "a new record is being started" };
+    const same = this.activeOn(project.id, read.number).find((a) => a.run.headSha === head);
+    if (same) {
+      if (o.requester !== undefined) addRequester(same, o.requester);
+      return { kind: "joined", run: same.run };
+    }
+    if (automatic && !this.headOpen(project.id, read.number, head)) {
+      return { kind: "not_started", why: "this head was verified already" };
+    }
+    if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };
+    await this.fillCiChecks(project.id);
+    const pr = await ports.github.details(project.id, read.number);
+    // Looked at again after the awaits: a person may have switched the mode off meanwhile, a
+    // new record may be starting, and details of a newer head mustn't be recorded for this one.
+    if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };
+    if (this.resetting) return { kind: "not_started", why: "a new record is being started" };
+    if (pr.headSha !== head) {
+      return { kind: "not_started", why: "a new head was pushed while it was being read" };
+    }
+    const settings = this.c.settings.project(project.id);
+    const choice = ports.sessions.reviewer(project.id, {
+      provider: o.owner?.provider ?? null,
+      model: o.owner?.model ?? null,
+    });
+    // One active run per pull request: a run on another head is superseded first.
+    for (const old of this.activeOn(project.id, read.number)) {
+      await end.finish(old, "superseded", "a new head was pushed", []);
+    }
+    const run = recorder.startRun({
+      projectId: project.id,
+      origin: "verification",
+      prNumber: read.number,
+      headSha: head,
+      diffKey: pr.diffKey ?? null,
+      trigger: o.trigger,
+      requestedBy: o.requestedBy,
+      prSession: { sessionId: o.owner?.id ?? null, startedBy: o.owner?.startedBy.kind ?? null },
+      full: true,
+      previousRunId: o.previousRunId,
+      changeClass: changeClass(pr, pr.addedFiles, {
+        protectedGlobs: project.factoryLimits.protectedPaths,
+        smallChangeLines: settings.smallChangeLines,
+      }),
+      // Recorded at once, so a restart before the reviewer starts still knows it.
+      outside: o.outside,
+      // Today's reviewer for every class (the per-class setting is phase 4); picked again while
+      // none is available.
+      reviewerUsed:
+        "wait" in choice ? null : { provider: choice.provider, model: choice.model, effort: null },
+    });
+    const a = newActive(run, project, settings, {
+      outside: o.outside,
+      owner: o.owner,
+      requesters: o.requester !== undefined ? [o.requester] : [],
+      baseBranch: read.baseBranch,
+      nowMs: ports.now().getTime(),
+    });
+    a.pr = pr;
+    this.c.active.set(run.id, a);
+    await end.status.post(run, "pending", "Verification running");
+    void this.c.driver().step(a);
+    return { kind: "started", run };
+  }
+
+  /**
+   * Whether the mode may start a run on this head: none yet, or every run on it ended `error`
+   * and fewer than `ERROR_RETRIES` retries were made.
+   */
+  headOpen(projectId: string, number: number, head: string): boolean {
+    const onHead = this.c.db
+      .runs({ projectId, prNumber: number })
+      .filter((r) => r.headSha === head);
+    return onHead.every((r) => r.state === "error") && onHead.length <= ERROR_RETRIES;
+  }
+
+  /**
+   * Fill the CI check names once from recently merged pull requests (§3.2). The settings are
+   * read again after GitHub answers, so a switch a person flipped meanwhile is kept, and a list
+   * filled meanwhile is left as it is.
+   */
+  private async fillCiChecks(projectId: string): Promise<void> {
+    if (this.c.settings.project(projectId).ciChecks !== null) return;
+    const names = ciNamesFromMerged(
+      await this.c.ports.github.mergedHeads(projectId, 5).catch(() => []),
+    );
+    if (names.length === 0) return;
+    const now = this.c.settings.project(projectId);
+    if (now.ciChecks !== null) return;
+    this.c.settings.setProject(
+      projectId,
+      { ...now, ciChecks: { names, source: "merged_prs", confirmedAt: null } },
+      this.c.ports.now(),
+    );
+  }
+}

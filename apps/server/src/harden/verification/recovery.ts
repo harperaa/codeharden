@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import type { Project } from "@codeden/contracts";
 import { type ActiveRun, newActive, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import type { VerificationPorts } from "./ports";
-import type { VerificationRecordDb } from "./record-db";
+import { latestPerCheck, type VerificationRecordDb } from "./record-db";
 import type { RunEnd } from "./run-end";
 import type { VerificationSettingsStore } from "./settings";
 
@@ -39,8 +39,10 @@ export async function resumeRuns(ctx: {
     const a = newActive(run, project, ctx.settings.project(run.projectId), {
       outside,
       owner,
-      ownerAtHead: false,
-      pmSessionId: run.requestedBy.sessionId ?? null,
+      // The request's PM; a request that had joined a mode run wasn't recorded and isn't told.
+      requesters: run.trigger === "request" ? [run.requestedBy.sessionId ?? null] : [],
+      // Read again from GitHub on the run's first step.
+      baseBranch: ports.github.repo(run.projectId).defaultBranch,
       nowMs: Date.parse(run.startedAt),
     });
     if (outside) {
@@ -50,7 +52,10 @@ export async function resumeRuns(ctx: {
     }
     if (reviewer) {
       a.reviewer = { sessionId: reviewer.id, briefSent: true, idleSinceMs: null, nudged: false };
+      a.run.reviewerUsed ??= { provider: reviewer.provider, model: reviewer.model, effort: null };
     }
+    // Each check's last recorded result, so an unchanged one isn't recorded again.
+    for (const c of latestPerCheck(db.checks({ runId: run.id }))) a.recorded.set(c.check, c.state);
     ctx.active.set(run.id, a);
   }
 }

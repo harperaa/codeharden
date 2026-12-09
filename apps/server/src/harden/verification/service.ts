@@ -4,33 +4,36 @@ import {
   truncateReviewSummary,
   type VerificationModeView,
   type VerificationReviewSubmission,
-  type VerificationRun,
   type VerificationStartNewResult,
 } from "@codeden/contracts";
 import { conflict, errorMessage } from "../../services/errors";
-import { type ActiveRun, newActive, REVIEW_WORK_KEY_PREFIX } from "./active-run";
-import { ciNamesFromMerged } from "./ci";
+import { type ActiveRun, REVIEW_WORK_KEY_PREFIX } from "./active-run";
+import { Admission } from "./admission";
 import { RunDriver } from "./driver";
-import { isSync, keepLessons, ownershipOf, revertEscape } from "./facts";
+import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
 import { startNewRecord } from "./lesson-import";
-import type { PrRead, VerificationPorts } from "./ports";
-import { VerificationRecordDb } from "./record-db";
+import type { VerificationPorts } from "./ports";
+import { latestPerCheck, VerificationRecordDb } from "./record-db";
 import { Recorder } from "./recorder";
 import { resumeRuns } from "./recovery";
-import { changeClass, qualifies } from "./rules";
+import { type RequestResult, requestRun } from "./request";
+import { qualifies } from "./rules";
 import { RunEnd } from "./run-end";
 import { VerificationSettingsStore } from "./settings";
+import { StatusOutbox } from "./status-outbox";
 
 const FACTORY_MODES = new Set(["software_factory", "dark_factory"]);
-const DRAFT_RECHECK_MS = 10 * 60_000;
+/**
+ * How long the mode trusts a "doesn't qualify" answer for a head (a draft, another base branch,
+ * not owned): a retargeted or readied pull request is looked at again after it, even without a
+ * push.
+ */
+export const RECHECK_MS = 10 * 60_000;
 /** Why the mode is off and can't be turned on: the switch's tooltip and the 409's message. */
 const NOT_A_FACTORY =
   "Verification mode works only while the project is a software or dark factory.";
 
-/** What `verify_pull_request` did. */
-export type RequestResult =
-  | { kind: "started" | "joined"; runId: string; text: string }
-  | { kind: "factory" | "refused"; text: string };
+export type { RequestResult } from "./request";
 
 /**
  * Verification mode and the on-request path (`docs/codeharden-verification-design.md` §3.1,
@@ -41,9 +44,11 @@ export type RequestResult =
 export class VerificationService {
   readonly db: VerificationRecordDb;
   readonly settings: VerificationSettingsStore;
+  readonly status: StatusOutbox;
   private readonly recorder: Recorder;
   private readonly end: RunEnd;
   private readonly driver: RunDriver;
+  private readonly admission: Admission;
   private readonly active = new Map<string, ActiveRun>();
   /** Pull requests looked at for the mode, by `<project>:<number>`: the head, and why not. */
   private readonly considered = new Map<
@@ -59,11 +64,17 @@ export class VerificationService {
     this.db = new VerificationRecordDb({ home, log: ports.log });
     this.settings = new VerificationSettingsStore(home);
     this.recorder = new Recorder(this.db, ports.now);
+    this.status = new StatusOutbox(ports, this.db);
     this.end = new RunEnd(
       ports,
       this.recorder,
       this.db,
-      (a) => this.active.delete(a.run.id),
+      this.status,
+      (a, state) => {
+        this.active.delete(a.run.id);
+        // A head whose run ended `error` may be tried again (`ERROR_RETRIES`).
+        if (state === "error") this.considered.delete(`${a.run.projectId}:${a.run.prNumber}`);
+      },
       (id) => this.modeActive(id),
     );
     this.driver = new RunDriver(
@@ -72,6 +83,16 @@ export class VerificationService {
       this.end,
       (projectId, number) => void this.consider(projectId, number),
     );
+    this.admission = new Admission({
+      ports,
+      db: this.db,
+      settings: this.settings,
+      recorder: this.recorder,
+      end: this.end,
+      driver: () => this.driver,
+      active: this.active,
+      modeActive: (id) => this.modeActive(id),
+    });
   }
 
   private project(projectId: string): Project | null {
@@ -127,16 +148,25 @@ export class VerificationService {
   }
 
   /**
-   * Start a new record (a person's action, this computer only): runs in flight are let go (their
-   * sessions stopped), the old file is set aside and its lessons carried over.
+   * Start a new record (a person's action, this computer only). New admissions are held and those
+   * in flight finish first; every run in flight is let go: marked ended (so a step still running
+   * records nothing and a reviewer whose start is pending is stopped when it returns) and its
+   * reviewer stopped. Then the old file is set aside and its lessons carried over.
    */
   async startNew(): Promise<VerificationStartNewResult> {
-    const sessions = [...this.active.values()].flatMap((a) =>
-      a.reviewer ? [a.reviewer.sessionId] : [],
-    );
-    this.active.clear();
-    for (const id of sessions) await this.ports.sessions.stop(id).catch(() => undefined);
-    return startNewRecord(this.db, this.ports.now());
+    await this.admission.drain();
+    try {
+      const runs = [...this.active.values()];
+      this.active.clear();
+      this.considered.clear();
+      for (const a of runs) {
+        a.ended = true;
+        if (a.reviewer) await this.ports.sessions.stop(a.reviewer.sessionId).catch(() => undefined);
+      }
+      return startNewRecord(this.db, this.ports.now());
+    } finally {
+      this.admission.release();
+    }
   }
 
   /** After a restart (`recovery.ts`): own runs go on; outside runs end and are never resumed. */
@@ -151,8 +181,12 @@ export class VerificationService {
     });
   }
 
-  /** One pass: every active run takes a step, and mode projects' open pull requests are looked at. */
+  /**
+   * One pass: statuses GitHub refused are tried again, every active run takes a step, and mode
+   * projects' open pull requests are looked at.
+   */
   async tick(): Promise<void> {
+    await this.status.retry();
     await Promise.all([...this.active.values()].map((a) => this.driver.step(a)));
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
@@ -165,14 +199,19 @@ export class VerificationService {
   onEvent(type: string, pr: { projectId: string; number: number } | undefined): void {
     if (!pr) return;
     if (type === "pr.opened" || type === "pr.updated") void this.consider(pr.projectId, pr.number);
+    const running = [...this.active.values()].filter(
+      (a) => a.run.projectId === pr.projectId && a.run.prNumber === pr.number,
+    );
     if (type === "pr.merged" || type === "pr.closed") {
-      for (const a of this.active.values()) {
-        if (a.run.projectId === pr.projectId && a.run.prNumber === pr.number)
-          void this.driver.step(a);
-      }
+      for (const a of running) void this.driver.step(a);
     }
     if (type === "pr.merged") {
       void revertEscape(this.ports, this.db, this.recorder, pr.projectId, pr.number);
+      // A run that had already ended (a person needed, a failure) isn't active: its merge is
+      // recorded from the record instead.
+      if (running.length === 0) {
+        void mergedAfterEnd(this.ports, this.db, this.recorder, pr.projectId, pr.number);
+      }
     }
   }
 
@@ -180,7 +219,7 @@ export class VerificationService {
   async consider(projectId: string, number: number): Promise<void> {
     if (!this.modeActive(projectId) || this.db.status().state !== "ok") return;
     const key = `${projectId}:${number}`;
-    // One look at a time per pull request: an event and the tick never both start a run.
+    // One look at a time per pull request: an event and the tick never both look.
     if (this.considering.has(key)) return;
     this.considering.add(key);
     try {
@@ -192,13 +231,13 @@ export class VerificationService {
         seen &&
         listed &&
         seen.head === listed.headSha &&
-        (seen.kind !== "draft" || now - seen.at < DRAFT_RECHECK_MS)
+        (seen.kind === "run" || now - seen.at < RECHECK_MS)
       )
         return;
       const read = await gh.read(projectId, number);
       if (!read.headSha) return;
       const runs = this.db.runs({ projectId, prNumber: number });
-      if (runs.some((r) => r.headSha === read.headSha)) {
+      if (!this.admission.headOpen(projectId, number, read.headSha)) {
         this.considered.set(key, { head: read.headSha, kind: "run", at: now });
         return;
       }
@@ -214,18 +253,23 @@ export class VerificationService {
         sync: isSync(read, head),
         owned: own.owned,
       });
-      this.considered.set(key, { head: read.headSha, kind: q.qualifies ? "run" : q.kind, at: now });
-      if (!q.qualifies) return;
+      if (!q.qualifies) {
+        this.considered.set(key, { head: read.headSha, kind: q.kind, at: now });
+        return;
+      }
       const previous = runs.at(-1) ?? null;
-      await this.startRun(project, read, {
-        trigger: previous ? "push" : "mode",
+      const retry = runs.some((r) => r.headSha === read.headSha);
+      const result = await this.admission.admit(project, read, {
+        trigger: retry ? "retry" : previous ? "push" : "mode",
         requestedBy: { kind: "mode" },
         previousRunId: previous?.id ?? null,
         outside: false,
         owner: own.session,
-        ownerAtHead: own.atHead,
-        pmSessionId: null,
       });
+      // Not admitted (the mode went off, the head moved): looked at again next time.
+      if (result.kind !== "not_started") {
+        this.considered.set(key, { head: read.headSha, kind: "run", at: now });
+      }
     } catch (error) {
       this.considered.delete(key);
       this.ports.log(`verification: #${number}: ${errorMessage(error)}`);
@@ -234,89 +278,21 @@ export class VerificationService {
     }
   }
 
-  /** `verify_pull_request`: one full run on the current head, or the active one joined. */
-  async request(
-    projectId: string,
-    number: number,
-    pmSessionId: string | null,
-  ): Promise<RequestResult> {
-    const gh = this.ports.github;
-    if (!gh.isGithubProject(projectId))
-      return {
-        kind: "refused",
-        text: "This project isn't on GitHub, so there is no pull request to verify.",
-      };
-    const status = this.db.status();
-    if (status.state !== "ok")
-      return { kind: "refused", text: `Verification can't run: ${status.reason}` };
-    const read = await gh.read(projectId, number);
-    if (read.state !== "open")
-      return {
-        kind: "refused",
-        text: `#${number} is ${read.state}: only an open pull request is verified.`,
-      };
-    if (!read.headSha) return { kind: "refused", text: `#${number} has no head commit yet.` };
-    const head = await gh.headChecks(projectId, read.headSha);
-    if (isSync(read, head)) {
-      return {
-        kind: "refused",
-        text: `#${number} is an upstream sync: it keeps its own path (the 48-hour quarantine, two reviews and the owner's decision) and is never verified here.`,
-      };
-    }
-    const item = this.ports.factoryItem(projectId, number);
-    if (item) {
-      const lines = item.checks.map(
-        (c) => `- ${c.name}: ${c.state}${c.detail ? `, ${c.detail.slice(0, 200)}` : ""}`,
-      );
-      return {
-        kind: "factory",
-        text: [
-          `#${number} is the factory's "${item.title}" (stage ${item.stage}); the factory checks it. Its checks now:`,
-          ...lines,
-        ].join("\n"),
-      };
-    }
-    const joined = [...this.active.values()].find(
-      (a) =>
-        a.run.projectId === projectId &&
-        a.run.prNumber === number &&
-        a.run.headSha === read.headSha,
-    );
-    if (joined)
-      return {
-        kind: "joined",
-        runId: joined.run.id,
-        text: `A verification of #${number} at ${read.headSha.slice(0, 7)} is already running (run ${joined.run.id}); its result comes to you when it ends.`,
-      };
-    const project = this.project(projectId) as Project;
-    const own = await ownershipOf(this.ports, project, read);
-    const previous = this.db.runs({ projectId, prNumber: number }).at(-1) ?? null;
-    const run = await this.startRun(project, read, {
-      trigger: "request",
-      requestedBy: { kind: "pm", ...(pmSessionId ? { sessionId: pmSessionId } : {}) },
-      previousRunId: previous?.id ?? null,
-      outside: !own.owned,
-      owner: own.owned ? own.session : null,
-      ownerAtHead: own.atHead,
-      pmSessionId,
-    });
-    const outside = own.owned
-      ? ""
-      : ` It is an outside pull request (${own.why}): its reviewer only reads, in a sandbox, and its audit is skipped.`;
-    return {
-      kind: "started",
-      runId: run.id,
-      text: `Verifying #${number} at ${read.headSha.slice(0, 7)} once (run ${run.id}); the result comes to you as one message.${outside}`,
-    };
+  /** `verify_pull_request` (`request.ts`): one full run on the current head, or the active one joined. */
+  request(projectId: string, number: number, pmSessionId: string | null): Promise<RequestResult> {
+    const project = this.project(projectId);
+    if (!project) return Promise.resolve({ kind: "refused", text: "No such project." });
+    const ctx = { ports: this.ports, db: this.db, admission: this.admission };
+    return requestRun(ctx, project, number, pmSessionId);
   }
 
-  /** `get_verification`: the latest run's checks and findings. */
+  /** `get_verification`: the latest run, each check's current result, and its findings. */
   get(projectId: string, number: number) {
     const run = this.db.runs({ projectId, prNumber: number }).at(-1);
     if (!run) return { run: null, checks: [], findings: [] };
     return {
       run,
-      checks: this.db.checks({ runId: run.id }),
+      checks: latestPerCheck(this.db.checks({ runId: run.id })),
       findings: this.db.findings({ projectId, prNumber: number }).filter((f) => f.runId === run.id),
     };
   }
@@ -337,7 +313,7 @@ export class VerificationService {
       ? session.workKey.slice(REVIEW_WORK_KEY_PREFIX.length)
       : null;
     const a = runId ? this.active.get(runId) : undefined;
-    if (!a || a.reviewer?.sessionId !== sessionId) {
+    if (!a || a.ended || a.reviewer?.sessionId !== sessionId) {
       return {
         recorded: false,
         message: "This verification has ended or has another reviewer; your verdict wasn't used.",
@@ -371,69 +347,5 @@ export class VerificationService {
       recorded: true,
       message: `Verdict recorded for #${a.run.prNumber} at ${a.run.headSha.slice(0, 7)}.${note}`,
     };
-  }
-
-  private async startRun(
-    project: Project,
-    read: PrRead,
-    o: Pick<VerificationRun, "trigger" | "requestedBy" | "previousRunId"> &
-      Pick<ActiveRun, "outside" | "owner" | "ownerAtHead" | "pmSessionId">,
-  ): Promise<VerificationRun> {
-    const gh = this.ports.github;
-    await this.fillCiChecks(project.id);
-    const settings = this.settings.project(project.id);
-    const pr = await gh.details(project.id, read.number);
-    const choice = this.ports.sessions.reviewer(project.id, {
-      provider: o.owner?.provider ?? null,
-      model: o.owner?.model ?? null,
-    });
-    // One active run per pull request: a run on an older head is superseded first.
-    for (const old of [...this.active.values()].filter(
-      (a) => a.run.projectId === project.id && a.run.prNumber === read.number,
-    )) {
-      await this.end.finish(old, "superseded", "a new head was pushed", []);
-    }
-    const run = this.recorder.startRun({
-      projectId: project.id,
-      origin: "verification",
-      prNumber: read.number,
-      headSha: read.headSha as string,
-      diffKey: pr.diffKey ?? null,
-      trigger: o.trigger,
-      requestedBy: o.requestedBy,
-      prSession: { sessionId: o.owner?.id ?? null, startedBy: o.owner?.startedBy.kind ?? null },
-      full: true,
-      previousRunId: o.previousRunId,
-      changeClass: changeClass(pr, pr.addedFiles, {
-        protectedGlobs: project.factoryLimits.protectedPaths,
-        smallChangeLines: settings.smallChangeLines,
-      }),
-      // Recorded at once, so a restart before the reviewer starts still knows it.
-      outside: o.outside,
-      // Today's reviewer for every class (the per-class setting is phase 4).
-      reviewerUsed:
-        "wait" in choice ? null : { provider: choice.provider, model: choice.model, effort: null },
-    });
-    const a = newActive(run, project, settings, { ...o, nowMs: this.ports.now().getTime() });
-    a.pr = pr;
-    this.active.set(run.id, a);
-    await this.end.post(project.id, run.headSha, "pending", "Verification running");
-    void this.driver.step(a);
-    return run;
-  }
-
-  /** Fill the CI check names once from recently merged pull requests (§3.2). */
-  private async fillCiChecks(projectId: string): Promise<void> {
-    const current = this.settings.project(projectId);
-    if (current.ciChecks !== null) return;
-    const names = ciNamesFromMerged(
-      await this.ports.github.mergedHeads(projectId, 5).catch(() => []),
-    );
-    if (names.length === 0) return;
-    this.settings.setProject(
-      projectId,
-      { ...current, ciChecks: { names, source: "merged_prs", confirmedAt: null } },
-      this.ports.now(),
-    );
   }
 }

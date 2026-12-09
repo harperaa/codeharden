@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useClient } from "@/lib/api";
+import { useProject } from "@/lib/queries";
 
 const OFF_HINT =
   "Verify every pull request opened outside the factory in this project: CI, tests, an independent review and fix rounds. Off by default.";
@@ -21,7 +22,10 @@ const STORED_ON_HINT =
 export function VerificationModeSwitch({ projectId }: { projectId: string }) {
   const client = useClient();
   const queryClient = useQueryClient();
-  const key = ["harden-verification-mode", projectId];
+  // The project's autonomy is part of the key: when it enters or leaves a factory mode (from the
+  // live snapshot), the switch asks the server again instead of showing a stale "blocked".
+  const autonomy = useProject(projectId)?.autonomyMode ?? null;
+  const key = ["harden-verification-mode", projectId, autonomy];
   const view = useQuery({
     queryKey: key,
     queryFn: () => client.dashboard.verificationMode(projectId),

@@ -8,7 +8,12 @@ import {
   type VerificationReviewSubmission,
 } from "@codeden/contracts";
 import type { HeadChecks } from "../../src/harden/verification/ci";
-import type { PrRead, StartSpec, VerificationPorts } from "../../src/harden/verification/ports";
+import type {
+  MergedPr,
+  PrRead,
+  StartSpec,
+  VerificationPorts,
+} from "../../src/harden/verification/ports";
 import { VerificationService } from "../../src/harden/verification/service";
 import type { Commenter } from "../../src/services/factory/github-port";
 import { project } from "./dashboard-env";
@@ -89,11 +94,28 @@ export function createVerificationEnv() {
     sandbox: null as string | null,
     factoryItem: null as { title: string; stage: string; checks: MergeCheck[] } | null,
     commenters: [] as Commenter[],
-    merged: new Map<number, { title: string; body: string; mergeSha: string }>(),
+    merged: new Map<number, MergedPr>(),
     tuning: FactoryTuning.parse({}),
     linked: true,
     /** Session starts fail (the app stopping before a reviewer exists). */
     failStart: false,
+    /** Heads the audit ran on, and why it was skipped when set. */
+    audits: [] as string[],
+    auditSkip: null as string | null,
+    /** A session's branch tip by id; otherwise the pull request's head. */
+    tips: new Map<string, string | null>(),
+    /** Status writes GitHub refuses while true. */
+    failStatus: false,
+    /** Reads of the pull request fail while true. */
+    failRead: false,
+    /** The next session start waits for this before it returns. */
+    holdStart: null as Promise<void> | null,
+    /** The review provider the scripted choice gives; null: none is available. */
+    reviewerProvider: "codex" as string | null,
+    /** Calls to `details` (each admission reads it once). */
+    detailsCalls: 0,
+    /** The head `details` describes; defaults to the pull request's. */
+    detailsHead: null as string | null,
   };
   const owner = {
     id: "owner",
@@ -114,7 +136,10 @@ export function createVerificationEnv() {
     ciGraceMs: 5 * 60_000,
     tuning: () => state.tuning,
     areas: () => ({ globs: [], topics: [] }),
-    audit: async () => ({ ok: true, detail: "clean" }),
+    auditHead: async (_command, _projectId, sha) => {
+      state.audits.push(sha);
+      return state.auditSkip ? { skipped: state.auditSkip } : { ok: true, detail: "clean" };
+    },
     log: () => undefined,
     factoryItem: () => state.factoryItem,
     inbox: (item) => {
@@ -127,24 +152,31 @@ export function createVerificationEnv() {
       isGithubProject: () => true,
       repo: () => ({ fullName: "acme/p1", defaultBranch: "main" }),
       viewerLogin: async () => "me",
-      read: async () => ({ ...state.pr }),
-      details: async () => ({
-        ref: { projectId: "p1", number: 7 } as never,
-        title: state.pr.title,
-        body: state.pr.body,
-        headSha: state.pr.headSha,
-        headBranch: state.pr.headBranch,
-        checks: "pending",
-        failedChecks: [],
-        mergeable: "mergeable",
-        additions: 10,
-        deletions: 2,
-        files: state.pr.files,
-        addedFiles: [],
-      }),
+      read: async () => {
+        if (state.failRead) throw new Error("GitHub is down");
+        return { ...state.pr };
+      },
+      details: async () => {
+        state.detailsCalls += 1;
+        return {
+          ref: { projectId: "p1", number: 7 } as never,
+          title: state.pr.title,
+          body: state.pr.body,
+          headSha: state.detailsHead ?? state.pr.headSha,
+          headBranch: state.pr.headBranch,
+          checks: "pending",
+          failedChecks: [],
+          mergeable: "mergeable",
+          additions: 10,
+          deletions: 2,
+          files: state.pr.files,
+          addedFiles: [],
+        };
+      },
       evidence: async () => ({ screenshots: false, testOutput: false }),
       headChecks: async (_p, sha) => state.checks.get(sha) ?? passing(),
       postStatus: async (_p, sha, s, description) => {
+        if (state.failStatus) throw new Error("GitHub is down");
         state.posted.push({ sha, state: s, description });
       },
       mergedHeads: async () => [passing()],
@@ -159,13 +191,22 @@ export function createVerificationEnv() {
       get: (id) => state.sessions.get(id) ?? null,
       byWorkKey: (_p, key) => [...state.sessions.values()].find((s) => s.workKey === key) ?? null,
       linked: () => (state.linked ? owner : null),
-      branchTip: async () => state.pr.headSha,
+      branchTip: async (session) =>
+        state.tips.has(session.id) ? (state.tips.get(session.id) ?? null) : state.pr.headSha,
       isAncestor: async () => false,
       place: (id) => state.place.get(id) ?? "unknown",
       sandboxFor: () => state.sandbox,
-      reviewer: () => ({ provider: "codex", model: null, crossProvider: true }),
+      reviewer: () =>
+        state.reviewerProvider
+          ? { provider: state.reviewerProvider, model: null, crossProvider: true }
+          : { wait: "no review provider is available" },
       start: async (spec) => {
         if (state.failStart) throw new Error("stopping");
+        const hold = state.holdStart;
+        if (hold) {
+          state.holdStart = null;
+          await hold;
+        }
         state.started.push(spec);
         const id = `${spec.kind}-${state.started.length}`;
         const prefix = spec.kind === "review" ? "harden:verify:review:" : "harden:verify:fix:";

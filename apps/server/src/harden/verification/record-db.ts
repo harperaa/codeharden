@@ -232,7 +232,11 @@ export class VerificationRecordDb {
     );
   }
 
-  /** Check results, oldest first; optionally of one project or one run. */
+  /**
+   * Check results, oldest first (in the order recorded); optionally of one project or one run.
+   * A check whose result changed during a run has a row per result: `latestPerCheck` reads the
+   * current one.
+   */
   checks(filter: { projectId?: string; runId?: string } = {}): VerificationCheckResult[] {
     const { sql, args } = whereOf([
       ["project_id = ?", filter.projectId],
@@ -240,7 +244,7 @@ export class VerificationRecordDb {
     ]);
     return this.use((db) =>
       parseRows(
-        db.prepare(`SELECT data FROM checks${sql} ORDER BY finished_at, id`).all(...args),
+        db.prepare(`SELECT data FROM checks${sql} ORDER BY finished_at, rowid`).all(...args),
         (v) => VerificationCheckResult.parse(v),
       ),
     );
@@ -343,6 +347,16 @@ export class VerificationRecordDb {
     }
     this.db = null;
   }
+}
+
+/** Each check's newest result, in the order the checks first appeared. */
+export function latestPerCheck(
+  rows: readonly VerificationCheckResult[],
+): VerificationCheckResult[] {
+  // A Map keeps each key where it was first set, and `set` replaces the value: the newest wins.
+  const byCheck = new Map<string, VerificationCheckResult>();
+  for (const row of rows) byCheck.set(row.check, row);
+  return [...byCheck.values()];
 }
 
 type Arg = string | number;

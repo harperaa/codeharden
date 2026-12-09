@@ -6,6 +6,7 @@ import { pickReviewer } from "../../services/factory/reviewer-choice";
 import { syncRuleStatus } from "../dashboard/services-deps";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
+import { auditHead } from "./audit-head";
 import { VERIFICATION_STATUS_CONTEXT } from "./ci";
 import type { VerificationPorts } from "./ports";
 
@@ -26,16 +27,19 @@ export function servicesPorts(s: AppServices): VerificationPorts {
   const placement = (sessionId: string) =>
     s.sandboxes instanceof HardenSandboxService ? s.sandboxes.placements.get(sessionId) : undefined;
 
+  // Every page: a failure or a check still running on a later page counts too.
   const headChecks = async (projectId: string, sha: string) => {
     const { owner, repo: name } = repo(projectId);
     return run(async (o) => {
-      const [combined, runs] = await Promise.all([
-        o.rest.repos.getCombinedStatusForRef({ owner, repo: name, ref: sha }),
-        o.rest.checks.listForRef({ owner, repo: name, ref: sha, per_page: 100 }),
+      const page = { owner, repo: name, ref: sha, per_page: 100 };
+      // `paginate` flattens both endpoints' lists (`statuses`, `check_runs`) across pages.
+      const [statuses, checkRuns] = await Promise.all([
+        o.paginate(o.rest.repos.getCombinedStatusForRef, page),
+        o.paginate(o.rest.checks.listForRef, page),
       ]);
       return {
-        statuses: combined.data.statuses.map((st) => ({ context: st.context, state: st.state })),
-        runs: runs.data.check_runs.map((r) => ({
+        statuses: statuses.map((st) => ({ context: st.context, state: st.state })),
+        runs: checkRuns.map((r) => ({
           name: r.name,
           status: r.status,
           conclusion: r.conclusion ?? null,
@@ -51,7 +55,10 @@ export function servicesPorts(s: AppServices): VerificationPorts {
     ciGraceMs: ctx.ciGraceMs,
     tuning: (projectId) => ctx.store.loopOrNew(projectId, ctx.now()).tuning,
     areas: (projectId) => visionOf(s.projects.get(projectId)).parsed.protectedAreas,
-    audit: (command, cwd) => runAudit(ctx, command, cwd),
+    auditHead: (command, projectId, sha) =>
+      auditHead(ctx.exec, s.projects.get(projectId).path, sha, (cwd) =>
+        runAudit(ctx, command, cwd),
+      ),
     log: (message) => console.warn(`[codeharden] ${message}`),
     factoryItem: (projectId, number) => {
       const item = ctx.store.items(projectId).find((i) => i.pr?.number === number);
@@ -152,7 +159,13 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           async (o) => (await o.rest.pulls.get({ owner, repo: name, pull_number: number })).data,
         );
         return pr.merged && pr.merge_commit_sha
-          ? { title: pr.title, body: pr.body ?? "", mergeSha: pr.merge_commit_sha }
+          ? {
+              title: pr.title,
+              body: pr.body ?? "",
+              mergeSha: pr.merge_commit_sha,
+              baseBranch: pr.base.ref,
+              headSha: pr.head.sha,
+            }
           : null;
       },
     },
@@ -170,10 +183,12 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         );
       },
       branchTip: async (session) => {
-        if (!session.worktreePath || !session.branch) return null;
+        // A sandbox clone has no worktree path: its checkout is the session's own folder.
+        const cwd = session.worktreePath ?? session.cwd;
+        if (!cwd || !session.branch) return null;
         const branches = await s.runners
           .forSession(session.id)
-          .request({ name: "git.branches", cwd: session.worktreePath }, 30_000);
+          .request({ name: "git.branches", cwd }, 30_000);
         return (
           branches.branches.find((b) => !b.remote && b.name === session.branch)?.commit ?? null
         );
@@ -217,27 +232,25 @@ export function servicesPorts(s: AppServices): VerificationPorts {
             purpose: `${spec.kind === "review" ? "Verification review" : "Verification fix"}: #${spec.prNumber}`,
             workKey: `${prefix}${spec.runId}`,
             title: spec.title,
-            workspace:
-              spec.kind === "review"
-                ? {
-                    mode: "worktree",
-                    branch: `codeden/verify-${spec.prNumber}-${spec.runId.slice(0, 6)}`,
-                    baseRef: `origin/${spec.headBranch}`,
-                    fetch: true,
-                  }
-                : {
-                    mode: "worktree",
-                    branch: spec.headBranch,
-                    baseRef: `origin/${spec.headBranch}`,
-                    fetch: true,
-                  },
+            workspace: {
+              mode: "worktree",
+              // A reviewer's own branch at the exact head commit; a fixer works on the head branch.
+              branch:
+                spec.kind === "review"
+                  ? `codeden/verify-${spec.prNumber}-${spec.runId.slice(0, 6)}`
+                  : spec.headBranch,
+              baseRef: spec.baseRef,
+              fetch: true,
+            },
             // An outside reviewer starts idle, read-only, in the sandbox: its brief waits for its place.
             ...(spec.sandbox ? { autonomy: "read_only", hardenPlacement: spec.sandbox } : {}),
             ...(spec.brief ? { input: input(spec.brief) } : {}),
           }),
         );
-        if (res.status !== "started") throw new Error("another session already holds this work");
-        return res.sessionId;
+        // Queued behind a sandbox's limit is accepted work: the session exists and starts later,
+        // so the run keeps it (and stops it when the run ends).
+        if (res.status === "started" || res.status === "queued") return res.sessionId;
+        throw new Error("another session already holds this work");
       },
       message: async (sessionId, text) => {
         await s.sessions.send(sessionId, { input: input(text), whenBusy: "queue" }, "factory");
