@@ -469,6 +469,9 @@ const CALL_SITES = [
   ["apps/web/src/router.tsx", "the Dev Servers page, as a lazy route", /import\("@\/components\/harden\/dev-servers\/page"\)/, /path: "\/dev-servers", component: DevServersPage/],
   // --- Verification records: fork-only contracts (docs/codeharden-verification-design.md §5, call site 1)
   ["packages/contracts/src/index.ts", "exports the verification records' and settings' contracts", /export \* from "\.\/harden-verification"/, /export \* from "\.\/harden-verification-api"/],
+  // --- A fork's pull request head fetched into a sandboxed reviewer's clone (phase 2a)
+  ["packages/contracts/src/index.ts", "exports the contract of the runner's pull request head fetch", /export \* from "\.\/harden-verification-fetch";/],
+  ["apps/runner/src/commands.ts", "the runner fetches a fork's pull request head for a sandboxed reviewer (`harden.git.fetchPr`)", holds('case "harden.git.fetchPr":')],
   // --- Verification mode and the on-request path (phase 2a, call site 2)
   ["apps/server/src/mcp/tools/index.ts", "the PM's verify_pull_request and get_verification, and the reviewer's submit tool", /import \{ hardenVerificationTools \} from "\.\.\/\.\.\/harden\/verification\/tools";/, /\.\.\.hardenVerificationTools,/],
   // --- The Dashboard: a fork-only page in upstream's sidebar and router, with its own API (docs/codeharden-dashboard.md)
