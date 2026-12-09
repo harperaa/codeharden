@@ -10,7 +10,7 @@ The project manager's thread has a strip at the top. In a project in the **softw
 
 - It is off by default.
 - Only a person changes it, on the computer running the app. No agent tool changes it, and from another device the change is refused.
-- In any other autonomy mode the switch is disabled and says why. The stored setting is kept, so it applies again when the project goes back to a factory mode.
+- In any other autonomy mode the switch shows off, with the note "Only in software or dark factory mode" (the full reason is its tooltip), and it can't be turned on: the server refuses that too (409 `verification_not_factory`). A setting stored on from before is kept, so it applies again when the project goes back to a factory mode. The switch stays clickable while that is so, to turn the stored setting off.
 
 ## Which pull requests it verifies
 

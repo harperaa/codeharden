@@ -6,11 +6,17 @@ import { useClient } from "@/lib/api";
 
 const OFF_HINT =
   "Verify every pull request opened outside the factory in this project: CI, tests, an independent review and fix rounds. Off by default.";
+/** The short note beside the switch outside a factory; the full reason is the tooltip. */
+const NOT_A_FACTORY_NOTE = "Only in software or dark factory mode";
+const STORED_ON_HINT =
+  "It is still switched on in this project's settings: switch it to turn that off.";
 
 /**
  * The PM strip's "Verification mode" switch (`docs/codeharden-verification-mode.md`). Only a
- * person changes it, on the computer running the app; no agent tool reaches it. Disabled, with
- * the reason, while the project isn't a software or dark factory.
+ * person changes it, on the computer running the app; no agent tool reaches it. While the project
+ * isn't a software or dark factory it shows its effective state (off) with a short note. It can't
+ * be turned on then (the server refuses too), but a setting stored on stays clickable, to turn
+ * it off: the UI never leaves a setting it can't change.
  */
 export function VerificationModeSwitch({ projectId }: { projectId: string }) {
   const client = useClient();
@@ -32,27 +38,32 @@ export function VerificationModeSwitch({ projectId }: { projectId: string }) {
   const data = view.data;
   if (!data) return null;
   const blocked = data.blocked;
-  const note = blocked ?? (data.mode && data.record ? data.record : null);
+  // Outside a factory the stored "on" isn't in effect: show off, and let a click clear it.
+  const storedOnBlocked = blocked !== null && data.mode;
+  const note = blocked ? NOT_A_FACTORY_NOTE : data.mode && data.record ? data.record : null;
+  const tip = blocked ? (storedOnBlocked ? `${blocked} ${STORED_ON_HINT}` : blocked) : OFF_HINT;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
-          className="inline-flex items-center gap-2"
-          tabIndex={blocked ? 0 : undefined}
+          className="inline-flex min-w-0 items-center gap-2"
+          tabIndex={blocked && !storedOnBlocked ? 0 : undefined}
+          title={blocked ? tip : undefined}
           data-testid="verification-mode"
         >
           <Switch
             size="sm"
             aria-label="Verification mode"
+            aria-description={blocked ? tip : undefined}
             data-testid="verification-mode-switch"
-            checked={data.mode}
-            disabled={turn.isPending || blocked !== null}
-            onCheckedChange={(on) => turn.mutate(on)}
+            checked={blocked ? false : data.mode}
+            disabled={turn.isPending || (blocked !== null && !storedOnBlocked)}
+            onCheckedChange={(on) => turn.mutate(storedOnBlocked ? false : on)}
           />
-          <span className="font-medium text-foreground/80">Verification mode</span>
+          <span className="shrink-0 font-medium text-foreground/80">Verification mode</span>
           {note && (
             <span
-              className="max-w-64 truncate text-muted-foreground"
+              className="min-w-0 max-w-64 whitespace-normal break-words text-muted-foreground leading-snug"
               data-testid="verification-mode-note"
             >
               {note}
@@ -60,9 +71,7 @@ export function VerificationModeSwitch({ projectId }: { projectId: string }) {
           )}
         </span>
       </TooltipTrigger>
-      <TooltipContent className="max-w-72 text-left leading-snug">
-        {blocked ?? OFF_HINT}
-      </TooltipContent>
+      <TooltipContent className="max-w-72 text-left leading-snug">{tip}</TooltipContent>
     </Tooltip>
   );
 }

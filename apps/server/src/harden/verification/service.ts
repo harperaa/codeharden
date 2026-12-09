@@ -7,7 +7,7 @@ import {
   type VerificationRun,
   type VerificationStartNewResult,
 } from "@codeden/contracts";
-import { errorMessage } from "../../services/errors";
+import { conflict, errorMessage } from "../../services/errors";
 import { type ActiveRun, newActive, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { ciNamesFromMerged } from "./ci";
 import { RunDriver } from "./driver";
@@ -23,6 +23,9 @@ import { VerificationSettingsStore } from "./settings";
 
 const FACTORY_MODES = new Set(["software_factory", "dark_factory"]);
 const DRAFT_RECHECK_MS = 10 * 60_000;
+/** Why the mode is off and can't be turned on: the switch's tooltip and the 409's message. */
+const NOT_A_FACTORY =
+  "Verification mode works only while the project is a software or dark factory.";
 
 /** What `verify_pull_request` did. */
 export type RequestResult =
@@ -77,28 +80,35 @@ export class VerificationService {
 
   /** On, and the project is a software or dark factory. */
   modeActive(projectId: string): boolean {
+    return this.isFactory(projectId) && this.settings.project(projectId).mode;
+  }
+
+  private isFactory(projectId: string): boolean {
     const project = this.project(projectId);
-    return (
-      !!project && FACTORY_MODES.has(project.autonomyMode) && this.settings.project(projectId).mode
-    );
+    return !!project && FACTORY_MODES.has(project.autonomyMode);
   }
 
   modeView(projectId: string): VerificationModeView {
-    const project = this.project(projectId);
     const mode = this.settings.project(projectId).mode;
-    const factory = !!project && FACTORY_MODES.has(project.autonomyMode);
+    const factory = this.isFactory(projectId);
     const status = this.db.status();
     return {
       projectId,
       mode,
       active: mode && factory && status.state === "ok",
-      blocked: factory ? null : "Off while the project isn't a software or dark factory",
+      blocked: factory ? null : NOT_A_FACTORY,
       record: status.reason,
     };
   }
 
-  /** A person's switch (the settings route, this computer only); no MCP tool reaches it. */
+  /**
+   * A person's switch (the settings route, this computer only); no MCP tool reaches it. Turning
+   * it on needs a software or dark factory; turning it off is always allowed, so a setting stored
+   * on before the project left factory mode can still be cleared.
+   */
   setMode(projectId: string, mode: boolean): VerificationModeView {
+    if (mode && !this.isFactory(projectId))
+      throw conflict(NOT_A_FACTORY, "verification_not_factory");
     const current = this.settings.project(projectId);
     if (current.mode !== mode) {
       this.settings.setProject(projectId, { ...current, mode }, this.ports.now());

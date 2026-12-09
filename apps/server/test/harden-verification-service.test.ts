@@ -35,6 +35,22 @@ describe("verification mode", () => {
     expect(env.service.db.records({ kinds: ["mode.changed"] })).toHaveLength(1);
   });
 
+  it("refuses turning the mode on outside a factory, and always lets it be turned off", () => {
+    modeOn();
+    env.state.project = { ...env.state.project, autonomyMode: "assisted" };
+    expect(env.service.setMode("p1", false)).toMatchObject({ mode: false, active: false });
+    let refused: unknown;
+    try {
+      env.service.setMode("p1", true);
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toMatchObject({ status: 409, code: "verification_not_factory" });
+    expect((refused as Error).message).toMatch(/software or dark factory/);
+    expect(env.service.modeView("p1").mode).toBe(false);
+    expect(env.service.db.records({ kinds: ["mode.changed"] })).toHaveLength(2);
+  });
+
   it("verifies a qualifying head once: pending, a reviewer with its brief, then passed", async () => {
     modeOn();
     await env.service.consider("p1", 7);
