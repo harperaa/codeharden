@@ -1,0 +1,292 @@
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  VERIFICATION_RECORD_FILE,
+  VERIFICATION_RECORD_MARKER_FILE,
+  VerificationRecordDb,
+  VerificationRecordUnavailable,
+} from "../src/harden/verification/record-db";
+import { moveAside } from "../src/harden/verification/record-file";
+import { T0, vHistory, vStarted } from "./support/verification-fixtures";
+
+/**
+ * Verification phase 1: whose file `<home>/harden-verification.db` is, and what is refused
+ * (`docs/codeharden-verification-design.md` §6; the rules in `record-file.ts`).
+ */
+
+let home: string;
+let db: VerificationRecordDb;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "harden-verification-file-"));
+  db = new VerificationRecordDb({ home });
+});
+afterEach(() => {
+  db.close();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const file = () => join(home, VERIFICATION_RECORD_FILE);
+const marker = () => join(home, VERIFICATION_RECORD_MARKER_FILE);
+const posix = process.platform !== "win32";
+const mode = (path: string) => statSync(path).mode & 0o777;
+
+const tablesOf = (path: string): string[] => {
+  const raw = new DatabaseSync(path, { readOnly: true });
+  const names = raw
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((t) => String(t.name));
+  raw.close();
+  return names;
+};
+
+/** A record with one run in it, closed. */
+const oneRun = () => {
+  db.append({ projectId: "p1", at: T0, kind: "run.started", payload: vStarted() });
+  db.close();
+};
+
+const expectUnusable = (store: VerificationRecordDb, state: string) => {
+  expect(store.status().state).toBe(state);
+  expect(() => store.records()).toThrow(VerificationRecordUnavailable);
+  expect(() =>
+    store.append({
+      projectId: "p1",
+      at: T0,
+      kind: "mode.changed",
+      payload: { mode: true, by: "person" },
+    }),
+  ).toThrow(VerificationRecordUnavailable);
+};
+
+describe("opening", () => {
+  it("makes the file on first use, mode 0600, with its marker", () => {
+    expect(existsSync(file())).toBe(false);
+    expect(db.status()).toEqual({ state: "ok", reason: null });
+    expect(existsSync(marker())).toBe(true);
+    if (posix) expect(mode(file())).toBe(0o600);
+  });
+
+  it("refuses a newer schema and leaves the file untouched", () => {
+    oneRun();
+    const raw = new DatabaseSync(file());
+    raw.prepare("UPDATE meta SET value = '99' WHERE key = 'schema'").run();
+    raw.close();
+    if (posix) chmodSync(file(), 0o644);
+    const before = readFileSync(file());
+
+    const fresh = new VerificationRecordDb({ home });
+    expectUnusable(fresh, "newer");
+    expect(fresh.status().reason).toContain("newer build");
+    fresh.close();
+    expect(readFileSync(file()).equals(before)).toBe(true);
+    if (posix) expect(mode(file())).toBe(0o644);
+  });
+
+  it("refuses foreign files and adds nothing to them", () => {
+    const cases: [string, string[]][] = [
+      ["another program's tables", ["CREATE TABLE other (x TEXT)"]],
+      [
+        "a meta table without a schema row",
+        [
+          "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+          "CREATE TABLE records (x)",
+        ],
+      ],
+      [
+        "a schema row but no records table",
+        [
+          "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+          "INSERT INTO meta (key, value) VALUES ('schema', '1')",
+        ],
+      ],
+      ["an unversioned file with records", ["CREATE TABLE records (x)"]],
+    ];
+    for (const [, statements] of cases) {
+      rmSync(file(), { force: true });
+      const raw = new DatabaseSync(file());
+      for (const sql of statements) raw.exec(sql);
+      raw.close();
+      const before = tablesOf(file());
+      const fresh = new VerificationRecordDb({ home });
+      expectUnusable(fresh, "foreign");
+      fresh.close();
+      expect(tablesOf(file())).toEqual(before);
+    }
+    expect(existsSync(marker())).toBe(false);
+  });
+
+  it("refuses an unreadable file", () => {
+    writeFileSync(file(), "this is not a database, just some text that fills a page ".repeat(20));
+    expectUnusable(db, "unreadable");
+  });
+
+  it("reports a missing file when the marker says one was made, and starts no empty one", () => {
+    oneRun();
+    rmSync(file());
+    const fresh = new VerificationRecordDb({ home });
+    expectUnusable(fresh, "missing");
+    expect(existsSync(file())).toBe(false);
+  });
+
+  it("refuses an empty database file when the marker exists, and leaves it empty", () => {
+    oneRun();
+    writeFileSync(file(), "");
+    const fresh = new VerificationRecordDb({ home });
+    expectUnusable(fresh, "missing");
+    fresh.close();
+    expect(statSync(file()).size).toBe(0);
+  });
+
+  it("makes a record in an empty file when there is no marker", () => {
+    writeFileSync(file(), "");
+    expect(db.status().state).toBe("ok");
+    expect(existsSync(marker())).toBe(true);
+  });
+
+  it("reports missing when the file goes while the store has it open", () => {
+    db.append({ projectId: "p1", at: T0, kind: "run.started", payload: vStarted() });
+    rmSync(file());
+    expectUnusable(db, "missing");
+  });
+});
+
+describe("the marker", () => {
+  it("is written before use when a record of ours has none (an interrupted first open)", () => {
+    oneRun();
+    rmSync(marker());
+    const fresh = new VerificationRecordDb({ home });
+    expect(fresh.status().state).toBe("ok");
+    expect(existsSync(marker())).toBe(true);
+    expect(fresh.records()).toHaveLength(1);
+    fresh.close();
+  });
+
+  it("that can't be written makes the record unavailable, with nothing written", () => {
+    oneRun();
+    rmSync(marker());
+    mkdirSync(marker());
+    const fresh = new VerificationRecordDb({ home });
+    expectUnusable(fresh, "unreadable");
+    fresh.close();
+    const raw = new DatabaseSync(file(), { readOnly: true });
+    expect(raw.prepare("SELECT COUNT(*) AS n FROM records").get()?.n).toBe(1);
+    raw.close();
+  });
+});
+
+describe("Start a new record", () => {
+  const now = new Date("2026-12-06T12:00:00.000Z");
+  const aside = () => `${file()}.set-aside-2026-12-06T12-00-00-000Z`;
+
+  it("sets the old file aside and starts empty, mode 0600", () => {
+    writeFileSync(file(), "garbage ".repeat(200));
+    expect(db.status().state).toBe("unreadable");
+    expect(db.startNew(now).movedTo).toBe(aside());
+    expect(readFileSync(aside(), "utf8")).toBe("garbage ".repeat(200));
+    if (posix) expect(mode(file())).toBe(0o600);
+    expect(db.status().state).toBe("ok");
+    expect(db.records()).toEqual([]);
+    expect(readdirSync(home).sort()).toEqual(
+      [
+        VERIFICATION_RECORD_FILE,
+        VERIFICATION_RECORD_MARKER_FILE,
+        `${VERIFICATION_RECORD_FILE}.set-aside-2026-12-06T12-00-00-000Z`,
+      ].sort(),
+    );
+  });
+
+  it("never overwrites an earlier set-aside file with the same name", () => {
+    writeFileSync(aside(), "first");
+    writeFileSync(file(), "second");
+    expect(db.startNew(now).movedTo).toBe(`${aside()}-2`);
+    writeFileSync(file(), "third");
+    db.close();
+    expect(db.startNew(now).movedTo).toBe(`${aside()}-3`);
+    expect(readFileSync(aside(), "utf8")).toBe("first");
+    expect(readFileSync(`${aside()}-2`, "utf8")).toBe("second");
+    expect(readFileSync(`${aside()}-3`, "utf8")).toBe("third");
+  });
+
+  it("takes the next name when another file appears at the chosen one before the move", () => {
+    writeFileSync(file(), "ours");
+    const tried: string[] = [];
+    const racingLink = (from: string, to: string) => {
+      tried.push(to);
+      // Another process creates the first name between the choice and the move.
+      if (tried.length === 1) writeFileSync(to, "theirs");
+      linkSync(from, to);
+    };
+    expect(moveAside(file(), now, racingLink)).toBe(`${aside()}-2`);
+    expect(tried).toEqual([aside(), `${aside()}-2`]);
+    expect(readFileSync(aside(), "utf8")).toBe("theirs");
+    expect(readFileSync(`${aside()}-2`, "utf8")).toBe("ours");
+    expect(existsSync(file())).toBe(false);
+  });
+
+  it("falls back to a rename where the file system has no hard links", () => {
+    writeFileSync(file(), "ours");
+    const noLinks = () => {
+      throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
+    };
+    expect(moveAside(file(), now, noLinks)).toBe(aside());
+    expect(readFileSync(aside(), "utf8")).toBe("ours");
+    expect(existsSync(file())).toBe(false);
+  });
+
+  it("works when the file is missing", () => {
+    oneRun();
+    rmSync(file());
+    const fresh = new VerificationRecordDb({ home });
+    expect(fresh.status().state).toBe("missing");
+    expect(fresh.startNew(now).movedTo).toBeNull();
+    expect(fresh.status().state).toBe("ok");
+    fresh.close();
+  });
+});
+
+describe("a schema upgrade", () => {
+  it("keeps every record and fills the projections from them", () => {
+    // A file of an earlier schema: the log and its meta, no projection tables yet.
+    const raw = new DatabaseSync(file());
+    raw.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    raw.exec(
+      "CREATE TABLE records (seq INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, pr_number INTEGER, run_id TEXT, kind TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL)",
+    );
+    raw.prepare("INSERT INTO meta (key, value) VALUES ('schema', '0')").run();
+    const insert = raw.prepare(
+      "INSERT INTO records (project_id, pr_number, run_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    const records = vHistory();
+    for (const r of records) {
+      insert.run(r.projectId, null, null, r.kind, r.at, JSON.stringify(r.payload));
+    }
+    raw.close();
+
+    expect(db.status().state).toBe("ok");
+    expect(db.records().map((r) => r.kind)).toEqual(records.map((r) => r.kind));
+    expect(db.runs()).toHaveLength(3);
+    const live = db.projectionRows();
+    db.rebuild();
+    expect(db.projectionRows()).toEqual(live);
+    db.close();
+    const check = new DatabaseSync(file(), { readOnly: true });
+    expect(check.prepare("SELECT value FROM meta WHERE key = 'schema'").get()?.value).toBe("1");
+    check.close();
+  });
+});

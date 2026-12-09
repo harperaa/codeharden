@@ -1,0 +1,350 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  VerificationCheckResult,
+  VerificationLesson,
+  VerificationRecord,
+  type VerificationRecordInput,
+  type VerificationRecordKind,
+  type VerificationRecordStatus,
+  VerificationRun,
+} from "@codeden/contracts";
+import { errorMessage } from "../../services/errors";
+import {
+  PROJECTION_TABLES,
+  ProjectionConflict,
+  project,
+  RecordDecodeError,
+  readRecords,
+  recordKeys,
+  replay,
+} from "./projections";
+import {
+  makeNewRecordFile,
+  missingRecord,
+  OFFER,
+  openRecordFile,
+  rollbackQuietly,
+  VERIFICATION_RECORD_FILE,
+  VERIFICATION_RECORD_MARKER_FILE,
+  VerificationRecordUnavailable,
+} from "./record-file";
+
+export {
+  VERIFICATION_RECORD_FILE,
+  VERIFICATION_RECORD_MARKER_FILE,
+  VerificationRecordUnavailable,
+} from "./record-file";
+
+export interface VerificationRecordDbOptions {
+  home: string;
+  log?: (message: string) => void;
+}
+
+/** Which records to read. */
+export interface RecordFilter {
+  projectId?: string;
+  kinds?: VerificationRecordKind[];
+  /** Records after this `seq`. */
+  afterSeq?: number;
+}
+
+/** SQLite's primary result code for a broken constraint (a unique index, a primary key). */
+const SQLITE_CONSTRAINT = 19;
+
+const isConstraint = (error: unknown): boolean => {
+  const code = (error as { errcode?: unknown } | null)?.errcode;
+  return typeof code === "number" && (code & 0xff) === SQLITE_CONSTRAINT;
+};
+
+const parseRows = <T>(rows: Record<string, unknown>[], parse: (v: unknown) => T): T[] =>
+  rows.map((row) => {
+    try {
+      return parse(JSON.parse(String(row.data)));
+    } catch (error) {
+      throw new RecordDecodeError(errorMessage(error));
+    }
+  });
+
+/**
+ * `<home>/harden-verification.db`: the fork's own SQLite file, made and versioned as the compute
+ * ledger is (`sandboxes/ledger-db.ts`), never a Drizzle migration in `codeden.db`. Opened on
+ * first use by the rules of `record-file.ts`. A file that is foreign, newer, unreadable, or made
+ * here and now gone is never replaced on its own: `status()` names the cause, every read and
+ * write throws `VerificationRecordUnavailable`, and it is tried again on the next use, so a file
+ * put back works at once. A stored row this build can't decode keeps the store unavailable until
+ * `recheck()` reads every record cleanly or `startNew()` (a person's action) sets the file aside.
+ * Nothing here deletes a record file.
+ */
+export class VerificationRecordDb {
+  readonly file: string;
+  private readonly marker: string;
+  private db: DatabaseSync | null = null;
+  /** Why a stored row couldn't be decoded; set until `recheck()` or `startNew()`. */
+  private undecodable: string | null = null;
+
+  constructor(private readonly opts: VerificationRecordDbOptions) {
+    this.file = join(opts.home, VERIFICATION_RECORD_FILE);
+    this.marker = join(opts.home, VERIFICATION_RECORD_MARKER_FILE);
+  }
+
+  /** Whether the record can be used now (opening it when it isn't yet). */
+  status(): VerificationRecordStatus {
+    try {
+      this.open();
+      return { state: "ok", reason: null };
+    } catch (error) {
+      if (error instanceof VerificationRecordUnavailable) {
+        return { state: error.state, reason: error.message };
+      }
+      return { state: "unreadable", reason: errorMessage(error) };
+    }
+  }
+
+  private open(): DatabaseSync {
+    if (this.undecodable !== null) {
+      throw new VerificationRecordUnavailable(
+        "unreadable",
+        `The verification record has a row this build can't read (${this.undecodable}). ${OFFER}`,
+      );
+    }
+    if (this.db) {
+      if (existsSync(this.file)) return this.db;
+      this.close();
+      throw missingRecord();
+    }
+    this.db = openRecordFile(this.file, this.marker, this.opts.log);
+    return this.db;
+  }
+
+  /** Run `work` on the open record; a failure of the file closes it so the next use reopens. */
+  private use<T>(work: (db: DatabaseSync) => T): T {
+    const db = this.open();
+    try {
+      return work(db);
+    } catch (error) {
+      if (error instanceof ProjectionConflict) throw error;
+      if (isConstraint(error)) throw new ProjectionConflict(errorMessage(error));
+      this.close();
+      if (error instanceof RecordDecodeError) this.undecodable = error.message;
+      throw new VerificationRecordUnavailable(
+        "unreadable",
+        `The verification record couldn't be used: ${errorMessage(error)}`,
+      );
+    }
+  }
+
+  /** Run `work` in one `BEGIN IMMEDIATE` transaction; a failed rollback never hides the cause. */
+  private transaction<T>(work: (db: DatabaseSync) => T): T {
+    return this.use((db) => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = work(db);
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        rollbackQuietly(db);
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Append one record and apply it to the projections in the same transaction: both are written
+   * or neither is. A record that contradicts the projections (a check for an unknown run, a
+   * second active run for a pull request, another project's run) throws `ProjectionConflict`.
+   */
+  append(input: VerificationRecordInput): VerificationRecord {
+    const checked = VerificationRecord.parse({ ...input, seq: 1 });
+    return this.transaction((db) => {
+      const keys = recordKeys(checked);
+      const inserted = db
+        .prepare(
+          "INSERT INTO records (project_id, pr_number, run_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          checked.projectId,
+          keys.prNumber,
+          keys.runId,
+          checked.kind,
+          checked.at,
+          JSON.stringify(checked.payload),
+        );
+      const stored = { ...checked, seq: Number(inserted.lastInsertRowid) } as VerificationRecord;
+      project(db, stored);
+      return stored;
+    });
+  }
+
+  /** Records in `seq` order. A row this build can't read makes the record unreadable. */
+  records(filter: RecordFilter = {}): VerificationRecord[] {
+    if (filter.kinds?.length === 0) return [];
+    const { sql, args } = whereOf(
+      [
+        ["project_id = ?", filter.projectId],
+        ["seq > ?", filter.afterSeq],
+      ],
+      filter.kinds?.map((kind) => ["kind = ?", kind] as const),
+    );
+    return this.use((db) =>
+      readRecords(
+        db
+          .prepare(`SELECT seq, project_id, kind, at, data FROM records${sql} ORDER BY seq`)
+          .all(...args),
+      ),
+    );
+  }
+
+  /**
+   * Read and decode every record again. When all of them can be read, a store made unavailable
+   * by an undecodable row is usable again only once that full read has succeeded; any failure on
+   * the way (the open, a lock, a row that still can't be decoded) leaves it unavailable. Returns
+   * the status.
+   */
+  recheck(): VerificationRecordStatus {
+    const before = this.undecodable;
+    // The flag would make `records()` refuse at once; it is lifted only for this read.
+    this.undecodable = null;
+    try {
+      this.records();
+    } catch {
+      // A row that still can't be decoded set the flag again in `use`; any other failure leaves
+      // the flag as it was, since no full read proved the record readable.
+      if (this.undecodable === null) this.undecodable = before;
+    }
+    return this.status();
+  }
+
+  /** Runs, oldest first; optionally of one project or one pull request. */
+  runs(filter: { projectId?: string; prNumber?: number } = {}): VerificationRun[] {
+    const { sql, args } = whereOf([
+      ["project_id = ?", filter.projectId],
+      ["pr_number = ?", filter.prNumber],
+    ]);
+    return this.use((db) =>
+      parseRows(
+        db.prepare(`SELECT data FROM runs${sql} ORDER BY started_at, id`).all(...args),
+        (v) => VerificationRun.parse(v),
+      ),
+    );
+  }
+
+  /** Check results, oldest first; optionally of one project or one run. */
+  checks(filter: { projectId?: string; runId?: string } = {}): VerificationCheckResult[] {
+    const { sql, args } = whereOf([
+      ["project_id = ?", filter.projectId],
+      ["run_id = ?", filter.runId],
+    ]);
+    return this.use((db) =>
+      parseRows(
+        db.prepare(`SELECT data FROM checks${sql} ORDER BY finished_at, id`).all(...args),
+        (v) => VerificationCheckResult.parse(v),
+      ),
+    );
+  }
+
+  /** Verification lessons as they now stand; optionally of one project. */
+  lessons(projectId?: string): VerificationLesson[] {
+    const { sql, args } = whereOf([["project_id = ?", projectId]]);
+    return this.use((db) =>
+      parseRows(db.prepare(`SELECT data FROM lessons${sql} ORDER BY id`).all(...args), (v) =>
+        VerificationLesson.parse(v),
+      ),
+    );
+  }
+
+  /** The newest executed result of `check` with this input key in the project, if any. */
+  reusable(
+    projectId: string,
+    check: string,
+    inputKey: string,
+  ): { runId: string; checkId: string; headSha: string; state: string; finishedAt: string } | null {
+    return this.use((db) => {
+      const row = db
+        .prepare(
+          "SELECT run_id, check_id, head_sha, state, finished_at FROM reuse_index WHERE project_id = ? AND check_name = ? AND input_key = ?",
+        )
+        .get(projectId, check, inputKey);
+      if (!row) return null;
+      return {
+        runId: String(row.run_id),
+        checkId: String(row.check_id),
+        headSha: String(row.head_sha),
+        state: String(row.state),
+        finishedAt: String(row.finished_at),
+      };
+    });
+  }
+
+  /** Every projection row, table by table in key order: what `rebuild()` must give again. */
+  projectionRows(): Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>[]> {
+    return this.use((db) => {
+      const order = {
+        runs: "id",
+        checks: "id",
+        lessons: "id",
+        reuse_index: "project_id, check_name, input_key",
+      };
+      const out = {} as Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>[]>;
+      for (const table of PROJECTION_TABLES) {
+        out[table] = db
+          .prepare(`SELECT * FROM ${table} ORDER BY ${order[table]}`)
+          .all()
+          .map((row) => ({ ...row }));
+      }
+      return out;
+    });
+  }
+
+  /** Empty the projections and replay every record in `seq` order; returns how many. */
+  rebuild(): number {
+    return this.transaction((db) => replay(db));
+  }
+
+  /**
+   * Start a new record (a person's action on the Verification page): a file that is there is
+   * moved aside as `.set-aside-<time>` (renamed, never deleted, and never over an earlier
+   * set-aside file), and an empty record is made in its place. Nothing is carried over. An
+   * undecodable row stops blocking the store only once that has succeeded: on a throw the
+   * record stays unavailable.
+   */
+  startNew(now: Date): { movedTo: string | null } {
+    this.close();
+    const result = makeNewRecordFile(this.file, this.marker, now);
+    this.undecodable = null;
+    this.opts.log?.(
+      `verification: started a new record${result.movedTo ? "; the old one was set aside" : ""}`,
+    );
+    return result;
+  }
+
+  close(): void {
+    try {
+      this.db?.close();
+    } catch {
+      // Already closed.
+    }
+    this.db = null;
+  }
+}
+
+type Arg = string | number;
+
+/**
+ * A WHERE clause from the conditions whose value is given (joined by AND), plus `anyOf`
+ * conditions joined by OR in a group of their own. Values are always bound, never written in.
+ */
+function whereOf(
+  all: (readonly [string, Arg | undefined])[],
+  anyOf: (readonly [string, Arg])[] = [],
+): { sql: string; args: Arg[] } {
+  const given = all.filter((c): c is readonly [string, Arg] => c[1] !== undefined);
+  const parts = given.map(([clause]) => clause);
+  const args = given.map(([, value]) => value);
+  if (anyOf.length > 0) {
+    parts.push(`(${anyOf.map(([clause]) => clause).join(" OR ")})`);
+    args.push(...anyOf.map(([, value]) => value));
+  }
+  return { sql: parts.length ? ` WHERE ${parts.join(" AND ")}` : "", args };
+}

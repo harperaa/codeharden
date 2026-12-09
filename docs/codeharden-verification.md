@@ -44,7 +44,8 @@ This table is the single place for the status of planned work; the sections belo
 | One script for the mechanical steps of the sync reviews | 6 | 2 | approved | #109 |
 | Start-and-quit check for the Windows and Linux installers | 2 | 2 | approved | #110 |
 | Scheduled end-to-end run on the working branch | 2 | 2 | approved | #111 |
-| Design: verification mode, verification records, Verification page, learning loop | 1, 3, 5 | 3 | in progress (design) | design doc, own pull request |
+| Design: verification mode, verification records, Verification page, learning loop | 1, 3, 5 | 3 | done | [design](codeharden-verification-design.md), #114 |
+| Verification phase 1: records and contracts (the record file, its projections and rebuild, the measures, the settings file; no behaviour or UI yet) | 1, 5 | 4 | in progress | #118 |
 | Verification mode for pull requests made outside the factory (toggle on the PM tab, and on request in the PM thread) | 3 | 4 | proposed | after the design |
 | Verification page under Dashboard, by project | 1 | 5 | proposed | after the design |
 | Faster reruns: only what a change affects, full run on the final head | 6 | 6 | proposed | after the design |
