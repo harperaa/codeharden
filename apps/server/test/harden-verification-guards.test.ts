@@ -243,7 +243,7 @@ describe("the status outbox", () => {
     const db = {
       runs: ({ prNumber }: { prNumber: number }) => {
         if (opts.runsFail?.()) throw new Error("the record is busy");
-        return [{ id: `r${prNumber}` }];
+        return [{ id: `r${prNumber}`, headSha: prNumber === 7 ? SHA_A : SHA_B }];
       },
     } as unknown as VerificationRecordDb;
     return { box: new StatusOutbox(ports, db), posted, gate };
@@ -279,6 +279,38 @@ describe("the status outbox", () => {
     await retry;
     expect(posted.filter((p) => p.sha === SHA_B)).toEqual([{ sha: SHA_B, state: "success" }]);
     expect(box.pending()).toBe(0);
+  });
+
+  it("never lets an ended run's result replace a newer run's status on the same commit", async () => {
+    modeOn();
+    await env.service.consider("p1", 7);
+    await env.settle();
+    // The old run's end waits on its reviewer's stop, after it left the active runs.
+    const held = deferred();
+    const stop = env.ports.sessions.stop;
+    env.ports.sessions.stop = async (id) => {
+      env.ports.sessions.stop = stop;
+      await held.promise;
+      return stop(id);
+    };
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle(0);
+    expect(runs().map((r) => r.state)).toEqual(["passed"]);
+    // A request on the same head starts a newer run, which posts its pending status.
+    expect((await env.service.request("p1", 7, "pm-1")).kind).toBe("started");
+    expect(env.state.posted.at(-1)).toMatchObject({ sha: SHA_A, state: "pending" });
+    held.release();
+    await env.settle(0);
+    expect(env.state.posted.at(-1)).toMatchObject({ sha: SHA_A, state: "pending" });
+    expect(env.state.posted.some((p) => p.state === "success")).toBe(false);
+    expect(env.service.status.pending()).toBe(0);
+  });
+
+  it("sends nothing while the record can't say which run is latest on the commit", async () => {
+    const { box, posted } = outbox({ runsFail: () => true });
+    await box.post(run("r7", 7, SHA_A), "success", "Verified");
+    expect(posted).toEqual([]);
+    expect(box.pending()).toBe(1);
   });
 });
 

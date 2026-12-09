@@ -142,7 +142,8 @@ export async function briefOutsideReviewer(
         checkedOut: false,
         detail: errorMessage(error),
       }));
-    if (a.ended) return;
+    // The run ended, or this reviewer was replaced (a retarget), while the fetch ran.
+    if (a.ended || a.reviewer !== r) return;
     if (!got.checkedOut || got.commit !== a.run.headSha) {
       const at = got.commit
         ? `is at ${got.commit.slice(0, 7)}`

@@ -26,7 +26,8 @@ interface Undelivered {
  * still the newest run of its pull request. Writes to one commit go one at a time, in the order
  * they were made, so an older write can't land after a newer one; a retry removes only the entry
  * it sent, so a newer state queued meanwhile stays; and when the record can't say which run is
- * newest, the entry is kept for a later tick. Kept in memory: after a restart a run that was
+ * newest, the entry is kept for a later tick. Each write first checks that its run is still the
+ * latest run on that commit, so an ended older run never replaces a newer run's status. Kept in memory: after a restart a run that was
  * still running posts its own status again.
  */
 export class StatusOutbox {
@@ -105,6 +106,19 @@ export class StatusOutbox {
     }
   }
 
+  /**
+   * Whether the entry's run is still the latest run of its pull request on its commit; null when
+   * the record can't be read now. A newer run on the same commit owns the status from its start.
+   */
+  private isLatestOnHead(entry: Undelivered): boolean | null {
+    try {
+      const runs = this.db.runs({ projectId: entry.projectId, prNumber: entry.prNumber });
+      return runs.filter((r) => r.headSha === entry.sha).at(-1)?.id === entry.runId;
+    } catch {
+      return null;
+    }
+  }
+
   /** One write, after every earlier write to the same commit has ended. */
   private send(entry: Undelivered): Promise<boolean> {
     const lane = `${entry.projectId}:${entry.sha}`;
@@ -120,6 +134,12 @@ export class StatusOutbox {
   private async write(entry: Undelivered): Promise<boolean> {
     // A newer post of this run was made while this one waited its turn: this one isn't sent.
     if ((this.latest.get(entry.runId) ?? 0) > entry.seq) return true;
+    // Asked here, in the commit's lane, right before the write: an older run that ended while a
+    // newer run on the same commit started (`finish` lets the run go before it posts) never
+    // overwrites the newer run's status. A record that can't be read sends nothing; kept queued.
+    const latest = this.isLatestOnHead(entry);
+    if (latest === null) return false;
+    if (!latest) return true;
     try {
       await this.ports.github.postStatus(entry.projectId, entry.sha, entry.state, entry.text);
       return true;
