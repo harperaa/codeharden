@@ -23,6 +23,57 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "merge" ]; then
   printf '%s\n' "$*" >> "$state/merges"
   exit 0
 fi
+# `gh pr edit <n> --repo <r> --add-label <a> [--remove-label <b>]`: the labels of
+# pulls/<n>.json change, the timeline gets the events (at the test's clock), and the call is
+# written to $GH_STATE/edits. A line "EDIT" in $GH_STATE/fail makes it fail; "EDIT-REMOVE" only
+# a call that takes a label off and adds none.
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "edit" ]; then
+  if [ -f "$state/fail" ] && grep -qx "EDIT" "$state/fail"; then
+    echo "gh: could not add label (HTTP 502)" >&2
+    exit 1
+  fi
+  number="$3" add="" remove=""
+  shift 3
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repo) shift ;;
+      --add-label) add="$2"; shift ;;
+      --remove-label) remove="$2"; shift ;;
+      *) echo "stub gh: unexpected argument $1" >&2; exit 2 ;;
+    esac
+    shift
+  done
+  # "EDIT-REMOVE" in $GH_STATE/fail fails only a call that takes a label off and adds none.
+  if [ -z "$add" ] && [ -f "$state/fail" ] && grep -qx "EDIT-REMOVE" "$state/fail"; then
+    echo "gh: could not remove label (HTTP 502)" >&2
+    exit 1
+  fi
+  if [ -n "$add" ] && [ ! -f "$state/labels/${add}.json" ]; then
+    echo "could not add label: '${add}' not found" >&2
+    exit 1
+  fi
+  when="${SYNC_COOLDOWN_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+  pull="$state/pulls/${number}.json"
+  jq --arg add "$add" --arg remove "$remove" \
+    '.labels |= ([.[] | select(.name != $remove and .name != $add)] + (if $add == "" then [] else [{name: $add}] end))' \
+    "$pull" > "$pull.new" && mv "$pull.new" "$pull"
+  timeline="$state/timeline/${number}.json"
+  mkdir -p "$state/timeline"
+  [ -f "$timeline" ] || echo '[]' > "$timeline"
+  jq --arg add "$add" --arg remove "$remove" --arg when "$when" \
+    '. + (if $remove == "" then [] else [{event: "unlabeled", created_at: $when, label: {name: $remove}}] end)
+       + (if $add == "" then [] else [{event: "labeled", created_at: $when, label: {name: $add}}] end)' \
+    "$timeline" > "$timeline.new" && mv "$timeline.new" "$timeline"
+  printf '%s\n' "$number add=${add} remove=${remove}" >> "$state/edits"
+  exit 0
+fi
+# `gh label create <name> ...`: the repository has the label from then on.
+if [ "${1:-}" = "label" ] && [ "${2:-}" = "create" ]; then
+  mkdir -p "$state/labels"
+  jq -n --arg name "$3" '{name: $name}' > "$state/labels/$3.json"
+  printf '%s\n' "$3" >> "$state/labels-created"
+  exit 0
+fi
 [ "${1:-}" = "api" ] || { echo "stub gh: unexpected call: $*" >&2; exit 2; }
 shift
 method="GET" path="" filter="" fields="" paginate=0
@@ -61,7 +112,23 @@ answer() {
 case "$method $rest" in
   "GET pulls?state=open"*) body=$(answer open-pulls.json '[]') ;;
   "GET pulls") body=$(answer closed-pulls.json '[]') ;;
-  "GET pulls/"*) body=$(answer "pulls/${rest#pulls/}.json") ;;
+  "GET pulls/"*)
+    pull="${rest#pulls/}"
+    pull="${pull%%\?*}"
+    # The k-th read of pulls/<n> first takes on-read/<n>/<k>.json, when there is one: the pull
+    # request changes between two reads (a label another review added, say).
+    if [[ "$pull" =~ ^[0-9]+$ ]]; then
+      mkdir -p "$state/reads"
+      echo x >> "$state/reads/$pull"
+      k=$(wc -l < "$state/reads/$pull" | tr -d ' ')
+      [ ! -f "$state/on-read/$pull/$k.json" ] || cp "$state/on-read/$pull/$k.json" "$state/pulls/$pull.json"
+      # on-read/<n>/<k>.fail: that read fails, as in an outage.
+      if [ -f "$state/on-read/$pull/$k.fail" ]; then
+        echo "gh: Bad Gateway (HTTP 502)" >&2
+        exit 1
+      fi
+    fi
+    body=$(answer "pulls/${pull}.json") ;;
   "GET issues/"*/timeline*)
     number="${rest#issues/}"
     body=$(answer "timeline/${number%%/*}.json" '[]') ;;
@@ -108,6 +175,9 @@ case "$method $rest" in
     jq -n --argjson new "$new" --argjson old "$old" '[$new] + $old' > "$state/statuses/${sha}.json"
     printf '%s %s\n' "$sha" "$(jq -c . <<< "$new")" >> "$state/posted"
     body="$new" ;;
+  "GET git/commits/"*) body=$(answer "git-commits/${rest#git/commits/}.json") ;;
+  "GET actions/jobs/"*) body=$(answer "jobs/${rest#actions/jobs/}.json") ;;
+  "GET labels/"*) body=$(answer "labels/${rest#labels/}.json") ;;
   "GET actions/workflows/sync-waiver.yml/runs") body=$(answer waiver-runs.json '{"workflow_runs":[]}') ;;
   "GET actions/runs/"*/approvals)
     id="${rest#actions/runs/}"
