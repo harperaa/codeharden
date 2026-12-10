@@ -61,7 +61,7 @@ function syncPullRequest({ arrived = at(21), protectedFile = false, onTop = fals
     [at(19), base, "branch_creation"],
   ]);
   gh.checkRuns(head, [
-    ["Build, test and install", "completed", "success"],
+    ["Test (1/3)", "completed", "success"],
     ["CodeQL", "completed", "skipped"],
   ]);
   gh.openPulls([{ number: 7, head: { sha: head, ref: SYNC } }]);
@@ -169,7 +169,7 @@ describe("the owner's decision on a sync pull request", () => {
 
   it("refuses when a check failed or none ran, or GitHub doesn't report it mergeable", () => {
     const failing = syncPullRequest();
-    failing.gh.checkRuns(failing.head, [["Build, test and install", "completed", "failure"]]);
+    failing.gh.checkRuns(failing.head, [["Test (1/3)", "completed", "failure"]]);
     expect(refused(failing).short).toContain("not every check has passed");
 
     const none = syncPullRequest();
@@ -335,14 +335,14 @@ describe("the owner's decision on a sync pull request", () => {
     const running = () => {
       const sync = syncPullRequest();
       sync.gh.checkRuns(sync.head, [
-        ["Build, test and install", "completed", "success"],
+        ["Test (1/3)", "completed", "success"],
         ["Evaluate", "in_progress", null],
       ]);
       return sync;
     };
     const finished = (sync, conclusion = "success") =>
       sync.gh.checkRuns(sync.head, [
-        ["Build, test and install", "completed", "success"],
+        ["Test (1/3)", "completed", "success"],
         ["Evaluate", "completed", conclusion],
       ]);
 
@@ -399,13 +399,11 @@ describe("the owner's decision on a sync pull request", () => {
     it("refuses a check that failed from the start at once, without waiting", () => {
       const sync = running();
       sync.gh.checkRuns(sync.head, [
-        ["Build, test and install", "completed", "failure"],
+        ["Test (1/3)", "completed", "failure"],
         ["Evaluate", "in_progress", null],
       ]);
       const result = refused(sync);
-      expect(result.short).toContain(
-        "not every check has passed: completed failure Build, test and install;",
-      );
+      expect(result.short).toContain("not every check has passed: completed failure Test (1/3);");
       expect(sync.gh.sleeps()).toEqual([]);
     });
 
