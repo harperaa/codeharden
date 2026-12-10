@@ -54,6 +54,7 @@ export * from "./harden-public-link";
 export * from "./harden-release-notes";
 export * from "./harden-sandboxes";
 export * from "./harden-sandboxes-api";
+export * from "./harden-sandboxes-endpoint";
 export * from "./harden-sandboxes-network";
 export * from "./harden-sandboxes-placement";
 export * from "./harden-sandboxes-protection";

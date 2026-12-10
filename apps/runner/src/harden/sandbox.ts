@@ -1,5 +1,7 @@
 import {
   HARDEN_INSTALL_SCRIPTS_HINT,
+  hardenEndpointModel,
+  hardenHeldEndpoint,
   type RunnerCommandOf,
   type RunnerCommandResult,
   SETUP_TAIL_LIMIT,
@@ -80,7 +82,8 @@ function stateOf(key: object): SandboxState | undefined {
 
 /**
  * A provider session's options with the credentials held for its provider added to its own
- * environment, and the restricted-network notice added to its system prompt (one call site in
+ * environment (for OpenCode at its own endpoint, with the session's model resolved to one of the
+ * endpoint's), and the restricted-network notice added to its system prompt (one call site in
  * `session-host.ts`). The object passed in isn't changed, and nothing else sees the result: each
  * adapter passes `env` to its own process only.
  */
@@ -95,6 +98,9 @@ export function hardenSessionOptions(
   const notice = state?.networkNotice;
   let out = opts;
   if (held || scripts) out = { ...out, env: { ...out.env, ...scripts, ...held } };
+  // OpenCode signing in at its own endpoint: only the endpoint's models can answer here.
+  const endpoint = hardenHeldEndpoint(held);
+  if (endpoint) out = { ...out, model: hardenEndpointModel(out.model, endpoint) };
   if (notice && !out.systemPrompt?.includes(notice)) {
     out = { ...out, systemPrompt: out.systemPrompt ? `${out.systemPrompt}\n\n${notice}` : notice };
   }

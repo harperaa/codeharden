@@ -310,7 +310,7 @@ export class CloudSandboxes {
     return sandboxNetwork(
       this.deps.settings(backend),
       this.deps.projectSettings?.(project.id) ?? { network: null },
-      session.provider,
+      this.deps.signIn.apiHosts(session.provider),
     );
   }
 

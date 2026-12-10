@@ -37,6 +37,13 @@ export function ProviderSignInSection() {
   );
 }
 
+/** "A if stored, else B" (two options), "The first stored: A, B or C" (more). */
+function defaultLabel(provider: HardenProviderSignIn): string {
+  const labels = provider.options.map((o) => o.label);
+  if (labels.length <= 2) return `${labels[0]} if stored, else ${labels[1]}`;
+  return `The first stored: ${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
+}
+
 function ProviderRow({
   provider,
   view,
@@ -90,9 +97,7 @@ function ProviderRow({
               onChange={(e) => use.mutate(e.target.value)}
               data-testid="sign-in-use"
             >
-              <option value="default">
-                {provider.options[0]?.label} if stored, else {provider.options[1]?.label}
-              </option>
+              <option value="default">{defaultLabel(provider)}</option>
               {provider.options.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.label} only

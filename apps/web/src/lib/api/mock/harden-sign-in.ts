@@ -1,5 +1,6 @@
 import {
   HARDEN_PROVIDER_SIGN_IN,
+  HardenEndpointSettings,
   type HardenProviderSignIn,
   type HardenRepoProtection,
   type HardenSignInHolder,
@@ -29,10 +30,13 @@ export interface MockSignInState {
   protection: Map<string, HardenRepoProtection>;
   /** Keys at the provider's proxy (C8). */
   proxy: MockProxyState;
+  /** OpenCode's OpenAI-compatible endpoint settings, per provider. */
+  endpoints: Map<string, HardenEndpointSettings>;
 }
 
 export function mockSignInState(over: Partial<MockSignInState> = {}): MockSignInState {
   return {
+    endpoints: new Map(),
     stored: new Map(),
     use: new Map(),
     holders: new Map(),
@@ -61,6 +65,7 @@ export function mockProtection(over: Partial<HardenRepoProtection> = {}): Harden
 }
 
 function row(state: MockSignInState, spec: (typeof HARDEN_PROVIDER_SIGN_IN)[number]) {
+  const endpoint = state.endpoints.get(spec.provider) ?? null;
   const options = spec.options.map((o) => {
     const stored = state.stored.get(`${spec.provider}:${o.id}`);
     const expires = stored && o.lifetimeDays ? Date.parse(stored.at) + o.lifetimeDays * DAY : null;
@@ -74,11 +79,14 @@ function row(state: MockSignInState, spec: (typeof HARDEN_PROVIDER_SIGN_IN)[numb
       expiresAt: expires === null ? null : new Date(expires).toISOString(),
       expiringSoon: expires !== null && expires - Date.now() <= 30 * DAY,
       makeCommand: o.makeCommand ?? null,
+      ...(o.endpoint ? { endpoint: { settings: endpoint } } : {}),
     };
   });
+  // An endpoint option is usable only with its settings saved too, as on the server.
+  const usable = (o: (typeof options)[number]) => o.set && (!o.endpoint || !!o.endpoint.settings);
   const use = state.use.get(spec.provider) ?? "default";
   const chosen =
-    use === "default" ? options.find((o) => o.set) : options.find((o) => o.id === use && o.set);
+    use === "default" ? options.find(usable) : options.find((o) => o.id === use && usable(o));
   const reason = chosen
     ? null
     : use === "default"
@@ -116,6 +124,7 @@ export function mockSignInApi(
   | "setSignIn"
   | "removeSignIn"
   | "setSignInUse"
+  | "setSignInEndpoint"
   | "testSignIn"
   | "stopSignInHolders"
   | "protection"
@@ -148,6 +157,11 @@ export function mockSignInApi(
     },
     setSignInUse: async (provider, use) => {
       state.use.set(provider, use);
+      return view();
+    },
+    setSignInEndpoint: async (provider, settings) => {
+      if (state.remote) throw new Error("Only the computer running the app can change this");
+      state.endpoints.set(provider, HardenEndpointSettings.parse(settings));
       return view();
     },
     testSignIn: async (provider, backend) => {

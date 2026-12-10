@@ -4,10 +4,12 @@ import { isAbsolute, join } from "node:path";
 import {
   HARDEN_GIT_CONFIG_MAX,
   type HardenGitConfigEntry,
+  hardenHeldEndpoint,
   hardenSignInSpec,
   type RunnerCommandOf,
   type RunnerCommandResult,
 } from "@codeden/contracts";
+import { hardenCheckOpenCodeEndpoint } from "@codeden/providers";
 import { CommandError } from "../errors";
 import { git } from "../git/exec";
 import { childEnv } from "../process/env";
@@ -52,12 +54,17 @@ function run(argv: readonly string[], env: Record<string, string>): Promise<Ran>
  * `harden.signIn.check`: the provider's `--version` and its own sign-in status, from this
  * runner's copy of the table (the server names the provider only, never a command), with the
  * credentials this runner holds for it. No model is called. The keyed Fake is scripted: signed
- * in exactly when its key is held.
+ * in exactly when its key is held. OpenCode at its own endpoint has no status command for it: its
+ * check is that OpenCode resolves the endpoint's provider and model from the config it was sent.
  */
 export async function checkSignIn(
   command: RunnerCommandOf<"harden.signIn.check">,
   held: Record<string, string> | undefined,
+  /** Tests script the CLI's commands and OpenCode's answer about its endpoint. */
+  deps: { run?: typeof run; checkEndpoint?: typeof hardenCheckOpenCodeEndpoint } = {},
 ): Promise<RunnerCommandResult<"harden.signIn.check">> {
+  const exec = deps.run ?? run;
+  const checkEndpoint = deps.checkEndpoint ?? hardenCheckOpenCodeEndpoint;
   const spec = hardenSignInSpec(command.provider);
   if (!spec) throw new CommandError("unknown_provider", `${command.provider} has no sign-in here`);
   const env = held ?? {};
@@ -72,7 +79,7 @@ export async function checkSignIn(
   }
   let version: string | null = null;
   if (spec.check.version) {
-    const ran = await run(spec.check.version, env);
+    const ran = await exec(spec.check.version, env);
     if (ran.missing) {
       return {
         version: null,
@@ -82,10 +89,21 @@ export async function checkSignIn(
     }
     version = scrubbed(ran.output.split("\n").find((l) => l.trim()) ?? "", secrets, 200) || null;
   }
+  // OpenCode at its own endpoint: its sign-in is the config the server sent, so the check is
+  // that OpenCode resolves the endpoint's provider and model from it (still no model call).
+  const endpoint = hardenHeldEndpoint(held);
+  if (endpoint) {
+    const found = await checkEndpoint(env, endpoint);
+    return {
+      version,
+      auth: found.resolved ? "signed_in" : "signed_out",
+      detail: scrubbed(found.detail, secrets, 2000) || null,
+    };
+  }
   if (!spec.check.auth) {
     return { version, auth: "unknown", detail: "This CLI has no sign-in status command" };
   }
-  const auth = await run(spec.check.auth, env);
+  const auth = await exec(spec.check.auth, env);
   return {
     version,
     auth: auth.missing ? "unknown" : auth.code === 0 ? "signed_in" : "signed_out",

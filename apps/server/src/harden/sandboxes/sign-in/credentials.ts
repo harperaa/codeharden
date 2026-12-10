@@ -1,5 +1,6 @@
 import {
   HARDEN_PROVIDER_SIGN_IN,
+  HardenEndpointSettings,
   type HardenKeyDelivery,
   type HardenKeyDeliveryView,
   type HardenProviderSignIn,
@@ -8,6 +9,8 @@ import {
   type HardenSignInOption,
   type HardenSignInTest,
   type HardenSignInUse,
+  hardenEndpointEnv,
+  hardenEndpointHost,
   hardenSignInSpec,
   type ProviderInfo,
   tidyPastedSecret,
@@ -68,8 +71,39 @@ export class ProviderSignIn {
     return option;
   }
 
-  private isStored(provider: string, option: string): boolean {
-    return this.deps.store.storedAt(provider, option) !== null;
+  /** Its key is stored, and for an endpoint option its settings are too. */
+  private isStored(provider: string, option: HardenSignInOption): boolean {
+    if (option.endpoint && !this.deps.store.endpoint(provider)) return false;
+    return this.deps.store.storedAt(provider, option.id) !== null;
+  }
+
+  /** The endpoint's saved settings (OpenCode's OpenAI-compatible option); null until saved. */
+  endpoint(provider: string): HardenEndpointSettings | null {
+    return this.deps.store.endpoint(provider);
+  }
+
+  /**
+   * Save the endpoint's settings for the provider's endpoint option. This computer only (the route
+   * checks). The settings are parsed again here, so a URL the schema refuses never gets in.
+   */
+  setEndpoint(provider: string, settings: HardenEndpointSettings): void {
+    const spec = this.spec(provider);
+    const option = spec.options.find((o) => o.endpoint);
+    if (!option) throw notFound(`${spec.label} has no endpoint to set`, "unknown_option");
+    this.deps.store.setEndpoint(provider, HardenEndpointSettings.parse(settings));
+    this.deps.log?.(`sandboxes: ${spec.label}: ${option.label} settings saved`);
+  }
+
+  /**
+   * The hosts a restricted sandbox of the provider's sessions allows for its API (§9.3): the
+   * endpoint's own host when the option in use is an endpoint, else the row's `apiHosts`.
+   */
+  apiHosts(provider: string): readonly string[] {
+    const spec = hardenSignInSpec(provider);
+    if (!spec) return [];
+    const { option } = this.choice(provider);
+    const endpoint = option?.endpoint ? this.deps.store.endpoint(provider) : null;
+    return endpoint ? [hardenEndpointHost(endpoint)] : spec.apiHosts;
   }
 
   /** Which option the provider's sandboxes use now, or why none can be. */
@@ -79,14 +113,16 @@ export class ProviderSignIn {
     const use = this.deps.store.use(provider);
     if (use !== "default") {
       const chosen = spec.options.find((o) => o.id === use);
-      if (chosen && this.isStored(provider, chosen.id)) return { option: chosen, reason: null };
+      if (chosen && this.isStored(provider, chosen)) return { option: chosen, reason: null };
       const label = chosen?.label ?? use;
       return {
         option: null,
-        reason: `${spec.label} is set to use only: ${label}, in sandboxes, and none is stored`,
+        reason: chosen?.endpoint
+          ? `${spec.label} is set to use only: ${label}, in sandboxes, and its settings or key aren't stored`
+          : `${spec.label} is set to use only: ${label}, in sandboxes, and none is stored`,
       };
     }
-    const first = spec.options.find((o) => this.isStored(provider, o.id));
+    const first = spec.options.find((o) => this.isStored(provider, o));
     return first
       ? { option: first, reason: null }
       : { option: null, reason: noSignInReason(spec.label) };
@@ -121,6 +157,11 @@ export class ProviderSignIn {
       this.deps.store.removed(provider, option.id);
       this.deps.log?.(`sandboxes: ${provider}: its ${option.label} is gone from the keychain`);
       return null;
+    }
+    if (option.endpoint) {
+      // Checked by `choice`: an endpoint option is in use only with its settings saved.
+      const settings = this.deps.store.endpoint(provider);
+      return settings ? hardenEndpointEnv(settings, value) : null;
     }
     return Object.fromEntries(option.env.map((name) => [name, value]));
   }
@@ -198,7 +239,7 @@ export class ProviderSignIn {
         const options = await Promise.all(
           spec.options.map(async (option) => {
             const set = (await this.deps.secrets.get(option.key)) !== null;
-            if (!set && this.isStored(spec.provider, option.id)) {
+            if (!set && this.deps.store.storedAt(spec.provider, option.id) !== null) {
               this.deps.store.removed(spec.provider, option.id);
             }
             const storedAt = set ? this.deps.store.storedAt(spec.provider, option.id) : null;
@@ -216,6 +257,9 @@ export class ProviderSignIn {
               expiresAt: expires === null ? null : new Date(expires).toISOString(),
               expiringSoon: expires !== null && expires - this.deps.now() <= REMIND_MS,
               makeCommand: option.makeCommand ?? null,
+              ...(option.endpoint
+                ? { endpoint: { settings: this.deps.store.endpoint(spec.provider) } }
+                : {}),
             };
           }),
         );

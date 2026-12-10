@@ -111,7 +111,7 @@ export async function testSignInInSandbox(
             network: sandboxNetwork(
               { network: "restricted", extraHosts: [] },
               { network: null },
-              provider,
+              sandboxes.signIn.apiHosts(provider),
             ),
           })
         : await backend.provision(box);
