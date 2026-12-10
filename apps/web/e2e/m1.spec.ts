@@ -25,9 +25,16 @@ test("an expired cookie shows the open-from-terminal screen", async ({ page, con
   await page.goto(launchUrl());
   await expect(page).toHaveURL(/\/setup$/);
   await context.clearCookies();
-  // Any API call now answers 401, and the app swaps to the friendly screen.
-  await page.getByRole("button", { name: "Re-check" }).click();
-  await expect(page.getByTestId("unauthorized")).toBeVisible();
+  // Any API call now answers 401, and the app swaps to the friendly screen. The setup page's
+  // own polling may get there first and take the Re-check button away: click it only while
+  // the screen has not swapped yet.
+  const unauthorized = page.getByTestId("unauthorized");
+  await expect(async () => {
+    if (!(await unauthorized.isVisible())) {
+      await page.getByRole("button", { name: "Re-check" }).click({ timeout: 2_000 });
+    }
+    await expect(unauthorized).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await expect(page.getByText("Open CodeHarden from the terminal link")).toBeVisible();
 });
 
