@@ -38,3 +38,24 @@ export function wildcardClassBody(body: string): string {
     return ANY_CHARACTER;
   }
 }
+
+/*
+ * A character outside the Basic Multilingual Plane (`🔒`) is two UTF-16 units. The policy's
+ * regular expressions carry no `u` flag, so a class (`[...]`, `[^/]` for `?`) matches one unit and
+ * never such a character, and a path holding one (CodeDen's home, say) would be missed by a
+ * wildcard that reaches it. Every class and every `?` also matches any one such character: a
+ * pattern then matches at least what the shell would, never less.
+ */
+
+/** One character outside the Basic Multilingual Plane, as a surrogate pair. */
+const OUTSIDE_BMP = "[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]";
+
+/** `source` (one class) as a regular expression that also matches one character outside the BMP. */
+export function orOutsideBmp(source: string): string {
+  return `(?:${source}|${OUTSIDE_BMP})`;
+}
+
+/** True when `ch`, one code point, is outside the Basic Multilingual Plane. */
+export function outsideBmp(ch: string): boolean {
+  return ch.length > 1;
+}

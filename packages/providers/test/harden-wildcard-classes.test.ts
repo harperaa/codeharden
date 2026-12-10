@@ -83,3 +83,39 @@ describe("a class a regular expression can't hold", () => {
     }
   });
 });
+
+describe("a character outside the Basic Multilingual Plane", () => {
+  const home = "/home/me/.code\u{1F512}arden";
+  const astral: RiskContext = { ...posix, codedenHome: home };
+
+  it("is matched by a class and by ?, in the automaton and in the pattern", () => {
+    for (const glob of [
+      "/home/me/.code[z-a]arden",
+      "/home/me/.code[!z-a]arden",
+      "/home/me/.code[!x]arden",
+      "/home/me/.code[a-z]arden",
+      "/home/me/.code?arden",
+    ]) {
+      expect(wildcardReaches(`${glob}/install-token`, home, false), glob).toBe(true);
+      expect(
+        wildcardPattern(`${glob}/install-token`, false)?.test(`${home}/install-token`),
+        glob,
+      ).toBe(true);
+      expect(wildcardPattern(`${glob}/x`, false)?.test(`/home/me/.codeqqarden/x`), glob).toBe(
+        false,
+      );
+    }
+    expect(wildcardPattern("/x/[z-a]y", false)?.test("/x/\u{1F512}\u{1F512}y")).toBe(false);
+  });
+
+  it("a wildcard still reaches a CodeDen home whose name holds one", () => {
+    for (const command of [
+      "cat /home/me/.code[!z-a]arden/install-token",
+      "cat /home/me/.code[z-a]arden/codeden.db",
+      "cat /home/me/.code[!x]arden/install-token",
+      "cat /home/me/.code?arden/install-token",
+    ]) {
+      expect(codeden(command, astral), command).toBe(true);
+    }
+  });
+});
