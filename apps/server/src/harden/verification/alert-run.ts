@@ -44,49 +44,62 @@ export async function afterRunPass(
   const last = c.db.runs({ projectId: project.id, prNumber: number }).at(-1);
   // A run still going reads the tools itself on each step, and its end reports what it listed.
   if (!last || last.state === "running" || c.active.has(last.id)) return;
+  // Asked after every wait, before anything is recorded, listed or reported: a run started
+  // meanwhile (a request on the same head) owns what it finds, and its own report names it.
+  const current = () =>
+    c.live() &&
+    c.db.runs({ projectId: project.id, prNumber: number }).at(-1)?.id === last.id &&
+    !c.active.has(last.id);
   if (tools.length > 0) {
     // A finding on an older commit, or on a run that ended, is recorded listed for a person.
     // Each source is read on its own: alerts still start their run when the threads can't be read.
     // The confirmed list is read again after GitHub answers, before anything is recorded or
     // selected: a tool a person unconfirmed meanwhile takes in nothing more.
-    const { read } = await c.outside.sync(last, () => c.tools(project.id), true, c.live);
-    if (!c.live()) return;
+    const { read } = await c.outside.sync(last, () => c.tools(project.id), true, current);
+    if (!current()) return;
     for (const u of read.unread) {
       c.ports.log(`verification: #${number}: ${u.source} couldn't be read: ${u.error}`);
     }
-    // The one rule after a run ended: an open finding on its head that no dispatched round
-    // carried (the round records say so, by occurrence) is either a high alert owed its alert
-    // run, or the person's. By head, so one first seen under an earlier run on this head (and
-    // reopened) counts; one first seen on an older head stays report-only. Only a tool still
-    // confirmed counts (an unconfirmed tool's findings stay as history).
-    const owed = () => {
-      const carried = carriedByRounds(c.db, project.id, number);
-      return c.db
-        .findings({ projectId: project.id, prNumber: number })
-        .filter(
-          (f) =>
-            f.source === "outside_review" &&
-            f.headSha === last.headSha &&
-            f.state === "open" &&
-            !carried.has(f.id) &&
-            confirmedTool(c.tools(project.id), [f.tool]) !== null,
-        );
-    };
+    const owed = () => owedListing(c, project.id, number, last.headSha);
     const pending = owed().filter((f) => c.outside.isHighNow(f));
     const decision =
       pending.length > 0 ? await alertRun(c, project, number, last, pending) : "none";
-    if (!c.live()) return;
-    // The alert run started carries its head's open findings. Otherwise each is listed for a
-    // person, as the record has it now (`list` reads each again), so nothing is undone: every one
-    // when no run can take them, else those not high now (a comment the run's end couldn't list,
-    // an alert GitHub lowered); a high one waits for the retry.
-    if (decision !== "started") {
-      c.outside.list(
-        decision === "no_run" ? owed() : owed().filter((f) => !c.outside.isHighNow(f)),
-      );
-    }
+    // The alert run started carries its head's open findings (and is the latest run now).
+    if (decision === "started" || !current()) return;
+    // Otherwise each is listed for a person, as the record has it now (`list` reads each again),
+    // so nothing is undone: every one when no run can take them, else those not high now (a
+    // comment the run's end couldn't list, an alert GitHub lowered); a high one waits for the
+    // retry.
+    c.outside.list(decision === "no_run" ? owed() : owed().filter((f) => !c.outside.isHighNow(f)));
   }
   await reportLate(c, project.id, number, last);
+}
+
+/**
+ * The one rule after a run ended: an open finding on its head that no dispatched round still
+ * owns (the round records say so, by occurrence) is either a high alert owed its alert run, or
+ * the person's. By head, so one first seen under an earlier run on this head (and reopened)
+ * counts; one first seen on an older head stays report-only. Only a tool still confirmed counts
+ * (an unconfirmed tool's findings stay as history).
+ */
+export function owedListing(
+  c: Pick<AfterRunContext, "db" | "tools">,
+  projectId: string,
+  number: number,
+  headSha: string,
+): VerificationFinding[] {
+  const carried = carriedByRounds(c.db, projectId, number);
+  const tools = c.tools(projectId);
+  return c.db
+    .findings({ projectId, prNumber: number })
+    .filter(
+      (f) =>
+        f.source === "outside_review" &&
+        f.headSha === headSha &&
+        f.state === "open" &&
+        !carried.has(f.id) &&
+        confirmedTool(tools, [f.tool]) !== null,
+    );
 }
 
 /**

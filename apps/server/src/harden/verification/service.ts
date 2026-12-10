@@ -10,7 +10,7 @@ import {
 import { conflict, errorMessage, notFound } from "../../services/errors";
 import { type ActiveRun, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { Admission } from "./admission";
-import { afterRunPass, reportLate } from "./alert-run";
+import { afterRunPass, owedListing, reportLate } from "./alert-run";
 import { RunDriver } from "./driver";
 import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
 import { startNewRecord } from "./lesson-import";
@@ -247,19 +247,28 @@ export class VerificationService {
   }
 
   /**
-   * A report still owed on a pull request that left the open list (closed or merged before a PM
-   * could be told): the tick owns its retry, so it is sent once a PM can be told.
+   * A pull request that left the open list (closed or merged) with work still owed: the tick owns
+   * its retry. A finding still owed its listing (a write refused at the run's end) is listed, as
+   * no run can take it any more, and a report is sent once a PM can be told.
    */
   private async reportClosed(projectId: string, open: ReadonlySet<number>): Promise<void> {
     if (this.db.status().state !== "ok") return;
+    const c = {
+      ports: this.ports,
+      outside: this.outside,
+      db: this.db,
+      tools: (id: string) => this.settings.project(id).outsideReviewers.names,
+    };
     for (const number of this.outside.owedReports(projectId)) {
       if (open.has(number)) continue;
       const last = this.db.runs({ projectId, prNumber: number }).at(-1);
       if (!last || last.state === "running" || this.active.has(last.id)) continue;
-      await reportLate({ ports: this.ports, outside: this.outside }, projectId, number, last).catch(
-        (error: unknown) =>
-          this.ports.log(`verification: #${number}: late report: ${errorMessage(error)}`),
-      );
+      try {
+        this.outside.list(owedListing(c, projectId, number, last.headSha));
+        await reportLate(c, projectId, number, last);
+      } catch (error) {
+        this.ports.log(`verification: #${number}: late report: ${errorMessage(error)}`);
+      }
     }
   }
 
