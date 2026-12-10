@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { VerificationPage } from "@/components/harden/verification/page/page";
 import type { CodeDenClient } from "@/lib/api";
 import { createMockClient } from "@/lib/api/mock";
+import { mockVerificationApi } from "@/lib/api/mock/harden-verification";
 import { verificationScenario } from "@/lib/api/mock/harden-verification-scenario";
 import { renderWithClient } from "./utils";
 
@@ -44,6 +45,30 @@ describe("Verification page", () => {
     renderWithClient(<VerificationPage />, client, { withRouter: true });
     const state = await screen.findByTestId("verification-state");
     expect(state.textContent).toContain("Nothing verified yet");
+    // The projects stay, so an escape can still be recorded.
+    expect(screen.getAllByTestId("verification-project").length).toBe(
+      empty.page(30).projects.length,
+    );
+    expect(screen.getAllByRole("button", { name: /Record escape/ }).length).toBeGreaterThan(0);
+  });
+
+  it("starts the accept dialog empty each time and gives focus back to its opener", async () => {
+    const rich = verificationScenario("open");
+    const { client } = clientWith(async () => rich.page(30));
+    renderWithClient(<VerificationPage />, client, { withRouter: true });
+    const opener = await screen.findByRole("button", { name: "Accept…" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByTestId("verification-accept");
+    fireEvent.change(within(dialog).getByLabelText("Why you accept it"), {
+      target: { value: "Half typed" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByTestId("verification-accept")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    fireEvent.click(opener);
+    const again = await screen.findByTestId("verification-accept");
+    expect(within(again).getByLabelText("Why you accept it")).toHaveProperty("value", "");
   });
 
   it("shows all projects, each project's figures and open items, and asks again per window", async () => {
@@ -97,5 +122,32 @@ describe("Verification page", () => {
         reason: "Read it",
       }),
     );
+  });
+});
+
+describe("the mock Verification calls", () => {
+  it("answer a repeated accept with the first, count actions, and detail each pull request", async () => {
+    const api = mockVerificationApi("open");
+    const before = await api.verificationPage(30);
+    const item = before.projects[0]?.open[0];
+    if (!item) throw new Error("no open item");
+    const req = { projectId: "p-storefront", prNumber: item.prNumber, headSha: item.headSha };
+    const first = await api.verificationAccept({ ...req, reason: "First" });
+    expect(await api.verificationAccept({ ...req, reason: "Second" })).toEqual(first);
+    await api.verificationEscape({
+      projectId: "p-storefront",
+      prNumber: 122,
+      shouldHaveCaught: "tests",
+      cause: "other",
+      note: "Broke",
+    });
+    const after = await api.verificationPage(30);
+    const m = after.projects[0]?.measures;
+    expect(m?.overrides.accept).toBe((before.projects[0]?.measures.overrides.accept ?? 0) + 1);
+    expect(m?.escapes.count).toBe((before.projects[0]?.measures.escapes.count ?? 0) + 1);
+    expect(after.all.measures.overrides.accept).toBe(before.all.measures.overrides.accept + 1);
+    const runs = await api.verificationPrRuns("p-storefront", item.prNumber);
+    expect(runs.runs[0]?.run.headSha).toBe(item.headSha);
+    expect(runs.runs[0]?.run.state).toBe(item.state);
   });
 });

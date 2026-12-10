@@ -138,7 +138,10 @@ export function openItems(rows: MeasureRows, project: PageProject): Verification
       headSha: run.headSha,
       state: run.state,
       failures,
-      fixRounds: rows.fixes.filter((f) => f.runId === run.id && f.kind === "fix").length,
+      // A round whose dispatch was refused (`not_sent`) was released, as `roundsUsed` counts.
+      fixRounds: rows.fixes.filter(
+        (f) => f.runId === run.id && f.kind === "fix" && f.outcome !== "not_sent",
+      ).length,
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
       accepted: rows.overrides.some(

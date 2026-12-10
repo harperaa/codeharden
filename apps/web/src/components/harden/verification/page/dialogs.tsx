@@ -3,7 +3,7 @@ import {
   type VerificationCheckName,
   type VerificationOpenItem,
 } from "@codeden/contracts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,6 +16,38 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { dur, usd, useVerificationActions, useVerificationPrRuns, words } from "./use-verification";
+
+/**
+ * One opening of a dialog, for what it shows (`key`, null while closed). A new key starts a new
+ * session: the form starts empty, a request sent in an earlier session doesn't close this one,
+ * and the element that had focus when it opened gets it back when it closes (the dialogs open
+ * from a button, not from a dialog trigger, so nothing else returns it).
+ */
+function useDialogSession(key: string | null) {
+  const id = useRef(0);
+  const shown = useRef<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  if (key !== shown.current) {
+    shown.current = key;
+    if (key !== null) {
+      id.current += 1;
+      opener.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+  }
+  return {
+    id: id.current,
+    /** Whether `session` is still the one shown. */
+    current: (session: number) => shown.current !== null && id.current === session,
+    onCloseAutoFocus: (event: Event) => {
+      const el = opener.current;
+      if (el?.isConnected) {
+        event.preventDefault();
+        el.focus();
+      }
+    },
+  };
+}
 
 /**
  * Accept: a person takes a head that didn't pass, with why. Recorded as an override; the server
@@ -31,11 +63,18 @@ export function AcceptDialog({
   onClose: () => void;
 }) {
   const { accept } = useVerificationActions();
-  const [reason, setReason] = useState("");
+  const session = useDialogSession(item ? `${item.prNumber}:${item.headSha}` : null);
+  const [draft, setDraft] = useState({ session: 0, reason: "" });
+  const reason = draft.session === session.id ? draft.reason : "";
+  const setReason = (value: string) => setDraft({ session: session.id, reason: value });
   const open = item !== null;
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md" data-testid="verification-accept">
+      <DialogContent
+        className="sm:max-w-md"
+        data-testid="verification-accept"
+        onCloseAutoFocus={session.onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>Accept #{item?.prNumber}</DialogTitle>
           <DialogDescription>
@@ -62,6 +101,7 @@ export function AcceptDialog({
             disabled={!reason.trim() || accept.isPending || !item}
             onClick={() => {
               if (!item) return;
+              const mine = session.id;
               accept.mutate(
                 {
                   projectId,
@@ -69,12 +109,7 @@ export function AcceptDialog({
                   headSha: item.headSha,
                   reason: reason.trim(),
                 },
-                {
-                  onSuccess: () => {
-                    setReason("");
-                    onClose();
-                  },
-                },
+                { onSuccess: () => session.current(mine) && onClose() },
               );
             }}
           >
@@ -97,14 +132,26 @@ export function EscapeDialog({
   onClose: () => void;
 }) {
   const { recordEscape } = useVerificationActions();
-  const [pr, setPr] = useState("");
-  const [check, setCheck] = useState<VerificationCheckName | "unknown">("unknown");
-  const [note, setNote] = useState("");
+  const session = useDialogSession(open ? projectId : null);
+  const empty = { session: session.id, pr: "", check: "unknown" as const, note: "" };
+  const [stored, setDraft] = useState<{
+    session: number;
+    pr: string;
+    check: VerificationCheckName | "unknown";
+    note: string;
+  }>(empty);
+  const draft = stored.session === session.id ? stored : empty;
+  const set = (change: Partial<typeof draft>) => setDraft({ ...draft, ...change });
+  const { pr, check, note } = draft;
   const number = Number(pr);
   const valid = Number.isInteger(number) && number > 0 && note.trim().length > 0;
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md" data-testid="verification-escape">
+      <DialogContent
+        className="sm:max-w-md"
+        data-testid="verification-escape"
+        onCloseAutoFocus={session.onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>Record an escape</DialogTitle>
           <DialogDescription>
@@ -117,14 +164,14 @@ export function EscapeDialog({
           placeholder="Pull request number"
           inputMode="numeric"
           value={pr}
-          onChange={(e) => setPr(e.target.value.replace(/\D/g, ""))}
+          onChange={(e) => set({ pr: e.target.value.replace(/\D/g, "") })}
         />
         <label className="flex items-center gap-2 text-sm">
           Should have caught it
           <select
             className="rounded-md border border-input bg-transparent px-2 py-1 text-sm"
             value={check}
-            onChange={(e) => setCheck(e.target.value as VerificationCheckName | "unknown")}
+            onChange={(e) => set({ check: e.target.value as VerificationCheckName | "unknown" })}
           >
             <option value="unknown">not sure</option>
             {CheckNames.options.map((c) => (
@@ -139,7 +186,7 @@ export function EscapeDialog({
           placeholder="What went wrong"
           maxLength={500}
           value={note}
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => set({ note: e.target.value })}
         />
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
@@ -147,7 +194,8 @@ export function EscapeDialog({
           </Button>
           <Button
             disabled={!valid || recordEscape.isPending}
-            onClick={() =>
+            onClick={() => {
+              const mine = session.id;
               recordEscape.mutate(
                 {
                   projectId,
@@ -156,15 +204,9 @@ export function EscapeDialog({
                   cause: "other",
                   note: note.trim(),
                 },
-                {
-                  onSuccess: () => {
-                    setPr("");
-                    setNote("");
-                    onClose();
-                  },
-                },
-              )
-            }
+                { onSuccess: () => session.current(mine) && onClose() },
+              );
+            }}
           >
             Record
           </Button>
@@ -185,11 +227,13 @@ export function RunsDialog({
   onClose: () => void;
 }) {
   const { data, isLoading, error } = useVerificationPrRuns(projectId, prNumber);
+  const session = useDialogSession(prNumber === null ? null : String(prNumber));
   return (
     <Dialog open={prNumber !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent
         className="max-h-[85vh] overflow-y-auto sm:max-w-2xl"
         data-testid="verification-runs"
+        onCloseAutoFocus={session.onCloseAutoFocus}
       >
         <DialogHeader>
           <DialogTitle>Runs of #{prNumber}</DialogTitle>

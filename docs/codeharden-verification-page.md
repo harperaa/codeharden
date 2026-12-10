@@ -45,7 +45,7 @@ Empty, loading and error states are as on the Dashboard. While the record can't 
 
 Beside what verification mode records, phase 3a adds:
 
-- **Escapes from `regression` issues.** An open issue labelled `regression`, opened by an author the project trusts (the factory's rule: this install's GitHub account or the project's trusted authors), that names a merged pull request with a passed run (`#n` in its title or body) is an escape against it, recorded once per issue and pull request. Issues by anyone else record nothing. They are read from the synced issues every minute, in every GitHub project, whether verification mode is on or not.
+- **Escapes from `regression` issues.** An open issue labelled `regression`, opened by an author the project trusts (the factory's rule: this install's GitHub account or the project's trusted authors), that names a merged pull request with a passed run (`#n` in its title or body) is an escape against it, recorded once per issue and pull request (the check is made again right before it is written, so overlapping reads record it once, and nothing is written into a record started meanwhile). A recorded escape stays when the issue is closed later. Issues by anyone else record nothing. They are read from the synced issues every minute, in every GitHub project, whether verification mode is on or not.
 - **The Dashboard's acknowledgements.** A Dashboard merge on which a person ticked acknowledgements (protected or sensitive files, an untrusted author, a large change, no tests) records an `acknowledge` override, when the record knows that pull request. The checks it names are `protected_paths`, `size` and `tests`; an untrusted author has no check and is named in the reason.
 - **Accepts and a person's escapes**, from the actions above.
 
@@ -69,5 +69,5 @@ All under `/api/harden/dashboard/verification`, behind the app's sign-in:
 
 - The factory's own work (its runs, revise rounds and spot-check problems), process records (approval waits, stops, conflicts, runner restarts), fix-forward escape candidates, the waiting and per-class measures, and the page's Process, Outside review, Waiting and Classes headings are phase 3b.
 - Merges are read from the synced pull requests, so a merge older than the sync's window doesn't count towards escapes or finished pull requests.
-- A `regression` issue counts only while it is open, and names a pull request only by `#n`.
+- A `regression` issue is recorded as an escape only while it is open, and names a pull request only by `#n`. Once recorded, the escape is kept: closing the issue doesn't remove it, and it counts while the pull request's merge is in the window.
 - The "All projects" figures use a fix-round limit of 2 for "reached the limit"; each project's block uses its own.

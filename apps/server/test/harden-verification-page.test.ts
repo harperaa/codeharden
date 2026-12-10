@@ -9,6 +9,7 @@ import {
   recordAcknowledged,
   regressionEscapes,
 } from "../src/harden/verification/page-actions";
+import { VerificationRecordUnavailable } from "../src/harden/verification/record-db";
 import { createVerificationEnv, type VerificationEnv } from "./support/verification-env";
 import { at, T0, vCheck, vFinished, vFix, vStarted } from "./support/verification-fixtures";
 
@@ -212,5 +213,68 @@ describe("the Dashboard's acknowledgements", () => {
     seed();
     expect(recordAcknowledged(ctx(), "p1", 42, A, ["no_tests"])).toBeNull();
     expect(recordAcknowledged(ctx(), "p1", 7, A, [])).toBeNull();
+  });
+});
+
+describe("review fixes", () => {
+  const merged = () =>
+    env.state.merged.set(1, {
+      title: "Add",
+      body: "",
+      mergeSha: MERGE,
+      baseBranch: "main",
+      headSha: A,
+    });
+
+  it("doesn't count a released (not_sent) fix round", () => {
+    seed();
+    append(
+      "fix.finished",
+      vFix({ id: "fix-7", runId: "r7", prNumber: 7, outcome: "not_sent" }),
+      at(6),
+    );
+    append("fix.finished", vFix({ id: "fix-7b", runId: "r7", prNumber: 7 }), at(7));
+    expect(pageOf(ctx(), 7).projects[0]?.open[0]?.fixRounds).toBe(1);
+  });
+
+  it("answers the record's reason when a row can't be read during the page read", () => {
+    const db = env.service.db;
+    const broken = Object.assign(Object.create(db), {
+      status: () => db.status(),
+      records: () => {
+        throw new VerificationRecordUnavailable("unreadable", "A row can't be read.");
+      },
+    });
+    const page = VerificationPage.parse(pageOf({ ...ctx(), db: broken }, 7));
+    expect(page.record).toBe("A row can't be read.");
+  });
+
+  it("records no escape once a new record was started", async () => {
+    seed();
+    merged();
+    const stale = { ...ctx(), live: () => false };
+    await expect(
+      personEscape(stale, {
+        projectId: "p1",
+        prNumber: 1,
+        shouldHaveCaught: "unknown",
+        cause: "other",
+        note: "x",
+      }),
+    ).rejects.toThrow(/new verification record/);
+    env.state.regressionIssues.push({ number: 30, author: "me", title: "Broke", body: "#1" });
+    expect(await regressionEscapes(stale, env.state.project, new Map())).toBe(0);
+    expect(prRunsOf(env.service.db, "p1", 1).escapes).toEqual([]);
+  });
+
+  it("records one escape when two passes overlap", async () => {
+    seed();
+    merged();
+    env.state.regressionIssues.push({ number: 30, author: "me", title: "Broke", body: "#1" });
+    await Promise.all([
+      regressionEscapes(ctx(), env.state.project, new Map()),
+      regressionEscapes(ctx(), env.state.project, new Map()),
+    ]);
+    expect(prRunsOf(env.service.db, "p1", 1).escapes).toHaveLength(1);
   });
 });

@@ -1,4 +1,5 @@
 import type {
+  VerificationCheckName,
   VerificationEscape,
   VerificationMeasures,
   VerificationOpenItem,
@@ -277,16 +278,22 @@ export function verificationScenario(variant: VerificationVariant) {
     };
   };
 
+  /** A pull request's runs, built from its open item (its state, head and failures) when it has one. */
   const prRuns = (projectId: string, prNumber: number): VerificationPrRuns => {
     const now = Date.now();
+    const item = page(30)
+      .projects.find((p) => p.projectId === projectId)
+      ?.open.find((o) => o.prNumber === prNumber);
     const started = new Date(now - 3 * 60 * 60_000).toISOString();
-    const finished = new Date(now - 2 * 60 * 60_000).toISOString();
+    const finished =
+      item?.state === "running" ? null : new Date(now - 2 * 60 * 60_000).toISOString();
+    const failing = new Map((item?.failures ?? []).map((f) => [f.check, f.cause]));
     const run = {
       id: `run-${prNumber}`,
       projectId,
       origin: "verification" as const,
       prNumber,
-      headSha: sha("a"),
+      headSha: item?.headSha ?? sha("a"),
       changeKey: null,
       diffKey: null,
       trigger: "mode" as const,
@@ -298,50 +305,51 @@ export function verificationScenario(variant: VerificationVariant) {
       prSession: { sessionId: null, startedBy: null },
       full: true,
       previousRunId: null,
-      state: "needs_person" as const,
+      state: item?.state ?? ("passed" as const),
       startedAt: started,
       finishedAt: finished,
     };
-    const check = (
-      name: "ci" | "review" | "protected_paths",
-      state: "pass" | "fail",
-      min: number,
-    ) => ({
-      id: `${prNumber}-${name}`,
-      runId: run.id,
-      projectId,
-      prNumber,
-      headSha: run.headSha,
-      check: name,
-      stage: name === "ci" ? 1 : name === "review" ? 2 : 0,
-      state,
-      escalate: false,
-      detail: state === "fail" ? "Changes a protected path: .github/workflows/ci.yml" : "",
-      cause: state === "fail" ? ("protected_path" as const) : null,
-      startedAt: started,
-      finishedAt: new Date(Date.parse(started) + min * 60_000).toISOString(),
-      durationMs: min * 60_000,
-      costUsd: name === "review" ? 0.62 : null,
-      tokens: null,
-      inputKey: "",
-      checkVersion: 1,
-      reused: null,
-      flaky: false,
-      flakyItems: [],
-      auditSkipped: null,
-      actor: { kind: name === "review" ? ("model" as const) : ("code" as const) },
-    });
+    const check = (name: VerificationCheckName, min: number) => {
+      const state = failing.has(name) ? ("fail" as const) : ("pass" as const);
+      return {
+        id: `${prNumber}-${name}`,
+        runId: run.id,
+        projectId,
+        prNumber,
+        headSha: run.headSha,
+        check: name,
+        stage: name === "ci" ? 1 : name === "review" ? 2 : 0,
+        state,
+        escalate: false,
+        detail: state === "fail" ? `Failed: ${failing.get(name) ?? "unknown"}` : "",
+        cause: state === "fail" ? (failing.get(name) ?? null) : null,
+        startedAt: started,
+        finishedAt: new Date(Date.parse(started) + min * 60_000).toISOString(),
+        durationMs: min * 60_000,
+        costUsd: name === "review" ? 0.62 : null,
+        tokens: null,
+        inputKey: "",
+        checkVersion: 1,
+        reused: null,
+        flaky: false,
+        flakyItems: [],
+        auditSkipped: null,
+        actor: { kind: name === "review" ? ("model" as const) : ("code" as const) },
+      };
+    };
+    const names = new Set<VerificationCheckName>([
+      "protected_paths",
+      "ci",
+      "review",
+      ...failing.keys(),
+    ]);
     return VerificationPrRuns.parse({
       projectId,
       prNumber,
       runs: [
         {
           run,
-          checks: [
-            check("protected_paths", "fail", 0),
-            check("ci", "pass", 7),
-            check("review", "pass", 12),
-          ],
+          checks: [...names].map((n) => check(n, n === "ci" ? 7 : n === "review" ? 12 : 1)),
           fixes: [],
         },
       ],

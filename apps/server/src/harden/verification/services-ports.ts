@@ -238,7 +238,8 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           ),
       regressionIssues: (projectId) =>
         s.github.data
-          .issues(projectId, "open")
+          // Every open issue, so a `regression` issue beyond the usual 500 newest isn't missed.
+          .issues(projectId, "open", Number.MAX_SAFE_INTEGER)
           .filter((i) => i.labels.some((l) => l.toLowerCase() === REGRESSION_LABEL))
           .map((i) => ({ number: i.number, author: i.author, title: i.title, body: i.body ?? "" })),
     },

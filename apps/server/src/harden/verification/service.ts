@@ -64,6 +64,8 @@ export class VerificationService {
   private readonly considering = new Set<string>();
   /** `regression` issues' pull requests that weren't an escape yet, and when they were asked. */
   private readonly regressionAsked = new Map<string, number>();
+  /** A regression pass is under way (`regressions`). */
+  private regressing = false;
   /** The reset in flight (`startNew`), shared by every request made while it runs. */
   private resetting: Promise<VerificationStartNewResult> | null = null;
   /** Bumped by each new record: a write begun before it is dropped. */
@@ -370,23 +372,34 @@ export class VerificationService {
 
   /** What the Verification page's reads and actions use (`page-actions.ts`). */
   pageCtx(): PageCtx {
+    // Asked after every wait: a new record started meanwhile gets nothing of this context.
+    const generation = this.generation;
     return {
       ports: this.ports,
       db: this.db,
       recorder: this.recorder,
       settings: this.settings,
       modeActive: (id) => this.modeActive(id),
+      live: () => this.generation === generation && this.resetting === null,
     };
   }
 
-  /** Escapes from trusted authors' `regression` issues, in every GitHub project (each tick). */
+  /**
+   * Escapes from trusted authors' `regression` issues, in every GitHub project (each tick). One
+   * pass at a time: a slow GitHub lookup never lets the next tick start a second one.
+   */
   private async regressions(): Promise<void> {
-    if (this.db.status().state !== "ok") return;
-    for (const project of this.ports.projects()) {
-      if (!this.ports.github.isGithubProject(project.id)) continue;
-      await regressionEscapes(this.pageCtx(), project, this.regressionAsked).catch(
-        (error: unknown) => this.ports.log(`verification: regressions: ${errorMessage(error)}`),
-      );
+    if (this.regressing || this.db.status().state !== "ok") return;
+    this.regressing = true;
+    try {
+      for (const project of this.ports.projects()) {
+        if (!this.ports.github.isGithubProject(project.id)) continue;
+        await regressionEscapes(this.pageCtx(), project, this.regressionAsked).catch(
+          (error: unknown) => this.ports.log(`verification: regressions: ${errorMessage(error)}`),
+        );
+      }
+    } finally {
+      this.regressing = false;
     }
   }
 

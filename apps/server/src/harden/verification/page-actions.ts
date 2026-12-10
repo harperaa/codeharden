@@ -12,9 +12,10 @@ import type {
 } from "@codeden/contracts";
 import { conflict, errorMessage, notFound } from "../../services/errors";
 import { isTrustedAuthor, trustedLogins } from "../../services/factory/trust";
+import type { MeasureRows } from "./measures";
 import { buildPage, pageRows } from "./page";
 import type { VerificationPorts } from "./ports";
-import type { VerificationRecordDb } from "./record-db";
+import { type VerificationRecordDb, VerificationRecordUnavailable } from "./record-db";
 import type { Recorder } from "./recorder";
 import { notPassedOn } from "./run-end";
 import type { VerificationSettingsStore } from "./settings";
@@ -35,6 +36,29 @@ export interface PageCtx {
   recorder: Recorder;
   settings: VerificationSettingsStore;
   modeActive(projectId: string): boolean;
+  /**
+   * False once a new record was started after this context was made: a write waiting on GitHub
+   * then lands in nothing, never in the replacement record.
+   */
+  live(): boolean;
+}
+
+/** Whether a `regression` issue's escape against this pull request is in the record already. */
+function issueEscapeRecorded(
+  db: VerificationRecordDb,
+  projectId: string,
+  issue: number,
+  prNumber: number,
+): boolean {
+  return db
+    .records({ projectId, kinds: ["escape.recorded"] })
+    .some(
+      (r) =>
+        r.kind === "escape.recorded" &&
+        r.payload.source === "issue" &&
+        r.payload.ref === issue &&
+        r.payload.prNumber === prNumber,
+    );
 }
 
 /** The page: every GitHub project, from the record's rows; empty while the record can't be used. */
@@ -42,7 +66,8 @@ export function pageOf(ctx: PageCtx, days: VerificationPageDays): VerificationPa
   const { ports, db } = ctx;
   const status = db.status();
   const projects = ports.projects().filter((p) => ports.github.isGithubProject(p.id));
-  const usable = status.state === "ok";
+  let usable = status.state === "ok";
+  let reason = status.reason;
   const merges = usable
     ? projects.flatMap((p) =>
         ports.github
@@ -50,13 +75,28 @@ export function pageOf(ctx: PageCtx, days: VerificationPageDays): VerificationPa
           .map((m) => ({ projectId: p.id, prNumber: m.number, at: m.mergedAt })),
       )
     : [];
-  const rows = usable
-    ? pageRows(db, merges)
-    : { runs: [], checks: [], fixes: [], overrides: [], escapes: [], merges: [] };
+  let rows: MeasureRows = {
+    runs: [],
+    checks: [],
+    fixes: [],
+    overrides: [],
+    escapes: [],
+    merges: [],
+  };
+  if (usable) {
+    // `status()` doesn't decode rows: a row this build can't read surfaces only here.
+    try {
+      rows = pageRows(db, merges);
+    } catch (error) {
+      if (!(error instanceof VerificationRecordUnavailable)) throw error;
+      usable = false;
+      reason = error.message;
+    }
+  }
   return buildPage({
     days,
     now: ports.now(),
-    record: status.reason,
+    record: reason,
     rows,
     projects: projects.map((p) => ({
       id: p.id,
@@ -146,6 +186,12 @@ export async function personEscape(
   if (!merged) {
     throw conflict(`#${req.prNumber} isn't merged.`, "verification_not_merged");
   }
+  if (!ctx.live()) {
+    throw conflict(
+      "A new verification record was started meanwhile. Nothing was recorded; try again.",
+      "verification_record_changed",
+    );
+  }
   return ctx.recorder.escapeOf({
     projectId: req.projectId,
     prNumber: req.prNumber,
@@ -204,6 +250,9 @@ export async function regressionEscapes(
           asked.set(`${project.id}:${key}`, now);
           continue;
         }
+        // Asked again right before the (synchronous) append: a new record started meanwhile
+        // gets nothing, and an overlapping pass that recorded this pair first wins.
+        if (!ctx.live() || issueEscapeRecorded(db, project.id, issue.number, target)) continue;
         ctx.recorder.escapeOf({
           projectId: project.id,
           prNumber: target,

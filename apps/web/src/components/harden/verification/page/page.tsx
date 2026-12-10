@@ -67,13 +67,19 @@ export function VerificationPage() {
       </State>
     );
   } else if (runs === 0 && data.all.measures.finishedPrs === 0) {
+    // The projects stay below the note: recording an escape doesn't need a run in this window.
     body = (
-      <State icon={<ShieldCheck />} title="Nothing verified yet">
-        <p>
-          Switch on Verification mode in a factory project's PM strip, or ask its PM to verify a
-          pull request. What each run finds shows up here.
-        </p>
-      </State>
+      <>
+        <State icon={<ShieldCheck />} title="Nothing verified yet">
+          <p>
+            Switch on Verification mode in a factory project's PM strip, or ask its PM to verify a
+            pull request. What each run finds shows up here.
+          </p>
+        </State>
+        {data.projects.map((p) => (
+          <ProjectBlock key={p.projectId} view={p} range={data.range} days={days} />
+        ))}
+      </>
     );
   } else {
     body = (
