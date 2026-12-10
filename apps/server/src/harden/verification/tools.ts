@@ -65,7 +65,21 @@ export const getVerification = defineTool({
           cause: c.cause,
           detail: c.detail,
         })),
-        findings: findings.map((f) => ({ cause: f.cause, path: f.path, text: f.text })),
+        // An outside tool's finding by its tool, rule, place and link: its text is data, never
+        // put into a session's context.
+        findings: findings.map((f) =>
+          f.source === "outside_review"
+            ? {
+                source: f.source,
+                tool: f.tool,
+                ruleId: f.ruleId,
+                cause: f.cause,
+                path: f.path,
+                state: f.state,
+                url: f.url,
+              }
+            : { cause: f.cause, path: f.path, text: f.text },
+        ),
       };
     }),
 });

@@ -47,7 +47,7 @@ This table is the single place for the status of planned work; the sections belo
 | Design: verification mode, verification records, Verification page, learning loop | 1, 3, 5 | 3 | done | [the design](codeharden-verification-design.md), PR #114 |
 | Verification phase 1: records and contracts (the record file, its projections and rebuild, the measures, the settings file; no behaviour or UI yet) | 1, 5 | 4 | done | #118, PR #120 |
 | Verification phase 2a: verification mode's core run and the on-request path (the switch on the PM strip, `verify_pull_request` and `get_verification`, fix rounds, the `CodeHarden verification` status, recording from the first run; [Verification mode](codeharden-verification-mode.md)) | 3 | 4 | done | #133 |
-| Verification phase 2b: preflight, outside review tools and the late-alert run | 3 | 4 | proposed | after phase 2a |
+| Verification phase 2b: preflight, outside review tools and the late-alert run ([Verification mode](codeharden-verification-mode.md)) | 3 | 4 | done | #144 |
 | Verification page under Dashboard, by project | 1 | 5 | proposed | after the design |
 | Faster reruns: only what a change affects, full run on the final head | 6 | 6 | proposed | after the design |
 | Learning loop: every correction recorded with its cause and measured | 5 | 7 | proposed | after the design |
@@ -282,7 +282,7 @@ Where a check can be decided by code, code decides it. A model's judgement is us
 
 ## Planned: how verification runs, is measured and improves
 
-**Phase 1 (records and contracts) and phase 2a (verification mode's core run and the on-request path, [Verification mode](codeharden-verification-mode.md)) are done; the later phases are proposed.** The [Roadmap](#roadmap) has their status, and [the verification design](codeharden-verification-design.md) has the details. Each subsection says what happens today, as the code does it, and then what is proposed.
+**Phase 1 (records and contracts) and phase 2 (verification mode's core run and the on-request path, then preflight, outside review tools and the late-alert run, [Verification mode](codeharden-verification-mode.md)) are done; the later phases are proposed.** The [Roadmap](#roadmap) has their status, and [the verification design](codeharden-verification-design.md) has the details. Each subsection says what happens today, as the code does it, and then what is proposed.
 
 The build order follows the design's phases: records and contracts first, then verification mode, the Verification page, faster reruns, the learning loop, and lessons and checks across projects.
 
@@ -380,16 +380,13 @@ The cheapest checks come first, everything inside a stage runs in parallel, and 
 
 ### F. Verification mode
 
-**Today** (phase 2a, #133; [Verification mode](codeharden-verification-mode.md) has the details)
+**Today** (phases 2a, #133, and 2b, #144; [Verification mode](codeharden-verification-mode.md) has the details)
 
 - A **Verification mode** switch on the project manager's strip, off by default and usable in the software factory and dark factory modes. Only a person changes it, on the computer running the app; no agent tool does.
 - When on, every pull request a session of the project opened (a person's, the project manager's, the orchestrator's or an automation's), into the default branch, ready for review and owned by that session, goes through the factory's checks, an independent review in a session of its own and fix rounds (up to the factory's `maxFixAttempts`, the fixer chosen by code), reported as the commit status `CodeHarden verification`. It never merges anything. Upstream syncs and factory items keep their own process.
 - On or off, the project manager verifies a named pull request once with `verify_pull_request` and reads where it stands with `get_verification`; a pull request from outside the project's sessions is reviewed read-only, in a sandbox only.
 - Every run is recorded from the first one: checks with their causes, fix rounds and what turned green, the reviewer's findings, lessons (listed, in no brief yet), merges before verification passed and reverts of verified work.
-
-**Proposed**
-
-- Phase 2b: a preflight before the pull request, outside review tools and the late-alert run.
+- Phase 2b (#144): stage 0 runs as a preflight inside `create_pull_request` before anything is pushed (a failure refuses once, a second call with the same change opens anyway); outside review tools a person confirmed have their findings recorded and carried into fix rounds by location only; and a high or critical code scanning alert after a passed run starts a full run on that head, turning the status from success to failure.
 
 ### The design point, decided
 

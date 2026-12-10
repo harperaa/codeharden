@@ -1,0 +1,133 @@
+import type { Project, VerificationFinding } from "@codeden/contracts";
+import { errorMessage } from "../../services/errors";
+import type { ActiveRun } from "./active-run";
+import type { Admission } from "./admission";
+import { ownershipOf } from "./facts";
+import { confirmedTool, isHighAlert, type OutsideReview } from "./outside-review";
+import type { VerificationPorts } from "./ports";
+import { lateFindingsReport } from "./prompts";
+import type { PrRun, VerificationRecordDb } from "./record-db";
+
+/**
+ * Outside review tools after a pull request's latest run ended
+ * (`docs/codeharden-verification-design.md` §3.1, "Fix rounds"): what they say now is recorded
+ * and listed for a person (the PM gets a report naming them), and never starts a round or moves a
+ * verified head, with one exception: a high or critical code scanning alert on the head of a run
+ * that `passed`, on a pull request of the project's own sessions, starts a new full run on that
+ * head (`trigger: alert`). Its `run.started` supersedes the passed run, the status goes
+ * `pending`, and `security` fails on it. Phase 4 will reuse every other result; until then the
+ * run is full, the review included.
+ *
+ * What is still to do is read from the record, not from what this pass happened to see first: a
+ * high alert recorded on the ended run's head stays `open` until an alert run starts (and carries
+ * it) or no run can (and it is listed for a person). A pass that fails on the way (GitHub didn't
+ * answer, admission was held) leaves it `open`, and the next pass tries again.
+ */
+export interface AfterRunContext {
+  ports: VerificationPorts;
+  db: VerificationRecordDb;
+  outside: OutsideReview;
+  admission: Admission;
+  active: ReadonlyMap<string, ActiveRun>;
+  /** False once the record this pass began on was replaced (a new record started). */
+  live: () => boolean;
+  /** The project's confirmed outside review tools now (a person may change them mid-pass). */
+  tools: (projectId: string) => readonly string[];
+}
+
+export async function afterRunPass(
+  c: AfterRunContext,
+  project: Project,
+  number: number,
+  tools: readonly string[],
+): Promise<void> {
+  const last = c.db.runs({ projectId: project.id, prNumber: number }).at(-1);
+  // A run still going reads the tools itself on each step, and its end reports what it listed.
+  if (!last || last.state === "running" || c.active.has(last.id)) return;
+  if (tools.length > 0) {
+    // A finding on an older commit, or on a run that ended, is recorded listed for a person.
+    await c.outside.sync(last, tools, true, c.live);
+    if (!c.live()) return;
+    // High alerts the ended run's head still owes a run, from the record: by head, so one first
+    // seen under an earlier run on this head (and reopened) counts; one first seen on an older
+    // head stays report-only. Only a tool still confirmed starts one (an unconfirmed tool's
+    // findings stay as history).
+    const pending = c.db
+      .findings({ projectId: project.id, prNumber: number })
+      .filter(
+        (f) =>
+          f.source === "outside_review" &&
+          f.headSha === last.headSha &&
+          f.state === "open" &&
+          isHighAlert(f) &&
+          confirmedTool(tools, [f.tool]) !== null,
+      );
+    const decision =
+      pending.length > 0 ? await alertRun(c, project, number, last, pending) : "none";
+    if (!c.live()) return;
+    // Listed as the record has them now (`list` reads each again), so nothing is undone.
+    if (decision === "no_run") c.outside.list(pending);
+  }
+  // Every finding listed for a person that no report reached yet, whichever run (or none) it is
+  // on: claimed first, so a report is sent once, and given back when it couldn't be sent. The
+  // run's report was already sent: these get a report of their own, to the PM that asked for the
+  // run, else the project's PM.
+  const claim = c.outside.claimReport(c.outside.unreported(project.id, number));
+  if (claim.findings.length === 0) return;
+  const to = last.requestedBy.kind === "pm" ? last.requestedBy.sessionId : undefined;
+  let delivered = false;
+  try {
+    // `false`: no PM session to tell, so nothing was sent.
+    delivered = await c.ports.tellPm(project.id, lateFindingsReport(last, claim.findings), to);
+  } catch (error) {
+    c.ports.log(`verification: tell the PM of late findings: ${errorMessage(error)}`);
+  }
+  // Not delivered: what this claim still holds is given back, and told on a later pass. (A new
+  // record started meanwhile doesn't hold these findings, so nothing is written there.)
+  c.outside.endReport(claim, delivered);
+}
+
+/**
+ * Whether the alert run starts for `last`'s head. `started`: it did (or joined one), and carries
+ * the alerts. `no_run`: none can (the run didn't pass, the pull request closed or moved on, or it
+ * isn't the project's own), so they are listed for a person. `retry`: not now (GitHub didn't
+ * answer, admission was held); they stay `open` for the next pass.
+ */
+async function alertRun(
+  c: AfterRunContext,
+  project: Project,
+  number: number,
+  last: PrRun,
+  pending: readonly VerificationFinding[],
+): Promise<"started" | "no_run" | "retry"> {
+  // Asked again inside admission, from the record and the settings as they are then.
+  const ids = new Set(pending.map((f) => f.id));
+  const stillDue = () => {
+    const tools = c.tools(project.id);
+    return c.db
+      .findings({ projectId: project.id, prNumber: number })
+      .some((f) => ids.has(f.id) && f.state === "open" && confirmedTool(tools, [f.tool]) !== null);
+  };
+  // An outside pull request is only ever reviewed read-only, in a sandbox, on request: an alert
+  // never starts an ordinary run on it.
+  if (last.state !== "passed" || last.outside) return "no_run";
+  try {
+    const read = await c.ports.github.read(project.id, number);
+    if (read.state !== "open" || read.headSha !== last.headSha) return "no_run";
+    const own = await ownershipOf(c.ports, project, read);
+    if (!own.owned) return "no_run";
+    if (!c.live()) return "retry";
+    const admitted = await c.admission.admit(project, read, {
+      trigger: "alert",
+      requestedBy: { kind: "mode" },
+      previousRunId: last.id,
+      outside: false,
+      owner: own.session,
+      stillDue,
+    });
+    return admitted.kind === "not_started" ? "retry" : "started";
+  } catch (error) {
+    c.ports.log(`verification: #${number}: start an alert run: ${errorMessage(error)}`);
+    return "retry";
+  }
+}

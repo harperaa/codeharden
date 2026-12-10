@@ -7,6 +7,7 @@ import {
   VerificationCheckResult,
   VerificationEscape,
   VerificationFinding,
+  VerificationFindingConfirm,
   VerificationFixRound,
   VerificationLesson,
   VerificationMeasures,
@@ -37,8 +38,10 @@ const run: VerificationRun = {
   origin: "verification",
   prNumber: 12,
   headSha: sha,
+  changeKey: null,
   diffKey: null,
   trigger: "request",
+  cause: null,
   requestedBy: { kind: "pm", sessionId: "pm-1" },
   changeClass: "small",
   reviewerUsed: { provider: "codex", model: null, effort: null },
@@ -85,6 +88,7 @@ const fix: VerificationFixRound = {
   round: 1,
   kind: "fix",
   failures: [{ check: "review", cause: null }],
+  findings: [],
   fixer: { kind: "fixer_session", sessionId: "s3", provider: "claude-code" },
   startedAt: at,
   finishedAt: null,
@@ -157,7 +161,61 @@ const finding: VerificationFinding = {
   text: "Off by one in the loop",
   url: null,
   state: "open",
+  touchedBy: null,
+  confirmedBy: null,
+  dismissedReason: null,
+  reportedAt: null,
   at,
+};
+
+const outsideFinding: VerificationFinding = {
+  ...finding,
+  id: "fd2",
+  source: "outside_review",
+  tool: "CodeQL",
+  ruleId: "js/sql-injection",
+  severity: "high",
+  cause: "security_concern",
+  lines: { start: 3, end: 4 },
+  url: "https://github.com/acme/p1/security/code-scanning/1",
+  state: "addressed",
+  touchedBy: { headSha: "b".repeat(40) },
+  confirmedBy: "alert_fixed",
+  reportedAt: at,
+};
+
+/** A preflight: a run with `trigger: preflight` and no pull request or head yet. */
+const preflight: VerificationRun = {
+  ...run,
+  id: "pf1",
+  prNumber: null,
+  headSha: null,
+  changeKey: "c".repeat(64),
+  diffKey: null,
+  trigger: "preflight",
+  requestedBy: { kind: "session", sessionId: "s1" },
+  changeClass: null,
+  reviewerUsed: null,
+  outside: false,
+  prSession: { sessionId: "s1", startedBy: "user" },
+};
+
+/** A preflight's stage 0 check: no pull request or head either. */
+const preflightCheck: VerificationCheckResult = {
+  ...check,
+  id: "pc1",
+  runId: "pf1",
+  prNumber: null,
+  headSha: null,
+  check: "test_results",
+  stage: 0,
+  detail: "No test results",
+  cause: "missing_test_results",
+  inputKey: "",
+  reused: null,
+  flaky: false,
+  flakyItems: [],
+  actor: { kind: "code" },
 };
 
 describe("verification records", () => {
@@ -175,20 +233,66 @@ describe("verification records", () => {
     expect(roundTrip(VerificationEscape, escapeRow)).toEqual(escapeRow);
     expect(roundTrip(VerificationLesson, lesson)).toEqual(lesson);
     expect(roundTrip(VerificationFinding, finding)).toEqual(finding);
+    expect(roundTrip(VerificationFinding, outsideFinding)).toEqual(outsideFinding);
+    expect(roundTrip(VerificationRun, preflight)).toEqual(preflight);
+    expect(roundTrip(VerificationCheckResult, preflightCheck)).toEqual(preflightCheck);
+    expect(roundTrip(VerificationRun, { ...run, trigger: "alert" })).toMatchObject({
+      trigger: "alert",
+    });
+  });
+
+  it("keeps a preflight, and only a preflight, without a pull request or head", () => {
+    expect(() => VerificationRun.parse({ ...preflight, prNumber: 12 })).toThrow();
+    expect(() => VerificationRun.parse({ ...preflight, headSha: sha })).toThrow();
+    expect(() => VerificationRun.parse({ ...preflight, state: "needs_person" })).toThrow();
+    expect(() => VerificationRun.parse({ ...preflight, state: "superseded" })).toThrow();
+    expect(() => VerificationRun.parse({ ...run, prNumber: null, headSha: null })).toThrow();
+    expect(() => VerificationRun.parse({ ...run, changeKey: "k" })).toThrow();
+    // Its own error ends it `error`, with the cause.
+    const error = {
+      ...preflight,
+      state: "error",
+      cause: "provider_unavailable",
+      changeKey: null,
+      finishedAt: at,
+    };
+    expect(roundTrip(VerificationRun, error)).toEqual(error);
+    // A check has both or neither.
+    expect(() => VerificationCheckResult.parse({ ...preflightCheck, headSha: sha })).toThrow();
+    expect(() => VerificationCheckResult.parse({ ...check, prNumber: null })).toThrow();
+  });
+
+  it("says what confirmed a finding only when it is addressed, and why only when dismissed", () => {
+    expect(() => VerificationFinding.parse({ ...outsideFinding, state: "open" })).toThrow();
+    expect(() =>
+      VerificationFinding.parse({ ...finding, state: "possibly_addressed", confirmedBy: "person" }),
+    ).toThrow();
+    expect(() =>
+      VerificationFinding.parse({ ...finding, dismissedReason: "false positive" }),
+    ).toThrow();
+    const dismissed = { ...finding, state: "dismissed", dismissedReason: "false positive" };
+    expect(roundTrip(VerificationFinding, dismissed)).toEqual(dismissed);
   });
 
   it("reads rows stored under phase 1's contract with the new fields' defaults", () => {
     const strip = <T extends object>(v: T, keys: string[]) =>
       Object.fromEntries(Object.entries(v).filter(([k]) => !keys.includes(k)));
     expect(
-      VerificationRun.parse(strip(run, ["origin", "changeClass", "reviewerUsed", "outside"])),
+      VerificationRun.parse(
+        strip(run, ["origin", "changeClass", "reviewerUsed", "outside", "changeKey", "cause"]),
+      ),
     ).toEqual({
       ...run,
       changeClass: null,
       reviewerUsed: null,
       outside: false,
     });
-    expect(VerificationFixRound.parse(strip(fix, ["origin", "kind"]))).toEqual(fix);
+    expect(VerificationFixRound.parse(strip(fix, ["origin", "kind", "findings"]))).toEqual(fix);
+    expect(
+      VerificationFinding.parse(
+        strip(finding, ["touchedBy", "confirmedBy", "dismissedReason", "reportedAt"]),
+      ),
+    ).toEqual(finding);
     expect(VerificationLesson.parse(strip(lesson, ["origin", "importedFrom"]))).toEqual(lesson);
     expect(VerificationOverride.parse(strip(override, ["origin"]))).toEqual(override);
     expect(VerificationEscape.parse(strip(escapeRow, ["origin"]))).toEqual(escapeRow);
@@ -211,8 +315,16 @@ describe("verification records", () => {
         .success,
     ).toBe(false);
     expect(roundTrip(VerificationSettingsPatch, { mode: true })).toEqual({ mode: true });
-    // Only the mode: nothing else rides in through the route.
+    // Only the mode and the confirmed tools: nothing else rides in through the route.
     expect(VerificationSettingsPatch.safeParse({ mode: true, ciChecks: null }).success).toBe(false);
+    expect(VerificationSettingsPatch.safeParse({}).success).toBe(false);
+    const tools = { outsideReviewers: ["CodeQL", "greptile-apps[bot]"], confirm: true };
+    expect(roundTrip(VerificationSettingsPatch, tools)).toEqual(tools);
+    // Tools are taken only with a confirmation.
+    expect(VerificationSettingsPatch.safeParse({ outsideReviewers: ["CodeQL"] }).success).toBe(
+      false,
+    );
+    expect(roundTrip(VerificationFindingConfirm, {})).toEqual({ note: "" });
     const view = { projectId: "p1", mode: true, active: false, blocked: "why", record: null };
     expect(roundTrip(VerificationModeView, view)).toEqual(view);
     expect(VerificationProjectSettings.parse({}).smallChangeLines).toBe(50);
@@ -235,6 +347,10 @@ describe("verification records", () => {
       ["lesson.changed", { ...lesson, state: "retired" }],
       ["mode.changed", { mode: true, by: "person" }],
       ["finding.recorded", finding],
+      ["finding.changed", outsideFinding],
+      ["run.started", preflight],
+      ["check.finished", preflightCheck],
+      ["run.finished", { ...preflight, state: "failed", finishedAt: at }],
     ];
     payloads.forEach(([kind, payload], i) => {
       const record = { seq: i + 1, at, projectId: "p1", kind, payload };
@@ -322,6 +438,7 @@ describe("verification settings and measures", () => {
       waitForReviewMinutes: 10,
       stallMinutes: 30,
       ciPendingMinutes: 120,
+      outsideReviewers: { names: [], confirmedAt: null },
     });
     // The defaults are a copy: changing one project's doesn't change another's.
     settings.ciCauseNames.lint?.push("biome");

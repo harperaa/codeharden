@@ -1,14 +1,13 @@
 import type {
-  VerificationCheckResult,
   VerificationEscape,
   VerificationFixRound,
   VerificationLesson,
   VerificationOverride,
   VerificationRecordInput,
-  VerificationRun,
   VerificationRunFinished,
   VerificationRunStarted,
 } from "@codeden/contracts";
+import type { PrCheck, PrRun } from "../../src/harden/verification/record-db";
 
 /** Builders for verification rows with every field set; tests override what they are about. */
 
@@ -18,15 +17,17 @@ export const T0 = "2026-12-01T10:00:00.000Z";
 export const at = (minutes: number): string =>
   new Date(Date.parse(T0) + minutes * 60_000).toISOString();
 
-export function vRun(over: Partial<VerificationRun> = {}): VerificationRun {
+export function vRun(over: Partial<PrRun> = {}): PrRun {
   return {
     id: "run-1",
     projectId: "p1",
     origin: "verification",
     prNumber: 1,
     headSha: "a".repeat(40),
+    changeKey: null,
     diffKey: "diff-1",
     trigger: "mode",
+    cause: null,
     requestedBy: { kind: "mode" },
     changeClass: null,
     reviewerUsed: null,
@@ -43,17 +44,17 @@ export function vRun(over: Partial<VerificationRun> = {}): VerificationRun {
 
 /** A run as `run.started` carries it. */
 export function vStarted(
-  over: Partial<Omit<VerificationRun, "state" | "finishedAt">> = {},
-): VerificationRunStarted {
+  over: Partial<Omit<PrRun, "state" | "finishedAt">> = {},
+): VerificationRunStarted & PrRun {
   return { ...vRun(over), state: "running", finishedAt: null };
 }
 
 /** `run` as `run.finished` carries it. */
 export function vFinished(
-  run: VerificationRun,
+  run: PrRun,
   state: VerificationRunFinished["state"],
   finishedAt: string,
-): VerificationRunFinished {
+): VerificationRunFinished & PrRun {
   return { ...run, state, finishedAt };
 }
 
@@ -138,7 +139,7 @@ export function vHistory(): VerificationRecordInput[] {
   ];
 }
 
-export function vCheck(over: Partial<VerificationCheckResult> = {}): VerificationCheckResult {
+export function vCheck(over: Partial<PrCheck> = {}): PrCheck {
   return {
     id: "check-1",
     runId: "run-1",
@@ -176,6 +177,7 @@ export function vFix(over: Partial<VerificationFixRound> = {}): VerificationFixR
     round: 1,
     kind: "fix",
     failures: [{ check: "ci", cause: "test_failure" }],
+    findings: [],
     fixer: { kind: "owning_session", sessionId: "s1" },
     startedAt: at(10),
     finishedAt: at(20),

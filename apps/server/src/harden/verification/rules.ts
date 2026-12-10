@@ -84,13 +84,7 @@ export function qualifies(i: {
       why: `Its base is ${i.pr.baseBranch}, not the default branch ${i.defaultBranch}`,
     };
   }
-  const s = i.session;
-  if (
-    !s ||
-    s.projectId !== i.projectId ||
-    !VERIFIED_STARTERS.has(s.startedBy.kind) ||
-    SKIPPED_WORK_KEYS.some((k) => s.workKey.startsWith(k))
-  ) {
+  if (!sessionQualifies(i.session, i.projectId)) {
     return {
       qualifies: false,
       kind: "session",
@@ -105,6 +99,23 @@ export function qualifies(i: {
     };
   }
   return { qualifies: true };
+}
+
+/**
+ * Whether a session's pull request may be verified by the mode (and so get a preflight): a
+ * session of this project that a person, the PM, the orchestrator or an automation started, and
+ * neither the factory's own (`factory:`) nor verification's.
+ */
+export function sessionQualifies(
+  s: Pick<Session, "startedBy" | "workKey" | "projectId"> | null,
+  projectId: string,
+): boolean {
+  return (
+    !!s &&
+    s.projectId === projectId &&
+    VERIFIED_STARTERS.has(s.startedBy.kind) &&
+    !SKIPPED_WORK_KEYS.some((k) => s.workKey.startsWith(k))
+  );
 }
 
 export type Ownership = { owned: true } | { owned: false; why: string };

@@ -1,14 +1,13 @@
 import type {
   VerificationCheckName,
-  VerificationCheckResult,
   VerificationEscape,
   VerificationFixRound,
   VerificationMeasures,
   VerificationOverride,
   VerificationRecord,
-  VerificationRun,
   VerificationRunState,
 } from "@codeden/contracts";
+import type { PrCheck, PrRun } from "./record-db";
 
 /**
  * The measures of `docs/codeharden-verification-design.md` §3.3, as pure functions over rows:
@@ -34,8 +33,8 @@ export interface MeasureMerge {
 
 /** Everything the measures read. */
 export interface MeasureRows {
-  runs: VerificationRun[];
-  checks: VerificationCheckResult[];
+  runs: PrRun[];
+  checks: PrCheck[];
   fixes: VerificationFixRound[];
   overrides: VerificationOverride[];
   escapes: VerificationEscape[];
@@ -68,7 +67,7 @@ export function percentile(values: number[], p: number): number | null {
 export const ratio = (part: number, whole: number): number | null =>
   whole === 0 ? null : part / whole;
 
-const decided = (c: VerificationCheckResult) => c.state === "pass" || c.state === "fail";
+const decided = (c: PrCheck) => c.state === "pass" || c.state === "fail";
 
 const countBy = <K extends string>(keys: K[]): Partial<Record<K, number>> => {
   const out: Partial<Record<K, number>> = {};
@@ -77,8 +76,8 @@ const countBy = <K extends string>(keys: K[]): Partial<Record<K, number>> => {
 };
 
 /** The pull requests of the rows, each with its runs oldest first. */
-function runsByPr(runs: VerificationRun[]): Map<string, VerificationRun[]> {
-  const out = new Map<string, VerificationRun[]>();
+function runsByPr(runs: PrRun[]): Map<string, PrRun[]> {
+  const out = new Map<string, PrRun[]>();
   for (const run of runs) {
     const key = prKey(run.projectId, run.prNumber);
     const list = out.get(key);
@@ -102,13 +101,13 @@ export function computeMeasures(rows: MeasureRows, window: MeasureWindow): Verif
   const mergedIn = new Set(
     rows.merges.filter((m) => inWindow(m.at)).map((m) => prKey(m.projectId, m.prNumber)),
   );
-  const fixesOf = (runs: VerificationRun[]) => {
+  const fixesOf = (runs: PrRun[]) => {
     const ids = new Set(runs.map((r) => r.id));
     return rows.fixes.filter((f) => ids.has(f.runId));
   };
 
-  const finished: VerificationRun[][] = [];
-  const verified: VerificationRun[][] = [];
+  const finished: PrRun[][] = [];
+  const verified: PrRun[][] = [];
   for (const [key, runs] of byPr) {
     const last = runs[runs.length - 1];
     if (!last) continue;
@@ -162,7 +161,7 @@ export function computeMeasures(rows: MeasureRows, window: MeasureWindow): Verif
   fixRounds.mean = ratio(totalRounds, finished.length);
 
   const windowChecks = rows.checks.filter((c) => inWindow(c.finishedAt));
-  const failed = new Map<string, VerificationCheckResult>();
+  const failed = new Map<string, PrCheck>();
   for (const c of windowChecks) {
     if (c.state !== "fail") continue;
     const key = `${prKey(c.projectId, c.prNumber)}#${c.headSha}#${c.check}`;
@@ -235,18 +234,28 @@ export function measureRowsOf(
   records: VerificationRecord[],
   merges: MeasureMerge[] = [],
 ): MeasureRows {
-  const runs = new Map<string, VerificationRun>();
+  const runs = new Map<string, PrRun>();
   const fixes = new Map<string, VerificationFixRound>();
   const rows: MeasureRows = { runs: [], checks: [], fixes: [], overrides: [], escapes: [], merges };
   for (const record of [...records].sort((a, b) => a.seq - b.seq)) {
     switch (record.kind) {
+      // A preflight (no pull request or head) is not a run of a pull request: it counts in no
+      // first-run or pass measure (§3.1, "Preflight").
       case "run.started":
-      case "run.finished":
-        runs.set(record.payload.id, record.payload);
+      case "run.finished": {
+        const r = record.payload;
+        if (r.prNumber !== null && r.headSha !== null) {
+          runs.set(r.id, { ...r, prNumber: r.prNumber, headSha: r.headSha });
+        }
         break;
-      case "check.finished":
-        rows.checks.push(record.payload);
+      }
+      case "check.finished": {
+        const c = record.payload;
+        if (c.prNumber !== null && c.headSha !== null) {
+          rows.checks.push({ ...c, prNumber: c.prNumber, headSha: c.headSha });
+        }
         break;
+      }
       case "fix.started":
       case "fix.finished":
         fixes.set(record.payload.id, record.payload);

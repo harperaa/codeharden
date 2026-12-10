@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type DiffFileStat,
   FactoryTuning,
   type MergeCheck,
   type Session,
@@ -10,6 +11,7 @@ import {
 import type { HeadChecks } from "../../src/harden/verification/ci";
 import type {
   MergedPr,
+  OutsideRead,
   PrRead,
   StartSpec,
   VerificationPorts,
@@ -82,6 +84,8 @@ export function createVerificationEnv() {
       files: ["src/a.ts", "src/a.test.ts"],
     } as VPr,
     checks: new Map<string, HeadChecks>(),
+    /** The project's protected topics (stage 0 reads the title and body for them). */
+    topics: [] as string[],
     posted: [] as Array<{ sha: string; state: string; description: string }>,
     sessions: new Map<string, Session>(),
     started: [] as StartSpec[],
@@ -110,6 +114,18 @@ export function createVerificationEnv() {
     failRead: false,
     /** The next session start waits for this before it returns. */
     holdStart: null as Promise<void> | null,
+    /** Reads of the outside review tools wait for this before they answer. */
+    outsideHold: null as Promise<void> | null,
+    /** While set, the runner's diff waits for it (a preflight in flight). */
+    diffHold: null as Promise<void> | null,
+    /** While set, a message to the PM waits for it (a report in flight); counted as asked. */
+    pmHold: null as Promise<void> | null,
+    pmCalls: 0,
+    /** While set, GitHub's viewer login waits for it (an ownership read in flight). */
+    viewerHold: null as Promise<void> | null,
+    viewerCalls: 0,
+    /** Reads of the outside review tools made so far. */
+    outsideReads: 0,
     /** The review provider the scripted choice gives; null: none is available. */
     reviewerProvider: "codex" as string | null,
     /** Calls to `details` (each admission reads it once). */
@@ -122,6 +138,35 @@ export function createVerificationEnv() {
     fetches: [] as Array<{ sessionId: string; number: number; sha: string }>,
     /** Messages to sessions are refused while true. */
     failMessage: false,
+    // Preflight (phase 2b): what the session's runner and GitHub answer.
+    /** The branch already has an open pull request. */
+    openPr: false,
+    /** Files `git.status` lists as changed in the session's checkout. */
+    uncommitted: 0,
+    /** `origin/<base>` in the session's checkout; null: it can't be read. */
+    baseSha: "c".repeat(40) as string | null,
+    /** The runner's `git.diff` to the working tree. */
+    diff: { diff: "", files: [] } as { diff: string; files: DiffFileStat[] },
+    /** The `fromRef` of each `git.diff` (always to the working tree: no `toRef`). */
+    diffs: [] as string[],
+    /** The session's runner doesn't answer while true. */
+    failRunner: false,
+    /** GitHub's open pull request lookup fails while true. */
+    failOpenPr: false,
+    // Outside review tools (phase 2b).
+    outside: { comments: [], alerts: [] } as OutsideRead,
+    /** File patches in a compare, by `<from>...<to>:<path>`. */
+    patches: new Map<string, string>(),
+    /** Compares fail while true. */
+    failCompare: false,
+    /** Compares wait for this before they answer. */
+    compareHold: null as Promise<void> | null,
+    /** Compares asked so far. */
+    compares: 0,
+    /** Messages to the PM fail while true. */
+    failPm: false,
+    /** The project has no PM session while true: the port sends nothing and says so. */
+    noPm: false,
   };
   const owner = {
     id: "owner",
@@ -141,7 +186,7 @@ export function createVerificationEnv() {
     projects: () => [state.project],
     ciGraceMs: 5 * 60_000,
     tuning: () => state.tuning,
-    areas: () => ({ globs: [], topics: [] }),
+    areas: () => ({ globs: [], topics: state.topics }),
     auditHead: async (_command, _projectId, sha) => {
       state.audits.push(sha);
       return state.auditSkip ? { skipped: state.auditSkip } : { ok: true, detail: "clean" };
@@ -152,12 +197,22 @@ export function createVerificationEnv() {
       state.inbox.push(item);
     },
     tellPm: async (_projectId, text, sessionId) => {
+      state.pmCalls += 1;
+      if (state.pmHold) await state.pmHold;
+      if (state.failPm) throw new Error("the PM can't be reached");
+      // As the real port: no PM session, nothing sent.
+      if (state.noPm) return false;
       state.pm.push({ text, sessionId });
+      return true;
     },
     github: {
       isGithubProject: () => true,
       repo: () => ({ fullName: "acme/p1", defaultBranch: "main" }),
-      viewerLogin: async () => "me",
+      viewerLogin: async () => {
+        state.viewerCalls += 1;
+        if (state.viewerHold) await state.viewerHold;
+        return "me";
+      },
       read: async () => {
         if (state.failRead) throw new Error("GitHub is down");
         return { ...state.pr };
@@ -192,6 +247,21 @@ export function createVerificationEnv() {
           ? [{ number: 7, headSha: state.pr.headSha, sessionId: "owner" }]
           : [],
       mergedPr: async (_p, number) => state.merged.get(number) ?? null,
+      hasOpenPr: async () => {
+        if (state.failOpenPr) throw new Error("GitHub is down");
+        return state.openPr;
+      },
+      outside: async () => {
+        state.outsideReads += 1;
+        if (state.outsideHold) await state.outsideHold;
+        return structuredClone(state.outside);
+      },
+      comparePatch: async (_p, from, to, path) => {
+        state.compares += 1;
+        if (state.compareHold) await state.compareHold;
+        if (state.failCompare) throw new Error("GitHub is down");
+        return state.patches.get(`${from}...${to}:${path}`) ?? null;
+      },
     },
     sessions: {
       get: (id) => state.sessions.get(id) ?? null,
@@ -249,6 +319,20 @@ export function createVerificationEnv() {
       idle: (id) => !state.busy.has(id),
       usable: (id) => state.sessions.has(id) && !state.stopped.includes(id),
       cost: () => null,
+      uncommitted: async () => {
+        if (state.failRunner) throw new Error("the runner isn't answering");
+        return state.uncommitted;
+      },
+      remoteCommit: async () => {
+        if (state.failRunner) throw new Error("the runner isn't answering");
+        return state.baseSha;
+      },
+      diffToWorkingTree: async (_session, fromRef) => {
+        if (state.failRunner) throw new Error("the runner isn't answering");
+        state.diffs.push(fromRef);
+        if (state.diffHold) await state.diffHold;
+        return structuredClone(state.diff);
+      },
     },
   };
 

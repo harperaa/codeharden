@@ -12,7 +12,7 @@ import {
   type VerificationRunFinished,
   type VerificationStage,
 } from "@codeden/contracts";
-import type { VerificationRecordDb } from "./record-db";
+import type { PrRun, VerificationRecordDb } from "./record-db";
 
 /**
  * Appends verification's facts (`docs/codeharden-verification-design.md` §3.3, "Recorded from
@@ -46,9 +46,10 @@ export class Recorder {
     return this.now().toISOString();
   }
 
-  startRun(
-    run: Omit<VerificationRun, "state" | "finishedAt" | "startedAt" | "id">,
-  ): VerificationRun {
+  /** A pull request's run, or a preflight (`trigger: preflight`, no pull request or head). */
+  startRun<R extends Omit<VerificationRun, "state" | "finishedAt" | "startedAt" | "id">>(
+    run: R,
+  ): R & { id: string; state: "running"; startedAt: string; finishedAt: null } {
     const started = {
       ...run,
       id: randomUUID(),
@@ -65,11 +66,12 @@ export class Recorder {
     return started;
   }
 
-  finishRun(
-    run: VerificationRun,
+  finishRun<R extends VerificationRun>(
+    run: R,
     state: VerificationRunFinished["state"],
-  ): VerificationRunFinished {
-    const finished = { ...run, state, finishedAt: this.at() };
+    extra: Partial<Pick<VerificationRun, "cause" | "changeKey">> = {},
+  ): R & { state: VerificationRunFinished["state"]; finishedAt: string } {
+    const finished = { ...run, ...extra, state, finishedAt: this.at() };
     this.db.append({
       projectId: run.projectId,
       at: finished.finishedAt,
@@ -79,8 +81,9 @@ export class Recorder {
     return finished;
   }
 
-  check(
-    run: VerificationRun,
+  /** One check's result; a preflight's has no pull request or head, as its run. */
+  check<R extends VerificationRun>(
+    run: R,
     c: MergeCheck,
     extra: {
       cause: VerificationCause | null;
@@ -90,9 +93,9 @@ export class Recorder {
       auditSkipped?: string | null;
       escalate?: boolean;
     },
-  ): VerificationCheckResult {
+  ): VerificationCheckResult & Pick<R, "prNumber" | "headSha"> {
     const finishedAt = this.at();
-    const result: VerificationCheckResult = {
+    const result: VerificationCheckResult & Pick<R, "prNumber" | "headSha"> = {
       id: randomUUID(),
       runId: run.id,
       projectId: run.projectId,
@@ -127,10 +130,11 @@ export class Recorder {
   }
 
   fixStarted(
-    run: VerificationRun,
+    run: PrRun,
     round: number,
     failures: VerificationFixRound["failures"],
     fixer: VerificationFixRound["fixer"],
+    findings: string[] = [],
   ): VerificationFixRound {
     const fix: VerificationFixRound = {
       id: randomUUID(),
@@ -140,6 +144,7 @@ export class Recorder {
       round,
       kind: "fix",
       failures,
+      findings,
       fixer,
       startedAt: this.at(),
       finishedAt: null,
@@ -168,7 +173,7 @@ export class Recorder {
   }
 
   /** The reviewer's findings, one `finding.recorded` each. */
-  findings(run: VerificationRun, findings: VerificationReviewSubmission["findings"]): void {
+  findings(run: PrRun, findings: VerificationReviewSubmission["findings"]): void {
     for (const f of findings) {
       this.db.append({
         projectId: run.projectId,
@@ -191,6 +196,10 @@ export class Recorder {
           text: short(f.text),
           url: null,
           state: "open",
+          touchedBy: null,
+          confirmedBy: null,
+          dismissedReason: null,
+          reportedAt: null,
           at: this.at(),
         },
       });
@@ -202,7 +211,7 @@ export class Recorder {
    * a lesson the project already has is seen again (`times`), never recorded twice.
    */
   lessons(
-    run: VerificationRun,
+    run: PrRun,
     lessons: VerificationReviewSubmission["lessons"],
     area: string | null,
     reviewerProvider: string | null,
@@ -258,7 +267,7 @@ export class Recorder {
   }
 
   override(
-    run: Pick<VerificationRun, "projectId" | "prNumber" | "headSha">,
+    run: Pick<PrRun, "projectId" | "prNumber" | "headSha">,
     kind: "merged_unverified",
     checks: MergeCheck["name"][],
     reason: string,

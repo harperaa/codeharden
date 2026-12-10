@@ -5,9 +5,9 @@ import type {
   VerificationCause,
   VerificationFinding,
   VerificationProjectSettings,
-  VerificationRun,
 } from "@codeden/contracts";
 import type { VerifyPr } from "./ports";
+import type { PrRun } from "./record-db";
 
 /**
  * A run in progress, in memory beside its records (`docs/codeharden-verification-design.md`
@@ -15,7 +15,7 @@ import type { VerifyPr } from "./ports";
  * record, its reviewer by work key, stage 0 and CI from GitHub.
  */
 export interface ActiveRun {
-  run: VerificationRun;
+  run: PrRun;
   project: Project;
   settings: VerificationProjectSettings;
   /** An outside pull request (it failed the ownership test): on request only, read-only review. */
@@ -76,7 +76,7 @@ export interface ActiveRun {
 }
 
 export function newActive(
-  run: VerificationRun,
+  run: PrRun,
   project: Project,
   settings: VerificationProjectSettings,
   opts: Pick<ActiveRun, "outside" | "owner" | "requesters" | "baseBranch"> & { nowMs: number },

@@ -2,6 +2,7 @@ import {
   type MergeCheck,
   MergeCheckName,
   type VerificationCheckName,
+  type VerificationFinding,
   type VerificationFixRound,
   type VerificationRunFinished,
 } from "@codeden/contracts";
@@ -9,6 +10,7 @@ import { errorMessage } from "../../services/errors";
 import { notAuthorFixable } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { causeOf } from "./outcome";
+import { changeFinding, claimReport, endReport } from "./outside-review";
 import type { VerificationPorts } from "./ports";
 import { fixMessage, pmReport, statusText } from "./prompts";
 import { latestPerCheck, type VerificationRecordDb } from "./record-db";
@@ -59,13 +61,17 @@ export class RunEnd {
           this.ports.log(`verification: stop the reviewer: ${errorMessage(error)}`),
         );
     }
+    // An alert run's head was verified, then a high alert failed it: when it ends needing a
+    // person, the head reads as failed (not pending), and the person is still asked.
     const status =
       state === "passed"
         ? "success"
         : state === "failed"
           ? "failure"
           : state === "needs_person"
-            ? "pending"
+            ? a.run.trigger === "alert"
+              ? "failure"
+              : "pending"
             : null;
     if (status) await this.status.post(a.run, status, statusText(state, why ?? undefined));
     if (state === "passed" || state === "failed" || state === "needs_person") {
@@ -83,21 +89,54 @@ export class RunEnd {
     }
     // Each requester gets its one report (a request that joined a mode run included); without
     // one, the mode tells the PM only when a person is needed.
+    // This run's findings listed for a person that no report reached yet, claimed before the
+    // report goes out so the late pass (which may run meanwhile) doesn't tell of them too.
+    const now = () => this.ports.now();
+    const onHead = (f: VerificationFinding) =>
+      f.source === "outside_review" && f.headSha === a.run.headSha;
+    // Needing a person, no round carries this head's open outside findings any more: listed, so
+    // the person's report names them.
+    if (state === "needs_person") {
+      for (const f of this.db.findings({ projectId, prNumber })) {
+        if (onHead(f) && f.state === "open") {
+          changeFinding(this.db, now, f, { state: "listed_for_person" }, (x) => x.state === "open");
+        }
+      }
+    }
+    const claim = claimReport(
+      this.db,
+      now,
+      state === "superseded"
+        ? []
+        : this.db
+            .findings({ projectId, prNumber })
+            .filter((f) => onHead(f) && f.state === "listed_for_person" && f.reportedAt === null),
+    );
+    const listed = claim.findings;
+    // Outside tools' findings listed for a person are always reported: without a requester, the
+    // project's PM gets the run's report for them.
     const to: Array<string | null> =
       a.requesters.length > 0
         ? state === "superseded"
           ? []
           : a.requesters
-        : state === "needs_person"
+        : state === "needs_person" || listed.length > 0
           ? [null]
           : [];
+    let told = false;
     for (const sessionId of to) {
       await this.ports
-        .tellPm(projectId, pmReport(finished, checks, why), sessionId ?? undefined)
+        .tellPm(projectId, pmReport(finished, checks, why, listed), sessionId ?? undefined)
+        .then((delivered) => {
+          // No PM session to tell: nothing went out, so it doesn't count as told.
+          if (delivered) told = true;
+        })
         .catch((error: unknown) =>
           this.ports.log(`verification: tell the PM: ${errorMessage(error)}`),
         );
     }
+    // No report went out: the late pass tells of them once it can.
+    endReport(this.db, now, claim, told);
   }
 
   /**
@@ -190,6 +229,8 @@ export async function failedAndFixed(
   a: ActiveRun,
   checks: readonly MergeCheck[],
   failedCi: readonly string[],
+  /** Confirmed outside tools' open findings on this head: carried by location, never by text. */
+  outside: readonly VerificationFinding[] = [],
 ) {
   const { run } = a;
   // A run superseded (or let go by a new record) while its step waited dispatches nothing.
@@ -243,7 +284,9 @@ export async function failedAndFixed(
     limit,
     named.map(({ c, cause }) => ({ check: c.name, cause, detail: c.detail ?? "" })),
     a.findings.map((f) => ({ cause: f.cause, path: f.path, text: f.text })),
+    outside,
   );
+  const carried = outside.map((f) => f.id);
   const recorded = named.map(({ c, cause }) => ({
     check: c.name as VerificationCheckName,
     cause,
@@ -251,11 +294,13 @@ export async function failedAndFixed(
   if (owner && ownerWorks) {
     // Reserved before the message goes, so a restart in between can't send it twice uncounted;
     // a message that is refused releases the round (`not_sent`) and the next step tries again.
-    const reserved = end.recorder.fixStarted(run, round, recorded, {
-      kind: "owning_session",
-      sessionId: owner.id,
-      provider: owner.provider,
-    });
+    const reserved = end.recorder.fixStarted(
+      run,
+      round,
+      recorded,
+      { kind: "owning_session", sessionId: owner.id, provider: owner.provider },
+      carried,
+    );
     try {
       await sessions.message(owner.id, message);
     } catch (error) {
@@ -289,7 +334,13 @@ export async function failedAndFixed(
       await sessions.stop(id).catch(() => undefined);
       return;
     }
-    end.recorder.fixStarted(run, round, recorded, { kind: "fixer_session", sessionId: id });
+    end.recorder.fixStarted(
+      run,
+      round,
+      recorded,
+      { kind: "fixer_session", sessionId: id },
+      carried,
+    );
   }
   return end.finish(a, "failed", `fix round ${round} of ${limit}: ${summary}`, checks);
 }

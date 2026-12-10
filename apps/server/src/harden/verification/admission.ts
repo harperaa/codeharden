@@ -1,9 +1,9 @@
-import type { Project, VerificationRun } from "@codeden/contracts";
+import type { Project } from "@codeden/contracts";
 import { type ActiveRun, addRequester, newActive } from "./active-run";
 import { ciNamesFromMerged } from "./ci";
 import type { RunDriver } from "./driver";
 import type { PrRead, VerificationPorts } from "./ports";
-import type { VerificationRecordDb } from "./record-db";
+import type { PrRun, VerificationRecordDb } from "./record-db";
 import type { Recorder } from "./recorder";
 import { changeClass } from "./rules";
 import type { RunEnd } from "./run-end";
@@ -12,14 +12,19 @@ import type { VerificationSettingsStore } from "./settings";
 /** How many times the mode tries a head again after its run ended `error`. */
 export const ERROR_RETRIES = 2;
 
-export type AdmitOptions = Pick<VerificationRun, "trigger" | "requestedBy" | "previousRunId"> &
+export type AdmitOptions = Pick<PrRun, "trigger" | "requestedBy" | "previousRunId"> &
   Pick<ActiveRun, "outside" | "owner"> & {
     /** The PM session that asked (`verify_pull_request`); undefined for the mode. */
     requester?: string | null;
+    /**
+     * An alert run only: whether at least one alert it was asked for still qualifies (open, its
+     * tool still confirmed), asked again under this turn just before the run is recorded.
+     */
+    stillDue?: () => boolean;
   };
 
 export type AdmitResult =
-  | { kind: "started" | "joined"; run: VerificationRun }
+  | { kind: "started" | "joined"; run: PrRun }
   | { kind: "not_started"; why: string };
 
 /**
@@ -88,12 +93,20 @@ export class Admission {
     const head = read.headSha as string;
     const stillMode = () => !automatic || this.c.modeActive(project.id);
     if (this.resetting) return { kind: "not_started", why: "a new record is being started" };
+    // An alert run follows the run it was asked after, only while that is still the latest: a
+    // pass that waited long may find another pass's alert run already started, or even ended.
+    const stillAfter = () =>
+      o.trigger !== "alert" ||
+      this.c.db.runs({ projectId: project.id, prNumber: read.number }).at(-1)?.id ===
+        o.previousRunId;
+    if (!stillAfter()) return { kind: "not_started", why: "another run followed that run" };
     const same = this.activeOn(project.id, read.number).find((a) => a.run.headSha === head);
     if (same) {
       if (o.requester !== undefined) addRequester(same, o.requester);
       return { kind: "joined", run: same.run };
     }
-    if (automatic && !this.headOpen(project.id, read.number, head)) {
+    // An alert run is the one automatic run on a head verified already (§3.1, "Fix rounds").
+    if (automatic && o.trigger !== "alert" && !this.headOpen(project.id, read.number, head)) {
       return { kind: "not_started", why: "this head was verified already" };
     }
     if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };
@@ -106,6 +119,7 @@ export class Admission {
     if (pr.headSha !== head) {
       return { kind: "not_started", why: "a new head was pushed while it was being read" };
     }
+    if (!stillAfter()) return { kind: "not_started", why: "another run followed that run" };
     const settings = this.c.settings.project(project.id);
     const choice = ports.sessions.reviewer(project.id, {
       provider: o.owner?.provider ?? null,
@@ -118,13 +132,20 @@ export class Admission {
     // Stopping the old reviewer is awaited: the mode (or a new record) may have changed meanwhile.
     if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };
     if (this.resetting) return { kind: "not_started", why: "a new record is being started" };
+    // The alerts it was asked for may have been confirmed addressed, closed or unconfirmed while
+    // GitHub answered: a run nothing calls for doesn't supersede a pass.
+    if (o.stillDue && !o.stillDue()) {
+      return { kind: "not_started", why: "no alert it was asked for still calls for a run" };
+    }
     const run = recorder.startRun({
       projectId: project.id,
       origin: "verification",
       prNumber: read.number,
       headSha: head,
+      changeKey: null,
       diffKey: pr.diffKey ?? null,
       trigger: o.trigger,
+      cause: null,
       requestedBy: o.requestedBy,
       prSession: { sessionId: o.owner?.id ?? null, startedBy: o.owner?.startedBy.kind ?? null },
       full: true,

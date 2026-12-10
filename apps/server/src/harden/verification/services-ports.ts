@@ -4,11 +4,13 @@ import { raiseInbox, visionOf } from "../../services/factory/context";
 import { runAudit } from "../../services/factory/outcomes";
 import { pickReviewer } from "../../services/factory/reviewer-choice";
 import { githubCloneUrl } from "../../services/git-broker";
+import { sessionWorkdir } from "../../services/sessions/workdir";
 import { syncRuleStatus } from "../dashboard/services-deps";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { auditHead } from "./audit-head";
 import { VERIFICATION_STATUS_CONTEXT } from "./ci";
+import { readOutside } from "./outside-read";
 import type { VerificationPorts } from "./ports";
 
 /** Who starts verification's sessions: a mark of its own, outside the factory's. */
@@ -18,6 +20,18 @@ const VERIFY_STARTER = { kind: "pm", id: "harden-verification" } as const;
 const COMBINED_STATUS_PAGES = 10;
 
 const input = (text: string) => ({ text, attachments: [], from: "factory" as const });
+
+/**
+ * The PM session a report goes to: the one that asked, while it isn't archived, else the
+ * project's current PM; none when neither can be reached.
+ */
+export function pmRecipient<T extends { archivedAt?: string | null }>(
+  asked: T | undefined,
+  pms: readonly T[],
+): T | undefined {
+  if (asked && !asked.archivedAt) return asked;
+  return pms.find((x) => !x.archivedAt);
+}
 
 /**
  * The real ports, over the app's services (`docs/codeharden-verification-design.md` §3.1). GitHub
@@ -89,11 +103,13 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         pr: ctx.github.prRef(item.projectId, item.prNumber),
       }),
     tellPm: async (projectId, text, sessionId) => {
-      const pm =
-        (sessionId ? s.sessionRepo.find(sessionId)?.session : undefined) ??
-        s.sessionRepo.list({ projectId, role: "pm" }).find((x) => !x.archivedAt);
-      if (!pm) return;
+      const pm = pmRecipient(
+        sessionId ? s.sessionRepo.find(sessionId)?.session : undefined,
+        s.sessionRepo.list({ projectId, role: "pm" }),
+      );
+      if (!pm) return false;
       await s.sessions.send(pm.id, { input: input(text), whenBusy: "queue" }, "factory");
+      return true;
     },
     github: {
       isGithubProject: (projectId) => ctx.github.isGithubProject(projectId),
@@ -181,6 +197,37 @@ export function servicesPorts(s: AppServices): VerificationPorts {
               headSha: pr.head.sha,
             }
           : null;
+      },
+      hasOpenPr: async (projectId, branch) => {
+        const { owner, repo: name } = repo(projectId);
+        const open = await run(
+          async (o) =>
+            (
+              await o.rest.pulls.list({
+                owner,
+                repo: name,
+                head: `${owner}:${branch}`,
+                state: "open",
+                per_page: 1,
+              })
+            ).data,
+        );
+        return open.length > 0;
+      },
+      outside: (projectId, number) => readOutside(run, repo(projectId), number),
+      comparePatch: async (projectId, from, to, path) => {
+        const { owner, repo: name } = repo(projectId);
+        const cmp = await run(
+          async (o) =>
+            (
+              await o.rest.repos.compareCommitsWithBasehead({
+                owner,
+                repo: name,
+                basehead: `${from}...${to}`,
+              })
+            ).data,
+        );
+        return cmp.files?.find((f) => f.filename === path)?.patch ?? null;
       },
     },
     sessions: {
@@ -308,6 +355,28 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         const turns = ctx.usage.turnsOf?.(new Set(ids));
         if (!turns) return null;
         return Math.round(turns.reduce((sum, t) => sum + t.costUsd, 0) * 1e6) / 1e6;
+      },
+      // Preflight reads through the session's own runner, as `createPullRequest` does.
+      uncommitted: async (session) =>
+        (
+          await s.runners
+            .forSession(session.id)
+            .request({ name: "git.status", cwd: sessionWorkdir(session) }, 30_000)
+        ).files.length,
+      remoteCommit: async (session, ref) => {
+        const res = await s.runners
+          .forSession(session.id)
+          .request(
+            { name: "git.branches", cwd: sessionWorkdir(session), includeRemote: true },
+            30_000,
+          );
+        return res.branches.find((b) => b.remote && b.name === ref)?.commit ?? null;
+      },
+      diffToWorkingTree: async (session, fromRef) => {
+        const res = await s.runners
+          .forSession(session.id)
+          .request({ name: "git.diff", cwd: sessionWorkdir(session), fromRef }, 2 * 60_000);
+        return { diff: res.diff, files: res.files ?? [] };
       },
     },
   };

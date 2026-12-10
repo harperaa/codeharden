@@ -2,17 +2,21 @@ import {
   type Project,
   ReviewVerdict,
   truncateReviewSummary,
+  type VerificationFinding,
   type VerificationModeView,
   type VerificationReviewSubmission,
   type VerificationStartNewResult,
 } from "@codeden/contracts";
-import { conflict, errorMessage } from "../../services/errors";
+import { conflict, errorMessage, notFound } from "../../services/errors";
 import { type ActiveRun, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { Admission } from "./admission";
+import { afterRunPass } from "./alert-run";
 import { RunDriver } from "./driver";
 import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
 import { startNewRecord } from "./lesson-import";
+import { OutsideReview } from "./outside-review";
 import type { VerificationPorts } from "./ports";
+import { type PreflightRequest, type PreflightResult, runPreflight } from "./preflight";
 import { latestPerCheck, VerificationRecordDb } from "./record-db";
 import { Recorder } from "./recorder";
 import { resumeRuns } from "./recovery";
@@ -49,6 +53,7 @@ export class VerificationService {
   private readonly end: RunEnd;
   private readonly driver: RunDriver;
   private readonly admission: Admission;
+  private readonly outside: OutsideReview;
   private readonly active = new Map<string, ActiveRun>();
   /** Pull requests looked at for the mode, by `<project>:<number>`: the head, and why not. */
   private readonly considered = new Map<
@@ -82,11 +87,15 @@ export class VerificationService {
       (id) => this.modeActive(id),
       (projectId, number) => mergedAfterEnd(ports, this.db, this.recorder, projectId, number),
     );
+    this.outside = new OutsideReview(ports, this.db);
     this.driver = new RunDriver(
       ports,
       this.recorder,
       this.end,
       (projectId, number) => void this.consider(projectId, number),
+      this.outside,
+      this.db,
+      (projectId) => this.settings.project(projectId).outsideReviewers.names,
     );
     this.admission = new Admission({
       ports,
@@ -207,9 +216,69 @@ export class VerificationService {
     await Promise.all([...this.active.values()].map((a) => this.driver.step(a)));
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
-      for (const pr of this.ports.github.openPrs(project.id))
+      const tools = this.settings.project(project.id).outsideReviewers.names;
+      for (const pr of this.ports.github.openPrs(project.id)) {
         await this.consider(project.id, pr.number);
+        if (this.db.status().state !== "ok") continue;
+        // Asked after every wait: a new record started meanwhile gets nothing of this pass.
+        const generation = this.generation;
+        const ctx = {
+          ports: this.ports,
+          db: this.db,
+          outside: this.outside,
+          admission: this.admission,
+          active: this.active,
+          live: () => this.generation === generation && this.resetting === null,
+          tools: (id: string) => this.settings.project(id).outsideReviewers.names,
+        };
+        await afterRunPass(ctx, project, pr.number, tools).catch((error: unknown) =>
+          this.ports.log(`verification: #${pr.number}: outside review: ${errorMessage(error)}`),
+        );
+      }
     }
+  }
+
+  /** Call site 7: stage 0 before `create_pull_request` opens anything (`preflight.ts`). */
+  preflight(sessionId: string, input: PreflightRequest): Promise<PreflightResult> {
+    // Asked after every wait: a new record started meanwhile gets nothing of this preflight.
+    const generation = this.generation;
+    return runPreflight(
+      {
+        ports: this.ports,
+        db: this.db,
+        modeActive: (id) => this.modeActive(id),
+        live: () => this.generation === generation && this.resetting === null,
+      },
+      sessionId,
+      input,
+    );
+  }
+
+  /**
+   * A person's confirmation of the outside review tools that count (the settings route, this
+   * computer only, with `confirm: true`); no MCP tool reaches it.
+   */
+  setOutsideReviewers(projectId: string, names: readonly string[]): void {
+    const current = this.settings.project(projectId);
+    const now = this.ports.now();
+    this.settings.setProject(
+      projectId,
+      {
+        ...current,
+        outsideReviewers: { names: [...new Set(names)], confirmedAt: now.toISOString() },
+      },
+      now,
+    );
+  }
+
+  /** A person confirms an outside tool's finding was addressed (this computer only). */
+  confirmFinding(findingId: string): VerificationFinding {
+    const f = this.db.findings().find((x) => x.id === findingId);
+    if (f?.source !== "outside_review") {
+      throw notFound("No outside review finding with that id", "verification_finding");
+    }
+    if (f.state === "addressed" || f.state === "dismissed") return f;
+    return this.outside.confirm(f);
   }
 
   /** Upstream's events: a pull request opened or moved, merged or closed. */
@@ -349,9 +418,10 @@ export class VerificationService {
       lessons: [],
     });
     this.recorder.findings(a.run, findings);
+    // Our reviewer's only: an outside tool's text never reaches the fixer (`outsideLine`).
     a.findings = this.db
       .findings({ projectId: a.run.projectId, prNumber: a.run.prNumber })
-      .filter((f) => f.runId === a.run.id);
+      .filter((f) => f.runId === a.run.id && f.source === "reviewer");
     const generation = this.generation;
     const note = await keepLessons(
       this.ports,
