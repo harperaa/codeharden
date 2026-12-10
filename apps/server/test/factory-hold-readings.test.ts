@@ -117,12 +117,10 @@ describe("settleHolds", () => {
 });
 
 describe("heldIssues", () => {
-  const never = () => false;
-
   it("lists held issues with a waiting item, oldest first, with the hold's record", () => {
     const ctx = ctxWith([issue(7, ["factory:hold"]), issue(3, ["factory:hold"])]);
     const items = [item("i7", 7, "candidate"), item("i3", 3, "backlog")];
-    const listed = heldIssues(ctx, P, loopWith([hold(3, "pm")]), items, never);
+    const listed = heldIssues(ctx, P, loopWith([hold(3, "pm")]), items);
     expect(listed.map((h) => h.issue.number)).toEqual([3, 7]);
     expect(listed[0]).toMatchObject({
       itemId: "i3",
@@ -136,41 +134,39 @@ describe("heldIssues", () => {
   it("leaves out a held issue whose work is in flight or done (a hold placed mid-work)", () => {
     const ctx = ctxWith([issue(1, ["factory:hold"]), issue(2, ["factory:hold"])]);
     const items = [item("b", 1, "building"), item("m", 2, "merged")];
-    expect(heldIssues(ctx, P, loopWith([hold(1), hold(2)]), items, () => true)).toEqual([]);
+    expect(heldIssues(ctx, P, loopWith([hold(1), hold(2)]), items)).toEqual([]);
   });
 
   it("reads the newest item when several are linked to one issue", () => {
     const ctx = ctxWith([issue(1, ["factory:hold"])]);
     const newestWaits = [item("new", 1, "backlog"), item("old", 1, "failed")];
-    expect(heldIssues(ctx, P, loopWith([]), newestWaits, never).map((h) => h.itemId)).toEqual([
-      "new",
-    ]);
+    expect(heldIssues(ctx, P, loopWith([]), newestWaits).map((h) => h.itemId)).toEqual(["new"]);
     const newestBuilds = [item("new", 1, "building"), item("old", 1, "backlog")];
-    expect(heldIssues(ctx, P, loopWith([]), newestBuilds, never)).toEqual([]);
+    expect(heldIssues(ctx, P, loopWith([]), newestBuilds)).toEqual([]);
   });
 
   it("passes over an automatic revert that carries the issue", () => {
     const ctx = ctxWith([issue(1, ["factory:hold"])]);
     const items = [item("rev", 1, "building", "revert"), item("orig", 1, "backlog")];
-    expect(heldIssues(ctx, P, loopWith([]), items, never).map((h) => h.itemId)).toEqual(["orig"]);
+    expect(heldIssues(ctx, P, loopWith([]), items).map((h) => h.itemId)).toEqual(["orig"]);
   });
 
-  it("lists an issue without an item when intake would take it or it was held through CodeDen", () => {
+  it("lists every held issue without an item, whether or not intake would take it", () => {
     const ctx = ctxWith([
       issue(1, ["factory:hold"]),
       issue(2, ["factory:hold"]),
       issue(3, ["factory:hold"]),
     ]);
-    const takesIn = (i: GithubIssue) => i.number === 1;
-    const listed = heldIssues(ctx, P, loopWith([hold(2)]), [], takesIn);
-    expect(listed.map((h) => [h.issue.number, h.itemId])).toEqual([
-      [1, null],
-      [2, null],
+    const listed = heldIssues(ctx, P, loopWith([hold(2)]), []);
+    expect(listed.map((h) => [h.issue.number, h.itemId, h.by])).toEqual([
+      [1, null, null],
+      [2, null, "user"],
+      [3, null, null],
     ]);
   });
 
   it("leaves out issues that aren't held, closed ones included", () => {
     const ctx = ctxWith([issue(1, []), issue(2, ["factory:hold"], "closed")]);
-    expect(heldIssues(ctx, P, loopWith([hold(1), hold(2)]), [], () => true)).toEqual([]);
+    expect(heldIssues(ctx, P, loopWith([hold(1), hold(2)]), [])).toEqual([]);
   });
 });
