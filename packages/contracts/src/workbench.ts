@@ -181,9 +181,16 @@ export type GitCommitRequest = z.infer<typeof GitCommitRequest>;
 export const GitCommitResponse = z.object({ commit: z.string().nullable() });
 export type GitCommitResponse = z.infer<typeof GitCommitResponse>;
 
-/** `POST /api/sessions/:id/git/push`. */
+/**
+ * `POST /api/sessions/:id/git/push`. `remote` is a remote's name or URL; one that starts with
+ * `-` is refused, since git would read it as an option (`--receive-pack` names a program to run).
+ */
 export const GitPushRequest = z.object({
-  remote: z.string().min(1).optional(),
+  remote: z
+    .string()
+    .min(1)
+    .refine((remote) => !remote.startsWith("-"), "A remote cannot start with -")
+    .optional(),
   forceWithLease: z.boolean().optional(),
 });
 export type GitPushRequest = z.infer<typeof GitPushRequest>;
