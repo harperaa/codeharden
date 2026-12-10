@@ -27,6 +27,8 @@ export class RunDriver {
     private readonly headMoved: (projectId: string, number: number) => void,
     private readonly outside: OutsideReview,
     private readonly db: VerificationRecordDb,
+    /** The project's confirmed outside review tools now (a person may change them mid-run). */
+    private readonly outsideTools: (projectId: string) => readonly string[],
   ) {}
 
   async step(a: ActiveRun): Promise<void> {
@@ -129,7 +131,8 @@ export class RunDriver {
     if (a.ended) return;
     // Confirmed outside review tools (phase 2b): their findings on this head ride in a fix round;
     // a high or critical code scanning alert fails `security`.
-    const tools = a.settings.outsideReviewers.names;
+    // Read now, not from the run's start: a tool a person unconfirmed mid-run no longer counts.
+    const tools = this.outsideTools(run.projectId);
     const { read: outside } = await this.outside.sync(run, tools, false, () => !a.ended);
     if (a.ended) return;
     // An alert is judged by GitHub's current answer for the pull request's ref: one still open
@@ -157,7 +160,9 @@ export class RunDriver {
     checks = checks.map((c): MergeCheck => {
       if (c.name === "security" && high.length > 0) {
         const named = high.map((f) => `${f.tool} ${f.ruleId ?? ""} (${f.severity})`.trim());
-        return { ...c, state: "fail", detail: `Code scanning: ${named.join("; ")}` };
+        // Beside what the check already said (the audit's or the reviewer's), never instead of it.
+        const scan = `Code scanning: ${named.join("; ")}`;
+        return { ...c, state: "fail", detail: c.detail ? `${scan}; ${c.detail}` : scan };
       }
       if (c.name === "ci" && c.state === "pending" && ci.pendingWhy) {
         return ci.person

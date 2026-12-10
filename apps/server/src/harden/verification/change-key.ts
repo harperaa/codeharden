@@ -16,6 +16,12 @@ export interface ChangeEntry {
   newMode: string | null;
   /** The new content's blob id; `deleted` for a deletion, `unchanged` when the content is the base's. */
   blob: string;
+  /**
+   * The `diff --git` line as git wrote it. Keyed too: under `diff.noprefix` (or a mnemonic
+   * prefix) the `a/`/`b/` that the paths are read without may be part of a path, so `x` and
+   * `a/x` could read alike; their headers never do.
+   */
+  header: string;
 }
 
 const ESCAPES: Record<string, number> = {
@@ -167,7 +173,7 @@ export function changeEntries(patch: string): ChangeEntry[] {
           ? index
           : // No `index` line: a pure rename or a mode-only change, the base's own content.
             "unchanged";
-    entries.push({ status, oldPath, newPath, oldMode, newMode, blob });
+    entries.push({ status, oldPath, newPath, oldMode, newMode, blob, header: first });
   }
   return entries.sort(
     (a, b) =>
@@ -192,6 +198,7 @@ export function changeKey(i: {
     e.oldMode,
     e.newMode,
     e.blob,
+    e.header,
   ]);
   return createHash("sha256")
     .update(JSON.stringify({ base: i.baseSha, tests: i.hasTestResults, entries: fields }))

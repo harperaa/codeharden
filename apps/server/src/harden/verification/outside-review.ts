@@ -112,6 +112,13 @@ export function outsideCounts(findings: readonly VerificationFinding[]) {
 
 const settled = (f: VerificationFinding) => f.state === "addressed" || f.state === "dismissed";
 
+/**
+ * Whether a later head's change to its lines may make it `possibly_addressed`. One listed for a
+ * person waits until a report naming it went out: being touched must not take it out of the report.
+ */
+const touchable = (f: VerificationFinding) =>
+  f.state === "open" || (f.state === "listed_for_person" && f.reportedAt !== null);
+
 type FindingPatch = Partial<
   Pick<
     VerificationFinding,
@@ -146,27 +153,49 @@ export function changeFinding(
   return next;
 }
 
+/** One send's claim on findings: `token` is its own, so it releases only what it claimed. */
+export interface ReportClaim {
+  token: symbol;
+  findings: VerificationFinding[];
+}
+
+/** Which send holds each finding's claim now, by finding id (in this process). */
+const claims = new Map<string, symbol>();
+
 /**
  * Claim findings for a report before it is sent (`reportedAt`), so two passes never both tell
- * the PM of one finding; `unclaim` gives them back when no report went out, for the next pass.
+ * the PM of one finding. `endReport` closes the claim: kept when the report went out, given back
+ * for the next pass when it didn't.
  */
 export function claimReport(
   db: VerificationRecordDb,
   now: () => Date,
   findings: readonly VerificationFinding[],
-): VerificationFinding[] {
+): ReportClaim {
+  const token = Symbol("report");
   const at = now().toISOString();
-  return findings.flatMap(
+  const claimed = findings.flatMap(
     (f) => changeFinding(db, now, f, { reportedAt: at }, (x) => x.reportedAt === null) ?? [],
   );
+  for (const f of claimed) claims.set(f.id, token);
+  return { token, findings: claimed };
 }
 
-export function unclaimReport(
+/**
+ * Close a claim. Not delivered: each finding is given back, but only while this claim still holds
+ * it: one given back already (a reopened alert) and claimed by another send stays that send's.
+ */
+export function endReport(
   db: VerificationRecordDb,
   now: () => Date,
-  findings: readonly VerificationFinding[],
+  claim: ReportClaim,
+  delivered: boolean,
 ): void {
-  for (const f of findings) changeFinding(db, now, f, { reportedAt: null });
+  for (const f of claim.findings) {
+    if (claims.get(f.id) !== claim.token) continue;
+    claims.delete(f.id);
+    if (!delivered) changeFinding(db, now, f, { reportedAt: null });
+  }
 }
 
 /**
@@ -176,11 +205,13 @@ export function unclaimReport(
  * alert aside, which waits for its alert run.
  */
 function openState(
-  f: Pick<VerificationFinding, "runId" | "severity">,
+  f: Pick<VerificationFinding, "headSha" | "severity">,
   run: PrRun,
   late: boolean,
 ): "open" | "listed_for_person" {
-  if (f.runId !== run.id) return "listed_for_person";
+  // By head, not by run: an alert first seen on this head under an earlier run (one an alert run
+  // superseded) is still this head's.
+  if (f.headSha !== run.headSha) return "listed_for_person";
   return late && !isHighAlert({ source: "outside_review", severity: f.severity })
     ? "listed_for_person"
     : "open";
@@ -296,12 +327,12 @@ export class OutsideReview {
       );
   }
 
-  claimReport(findings: readonly VerificationFinding[]): VerificationFinding[] {
+  claimReport(findings: readonly VerificationFinding[]): ReportClaim {
     return claimReport(this.db, () => this.ports.now(), findings);
   }
 
-  unclaimReport(findings: readonly VerificationFinding[]): void {
-    unclaimReport(this.db, () => this.ports.now(), findings);
+  endReport(claim: ReportClaim, delivered: boolean): void {
+    endReport(this.db, () => this.ports.now(), claim, delivered);
   }
 
   /**
@@ -314,7 +345,7 @@ export class OutsideReview {
       .filter(
         (f) =>
           f.source === "outside_review" &&
-          (f.state === "open" || f.state === "listed_for_person") &&
+          touchable(f) &&
           f.path &&
           f.lines &&
           f.headSha !== run.headSha,
@@ -336,7 +367,7 @@ export class OutsideReview {
         this.change(
           f,
           { state: "possibly_addressed", touchedBy: { headSha: run.headSha } },
-          (x) => x.state === "open" || x.state === "listed_for_person",
+          touchable,
         );
       }
     }
@@ -390,7 +421,7 @@ export class OutsideReview {
       lines: f.lines,
       text: f.text.slice(0, 500),
       url: f.url,
-      state: resolved ? "addressed" : openState({ runId, severity: f.severity }, run, late),
+      state: resolved ? "addressed" : openState({ headSha, severity: f.severity }, run, late),
       touchedBy: null,
       confirmedBy: resolved ? "thread_resolved" : null,
       dismissedReason: null,

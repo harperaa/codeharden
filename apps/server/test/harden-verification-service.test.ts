@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { pmRecipient } from "../src/harden/verification/services-ports";
 import {
   APPROVE,
   CHANGES,
@@ -461,5 +462,19 @@ describe("what is recorded", () => {
     expect(lastRun()?.state).toBe("error");
     expect(env.state.messages).toEqual([]);
     expect((await service.submitReview(id, APPROVE)).recorded).toBe(false);
+  });
+});
+
+describe("who a report goes to", () => {
+  const pm = (id: string, archivedAt: string | null = null) => ({ id, archivedAt });
+
+  it("is the PM that asked, while it isn't archived", () => {
+    expect(pmRecipient(pm("asked"), [pm("current")])?.id).toBe("asked");
+  });
+
+  it("is the project's current PM when the one that asked was archived, never an archived one", () => {
+    const old = pm("asked", "2026-12-01T00:00:00.000Z");
+    expect(pmRecipient(old, [old, pm("current")])?.id).toBe("current");
+    expect(pmRecipient(undefined, [pm("gone", "2026-12-01T00:00:00.000Z")])).toBeUndefined();
   });
 });

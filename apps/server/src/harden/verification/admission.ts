@@ -88,6 +88,13 @@ export class Admission {
     const head = read.headSha as string;
     const stillMode = () => !automatic || this.c.modeActive(project.id);
     if (this.resetting) return { kind: "not_started", why: "a new record is being started" };
+    // An alert run follows the run it was asked after, only while that is still the latest: a
+    // pass that waited long may find another pass's alert run already started, or even ended.
+    const stillAfter = () =>
+      o.trigger !== "alert" ||
+      this.c.db.runs({ projectId: project.id, prNumber: read.number }).at(-1)?.id ===
+        o.previousRunId;
+    if (!stillAfter()) return { kind: "not_started", why: "another run followed that run" };
     const same = this.activeOn(project.id, read.number).find((a) => a.run.headSha === head);
     if (same) {
       if (o.requester !== undefined) addRequester(same, o.requester);
@@ -107,6 +114,7 @@ export class Admission {
     if (pr.headSha !== head) {
       return { kind: "not_started", why: "a new head was pushed while it was being read" };
     }
+    if (!stillAfter()) return { kind: "not_started", why: "another run followed that run" };
     const settings = this.c.settings.project(project.id);
     const choice = ports.sessions.reviewer(project.id, {
       provider: o.owner?.provider ?? null,

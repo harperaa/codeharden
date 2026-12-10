@@ -58,6 +58,7 @@ describe("changeKey", () => {
         oldMode: "100644",
         newMode: null,
         blob: "deleted",
+        header: "a/old.ts b/old.ts",
       },
       {
         status: "modified",
@@ -66,6 +67,7 @@ describe("changeKey", () => {
         oldMode: "100644",
         newMode: "100755",
         blob: "unchanged",
+        header: "a/run.sh b/run.sh",
       },
       {
         status: "modified",
@@ -74,6 +76,7 @@ describe("changeKey", () => {
         oldMode: "100644",
         newMode: "100644",
         blob: NEW,
+        header: "a/src/a.ts b/src/a.ts",
       },
       {
         status: "renamed",
@@ -82,8 +85,27 @@ describe("changeKey", () => {
         oldMode: null,
         newMode: null,
         blob: "unchanged",
+        header: "a/src/a.ts b/src/b.ts",
       },
     ]);
+  });
+
+  it("never matches a diff made under diff.noprefix with one made with prefixes", () => {
+    const modeChange = (header: string) =>
+      [`diff --git ${header}`, "old mode 100644", "new mode 100755", ""].join("\n");
+    // `x` with prefixes, and `a/x` and `x` under noprefix.
+    const keys = [key(modeChange("a/x b/x")), key(modeChange("a/x a/x")), key(modeChange("x x"))];
+    expect(new Set(keys).size).toBe(3);
+    const edit = (old: string, now: string) =>
+      [
+        `diff --git ${old} ${now}`,
+        `index ${OLD}..${NEW} 100644`,
+        `--- ${old}`,
+        `+++ ${now}`,
+        "",
+      ].join("\n");
+    expect(key(edit("a/x", "b/x"))).not.toBe(key(edit("a/x", "a/x")));
+    expect(key(edit("a/x", "b/x"))).not.toBe(key(edit("x", "x")));
   });
 
   it("decodes git's quoting in a mode-only change's header, so two such changes never match", () => {

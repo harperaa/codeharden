@@ -46,14 +46,16 @@ export async function afterRunPass(
     // A finding on an older commit, or on a run that ended, is recorded listed for a person.
     await c.outside.sync(last, tools, true, c.live);
     if (!c.live()) return;
-    // High alerts the ended run's head still owes a run, from the record: only a tool still
-    // confirmed starts one (an unconfirmed tool's findings stay as history).
+    // High alerts the ended run's head still owes a run, from the record: by head, so one first
+    // seen under an earlier run on this head (and reopened) counts; one first seen on an older
+    // head stays report-only. Only a tool still confirmed starts one (an unconfirmed tool's
+    // findings stay as history).
     const pending = c.db
       .findings({ projectId: project.id, prNumber: number })
       .filter(
         (f) =>
           f.source === "outside_review" &&
-          f.runId === last.id &&
+          f.headSha === last.headSha &&
           f.state === "open" &&
           isHighAlert(f) &&
           confirmedTool(tools, [f.tool]) !== null,
@@ -67,18 +69,19 @@ export async function afterRunPass(
   // on: claimed first, so a report is sent once, and given back when it couldn't be sent. The
   // run's report was already sent: these get a report of their own, to the PM that asked for the
   // run, else the project's PM.
-  const toTell = c.outside.claimReport(c.outside.unreported(project.id, number));
-  if (toTell.length === 0) return;
+  const claim = c.outside.claimReport(c.outside.unreported(project.id, number));
+  if (claim.findings.length === 0) return;
   const to = last.requestedBy.kind === "pm" ? last.requestedBy.sessionId : undefined;
   let delivered = false;
   try {
     // `false`: no PM session to tell, so nothing was sent.
-    delivered = await c.ports.tellPm(project.id, lateFindingsReport(last, toTell), to);
+    delivered = await c.ports.tellPm(project.id, lateFindingsReport(last, claim.findings), to);
   } catch (error) {
     c.ports.log(`verification: tell the PM of late findings: ${errorMessage(error)}`);
   }
-  // Not delivered: given back, and told on a later pass once a PM can be reached.
-  if (!delivered && c.live()) c.outside.unclaimReport(toTell);
+  // Not delivered: what this claim still holds is given back, and told on a later pass. (A new
+  // record started meanwhile doesn't hold these findings, so nothing is written there.)
+  c.outside.endReport(claim, delivered);
 }
 
 /**

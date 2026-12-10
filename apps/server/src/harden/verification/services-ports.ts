@@ -22,6 +22,18 @@ const COMBINED_STATUS_PAGES = 10;
 const input = (text: string) => ({ text, attachments: [], from: "factory" as const });
 
 /**
+ * The PM session a report goes to: the one that asked, while it isn't archived, else the
+ * project's current PM; none when neither can be reached.
+ */
+export function pmRecipient<T extends { archivedAt?: string | null }>(
+  asked: T | undefined,
+  pms: readonly T[],
+): T | undefined {
+  if (asked && !asked.archivedAt) return asked;
+  return pms.find((x) => !x.archivedAt);
+}
+
+/**
  * The real ports, over the app's services (`docs/codeharden-verification-design.md` §3.1). GitHub
  * is read through the verification's own calls and the factory's port (`s.factory.ctx`), never
  * changed; sessions start through the normal session service.
@@ -91,9 +103,10 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         pr: ctx.github.prRef(item.projectId, item.prNumber),
       }),
     tellPm: async (projectId, text, sessionId) => {
-      const pm =
-        (sessionId ? s.sessionRepo.find(sessionId)?.session : undefined) ??
-        s.sessionRepo.list({ projectId, role: "pm" }).find((x) => !x.archivedAt);
+      const pm = pmRecipient(
+        sessionId ? s.sessionRepo.find(sessionId)?.session : undefined,
+        s.sessionRepo.list({ projectId, role: "pm" }),
+      );
       if (!pm) return false;
       await s.sessions.send(pm.id, { input: input(text), whenBusy: "queue" }, "factory");
       return true;

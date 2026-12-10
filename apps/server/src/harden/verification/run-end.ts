@@ -10,7 +10,7 @@ import { errorMessage } from "../../services/errors";
 import { notAuthorFixable } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { causeOf } from "./outcome";
-import { claimReport, unclaimReport } from "./outside-review";
+import { changeFinding, claimReport, endReport } from "./outside-review";
 import type { VerificationPorts } from "./ports";
 import { fixMessage, pmReport, statusText } from "./prompts";
 import { latestPerCheck, type VerificationRecordDb } from "./record-db";
@@ -61,13 +61,17 @@ export class RunEnd {
           this.ports.log(`verification: stop the reviewer: ${errorMessage(error)}`),
         );
     }
+    // An alert run's head was verified, then a high alert failed it: when it ends needing a
+    // person, the head reads as failed (not pending), and the person is still asked.
     const status =
       state === "passed"
         ? "success"
         : state === "failed"
           ? "failure"
           : state === "needs_person"
-            ? "pending"
+            ? a.run.trigger === "alert"
+              ? "failure"
+              : "pending"
             : null;
     if (status) await this.status.post(a.run, status, statusText(state, why ?? undefined));
     if (state === "passed" || state === "failed" || state === "needs_person") {
@@ -88,19 +92,27 @@ export class RunEnd {
     // This run's findings listed for a person that no report reached yet, claimed before the
     // report goes out so the late pass (which may run meanwhile) doesn't tell of them too.
     const now = () => this.ports.now();
-    const listed =
+    const onHead = (f: VerificationFinding) =>
+      f.source === "outside_review" && f.headSha === a.run.headSha;
+    // Needing a person, no round carries this head's open outside findings any more: listed, so
+    // the person's report names them.
+    if (state === "needs_person") {
+      for (const f of this.db.findings({ projectId, prNumber })) {
+        if (onHead(f) && f.state === "open") {
+          changeFinding(this.db, now, f, { state: "listed_for_person" }, (x) => x.state === "open");
+        }
+      }
+    }
+    const claim = claimReport(
+      this.db,
+      now,
       state === "superseded"
         ? []
-        : claimReport(
-            this.db,
-            now,
-            this.db
-              .findings({ projectId, prNumber })
-              .filter(
-                (f) =>
-                  f.runId === a.run.id && f.state === "listed_for_person" && f.reportedAt === null,
-              ),
-          );
+        : this.db
+            .findings({ projectId, prNumber })
+            .filter((f) => onHead(f) && f.state === "listed_for_person" && f.reportedAt === null),
+    );
+    const listed = claim.findings;
     // Outside tools' findings listed for a person are always reported: without a requester, the
     // project's PM gets the run's report for them.
     const to: Array<string | null> =
@@ -124,7 +136,7 @@ export class RunEnd {
         );
     }
     // No report went out: the late pass tells of them once it can.
-    if (!told) unclaimReport(this.db, now, listed);
+    endReport(this.db, now, claim, told);
   }
 
   /**

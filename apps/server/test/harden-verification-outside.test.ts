@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   alertCause,
+  claimReport,
   confirmedTool,
+  endReport,
   outsideCounts,
   patchTouches,
 } from "../src/harden/verification/outside-review";
@@ -273,24 +275,59 @@ describe("outside review tools", () => {
     await env.service.submitReview(env.reviewer(), APPROVE);
     await env.settle();
     expect(runs().at(-1)?.state).toBe("passed");
+    // A late finding on an older commit: reported, and only then are its lines compared.
+    const first = comment({ commit: SHA_A });
+    env.state.outside.comments = [first];
+    await env.settle();
     const before = env.state.pm.length;
-    // Recorded, then the comparison of its lines throws: the pass ends there.
-    env.state.outside.comments = [comment({ commit: SHA_A })];
+    // A second one is recorded, then the comparison of the first one's lines throws: the pass
+    // ends there.
+    const second = comment({ commit: SHA_A, startLine: 8, line: 9, url: "u:second" });
+    env.state.outside.comments = [first, second];
     env.state.failCompare = true;
     await env.settle();
-    expect(outside()).toMatchObject([{ state: "listed_for_person", reportedAt: null }]);
+    const secondNow = () => outside().find((f) => f.url === "u:second");
+    expect(secondNow()).toMatchObject({ state: "listed_for_person", reportedAt: null });
     expect(env.state.pm.slice(before)).toEqual([]);
     // The PM can't be reached: given back for the next pass.
     env.state.failCompare = false;
     env.state.failPm = true;
     await env.settle();
-    expect(outside()).toMatchObject([{ reportedAt: null }]);
+    expect(secondNow()).toMatchObject({ reportedAt: null });
     env.state.failPm = false;
     await env.settle();
     expect(env.state.pm.slice(before)).toHaveLength(1);
-    expect(env.state.pm.slice(before)[0]?.text).toContain(`${TOOL}: src/a.ts:3`);
+    expect(env.state.pm.slice(before)[0]?.text).toContain(`${TOOL}: src/a.ts:8`);
     await env.settle();
     expect(env.state.pm.slice(before)).toHaveLength(1);
+  });
+
+  it("gives back only the claim a report made, not a later pass's", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    env.state.noPm = true;
+    env.state.outside.comments = [comment()];
+    await env.settle();
+    const [found] = outside();
+    expect(found).toMatchObject({ state: "listed_for_person", reportedAt: null });
+    if (!found) throw new Error("no finding");
+    const db = env.service.db;
+    // One instant for every claim: a timestamp can't tell them apart.
+    const now = () => new Date("2026-12-01T10:00:00.000Z");
+    const a = claimReport(db, now, [found]);
+    expect(a.findings).toHaveLength(1);
+    // A second claim of the same finding takes nothing while the first holds it.
+    expect(claimReport(db, now, [found]).findings).toEqual([]);
+    // The first is given back, then claimed again by another pass at the same instant.
+    endReport(db, now, a, false);
+    const b = claimReport(db, now, [found]);
+    expect(b.findings).toHaveLength(1);
+    // The first pass ending again (late) must not release the second's claim.
+    endReport(db, now, a, false);
+    expect(outside()[0]?.reportedAt).not.toBeNull();
+    endReport(db, now, b, true);
+    expect(outside()[0]?.reportedAt).not.toBeNull();
   });
 
   it("counts a late finding told only once a PM exists, then exactly once", async () => {
@@ -482,6 +519,7 @@ describe("a high alert", () => {
     await env.service.submitReview(env.reviewer(), APPROVE);
     await env.settle();
     expect(runs().at(-1)?.state).toBe("passed");
+    const before = env.state.pm.length;
     env.state.patches.set(`${SHA_A}...${SHA_B}:src/a.ts`, "@@ -10,1 +10,1 @@\n-a\n+b");
     env.state.outside.alerts = [alert({ commit: SHA_A })];
     await env.settle(2);
@@ -489,6 +527,65 @@ describe("a high alert", () => {
     expect(outside()).toMatchObject([
       { runId: null, state: "possibly_addressed", touchedBy: { headSha: SHA_B } },
     ]);
+    // Reported once before being touched: a touch doesn't take it out of the report.
+    const told = env.state.pm.slice(before).filter((m) => m.text.includes("CodeQL: src/a.ts:10"));
+    expect(told).toHaveLength(1);
+    await env.settle();
+    expect(env.state.pm.slice(before)).toHaveLength(1);
+  });
+
+  it("starts an alert run for an alert reopened on the same head after an alert run passed", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    env.state.outside.alerts = [alert()];
+    await env.settle();
+    expect(runs()).toHaveLength(2);
+    // Fixed, and the alert run passes.
+    env.state.outside.alerts = [alert({ state: "fixed" })];
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    env.minutes(11);
+    await env.settle();
+    expect(runs()[1]?.state).toBe("passed");
+    // Reopened on the same head: its finding is still the first run's, but the head is the same.
+    env.state.outside.alerts = [alert()];
+    await env.settle();
+    expect(runs()).toHaveLength(3);
+    expect(runs()[2]).toMatchObject({
+      trigger: "alert",
+      headSha: SHA_A,
+      previousRunId: runs()[1]?.id,
+    });
+  });
+
+  it("admits no second alert run from a pass that read the run before the first one", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    env.state.outside.alerts = [alert()];
+    // Pass A reads the passed run as the last one, then waits on GitHub.
+    let release = () => {};
+    env.state.outsideHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reads = env.state.outsideReads;
+    const tickA = env.service.tick();
+    for (let i = 0; i < 20 && env.state.outsideReads === reads; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(env.state.outsideReads).toBe(reads + 1);
+    // Meanwhile another pass starts the alert run, and it ends failed.
+    env.state.outsideHold = null;
+    await env.settle();
+    expect(runs().filter((r) => r.trigger === "alert")).toHaveLength(1);
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    env.minutes(11);
+    await env.settle();
+    expect(runs().at(-1)?.state).toBe("failed");
+    // Pass A goes on with the passed run it read first: no second alert run.
+    release();
+    await tickA;
+    expect(runs().filter((r) => r.trigger === "alert")).toHaveLength(1);
   });
 
   it("starts the alert run on a later pass when GitHub didn't answer, and only one", async () => {
@@ -565,5 +662,74 @@ describe("a high alert", () => {
     expect(late[0]?.text).not.toContain("Query built from user input");
     await env.settle();
     expect(env.state.pm.slice(before)).toHaveLength(1);
+  });
+
+  it("posts failure when an alert run needs a person, and keeps its inbox item", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(runs()[0]?.state).toBe("passed");
+    env.state.project = {
+      ...env.state.project,
+      factoryLimits: { ...env.state.project.factoryLimits, protectedPaths: ["src/**"] },
+    };
+    env.state.outside.alerts = [alert()];
+    await env.settle(2);
+    expect(runs()[1]).toMatchObject({ trigger: "alert", state: "needs_person" });
+    // The head that passed has a high alert: never left `pending` as if it might still pass.
+    expect(env.state.posted.at(-1)).toMatchObject({ sha: SHA_A, state: "failure" });
+    expect(env.state.inbox).toHaveLength(1);
+  });
+});
+
+describe("a run in flight", () => {
+  it("reads the confirmed tools on each step, not as they were when it was admitted", async () => {
+    await start();
+    expect(runs().at(-1)?.state).toBe("running");
+    // CodeQL is no longer confirmed, then reports a high alert.
+    env.service.setOutsideReviewers("p1", [TOOL]);
+    env.state.outside.alerts = [alert()];
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    env.minutes(11);
+    await env.settle();
+    expect(outside()).toEqual([]);
+    expect(runs().at(-1)?.state).toBe("passed");
+  });
+
+  it("keeps what the audit said beside the code scanning alert on the security check", async () => {
+    env.state.tuning = { ...env.state.tuning, auditCommand: "pnpm audit" };
+    env.state.auditSkip = "no checkout of the head could be made";
+    env.state.outside.alerts = [alert()];
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    const security = env.service.db
+      .checks({ runId: runs().at(-1)?.id })
+      .filter((c) => c.check === "security")
+      .at(-1);
+    expect(security?.detail).toMatch(/Code scanning: CodeQL js\/sql-injection \(high\)/);
+    expect(security?.detail).toContain("no checkout of the head could be made");
+  });
+
+  it("names in the needs-person report the outside findings no round carried", async () => {
+    env.state.tuning = { ...env.state.tuning, maxFixAttempts: 1 };
+    env.state.checks.set(SHA_A, failing());
+    env.state.checks.set(SHA_B, failing());
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    env.minutes(11);
+    await env.settle();
+    expect(runs().at(-1)?.state).toBe("failed");
+    env.state.pr.headSha = SHA_B;
+    env.state.outside.comments = [comment({ commit: SHA_B })];
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    env.minutes(11);
+    await env.settle();
+    expect(runs().at(-1)?.state).toBe("needs_person");
+    expect(outside()).toMatchObject([{ headSha: SHA_B, state: "listed_for_person" }]);
+    expect(outside()[0]?.reportedAt).not.toBeNull();
+    const told = env.state.pm.filter((m) => m.text.includes(`${TOOL}: src/a.ts:3`));
+    expect(told).toHaveLength(1);
   });
 });

@@ -95,6 +95,7 @@ export class VerificationService {
       (projectId, number) => void this.consider(projectId, number),
       this.outside,
       this.db,
+      (projectId) => this.settings.project(projectId).outsideReviewers.names,
     );
     this.admission = new Admission({
       ports,
