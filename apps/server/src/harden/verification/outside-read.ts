@@ -1,4 +1,5 @@
 import type { Octokit } from "@octokit/rest";
+import { errorMessage } from "../../services/errors";
 import type { OutsideAlert, OutsideComment, OutsideRead } from "./ports";
 
 /**
@@ -6,7 +7,7 @@ import type { OutsideAlert, OutsideComment, OutsideRead } from "./ports";
  * calls (`docs/codeharden-verification-design.md` §3.3, "Findings"; §5: no call site): review
  * comments with their thread's resolution (GraphQL, the only place GitHub keeps it), and the
  * code scanning alerts for the pull request's ref. A repository without code scanning has none;
- * any other refusal is an error, never "no alerts".
+ * any other refusal is named in `unread`, never taken for "no alerts".
  */
 
 type Run = <T>(fn: (octokit: Octokit) => Promise<T>) => Promise<T>;
@@ -58,25 +59,41 @@ type Thread = NonNullable<
   NonNullable<ThreadsData["repository"]>["pullRequest"]
 >["reviewThreads"]["nodes"][number];
 
+/**
+ * Both sources, each on its own: review threads that keep failing (or pass the page limit) never
+ * keep the alerts from being read, and the other way round. A source that failed is named in
+ * `unread` with its error, its list left empty.
+ */
 export async function readOutside(
   run: Run,
   repo: { owner: string; repo: string },
   number: number,
 ): Promise<OutsideRead> {
-  const threads = await readThreads(run, repo, number);
-  const comments: OutsideComment[] = threads.flatMap((t) =>
-    t.comments.nodes.slice(0, 1).map((c) => ({
-      author: c.author?.login ?? "",
-      path: c.path,
-      startLine: c.startLine,
-      line: c.line,
-      commit: c.commit?.oid ?? null,
-      url: c.url,
-      text: c.body.slice(0, 500),
-      resolved: t.isResolved,
-    })),
+  const [threads, alerts] = await Promise.allSettled([
+    readThreads(run, repo, number),
+    readAlerts(run, repo, number),
+  ]);
+  const unread: OutsideRead["unread"] = [];
+  if (threads.status === "rejected") {
+    unread.push({ source: "review_threads", error: errorMessage(threads.reason) });
+  }
+  if (alerts.status === "rejected") {
+    unread.push({ source: "code_scanning", error: errorMessage(alerts.reason) });
+  }
+  const comments: OutsideComment[] = (threads.status === "fulfilled" ? threads.value : []).flatMap(
+    (t) =>
+      t.comments.nodes.slice(0, 1).map((c) => ({
+        author: c.author?.login ?? "",
+        path: c.path,
+        startLine: c.startLine,
+        line: c.line,
+        commit: c.commit?.oid ?? null,
+        url: c.url,
+        text: c.body.slice(0, 500),
+        resolved: t.isResolved,
+      })),
   );
-  return { comments, alerts: await readAlerts(run, repo, number) };
+  return { comments, alerts: alerts.status === "fulfilled" ? alerts.value : [], unread };
 }
 
 /** Every review thread, page by page (`pageInfo`); more than `MAX_THREAD_PAGES` pages throws. */

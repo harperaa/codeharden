@@ -120,6 +120,10 @@ export const VerificationTrigger = z.enum([
 ]);
 export type VerificationTrigger = z.infer<typeof VerificationTrigger>;
 
+/** Where outside review tools' findings are read from (phase 2b): review threads, code scanning. */
+export const VerificationOutsideSource = z.enum(["review_threads", "code_scanning"]);
+export type VerificationOutsideSource = z.infer<typeof VerificationOutsideSource>;
+
 const runFields = z.object({
   id: Id,
   projectId: Id,
@@ -154,6 +158,13 @@ const runFields = z.object({
    * sandbox. Recorded so a restart never resumes it as an ordinary run.
    */
   outside: z.boolean().default(false),
+  /**
+   * Outside review sources (phase 2b) that couldn't be read on the run's last step, so its
+   * judgement didn't include them: `review_threads` (the tools' review comments) or
+   * `code_scanning` (the alerts). Each is read on its own, so one failing never hides the other.
+   * Empty when both were read, on a preflight, and on rows stored before.
+   */
+  outsideUnread: z.array(VerificationOutsideSource).default([]),
   /** The session that opened the pull request and how it was started, when known. */
   prSession: z.object({
     sessionId: Id.nullable(),

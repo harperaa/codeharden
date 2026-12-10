@@ -46,6 +46,7 @@ const run: VerificationRun = {
   changeClass: "small",
   reviewerUsed: { provider: "codex", model: null, effort: null },
   outside: true,
+  outsideUnread: [],
   prSession: { sessionId: null, startedBy: null },
   full: true,
   previousRunId: null,
@@ -239,6 +240,10 @@ describe("verification records", () => {
     expect(roundTrip(VerificationRun, { ...run, trigger: "alert" })).toMatchObject({
       trigger: "alert",
     });
+    // A run whose last step couldn't read one outside source says which.
+    const unread = { ...run, outsideUnread: ["review_threads" as const] };
+    expect(roundTrip(VerificationRun, unread)).toEqual(unread);
+    expect(() => VerificationRun.parse({ ...run, outsideUnread: ["comments"] })).toThrow();
   });
 
   it("keeps a preflight, and only a preflight, without a pull request or head", () => {
@@ -279,7 +284,15 @@ describe("verification records", () => {
       Object.fromEntries(Object.entries(v).filter(([k]) => !keys.includes(k)));
     expect(
       VerificationRun.parse(
-        strip(run, ["origin", "changeClass", "reviewerUsed", "outside", "changeKey", "cause"]),
+        strip(run, [
+          "origin",
+          "changeClass",
+          "reviewerUsed",
+          "outside",
+          "outsideUnread",
+          "changeKey",
+          "cause",
+        ]),
       ),
     ).toEqual({
       ...run,

@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { VerificationCause, VerificationFinding } from "@codeden/contracts";
+import type {
+  VerificationCause,
+  VerificationFinding,
+  VerificationFixRound,
+} from "@codeden/contracts";
 import type { HeadChecks } from "./ci";
 import type { OutsideAlert, OutsideComment, OutsideRead, VerificationPorts } from "./ports";
 import type { PrRun, VerificationRecordDb } from "./record-db";
@@ -14,6 +18,34 @@ import type { PrRun, VerificationRecordDb } from "./record-db";
 
 /** Code scanning severities that fail `security` and start an alert run after a pass. */
 const HIGH = new Set(["high", "critical"]);
+
+/** Commit pairs whose compare is kept in memory at most. */
+const MAX_COMPARES = 50;
+
+/**
+ * Outside findings a dispatched fix round carried, by id, from the round records: a round
+ * recorded `not_sent` was released, so what it named was never carried.
+ */
+export function carriedByRounds(
+  db: VerificationRecordDb,
+  projectId: string,
+  prNumber: number,
+): Set<string> {
+  const rounds = new Map<string, VerificationFixRound>();
+  const released = new Set<string>();
+  for (const r of db.records({ projectId, kinds: ["fix.started", "fix.finished"] })) {
+    if (r.kind !== "fix.started" && r.kind !== "fix.finished") continue;
+    if (r.payload.prNumber !== prNumber) continue;
+    if (r.kind === "fix.started") rounds.set(r.payload.id, r.payload);
+    else if (r.payload.outcome === "not_sent") released.add(r.payload.id);
+  }
+  const carried = new Set<string>();
+  for (const round of rounds.values()) {
+    if (released.has(round.id)) continue;
+    for (const id of round.findings) carried.add(id);
+  }
+  return carried;
+}
 
 /** The confirmed name one of the candidates matches (case aside); null when none does. */
 export function confirmedTool(
@@ -119,7 +151,7 @@ const settled = (f: VerificationFinding) => f.state === "addressed" || f.state =
  */
 const touchable = (f: VerificationFinding) =>
   f.state === "open" ||
-  (f.state === "listed_for_person" && f.reportedAt !== null && !claims.has(f.id));
+  (f.state === "listed_for_person" && !awaitingReport(f) && !claims.has(f.id));
 
 type FindingPatch = Partial<
   Pick<
@@ -165,9 +197,31 @@ export interface ReportClaim {
 const claims = new Map<string, symbol>();
 
 /**
+ * Findings whose `reportedAt` should have been cleared and couldn't be (a refused write while a
+ * claim was given back or undone), by id (in this process): no report reached them, so they stay
+ * due for one, whatever their `reportedAt` says.
+ */
+const owedRelease = new Set<string>();
+
+/** Whether no report reached this finding yet: `reportedAt` unset, or its release still owed. */
+export const awaitingReport = (f: Pick<VerificationFinding, "id" | "reportedAt">) =>
+  f.reportedAt === null || owedRelease.has(f.id);
+
+/** Clear `reportedAt`; a refused write leaves the finding owed its release, so it stays due. */
+function release(db: VerificationRecordDb, now: () => Date, f: VerificationFinding): void {
+  try {
+    changeFinding(db, now, f, { reportedAt: null });
+    owedRelease.delete(f.id);
+  } catch {
+    owedRelease.add(f.id);
+  }
+}
+
+/**
  * Claim findings for a report before it is sent (`reportedAt`), so two passes never both tell
  * the PM of one finding. `endReport` closes the claim: kept when the report went out, given back
- * for the next pass when it didn't.
+ * for the next pass when it didn't. All or nothing: a refused write undoes the claims made before
+ * it and claims nothing, so no finding is left marked reported without a claim holding it.
  */
 export function claimReport(
   db: VerificationRecordDb,
@@ -176,16 +230,28 @@ export function claimReport(
 ): ReportClaim {
   const token = Symbol("report");
   const at = now().toISOString();
-  const claimed = findings.flatMap(
-    (f) => changeFinding(db, now, f, { reportedAt: at }, (x) => x.reportedAt === null) ?? [],
-  );
-  for (const f of claimed) claims.set(f.id, token);
+  const claimed: VerificationFinding[] = [];
+  try {
+    for (const f of findings) {
+      if (claims.has(f.id)) continue;
+      const next = changeFinding(db, now, f, { reportedAt: at }, awaitingReport);
+      if (next) claimed.push(next);
+    }
+  } catch {
+    for (const f of claimed) release(db, now, f);
+    return { token, findings: [] };
+  }
+  for (const f of claimed) {
+    claims.set(f.id, token);
+    owedRelease.delete(f.id);
+  }
   return { token, findings: claimed };
 }
 
 /**
  * Close a claim. Not delivered: each finding is given back, but only while this claim still holds
- * it: one given back already (a reopened alert) and claimed by another send stays that send's.
+ * it: one given back already (a reopened alert) and claimed by another send stays that send's. A
+ * refused write on one finding never stops the others, and that one stays due for a report.
  */
 export function endReport(
   db: VerificationRecordDb,
@@ -196,7 +262,7 @@ export function endReport(
   for (const f of claim.findings) {
     if (claims.get(f.id) !== claim.token) continue;
     claims.delete(f.id);
-    if (!delivered) changeFinding(db, now, f, { reportedAt: null });
+    if (!delivered) release(db, now, f);
   }
 }
 
@@ -222,6 +288,12 @@ function openState(
 export class OutsideReview {
   /** Compares already made, by `<finding>:<head>`: each is asked once. */
   private readonly compared = new Set<string>();
+  /** GitHub's compares read so far, by `<repository>:<from>...<to>`, oldest first. */
+  private readonly compares = new Map<string, Map<string, string | null>>();
+  /** Background comparisons in flight, by `<project>:<number>:<head>`. */
+  private readonly touching = new Set<string>();
+  /** GitHub's last-read severity of each alert, by its link (the record keeps intake's). */
+  private readonly severityNow = new Map<string, string | null>();
 
   constructor(
     private readonly ports: VerificationPorts,
@@ -234,18 +306,41 @@ export class OutsideReview {
    * in a round. Returns the read, the high or critical alerts first seen now, and the findings
    * first seen now that were listed for a person. `live` is asked after every wait on GitHub and
    * before anything is written: when it says no (the run was let go, a new record started),
-   * nothing more is recorded, so nothing of the old record lands in a new file.
+   * nothing more is recorded, so nothing of the old record lands in a new file. `tools` is read
+   * after GitHub answers. The line comparisons for older findings go on in the background, so a
+   * slow one never holds a run's step (it waits only up to `waitForReviewMinutes`) or a pass; one
+   * not finished is asked again on a later pass.
    */
   async sync(
     run: PrRun,
-    names: readonly string[],
+    tools: readonly string[] | (() => readonly string[]),
     late: boolean,
     live: () => boolean = () => true,
-  ): Promise<{ read: OutsideRead; newHigh: VerificationFinding[]; listed: VerificationFinding[] }> {
-    const none = { read: { comments: [], alerts: [] }, newHigh: [], listed: [] };
-    if (names.length === 0) return none;
+  ): Promise<{
+    read: OutsideRead;
+    names: readonly string[];
+    newHigh: VerificationFinding[];
+    listed: VerificationFinding[];
+  }> {
+    const current = () => (typeof tools === "function" ? tools() : tools);
+    const none = {
+      read: { comments: [], alerts: [], unread: [] },
+      names: [],
+      newHigh: [],
+      listed: [],
+    };
+    if (current().length === 0) return none;
     const read = await this.ports.github.outside(run.projectId, run.prNumber);
     if (!live()) return none;
+    // The tools confirmed now, after GitHub answered: one a person unconfirmed meanwhile records
+    // and selects nothing more (what it recorded before stays as history).
+    const names = current();
+    if (names.length === 0) return { ...none, read };
+    // GitHub's severity now, apart from the one recorded at intake: an alert raised to high or
+    // critical calls for its run; the record keeps what was first read.
+    for (const a of read.alerts) {
+      if (confirmedTool(names, [a.tool])) this.severityNow.set(a.url, a.severity);
+    }
     const known = new Map(
       this.db
         .findings({ projectId: run.projectId, prNumber: run.prNumber })
@@ -284,6 +379,15 @@ export class OutsideReview {
               x.state === "dismissed" ||
               (x.state === "addressed" && x.confirmedBy === "alert_fixed"),
           );
+          // Raised by GitHub to high or critical while it was listed as a lower one: open again
+          // on its head, so the late alert run takes it (and a later list reports it again).
+          if (seen.headSha === run.headSha && this.isHighNow(seen) && !isHighAlert(seen)) {
+            this.change(
+              seen,
+              { state: "open", reportedAt: null },
+              (x) => x.state === "listed_for_person" && !claims.has(x.id),
+            );
+          }
           continue;
         }
         if (a.state === "fixed")
@@ -302,9 +406,10 @@ export class OutsideReview {
       recorded.push(f);
       if (isHighAlert(f)) newHigh.push(f);
     }
-    await this.touched(run, live);
+    this.touchInBackground(run, live);
     return {
       read,
+      names,
       newHigh,
       listed: recorded.filter((f) => f.state === "listed_for_person"),
     };
@@ -325,7 +430,7 @@ export class OutsideReview {
       .findings({ projectId, prNumber })
       .filter(
         (f) =>
-          f.source === "outside_review" && f.state === "listed_for_person" && f.reportedAt === null,
+          f.source === "outside_review" && f.state === "listed_for_person" && awaitingReport(f),
       );
   }
 
@@ -357,12 +462,8 @@ export class OutsideReview {
       if (this.compared.has(key)) continue;
       let patch: string | null;
       try {
-        patch = await this.ports.github.comparePatch(
-          run.projectId,
-          f.headSha,
-          run.headSha,
-          f.path as string,
-        );
+        const files = await this.patches(run.projectId, f.headSha, run.headSha);
+        patch = files.get(f.path as string) ?? null;
       } catch (error) {
         // Not compared: tried again on a later pass. This head's own checks and alerts go on.
         if (!live()) return;
@@ -372,17 +473,73 @@ export class OutsideReview {
         continue;
       }
       if (!live()) return;
-      this.compared.add(key);
       const lines = f.lines as { start: number; end: number };
-      if (patch && patchTouches(patch, lines.start, lines.end)) {
-        // Read again first: a person may have confirmed it while GitHub answered.
-        this.change(
-          f,
-          { state: "possibly_addressed", touchedBy: { headSha: run.headSha } },
-          touchable,
-        );
+      if (!patch || !patchTouches(patch, lines.start, lines.end)) {
+        this.compared.add(key);
+        continue;
       }
+      // Read again first: a person may have confirmed it while GitHub answered.
+      const changed = this.change(
+        f,
+        { state: "possibly_addressed", touchedBy: { headSha: run.headSha } },
+        touchable,
+      );
+      // Not changed only because a report on it is still owed or in flight: not counted as
+      // compared, so a pass after the report was delivered touches it (the compare is kept).
+      const current = this.db
+        .findings({ projectId: run.projectId, prNumber: run.prNumber })
+        .find((x) => x.id === f.id);
+      const waitsForReport =
+        !changed &&
+        current?.state === "listed_for_person" &&
+        (awaitingReport(current) || claims.has(current.id));
+      if (!waitsForReport) this.compared.add(key);
     }
+  }
+
+  /**
+   * `touched` without holding the caller: one at a time per pull request and head. A comparison
+   * that hasn't answered when the run ends is asked again by a later pass (nothing is cached
+   * until it answers).
+   */
+  private touchInBackground(run: PrRun, live: () => boolean): void {
+    const key = `${run.projectId}:${run.prNumber}:${run.headSha}`;
+    if (this.touching.has(key)) return;
+    this.touching.add(key);
+    void this.touched(run, live)
+      .catch((error: unknown) =>
+        this.ports.log(`verification: #${run.prNumber}: compare lines: ${String(error)}`),
+      )
+      .finally(() => this.touching.delete(key));
+  }
+
+  /** Whether GitHub's current severity for the alert (else the one recorded) is high or critical. */
+  isHighNow(f: Pick<VerificationFinding, "source" | "severity" | "url">): boolean {
+    const severity =
+      f.url && this.severityNow.has(f.url) ? this.severityNow.get(f.url) : f.severity;
+    return isHighAlert({ source: f.source, severity: severity ?? null });
+  }
+
+  /**
+   * The compare `from...to`, asked of GitHub once per repository and commit pair (a pair's
+   * patches never change), however many findings it is read for. A failed read isn't kept, so a
+   * later pass asks again. The oldest pairs are let go past `MAX_COMPARES`.
+   */
+  private async patches(
+    projectId: string,
+    from: string,
+    to: string,
+  ): Promise<Map<string, string | null>> {
+    const key = `${this.ports.github.repo(projectId).fullName}:${from}...${to}`;
+    const known = this.compares.get(key);
+    if (known) return known;
+    const files = await this.ports.github.compare(projectId, from, to);
+    this.compares.set(key, files);
+    for (const old of this.compares.keys()) {
+      if (this.compares.size <= MAX_COMPARES) break;
+      this.compares.delete(old);
+    }
+    return files;
   }
 
   /** Findings no round or run will carry (a late high alert with no alert run): listed for a person. */

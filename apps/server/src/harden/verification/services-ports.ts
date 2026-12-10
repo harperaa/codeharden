@@ -215,7 +215,7 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         return open.length > 0;
       },
       outside: (projectId, number) => readOutside(run, repo(projectId), number),
-      comparePatch: async (projectId, from, to, path) => {
+      compare: async (projectId, from, to) => {
         const { owner, repo: name } = repo(projectId);
         const cmp = await run(
           async (o) =>
@@ -227,7 +227,7 @@ export function servicesPorts(s: AppServices): VerificationPorts {
               })
             ).data,
         );
-        return cmp.files?.find((f) => f.filename === path)?.patch ?? null;
+        return new Map((cmp.files ?? []).map((f) => [f.filename, f.patch ?? null]));
       },
     },
     sessions: {

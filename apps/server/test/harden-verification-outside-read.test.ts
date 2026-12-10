@@ -74,7 +74,11 @@ describe("reading review threads", () => {
 
   it("fails visibly instead of reading part of a pull request with too many threads", async () => {
     const g = github({ pages: (after) => page([thread(1)], `${after ?? ""}x`) });
-    await expect(readOutside(g.run, REPO, 7)).rejects.toThrow(/review threads/);
+    const read = await readOutside(g.run, REPO, 7);
+    expect(read.comments).toEqual([]);
+    expect(read.unread).toEqual([
+      { source: "review_threads", error: expect.stringMatching(/review threads/) },
+    ]);
     expect(g.cursors).toHaveLength(MAX_THREAD_PAGES);
   });
 });
@@ -100,11 +104,15 @@ describe("reading code scanning alerts", () => {
     expect((await readOutside(absent.run, REPO, 7)).alerts).toEqual([]);
   });
 
-  it("rethrows any other 403, so a refused read is never taken for no alerts", async () => {
+  it("names any other 403 as unread, so a refused read is never taken for no alerts", async () => {
     const g = github({
       pages: () => page([], null),
       alerts: () => Promise.reject(refused(403, "Resource not accessible by integration")),
     });
-    await expect(readOutside(g.run, REPO, 7)).rejects.toThrow(/not accessible/);
+    const read = await readOutside(g.run, REPO, 7);
+    expect(read.alerts).toEqual([]);
+    expect(read.unread).toEqual([
+      { source: "code_scanning", error: expect.stringMatching(/not accessible/) },
+    ]);
   });
 });

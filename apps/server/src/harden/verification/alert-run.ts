@@ -3,7 +3,7 @@ import { errorMessage } from "../../services/errors";
 import type { ActiveRun } from "./active-run";
 import type { Admission } from "./admission";
 import { ownershipOf } from "./facts";
-import { confirmedTool, isHighAlert, type OutsideReview } from "./outside-review";
+import { carriedByRounds, confirmedTool, type OutsideReview } from "./outside-review";
 import type { VerificationPorts } from "./ports";
 import { lateFindingsReport } from "./prompts";
 import type { PrRun, VerificationRecordDb } from "./record-db";
@@ -46,12 +46,20 @@ export async function afterRunPass(
   if (!last || last.state === "running" || c.active.has(last.id)) return;
   if (tools.length > 0) {
     // A finding on an older commit, or on a run that ended, is recorded listed for a person.
-    await c.outside.sync(last, tools, true, c.live);
+    // Each source is read on its own: alerts still start their run when the threads can't be read.
+    // The confirmed list is read again after GitHub answers, before anything is recorded or
+    // selected: a tool a person unconfirmed meanwhile takes in nothing more.
+    const { read, names } = await c.outside.sync(last, () => c.tools(project.id), true, c.live);
     if (!c.live()) return;
+    for (const u of read.unread) {
+      c.ports.log(`verification: #${number}: ${u.source} couldn't be read: ${u.error}`);
+    }
     // High alerts the ended run's head still owes a run, from the record: by head, so one first
     // seen under an earlier run on this head (and reopened) counts; one first seen on an older
     // head stays report-only. Only a tool still confirmed starts one (an unconfirmed tool's
-    // findings stay as history).
+    // findings stay as history). One a dispatched fix round carried (the round records say so) is
+    // the round's, not late: it is never listed or reported as if no round had started for it.
+    const carried = carriedByRounds(c.db, project.id, number);
     const pending = c.db
       .findings({ projectId: project.id, prNumber: number })
       .filter(
@@ -59,8 +67,9 @@ export async function afterRunPass(
           f.source === "outside_review" &&
           f.headSha === last.headSha &&
           f.state === "open" &&
-          isHighAlert(f) &&
-          confirmedTool(tools, [f.tool]) !== null,
+          !carried.has(f.id) &&
+          c.outside.isHighNow(f) &&
+          confirmedTool(names, [f.tool]) !== null,
       );
     const decision =
       pending.length > 0 ? await alertRun(c, project, number, last, pending) : "none";
@@ -106,7 +115,13 @@ async function alertRun(
     const tools = c.tools(project.id);
     return c.db
       .findings({ projectId: project.id, prNumber: number })
-      .some((f) => ids.has(f.id) && f.state === "open" && confirmedTool(tools, [f.tool]) !== null);
+      .some(
+        (f) =>
+          ids.has(f.id) &&
+          f.state === "open" &&
+          c.outside.isHighNow(f) &&
+          confirmedTool(tools, [f.tool]) !== null,
+      );
   };
   // An outside pull request is only ever reviewed read-only, in a sandbox, on request: an alert
   // never starts an ordinary run on it.
@@ -117,6 +132,11 @@ async function alertRun(
     const own = await ownershipOf(c.ports, project, read);
     if (!own.owned) return "no_run";
     if (!c.live()) return "retry";
+    // The alerts are read from GitHub again just before a passed run is superseded: one fixed,
+    // dismissed or lowered meanwhile no longer calls for a run. Not read: they wait for a retry.
+    const fresh = await c.outside.sync(last, c.tools(project.id), true, c.live);
+    if (!c.live()) return "retry";
+    if (fresh.read.unread.some((u) => u.source === "code_scanning")) return "retry";
     const admitted = await c.admission.admit(project, read, {
       trigger: "alert",
       requestedBy: { kind: "mode" },
@@ -125,7 +145,9 @@ async function alertRun(
       owner: own.session,
       stillDue,
     });
-    return admitted.kind === "not_started" ? "retry" : "started";
+    if (admitted.kind !== "not_started") return "started";
+    // Closed or merged meanwhile: no run will start, so the alerts go to a person.
+    return admitted.closed ? "no_run" : "retry";
   } catch (error) {
     c.ports.log(`verification: #${number}: start an alert run: ${errorMessage(error)}`);
     return "retry";

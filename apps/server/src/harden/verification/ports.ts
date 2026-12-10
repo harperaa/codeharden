@@ -5,6 +5,7 @@ import type {
   Project,
   ProtectedAreas,
   Session,
+  VerificationOutsideSource,
 } from "@codeden/contracts";
 import type { Commenter, FactoryPr, PrEvidence } from "../../services/factory/github-port";
 import type { HeadChecks } from "./ci";
@@ -65,11 +66,15 @@ export interface VerificationGithub {
   /**
    * What outside review tools said on the pull request (§3.3, "Findings"): its review comments
    * with their thread's resolution, and the code scanning alerts for its ref (none when code
-   * scanning is off). Phase 2b.
+   * scanning is off). Each source is read on its own: one that fails is named in `unread`, and
+   * the other is still returned. Phase 2b.
    */
   outside(projectId: string, number: number): Promise<OutsideRead>;
-  /** A file's patch in the compare `from...to`; null when the file isn't in it. */
-  comparePatch(projectId: string, from: string, to: string, path: string): Promise<string | null>;
+  /**
+   * The compare `from...to` (one request): each file's patch by its path, null for a file GitHub
+   * gives no patch for. A file not in the map isn't in the compare.
+   */
+  compare(projectId: string, from: string, to: string): Promise<Map<string, string | null>>;
 }
 
 /** An outside tool's review comment on a line of the pull request. */
@@ -103,8 +108,12 @@ export interface OutsideAlert {
 }
 
 export interface OutsideRead {
+  /** Empty when the review threads couldn't be read (see `unread`). */
   comments: OutsideComment[];
+  /** Empty when the code scanning alerts couldn't be read (see `unread`). */
   alerts: OutsideAlert[];
+  /** The sources that couldn't be read, with GitHub's error: never taken for "nothing there". */
+  unread: Array<{ source: VerificationOutsideSource; error: string }>;
 }
 
 export interface MergedPr {

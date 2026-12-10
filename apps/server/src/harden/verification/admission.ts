@@ -25,7 +25,15 @@ export type AdmitOptions = Pick<PrRun, "trigger" | "requestedBy" | "previousRunI
 
 export type AdmitResult =
   | { kind: "started" | "joined"; run: PrRun }
-  | { kind: "not_started"; why: string };
+  /** `closed`: the pull request closed or merged meanwhile, so no run will ever start for it. */
+  | { kind: "not_started"; why: string; closed?: true };
+
+const CLOSED: AdmitResult = {
+  kind: "not_started",
+  why: "the pull request closed or merged",
+  closed: true,
+};
+const isClosed = (state: string) => state === "closed" || state === "merged";
 
 /**
  * The one place a run starts (`docs/codeharden-verification-design.md` §3.1, "One run per
@@ -116,6 +124,8 @@ export class Admission {
     // new record may be starting, and details of a newer head mustn't be recorded for this one.
     if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };
     if (this.resetting) return { kind: "not_started", why: "a new record is being started" };
+    // Closed or merged while it was read: no run starts on it, an alert run included.
+    if (isClosed(pr.ref.state)) return CLOSED;
     if (pr.headSha !== head) {
       return { kind: "not_started", why: "a new head was pushed while it was being read" };
     }
@@ -136,6 +146,20 @@ export class Admission {
     // GitHub answered: a run nothing calls for doesn't supersede a pass.
     if (o.stillDue && !o.stillDue()) {
       return { kind: "not_started", why: "no alert it was asked for still calls for a run" };
+    }
+    // The final guard: an alert run supersedes a passed run, so the pull request is read once more
+    // after every wait above. Closed or merged meanwhile, nothing starts; a new head, not now.
+    if (o.trigger === "alert") {
+      const now = await ports.github.read(project.id, read.number);
+      if (isClosed(now.state)) return CLOSED;
+      if (now.headSha !== head) {
+        return { kind: "not_started", why: "a new head was pushed while it was being read" };
+      }
+      if (this.resetting) return { kind: "not_started", why: "a new record is being started" };
+      if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };
+      if (!stillAfter() || (o.stillDue && !o.stillDue())) {
+        return { kind: "not_started", why: "no alert it was asked for still calls for a run" };
+      }
     }
     const run = recorder.startRun({
       projectId: project.id,

@@ -47,11 +47,20 @@ export class Recorder {
   }
 
   /** A pull request's run, or a preflight (`trigger: preflight`, no pull request or head). */
-  startRun<R extends Omit<VerificationRun, "state" | "finishedAt" | "startedAt" | "id">>(
+  startRun<
+    R extends Omit<VerificationRun, "state" | "finishedAt" | "startedAt" | "id" | "outsideUnread">,
+  >(
     run: R,
-  ): R & { id: string; state: "running"; startedAt: string; finishedAt: null } {
+  ): R & {
+    id: string;
+    state: "running";
+    startedAt: string;
+    finishedAt: null;
+    outsideUnread: VerificationRun["outsideUnread"];
+  } {
     const started = {
       ...run,
+      outsideUnread: [],
       id: randomUUID(),
       state: "running" as const,
       startedAt: this.at(),
@@ -69,7 +78,7 @@ export class Recorder {
   finishRun<R extends VerificationRun>(
     run: R,
     state: VerificationRunFinished["state"],
-    extra: Partial<Pick<VerificationRun, "cause" | "changeKey">> = {},
+    extra: Partial<Pick<VerificationRun, "cause" | "changeKey" | "outsideUnread">> = {},
   ): R & { state: VerificationRunFinished["state"]; finishedAt: string } {
     const finished = { ...run, ...extra, state, finishedAt: this.at() };
     this.db.append({
