@@ -30,9 +30,10 @@
  *
  * A carriage return on its own is refused for every shell. Where PowerShell or cmd may run the
  * command (`powershell`, `any`), these are refused too (`windowsShellsDenial`): `<#` and `--%`,
- * typographic quotes, `\"` anywhere, and two or more `%`. So is any of `& | < > ^ % !` inside quotes, as the
- * allowlist or PowerShell reads them: the program may be a `.cmd` or `.bat` file, or a shim for
- * one, whatever its name.
+ * typographic quotes, `\"` anywhere, and two or more `%` or `!`. So is any of `& | < > ^ % !`
+ * inside quotes, as the allowlist or PowerShell reads them (the program may be a `.cmd` or `.bat`
+ * file, or a shim for one, whatever its name), and, outside quotes, a `\` before whitespace, a
+ * quote or the end of the line, which bash reads as an escape and PowerShell and cmd don't.
  *
  * The checks after the split (redirects, parentheses and braces, variables) read quotes as
  * `unquoted` and `parseShellWords` (`./shell-words`) do: bash's way. So a command is refused when
@@ -86,6 +87,10 @@ const STAND_INS = new Map([";", "&", "|", "<", ">"].map((op, k) => [op, char(0xe
 const BACK = new Map([...STAND_INS].map(([op, sub]) => [sub, op]));
 
 const holdsAny = (text: string, chars: readonly string[]) => chars.some((c) => text.includes(c));
+
+/** Whether `c` (the character after a `\`) is whitespace, a quote, a line break or nothing. */
+const endsWord = (c: string | undefined) =>
+  c === undefined || /\s/.test(c) || c === '"' || c === "'" || LINE_BREAKS.includes(c);
 
 /** For each character of a command, whether it is inside quotes (the quotes included). */
 type Coverage = boolean[];
@@ -222,8 +227,9 @@ function differs(shell: ReadOnlyShell, name: string, c: string): string {
 
 /**
  * Why a command is refused where PowerShell or cmd may run it, before any split: syntax that
- * changes how PowerShell reads the rest, typographic quotes, `\"` (PowerShell doesn't take `\` as an escape, so the quote
- * ends or starts a string there), and a pair of `%` (cmd expands `%NAME%` before reading).
+ * changes how PowerShell reads the rest, typographic quotes, `\"` (PowerShell doesn't take `\`
+ * as an escape, so the quote ends or starts a string there), and a pair of `%` or `!` (cmd
+ * expands `%NAME%` before reading, and `!NAME!` too where delayed expansion is on).
  */
 function windowsShellsDenial(command: string): string | undefined {
   if (POWERSHELL_MODES.test(command)) {
@@ -237,6 +243,9 @@ function windowsShellsDenial(command: string): string | undefined {
   }
   if ((command.match(/%/g)?.length ?? 0) >= 2) {
     return "cmd expands %NAME% before it reads a command, so two % signs are not allowed in a read-only session";
+  }
+  if ((command.match(/!/g)?.length ?? 0) >= 2) {
+    return "cmd may expand !NAME! before it runs a command, so two ! signs are not allowed in a read-only session";
   }
   return undefined;
 }
@@ -270,6 +279,11 @@ export function hardenReadOnlySplit(
       // Where PowerShell's reading can't be made, any character may be inside its quotes.
       if (CMD_META.has(c) && (allowlist.inside[i] || !ps || ps[i])) {
         return `a .cmd or .bat program gets a quoted ${c} from PowerShell or cmd without its quotes, so it is not allowed in a read-only session; leave &, |, <, >, ^, % and ! out of quoted arguments here`;
+      }
+      // The later checks read `\` before a space or a quote bash's way, as part of the word;
+      // PowerShell and cmd read it as an ordinary character. A Windows path (`C:\x\y`) passes.
+      if (c === "\\" && endsWord(command[i + 1]) && !(allowlist.inside[i] && ps?.[i])) {
+        return "PowerShell and cmd don't read \\ as an escape, so \\ before a space, a quote or the end of the line is not allowed outside quotes in a read-only session; quote the argument instead";
       }
     }
   }

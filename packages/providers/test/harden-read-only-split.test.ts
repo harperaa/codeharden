@@ -106,6 +106,11 @@ const READS: [string, string, string, string][] = [
   [`git log --format="%h|%an|%s" -n 5`, "A", "R", "R"],
   [`git log --grep="feat|fix" -E --oneline`, "A", "R", "R"],
   [`git log --grep="fix(ci)" --oneline`, "A", "A", "A"],
+  // Windows paths: a `\` inside a word, or before a quote inside quotes, is no escape anywhere.
+  [`cat C:\\x\\y.txt`, "A", "A", "A"],
+  [`rg foo C:\\src\\app`, "A", "A", "A"],
+  [`rg foo "C:\\Program Files\\app"`, "A", "A", "A"],
+  [`git log --oneline -- src\\a.ts`, "A", "A", "A"],
 ];
 
 describe("read commands with operators, brackets and escapes inside quotes", () => {
@@ -207,6 +212,15 @@ const SHAPES: [string, string, string, string][] = [
   [`gh api x "!A!"`, "A", "R", "R"],
   [`gh api x ^"a | rm y"`, "A", "R", "R"],
   [`rg 'a(b' src`, "A", "A", "R"],
+  [`gh api x !A! y`, "A", "R", "R"],
+  [`gh api x !A:b=c!`, "A", "R", "R"],
+  // bash reads `\` before a space or a quote as an escape; PowerShell and cmd don't.
+  [`rg x\\ --pre=rm .`, "A", "R", "R"],
+  [`sort x\\ -o\\ out.txt`, "A", "R", "R"],
+  [`rg a\\'b' --pre=rm 'c\\'`, "-", "R", "R"],
+  [`rg a\\"b" src`, "-", "R", "R"],
+  [`rg x\\\ty src`, "-", "R", "R"],
+  [`rg x src\\`, "-", "R", "R"],
 ];
 
 describe("what a shell would run or write is still split or refused", () => {
@@ -243,6 +257,10 @@ describe("what a shell would run or write is still split or refused", () => {
     expect(readOnlyCommandDenial(`rg --% "a; b" src`, { shell: "powershell" })).toMatch(
       /block comments/,
     );
+    expect(readOnlyCommandDenial(`rg x\\ --pre=rm .`, { shell: "powershell" })).toMatch(
+      /^PowerShell and cmd don't read \\ as an escape, so \\ before a space, a quote or the end of the line is not allowed outside quotes/,
+    );
+    expect(readOnlyCommandDenial(`gh api x !A! y`, { shell: "any" })).toMatch(/!NAME!/);
   });
 });
 
@@ -381,6 +399,9 @@ const PIECES = [
   `x`,
   `"a; b"`,
   `"(a)"`,
+  `x\\ y`,
+  `C:\\x\\y`,
+  `!x!`,
   `"|"`,
   `'|'`,
 ];
@@ -451,7 +472,7 @@ describe("generated commands", () => {
             const reason = readOnlyCommandDenial(line, { shell, allowChecks: true });
             if (reason !== undefined) {
               expect(reason, `${shell}: ${line}`).toMatch(
-                /may read the quotes around|block comments|carriage return|typographic|doesn't read \\|%NAME%|\.cmd or \.bat/,
+                /may read the quotes around|block comments|carriage return|typographic|doesn't read \\|don't read \\|%NAME%|!NAME!|\.cmd or \.bat/,
               );
             }
           }
