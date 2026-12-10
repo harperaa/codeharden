@@ -28,9 +28,20 @@ const BOOT = RUNNER_STARTED_AT - 7 * 24 * 60 * MINUTE;
 const HOUR_BEFORE = RUNNER_STARTED_AT - 60 * MINUTE;
 const AFTER = RUNNER_STARTED_AT + MINUTE;
 
+/** This process (the runner) in a fixture row: `fx` turns it into `process.pid`. */
+const RUNNER = -1;
+/**
+ * A fixture pid as it goes into the table. Each one lands above every real pid (Linux stops at
+ * 2^22, macOS at 99999) and never on a multiple of 4 (Windows' pids), so the test worker's own pid
+ * can't collide with a fixture row or parent. Order and parent links are kept; 0 (no parent) and
+ * 1 (init, launchd) stay as they are, which the worker's pid never is.
+ */
+const fx = (pid: number) =>
+  pid === RUNNER ? process.pid : pid <= 1 ? pid : 2 ** 23 + 4 * pid + 1;
+
 const row = (pid: number, ppid: number, extra: Partial<ProcessRow>): ProcessRow => ({
-  pid,
-  ppid,
+  pid: fx(pid),
+  ppid: fx(ppid),
   exe: null,
   commandLine: null,
   cwd: null,
@@ -43,14 +54,14 @@ const slashed = (path: string) => path.replace(/\\/g, "/");
 
 /** A dev server an agent of this runner started in the worktree: always ended. */
 const agentsDevServer = (wt: string): ProcessRow[] => [
-  row(3001, process.pid, { commandLine: "/bin/bash -c npm run dev", cwd: wt, startedAt: AFTER }),
+  row(3001, RUNNER, { commandLine: "/bin/bash -c npm run dev", cwd: wt, startedAt: AFTER }),
   row(3002, 3001, {
     commandLine: `node ${slashed(wt)}/node_modules/.bin/vite`,
     cwd: wt,
     startedAt: AFTER + 1_000,
   }),
 ];
-const AGENTS = [3001, 3002];
+const AGENTS = [3001, 3002].map(fx);
 
 /**
  * An app an agent opened on the worktree from its shell (a terminal, an editor), with a shell a
@@ -59,7 +70,7 @@ const AGENTS = [3001, 3002];
  * person's: none of it is ended.
  */
 const inAgentOpenedApp = (wt: string, app: Partial<ProcessRow>): ProcessRow[] => [
-  row(3010, process.pid, { commandLine: "/bin/sh -c open .", cwd: wt, startedAt: AFTER }),
+  row(3010, RUNNER, { commandLine: "/bin/sh -c open .", cwd: wt, startedAt: AFTER }),
   row(3011, 3010, { cwd: wt, startedAt: AFTER, ...app }),
   row(3012, 3011, { commandLine: "/bin/bash", cwd: wt, startedAt: AFTER + MINUTE }),
   row(3013, 3012, {
@@ -90,13 +101,13 @@ function linux(wt: string, hidden = false): ProcessRow[] {
     row(1, 0, { exe: "/usr/lib/systemd/systemd", commandLine: "/sbin/init", startedAt: BOOT }),
     row(600, 1, { exe: sshd, commandLine: "sshd: /usr/sbin/sshd -D [listener]", startedAt: BOOT }),
     // CodeDen, started from one SSH session.
-    ...session(618, "pts/1", HOUR_BEFORE).map((r) => (r.pid === 620 ? { ...r, cwd: null } : r)),
+    ...session(618, "pts/1", HOUR_BEFORE).map((r) => (r.pid === fx(620) ? { ...r, cwd: null } : r)),
     row(47000, 620, {
       exe: "/usr/bin/node",
       commandLine: "node /usr/lib/node_modules/codeden/dist/cli.js",
       startedAt: RUNNER_STARTED_AT - 1_000,
     }),
-    row(process.pid, 47000, { exe: "/usr/bin/node", startedAt: RUNNER_STARTED_AT }),
+    row(RUNNER, 47000, { exe: "/usr/bin/node", startedAt: RUNNER_STARTED_AT }),
     // The person's own SSH sessions, cd'd into the worktree.
     ...session(610, "pts/0", HOUR_BEFORE),
     server(613, 612, HOUR_BEFORE),
@@ -119,7 +130,7 @@ function linux(wt: string, hidden = false): ProcessRow[] {
     ...inAgentOpenedApp(wt, { exe: "/usr/bin/xterm", commandLine: "xterm" }),
     ...agentsDevServer(wt),
   ];
-  const root = new Set([1, 600, 610, 618, 630]);
+  const root = new Set([1, 600, 610, 618, 630].map(fx));
   return hidden ? rows.filter((r) => !root.has(r.pid)) : rows;
 }
 
@@ -139,7 +150,7 @@ function container(wt: string): ProcessRow[] {
       commandLine: "node /usr/local/lib/node_modules/codeden/dist/cli.js",
       startedAt: RUNNER_STARTED_AT - 1_000,
     }),
-    row(process.pid, 47000, { exe: "/usr/local/bin/node", startedAt: RUNNER_STARTED_AT }),
+    row(RUNNER, 47000, { exe: "/usr/local/bin/node", startedAt: RUNNER_STARTED_AT }),
     // `docker exec -it dev bash`, then `cd` into the worktree and `node server.js`.
     row(30, 0, { exe: "/usr/bin/bash", commandLine: "bash", cwd: wt, startedAt: HOUR_BEFORE }),
     row(31, 30, {
@@ -187,7 +198,7 @@ function mac(wt: string): ProcessRow[] {
       commandLine: "/Applications/CodeDen.app/Contents/MacOS/CodeDen",
       startedAt: RUNNER_STARTED_AT - 1_000,
     }),
-    row(process.pid, 47000, { commandLine: "node runner.js", startedAt: RUNNER_STARTED_AT }),
+    row(RUNNER, 47000, { commandLine: "node runner.js", startedAt: RUNNER_STARTED_AT }),
     row(1000, 1, { commandLine: VS_CODE, startedAt: HOUR_BEFORE }),
     row(1001, 1000, { commandLine: `${helper} --type=utility`, startedAt: HOUR_BEFORE }),
     row(1002, 1001, { commandLine: "/bin/zsh -il", cwd: wt, startedAt: HOUR_BEFORE }),
@@ -289,11 +300,13 @@ describe("a session stopping on Linux (#109)", () => {
   }
 
   it("ends what its agent started, seen before it stopped, never a person's", async () => {
-    expect(await stop([3101, 3102])).toEqual([...AGENTS, 3101, 3102]);
+    const orphans = [3101, 3102].map(fx);
+    expect(await stop(orphans)).toEqual([...AGENTS, ...orphans]);
     // A parent missing from the table is one the runner can't see, not one that exited.
     expect(await stop([])).toEqual(AGENTS);
     // What runs in an app the agent opened stays, also when it was seen as the agent's.
-    expect(await stop([3010, 3011, 3012, 3013, 3101, 3102])).toEqual([...AGENTS, 3101, 3102]);
+    const inApp = [3010, 3011, 3012, 3013].map(fx);
+    expect(await stop([...inApp, ...orphans])).toEqual([...AGENTS, ...orphans]);
   });
 });
 
