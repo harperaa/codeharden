@@ -48,6 +48,8 @@ export interface PreflightContext {
   ports: VerificationPorts;
   db: VerificationRecordDb;
   modeActive(projectId: string): boolean;
+  /** False once the record this call began on was replaced (a new record started, or starting). */
+  live?: () => boolean;
 }
 
 /** A failure of a port: whose it was decides the cause recorded. */
@@ -78,6 +80,7 @@ export async function runPreflight(
   input: PreflightRequest,
 ): Promise<PreflightResult> {
   const { ports } = c;
+  const live = c.live ?? (() => true);
   const session = ports.sessions.get(sessionId);
   const projectId = session?.projectId;
   if (!session || !projectId || !session.branch || input.draft) return OPEN;
@@ -120,6 +123,9 @@ export async function runPreflight(
     const baseSha = await viaRunner(ports.sessions.remoteCommit(session, `origin/${base}`));
     if (!baseSha) throw new PortError("github_error", `origin/${base} can't be read`);
     const diff = await viaRunner(ports.sessions.diffToWorkingTree(session, `origin/${base}`));
+    // The record changed while the runner answered: nothing of this call is looked up in the new
+    // one or written there, and the pull request opens as usual.
+    if (!live()) return OPEN;
     const body = input.body ?? "";
     const key = changeKey({
       entries: changeEntries(diff.diff),
@@ -158,6 +164,7 @@ export async function runPreflight(
     return { answer: refusal(failures) };
   } catch (error) {
     const port = error instanceof PortError ? error : new PortError("github_error", String(error));
+    if (!live()) return OPEN;
     try {
       // Its own error: recorded as a run that ended `error` with the cause, no checks.
       recorder.finishRun(start(null), "error", { cause: port.reason });

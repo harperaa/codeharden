@@ -114,10 +114,12 @@ const settled = (f: VerificationFinding) => f.state === "addressed" || f.state =
 
 /**
  * Whether a later head's change to its lines may make it `possibly_addressed`. One listed for a
- * person waits until a report naming it went out: being touched must not take it out of the report.
+ * person waits until a report naming it was delivered (a claim still in flight isn't delivery):
+ * being touched must not take it out of the report.
  */
 const touchable = (f: VerificationFinding) =>
-  f.state === "open" || (f.state === "listed_for_person" && f.reportedAt !== null);
+  f.state === "open" ||
+  (f.state === "listed_for_person" && f.reportedAt !== null && !claims.has(f.id));
 
 type FindingPatch = Partial<
   Pick<
@@ -353,12 +355,22 @@ export class OutsideReview {
     for (const f of open) {
       const key = `${f.id}:${run.headSha}`;
       if (this.compared.has(key)) continue;
-      const patch = await this.ports.github.comparePatch(
-        run.projectId,
-        f.headSha,
-        run.headSha,
-        f.path as string,
-      );
+      let patch: string | null;
+      try {
+        patch = await this.ports.github.comparePatch(
+          run.projectId,
+          f.headSha,
+          run.headSha,
+          f.path as string,
+        );
+      } catch (error) {
+        // Not compared: tried again on a later pass. This head's own checks and alerts go on.
+        if (!live()) return;
+        this.ports.log(
+          `verification: #${run.prNumber}: compare a finding's lines: ${String(error)}`,
+        );
+        continue;
+      }
       if (!live()) return;
       this.compared.add(key);
       const lines = f.lines as { start: number; end: number };

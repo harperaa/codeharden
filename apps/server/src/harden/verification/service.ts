@@ -229,6 +229,7 @@ export class VerificationService {
           admission: this.admission,
           active: this.active,
           live: () => this.generation === generation && this.resetting === null,
+          tools: (id: string) => this.settings.project(id).outsideReviewers.names,
         };
         await afterRunPass(ctx, project, pr.number, tools).catch((error: unknown) =>
           this.ports.log(`verification: #${pr.number}: outside review: ${errorMessage(error)}`),
@@ -239,8 +240,15 @@ export class VerificationService {
 
   /** Call site 7: stage 0 before `create_pull_request` opens anything (`preflight.ts`). */
   preflight(sessionId: string, input: PreflightRequest): Promise<PreflightResult> {
+    // Asked after every wait: a new record started meanwhile gets nothing of this preflight.
+    const generation = this.generation;
     return runPreflight(
-      { ports: this.ports, db: this.db, modeActive: (id) => this.modeActive(id) },
+      {
+        ports: this.ports,
+        db: this.db,
+        modeActive: (id) => this.modeActive(id),
+        live: () => this.generation === generation && this.resetting === null,
+      },
       sessionId,
       input,
     );

@@ -129,13 +129,29 @@ describe("outside review tools", () => {
     expect(round?.payload).toMatchObject({ findings: [outside()[0]?.id] });
   });
 
-  it("waits for a confirmed tool's check run within waitForReviewMinutes, then goes on", async () => {
-    const codeql = (status: string) => ({
-      name: "CodeQL",
-      status,
-      conclusion: status === "completed" ? "neutral" : null,
-      app: "github-advanced-security",
-    });
+  const codeql = (status: string) => ({
+    name: "CodeQL",
+    status,
+    conclusion: status === "completed" ? "neutral" : null,
+    app: "github-advanced-security",
+  });
+
+  it("starts the round as soon as the confirmed tool's check run completes", async () => {
+    env.service.setOutsideReviewers("p1", ["CodeQL"]);
+    env.state.checks.set(SHA_A, { ...failing(), runs: [...failing().runs, codeql("in_progress")] });
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(runs().at(-1)?.state).toBe("running");
+    expect(env.service.db.records({ kinds: ["fix.started"] })).toEqual([]);
+    // Completed, with the clock where it was: the round starts without waiting for the limit.
+    env.state.checks.set(SHA_A, { ...failing(), runs: [...failing().runs, codeql("completed")] });
+    await env.settle();
+    expect(runs().at(-1)?.state).toBe("failed");
+    expect(env.service.db.records({ kinds: ["fix.started"] })).toHaveLength(1);
+  });
+
+  it("goes on at waitForReviewMinutes when the confirmed tool's check run never completes", async () => {
     env.state.checks.set(SHA_A, { ...failing(), runs: [...failing().runs, codeql("in_progress")] });
     await start();
     await env.service.submitReview(env.reviewer(), APPROVE);
@@ -268,7 +284,7 @@ describe("outside review tools", () => {
     expect(env.state.pm.slice(before).filter((m) => m.text.includes(TOOL))).toHaveLength(1);
   });
 
-  it("reports findings a failed comparison or PM message left out on a later pass, once", async () => {
+  it("reports findings despite a failed comparison, and those a PM message left out later, once", async () => {
     await start();
     env.state.pr.headSha = SHA_B;
     await start();
@@ -280,26 +296,85 @@ describe("outside review tools", () => {
     env.state.outside.comments = [first];
     await env.settle();
     const before = env.state.pm.length;
-    // A second one is recorded, then the comparison of the first one's lines throws: the pass
-    // ends there.
+    // A second one is recorded while the comparison of the first one's lines throws: that
+    // comparison waits for a later pass, and the report still goes out.
     const second = comment({ commit: SHA_A, startLine: 8, line: 9, url: "u:second" });
     env.state.outside.comments = [first, second];
     env.state.failCompare = true;
     await env.settle();
-    const secondNow = () => outside().find((f) => f.url === "u:second");
-    expect(secondNow()).toMatchObject({ state: "listed_for_person", reportedAt: null });
-    expect(env.state.pm.slice(before)).toEqual([]);
-    // The PM can't be reached: given back for the next pass.
+    const byUrl = (url: string) => outside().find((f) => f.url === url);
+    expect(byUrl("u:second")?.reportedAt).not.toBeNull();
+    expect(env.state.pm.slice(before)).toHaveLength(1);
+    expect(env.state.pm.slice(before)[0]?.text).toContain(`${TOOL}: src/a.ts:8`);
+    // A third one while the PM can't be reached: given back for the next pass.
+    const third = comment({ commit: SHA_A, startLine: 20, line: 21, url: "u:third" });
+    env.state.outside.comments = [first, second, third];
     env.state.failCompare = false;
     env.state.failPm = true;
     await env.settle();
-    expect(secondNow()).toMatchObject({ reportedAt: null });
+    expect(byUrl("u:third")).toMatchObject({ state: "listed_for_person", reportedAt: null });
     env.state.failPm = false;
     await env.settle();
-    expect(env.state.pm.slice(before)).toHaveLength(1);
-    expect(env.state.pm.slice(before)[0]?.text).toContain(`${TOOL}: src/a.ts:8`);
+    expect(env.state.pm.slice(before)).toHaveLength(2);
+    expect(env.state.pm.slice(before)[1]?.text).toContain(`${TOOL}: src/a.ts:20`);
     await env.settle();
-    expect(env.state.pm.slice(before)).toHaveLength(1);
+    expect(env.state.pm.slice(before)).toHaveLength(2);
+  });
+
+  it("finishes a run on its own head when comparing an older finding's lines fails", async () => {
+    env.state.outside.comments = [comment()];
+    await start();
+    env.state.pr.headSha = SHA_B;
+    env.state.failCompare = true;
+    const compares = env.state.compares;
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    env.minutes(11);
+    await env.settle(3);
+    expect(env.state.compares).toBeGreaterThan(compares);
+    expect(runs().at(-1)).toMatchObject({ headSha: SHA_B, state: "passed" });
+    // The comparison is tried again once GitHub answers.
+    env.state.failCompare = false;
+    env.state.patches.set(`${SHA_A}...${SHA_B}:src/a.ts`, "@@ -3,2 +3,2 @@\n-a\n-b\n+c\n+d");
+    await env.settle();
+    expect(outside()).toMatchObject([
+      { state: "possibly_addressed", touchedBy: { headSha: SHA_B } },
+    ]);
+  });
+
+  it("doesn't touch a finding while its report is in flight, so a failed send is told again", async () => {
+    await start();
+    env.state.pr.headSha = SHA_B;
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(runs().at(-1)?.state).toBe("passed");
+    env.state.patches.set(`${SHA_A}...${SHA_B}:src/a.ts`, "@@ -3,2 +3,2 @@\n-a\n-b\n+c\n+d");
+    let release = () => {};
+    env.state.pmHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    env.state.outside.comments = [comment({ commit: SHA_A })];
+    const calls = env.state.pmCalls;
+    const tickA = env.service.tick();
+    for (let i = 0; i < 50 && env.state.pmCalls === calls; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    // The report is claimed and waiting on the PM; another pass compares the lines meanwhile.
+    expect(outside()[0]?.reportedAt).not.toBeNull();
+    env.state.failPm = true;
+    await env.service.tick();
+    release();
+    await tickA;
+    expect(outside()).toMatchObject([{ state: "listed_for_person", reportedAt: null }]);
+    env.state.failPm = false;
+    env.state.pmHold = null;
+    const before = env.state.pm.length;
+    await env.settle(2);
+    expect(
+      env.state.pm.slice(before).filter((m) => m.text.includes(`${TOOL}: src/a.ts:3`)),
+    ).toHaveLength(1);
+    expect(outside()).toMatchObject([{ state: "possibly_addressed" }]);
   });
 
   it("gives back only the claim a report made, not a later pass's", async () => {
@@ -532,6 +607,36 @@ describe("a high alert", () => {
     expect(told).toHaveLength(1);
     await env.settle();
     expect(env.state.pm.slice(before)).toHaveLength(1);
+  });
+
+  it("starts no alert run for an alert a person confirmed while ownership was being read", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(runs()).toHaveLength(1);
+    // Recorded open on the passed head while GitHub can't be read for the run.
+    env.state.outside.alerts = [alert()];
+    env.state.failRead = true;
+    await env.settle();
+    expect(outside()).toMatchObject([{ state: "open" }]);
+    env.state.failRead = false;
+    let release = () => {};
+    env.state.viewerHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls = env.state.viewerCalls;
+    const tick = env.service.tick();
+    for (let i = 0; i < 50 && env.state.viewerCalls === calls; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(env.state.viewerCalls).toBe(calls + 1);
+    env.service.confirmFinding(outside()[0]?.id ?? "");
+    env.state.viewerHold = null;
+    release();
+    await tick;
+    expect(runs()).toHaveLength(1);
+    expect(runs()[0]?.state).toBe("passed");
+    expect(env.state.posted.at(-1)?.state).toBe("success");
   });
 
   it("starts an alert run for an alert reopened on the same head after an alert run passed", async () => {

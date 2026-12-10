@@ -1,4 +1,4 @@
-import type { Project } from "@codeden/contracts";
+import type { Project, VerificationFinding } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
 import type { ActiveRun } from "./active-run";
 import type { Admission } from "./admission";
@@ -31,6 +31,8 @@ export interface AfterRunContext {
   active: ReadonlyMap<string, ActiveRun>;
   /** False once the record this pass began on was replaced (a new record started). */
   live: () => boolean;
+  /** The project's confirmed outside review tools now (a person may change them mid-pass). */
+  tools: (projectId: string) => readonly string[];
 }
 
 export async function afterRunPass(
@@ -60,7 +62,8 @@ export async function afterRunPass(
           isHighAlert(f) &&
           confirmedTool(tools, [f.tool]) !== null,
       );
-    const decision = pending.length > 0 ? await alertRun(c, project, number, last) : "none";
+    const decision =
+      pending.length > 0 ? await alertRun(c, project, number, last, pending) : "none";
     if (!c.live()) return;
     // Listed as the record has them now (`list` reads each again), so nothing is undone.
     if (decision === "no_run") c.outside.list(pending);
@@ -95,7 +98,16 @@ async function alertRun(
   project: Project,
   number: number,
   last: PrRun,
+  pending: readonly VerificationFinding[],
 ): Promise<"started" | "no_run" | "retry"> {
+  // Asked again inside admission, from the record and the settings as they are then.
+  const ids = new Set(pending.map((f) => f.id));
+  const stillDue = () => {
+    const tools = c.tools(project.id);
+    return c.db
+      .findings({ projectId: project.id, prNumber: number })
+      .some((f) => ids.has(f.id) && f.state === "open" && confirmedTool(tools, [f.tool]) !== null);
+  };
   // An outside pull request is only ever reviewed read-only, in a sandbox, on request: an alert
   // never starts an ordinary run on it.
   if (last.state !== "passed" || last.outside) return "no_run";
@@ -111,6 +123,7 @@ async function alertRun(
       previousRunId: last.id,
       outside: false,
       owner: own.session,
+      stillDue,
     });
     return admitted.kind === "not_started" ? "retry" : "started";
   } catch (error) {

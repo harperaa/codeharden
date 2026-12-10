@@ -116,6 +116,14 @@ export function createVerificationEnv() {
     holdStart: null as Promise<void> | null,
     /** Reads of the outside review tools wait for this before they answer. */
     outsideHold: null as Promise<void> | null,
+    /** While set, the runner's diff waits for it (a preflight in flight). */
+    diffHold: null as Promise<void> | null,
+    /** While set, a message to the PM waits for it (a report in flight); counted as asked. */
+    pmHold: null as Promise<void> | null,
+    pmCalls: 0,
+    /** While set, GitHub's viewer login waits for it (an ownership read in flight). */
+    viewerHold: null as Promise<void> | null,
+    viewerCalls: 0,
     /** Reads of the outside review tools made so far. */
     outsideReads: 0,
     /** The review provider the scripted choice gives; null: none is available. */
@@ -189,6 +197,8 @@ export function createVerificationEnv() {
       state.inbox.push(item);
     },
     tellPm: async (_projectId, text, sessionId) => {
+      state.pmCalls += 1;
+      if (state.pmHold) await state.pmHold;
       if (state.failPm) throw new Error("the PM can't be reached");
       // As the real port: no PM session, nothing sent.
       if (state.noPm) return false;
@@ -198,7 +208,11 @@ export function createVerificationEnv() {
     github: {
       isGithubProject: () => true,
       repo: () => ({ fullName: "acme/p1", defaultBranch: "main" }),
-      viewerLogin: async () => "me",
+      viewerLogin: async () => {
+        state.viewerCalls += 1;
+        if (state.viewerHold) await state.viewerHold;
+        return "me";
+      },
       read: async () => {
         if (state.failRead) throw new Error("GitHub is down");
         return { ...state.pr };
@@ -316,6 +330,7 @@ export function createVerificationEnv() {
       diffToWorkingTree: async (_session, fromRef) => {
         if (state.failRunner) throw new Error("the runner isn't answering");
         state.diffs.push(fromRef);
+        if (state.diffHold) await state.diffHold;
         return structuredClone(state.diff);
       },
     },

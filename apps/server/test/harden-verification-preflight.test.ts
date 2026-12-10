@@ -301,6 +301,24 @@ describe("preflight", () => {
     expect(env.state.diffs).toEqual([]);
   });
 
+  it("writes nothing into a new record started while the runner made the diff", async () => {
+    let release = () => {};
+    env.state.diffHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = preflight();
+    for (let i = 0; i < 50 && env.state.diffs.length === 0; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(env.state.diffs).toHaveLength(1);
+    await env.service.startNew();
+    release();
+    // Opened as usual, and the retired call is neither looked up nor recorded.
+    expect(await pending).toEqual({ line: null });
+    expect(recorded()).toEqual([]);
+    expect(env.service.db.records().filter((r) => r.kind === "run.started")).toEqual([]);
+  });
+
   it("opens on its own error and records the cause", async () => {
     env.state.failRunner = true;
     expect(await preflight()).toEqual({ line: expect.stringMatching(/^preflight: not run/) });

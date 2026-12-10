@@ -16,6 +16,11 @@ export type AdmitOptions = Pick<PrRun, "trigger" | "requestedBy" | "previousRunI
   Pick<ActiveRun, "outside" | "owner"> & {
     /** The PM session that asked (`verify_pull_request`); undefined for the mode. */
     requester?: string | null;
+    /**
+     * An alert run only: whether at least one alert it was asked for still qualifies (open, its
+     * tool still confirmed), asked again under this turn just before the run is recorded.
+     */
+    stillDue?: () => boolean;
   };
 
 export type AdmitResult =
@@ -127,6 +132,11 @@ export class Admission {
     // Stopping the old reviewer is awaited: the mode (or a new record) may have changed meanwhile.
     if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };
     if (this.resetting) return { kind: "not_started", why: "a new record is being started" };
+    // The alerts it was asked for may have been confirmed addressed, closed or unconfirmed while
+    // GitHub answered: a run nothing calls for doesn't supersede a pass.
+    if (o.stillDue && !o.stillDue()) {
+      return { kind: "not_started", why: "no alert it was asked for still calls for a run" };
+    }
     const run = recorder.startRun({
       projectId: project.id,
       origin: "verification",
