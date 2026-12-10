@@ -36,8 +36,7 @@ const RUNNER = -1;
  * can't collide with a fixture row or parent. Order and parent links are kept; 0 (no parent) and
  * 1 (init, launchd) stay as they are, which the worker's pid never is.
  */
-const fx = (pid: number) =>
-  pid === RUNNER ? process.pid : pid <= 1 ? pid : 2 ** 23 + 4 * pid + 1;
+const fx = (pid: number) => (pid === RUNNER ? process.pid : pid <= 1 ? pid : 2 ** 23 + 4 * pid + 1);
 
 const row = (pid: number, ppid: number, extra: Partial<ProcessRow>): ProcessRow => ({
   pid: fx(pid),
