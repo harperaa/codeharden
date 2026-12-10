@@ -151,7 +151,7 @@ describe("several runners", () => {
           .length === 2,
     );
     expect(await hosted(homeClient)).toEqual(["s-a"]);
-  }, 60_000);
+  });
 
   it("fails a session whose runner is gone with runner_unavailable naming that runner", async () => {
     await startSession("s-b", runnerIdB, "hello B");
@@ -185,5 +185,5 @@ describe("several runners", () => {
     // The home runner's sessions are unaffected.
     await startSession("s-a", null, "hello A");
     expect(server.services.sessionRepo.get("s-a").runnerId).toBe(runnerIdA);
-  }, 60_000);
+  });
 });

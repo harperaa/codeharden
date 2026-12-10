@@ -220,10 +220,12 @@ describe("session recovery", () => {
 
   it("then sweeps what a crash left in providers' own apps, after resuming", async () => {
     const order: string[] = [];
+    // Read here, checked below: recovery swallows the sweep's errors, so an `expect` inside it
+    // could never fail the test.
+    let skipped: Record<string, boolean> | undefined;
     const sweep = vi.fn(async (_runner: RunnerPort, skip: (id: string) => boolean) => {
       order.push("sweep");
-      expect(skip("on-its-way")).toBe(true);
-      expect(skip("idle")).toBe(false);
+      skipped = { "on-its-way": skip("on-its-way"), idle: skip("idle") };
       return { hidden: [], failed: 0 };
     });
     const t = setup(
@@ -237,6 +239,7 @@ describe("session recovery", () => {
     t.delivering.add("on-its-way");
     await t.recovery.onRunnerReady();
     await vi.waitFor(() => expect(order).toEqual(["resume", "sweep"]));
+    expect(skipped).toEqual({ "on-its-way": true, idle: false });
   });
 
   it("finishes recovery without waiting for the sweep, and recovers a reconnect during one", async () => {

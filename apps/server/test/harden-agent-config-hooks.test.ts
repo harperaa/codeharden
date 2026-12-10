@@ -433,8 +433,11 @@ describe("hooks in Claude Code settings files", () => {
     mkdirSync(join(repo, ".claude"), { recursive: true });
     try {
       symlinkSync(outsideFile, projectFile(), "file");
-    } catch {
-      // File links need extra rights on Windows; the folder case above covers the guard.
+    } catch (error) {
+      // File links need extra rights on Windows; the folder case above covers the guard there.
+      // Any other failure to set the link up fails the test instead of skipping the check.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || code !== "EPERM") throw error;
       ctx.skip();
     }
     const add = {

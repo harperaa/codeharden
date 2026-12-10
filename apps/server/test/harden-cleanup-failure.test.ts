@@ -155,6 +155,7 @@ describe("retrying a removal that failed on a file in use (#99)", () => {
     const removeAt = commands.indexOf("workspace.remove");
     expect(commands.indexOf(`session.stop ${reviewer.id}`)).toBeGreaterThanOrEqual(0);
     expect(commands.indexOf(`session.stop ${reviewer.id}`)).toBeLessThan(removeAt);
+    expect(commands.indexOf(`session.stop ${builder.id}`)).toBeGreaterThanOrEqual(0);
     expect(commands.indexOf(`session.stop ${builder.id}`)).toBeLessThan(removeAt);
   });
 });

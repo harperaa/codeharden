@@ -24,8 +24,17 @@ describe("GET /api/sessions/:id/commands", () => {
     await h?.close();
   });
 
-  const get = (path: string) =>
-    fetch(`${h.server.url}/api${path}`, { headers: { authorization: `Bearer ${TOKEN}` } });
+  /** A GET with the token (or none), sent again once after a reset, as the harness's `api` does. */
+  const get = (path: string, token: string | null = TOKEN) => {
+    const send = () =>
+      fetch(`${h.server.url}/api${path}`, {
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      });
+    return send().catch((error: unknown) => {
+      if ((error as { cause?: { code?: string } }).cause?.code === "ECONNRESET") return send();
+      throw error;
+    });
+  };
 
   it("serves a session's commands, including the ones its provider reports", async () => {
     const sessionId = await h.startFakeSession();
@@ -75,7 +84,7 @@ describe("GET /api/sessions/:id/commands", () => {
       sizeBytes: expect.any(Number),
     });
 
-    const anonymous = await fetch(`${h.server.url}/api/projects/${h.projectId}/files`);
+    const anonymous = await get(`/projects/${h.projectId}/files`, null);
     expect(anonymous.status).toBe(401);
   });
 });
@@ -216,7 +225,8 @@ describe("a session's `/` commands and skills", () => {
     put(join(home, ".claude", "commands", "standup.md"), "Write my standup\n");
     put(join(repo, ".claude", "commands", "release.md"), "Cut a release\n");
     const outside = join(dir, "orchestrator");
-    mkdirSync(outside);
+    // Its own git boundary: the lookup never climbs into a checkout the temp folder sits in.
+    mkdirSync(join(outside, ".git"), { recursive: true });
     session = { provider: "claude", cwd: outside, projectId: null };
     expect(list().map((c) => c.name)).toEqual(["standup"]);
   });

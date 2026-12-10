@@ -124,6 +124,8 @@ describe("cloud voice proxy (TTS, voices, STT)", () => {
   });
 
   it("transcribes raw audio with Scribe and multipart audio with OpenAI", async () => {
+    // Its own key, so the test also runs on its own (`-t`), not only after the one above.
+    await h.api("PUT", "/secrets/elevenlabs.apiKey", { value: "el-key" });
     const audio = Buffer.from("fake-webm-audio");
     const scribe = SttResponse.parse(
       await (

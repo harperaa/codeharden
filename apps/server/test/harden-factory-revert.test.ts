@@ -26,7 +26,7 @@ const FILES = [
 
 /** A change with UI files, merged by the dark factory and watched on main, whose CI then fails. */
 async function mergedThenRed() {
-  s.enable("dark_factory");
+  await s.enable("dark_factory");
   const created = s.backlogItem("Group the session list");
   await s.tick();
   const builder = s.item(created.id).builderSessionId as string;
