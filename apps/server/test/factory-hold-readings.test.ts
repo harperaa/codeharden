@@ -124,11 +124,18 @@ describe("heldIssues", () => {
     expect(listed.map((h) => h.issue.number)).toEqual([3, 7]);
     expect(listed[0]).toMatchObject({
       itemId: "i3",
+      kind: "recorded",
       reason: "wait",
       by: "pm",
       since: "2026-12-10T10:00:00.000Z",
     });
-    expect(listed[1]).toMatchObject({ itemId: "i7", reason: null, by: null, since: null });
+    expect(listed[1]).toMatchObject({
+      itemId: "i7",
+      kind: "label",
+      reason: null,
+      by: null,
+      since: null,
+    });
   });
 
   it("leaves out a held issue whose work is in flight or done (a hold placed mid-work)", () => {
@@ -151,17 +158,12 @@ describe("heldIssues", () => {
     expect(heldIssues(ctx, P, loopWith([]), items).map((h) => h.itemId)).toEqual(["orig"]);
   });
 
-  it("lists every held issue without an item, whether or not intake would take it", () => {
-    const ctx = ctxWith([
-      issue(1, ["factory:hold"]),
-      issue(2, ["factory:hold"]),
-      issue(3, ["factory:hold"]),
-    ]);
+  it("lists every labelled issue without an item, saying whether CodeDen recorded the hold", () => {
+    const ctx = ctxWith([issue(1, ["factory:hold"]), issue(2, ["factory:hold"])]);
     const listed = heldIssues(ctx, P, loopWith([hold(2)]), []);
-    expect(listed.map((h) => [h.issue.number, h.itemId, h.by])).toEqual([
-      [1, null, null],
-      [2, null, "user"],
-      [3, null, null],
+    expect(listed.map((h) => [h.issue.number, h.itemId, h.kind])).toEqual([
+      [1, null, "label"],
+      [2, null, "recorded"],
     ]);
   });
 
