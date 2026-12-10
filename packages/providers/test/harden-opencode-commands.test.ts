@@ -7,11 +7,7 @@ import type { ProviderSession } from "../src/adapter";
 import { OpenCodeAdapter } from "../src/opencode/adapter";
 import type { OpenCodeClient } from "../src/opencode/client";
 import { OpenCodeCommands } from "../src/opencode/commands";
-import { hardenListedCommands, runOpenCodeCommandsInTests } from "../src/opencode/harden-commands";
-
-// The fork's default (the route off), whatever a file run earlier in this worker left behind:
-// modules are shared between files here (`isolate: false`).
-beforeEach(() => runOpenCodeCommandsInTests(false));
+import { hardenListedCommands } from "../src/opencode/harden-commands";
 
 /** A client whose lists hold two commands and the given skills. */
 function stubClient(skills: unknown[] = [{ id: "pdf", name: "pdf", path: "/s/pdf/SKILL.md" }]) {

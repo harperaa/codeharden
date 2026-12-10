@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent, ProviderCommand } from "@codeden/contracts";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProviderSession } from "../src/adapter";
 import { OpenCodeAdapter } from "../src/opencode/adapter";
 import { type OpenCodeClient, OpenCodeHttpError } from "../src/opencode/client";
@@ -19,11 +19,8 @@ import { runOpenCodeCommandsInTests } from "../src/opencode/harden-commands";
 import { validateEventStream } from "../src/replay/validate";
 
 // CodeHarden sends slash commands as plain prompts (`harden-commands.ts`); this file keeps
-// upstream's command route tested. The switch is module state, and this suite shares modules
-// between files (`isolate: false`), so it is put back after the file: a later file in the same
-// worker must see the fork's own default.
-beforeAll(() => runOpenCodeCommandsInTests(true));
-afterAll(() => runOpenCodeCommandsInTests(false));
+// upstream's command route tested.
+runOpenCodeCommandsInTests(true);
 
 const known = {
   commands: new Set(["hello", "team/review", "both"]),
