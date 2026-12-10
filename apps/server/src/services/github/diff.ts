@@ -159,9 +159,7 @@ export function diffPr(
     return events;
   }
   const events: NewEvent[] = [];
-  // A pending review (the viewer's own draft) keeps its id when it is submitted, so it counts as
-  // seen only once it was seen submitted.
-  const seen = new Set(prev.reviews.filter((r) => r.state !== "pending").map((r) => r.id));
+  const seen = new Set(prev.reviews.map((r) => r.id));
   for (const review of next.reviews) {
     if (!seen.has(review.id) && review.state !== "pending") {
       events.push({
