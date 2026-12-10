@@ -4,6 +4,7 @@ import {
   DiffScope,
   EditQueuedMessageRequest,
   EventEnvelope,
+  GitPushRequest,
   QueuedMessage,
   QueuedMessageList,
   RestoreFilesRequest,
@@ -149,5 +150,14 @@ describe("workbench contracts", () => {
     roundTrip(SessionResult, { outcome: "success", summary: "Done", at: ts });
     roundTrip(TerminalClientMessage, { type: "resize", cols: 80, rows: 24 });
     expect(TerminalQuery.parse({ cols: "100" })).toEqual({ cols: 100, rows: 30 });
+  });
+});
+
+describe("GitPushRequest (#127)", () => {
+  it("refuses a remote that git would read as an option", () => {
+    expect(GitPushRequest.safeParse({ remote: "--receive-pack=touch /tmp/x" }).success).toBe(false);
+    expect(GitPushRequest.safeParse({ remote: "-u" }).success).toBe(false);
+    expect(GitPushRequest.safeParse({ remote: "origin" }).success).toBe(true);
+    expect(GitPushRequest.safeParse({}).success).toBe(true);
   });
 });
