@@ -4,11 +4,13 @@ import { raiseInbox, visionOf } from "../../services/factory/context";
 import { runAudit } from "../../services/factory/outcomes";
 import { pickReviewer } from "../../services/factory/reviewer-choice";
 import { githubCloneUrl } from "../../services/git-broker";
+import { sessionWorkdir } from "../../services/sessions/workdir";
 import { syncRuleStatus } from "../dashboard/services-deps";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { auditHead } from "./audit-head";
 import { VERIFICATION_STATUS_CONTEXT } from "./ci";
+import { readOutside } from "./outside-read";
 import type { VerificationPorts } from "./ports";
 
 /** Who starts verification's sessions: a mark of its own, outside the factory's. */
@@ -182,6 +184,37 @@ export function servicesPorts(s: AppServices): VerificationPorts {
             }
           : null;
       },
+      hasOpenPr: async (projectId, branch) => {
+        const { owner, repo: name } = repo(projectId);
+        const open = await run(
+          async (o) =>
+            (
+              await o.rest.pulls.list({
+                owner,
+                repo: name,
+                head: `${owner}:${branch}`,
+                state: "open",
+                per_page: 1,
+              })
+            ).data,
+        );
+        return open.length > 0;
+      },
+      outside: (projectId, number) => readOutside(run, repo(projectId), number),
+      comparePatch: async (projectId, from, to, path) => {
+        const { owner, repo: name } = repo(projectId);
+        const cmp = await run(
+          async (o) =>
+            (
+              await o.rest.repos.compareCommitsWithBasehead({
+                owner,
+                repo: name,
+                basehead: `${from}...${to}`,
+              })
+            ).data,
+        );
+        return cmp.files?.find((f) => f.filename === path)?.patch ?? null;
+      },
     },
     sessions: {
       get: (id) => s.sessionRepo.find(id)?.session ?? null,
@@ -308,6 +341,28 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         const turns = ctx.usage.turnsOf?.(new Set(ids));
         if (!turns) return null;
         return Math.round(turns.reduce((sum, t) => sum + t.costUsd, 0) * 1e6) / 1e6;
+      },
+      // Preflight reads through the session's own runner, as `createPullRequest` does.
+      uncommitted: async (session) =>
+        (
+          await s.runners
+            .forSession(session.id)
+            .request({ name: "git.status", cwd: sessionWorkdir(session) }, 30_000)
+        ).files.length,
+      remoteCommit: async (session, ref) => {
+        const res = await s.runners
+          .forSession(session.id)
+          .request(
+            { name: "git.branches", cwd: sessionWorkdir(session), includeRemote: true },
+            30_000,
+          );
+        return res.branches.find((b) => b.remote && b.name === ref)?.commit ?? null;
+      },
+      diffToWorkingTree: async (session, fromRef) => {
+        const res = await s.runners
+          .forSession(session.id)
+          .request({ name: "git.diff", cwd: sessionWorkdir(session), fromRef }, 2 * 60_000);
+        return { diff: res.diff, files: res.files ?? [] };
       },
     },
   };

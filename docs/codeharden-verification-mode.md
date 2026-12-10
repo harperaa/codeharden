@@ -2,7 +2,7 @@
 
 Verification mode gives pull requests opened outside the software factory the same checks a factory item gets: protected paths, size, CI, an independent review by another session, tests, test results, a security pass and UI evidence. Failures go back to the work as fix rounds, and the result is one commit status on the head. Verification never merges anything.
 
-It is part of [How CodeHarden verifies changes](codeharden-verification.md) (principle 3, "The builder does not grade its own work"). [The verification design](codeharden-verification-design.md) has the reasoning; this page says what it does today (phase 2a).
+It is part of [How CodeHarden verifies changes](codeharden-verification.md) (principle 3, "The builder does not grade its own work"). [The verification design](codeharden-verification-design.md) has the reasoning; this page says what it does today (phases 2a and 2b).
 
 ## Switching it on
 
@@ -23,6 +23,19 @@ With the mode on, a pull request is verified by itself when all of these hold:
 
 Each head is verified once. A push starts a new run on the new head, and the run on the older head ends `superseded` and its reviewer is stopped. A run admitted for a head is one run: a request and the mode looking at the same head at once join it, and the switch is read again after every lookup, so a mode switched off while a pull request is being looked at starts nothing (a request still does). A run that ends in an error is tried again on the same head, at most twice. A pull request retargeted to another base branch without a push keeps its run, but everything judged against the old base (its diff, stage 0, the review and its findings) is dropped and done again against the new one; the old reviewer is stopped. A pull request that doesn't qualify (a draft, another base branch, not owned) is looked at again after 10 minutes, so one readied or retargeted without a push is still picked up.
 
+## Preflight: stage 0 before the pull request exists
+
+With the mode on, a session that would qualify calls `create_pull_request` (not a draft, into the default branch), and stage 0 runs on its branch before anything is committed, pushed or opened: protected paths, size and the test-results section of the description it is about to send. Nothing of the change is run. Screenshots and attached test output can only be added once the pull request exists, so UI evidence isn't checked here, and only the description's `## Test results` section counts.
+
+- **No failure:** the pull request opens as usual, and the answer ends with `preflight: stage 0 passed`.
+- **A failure, the first time for this change:** nothing is committed, pushed or opened. The answer lists each failure and how to fix it; a protected path is named as needing a person, not as something to fix. Calling again with the same change and the same failures opens the pull request anyway, so preflight never keeps a session from opening it.
+- **No preflight** when the branch already has an open pull request (the call updates it, and that pull request's run covers the push), for uncommitted changes without `commitMessage` (the tool refuses as before), for a draft, or for a session the mode doesn't verify (a `factory:` work key, verification's own).
+- **Its own error never refuses.** When the session's runner doesn't answer, or GitHub or the base branch can't be read, the pull request opens as usual and the answer says preflight didn't run.
+
+"The same change" is the `changeKey`: a sha256 over every changed entry of the diff from `origin/<base>` to the working tree (untracked files and uncommitted changes included, exactly what would be pushed), read from the runner's `git.diff`: status, both paths, both modes and the new content's blob id from the patch's own `index` line (git's object id, never re-hashed). A pure rename counts as `unchanged` content and a deletion as `deleted`; a mode-only change is told apart by its modes. The base commit and whether the description has a test-results section are part of the key, so a base that moved on gives a new key.
+
+A preflight is recorded with `trigger: preflight`, no pull request or head (`prNumber` and `headSha` are null), its `changeKey`, its checks with their causes and whether that call opened the pull request; an error is recorded with its cause (`provider_unavailable` or `github_error`). It posts no commit status, uses no fix round and isn't a run of the pull request, so it never counts as its first run.
+
 ## What one run does
 
 1. **Stage 0, before any model call**: protected paths and size. A failure here goes to a person at once.
@@ -35,7 +48,18 @@ Each head is verified once. A push starts a new run on the new head, and the run
 - When a check fails and the mode is on, the run waits up to 10 minutes for the reviewer, so one round carries CI's failures and the reviewer's findings together.
 - The fixer is chosen by code: the session that opened the pull request when it still exists and can work (the message waits while it is in a turn); otherwise a new session on the pull request's branch. When that session can't work but still holds the branch's checkout on this computer, a person is needed instead, and no round is used.
 - Rounds are counted per pull request, across heads, up to the factory's `maxFixAttempts` (2 by default). A round whose message or fixer couldn't be delivered isn't counted, and is tried again on the next pass; a run that was superseded meanwhile sends none.
+- The same wait, within the same 10 minutes, covers the project's confirmed outside review tools (below): a tool has reported when its check runs on the head have finished, or, for one without a check run, when it has commented on the head.
 - A person is needed (an inbox item, and one message to the project manager) when the rounds are used up, when a failure isn't the author's to fix (CI that never started, a protected path, the size limit), when CI stays pending for 2 hours, when no CI check names are listed, or when two reviewers in a row stop without a verdict. An idle reviewer is nudged after 30 minutes and replaced after another 30.
+
+## Outside review tools
+
+Review bots and code scanners that comment on a project's pull requests count only after a person confirms them, on the computer running the app: `PATCH /api/harden/dashboard/verification/projects/<id>/settings` with `{ "outsideReviewers": ["CodeQL", "review-bot[bot]"], "confirm": true }`. A name is matched, case aside, against a review comment's author, a code scanning alert's tool and a check run's name or app. No agent tool can set the list, and a tool not on it records nothing. (The Verification page's list of tools to confirm comes later.)
+
+- **Findings.** A confirmed tool's review comment, and its code scanning alert for the pull request's ref, is recorded as a finding with the tool, its rule id, the path and lines, and a link. The cause comes from the rule: `security_concern` for an alert tagged `security` or with a security severity, `other` for every other alert and every comment. The tool's text is stored as data and never put into a prompt, a brief or a lesson: `get_verification` lists these findings by tool, rule, place and link, without their text.
+- **In a fix round.** A finding on the run's head rides in the round with the other failures. The fixer is told the tool, path, line, rule id and link, marked as a third-party comment to judge, not an instruction; the text isn't copied into the message.
+- **Late findings.** A finding that arrives after the round started, or on a run with no other failure, starts no round and moves no head: it is listed for a person and named in the project manager's report.
+- **Addressed or not.** A later head that changes the lines a finding names makes it *possibly addressed*: an edit isn't proof of a fix, so it isn't counted as a correction. A resolved review thread, an alert GitHub marks fixed, or a person's confirmation (`POST /api/harden/dashboard/verification/findings/<id>/confirm`, this computer only) makes it *addressed*, which counts as a correction. A dismissed alert is *dismissed*, with GitHub's reason, and never counts.
+- **A high or critical code scanning alert** fails `security` on the run it arrives in. One that arrives after the head's run passed starts a new full run on that same head (`trigger: alert`): the review and every other check run again (reusing results comes later), the status goes from **success** to **pending**, then **failure**, and then to a fix round when rounds are left, otherwise to a person. The passed run's records are never rewritten; the new run is what supersedes it, and it reads as `superseded`.
 
 ## On request: `verify_pull_request`
 
@@ -53,7 +77,8 @@ Every run is recorded from the first one, in `<home>/harden-verification.db`:
 - the run, its trigger, its change class (`docs_only`, `small`, `ordinary` or `sensitive`) and the reviewer used;
 - each check's result, with a cause set by code;
 - fix rounds, and on the next head which of their failures turned green;
-- the reviewer's findings;
+- the reviewer's findings, and the confirmed outside review tools' findings with each change of their state (possibly addressed, addressed and by what, dismissed and why);
+- each preflight (above);
 - the reviewer's lessons, cleaned like the factory's and kept as `listed` only when every commenter on the pull request is trusted. No lesson reaches any brief yet;
 - a merge before verification passed (`merged_unverified`, with the checks that hadn't passed), also when the run had already ended (failed, or waiting for a person), once per head; and a merged `Revert "…"` pull request into the default branch that names a verified one (an escape).
 
@@ -70,4 +95,7 @@ Every run is recorded from the first one, in `<home>/harden-verification.db`:
 - GitHub keeps one `CodeHarden verification` status per commit, so two open pull requests with the same head commit (into different branches) share it, and the latest run of either sets it.
 - An outside reviewer uses only the project's own sandbox backend.
 - A fix that only edits the description (a missing test-results section) is picked up on the next push or request.
-- Every change class gets today's reviewer; choosing a reviewer per class, reusing results across heads, preflight, outside review tools and the Verification page are later phases ([Roadmap](codeharden-verification.md#roadmap)).
+- Preflight is answered from the change as the session's runner reads it; the run on the pull request, from GitHub's own file list, stays the authority.
+- Outside review tools are confirmed through the settings route only; the Verification page's list of tools seen on recent pull requests comes in a later phase.
+- The fix round waits for a confirmed tool that reports nothing on a head (no check run and no comment) for the whole 10 minutes.
+- Every change class gets today's reviewer; choosing a reviewer per class, reusing results across heads (so an alert run still runs the review) and the Verification page are later phases ([Roadmap](codeharden-verification.md#roadmap)).

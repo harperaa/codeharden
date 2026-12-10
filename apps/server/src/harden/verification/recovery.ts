@@ -62,10 +62,11 @@ export async function resumeRuns(ctx: {
     // Each check's last recorded result, so an unchanged one isn't recorded again.
     for (const c of latestPerCheck(db.checks({ runId: run.id }))) a.recorded.set(c.check, c.state);
     // The findings the reviewer had recorded, so a fix round still carries them; the verdict
-    // itself was in memory and isn't taken as given.
+    // itself was in memory and isn't taken as given. Only our reviewer's: an outside tool's
+    // text never reaches a prompt.
     a.findings = db
       .findings({ projectId: run.projectId, prNumber: run.prNumber })
-      .filter((f) => f.runId === run.id);
+      .filter((f) => f.runId === run.id && f.source === "reviewer");
     ctx.active.set(run.id, a);
   }
 }

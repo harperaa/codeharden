@@ -7,11 +7,13 @@ import {
   VerificationCheckResult,
   VerificationEscape,
   VerificationFinding,
+  VerificationFindingConfirm,
   VerificationFixRound,
   VerificationLesson,
   VerificationMeasures,
   VerificationModeView,
   VerificationOverride,
+  VerificationPreflight,
   VerificationProjectSettings,
   VerificationRecord,
   VerificationRecordMarkerFile,
@@ -85,6 +87,7 @@ const fix: VerificationFixRound = {
   round: 1,
   kind: "fix",
   failures: [{ check: "review", cause: null }],
+  findings: [],
   fixer: { kind: "fixer_session", sessionId: "s3", provider: "claude-code" },
   startedAt: at,
   finishedAt: null,
@@ -157,7 +160,51 @@ const finding: VerificationFinding = {
   text: "Off by one in the loop",
   url: null,
   state: "open",
+  touchedBy: null,
+  confirmedBy: null,
+  dismissedReason: null,
   at,
+};
+
+const outsideFinding: VerificationFinding = {
+  ...finding,
+  id: "fd2",
+  source: "outside_review",
+  tool: "CodeQL",
+  ruleId: "js/sql-injection",
+  severity: "high",
+  cause: "security_concern",
+  lines: { start: 3, end: 4 },
+  url: "https://github.com/acme/p1/security/code-scanning/1",
+  state: "addressed",
+  touchedBy: { headSha: "b".repeat(40) },
+  confirmedBy: "alert_fixed",
+};
+
+const preflight: VerificationPreflight = {
+  id: "pf1",
+  projectId: "p1",
+  origin: "verification",
+  trigger: "preflight",
+  prNumber: null,
+  headSha: null,
+  sessionId: "s1",
+  changeKey: "c".repeat(64),
+  baseBranch: "main",
+  baseSha: sha,
+  checks: [
+    {
+      check: "test_results",
+      state: "fail",
+      detail: "No test results",
+      cause: "missing_test_results",
+    },
+  ],
+  state: "failed",
+  cause: null,
+  opened: false,
+  startedAt: at,
+  finishedAt: at,
 };
 
 describe("verification records", () => {
@@ -175,6 +222,19 @@ describe("verification records", () => {
     expect(roundTrip(VerificationEscape, escapeRow)).toEqual(escapeRow);
     expect(roundTrip(VerificationLesson, lesson)).toEqual(lesson);
     expect(roundTrip(VerificationFinding, finding)).toEqual(finding);
+    expect(roundTrip(VerificationFinding, outsideFinding)).toEqual(outsideFinding);
+    expect(roundTrip(VerificationPreflight, preflight)).toEqual(preflight);
+    expect(roundTrip(VerificationRun, { ...run, trigger: "alert" })).toMatchObject({
+      trigger: "alert",
+    });
+  });
+
+  it("keeps a preflight without a pull request or head, and its own error's cause", () => {
+    expect(() => VerificationPreflight.parse({ ...preflight, prNumber: 12 })).toThrow();
+    expect(() => VerificationPreflight.parse({ ...preflight, headSha: sha })).toThrow();
+    expect(() => VerificationPreflight.parse({ ...preflight, state: "needs_person" })).toThrow();
+    const error = { ...preflight, state: "error", cause: "provider_unavailable", changeKey: null };
+    expect(roundTrip(VerificationPreflight, error)).toEqual(error);
   });
 
   it("reads rows stored under phase 1's contract with the new fields' defaults", () => {
@@ -188,7 +248,10 @@ describe("verification records", () => {
       reviewerUsed: null,
       outside: false,
     });
-    expect(VerificationFixRound.parse(strip(fix, ["origin", "kind"]))).toEqual(fix);
+    expect(VerificationFixRound.parse(strip(fix, ["origin", "kind", "findings"]))).toEqual(fix);
+    expect(
+      VerificationFinding.parse(strip(finding, ["touchedBy", "confirmedBy", "dismissedReason"])),
+    ).toEqual(finding);
     expect(VerificationLesson.parse(strip(lesson, ["origin", "importedFrom"]))).toEqual(lesson);
     expect(VerificationOverride.parse(strip(override, ["origin"]))).toEqual(override);
     expect(VerificationEscape.parse(strip(escapeRow, ["origin"]))).toEqual(escapeRow);
@@ -211,8 +274,16 @@ describe("verification records", () => {
         .success,
     ).toBe(false);
     expect(roundTrip(VerificationSettingsPatch, { mode: true })).toEqual({ mode: true });
-    // Only the mode: nothing else rides in through the route.
+    // Only the mode and the confirmed tools: nothing else rides in through the route.
     expect(VerificationSettingsPatch.safeParse({ mode: true, ciChecks: null }).success).toBe(false);
+    expect(VerificationSettingsPatch.safeParse({}).success).toBe(false);
+    const tools = { outsideReviewers: ["CodeQL", "greptile-apps[bot]"], confirm: true };
+    expect(roundTrip(VerificationSettingsPatch, tools)).toEqual(tools);
+    // Tools are taken only with a confirmation.
+    expect(VerificationSettingsPatch.safeParse({ outsideReviewers: ["CodeQL"] }).success).toBe(
+      false,
+    );
+    expect(roundTrip(VerificationFindingConfirm, {})).toEqual({ note: "" });
     const view = { projectId: "p1", mode: true, active: false, blocked: "why", record: null };
     expect(roundTrip(VerificationModeView, view)).toEqual(view);
     expect(VerificationProjectSettings.parse({}).smallChangeLines).toBe(50);
@@ -235,6 +306,8 @@ describe("verification records", () => {
       ["lesson.changed", { ...lesson, state: "retired" }],
       ["mode.changed", { mode: true, by: "person" }],
       ["finding.recorded", finding],
+      ["finding.changed", outsideFinding],
+      ["preflight.recorded", preflight],
     ];
     payloads.forEach(([kind, payload], i) => {
       const record = { seq: i + 1, at, projectId: "p1", kind, payload };
@@ -322,6 +395,7 @@ describe("verification settings and measures", () => {
       waitForReviewMinutes: 10,
       stallMinutes: 30,
       ciPendingMinutes: 120,
+      outsideReviewers: { names: [], confirmedAt: null },
     });
     // The defaults are a copy: changing one project's doesn't change another's.
     settings.ciCauseNames.lint?.push("biome");

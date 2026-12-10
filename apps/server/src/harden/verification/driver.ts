@@ -4,8 +4,10 @@ import { evaluateChecks } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { computeCi } from "./ci";
 import { causeOf, outcomeOf, withSkippedAudit } from "./outcome";
+import { isHighAlert, type OutsideReview, toolsReported } from "./outside-review";
 import type { PrRead, VerificationPorts } from "./ports";
 import { REVIEW_NUDGE } from "./prompts";
+import type { VerificationRecordDb } from "./record-db";
 import type { Recorder } from "./recorder";
 import { briefOutsideReviewer, startReviewer } from "./reviewer-start";
 import { failedAndFixed, type RunEnd } from "./run-end";
@@ -23,6 +25,8 @@ export class RunDriver {
     private readonly end: RunEnd,
     /** The pull request's head moved: the service decides whether the new head gets a run. */
     private readonly headMoved: (projectId: string, number: number) => void,
+    private readonly outside: OutsideReview,
+    private readonly db: VerificationRecordDb,
   ) {}
 
   async step(a: ActiveRun): Promise<void> {
@@ -123,9 +127,24 @@ export class RunDriver {
     const evidence = await gh.evidence(run.projectId, run.prNumber);
     // Superseded or let go while GitHub answered: nothing more of this run is recorded or sent.
     if (a.ended) return;
+    // Confirmed outside review tools (phase 2b): their findings on this head ride in a fix round;
+    // a high or critical code scanning alert fails `security`.
+    const tools = a.settings.outsideReviewers.names;
+    const { read: outside } = await this.outside.sync(run, tools, false);
+    if (a.ended) return;
+    const openOutside = this.db
+      .findings({ projectId: run.projectId, prNumber: run.prNumber })
+      .filter(
+        (f) => f.source === "outside_review" && f.headSha === run.headSha && f.state === "open",
+      );
+    const high = openOutside.filter(isHighAlert);
     let { checks } = evaluate(ci.state, ci.failed, evidence);
     if (a.auditSkipped) ({ checks } = withSkippedAudit(checks, a.verdict, a.auditSkipped));
     checks = checks.map((c): MergeCheck => {
+      if (c.name === "security" && high.length > 0) {
+        const named = high.map((f) => `${f.tool} ${f.ruleId ?? ""} (${f.severity})`.trim());
+        return { ...c, state: "fail", detail: `Code scanning: ${named.join("; ")}` };
+      }
       if (c.name === "ci" && c.state === "pending" && ci.pendingWhy) {
         return ci.person
           ? { ...c, state: "fail", escalate: true, detail: ci.person.detail }
@@ -142,14 +161,23 @@ export class RunDriver {
       const why = checks.filter((c) => c.escalate).map((c) => `${c.name}: ${c.detail ?? ""}`);
       return this.end.finish(a, "needs_person", why.join("; "), checks);
     }
-    if (outcome === "pass") return this.end.finish(a, "passed", null, checks);
+    if (outcome === "pass") {
+      // An outside finding on an otherwise passing run starts no round: it is listed for a person.
+      this.outside.listForPerson(run);
+      return this.end.finish(a, "passed", null, checks);
+    }
     if (outcome === "pending") return;
-    // A failure while the review still runs waits for the verdict (up to `waitForReviewMinutes`),
-    // so one round carries CI's failures and the review's findings together.
+    // A failure while the review still runs, or before the confirmed outside tools reported on the
+    // head, waits (up to `waitForReviewMinutes`), so one round carries everything known.
     const reviewOpen = !a.verdict && !a.reviewPerson;
+    const toolsOpen = !toolsReported(tools, run.headSha, head, outside.comments);
     a.failSinceMs ??= nowMs;
-    if (reviewOpen && nowMs - a.failSinceMs < a.settings.waitForReviewMinutes * 60_000) return;
-    return failedAndFixed(this.end, a, checks, ci.failed);
+    if (
+      (reviewOpen || toolsOpen) &&
+      nowMs - a.failSinceMs < a.settings.waitForReviewMinutes * 60_000
+    )
+      return;
+    return failedAndFixed(this.end, a, checks, ci.failed, openOutside);
   }
 
   /**

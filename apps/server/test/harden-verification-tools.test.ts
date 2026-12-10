@@ -21,6 +21,11 @@ describe("verification's MCP tools", () => {
   it("include none that sets the mode or any verification setting", () => {
     const names = allTools.map((t) => t.name);
     expect(names.filter((n) => /verif/.test(n) && /mode|setting/.test(n))).toEqual([]);
+    // No tool's input takes the mode or the confirmed outside review tools.
+    for (const tool of allTools) {
+      const shape = (tool.input as unknown as { shape?: Record<string, unknown> }).shape ?? {};
+      expect(Object.keys(shape)).not.toContain("outsideReviewers");
+    }
     for (const tool of hardenVerificationTools) {
       const shape = (tool.input as unknown as { shape?: Record<string, unknown> }).shape ?? {};
       expect(Object.keys(shape)).not.toContain("mode");

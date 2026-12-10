@@ -176,6 +176,7 @@ export function vFix(over: Partial<VerificationFixRound> = {}): VerificationFixR
     round: 1,
     kind: "fix",
     failures: [{ check: "ci", cause: "test_failure" }],
+    findings: [],
     fixer: { kind: "owning_session", sessionId: "s1" },
     startedAt: at(10),
     finishedAt: at(20),

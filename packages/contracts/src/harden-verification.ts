@@ -113,7 +113,11 @@ export const VerificationRun = z.object({
   headSha: z.string().min(1),
   /** The change's own diff key (unchanged by merging the default branch in); null: unknown. */
   diffKey: z.string().min(1).nullable(),
-  trigger: z.enum(["mode", "request", "push", "full", "retry"]),
+  /**
+   * Why it started. `alert` (phase 2b): a high or critical code scanning alert after a `passed`
+   * run on the same head; its `run.started` supersedes that run (§3.1, "Fix rounds").
+   */
+  trigger: z.enum(["mode", "request", "push", "full", "retry", "alert"]),
   requestedBy: z.object({
     kind: z.enum(["mode", "pm", "person", "session"]),
     sessionId: Id.optional(),
@@ -200,6 +204,11 @@ export const VerificationFixRound = z.object({
   failures: z.array(
     z.object({ check: VerificationCheckName, cause: VerificationCause.nullable() }),
   ),
+  /**
+   * Outside review tools' findings the round carried (phase 2b), by id: the fixer hears of them
+   * by tool, path, line, rule id and link, never by their text. Empty on rows stored before.
+   */
+  findings: z.array(Id).default([]),
   fixer: VerificationFixer,
   startedAt: Timestamp,
   finishedAt: Timestamp.nullable(),
@@ -282,9 +291,11 @@ export const VerificationLesson = z.object({
 export type VerificationLesson = z.infer<typeof VerificationLesson>;
 
 /**
- * Something a reviewer found on a head (§4). Phase 2a records the verification reviewer's own
- * findings (`source: reviewer`); outside review tools' come with phase 2b. A reviewer's `text`
- * is our own reviewer's and goes to the fixer, as the factory passes its reviewer's findings.
+ * Something a reviewer found on a head (§4): the verification reviewer's own (`source:
+ * reviewer`), or a confirmed outside review tool's comment or code scanning alert (`source:
+ * outside_review`, phase 2b). A reviewer's `text` is our own reviewer's and goes to the fixer, as
+ * the factory passes its reviewer's findings; an outside tool's `text` is data, stored and shown,
+ * never put into a prompt. Its state changes are `finding.changed` rows carrying it whole.
  */
 export const VerificationFinding = z.object({
   id: Id,
@@ -303,9 +314,58 @@ export const VerificationFinding = z.object({
   text: z.string().max(VERIFICATION_TEXT_MAX),
   url: z.string().min(1).max(2000).nullable(),
   state: z.enum(["open", "possibly_addressed", "addressed", "dismissed", "listed_for_person"]),
+  /** The later commit whose change touched the lines it names (`possibly_addressed`). */
+  touchedBy: z
+    .object({ headSha: z.string().min(1) })
+    .nullable()
+    .default(null),
+  /** What confirmed it was addressed; set only with `addressed`. */
+  confirmedBy: z.enum(["thread_resolved", "alert_fixed", "person"]).nullable().default(null),
+  /** GitHub's dismissal reason of an alert (`dismissed`); never counted as a correction. */
+  dismissedReason: z.string().max(VERIFICATION_TEXT_MAX).nullable().default(null),
   at: Timestamp,
 });
 export type VerificationFinding = z.infer<typeof VerificationFinding>;
+
+/**
+ * A preflight (§3.1, "Preflight", phase 2b): stage 0 on a session's branch before its pull
+ * request exists, asked by `create_pull_request`. Decided in one step, so one record carries the
+ * run and its checks. It has no pull request or head yet (`prNumber`, `headSha` null): it is keyed
+ * by what would be pushed (`changeKey`). It posts no commit status, uses no fix round and is not a
+ * first run. `error`: preflight couldn't run (the runner or GitHub didn't answer), with its cause;
+ * the pull request then opened as usual.
+ */
+export const VerificationPreflight = z.object({
+  id: Id,
+  projectId: Id,
+  origin: z.literal("verification").default("verification"),
+  trigger: z.literal("preflight"),
+  prNumber: z.null(),
+  headSha: z.null(),
+  /** The session whose `create_pull_request` asked; its next pull request is the preflight's. */
+  sessionId: Id,
+  /** sha256 of what would be pushed (§3.1); null when it couldn't be read. */
+  changeKey: z.string().min(1).nullable(),
+  baseBranch: z.string().min(1),
+  /** The base commit the diff was made from; null when it couldn't be read. */
+  baseSha: z.string().min(1).nullable(),
+  checks: z.array(
+    z.object({
+      check: VerificationCheckName,
+      state: MergeCheckState,
+      detail: z.string().max(VERIFICATION_TEXT_MAX),
+      cause: VerificationCause.nullable(),
+    }),
+  ),
+  state: z.enum(["passed", "failed", "error"]),
+  /** Why it couldn't run (`github_error`, `provider_unavailable`); null otherwise. */
+  cause: VerificationCause.nullable(),
+  /** This call let the pull request open (no failure, a repeat, or its own error). */
+  opened: z.boolean(),
+  startedAt: Timestamp,
+  finishedAt: Timestamp,
+});
+export type VerificationPreflight = z.infer<typeof VerificationPreflight>;
 
 /** `flaky.recorded`: a check that passed only on a retry, and what was flaky. */
 export const VerificationFlaky = z.object({
@@ -362,6 +422,8 @@ export const VerificationRecord = z
     record("lesson.changed", VerificationLesson),
     record("mode.changed", VerificationModeChange),
     record("finding.recorded", VerificationFinding),
+    record("finding.changed", VerificationFinding),
+    record("preflight.recorded", VerificationPreflight),
   ])
   .superRefine((value, ctx) => {
     const payload = value.payload as { projectId?: unknown };

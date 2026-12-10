@@ -1,4 +1,4 @@
-import { VerificationSettingsPatch } from "@codeden/contracts";
+import { VerificationFindingConfirm, VerificationSettingsPatch } from "@codeden/contracts";
 import { Hono } from "hono";
 import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
@@ -81,8 +81,27 @@ export function verificationRoutes(s: AppServices) {
           "this_computer_only",
         );
       }
-      s.projects.get(c.req.param("id"));
-      return c.json(verificationOf(s).setMode(c.req.param("id"), c.req.valid("json").mode));
+      const id = c.req.param("id");
+      s.projects.get(id);
+      const patch = c.req.valid("json");
+      // A minimal confirmation of the outside review tools (the page's list comes in phase 3).
+      if (patch.outsideReviewers && patch.confirm) {
+        verificationOf(s).setOutsideReviewers(id, patch.outsideReviewers);
+      }
+      const view =
+        patch.mode !== undefined
+          ? verificationOf(s).setMode(id, patch.mode)
+          : verificationOf(s).modeView(id);
+      return c.json(view);
+    })
+    .post("/findings/:id/confirm", jsonBody(VerificationFindingConfirm), (c) => {
+      if (isRemoteRequest(c)) {
+        throw forbidden(
+          "A finding is confirmed as addressed on the computer running the app.",
+          "this_computer_only",
+        );
+      }
+      return c.json(verificationOf(s).confirmFinding(c.req.param("id")));
     })
     .post("/record/start-new", async (c) => {
       if (isRemoteRequest(c)) {

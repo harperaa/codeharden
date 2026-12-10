@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type DiffFileStat,
   FactoryTuning,
   type MergeCheck,
   type Session,
@@ -10,6 +11,7 @@ import {
 import type { HeadChecks } from "../../src/harden/verification/ci";
 import type {
   MergedPr,
+  OutsideRead,
   PrRead,
   StartSpec,
   VerificationPorts,
@@ -122,6 +124,25 @@ export function createVerificationEnv() {
     fetches: [] as Array<{ sessionId: string; number: number; sha: string }>,
     /** Messages to sessions are refused while true. */
     failMessage: false,
+    // Preflight (phase 2b): what the session's runner and GitHub answer.
+    /** The branch already has an open pull request. */
+    openPr: false,
+    /** Files `git.status` lists as changed in the session's checkout. */
+    uncommitted: 0,
+    /** `origin/<base>` in the session's checkout; null: it can't be read. */
+    baseSha: "c".repeat(40) as string | null,
+    /** The runner's `git.diff` to the working tree. */
+    diff: { diff: "", files: [] } as { diff: string; files: DiffFileStat[] },
+    /** The `fromRef` of each `git.diff` (always to the working tree: no `toRef`). */
+    diffs: [] as string[],
+    /** The session's runner doesn't answer while true. */
+    failRunner: false,
+    /** GitHub's open pull request lookup fails while true. */
+    failOpenPr: false,
+    // Outside review tools (phase 2b).
+    outside: { comments: [], alerts: [] } as OutsideRead,
+    /** File patches in a compare, by `<from>...<to>:<path>`. */
+    patches: new Map<string, string>(),
   };
   const owner = {
     id: "owner",
@@ -192,6 +213,13 @@ export function createVerificationEnv() {
           ? [{ number: 7, headSha: state.pr.headSha, sessionId: "owner" }]
           : [],
       mergedPr: async (_p, number) => state.merged.get(number) ?? null,
+      hasOpenPr: async () => {
+        if (state.failOpenPr) throw new Error("GitHub is down");
+        return state.openPr;
+      },
+      outside: async () => structuredClone(state.outside),
+      comparePatch: async (_p, from, to, path) =>
+        state.patches.get(`${from}...${to}:${path}`) ?? null,
     },
     sessions: {
       get: (id) => state.sessions.get(id) ?? null,
@@ -249,6 +277,19 @@ export function createVerificationEnv() {
       idle: (id) => !state.busy.has(id),
       usable: (id) => state.sessions.has(id) && !state.stopped.includes(id),
       cost: () => null,
+      uncommitted: async () => {
+        if (state.failRunner) throw new Error("the runner isn't answering");
+        return state.uncommitted;
+      },
+      remoteCommit: async () => {
+        if (state.failRunner) throw new Error("the runner isn't answering");
+        return state.baseSha;
+      },
+      diffToWorkingTree: async (_session, fromRef) => {
+        if (state.failRunner) throw new Error("the runner isn't answering");
+        state.diffs.push(fromRef);
+        return structuredClone(state.diff);
+      },
     },
   };
 

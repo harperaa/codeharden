@@ -93,7 +93,8 @@ export class Admission {
       if (o.requester !== undefined) addRequester(same, o.requester);
       return { kind: "joined", run: same.run };
     }
-    if (automatic && !this.headOpen(project.id, read.number, head)) {
+    // An alert run is the one automatic run on a head verified already (§3.1, "Fix rounds").
+    if (automatic && o.trigger !== "alert" && !this.headOpen(project.id, read.number, head)) {
       return { kind: "not_started", why: "this head was verified already" };
     }
     if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };

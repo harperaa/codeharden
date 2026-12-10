@@ -40,6 +40,16 @@ export const VerificationCiChecks = z.object({
 });
 export type VerificationCiChecks = z.infer<typeof VerificationCiChecks>;
 
+/** An outside review tool's name as a person confirms it (a login, an app, a scanner). */
+const OutsideToolName = z.string().trim().min(1).max(200);
+
+/** The outside review tools a person confirmed for a project (§3.3), and when. */
+export const VerificationOutsideReviewers = z.object({
+  names: z.array(OutsideToolName).max(50),
+  confirmedAt: Timestamp.nullable(),
+});
+export type VerificationOutsideReviewers = z.infer<typeof VerificationOutsideReviewers>;
+
 /** One project's verification settings; every field has its default. */
 export const VerificationProjectSettings = z.object({
   /** Verification mode: verify every qualifying pull request. Off by default. */
@@ -58,15 +68,40 @@ export const VerificationProjectSettings = z.object({
   ciPendingMinutes: z.int().min(1).max(1440).default(120),
   /** Most changed lines of a `small` change (§3.1, "Review effort by change class"). */
   smallChangeLines: z.int().min(0).max(10_000).default(50),
+  /**
+   * The outside review tools and code scanners whose findings count (§3.3, "Findings"): bot
+   * logins, check run or app names, code scanning tool names. Empty until a person confirms them
+   * on this computer; an unconfirmed tool's comment records nothing.
+   */
+  outsideReviewers: VerificationOutsideReviewers.default({ names: [], confirmedAt: null }),
 });
 export type VerificationProjectSettings = z.infer<typeof VerificationProjectSettings>;
 
 /**
  * A change to a project's verification settings (`PATCH …/verification/projects/:id/settings`,
- * this computer only). Phase 2a takes the mode only; no MCP tool can send it.
+ * this computer only; no MCP tool can send it): the mode, and the confirmed outside review tools,
+ * which are taken only with `confirm: true`.
  */
-export const VerificationSettingsPatch = z.strictObject({ mode: z.boolean() });
+export const VerificationSettingsPatch = z
+  .strictObject({
+    mode: z.boolean().optional(),
+    outsideReviewers: z.array(OutsideToolName).max(50).optional(),
+    confirm: z.literal(true).optional(),
+  })
+  .refine((p) => p.mode !== undefined || p.outsideReviewers !== undefined, {
+    message: "Nothing to change",
+  })
+  .refine((p) => p.outsideReviewers === undefined || p.confirm === true, {
+    message: "Outside review tools are confirmed with confirm: true",
+    path: ["confirm"],
+  });
 export type VerificationSettingsPatch = z.infer<typeof VerificationSettingsPatch>;
+
+/** A person's confirmation that an outside tool's finding was addressed (this computer only). */
+export const VerificationFindingConfirm = z.strictObject({
+  note: z.string().max(VERIFICATION_TEXT_MAX).default(""),
+});
+export type VerificationFindingConfirm = z.infer<typeof VerificationFindingConfirm>;
 
 /**
  * What the PM strip's switch shows (`GET …/verification/projects/:id/settings`): the stored mode,

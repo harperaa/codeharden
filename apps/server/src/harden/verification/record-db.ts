@@ -5,6 +5,7 @@ import {
   VerificationCheckResult,
   VerificationFinding,
   VerificationLesson,
+  VerificationPreflight,
   VerificationRecord,
   type VerificationRecordInput,
   type VerificationRecordKind,
@@ -275,6 +276,16 @@ export class VerificationRecordDb {
     );
   }
 
+  /** Preflights, oldest first; optionally of one session. */
+  preflights(filter: { sessionId?: string } = {}): VerificationPreflight[] {
+    const { sql, args } = whereOf([["session_id = ?", filter.sessionId]]);
+    return this.use((db) =>
+      parseRows(db.prepare(`SELECT data FROM preflights${sql} ORDER BY rowid`).all(...args), (v) =>
+        VerificationPreflight.parse(v),
+      ),
+    );
+  }
+
   /** The newest executed result of `check` with this input key in the project, if any. */
   reusable(
     projectId: string,
@@ -307,6 +318,7 @@ export class VerificationRecordDb {
         lessons: "id",
         reuse_index: "project_id, check_name, input_key",
         findings: "id",
+        preflights: "id",
       };
       const out = {} as Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>[]>;
       for (const table of PROJECTION_TABLES) {

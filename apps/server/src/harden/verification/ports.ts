@@ -1,4 +1,5 @@
 import type {
+  DiffFileStat,
   FactoryTuning,
   MergeCheck,
   Project,
@@ -56,6 +57,54 @@ export interface VerificationGithub {
    * head; null when it isn't merged.
    */
   mergedPr(projectId: string, number: number): Promise<MergedPr | null>;
+  /**
+   * Whether the branch has an open pull request: the lookup `createPullRequest` makes to choose
+   * between opening and updating (`pulls.list` with `head: <owner>:<branch>`, `state: open`).
+   */
+  hasOpenPr(projectId: string, branch: string): Promise<boolean>;
+  /**
+   * What outside review tools said on the pull request (§3.3, "Findings"): its review comments
+   * with their thread's resolution, and the code scanning alerts for its ref (none when code
+   * scanning is off). Phase 2b.
+   */
+  outside(projectId: string, number: number): Promise<OutsideRead>;
+  /** A file's patch in the compare `from...to`; null when the file isn't in it. */
+  comparePatch(projectId: string, from: string, to: string, path: string): Promise<string | null>;
+}
+
+/** An outside tool's review comment on a line of the pull request. */
+export interface OutsideComment {
+  author: string;
+  path: string | null;
+  startLine: number | null;
+  line: number | null;
+  /** The commit it was made on. */
+  commit: string | null;
+  url: string;
+  text: string;
+  resolved: boolean;
+}
+
+/** A code scanning alert for the pull request's ref. */
+export interface OutsideAlert {
+  tool: string;
+  ruleId: string | null;
+  tags: string[];
+  /** The rule's `security_severity_level` (`low` … `critical`); null when it has none. */
+  severity: string | null;
+  state: "open" | "fixed" | "dismissed";
+  dismissedReason: string | null;
+  path: string | null;
+  startLine: number | null;
+  endLine: number | null;
+  commit: string | null;
+  url: string;
+  text: string;
+}
+
+export interface OutsideRead {
+  comments: OutsideComment[];
+  alerts: OutsideAlert[];
 }
 
 export interface MergedPr {
@@ -132,6 +181,18 @@ export interface VerificationSessions {
   usable(sessionId: string): boolean;
   /** Model cost of these sessions so far (USD); null when unknown. */
   cost(sessionIds: readonly string[]): number | null;
+  /** Preflight, through the session's own runner: how many files `git.status` lists as changed. */
+  uncommitted(session: Session): Promise<number>;
+  /** Preflight: the commit a remote branch (`origin/<base>`) is at in its checkout; null: none. */
+  remoteCommit(session: Session, ref: string): Promise<string | null>;
+  /**
+   * Preflight: `git.diff` from `fromRef` to the working tree, untracked files included (no
+   * `toRef`): exactly what `create_pull_request` would commit and push.
+   */
+  diffToWorkingTree(
+    session: Session,
+    fromRef: string,
+  ): Promise<{ diff: string; files: DiffFileStat[] }>;
 }
 
 export interface VerificationPorts {

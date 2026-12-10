@@ -11,10 +11,10 @@ import { errorMessage } from "../../services/errors";
 
 /**
  * The record file's schema version; a file with a newer one is refused and left untouched.
- * 2 (phase 2a): the `findings` projection. An older file keeps every row; its projections are
- * filled again by replaying them (`openRecordFile`).
+ * 2 (phase 2a): the `findings` projection. 3 (phase 2b): the `preflights` projection. An older
+ * file keeps every row; its projections are filled again by replaying them (`openRecordFile`).
  */
-export const VERIFICATION_SCHEMA_VERSION = 2;
+export const VERIFICATION_SCHEMA_VERSION = 3;
 
 /** Run every time the file is opened; a later version adds to it, never rewrites rows. */
 export const VERIFICATION_SCHEMA = [
@@ -84,10 +84,28 @@ export const VERIFICATION_SCHEMA = [
     data TEXT NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS findings_pr ON findings (project_id, pr_number)",
+  // A preflight has no pull request or head yet, so it isn't a row of `runs` (§3.1, "Preflight").
+  `CREATE TABLE IF NOT EXISTS preflights (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    change_key TEXT,
+    state TEXT NOT NULL,
+    finished_at TEXT NOT NULL,
+    data TEXT NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS preflights_session ON preflights (session_id)",
 ];
 
 /** The projection tables, in the order they are emptied and compared. */
-export const PROJECTION_TABLES = ["runs", "checks", "lessons", "reuse_index", "findings"] as const;
+export const PROJECTION_TABLES = [
+  "runs",
+  "checks",
+  "lessons",
+  "reuse_index",
+  "findings",
+  "preflights",
+] as const;
 
 /** Thrown when a record contradicts the projections (an unknown run, a second active run). */
 export class ProjectionConflict extends Error {}
@@ -116,6 +134,20 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
         r.finishedAt,
         JSON.stringify(r),
       );
+      // A late high or critical alert's run supersedes the passed run on its head: its rows stay
+      // as they were, only the projection reads it as `superseded` (§3.1, "Run states").
+      if (r.trigger === "alert" && r.previousRunId) {
+        const before = db
+          .prepare("SELECT head_sha, state, data FROM runs WHERE id = ? AND project_id = ?")
+          .get(r.previousRunId, r.projectId);
+        if (before && String(before.state) === "passed" && String(before.head_sha) === r.headSha) {
+          const data = { ...JSON.parse(String(before.data)), state: "superseded" };
+          db.prepare("UPDATE runs SET state = 'superseded', data = ? WHERE id = ?").run(
+            JSON.stringify(data),
+            r.previousRunId,
+          );
+        }
+      }
       return;
     }
     case "run.finished": {
@@ -194,6 +226,27 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       ).run(f.id, f.projectId, f.prNumber, f.runId, f.state, JSON.stringify(f));
       return;
     }
+    case "finding.changed": {
+      // The finding as it now is, whole: a rebuild gets its state, `touchedBy`, `confirmedBy`
+      // and `dismissedReason` back from these rows alone.
+      const f = record.payload;
+      const changed = db
+        .prepare(
+          "UPDATE findings SET state = ?, data = ? WHERE id = ? AND project_id = ? AND pr_number = ?",
+        )
+        .run(f.state, JSON.stringify(f), f.id, f.projectId, f.prNumber);
+      if (Number(changed.changes) === 0) {
+        throw new ProjectionConflict(`no finding ${f.id} on #${f.prNumber} in ${f.projectId}`);
+      }
+      return;
+    }
+    case "preflight.recorded": {
+      const p = record.payload;
+      db.prepare(
+        "INSERT INTO preflights (id, project_id, session_id, change_key, state, finished_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).run(p.id, p.projectId, p.sessionId, p.changeKey, p.state, p.finishedAt, JSON.stringify(p));
+      return;
+    }
     default:
       return;
   }
@@ -269,7 +322,10 @@ export function recordKeys(record: VerificationRecord): {
     case "lesson.recorded":
     case "lesson.changed":
     case "finding.recorded":
+    case "finding.changed":
       return { prNumber: record.payload.prNumber, runId: record.payload.runId };
+    case "preflight.recorded":
+      return { prNumber: null, runId: null };
     case "override.recorded":
     case "escape.recorded":
       return { prNumber: record.payload.prNumber, runId: null };

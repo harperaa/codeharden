@@ -131,6 +131,7 @@ export class Recorder {
     round: number,
     failures: VerificationFixRound["failures"],
     fixer: VerificationFixRound["fixer"],
+    findings: string[] = [],
   ): VerificationFixRound {
     const fix: VerificationFixRound = {
       id: randomUUID(),
@@ -140,6 +141,7 @@ export class Recorder {
       round,
       kind: "fix",
       failures,
+      findings,
       fixer,
       startedAt: this.at(),
       finishedAt: null,
@@ -191,6 +193,9 @@ export class Recorder {
           text: short(f.text),
           url: null,
           state: "open",
+          touchedBy: null,
+          confirmedBy: null,
+          dismissedReason: null,
           at: this.at(),
         },
       });

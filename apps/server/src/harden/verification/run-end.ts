@@ -2,6 +2,7 @@ import {
   type MergeCheck,
   MergeCheckName,
   type VerificationCheckName,
+  type VerificationFinding,
   type VerificationFixRound,
   type VerificationRunFinished,
 } from "@codeden/contracts";
@@ -91,9 +92,15 @@ export class RunEnd {
         : state === "needs_person"
           ? [null]
           : [];
+    const listed =
+      to.length > 0
+        ? this.db
+            .findings({ projectId, prNumber })
+            .filter((f) => f.runId === a.run.id && f.state === "listed_for_person")
+        : [];
     for (const sessionId of to) {
       await this.ports
-        .tellPm(projectId, pmReport(finished, checks, why), sessionId ?? undefined)
+        .tellPm(projectId, pmReport(finished, checks, why, listed), sessionId ?? undefined)
         .catch((error: unknown) =>
           this.ports.log(`verification: tell the PM: ${errorMessage(error)}`),
         );
@@ -190,6 +197,8 @@ export async function failedAndFixed(
   a: ActiveRun,
   checks: readonly MergeCheck[],
   failedCi: readonly string[],
+  /** Confirmed outside tools' open findings on this head: carried by location, never by text. */
+  outside: readonly VerificationFinding[] = [],
 ) {
   const { run } = a;
   // A run superseded (or let go by a new record) while its step waited dispatches nothing.
@@ -243,7 +252,9 @@ export async function failedAndFixed(
     limit,
     named.map(({ c, cause }) => ({ check: c.name, cause, detail: c.detail ?? "" })),
     a.findings.map((f) => ({ cause: f.cause, path: f.path, text: f.text })),
+    outside,
   );
+  const carried = outside.map((f) => f.id);
   const recorded = named.map(({ c, cause }) => ({
     check: c.name as VerificationCheckName,
     cause,
@@ -251,11 +262,13 @@ export async function failedAndFixed(
   if (owner && ownerWorks) {
     // Reserved before the message goes, so a restart in between can't send it twice uncounted;
     // a message that is refused releases the round (`not_sent`) and the next step tries again.
-    const reserved = end.recorder.fixStarted(run, round, recorded, {
-      kind: "owning_session",
-      sessionId: owner.id,
-      provider: owner.provider,
-    });
+    const reserved = end.recorder.fixStarted(
+      run,
+      round,
+      recorded,
+      { kind: "owning_session", sessionId: owner.id, provider: owner.provider },
+      carried,
+    );
     try {
       await sessions.message(owner.id, message);
     } catch (error) {
@@ -289,7 +302,13 @@ export async function failedAndFixed(
       await sessions.stop(id).catch(() => undefined);
       return;
     }
-    end.recorder.fixStarted(run, round, recorded, { kind: "fixer_session", sessionId: id });
+    end.recorder.fixStarted(
+      run,
+      round,
+      recorded,
+      { kind: "fixer_session", sessionId: id },
+      carried,
+    );
   }
   return end.finish(a, "failed", `fix round ${round} of ${limit}: ${summary}`, checks);
 }
