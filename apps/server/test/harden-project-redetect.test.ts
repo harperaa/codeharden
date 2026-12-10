@@ -6,7 +6,7 @@ import type { GithubIssue, Project, ProjectDetection, RawEventEnvelope } from "@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
-import { runTool } from "../src/services/exec";
+import { type Exec, runTool } from "../src/services/exec";
 import { GithubStore } from "../src/services/github/store";
 import { detectPlainFolder } from "../src/services/projects/detect";
 import { ProjectService } from "../src/services/projects/project-service";
@@ -195,13 +195,30 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" });
 const projectEvents = () => events.filter((e) => e.type === "project.updated");
 
+/**
+ * Local git as it is, but no network: adding a project asks the remote for its default branch
+ * (`git ls-remote`), and the remotes here are made-up GitHub URLs. Answered as an unreachable
+ * remote does, which falls back to what the clone has.
+ */
+const offlineGit: Exec = (command, args, opts) =>
+  command === "git" && args.includes("ls-remote")
+    ? Promise.resolve({
+        code: 128,
+        stdout: "",
+        stderr: "offline in tests",
+        notFound: false,
+        timedOut: false,
+        path: null,
+      })
+    : runTool(command, args, opts);
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "codeden-redetect-"));
   database = openDatabase(join(dir, "codeden.db"));
   store = new EventStore(database.db);
   events = [];
   store.subscribe((batch) => events.push(...batch));
-  service = new ProjectService({ db: database.db, store, exec: runTool, projectsDir: dir });
+  service = new ProjectService({ db: database.db, store, exec: offlineGit, projectsDir: dir });
 });
 
 afterEach(async () => {
