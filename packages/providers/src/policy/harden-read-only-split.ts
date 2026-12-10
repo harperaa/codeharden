@@ -1,11 +1,11 @@
 /**
  * CodeHarden: where the read-only allowlist (`./read-only`) splits a command line into simple
- * commands. Upstream splits on every `;`, `&&`, `||`, `|`, `&` and line break, inside quotes too,
- * so a quoted argument holding one (`gh pr list --jq ".[] | .number"`) is cut into pieces that are
- * then refused. Here an operator inside quotes is left alone, but only where every shell the
- * command may run under reads those quotes the same way; anywhere else the command is split as
- * upstream splits it. Over-splitting only refuses more; under-splitting would let a shell run a
- * command no check saw, so every doubt falls back to upstream's split (or a refusal).
+ * commands, and whether the shell that runs it reads its quotes as the allowlist does. Upstream
+ * splits on every `;`, `&&`, `||`, `|`, `&` and line break, inside quotes too, so a quoted argument
+ * holding one (`gh pr list --jq ".[] | .number"`) is cut into pieces that are then refused. Here an
+ * operator inside quotes is left alone, but only where every shell that may run the command reads
+ * those quotes the same way. Over-splitting only refuses more; under-splitting would let a shell
+ * run a command no check saw, so every doubt falls back to upstream's split or to a refusal.
  *
  * The shells, and where the caller knows which one runs the command:
  * - `posix`: bash or zsh. Claude's Bash tool, a POSIX shell on every platform (Git Bash on
@@ -16,22 +16,28 @@
  *   and cmd alike (`./shell-readings.ts`, "a shell that isn't known").
  * - unset: upstream's split, unchanged. The risk classifier's own use (`./workdir.ts`) stays so.
  *
- * How the shells read quotes. bash and zsh: `'…'` is literal (zsh's RC_QUOTES reads `''` inside
- * as a quote); `"…"` expands `$` and backticks, and `\` escapes. PowerShell: `'…'` is literal but
- * for `''`; `"…"` expands `$` and the backtick escapes, `""` is a literal quote, and `\` escapes
- * nothing, so `"a\" | rm x"` pipes into `rm`; the typographic quotes are quotes too. cmd: only `"`
- * quotes (`'` is an ordinary character), `%NAME%` is expanded before the line is split into
- * commands, even inside quotes, `^` outside quotes escapes the next character, and a line break
- * ends the command even inside quotes.
+ * How each shell reads quotes (`posixQuotes`, `powershellQuotes`, `cmdQuotes`):
+ * - bash, zsh: `'…'` is literal to the next `'`; in `"…"` a backslash escapes the next character
+ *   (`\"` doesn't close it); outside quotes a backslash escapes the next character (`\"` opens
+ *   nothing). `$'…'` and `$"…"` are other quoting and aren't read.
+ * - PowerShell: `'…'` is literal but for `''`, a literal quote; in `"…"` `""` is a literal quote
+ *   and the backtick escapes, while `\` escapes nothing, so `"a\" (rm x) "` runs `rm`. The
+ *   typographic quotes `‘’‚‛` and `“”„` are quotes too.
+ * - cmd: only `"` quotes, and `'` is an ordinary character; outside quotes `^` escapes the next
+ *   character; `%NAME%` is expanded before the line is read at all, so a line holding `%` is not
+ *   read.
  *
- * So a quoted part protects an operator only when it closes on the same line, isn't empty or
- * doubled (`""`, `''`), isn't opened by an escaped quote (`\"`) or as `$'…'` / `$"…"`, and, for
- * `"…"`, holds no `\`, backtick, `$` or (where cmd may run it) `%`. Single quotes protect only
- * where cmd can't run the command: with `any`, an operator must be inside quotes both as bash and
- * PowerShell read them and as cmd reads them. A command with a typographic quote, a PowerShell
- * block comment (`<#`) or stop-parsing token (`--%`), one of the stand-in characters below, or,
- * where cmd may run it, an unquoted `^` or `%` (a `%NAME%` whose value holds `"` would move the
- * quotes), is split as upstream splits it.
+ * The checks after the split (redirects, parentheses and braces, variables) read quotes as
+ * `unquoted` and `parseShellWords` (`./shell-words`) do: bash's way. So a command is refused when
+ * a shell that may run it leaves a character those checks treat as quoted outside its quotes, and
+ * that character means something to a shell (`; & | < > ( ) { } $ @` or a line break): PowerShell
+ * would run `(rm x)` in `rg "a\" (rm x) "b"`, cmd would write the file in `rg '>' out`, and bash
+ * would in `rg \"a > out \"`. Otherwise an operator is left alone exactly where those checks see
+ * it quoted, which is then inside quotes in every shell that may run the command. Where a shell's
+ * reading can't be made (an unclosed quote, a line break inside quotes, `$'…'`, cmd's `%`), a
+ * command with such a character inside the allowlist's quotes is refused, and any other is left
+ * to upstream's split. With PowerShell possible, a block comment (`<#`) or the
+ * stop-parsing token (`--%`), which change how the rest is read, is refused.
  */
 
 /** The shell that runs a read-only session's command (see the top of this file). */
@@ -41,8 +47,8 @@ export type ReadOnlyShell = "posix" | "powershell" | "any";
 export interface HardenReadOnlyOptions {
   /**
    * The shell that runs the command, when the caller knows it, or `any`: an operator inside
-   * quotes that every such shell reads the same is not split on. Unset: every operator splits,
-   * inside quotes too (upstream's split).
+   * quotes that every such shell reads the same is not split on, and a command whose quotes such
+   * a shell reads differently from the allowlist is refused. Unset: upstream's split, unchanged.
    */
   shell?: ReadOnlyShell;
 }
@@ -51,78 +57,156 @@ const char = (code: number) => String.fromCodePoint(code);
 
 /** Line breaks: `\n` and `\r`, and the ones PowerShell reads too (U+0085, U+2028, U+2029). */
 const LINE_BREAKS = ["\n", "\r", char(0x85), char(0x2028), char(0x2029)];
-/** The typographic quotes PowerShell reads as quotes, U+2018 to U+201E. */
-const TYPOGRAPHIC_QUOTES = [0x2018, 0x2019, 0x201a, 0x201b, 0x201c, 0x201d, 0x201e].map(char);
+/** PowerShell's single quotes: `'` and U+2018 to U+201B. */
+const PS_SINGLE = ["'", ...[0x2018, 0x2019, 0x201a, 0x201b].map(char)];
+/** PowerShell's double quotes: `"` and U+201C to U+201E. */
+const PS_DOUBLE = ['"', ...[0x201c, 0x201d, 0x201e].map(char)];
 /** PowerShell syntax that changes how the rest of the line is read: block comments, `--%`. */
 const POWERSHELL_MODES = /<#|--%/;
-/** What a double-quoted part may not hold in any shell (they expand or escape). */
-const UNSAFE_IN_DOUBLE_QUOTES = /[\\`$]/;
-/** Operator characters; inside protected quotes they become private-use stand-ins (U+E000…). */
+/** Characters that mean something to a shell outside quotes. */
+const SPECIAL = new Set([";", "&", "|", "<", ">", "(", ")", "{", "}", "$", "@", ...LINE_BREAKS]);
+/** Operator characters; inside quotes they become private-use stand-ins (U+E000…) for the split. */
 const STAND_INS = new Map([";", "&", "|", "<", ">"].map((op, k) => [op, char(0xe000 + k)]));
 const BACK = new Map([...STAND_INS].map(([op, sub]) => [sub, op]));
 
 const holdsAny = (text: string, chars: readonly string[]) => chars.some((c) => text.includes(c));
 
-/**
- * One shell's reading of the quotes: for each character, whether it is inside quotes (the quotes
- * themselves included); `plain` when the reading can't vouch for them (split as upstream does);
- * `escaped` when a quoted part is escaped, doubled or holds what expands or escapes.
- */
-type Reading = boolean[] | "plain" | "escaped";
+/** For each character of a command, whether it is inside quotes (the quotes included). */
+type Coverage = boolean[];
 
-/**
- * Where `command`'s quotes are, as a shell that quotes with `quotes` reads them. `cmd`: cmd may
- * run it, so `%` and an unquoted `^` can't be vouched for: cmd expands `%NAME%` before it reads
- * the quotes, and a value holding `"` would move them.
- */
-function quotesOf(command: string, quotes: string, cmd: boolean): Reading {
-  const inside = new Array<boolean>(command.length).fill(false);
+/** Mark `from` to `to` (inclusive) as quoted, unless the quoted text holds a line break. */
+function mark(inside: Coverage, command: string, from: number, to: number): boolean {
+  if (holdsAny(command.slice(from + 1, to), LINE_BREAKS)) return false;
+  inside.fill(true, from, to + 1);
+  return true;
+}
+
+/** Where bash and zsh see quotes, or undefined when that can't be read here. */
+export function posixQuotes(command: string): Coverage | undefined {
+  const inside: Coverage = new Array<boolean>(command.length).fill(false);
   let i = 0;
   while (i < command.length) {
     const c = command[i] as string;
-    if (!quotes.includes(c)) {
-      if (cmd && (c === "^" || c === "%")) return "plain";
+    if (c === "\\") {
+      i += 2;
+      continue;
+    }
+    if (c !== "'" && c !== '"') {
       i += 1;
       continue;
     }
-    const before = command[i - 1];
-    if (before === "\\" || before === "$") return "escaped";
-    const close = command.indexOf(c, i + 1);
-    if (close < 0) return "plain";
-    if (close === i + 1 || command[close + 1] === c) return "escaped";
-    const body = command.slice(i + 1, close);
-    if (holdsAny(body, LINE_BREAKS)) return "plain";
-    if (c === '"' && (UNSAFE_IN_DOUBLE_QUOTES.test(body) || (cmd && body.includes("%")))) {
-      return "escaped";
+    if (command[i - 1] === "$") return undefined;
+    let close: number;
+    if (c === "'") {
+      close = command.indexOf("'", i + 1);
+    } else {
+      close = i + 1;
+      while (close < command.length && command[close] !== '"') {
+        close += command[close] === "\\" ? 2 : 1;
+      }
     }
-    inside.fill(true, i, close + 1);
+    if (close < 0 || close >= command.length || !mark(inside, command, i, close)) return undefined;
     i = close + 1;
   }
   return inside;
 }
 
-/** True when a quoted part (as `unquoted` reads it) holds an operator or a line break. */
-function operatorInQuotes(command: string, unquoted: (command: string) => string): boolean {
-  const ops = (s: string) => s.match(/[;&|<>\n]/g)?.length ?? 0;
-  return ops(command) !== ops(unquoted(command));
+/** Where PowerShell sees quotes, or undefined when that can't be read here. */
+export function powershellQuotes(command: string): Coverage | undefined {
+  const inside: Coverage = new Array<boolean>(command.length).fill(false);
+  let i = 0;
+  while (i < command.length) {
+    const c = command[i] as string;
+    if (c === "`") {
+      i += 2;
+      continue;
+    }
+    const kind = PS_SINGLE.includes(c) ? PS_SINGLE : PS_DOUBLE.includes(c) ? PS_DOUBLE : undefined;
+    if (!kind) {
+      i += 1;
+      continue;
+    }
+    let close = i + 1;
+    for (;;) {
+      if (close >= command.length) return undefined;
+      const d = command[close] as string;
+      if (kind === PS_DOUBLE && d === "`") {
+        close += 2;
+      } else if (kind.includes(d)) {
+        if (!kind.includes(command[close + 1] ?? "")) break;
+        close += 2;
+      } else {
+        close += 1;
+      }
+    }
+    if (!mark(inside, command, i, close)) return undefined;
+    i = close + 1;
+  }
+  return inside;
 }
 
-/** Why an operator inside quotes can't be vouched for, by shell. */
-function escapedDenial(shell: ReadOnlyShell): string {
-  const what =
-    "Escaped or doubled quotes, backslashes or $ inside a quoted argument that holds |, ;, &, < or > aren't allowed in a read-only session";
-  if (shell === "any") {
-    return `${what} (nor % inside double quotes); single quotes don't quote in every shell this session may use, so put the argument in double quotes with none of them inside`;
+/** Where cmd sees quotes, or undefined when that can't be read here (`%`, an unclosed quote). */
+export function cmdQuotes(command: string): Coverage | undefined {
+  if (command.includes("%")) return undefined;
+  const inside: Coverage = new Array<boolean>(command.length).fill(false);
+  let i = 0;
+  while (i < command.length) {
+    const c = command[i] as string;
+    if (c === "^") {
+      if (holdsAny(command[i + 1] ?? "\n", LINE_BREAKS)) return undefined;
+      i += 2;
+      continue;
+    }
+    if (c !== '"') {
+      i += 1;
+      continue;
+    }
+    const close = command.indexOf('"', i + 1);
+    if (close < 0 || !mark(inside, command, i, close)) return undefined;
+    i = close + 1;
   }
-  return `${what}; put the argument in single quotes instead`;
+  return inside;
+}
+
+/**
+ * The quoted spans `unquoted` (`./shell-words`) blanks, the way the allowlist's later checks read
+ * quotes. Same pattern as there; `hardenReadOnlySplit` checks the two agree on every command.
+ */
+const ALLOWLIST_QUOTES = /"(?:[^"\\]|\\.)*"?|'[^']*'?/g;
+
+function allowlistQuotes(command: string): { inside: Coverage; blanked: string } {
+  const inside: Coverage = new Array<boolean>(command.length).fill(false);
+  for (const m of command.matchAll(ALLOWLIST_QUOTES)) {
+    inside.fill(true, m.index, m.index + m[0].length);
+  }
+  return { inside, blanked: command.replace(ALLOWLIST_QUOTES, " ") };
+}
+
+/** The shells that may run a command, by name, with their reading of its quotes. */
+function readings(command: string, shell: ReadOnlyShell): [string, Coverage | undefined][] {
+  if (shell === "posix") return [["bash", posixQuotes(command)]];
+  if (shell === "powershell") return [["PowerShell", powershellQuotes(command)]];
+  return [
+    ["bash", posixQuotes(command)],
+    ["PowerShell", powershellQuotes(command)],
+    ["cmd", cmdQuotes(command)],
+  ];
+}
+
+function differs(shell: ReadOnlyShell, name: string, c: string): string {
+  const shown = holdsAny(c, LINE_BREAKS) ? "a line break" : c;
+  const how =
+    shell === "any"
+      ? "write it so bash, PowerShell and cmd all read it alike: double quotes with no \\, \" or % inside (cmd doesn't take single quotes as quotes)"
+      : shell === "powershell"
+        ? 'quote it the PowerShell way (no \\" inside double quotes)'
+        : 'quote it so the quotes are plain to read (no \\" outside quotes)';
+  return `${name} may read the quotes around ${shown} differently, so it is not allowed in a read-only session; ${how}`;
 }
 
 /**
  * The simple commands of `command` for the read-only allowlist, or why it is refused. `crude` is
- * upstream's split, used whenever the quotes can't be vouched for in every shell `options.shell`
- * stands for. `unquoted` blanks quoted parts (`./shell-words`): a command whose quotes can't be
- * vouched for because of an escape, but which holds an operator inside them, is refused with a
- * reason that says how to write it, instead of being cut into pieces that fail for no clear reason.
+ * upstream's split and `unquoted` upstream's blanking of quoted parts (`./shell-words`).
  */
 export function hardenReadOnlySplit(
   command: string,
@@ -132,27 +216,24 @@ export function hardenReadOnlySplit(
 ): string[] | string {
   const shell = options.shell;
   if (!shell) return crude(command);
-  if (
-    holdsAny(command, [...BACK.keys()]) ||
-    holdsAny(command, TYPOGRAPHIC_QUOTES) ||
-    POWERSHELL_MODES.test(command)
-  ) {
-    return crude(command);
+  if (shell !== "posix" && POWERSHELL_MODES.test(command)) {
+    return "PowerShell block comments (<#) and --% are not allowed in a read-only session";
   }
-  const readings =
-    shell === "any"
-      ? [quotesOf(command, "'\"", false), quotesOf(command, '"', true)]
-      : [quotesOf(command, "'\"", false)];
-  if (readings.includes("escaped")) {
-    return operatorInQuotes(command, unquoted) ? escapedDenial(shell) : crude(command);
+  if (holdsAny(command, [...BACK.keys()])) return crude(command);
+  const allowlist = allowlistQuotes(command);
+  if (allowlist.blanked !== unquoted(command)) return crude(command);
+  const shells = readings(command, shell);
+  for (const [name, inside] of shells) {
+    for (let i = 0; i < command.length; i += 1) {
+      const c = command[i] as string;
+      if (allowlist.inside[i] && !inside?.[i] && SPECIAL.has(c)) return differs(shell, name, c);
+    }
   }
-  const spans = readings.filter((r): r is boolean[] => Array.isArray(r));
-  if (spans.length !== readings.length) return crude(command);
+  if (shells.some(([, inside]) => !inside)) return crude(command);
   let hidden = "";
   for (let i = 0; i < command.length; i += 1) {
     const c = command[i] as string;
-    const quoted = spans.every((inside) => inside[i]);
-    hidden += quoted ? (STAND_INS.get(c) ?? c) : c;
+    hidden += allowlist.inside[i] ? (STAND_INS.get(c) ?? c) : c;
   }
   return crude(hidden).map((part) => [...part].map((c) => BACK.get(c) ?? c).join(""));
 }
