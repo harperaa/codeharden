@@ -6,6 +6,7 @@ import {
   type HardenSignInTest,
   type HardenSignInView,
   isCloudBackendId,
+  SetHardenEndpoint,
   SetHardenKeyDelivery,
   SetHardenSandboxCredential,
   SetHardenSignInUse,
@@ -135,6 +136,14 @@ export function hardenSignInRoutes(s: AppServices, stop: StopSandbox) {
       const provider = c.req.param("provider");
       await sandboxesOf().signIn.remove(provider, c.req.param("option"));
       // At the proxy the key sits in the sandboxes' policies: it comes off them now.
+      return c.json<HardenSignInView>(await answer(remote, await relay(provider)));
+    })
+    .put("/sign-in/:provider/endpoint", jsonBody(SetHardenEndpoint), async (c) => {
+      // OpenCode's OpenAI-compatible endpoint: base URL, provider id and models (never its key).
+      const remote = isRemoteRequest(c);
+      local(remote, "provider sign-in for sandboxes");
+      const provider = c.req.param("provider");
+      sandboxesOf().signIn.setEndpoint(provider, c.req.valid("json").settings);
       return c.json<HardenSignInView>(await answer(remote, await relay(provider)));
     })
     .put("/sign-in/:provider/use", jsonBody(SetHardenSignInUse), async (c) => {

@@ -1,6 +1,11 @@
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
-import { type HardenKeyDelivery, HardenSignInFile, type HardenSignInUse } from "@codeden/contracts";
+import {
+  type HardenEndpointSettings,
+  type HardenKeyDelivery,
+  HardenSignInFile,
+  type HardenSignInUse,
+} from "@codeden/contracts";
 import { readJsonFile, writeJsonFile } from "../../../json-file";
 
 /** The file's name in the server's home. */
@@ -89,6 +94,17 @@ export class HardenSignInStore {
       storedAt: { ...entry.storedAt, [option]: at },
       swapSeenAt,
     };
+    this.write();
+  }
+
+  /** OpenCode's OpenAI-compatible endpoint's settings (never its key); null until saved. */
+  endpoint(provider: string): HardenEndpointSettings | null {
+    return this.entry(provider).endpoint ?? null;
+  }
+
+  setEndpoint(provider: string, endpoint: HardenEndpointSettings | null): void {
+    const { endpoint: _old, ...entry } = this.entry(provider);
+    this.value.providers[provider] = endpoint ? { ...entry, endpoint } : entry;
     this.write();
   }
 

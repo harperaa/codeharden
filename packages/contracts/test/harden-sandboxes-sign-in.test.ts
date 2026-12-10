@@ -8,8 +8,11 @@ import {
   HardenRepoProtection,
   HardenSignInFile,
   HardenSignInTest,
+  HardenSignInTested,
   HardenSignInView,
   hardenSignInSpec,
+  hardenSignInTested,
+  hardenSignInTestIsCurrent,
   isHardenSandboxSecretKey,
   RunnerCommand,
   RunnerCommandResults,
@@ -73,6 +76,11 @@ describe("sign-in shapes", () => {
     const test = {
       provider: "claude",
       backend: "fake-sandbox",
+      tested: {
+        option: "subscription-token",
+        storedAt: "2026-11-28T10:00:00.000Z",
+        endpoint: null,
+      },
       ok: true,
       version: "2.1.0 (Claude Code)",
       auth: "signed_in" as const,
@@ -118,6 +126,61 @@ describe("sign-in shapes", () => {
       testPlaces: [{ backend: "docker", label: "Docker" }],
     };
     expect(HardenSignInView.parse(view)).toEqual(view);
+    // A test that had nothing to send records no option.
+    expect(HardenSignInTest.parse({ ...test, tested: null }).tested).toBeNull();
+  });
+});
+
+describe("whether a test's result is current", () => {
+  const at = "2026-12-09T10:00:00.000Z";
+  const settings = {
+    baseUrl: "https://llm.example.com/v1",
+    providerId: "acme",
+    model: "model-a",
+    models: [],
+  };
+  const endpointOption = { id: "custom-endpoint", storedAt: at, endpoint: { settings } };
+  const keyOption = { id: "api-key", storedAt: at };
+
+  it("records the option, its key's age and an endpoint's identity, never a key", () => {
+    expect(hardenSignInTested(keyOption)).toEqual({
+      option: "api-key",
+      storedAt: at,
+      endpoint: null,
+    });
+    const tested = hardenSignInTested(endpointOption);
+    expect(tested).toEqual({
+      option: "custom-endpoint",
+      storedAt: at,
+      endpoint: "acme https://llm.example.com/v1 model-a",
+    });
+    expect(HardenSignInTested.parse(tested)).toEqual(tested);
+    expect(hardenSignInTested(null)).toBeNull();
+    expect(hardenSignInTested({ ...endpointOption, endpoint: { settings: null } })).toBeNull();
+  });
+
+  it("is current only for the same option, key and endpoint", () => {
+    const test = { tested: hardenSignInTested(keyOption) };
+    expect(hardenSignInTestIsCurrent(test, hardenSignInTested(keyOption))).toBe(true);
+    // A pass of the API key, then the endpoint in use: not its result.
+    expect(hardenSignInTestIsCurrent(test, hardenSignInTested(endpointOption))).toBe(false);
+    // The key set again since.
+    const reset = { ...keyOption, storedAt: "2026-12-09T11:00:00.000Z" };
+    expect(hardenSignInTestIsCurrent(test, hardenSignInTested(reset))).toBe(false);
+    // The endpoint changed since its test.
+    const endpointTest = { tested: hardenSignInTested(endpointOption) };
+    for (const change of [
+      { baseUrl: "https://other.example.com/v1" },
+      { model: "model-b" },
+      { providerId: "other" },
+    ]) {
+      const moved = { ...endpointOption, endpoint: { settings: { ...settings, ...change } } };
+      expect(hardenSignInTestIsCurrent(endpointTest, hardenSignInTested(moved))).toBe(false);
+    }
+    expect(hardenSignInTestIsCurrent(endpointTest, hardenSignInTested(endpointOption))).toBe(true);
+    // Nothing in use, or a test that recorded nothing.
+    expect(hardenSignInTestIsCurrent(test, null)).toBe(false);
+    expect(hardenSignInTestIsCurrent({ tested: null }, hardenSignInTested(keyOption))).toBe(false);
   });
 });
 

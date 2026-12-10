@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { ClientProvider, useClient } from "@/lib/api";
 import { CredentialDialog } from "./credential-row";
+import { EndpointSettingsRow } from "./endpoint-settings";
 import { tokenCapturingClient } from "./token-capture";
 
 /** The sign-in section's query. */
@@ -99,6 +100,9 @@ export function SignInOptionRow({
         >
           {storedText(option)} Given to the agent as {option.env.join(" and ")}.
         </p>
+        {option.endpoint && (
+          <EndpointSettingsRow provider={provider} option={option} remote={remote} />
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {option.makeCommand && (

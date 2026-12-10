@@ -32,6 +32,7 @@ import {
   HardenSignInStopped,
   HardenSignInTest,
   HardenSignInView,
+  type SetHardenEndpoint,
   type SetHardenSandboxesSettings,
   type StartHardenHandoffInit,
 } from "@codeden/contracts";
@@ -93,6 +94,11 @@ export interface HardenSandboxesApi {
   removeSignIn(provider: string, option: string): Promise<HardenSignInView>;
   /** Which credential the provider's sandboxes use: `default` or one option. This computer only. */
   setSignInUse(provider: string, use: string): Promise<HardenSignInView>;
+  /** Save OpenCode's OpenAI-compatible endpoint (base URL, provider id, models; no key). This computer only. */
+  setSignInEndpoint(
+    provider: string,
+    settings: SetHardenEndpoint["settings"],
+  ): Promise<HardenSignInView>;
   /** Run the provider's version and sign-in status in a throwaway sandbox (no model call). */
   testSignIn(provider: string, backend: string): Promise<HardenSignInTest>;
   /** Stop the sandboxes whose runners hold the provider's credential (their disks are kept). */
@@ -199,6 +205,8 @@ export function httpHardenSandboxesApi(http: Fetcher): HardenSandboxesApi {
     removeSignIn: (provider, option) =>
       http.call("DELETE", signInOption(provider, option), undefined, signIn),
     setSignInUse: (provider, use) => http.call("PUT", `${signInOf(provider)}/use`, { use }, signIn),
+    setSignInEndpoint: (provider, settings) =>
+      http.call("PUT", `${signInOf(provider)}/endpoint`, { settings }, signIn),
     testSignIn: (provider, backend) =>
       http.post(`${signInOf(provider)}/test`, { backend }, (v) => HardenSignInTest.parse(v)),
     stopSignInHolders: (provider) =>

@@ -1,5 +1,11 @@
 import { z } from "zod";
 import { ProviderId, Timestamp } from "./common";
+import {
+  HARDEN_OPENCODE_ENDPOINT_KEY_ENV,
+  HARDEN_OPENCODE_ENDPOINT_OPTION,
+  HardenEndpointSettings,
+  hardenEndpointIdentity,
+} from "./harden-sandboxes-endpoint";
 import { HardenNetworkCommand, HardenNetworkResult } from "./harden-sandboxes-network";
 import {
   HardenKeyDelivery,
@@ -35,6 +41,7 @@ export const HARDEN_PROVIDER_SECRET_KEYS = [
   "harden.codex.api-key",
   "harden.opencode.anthropic-api-key",
   "harden.opencode.openai-api-key",
+  "harden.opencode.custom-api-key",
   "harden.cursor.api-key",
   "harden.gemini.api-key",
   "harden.fake-keyed.api-key",
@@ -71,6 +78,13 @@ export interface HardenSignInOption {
    * removed, by the page and again by the server). Absent where any text is a value.
    */
   shape?: HardenSecretShape;
+  /**
+   * The option is OpenCode's OpenAI-compatible endpoint (`harden-sandboxes-endpoint.ts`): besides
+   * the key it needs the endpoint's settings (base URL, provider id, models) from the sign-in
+   * file, it counts as stored only with both, its processes also get the inline config naming the
+   * provider, and a restricted sandbox allows the endpoint's host instead of the row's `apiHosts`.
+   */
+  endpoint?: true;
 }
 
 /**
@@ -93,6 +107,7 @@ export interface HardenProviderSignInSpec {
   /**
    * The hosts its CLI talks to for inference, which a restricted sandbox of one of its sessions
    * allows (§9.3). Exact names; the CLI's telemetry and update hosts are left out on purpose.
+   * When the option in use is an `endpoint` one, the endpoint's own host is allowed instead.
    */
   apiHosts: readonly string[];
 }
@@ -176,6 +191,15 @@ export const HARDEN_PROVIDER_SIGN_IN: readonly HardenProviderSignInSpec[] = [
         help: OPENAI_KEYS,
         shape: KEY,
       },
+      {
+        id: HARDEN_OPENCODE_ENDPOINT_OPTION,
+        label: "OpenAI-compatible endpoint",
+        env: [HARDEN_OPENCODE_ENDPOINT_KEY_ENV],
+        key: "harden.opencode.custom-api-key",
+        help: "An inference API of your own that speaks OpenAI's protocol: its HTTPS base URL, the provider id and models OpenCode names it by, and its API key. OpenCode gets the key in a variable and a config that names the variable, never the key.",
+        shape: KEY,
+        endpoint: true,
+      },
     ],
     check: { version: ["opencode", "--version"], auth: ["opencode", "auth", "list"] },
     apiHosts: ["api.anthropic.com", "api.openai.com"],
@@ -255,16 +279,40 @@ export const HardenSignInFile = z.object({
        * review, minor 3): the swap, seen working. Reset when the key is stored again.
        */
       swapSeenAt: z.record(z.string(), Timestamp).default({}),
+      /**
+       * OpenCode's OpenAI-compatible endpoint (`harden-sandboxes-endpoint.ts`): its base URL,
+       * provider id and models. Not secret; its key is in the keychain. Absent until saved.
+       */
+      endpoint: HardenEndpointSettings.optional(),
     }),
   ),
 });
 export type HardenSignInFile = z.infer<typeof HardenSignInFile>;
+
+/**
+ * Which sign-in a test was sent, so the page shows its result only while that is still what
+ * sandboxes use: the option, when its credential was stored, and for an endpoint option its
+ * settings' identity (`hardenEndpointIdentity`). Never a value.
+ */
+export const HardenSignInTested = z.object({
+  option: z.string().min(1).max(64),
+  /** When the option's credential was stored: a key set again since makes the result old. */
+  storedAt: Timestamp.nullable(),
+  /** An endpoint option's provider id, base URL and default model; null for any other option. */
+  endpoint: z.string().max(800).nullable(),
+});
+export type HardenSignInTested = z.infer<typeof HardenSignInTested>;
 
 /** What the sign-in test found in a throwaway sandbox. */
 export const HardenSignInTest = z.object({
   provider: ProviderId,
   /** Where it ran: Docker or a cloud backend. */
   backend: z.string().min(1).max(64),
+  /**
+   * The sign-in it was sent, read when the test started (null: none could be used). The page's
+   * `lastTest` is the result only while this matches the option in use (`hardenSignInTestIsCurrent`).
+   */
+  tested: HardenSignInTested.nullable(),
   /** The CLI answered and reports a sign-in. */
   ok: z.boolean(),
   version: z.string().max(200).nullable(),
@@ -288,8 +336,43 @@ export const HardenSignInOptionView = z.object({
   /** It expires within a month (or has): the page reminds the person to make a new one. */
   expiringSoon: z.boolean(),
   makeCommand: z.string().nullable(),
+  /**
+   * For an endpoint option only: its saved settings (null until saved). The option is used only
+   * once both these and its key are stored (`set` says whether the key is).
+   */
+  endpoint: z.object({ settings: HardenEndpointSettings.nullable() }).optional(),
 });
 export type HardenSignInOptionView = z.infer<typeof HardenSignInOptionView>;
+
+/**
+ * What a test of the option in use now would be sent (`HardenSignInTested`); null when no option
+ * is in use, or an endpoint option has no settings.
+ */
+export function hardenSignInTested(
+  option: Pick<HardenSignInOptionView, "id" | "storedAt" | "endpoint"> | null | undefined,
+): HardenSignInTested | null {
+  if (!option) return null;
+  if (option.endpoint && !option.endpoint.settings) return null;
+  return {
+    option: option.id,
+    storedAt: option.storedAt,
+    endpoint: option.endpoint?.settings ? hardenEndpointIdentity(option.endpoint.settings) : null,
+  };
+}
+
+/** Whether a test's result is about the sign-in in use now: same option, key and endpoint. */
+export function hardenSignInTestIsCurrent(
+  test: Pick<HardenSignInTest, "tested"> | null | undefined,
+  now: HardenSignInTested | null,
+): boolean {
+  const tested = test?.tested;
+  if (!tested || !now) return false;
+  return (
+    tested.option === now.option &&
+    tested.storedAt === now.storedAt &&
+    tested.endpoint === now.endpoint
+  );
+}
 
 /** A sandbox whose runner still holds a provider's credential in memory. */
 export const HardenSignInHolder = z.object({
