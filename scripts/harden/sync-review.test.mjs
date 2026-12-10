@@ -286,6 +286,39 @@ describe("facts: GitHub's records about one sync pull request at one head", () =
       );
   });
 
+  // A draft's skipped test job (the matrix never expanded) left beside the shards of the run
+  // after the pull request was marked ready, on the same head.
+  const TEMPLATE = [
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the workflow's own expression text
+    "Test (${{ matrix.shard }}/${{ strategy.job-total }})",
+    "completed",
+    "skipped",
+    99,
+  ];
+
+  it("sets a draft's skipped template job aside when every shard ran and passed", () => {
+    const sync = syncPullRequest();
+    sync.gh.checkRuns(sync.head, [TEMPLATE, ...shardRuns("success")]);
+    const result = sync.run(["facts", "7", "--head", sync.head]);
+    expect(result.tests).toBe("passed");
+    expect(sync.all(result, "blocking")).toEqual([]);
+  });
+
+  it.each([
+    ["a shard missing", shardRuns("success").slice(0, 2), "missing"],
+    ["a shard failed", shardRuns(["success", "failure", "cancelled"]), "failed"],
+    ["a shard skipped", shardRuns(["success", "skipped", "success"]), "missing"],
+    ["no shard ran", [], "skipped"],
+  ])("never counts the template job toward a pass: %s", (_name, shards, tests) => {
+    const sync = syncPullRequest();
+    sync.gh.checkRuns(sync.head, [TEMPLATE, ...shards]);
+    const result = sync.run(["facts", "7", "--head", sync.head]);
+    expect(result.tests).toBe(tests);
+    expect(sync.all(result, "blocking")).toContain(
+      `the tests did not run and pass on every shard of this head (${tests})`,
+    );
+  });
+
   it("passes the tests only when every shard of the matrix ran, each once", () => {
     const sync = syncPullRequest();
     const other = (runs) => [...runs, ["CodeQL", "completed", "skipped", 105]];

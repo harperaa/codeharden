@@ -240,12 +240,20 @@ ask_helper() {
 # <conclusion> <name>` lines): passed when every shard of the matrix (1 to its total, each once)
 # completed with success and ran its test step with success; skipped when every test job was
 # skipped (the tests were not run for this event); failed, running or missing otherwise
-# (missing: no test job, a shard or its test step absent, or only some shards run). Prints the
-# word; returns 1 when a job's steps could not be read (the word is then `unknown`).
+# (missing: no test job, a shard or its test step absent, or only some shards run). A skipped
+# test job whose name is still the unexpanded matrix template (a draft's run, kept beside the
+# shards of the run after it was marked ready on the same head) is set aside: it counts only
+# when nothing else ran (skipped), and never stands in for a shard. Prints the word; returns 1
+# when a job's steps could not be read (the word is then `unknown`).
 test_result() {
   local id status conclusion name k n total="" seen="" count=0 skipped=0 passed=0 word="" steps step
+  local templates=0
   while read -r id status conclusion name; do
     [ -n "$id" ] || continue
+    if [ "$status $conclusion" = "completed skipped" ] && [[ "$name" == *'${{'* ]]; then
+      templates=$((templates + 1))
+      continue
+    fi
     count=$((count + 1))
     case "$status $conclusion" in
       "completed success") ;;
@@ -275,6 +283,7 @@ test_result() {
     esac
   done <<< "$1"
   if [ -n "$word" ]; then echo "$word"
+  elif [ "$count" -eq 0 ] && [ "$templates" -gt 0 ]; then echo "skipped"
   elif [ "$count" -eq 0 ]; then echo "missing"
   elif [ "$skipped" -eq "$count" ]; then echo "skipped"
   elif [ "$skipped" -eq 0 ] && [ "$passed" -eq "$count" ] && [ "$passed" = "$total" ]; then echo "passed"
