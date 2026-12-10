@@ -4,6 +4,7 @@ import {
   HARDEN_OPENCODE_ENDPOINT_KEY_ENV,
   HARDEN_OPENCODE_ENDPOINT_OPTION,
   HardenEndpointSettings,
+  hardenEndpointIdentity,
 } from "./harden-sandboxes-endpoint";
 import { HardenNetworkCommand, HardenNetworkResult } from "./harden-sandboxes-network";
 import {
@@ -288,11 +289,30 @@ export const HardenSignInFile = z.object({
 });
 export type HardenSignInFile = z.infer<typeof HardenSignInFile>;
 
+/**
+ * Which sign-in a test was sent, so the page shows its result only while that is still what
+ * sandboxes use: the option, when its credential was stored, and for an endpoint option its
+ * settings' identity (`hardenEndpointIdentity`). Never a value.
+ */
+export const HardenSignInTested = z.object({
+  option: z.string().min(1).max(64),
+  /** When the option's credential was stored: a key set again since makes the result old. */
+  storedAt: Timestamp.nullable(),
+  /** An endpoint option's provider id, base URL and default model; null for any other option. */
+  endpoint: z.string().max(800).nullable(),
+});
+export type HardenSignInTested = z.infer<typeof HardenSignInTested>;
+
 /** What the sign-in test found in a throwaway sandbox. */
 export const HardenSignInTest = z.object({
   provider: ProviderId,
   /** Where it ran: Docker or a cloud backend. */
   backend: z.string().min(1).max(64),
+  /**
+   * The sign-in it was sent, read when the test started (null: none could be used). The page's
+   * `lastTest` is the result only while this matches the option in use (`hardenSignInTestIsCurrent`).
+   */
+  tested: HardenSignInTested.nullable(),
   /** The CLI answered and reports a sign-in. */
   ok: z.boolean(),
   version: z.string().max(200).nullable(),
@@ -323,6 +343,36 @@ export const HardenSignInOptionView = z.object({
   endpoint: z.object({ settings: HardenEndpointSettings.nullable() }).optional(),
 });
 export type HardenSignInOptionView = z.infer<typeof HardenSignInOptionView>;
+
+/**
+ * What a test of the option in use now would be sent (`HardenSignInTested`); null when no option
+ * is in use, or an endpoint option has no settings.
+ */
+export function hardenSignInTested(
+  option: Pick<HardenSignInOptionView, "id" | "storedAt" | "endpoint"> | null | undefined,
+): HardenSignInTested | null {
+  if (!option) return null;
+  if (option.endpoint && !option.endpoint.settings) return null;
+  return {
+    option: option.id,
+    storedAt: option.storedAt,
+    endpoint: option.endpoint?.settings ? hardenEndpointIdentity(option.endpoint.settings) : null,
+  };
+}
+
+/** Whether a test's result is about the sign-in in use now: same option, key and endpoint. */
+export function hardenSignInTestIsCurrent(
+  test: Pick<HardenSignInTest, "tested"> | null | undefined,
+  now: HardenSignInTested | null,
+): boolean {
+  const tested = test?.tested;
+  if (!tested || !now) return false;
+  return (
+    tested.option === now.option &&
+    tested.storedAt === now.storedAt &&
+    tested.endpoint === now.endpoint
+  );
+}
 
 /** A sandbox whose runner still holds a provider's credential in memory. */
 export const HardenSignInHolder = z.object({

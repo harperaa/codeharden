@@ -4,6 +4,7 @@ import {
   HARDEN_OPENCODE_CONFIG_ENV,
   HARDEN_OPENCODE_ENDPOINT_KEY_ENV,
   HARDEN_SANDBOX_BASE_HOSTS,
+  type HardenSignInTest,
   HardenSignInView,
 } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -123,5 +124,55 @@ describe("OpenCode's own endpoint", () => {
     await env.call("PUT", "/sign-in/opencode/options/openai-api-key", { value: KEY });
     await env.call("PUT", "/sign-in/opencode/use", { use: "openai-api-key" });
     expect(signIn().apiHosts("opencode")).toEqual(["api.anthropic.com", "api.openai.com"]);
+  });
+
+  it("shows a sign-in test's result only while it is about the option and endpoint in use", async () => {
+    const pass = (tested: HardenSignInTest["tested"]): HardenSignInTest => ({
+      provider: "opencode",
+      backend: "docker",
+      tested,
+      ok: true,
+      version: "1.19.6",
+      auth: "signed_in",
+      detail: null,
+      checkedAt: "2026-12-09T10:00:00.000Z",
+    });
+    const lastTest = async (test: HardenSignInTest) => {
+      const rows = await signIn().view(
+        () => [],
+        () => test,
+        { fake: false },
+      );
+      return rows.find((p) => p.provider === "opencode")?.lastTest ?? null;
+    };
+
+    // The OpenAI key passes its test...
+    await env.call("PUT", "/sign-in/opencode/options/openai-api-key", { value: KEY });
+    const keyTest = pass(signIn().tested("opencode"));
+    expect(keyTest.tested).toMatchObject({ option: "openai-api-key", endpoint: null });
+    expect(await lastTest(keyTest)).toEqual(keyTest);
+
+    // ...then the endpoint is chosen: that pass isn't the endpoint's.
+    await saveSettings(SETTINGS);
+    await saveKey();
+    await env.call("PUT", "/sign-in/opencode/use", { use: "custom-endpoint" });
+    expect(await lastTest(keyTest)).toBeNull();
+
+    const endpointTest = pass(signIn().tested("opencode"));
+    expect(endpointTest.tested?.endpoint).toBe("acme https://llm.example.test/v1 coder-large");
+    expect(await lastTest(endpointTest)).toEqual(endpointTest);
+    expect(JSON.stringify(endpointTest)).not.toContain(KEY);
+
+    // The endpoint changed after its test (or while it ran): the result is no longer current.
+    await saveSettings({ ...SETTINGS, model: "coder-small" });
+    expect(await lastTest(endpointTest)).toBeNull();
+    // Its key set again: an older test isn't about it either.
+    const current = pass(signIn().tested("opencode"));
+    expect(await lastTest(current)).toEqual(current);
+    // The store records the millisecond: let the clock move past this one first.
+    const before = Date.now();
+    while (Date.now() === before) await Promise.resolve();
+    await saveKey("fake-endpoint-key-second-NOT-A-REAL-KEY");
+    expect(await lastTest(current)).toBeNull();
   });
 });

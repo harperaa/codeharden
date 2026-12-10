@@ -48,9 +48,14 @@ export async function testSignInInSandbox(
         ? await sandboxes.cloud.backend(backendId)
         : undefined;
   if (!backend) throw badRequest(`Sign-in can't be tested on ${backendId} here`, "unknown_backend");
-  const done = (part: Omit<HardenSignInTest, "provider" | "backend" | "checkedAt">) => ({
+  // What this test is sent, read now: a result is shown only while it is still what's in use.
+  const tested = sandboxes.signIn.tested(provider);
+  const done = (
+    part: Omit<HardenSignInTest, "provider" | "backend" | "checkedAt" | "tested">,
+  ): HardenSignInTest => ({
     provider,
     backend: backendId,
+    tested,
     checkedAt: new Date(now()).toISOString(),
     ...part,
   });

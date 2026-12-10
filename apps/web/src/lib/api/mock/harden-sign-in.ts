@@ -5,7 +5,10 @@ import {
   type HardenRepoProtection,
   type HardenSignInHolder,
   type HardenSignInTest,
+  type HardenSignInTested,
   type HardenSignInView,
+  hardenSignInTested,
+  hardenSignInTestIsCurrent,
 } from "@codeden/contracts";
 import type { HardenSandboxesApi } from "../harden-sandboxes-api";
 import { type MockProxyState, mockKeyDelivery, mockProxyState } from "./harden-proxy";
@@ -64,6 +67,10 @@ export function mockProtection(over: Partial<HardenRepoProtection> = {}): Harden
   };
 }
 
+function current(test: HardenSignInTest | undefined, now: HardenSignInTested | null) {
+  return test && hardenSignInTestIsCurrent(test, now) ? test : null;
+}
+
 function row(state: MockSignInState, spec: (typeof HARDEN_PROVIDER_SIGN_IN)[number]) {
   const endpoint = state.endpoints.get(spec.provider) ?? null;
   const options = spec.options.map((o) => {
@@ -100,7 +107,8 @@ function row(state: MockSignInState, spec: (typeof HARDEN_PROVIDER_SIGN_IN)[numb
     using: chosen?.id ?? null,
     reason,
     holders: state.holders.get(spec.provider) ?? [],
-    lastTest: state.tests.get(spec.provider) ?? null,
+    // As the server: a result shows only while it is about the sign-in in use now.
+    lastTest: current(state.tests.get(spec.provider), hardenSignInTested(chosen)),
     delivery: mockKeyDelivery(
       state.proxy,
       spec.provider,
@@ -174,6 +182,7 @@ export function mockSignInApi(
       const test: HardenSignInTest = {
         provider,
         backend,
+        tested: hardenSignInTested(current.options.find((o) => o.id === current.using)),
         ok: works,
         version: "2.1.30 (mock)",
         auth: works ? "signed_in" : "signed_out",

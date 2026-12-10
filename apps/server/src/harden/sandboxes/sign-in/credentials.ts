@@ -8,10 +8,13 @@ import {
   type HardenSignInHolder,
   type HardenSignInOption,
   type HardenSignInTest,
+  type HardenSignInTested,
   type HardenSignInUse,
   hardenEndpointEnv,
   hardenEndpointHost,
   hardenSignInSpec,
+  hardenSignInTested,
+  hardenSignInTestIsCurrent,
   type ProviderInfo,
   tidyPastedSecret,
 } from "@codeden/contracts";
@@ -104,6 +107,17 @@ export class ProviderSignIn {
     const { option } = this.choice(provider);
     const endpoint = option?.endpoint ? this.deps.store.endpoint(provider) : null;
     return endpoint ? [hardenEndpointHost(endpoint)] : spec.apiHosts;
+  }
+
+  /** What a sign-in test started now is sent: the option in use, its key's age and endpoint. */
+  tested(provider: string): HardenSignInTested | null {
+    const { option } = this.choice(provider);
+    if (!option) return null;
+    return hardenSignInTested({
+      id: option.id,
+      storedAt: this.deps.store.storedAt(provider, option.id),
+      ...(option.endpoint ? { endpoint: { settings: this.deps.store.endpoint(provider) } } : {}),
+    });
   }
 
   /** Which option the provider's sandboxes use now, or why none can be. */
@@ -264,6 +278,10 @@ export class ProviderSignIn {
           }),
         );
         const choice = this.choice(spec.provider);
+        // A test's result shows only while it is about the sign-in in use now: one of another
+        // option, an older key or another endpoint (or one that finished after a change) doesn't.
+        const now = hardenSignInTested(options.find((o) => o.id === choice.option?.id));
+        const lastTest = tests(spec.provider);
         return {
           provider: spec.provider,
           label: spec.label,
@@ -272,7 +290,7 @@ export class ProviderSignIn {
           using: choice.option?.id ?? null,
           reason: choice.reason,
           holders: holders(spec.provider),
-          lastTest: tests(spec.provider),
+          lastTest: hardenSignInTestIsCurrent(lastTest, now) ? lastTest : null,
           delivery: opts.delivery?.(spec.provider) ?? {
             mode: this.delivery(spec.provider),
             proxy: "not_offered" as const,

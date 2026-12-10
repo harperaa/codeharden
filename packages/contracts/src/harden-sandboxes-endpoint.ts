@@ -161,6 +161,16 @@ export function hardenEndpointHost(settings: Pick<HardenEndpointSettings, "baseU
   return new URL(settings.baseUrl).hostname;
 }
 
+/**
+ * The endpoint's identity for a sign-in test's record (`HardenSignInTested`): its provider id,
+ * base URL and default model. Not secret (the URL holds no credential); its key is never in it.
+ */
+export function hardenEndpointIdentity(
+  settings: Pick<HardenEndpointSettings, "providerId" | "baseUrl" | "model">,
+): string {
+  return `${settings.providerId} ${settings.baseUrl} ${settings.model}`;
+}
+
 /** Every model the endpoint offers, its default first, each once. */
 export function hardenEndpointModels(
   settings: Pick<HardenEndpointSettings, "model" | "models">,
