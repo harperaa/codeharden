@@ -69,6 +69,11 @@ export interface ActiveRun {
   errors: number;
   /** The outside review sources the last step couldn't read; recorded when the run ends. */
   outsideUnread: VerificationOutsideSource[];
+  /**
+   * GitHub's open alerts of the confirmed tools at the last step, by link (`liveAlertUrls`): the
+   * set the security check judged, which the run's report names too.
+   */
+  liveAlerts: Set<string>;
   /** A step is running (one at a time per run). */
   busy: boolean;
   /**
@@ -108,6 +113,7 @@ export function newActive(
     failSinceMs: null,
     errors: 0,
     outsideUnread: [],
+    liveAlerts: new Set(),
     busy: false,
     ended: false,
   };

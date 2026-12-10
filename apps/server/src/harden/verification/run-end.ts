@@ -108,14 +108,23 @@ export class RunEnd {
       !this.fixes(projectId, prNumber).some(
         (f) => f.started.runId === a.run.id && f.finished?.outcome !== "not_sent",
       );
+    const carried = carriedByRounds(this.db, projectId, prNumber);
     if (state === "needs_person" || noRound) {
-      const carried = noRound ? carriedByRounds(this.db, projectId, prNumber) : new Set<string>();
       for (const f of this.db.findings({ projectId, prNumber })) {
-        if (onHead(f) && f.state === "open" && !carried.has(f.id)) {
+        if (!onHead(f) || f.state !== "open" || (noRound && carried.has(f.id))) continue;
+        // A refused write never stops the report: the finding stays open, and the late pass
+        // lists what no round carried on the ended run's head (`alert-run.ts`).
+        try {
           changeFinding(this.db, now, f, { state: "listed_for_person" }, (x) => x.state === "open");
+        } catch (error) {
+          this.ports.log(`verification: #${prNumber}: list a finding: ${errorMessage(error)}`);
         }
       }
     }
+    // Named in the report: this head's findings listed for a person, and the live alerts from an
+    // older head the security check judged (the same set), except what a dispatched round carried.
+    const reported = (f: VerificationFinding) =>
+      onHead(f) || (f.url !== null && a.liveAlerts.has(f.url) && !carried.has(f.id));
     const claim = claimReport(
       this.db,
       now,
@@ -123,7 +132,13 @@ export class RunEnd {
         ? []
         : this.db
             .findings({ projectId, prNumber })
-            .filter((f) => onHead(f) && f.state === "listed_for_person" && awaitingReport(f)),
+            .filter(
+              (f) =>
+                f.source === "outside_review" &&
+                reported(f) &&
+                f.state === "listed_for_person" &&
+                awaitingReport(f),
+            ),
     );
     const listed = claim.findings;
     // Outside tools' findings listed for a person are always reported: without a requester, the

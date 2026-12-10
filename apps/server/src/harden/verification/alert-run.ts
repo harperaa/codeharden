@@ -44,50 +44,85 @@ export async function afterRunPass(
   const last = c.db.runs({ projectId: project.id, prNumber: number }).at(-1);
   // A run still going reads the tools itself on each step, and its end reports what it listed.
   if (!last || last.state === "running" || c.active.has(last.id)) return;
+  // Asked after every wait, before anything is recorded, listed or reported: a run started
+  // meanwhile (a request on the same head) owns what it finds, and its own report names it.
+  const current = () =>
+    c.live() &&
+    c.db.runs({ projectId: project.id, prNumber: number }).at(-1)?.id === last.id &&
+    !c.active.has(last.id);
   if (tools.length > 0) {
     // A finding on an older commit, or on a run that ended, is recorded listed for a person.
     // Each source is read on its own: alerts still start their run when the threads can't be read.
     // The confirmed list is read again after GitHub answers, before anything is recorded or
     // selected: a tool a person unconfirmed meanwhile takes in nothing more.
-    const { read, names } = await c.outside.sync(last, () => c.tools(project.id), true, c.live);
-    if (!c.live()) return;
+    const { read } = await c.outside.sync(last, () => c.tools(project.id), true, current);
+    if (!current()) return;
     for (const u of read.unread) {
       c.ports.log(`verification: #${number}: ${u.source} couldn't be read: ${u.error}`);
     }
-    // High alerts the ended run's head still owes a run, from the record: by head, so one first
-    // seen under an earlier run on this head (and reopened) counts; one first seen on an older
-    // head stays report-only. Only a tool still confirmed starts one (an unconfirmed tool's
-    // findings stay as history). One a dispatched fix round carried (the round records say so) is
-    // the round's, not late: it is never listed or reported as if no round had started for it.
-    const carried = carriedByRounds(c.db, project.id, number);
-    const pending = c.db
-      .findings({ projectId: project.id, prNumber: number })
-      .filter(
-        (f) =>
-          f.source === "outside_review" &&
-          f.headSha === last.headSha &&
-          f.state === "open" &&
-          !carried.has(f.id) &&
-          c.outside.isHighNow(f) &&
-          confirmedTool(names, [f.tool]) !== null,
-      );
+    const owed = () => owedListing(c, project.id, number, last.headSha);
+    const pending = owed().filter((f) => c.outside.isHighNow(f));
     const decision =
       pending.length > 0 ? await alertRun(c, project, number, last, pending) : "none";
-    if (!c.live()) return;
-    // Listed as the record has them now (`list` reads each again), so nothing is undone.
-    if (decision === "no_run") c.outside.list(pending);
+    // The alert run started carries its head's open findings (and is the latest run now).
+    if (decision === "started" || !current()) return;
+    // Otherwise each is listed for a person, as the record has it now (`list` reads each again),
+    // so nothing is undone: every one when no run can take them, else those not high now (a
+    // comment the run's end couldn't list, an alert GitHub lowered); a high one waits for the
+    // retry.
+    c.outside.list(decision === "no_run" ? owed() : owed().filter((f) => !c.outside.isHighNow(f)));
   }
-  // Every finding listed for a person that no report reached yet, whichever run (or none) it is
-  // on: claimed first, so a report is sent once, and given back when it couldn't be sent. The
-  // run's report was already sent: these get a report of their own, to the PM that asked for the
-  // run, else the project's PM.
-  const claim = c.outside.claimReport(c.outside.unreported(project.id, number));
+  await reportLate(c, project.id, number, last);
+}
+
+/**
+ * The one rule after a run ended: an open finding on its head that no dispatched round still
+ * owns (the round records say so, by occurrence) is either a high alert owed its alert run, or
+ * the person's. By head, so one first seen under an earlier run on this head (and reopened)
+ * counts; one first seen on an older head stays report-only. Only a tool still confirmed counts
+ * (an unconfirmed tool's findings stay as history).
+ */
+export function owedListing(
+  c: Pick<AfterRunContext, "db" | "tools">,
+  projectId: string,
+  number: number,
+  headSha: string,
+): VerificationFinding[] {
+  const carried = carriedByRounds(c.db, projectId, number);
+  const tools = c.tools(projectId);
+  return c.db
+    .findings({ projectId, prNumber: number })
+    .filter(
+      (f) =>
+        f.source === "outside_review" &&
+        f.headSha === headSha &&
+        f.state === "open" &&
+        !carried.has(f.id) &&
+        confirmedTool(tools, [f.tool]) !== null,
+    );
+}
+
+/**
+ * Every finding listed for a person that no report reached yet, whichever run (or none) it is on,
+ * except what a dispatched round carried: claimed first, so a report is sent once, and given back
+ * when it couldn't be sent. The run's report was already sent: these get a report of their own,
+ * to the PM that asked for the run, else the project's PM. Also asked for a pull request that
+ * left the open list with a report still owed (`service.ts`'s tick), so it is sent once a PM
+ * can be told.
+ */
+export async function reportLate(
+  c: Pick<AfterRunContext, "ports" | "outside">,
+  projectId: string,
+  number: number,
+  last: PrRun,
+): Promise<void> {
+  const claim = c.outside.claimReport(c.outside.unreported(projectId, number));
   if (claim.findings.length === 0) return;
   const to = last.requestedBy.kind === "pm" ? last.requestedBy.sessionId : undefined;
   let delivered = false;
   try {
     // `false`: no PM session to tell, so nothing was sent.
-    delivered = await c.ports.tellPm(project.id, lateFindingsReport(last, claim.findings), to);
+    delivered = await c.ports.tellPm(projectId, lateFindingsReport(last, claim.findings), to);
   } catch (error) {
     c.ports.log(`verification: tell the PM of late findings: ${errorMessage(error)}`);
   }
@@ -134,7 +169,8 @@ async function alertRun(
     if (!c.live()) return "retry";
     // The alerts are read from GitHub again just before a passed run is superseded: one fixed,
     // dismissed or lowered meanwhile no longer calls for a run. Not read: they wait for a retry.
-    const fresh = await c.outside.sync(last, c.tools(project.id), true, c.live);
+    // The confirmed tools are read after GitHub answers, as on the pass's own read.
+    const fresh = await c.outside.sync(last, () => c.tools(project.id), true, c.live);
     if (!c.live()) return "retry";
     if (fresh.read.unread.some((u) => u.source === "code_scanning")) return "retry";
     const admitted = await c.admission.admit(project, read, {

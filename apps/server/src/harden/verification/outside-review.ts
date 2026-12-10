@@ -24,27 +24,56 @@ const MAX_COMPARES = 50;
 
 /**
  * Outside findings a dispatched fix round carried, by id, from the round records: a round
- * recorded `not_sent` was released, so what it named was never carried.
+ * recorded `not_sent` was released, so what it named was never carried. By occurrence: an alert
+ * GitHub reopened after the round (a settled finding open again) is a new occurrence, which that
+ * round never carried.
  */
 export function carriedByRounds(
   db: VerificationRecordDb,
   projectId: string,
   prNumber: number,
 ): Set<string> {
-  const rounds = new Map<string, VerificationFixRound>();
+  const records = db
+    .records({
+      projectId,
+      kinds: ["fix.started", "fix.finished", "finding.recorded", "finding.changed"],
+    })
+    .filter((r) => (r.payload as { prNumber?: number }).prNumber === prNumber);
   const released = new Set<string>();
-  for (const r of db.records({ projectId, kinds: ["fix.started", "fix.finished"] })) {
-    if (r.kind !== "fix.started" && r.kind !== "fix.finished") continue;
-    if (r.payload.prNumber !== prNumber) continue;
-    if (r.kind === "fix.started") rounds.set(r.payload.id, r.payload);
-    else if (r.payload.outcome === "not_sent") released.add(r.payload.id);
+  for (const r of records) {
+    if (r.kind === "fix.finished" && r.payload.outcome === "not_sent") released.add(r.payload.id);
   }
+  // In record order: a round adds what it named. A later change that hands the finding on takes
+  // it back out: into `listed_for_person` (a person is now owed a report, which the round's
+  // dispatch never was), or into `open` (GitHub reopened it, or raised it again).
   const carried = new Set<string>();
-  for (const round of rounds.values()) {
-    if (released.has(round.id)) continue;
-    for (const id of round.findings) carried.add(id);
+  const stateNow = new Map<string, VerificationFinding["state"]>();
+  for (const r of records) {
+    if (r.kind === "fix.started" && !released.has(r.payload.id)) {
+      for (const id of (r.payload as VerificationFixRound).findings) carried.add(id);
+    }
+    if (r.kind === "finding.recorded" || r.kind === "finding.changed") {
+      const f = r.payload as VerificationFinding;
+      const before = stateNow.get(f.id);
+      if (before && before !== f.state && (f.state === "open" || f.state === "listed_for_person"))
+        carried.delete(f.id);
+      stateNow.set(f.id, f.state);
+    }
   }
   return carried;
+}
+
+/**
+ * GitHub's open alerts of the confirmed tools, by link: an alert is judged by GitHub's current
+ * answer for the pull request's ref, whichever head it was first recorded on. The one live set
+ * the security check and a run's report both read.
+ */
+export function liveAlertUrls(read: OutsideRead, names: readonly string[]): Set<string> {
+  return new Set(
+    read.alerts
+      .filter((x) => x.state === "open" && confirmedTool(names, [x.tool]))
+      .map((x) => x.url),
+  );
 }
 
 /** The confirmed name one of the candidates matches (case aside); null when none does. */
@@ -77,9 +106,15 @@ export function alertCause(tags: readonly string[], severity: string | null): Ve
     : "other";
 }
 
+const isHigh = (severity: string | null | undefined) => HIGH.has((severity ?? "").toLowerCase());
+
+/** An alert as one project's pull request sees it: the key of its severity reads. */
+const alertKey = (projectId: string, prNumber: number, url: string) =>
+  `${projectId}:${prNumber}:${url}`;
+
 /** A code scanner alert whose rule is `high` or `critical`. */
 export function isHighAlert(f: Pick<VerificationFinding, "source" | "severity">): boolean {
-  return f.source === "outside_review" && HIGH.has((f.severity ?? "").toLowerCase());
+  return f.source === "outside_review" && isHigh(f.severity);
 }
 
 /**
@@ -292,8 +327,16 @@ export class OutsideReview {
   private readonly compares = new Map<string, Map<string, string | null>>();
   /** Background comparisons in flight, by `<project>:<number>:<head>`. */
   private readonly touching = new Set<string>();
-  /** GitHub's last-read severity of each alert, by its link (the record keeps intake's). */
+  /**
+   * GitHub's last-read severity of each alert (the record keeps intake's), by project, pull
+   * request and link (`alertKey`): two projects on one repository have findings of their own.
+   */
   private readonly severityNow = new Map<string, string | null>();
+  /**
+   * Alerts raised to high or critical since the read before, by `alertKey`, until the rise is
+   * acted on (a listed finding reopened) or GitHub lowers them again.
+   */
+  private readonly risen = new Set<string>();
 
   constructor(
     private readonly ports: VerificationPorts,
@@ -336,17 +379,28 @@ export class OutsideReview {
     // and selects nothing more (what it recorded before stays as history).
     const names = current();
     if (names.length === 0) return { ...none, read };
-    // GitHub's severity now, apart from the one recorded at intake: an alert raised to high or
-    // critical calls for its run; the record keeps what was first read.
-    for (const a of read.alerts) {
-      if (confirmedTool(names, [a.tool])) this.severityNow.set(a.url, a.severity);
-    }
     const known = new Map(
       this.db
         .findings({ projectId: run.projectId, prNumber: run.prNumber })
         .filter((f) => f.source === "outside_review" && f.url)
         .map((f) => [f.url as string, f]),
     );
+    // GitHub's severity now, apart from the one recorded at intake: an alert raised to high or
+    // critical calls for its run; the record keeps what was first read. A rise is judged against
+    // the previous read (intake's before the first), so each rise counts once, a drop and a rise
+    // again included, and an alert that stays high isn't taken up again on every pass.
+    const key = (url: string) => alertKey(run.projectId, run.prNumber, url);
+    for (const a of read.alerts) {
+      if (!confirmedTool(names, [a.tool])) continue;
+      const k = key(a.url);
+      // First read (nothing recorded yet): intake itself, no rise.
+      const before = this.severityNow.has(k)
+        ? (this.severityNow.get(k) ?? null)
+        : (known.get(a.url) ?? a).severity;
+      if (isHigh(a.severity) && !isHigh(before)) this.risen.add(k);
+      if (!isHigh(a.severity)) this.risen.delete(k);
+      this.severityNow.set(k, a.severity);
+    }
     const newHigh: VerificationFinding[] = [];
     const recorded: VerificationFinding[] = [];
     const unsettled = (x: VerificationFinding) => !settled(x);
@@ -379,14 +433,16 @@ export class OutsideReview {
               x.state === "dismissed" ||
               (x.state === "addressed" && x.confirmedBy === "alert_fixed"),
           );
-          // Raised by GitHub to high or critical while it was listed as a lower one: open again
-          // on its head, so the late alert run takes it (and a later list reports it again).
-          if (seen.headSha === run.headSha && this.isHighNow(seen) && !isHighAlert(seen)) {
-            this.change(
+          // Raised by GitHub to high or critical while it was listed: open again on its head, so
+          // the late alert run takes it (and a later list reports it again). The rise is spent
+          // once acted on, or when nothing was listed to reopen; a report in flight keeps it.
+          if (seen.headSha === run.headSha && this.risen.has(key(a.url))) {
+            const reopened = this.change(
               seen,
               { state: "open", reportedAt: null },
               (x) => x.state === "listed_for_person" && !claims.has(x.id),
             );
+            if (reopened || !claims.has(seen.id)) this.risen.delete(key(a.url));
           }
           continue;
         }
@@ -426,12 +482,33 @@ export class OutsideReview {
    * run's end reports its own).
    */
   unreported(projectId: string, prNumber: number): VerificationFinding[] {
+    // One a dispatched round still owns is the round's: never reported as if no round had started.
+    // One listed for a person after the round is owed its report like any other.
+    const carried = carriedByRounds(this.db, projectId, prNumber);
     return this.db
       .findings({ projectId, prNumber })
       .filter(
         (f) =>
-          f.source === "outside_review" && f.state === "listed_for_person" && awaitingReport(f),
+          f.source === "outside_review" &&
+          f.state === "listed_for_person" &&
+          awaitingReport(f) &&
+          !carried.has(f.id),
       );
+  }
+
+  /**
+   * The project's pull requests with a finding listed for a person that no report reached yet,
+   * or an open one that may still be owed its listing (a listing write refused at a run's end).
+   */
+  owedReports(projectId: string): number[] {
+    const owed = this.db
+      .findings({ projectId })
+      .filter(
+        (f) =>
+          f.source === "outside_review" &&
+          (f.state === "open" || (f.state === "listed_for_person" && awaitingReport(f))),
+      );
+    return [...new Set(owed.map((f) => f.prNumber))];
   }
 
   claimReport(findings: readonly VerificationFinding[]): ReportClaim {
@@ -514,9 +591,11 @@ export class OutsideReview {
   }
 
   /** Whether GitHub's current severity for the alert (else the one recorded) is high or critical. */
-  isHighNow(f: Pick<VerificationFinding, "source" | "severity" | "url">): boolean {
-    const severity =
-      f.url && this.severityNow.has(f.url) ? this.severityNow.get(f.url) : f.severity;
+  isHighNow(
+    f: Pick<VerificationFinding, "projectId" | "prNumber" | "source" | "severity" | "url">,
+  ): boolean {
+    const key = f.url ? alertKey(f.projectId, f.prNumber, f.url) : null;
+    const severity = key && this.severityNow.has(key) ? this.severityNow.get(key) : f.severity;
     return isHighAlert({ source: f.source, severity: severity ?? null });
   }
 

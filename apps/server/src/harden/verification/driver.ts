@@ -4,7 +4,7 @@ import { evaluateChecks } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { computeCi } from "./ci";
 import { causeOf, outcomeOf, withSkippedAudit } from "./outcome";
-import { confirmedTool, type OutsideReview, toolsReported } from "./outside-review";
+import { confirmedTool, liveAlertUrls, type OutsideReview, toolsReported } from "./outside-review";
 import type { PrRead, VerificationPorts } from "./ports";
 import { REVIEW_NUDGE } from "./prompts";
 import type { VerificationRecordDb } from "./record-db";
@@ -146,17 +146,16 @@ export class RunDriver {
     // run, and one read later is listed for a person.
     a.outsideUnread = outside.unread.map((u) => u.source);
     const scanning = outside.unread.find((u) => u.source === "code_scanning");
-    if (scanning) {
+    // No tool confirmed any more (a person unconfirmed the last one while GitHub answered): no
+    // alert needs reading, as when none was confirmed at the start.
+    if (scanning && tools.length > 0) {
       throw new Error(`code scanning alerts couldn't be read: ${scanning.error}`);
     }
     // An alert is judged by GitHub's current answer for the pull request's ref: one still open
     // there is open on this head, whichever head it was first recorded on (the finding keeps that
-    // head as where it came from).
-    const liveAlerts = new Set(
-      outside.alerts
-        .filter((x) => x.state === "open" && confirmedTool(tools, [x.tool]))
-        .map((x) => x.url),
-    );
+    // head as where it came from). The run's report names the same set.
+    const liveAlerts = liveAlertUrls(outside, tools);
+    a.liveAlerts = liveAlerts;
     const openOutside = this.db
       .findings({ projectId: run.projectId, prNumber: run.prNumber })
       .filter(
