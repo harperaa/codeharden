@@ -94,8 +94,9 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       const pm =
         (sessionId ? s.sessionRepo.find(sessionId)?.session : undefined) ??
         s.sessionRepo.list({ projectId, role: "pm" }).find((x) => !x.archivedAt);
-      if (!pm) return;
+      if (!pm) return false;
       await s.sessions.send(pm.id, { input: input(text), whenBusy: "queue" }, "factory");
+      return true;
     },
     github: {
       isGithubProject: (projectId) => ctx.github.isGithubProject(projectId),

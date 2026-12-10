@@ -115,8 +115,9 @@ export class RunEnd {
     for (const sessionId of to) {
       await this.ports
         .tellPm(projectId, pmReport(finished, checks, why, listed), sessionId ?? undefined)
-        .then(() => {
-          told = true;
+        .then((delivered) => {
+          // No PM session to tell: nothing went out, so it doesn't count as told.
+          if (delivered) told = true;
         })
         .catch((error: unknown) =>
           this.ports.log(`verification: tell the PM: ${errorMessage(error)}`),

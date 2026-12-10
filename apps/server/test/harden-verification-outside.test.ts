@@ -293,6 +293,44 @@ describe("outside review tools", () => {
     expect(env.state.pm.slice(before)).toHaveLength(1);
   });
 
+  it("counts a late finding told only once a PM exists, then exactly once", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    const before = env.state.pm.length;
+    // No PM session: the port sends nothing, so the finding isn't marked reported.
+    env.state.noPm = true;
+    env.state.outside.comments = [comment()];
+    await env.settle(2);
+    expect(outside()).toMatchObject([{ state: "listed_for_person", reportedAt: null }]);
+    expect(env.state.pm.slice(before)).toEqual([]);
+    // A PM later: reported on the next pass, and never again.
+    env.state.noPm = false;
+    await env.settle();
+    expect(env.state.pm.slice(before)).toHaveLength(1);
+    expect(env.state.pm.slice(before)[0]?.text).toContain(`${TOOL}: src/a.ts:3`);
+    expect(outside()[0]?.reportedAt).not.toBeNull();
+    await env.settle(2);
+    expect(env.state.pm.slice(before)).toHaveLength(1);
+  });
+
+  it("counts a finding in the run's own report told only once a PM exists", async () => {
+    env.state.outside.alerts = [alert({ severity: "medium" })];
+    env.state.noPm = true;
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(runs().at(-1)?.state).toBe("passed");
+    expect(outside()).toMatchObject([{ state: "listed_for_person", reportedAt: null }]);
+    expect(env.state.pm).toEqual([]);
+    env.state.noPm = false;
+    await env.settle();
+    const told = env.state.pm.filter((m) => m.text.includes("CodeQL: src/a.ts:10"));
+    expect(told).toHaveLength(1);
+    await env.settle(2);
+    expect(env.state.pm.filter((m) => m.text.includes("CodeQL: src/a.ts:10"))).toHaveLength(1);
+  });
+
   it("keeps a person's confirmation made while GitHub compared the lines", async () => {
     env.state.outside.comments = [comment()];
     await start();

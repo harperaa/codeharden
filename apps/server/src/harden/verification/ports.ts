@@ -229,7 +229,11 @@ export interface VerificationPorts {
     body: string;
     prNumber: number;
   }): void;
-  /** One message to the project's PM session (queued while it is in a turn); none without one. */
-  tellPm(projectId: string, text: string, sessionId?: string): Promise<void>;
+  /**
+   * One message to the project's PM session (queued while it is in a turn). Resolves `true` once
+   * it was handed to a session, `false` when there is none to tell (nothing was sent): a caller
+   * that records who was told must not count `false` as told.
+   */
+  tellPm(projectId: string, text: string, sessionId?: string): Promise<boolean>;
   log(message: string): void;
 }

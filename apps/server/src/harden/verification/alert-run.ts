@@ -70,12 +70,15 @@ export async function afterRunPass(
   const toTell = c.outside.claimReport(c.outside.unreported(project.id, number));
   if (toTell.length === 0) return;
   const to = last.requestedBy.kind === "pm" ? last.requestedBy.sessionId : undefined;
+  let delivered = false;
   try {
-    await c.ports.tellPm(project.id, lateFindingsReport(last, toTell), to);
+    // `false`: no PM session to tell, so nothing was sent.
+    delivered = await c.ports.tellPm(project.id, lateFindingsReport(last, toTell), to);
   } catch (error) {
     c.ports.log(`verification: tell the PM of late findings: ${errorMessage(error)}`);
-    if (c.live()) c.outside.unclaimReport(toTell);
   }
+  // Not delivered: given back, and told on a later pass once a PM can be reached.
+  if (!delivered && c.live()) c.outside.unclaimReport(toTell);
 }
 
 /**

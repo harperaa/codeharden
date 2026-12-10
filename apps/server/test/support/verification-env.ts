@@ -157,6 +157,8 @@ export function createVerificationEnv() {
     compares: 0,
     /** Messages to the PM fail while true. */
     failPm: false,
+    /** The project has no PM session while true: the port sends nothing and says so. */
+    noPm: false,
   };
   const owner = {
     id: "owner",
@@ -188,7 +190,10 @@ export function createVerificationEnv() {
     },
     tellPm: async (_projectId, text, sessionId) => {
       if (state.failPm) throw new Error("the PM can't be reached");
+      // As the real port: no PM session, nothing sent.
+      if (state.noPm) return false;
       state.pm.push({ text, sessionId });
+      return true;
     },
     github: {
       isGithubProject: () => true,
