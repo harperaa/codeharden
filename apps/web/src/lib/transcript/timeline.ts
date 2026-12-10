@@ -13,7 +13,7 @@ export type WorkStep = WorkEntry | HookRun;
 
 /** A row in the rendered transcript. Pure data so it can be virtualised and tested. */
 export type TimelineRow =
-  | { key: string; type: "user"; item: ItemOf<"user_message"> }
+  | { key: string; type: "user"; item: ItemOf<"user_message">; createdAt?: string }
   | { key: string; type: "assistant"; item: ItemOf<"assistant_message">; streaming: boolean }
   | { key: string; type: "work"; turnId: string; entries: WorkStep[]; live: boolean }
   /** A hook run that failed or blocked, on a row of its own so it stands out. */
@@ -130,7 +130,8 @@ export function buildTimeline(state: TranscriptState, threadId: string): Timelin
       continue;
     }
     flush();
-    if (item.kind === "user_message") rows.push({ key: item.id, type: "user", item });
+    if (item.kind === "user_message")
+      rows.push({ key: item.id, type: "user", item, createdAt: entry.createdAt });
     else if (item.kind === "assistant_message")
       rows.push({
         key: item.id,

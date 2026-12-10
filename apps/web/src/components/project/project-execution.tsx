@@ -1,6 +1,10 @@
 import type { Project, ProjectExecutionBackend } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { ExperimentalBadge } from "@/components/factory/autonomy-dialog";
+import {
+  HARDEN_DOCKER_SIGN_IN_NOTE,
+  ProjectProtection,
+} from "@/components/harden/sandboxes/branch-protection";
 import { Segmented, SettingsSection } from "@/components/settings/settings-ui";
 import { useClient } from "@/lib/api";
 import { useProjectActions } from "@/lib/project-actions";
@@ -45,8 +49,8 @@ export function ProjectExecution({ project }: { project: Project }) {
             {current === "docker" ? (
               <>
                 Each new agent session gets a Docker container of its own, which clones the
-                repository from GitHub. Archiving the session removes the container. For now only
-                providers that need no sign-in run there.
+                repository from GitHub. Archiving the session removes the container.{" "}
+                {HARDEN_DOCKER_SIGN_IN_NOTE}
               </>
             ) : (
               <>Each new agent session works in a worktree on this machine.</>
@@ -73,6 +77,7 @@ export function ProjectExecution({ project }: { project: Project }) {
             {reason}
           </p>
         )}
+        {project.kind === "github" && <ProjectProtection projectId={project.id} />}
       </div>
     </SettingsSection>
   );

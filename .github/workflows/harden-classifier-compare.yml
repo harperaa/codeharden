@@ -1,0 +1,71 @@
+name: Classifier comparison
+
+# CodeHarden (issue #107): the approval classifier may only add asks. On a pull request into the
+# working branch that changes the classifier (`packages/providers/src/policy/`,
+# `packages/providers/src/harden/`) or this check, every case of the comparison harness
+# (`packages/providers/test/harden-compare/`) is judged by the base branch's classifier and by the
+# pull request's, in every context. The job fails when any case gets a looser verdict on the pull
+# request (less severe, or no longer asking), printing both verdicts, unless
+# `packages/providers/test/harden-compare/allowances.json` names that exact case with a reason; an
+# allowance that matches nothing fails as stale. Stricter cases are listed in the job summary.
+#
+# Safety: `pull_request` only (never `pull_request_target`), so a pull request's code runs without
+# the repository's secrets and with a read-only token; no secret is used; checkout leaves no
+# credentials behind. Uses only actions this repository's other workflows already use.
+on:
+  pull_request:
+    # `edited` too: "the base branch of a pull request was changed" is an `edited` event, so a pull
+    # request retargeted to the working branch without a new push is compared as well
+    # (https://docs.github.com/en/webhooks/webhook-events-and-payloads#pull_request; the activity
+    # types: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
+    # It also fires on a title or body edit; the payload's way to tell those apart isn't documented,
+    # so those run the comparison again (only for pull requests that touch the paths below).
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+    # The classifier's folders, the files outside them it imports a verdict's inputs from (the
+    # workflow-shape test follows its imports and fails when one is missing here), the harness
+    # and this file.
+    paths:
+      - "packages/providers/src/policy/**"
+      - "packages/providers/src/harden/**"
+      - "packages/providers/src/util/git-head.ts"
+      - "packages/providers/src/util/private-mcp-config.ts"
+      - "packages/contracts/src/provider.ts"
+      - "packages/contracts/src/harden-prod-preview.ts"
+      - "packages/contracts/package.json"
+      - "packages/providers/test/harden-compare/**"
+      - ".github/workflows/harden-classifier-compare.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: classifier-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: No looser classifier verdicts
+    if: ${{ github.base_ref == (vars.HARDEN_BRANCH || 'harden') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The pull request's merge commit; its first parent is the base branch it merges into.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The base's classifier with the base's own contracts, and, when the base has the harness,
+      # its corpus (every case still judged) and allowances (new ones shown for review).
+      - name: Put the base branch's classifier beside the pull request's
+        run: node packages/providers/test/harden-compare/place-base.mjs HEAD^1
+      - name: Compare the base branch's verdicts with the pull request's
+        env:
+          CLASSIFIER_BASE_DIR: .classifier-base/src
+          CLASSIFIER_BASE_HARNESS: .classifier-base/harness
+        run: pnpm exec vitest run --project @codeden/providers test/harden-compare/run.test.ts

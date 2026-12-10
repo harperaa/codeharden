@@ -1,4 +1,5 @@
 import type { ProjectCheck, ProviderInfo } from "@codeden/contracts";
+import { RunsOnDraftPicker } from "@/components/harden/sandboxes/runs-on-picker";
 import { supportsReadOnly } from "@/components/thread/autonomy";
 import { type DraftChoice, pickModel, type ResolvedDraft } from "@/lib/new-session";
 import { ChecksToggle } from "./checks-toggle";
@@ -63,6 +64,7 @@ export function DraftOptions({
         readOnlySupported={supportsReadOnly(provider)}
         onChange={(autonomy) => onChange({ ...choice, autonomy })}
       />
+      <RunsOnDraftPicker projectId={projectId} provider={provider.id} />
       <PlanToggle
         value={resolved.planMode}
         unavailable={

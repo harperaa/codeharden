@@ -2,6 +2,7 @@ import type { UsageDimension, UsageQuery } from "@codeden/contracts";
 import { ChartColumnBig, Download, Info, X } from "lucide-react";
 import { useState } from "react";
 import { EmptyState } from "@/components/common/bits";
+import { HardenComputeSection } from "@/components/harden/sandboxes/compute-section";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useRateLimits, useUsageApi, useUsageReport } from "@/components/usage/api";
@@ -163,6 +164,7 @@ export function ReportsPage({ projectId }: { projectId?: string }) {
             <div className={report.isPlaceholderData ? "space-y-6 opacity-60" : "space-y-6"}>
               <UsageTotals report={data} />
               <UnpricedNote report={data} />
+              <HardenComputeSection query={query} />
               <SpendCard
                 report={data}
                 dimension={dimension}

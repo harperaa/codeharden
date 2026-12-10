@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { agentEnv } from "../util/agent-env";
 import { killTree, type ResolvedCommand, spawnResolved } from "../util/exec";
 import { OpenCodeClient } from "./client";
+import { hardenUsesProjectConfig } from "./harden-project-config";
 import { HIDDEN_ENV_VARS } from "./plugin";
 import { layerConfig, substituteEnv } from "./project-config";
 
@@ -214,7 +215,9 @@ export function openCodeServerEnv(
     if (upper === "OPENCODE_CONFIG_CONTENT") userConfig = value;
     if (!drop.has(upper)) env[key] = value;
   }
-  const project = projectConfig ? substituteEnv(projectConfig, env) : undefined;
+  // CodeHarden: no project config is filled in for now (`./harden-project-config`).
+  const project =
+    projectConfig && hardenUsesProjectConfig() ? substituteEnv(projectConfig, env) : undefined;
   env.OPENCODE_PASSWORD = password;
   env.OPENCODE_CONFIG_CONTENT = JSON.stringify(
     layerConfig(project, parseConfig(userConfig), config),

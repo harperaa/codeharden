@@ -1,4 +1,5 @@
 import type { Project, Session, WorkspaceRequest } from "@codeden/contracts";
+import { hardenClonedBranch } from "../../harden/sandboxes/session-branch";
 import { ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
 import type { RunnerPort } from "../runner-port";
@@ -80,7 +81,7 @@ export async function prepareCloneWorkspace(
   return {
     cwd: result.cwd,
     worktreePath: null,
-    branch: result.branch,
+    branch: hardenClonedBranch(session.id, branch, result.branch),
     baseBranch: req.mode === "worktree" ? (baseRef ?? null) : null,
     fallback: null,
     setupNote: await settleSetup(opts.gate, session, project, result),

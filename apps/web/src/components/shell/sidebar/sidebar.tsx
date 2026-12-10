@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { Hotkey, SectionLabel } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
+import { DashboardNavRow } from "@/components/harden/dashboard/nav-row";
+import { DevServersNavRow } from "@/components/harden/dev-servers/nav-row";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -22,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { useUiStore } from "@/stores/ui";
 import { Logo } from "../logo";
+import { Wordmark } from "../wordmark";
 import { NavRow, rowBase } from "./nav-row";
 import { SortableProjectGroup } from "./project-list";
 import { SidebarFooter } from "./sidebar-footer";
@@ -89,7 +92,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
     >
       <div className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-4">
         <Logo className="size-[22px]" />
-        <span className="text-[15px] font-semibold tracking-tight">CodeDen</span>
+        <Wordmark className="text-[15px] font-semibold tracking-tight" />
         {onClose ? (
           <Button
             variant="ghost"
@@ -138,6 +141,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           <span className="flex-1 font-medium">Orchestrator</span>
           {orchestrator && <StatusDot status={orchestrator.status} />}
         </NavRow>
+        <DashboardNavRow />
         <NavRow href="/inbox" link={{ to: "/inbox" }}>
           <Inbox className="size-4 text-muted-foreground" />
           <span className="flex-1">Inbox</span>
@@ -158,6 +162,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           <ChartColumnBig className="size-4 text-muted-foreground" />
           <span className="flex-1">Usage</span>
         </NavRow>
+        <DevServersNavRow />
       </nav>
 
       <WaitingOnYou sessions={waiting} projectName={projectName} />

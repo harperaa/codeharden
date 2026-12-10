@@ -81,7 +81,7 @@ Every factory PR still open when another one merges may need a rebase and a fres
 
 The project page shows the factory panel with the pipelines drawn as a live diagram. Every work item sits on the node of its current step, and **clicking it opens the agent session working on it** (or the item, before an agent has it). A dashed chip is waiting for a free agent; a circular arrow marks work in a revise round; a shield marks work let in from an untrusted author.
 
-![The factory panel with the live pipeline diagram](images/factory-panel.png)
+![A sample project's software factory panel: issues from a human are identified as a bug, feature or docs change and move through their own pipeline (reproduce, create fix and review fix; analyze, implement and review; implement docs change and checks) to Merge, with spend, agents working, PRs in progress, PRs ready for you and the failure streak underneath](images/harden/factory-software.png)
 
 Under the diagram: spend against the daily budget, agents working out of the limit, pull requests ready for you (or merges today with auto-merge), the failure streak, merge checks per PR, recent results, and the issues ignored because of their author.
 
@@ -249,6 +249,8 @@ Other guards:
 
 A dark factory adds a **scout**: a long-lived agent that finds the work itself, so you can step back.
 
+![A sample project's dark factory panel: the scout's Find improvements node, with its review areas and round, feeds issues into the same bug, feature and docs pipelines, and Run scout now sits beside Check now](images/harden/factory-dark.png)
+
 When fewer than **Review when fewer than** (`minBacklog`, default 2) items wait to be classified or for an agent, and **Every (hours)** (`discoveryIntervalMin`, default 6 hours) has passed since its last round, the scout runs a **review round**. A threshold of 0 turns scheduled rounds off. **Run scout now** on the factory panel starts a round at any time, skipping the interval and the threshold:
 
 1. **Plan.** The scout looks at the app against the vision (what changed since its last round, what is open) and asks for at most **Review areas per round** (`discoveryPerRound`, default 2) review areas with `factory_plan_round`, each with a focus specific to this app.
@@ -341,7 +343,7 @@ A tiny, dependable arithmetic library for scripts.
 
 Recognised sections: **Goals**, **Target users** (or Users, Audience), **Principles** (or Values), **Out of scope** (or Non-goals), **Quality bar** and **Protected areas**. If the file is missing, the editor starts from a template like the one above.
 
-![The vision editor with the parsed sections and protected areas](images/vision-editor.png)
+![A sample project's vision editor: the file on the left, and on the right the sections it found and the protected areas, paths and a topic](images/harden/vision-editor.png)
 
 ### Protected areas
 

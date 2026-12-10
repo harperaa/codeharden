@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Timestamp } from "./common";
+import { HardenReleaseList } from "./harden-release-notes";
 
 /**
  * `settings.updates.mode` (§16): `off` never asks the registry; `notify` checks and offers a
@@ -54,7 +55,7 @@ export const UpdateStatus = z.object({
   checkedAt: Timestamp.nullable(),
   /** Why the last check failed (offline, registry error), else null. */
   error: z.string().nullable(),
-  /** The manual way to update, e.g. `npm i -g codeden@latest`. */
+  /** The manual way to update, `HARDEN_INSTALL_COMMAND` (`npm i -g <package>@latest`). */
   command: z.string(),
   source: InstallSource,
   state: UpdateState,
@@ -94,6 +95,8 @@ export const ReleaseNotes = z.object({
   body: z.string().nullable(),
   /** Where to read them in the browser. */
   url: z.string(),
+  /** Every release since the running one, from the changelog; absent or null: show `body`. */
+  releases: HardenReleaseList.nullable().optional(),
 });
 export type ReleaseNotes = z.infer<typeof ReleaseNotes>;
 

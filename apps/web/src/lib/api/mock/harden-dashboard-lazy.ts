@@ -1,0 +1,28 @@
+import type { DashboardApi } from "../harden-dashboard-api";
+
+/**
+ * The mock client's Dashboard, loaded on first use. The scenario is also what the Dev preview's
+ * demo data shows (`components/harden/dashboard/demo-view.tsx`, loaded on demand): imported
+ * statically here, the bundler would put it in a chunk shared with the entry even though builds
+ * drop the mock client, and every first load would fetch it. Behind `import()` on both paths it
+ * stays in a chunk of its own.
+ */
+export function lazyMockDashboardApi(): DashboardApi {
+  let loaded: Promise<DashboardApi> | null = null;
+  const api = () => {
+    loaded ??= Promise.all([
+      import("./harden-dashboard"),
+      import("./harden-dashboard-scenario"),
+    ]).then(([m, s]) => m.mockDashboardApi(s.dashboardScenario(s.dashboardVariantFromUrl())));
+    return loaded;
+  };
+  return {
+    rollup: async () => (await api()).rollup(),
+    count: async () => (await api()).count(),
+    history: async (days) => (await api()).history(days),
+    act: async (req) => (await api()).act(req),
+    refresh: async (itemId) => (await api()).refresh(itemId),
+    settings: async () => (await api()).settings(),
+    setSettings: async (settings) => (await api()).setSettings(settings),
+  };
+}
