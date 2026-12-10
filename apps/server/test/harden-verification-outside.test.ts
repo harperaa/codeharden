@@ -266,4 +266,26 @@ describe("a high alert", () => {
     env.service.db.rebuild();
     expect(runs()[0]?.state).toBe("superseded");
   });
+
+  it("after a run that needs a person is listed and reported to the PM, with no alert run", async () => {
+    env.state.project = {
+      ...env.state.project,
+      factoryLimits: { ...env.state.project.factoryLimits, protectedPaths: ["src/**"] },
+    };
+    // A protected path needs a person at stage 0: the run ends before any review.
+    await start();
+    expect(runs().at(-1)?.state).toBe("needs_person");
+    const before = env.state.pm.length;
+    env.state.outside.alerts = [alert()];
+    await env.settle();
+    expect(runs()).toHaveLength(1);
+    expect(outside()).toMatchObject([{ severity: "high", state: "listed_for_person" }]);
+    const late = env.state.pm.slice(before);
+    expect(late).toHaveLength(1);
+    expect(late[0]?.text).toMatch(/reported after the run ended\. Listed for a person/);
+    expect(late[0]?.text).toContain("CodeQL: src/a.ts:10 rule js/sql-injection");
+    expect(late[0]?.text).not.toContain("Query built from user input");
+    await env.settle();
+    expect(env.state.pm.slice(before)).toHaveLength(1);
+  });
 });

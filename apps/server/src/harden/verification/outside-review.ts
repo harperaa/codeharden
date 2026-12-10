@@ -207,6 +207,13 @@ export class OutsideReview {
     }
   }
 
+  /** Findings no round or run will carry (a late high alert with no alert run): listed for a person. */
+  list(findings: readonly VerificationFinding[]): VerificationFinding[] {
+    return findings
+      .filter((f) => f.state === "open")
+      .map((f) => this.change(f, { state: "listed_for_person" }));
+  }
+
   /** Open findings of a run that no round carries: listed for a person. */
   listForPerson(run: PrRun): VerificationFinding[] {
     return this.db
