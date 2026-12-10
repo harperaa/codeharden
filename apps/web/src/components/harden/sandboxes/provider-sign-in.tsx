@@ -37,6 +37,10 @@ export function ProviderSignInSection() {
   );
 }
 
+/** What the test of an endpoint checks, and what it doesn't. */
+const ENDPOINT_TEST_NOTE =
+  "Checks that OpenCode takes the endpoint's configuration (its provider and model resolve), with no model call. It doesn't check the key or reach the endpoint.";
+
 /** "A if stored, else B" (two options), "The first stored: A, B or C" (more). */
 function defaultLabel(provider: HardenProviderSignIn): string {
   const labels = provider.options.map((o) => o.label);
@@ -60,11 +64,17 @@ function ProviderRow({
     onSuccess: (next) => queryClient.setQueryData(signInKey, next),
     onError: (e) => toast.error("Not changed", { description: e.message }),
   });
+  /** The option in use is an endpoint: its test checks the configuration only. */
+  const atEndpoint = !!provider.options.find((o) => o.id === provider.using)?.endpoint;
   const test = useMutation({
     mutationFn: () => client.hardenSandboxes.testSignIn(provider.provider, place),
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: signInKey });
-      if (result.ok) toast.success(`${provider.label}: signed in inside a sandbox`);
+      if (result.ok && atEndpoint) {
+        toast.success(`${provider.label} takes the endpoint's configuration in a sandbox`, {
+          description: ENDPOINT_TEST_NOTE,
+        });
+      } else if (result.ok) toast.success(`${provider.label}: signed in inside a sandbox`);
       else toast.error(`${provider.label}: ${result.detail ?? "not signed in"}`);
     },
     onError: (e) => toast.error("The test didn't run", { description: e.message }),
@@ -184,7 +194,11 @@ function ProviderRow({
             className={provider.lastTest.ok ? "text-status-done" : "text-status-failed"}
             data-testid="sign-in-last-test"
           >
-            {provider.lastTest.ok ? "✓ Signed in" : "✗ Not signed in"}
+            {provider.lastTest.ok
+              ? atEndpoint
+                ? "✓ Configuration taken"
+                : "✓ Signed in"
+              : "✗ Not signed in"}
             {provider.lastTest.version ? ` · ${provider.lastTest.version}` : ""}
             {provider.lastTest.detail && !provider.lastTest.ok
               ? ` · ${provider.lastTest.detail}`
@@ -193,8 +207,9 @@ function ProviderRow({
         )}
       </div>
       <p className="mt-1 text-2xs text-muted-foreground">
-        The test starts a throwaway sandbox, runs the CLI's version and sign-in status (no model
-        call) and removes it; a cloud sandbox bills its short run.
+        {atEndpoint
+          ? `The test runs in a throwaway sandbox (a cloud one bills its short run). ${ENDPOINT_TEST_NOTE}`
+          : "The test starts a throwaway sandbox, runs the CLI's version and sign-in status (no model call) and removes it; a cloud sandbox bills its short run."}
       </p>
     </div>
   );

@@ -309,14 +309,17 @@ export function hardenEndpointSuggestion(
   if (settings.utilityModel.provider === "opencode") add(settings.utilityModel.model);
   for (const custom of settings.models.custom.opencode ?? []) add(custom.id);
   for (const fav of settings.models.favorites) if (fav.provider === "opencode") add(fav.model);
-  const models: Record<string, string[]> = {};
+  // A Map, so a provider id such as `constructor` never reads an inherited property.
+  const byProvider = new Map<string, string[]>();
   for (const id of ids) {
     const slash = id.indexOf("/");
     const provider = id.slice(0, slash);
-    const list = models[provider] ?? [];
+    const list = byProvider.get(provider) ?? [];
     const modelId = id.slice(slash + 1);
     if (!list.includes(modelId)) list.push(modelId);
-    models[provider] = list;
+    byProvider.set(provider, list);
   }
-  return { providerIds: Object.keys(models), models };
+  const models: Record<string, string[]> = Object.create(null);
+  for (const [provider, list] of byProvider) models[provider] = list;
+  return { providerIds: [...byProvider.keys()], models };
 }

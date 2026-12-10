@@ -256,4 +256,23 @@ describe("what the page offers from the app's settings", () => {
       models: { acme: ["coder-large", "coder-small"], other: ["model-1"] },
     });
   });
+
+  it("reads no inherited property for a provider id named like one (constructor, __proto__)", () => {
+    const settings = defaultSettings();
+    settings.models.custom = {
+      opencode: [
+        { id: "constructor/foo" },
+        { id: "toString/bar" },
+        { id: "constructor/baz" },
+        { id: "__proto__/x" },
+      ],
+    };
+    const suggestion = hardenEndpointSuggestion(settings);
+    // `__proto__` isn't a provider id (it starts with an underscore), so it is left out.
+    expect(suggestion.providerIds).toEqual(["constructor", "toString"]);
+    expect(suggestion.models.constructor).toEqual(["foo", "baz"]);
+    expect(suggestion.models.toString).toEqual(["bar"]);
+    expect(suggestion.models.hasOwnProperty).toBeUndefined();
+    expect(Object.getPrototypeOf(suggestion.models)).toBeNull();
+  });
 });

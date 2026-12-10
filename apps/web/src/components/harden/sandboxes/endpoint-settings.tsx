@@ -116,7 +116,8 @@ function EndpointDialog({
     onSuccess: (view) => {
       queryClient.setQueryData(signInKey, view);
       toast.success("Endpoint saved", {
-        description: "Its key is the row's own Set…; a test checks both in a sandbox.",
+        description:
+          "Its key is the row's own Set…. The test checks that OpenCode takes this configuration (provider and model resolve), not the key or the endpoint itself.",
       });
       onClose();
     },
