@@ -10,7 +10,7 @@ import {
 import { conflict, errorMessage, notFound } from "../../services/errors";
 import { type ActiveRun, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { Admission } from "./admission";
-import { afterRunPass } from "./alert-run";
+import { afterRunPass, reportLate } from "./alert-run";
 import { RunDriver } from "./driver";
 import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
 import { startNewRecord } from "./lesson-import";
@@ -223,7 +223,8 @@ export class VerificationService {
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
       const tools = this.settings.project(project.id).outsideReviewers.names;
-      for (const pr of this.ports.github.openPrs(project.id)) {
+      const open = this.ports.github.openPrs(project.id);
+      for (const pr of open) {
         await this.consider(project.id, pr.number);
         if (this.db.status().state !== "ok") continue;
         // Asked after every wait: a new record started meanwhile gets nothing of this pass.
@@ -241,6 +242,24 @@ export class VerificationService {
           this.ports.log(`verification: #${pr.number}: outside review: ${errorMessage(error)}`),
         );
       }
+      await this.reportClosed(project.id, new Set(open.map((p) => p.number)));
+    }
+  }
+
+  /**
+   * A report still owed on a pull request that left the open list (closed or merged before a PM
+   * could be told): the tick owns its retry, so it is sent once a PM can be told.
+   */
+  private async reportClosed(projectId: string, open: ReadonlySet<number>): Promise<void> {
+    if (this.db.status().state !== "ok") return;
+    for (const number of this.outside.owedReports(projectId)) {
+      if (open.has(number)) continue;
+      const last = this.db.runs({ projectId, prNumber: number }).at(-1);
+      if (!last || last.state === "running" || this.active.has(last.id)) continue;
+      await reportLate({ ports: this.ports, outside: this.outside }, projectId, number, last).catch(
+        (error: unknown) =>
+          this.ports.log(`verification: #${number}: late report: ${errorMessage(error)}`),
+      );
     }
   }
 
