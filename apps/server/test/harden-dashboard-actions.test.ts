@@ -232,6 +232,7 @@ describe("dashboard actions: failures, specs, holds, setup", () => {
           {
             issue: { number: 8, url: "https://github.com/acme/p1/issues/8", title: "Later" },
             itemId: null,
+            kind: "recorded",
             reason: null,
             by: "user",
             since: at,

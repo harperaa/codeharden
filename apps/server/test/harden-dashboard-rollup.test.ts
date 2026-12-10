@@ -148,6 +148,7 @@ describe("dashboard rollup: sources", () => {
           {
             issue: { number: 8, url: "https://github.com/acme/p1/issues/8", title: "Later" },
             itemId: null,
+            kind: "recorded",
             reason: "Wait for the redesign",
             by: "user",
             since: at,
