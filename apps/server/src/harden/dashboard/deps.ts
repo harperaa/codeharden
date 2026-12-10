@@ -1,4 +1,5 @@
 import type {
+  DashboardMergeAckId,
   DashboardMergeMethod,
   FactoryHeldIssue,
   FactoryNeedKind,
@@ -248,4 +249,9 @@ export interface DashboardActPort {
   deleteSandbox(backend: string, name: string): Promise<WorktreeCleanupOutcome>;
   /** The public link's Revoke (`PublicLinks.revoke`). */
   revokeLink(sessionId: string, remote: boolean): Promise<void>;
+  /**
+   * After a merge with acknowledgements: verification records them when it knows the pull
+   * request (`recordAcknowledged`). Optional, so scripted ports may leave it out.
+   */
+  acknowledged?(projectId: string, number: number, head: string, ids: DashboardMergeAckId[]): void;
 }

@@ -1,5 +1,5 @@
-import { LayoutDashboard } from "lucide-react";
-import { NavRow } from "@/components/shell/sidebar/nav-row";
+import { LayoutDashboard, ShieldCheck } from "lucide-react";
+import { childGroup, childRow, NavRow } from "@/components/shell/sidebar/nav-row";
 import { useDashboardCount, useDashboardLive } from "./use-dashboard";
 
 /**
@@ -12,19 +12,32 @@ export function DashboardNavRow() {
   const { data } = useDashboardCount();
   const count = data?.needsYou ?? 0;
   return (
-    <NavRow href="/dashboard" link={{ to: "/dashboard" }}>
-      <LayoutDashboard className="size-4 text-muted-foreground" />
-      <span className="flex-1">Dashboard</span>
-      {count > 0 && (
-        <span
-          className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sidebar-accent px-1.5 text-3xs font-semibold text-sidebar-foreground tabular-nums"
-          title={`${count} waiting on you`}
-          data-testid="dashboard-count"
+    <>
+      <NavRow href="/dashboard" link={{ to: "/dashboard" }}>
+        <LayoutDashboard className="size-4 text-muted-foreground" />
+        <span className="flex-1">Dashboard</span>
+        {count > 0 && (
+          <span
+            className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sidebar-accent px-1.5 text-3xs font-semibold text-sidebar-foreground tabular-nums"
+            title={`${count} waiting on you`}
+            data-testid="dashboard-count"
+          >
+            {count}
+            <span className="sr-only"> waiting on you</span>
+          </span>
+        )}
+      </NavRow>
+      {/* The Verification page, a second row under the Dashboard entry. */}
+      <div className={childGroup}>
+        <NavRow
+          href="/dashboard/verification"
+          link={{ to: "/dashboard/verification" }}
+          className={childRow}
         >
-          {count}
-          <span className="sr-only"> waiting on you</span>
-        </span>
-      )}
-    </NavRow>
+          <ShieldCheck className="size-4 text-muted-foreground" />
+          <span className="flex-1">Verification</span>
+        </NavRow>
+      </div>
+    </>
   );
 }

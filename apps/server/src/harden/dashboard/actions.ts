@@ -4,6 +4,7 @@ import {
   type DashboardActionRequest,
   type DashboardActionResult,
   type DashboardItem,
+  type DashboardMergeAckId,
 } from "@codeden/contracts";
 import { conflict, forbidden, notFound } from "../../services/errors";
 import type { DashboardActPort } from "./deps";
@@ -95,6 +96,15 @@ export async function runAction(
       // As the confirm said: a merge commit unless the repository allows only another method.
       const res = await act.merge(item.projectId, pr.number, req.head, pr.mergeMethod ?? "merge");
       if (!res.merged) throw conflict("GitHub did not merge the pull request.", "not_merged");
+      // Verification's record keeps what a person vouched for (an `acknowledge` override); a
+      // record that can't take it never undoes or hides the merge.
+      if (given.length > 0) {
+        try {
+          act.acknowledged?.(item.projectId, pr.number, req.head, given as DashboardMergeAckId[]);
+        } catch {
+          // Recorded on a best-effort basis: the merge already happened.
+        }
+      }
       return { ok: true, message: `Merged PR #${pr.number}.` };
     }
     case "take_recommendation": {

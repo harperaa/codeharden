@@ -173,6 +173,16 @@ export function createVerificationEnv() {
     failPm: false,
     /** The project has no PM session while true: the port sends nothing and says so. */
     noPm: false,
+    // The Verification page (phase 3).
+    /** Merged pull requests as synced. */
+    merges: [] as Array<{ number: number; mergedAt: string }>,
+    /** Open issues labelled `regression`, as synced. */
+    regressionIssues: [] as Array<{
+      number: number;
+      author: string | null;
+      title: string;
+      body: string;
+    }>,
   };
   const owner = {
     id: "owner",
@@ -274,6 +284,8 @@ export function createVerificationEnv() {
             .map(([key, patch]) => [key.slice(prefix.length), patch]),
         );
       },
+      merges: () => [...state.merges],
+      regressionIssues: () => state.regressionIssues.map((i) => ({ ...i })),
     },
     sessions: {
       get: (id) => state.sessions.get(id) ?? null,

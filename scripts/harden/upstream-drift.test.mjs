@@ -476,6 +476,8 @@ const CALL_SITES = [
   ["apps/runner/src/commands.ts", "the runner fetches a fork's pull request head for a sandboxed reviewer (`harden.git.fetchPr`)", holds('case "harden.git.fetchPr":')],
   // --- Verification mode and the on-request path (phase 2a, call site 2)
   ["apps/server/src/mcp/tools/index.ts", "the PM's verify_pull_request and get_verification, and the reviewer's submit tool", /import \{ hardenVerificationTools \} from "\.\.\/\.\.\/harden\/verification\/tools";/, /\.\.\.hardenVerificationTools,/],
+  // --- The Verification page under the Dashboard (phase 3, call site 3)
+  ["apps/web/src/router.tsx", "the Verification page, as a lazy route under the Dashboard", /import\("@\/components\/harden\/verification\/page\/page"\)/, /path: "\/dashboard\/verification",\n\s+component: VerificationPage,/],
   // --- Verification's preflight before a pull request exists (phase 2b, call site 7)
   ["apps/server/src/mcp/tools/github/create-pull-request.ts", "create_pull_request asks preflight before it commits, pushes or opens anything", /import \{ hardenPreflight \} from "\.\.\/\.\.\/\.\.\/harden\/verification\/preflight-hook";/, /const preflight = await hardenPreflight\(services, sessionId, input\);\n\s+if \("answer" in preflight\) return preflight\.answer;\n\s+const result = await services\.github\.createPullRequest\(sessionId, input\);/],
   // --- The Dashboard: a fork-only page in upstream's sidebar and router, with its own API (docs/codeharden-dashboard.md)

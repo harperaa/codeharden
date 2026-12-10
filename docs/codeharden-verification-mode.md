@@ -98,4 +98,4 @@ Every run is recorded from the first one, in `<home>/harden-verification.db`:
 - Preflight is answered from the change as the session's runner reads it; the run on the pull request, from GitHub's own file list, stays the authority.
 - Outside review tools are confirmed through the settings route only; the Verification page's list of tools seen on recent pull requests comes in a later phase.
 - The fix round waits for a confirmed tool that reports nothing on a head (no check run and no comment) for the whole 10 minutes.
-- Every change class gets today's reviewer; choosing a reviewer per class, reusing results across heads (so an alert run still runs the review) and the Verification page are later phases ([Roadmap](codeharden-verification.md#roadmap)).
+- Every change class gets today's reviewer; choosing a reviewer per class and reusing results across heads (so an alert run still runs the review) are later phases ([Roadmap](codeharden-verification.md#roadmap)). What the record holds is shown on [the Verification page](codeharden-verification-page.md).

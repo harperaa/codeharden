@@ -6,7 +6,9 @@ import {
   type VerificationActor,
   type VerificationCause,
   type VerificationCheckResult,
+  type VerificationEscape,
   type VerificationFixRound,
+  type VerificationOverride,
   type VerificationReviewSubmission,
   type VerificationRun,
   type VerificationRunFinished,
@@ -277,26 +279,28 @@ export class Recorder {
 
   override(
     run: Pick<PrRun, "projectId" | "prNumber" | "headSha">,
-    kind: "merged_unverified",
-    checks: MergeCheck["name"][],
+    kind: VerificationOverride["kind"],
+    checks: VerificationOverride["checks"],
     reason: string,
-  ): void {
+  ): VerificationOverride {
+    const payload: VerificationOverride = {
+      id: randomUUID(),
+      projectId: run.projectId,
+      origin: "verification",
+      prNumber: run.prNumber,
+      headSha: run.headSha,
+      kind,
+      checks,
+      reason: short(reason),
+      at: this.at(),
+    };
     this.db.append({
       projectId: run.projectId,
-      at: this.at(),
+      at: payload.at,
       kind: "override.recorded",
-      payload: {
-        id: randomUUID(),
-        projectId: run.projectId,
-        origin: "verification",
-        prNumber: run.prNumber,
-        headSha: run.headSha,
-        kind,
-        checks,
-        reason: short(reason),
-        at: this.at(),
-      },
+      payload,
     });
+    return payload;
   }
 
   escape(
@@ -306,24 +310,29 @@ export class Recorder {
     revertPr: number,
     note: string,
   ): void {
-    this.db.append({
+    this.escapeOf({
       projectId,
-      at: this.at(),
-      kind: "escape.recorded",
-      payload: {
-        id: randomUUID(),
-        projectId,
-        origin: "verification",
-        prNumber,
-        mergeSha,
-        source: "revert",
-        ref: revertPr,
-        shouldHaveCaught: "unknown",
-        cause: "other",
-        note: short(note),
-        at: this.at(),
-      },
+      prNumber,
+      mergeSha,
+      source: "revert",
+      ref: revertPr,
+      shouldHaveCaught: "unknown",
+      cause: "other",
+      note,
     });
+  }
+
+  /** An escape from any source: a revert, a `regression` issue, or a person on the page. */
+  escapeOf(e: Omit<VerificationEscape, "id" | "origin" | "at">): VerificationEscape {
+    const payload: VerificationEscape = {
+      ...e,
+      id: randomUUID(),
+      origin: "verification",
+      note: short(e.note),
+      at: this.at(),
+    };
+    this.db.append({ projectId: e.projectId, at: payload.at, kind: "escape.recorded", payload });
+    return payload;
   }
 }
 
