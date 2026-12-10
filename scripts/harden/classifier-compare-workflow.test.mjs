@@ -155,7 +155,8 @@ describe("the classifier comparison workflow", () => {
     expect(new Set(used)).toEqual(
       new Set(["actions/checkout@v7", "pnpm/action-setup@v6", "actions/setup-node@v7"]),
     );
-    const ci = workflowFile("ci.yml");
+    // CI sets the workspace up through its composite action, so the two are read together.
+    const ci = `${workflowFile("ci.yml")}\n${readFileSync(new URL("../../.github/actions/setup/action.yml", import.meta.url), "utf8")}`;
     for (const action of used) expect(ci).toContain(`uses: ${action}`);
   });
 
