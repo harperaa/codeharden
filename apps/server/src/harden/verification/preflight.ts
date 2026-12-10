@@ -81,6 +81,8 @@ export async function runPreflight(
 ): Promise<PreflightResult> {
   const { ports } = c;
   const live = c.live ?? (() => true);
+  // Started during a record reset: nothing is asked of the runner or GitHub, and it opens.
+  if (!live()) return OPEN;
   const session = ports.sessions.get(sessionId);
   const projectId = session?.projectId;
   if (!session || !projectId || !session.branch || input.draft) return OPEN;

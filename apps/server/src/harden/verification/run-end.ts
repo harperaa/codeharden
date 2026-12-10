@@ -10,7 +10,13 @@ import { errorMessage } from "../../services/errors";
 import { notAuthorFixable } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { causeOf } from "./outcome";
-import { carriedByRounds, changeFinding, claimReport, endReport } from "./outside-review";
+import {
+  awaitingReport,
+  carriedByRounds,
+  changeFinding,
+  claimReport,
+  endReport,
+} from "./outside-review";
 import type { VerificationPorts } from "./ports";
 import { fixMessage, pmReport, statusText } from "./prompts";
 import { latestPerCheck, type VerificationRecordDb } from "./record-db";
@@ -117,7 +123,7 @@ export class RunEnd {
         ? []
         : this.db
             .findings({ projectId, prNumber })
-            .filter((f) => onHead(f) && f.state === "listed_for_person" && f.reportedAt === null),
+            .filter((f) => onHead(f) && f.state === "listed_for_person" && awaitingReport(f)),
     );
     const listed = claim.findings;
     // Outside tools' findings listed for a person are always reported: without a requester, the

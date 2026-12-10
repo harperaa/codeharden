@@ -155,6 +155,12 @@ export function createVerificationEnv() {
     failOpenPr: false,
     // Outside review tools (phase 2b).
     outside: { comments: [], alerts: [], unread: [] } as OutsideRead,
+    /** Answers the outside read gives first, one per read, before `outside`. */
+    outsideNext: [] as OutsideRead[],
+    /** The pull request's state as `details` reports it (`ref.state`). */
+    detailsState: "open" as "open" | "closed" | "merged" | "draft",
+    /** While true, `details` merges the pull request on GitHub (later reads see it merged). */
+    mergeOnDetails: false,
     /** File patches in a compare, by `<from>...<to>:<path>`. */
     patches: new Map<string, string>(),
     /** Compares fail while true. */
@@ -219,8 +225,9 @@ export function createVerificationEnv() {
       },
       details: async () => {
         state.detailsCalls += 1;
+        if (state.mergeOnDetails) state.pr = { ...state.pr, state: "merged" };
         return {
-          ref: { projectId: "p1", number: 7 } as never,
+          ref: { number: 7, url: "https://github.com/acme/p1/pull/7", state: state.detailsState },
           title: state.pr.title,
           body: state.pr.body,
           headSha: state.detailsHead ?? state.pr.headSha,
@@ -254,7 +261,7 @@ export function createVerificationEnv() {
       outside: async () => {
         state.outsideReads += 1;
         if (state.outsideHold) await state.outsideHold;
-        return structuredClone(state.outside);
+        return structuredClone(state.outsideNext.shift() ?? state.outside);
       },
       compare: async (_p, from, to) => {
         state.compares += 1;

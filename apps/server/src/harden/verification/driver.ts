@@ -4,7 +4,7 @@ import { evaluateChecks } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { computeCi } from "./ci";
 import { causeOf, outcomeOf, withSkippedAudit } from "./outcome";
-import { confirmedTool, isHighAlert, type OutsideReview, toolsReported } from "./outside-review";
+import { confirmedTool, type OutsideReview, toolsReported } from "./outside-review";
 import type { PrRead, VerificationPorts } from "./ports";
 import { REVIEW_NUDGE } from "./prompts";
 import type { VerificationRecordDb } from "./record-db";
@@ -132,8 +132,13 @@ export class RunDriver {
     // Confirmed outside review tools (phase 2b): their findings on this head ride in a fix round;
     // a high or critical code scanning alert fails `security`.
     // Read now, not from the run's start: a tool a person unconfirmed mid-run no longer counts.
-    const tools = this.outsideTools(run.projectId);
-    const { read: outside } = await this.outside.sync(run, tools, false, () => !a.ended);
+    // Asked after GitHub's answer; comparisons of older findings' lines never hold the step.
+    const { read: outside, names: tools } = await this.outside.sync(
+      run,
+      () => this.outsideTools(run.projectId),
+      false,
+      () => !a.ended,
+    );
     if (a.ended) return;
     // Each source is read on its own, and the run's record names the one that couldn't be. Without
     // the alerts `security` can't be judged: the step fails (three in a row end the run `error`,
@@ -163,12 +168,16 @@ export class RunDriver {
           ((f.url !== null && liveAlerts.has(f.url)) ||
             (f.headSha === run.headSha && f.state === "open")),
       );
-    const high = openOutside.filter(isHighAlert);
+    // Judged on GitHub's severity now: an alert raised to high or critical fails `security`.
+    const severityNow = new Map(outside.alerts.map((x) => [x.url, x.severity]));
+    const high = openOutside.filter((f) => this.outside.isHighNow(f));
     let { checks } = evaluate(ci.state, ci.failed, evidence);
     if (a.auditSkipped) ({ checks } = withSkippedAudit(checks, a.verdict, a.auditSkipped));
     checks = checks.map((c): MergeCheck => {
       if (c.name === "security" && high.length > 0) {
-        const named = high.map((f) => `${f.tool} ${f.ruleId ?? ""} (${f.severity})`.trim());
+        const named = high.map((f) =>
+          `${f.tool} ${f.ruleId ?? ""} (${(f.url && severityNow.get(f.url)) ?? f.severity})`.trim(),
+        );
         // Beside what the check already said (the audit's or the reviewer's), never instead of it.
         const scan = `Code scanning: ${named.join("; ")}`;
         return { ...c, state: "fail", detail: c.detail ? `${scan}; ${c.detail}` : scan };
