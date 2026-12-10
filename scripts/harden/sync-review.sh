@@ -17,7 +17,9 @@
 #       what GitHub's records say about that pull request at exactly that head: the quarantine
 #       helper's answer for the head, or for its first parent when the head is a merge
 #       (`eligibility`), the head's shape, the protected paths and workflow files it changes,
-#       every check on that head and whether the test step ran, the sync labels with the time
+#       every check on that head and whether the tests ran on it (`tests`: passed when every
+#       test shard ran its test step and passed; failed, skipped, running, missing or
+#       unknown otherwise; only passed is a pass), the sync labels with the time
 #       each was added, the last push and the labels added before it, and a `blocking` line for
 #       each reason it may not be approved. `state` is clear or blocked. With --review first,
 #       the blockers about the reviews' own labels (no sync-first-pass yet) are left out.
@@ -58,8 +60,10 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 FIRST_PASS_LABEL="sync-first-pass"
 NEEDS_LABEL="sync-needs-review"
 SYNC_LABELS="${FIRST_PASS_LABEL} ${APPROVED_LABEL} ${NEEDS_LABEL} ${HOLD_LABEL}"
-# The CI job that runs the whole suite, and its step that does.
-TEST_JOB="Build, test and install"
+# The CI jobs that run the whole suite, one per shard (`Test (1/3)`, `Test (2/3)`, ...: the
+# job "test" in .github/workflows/ci.yml), and the step in each that runs it.
+TEST_JOB_PREFIX="Test ("
+TEST_SHARD_RE='^Test \(([1-9][0-9]*)/([1-9][0-9]*)\)$'
 TEST_STEP="Run pnpm test"
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2; }
@@ -232,9 +236,64 @@ ask_helper() {
   [ -n "$HELPER_STATE" ] || HELPER_STATE="unknown"
 }
 
+# Whether the tests ran on the head, from its test shards' check runs ($1: `<id> <status>
+# <conclusion> <name>` lines): passed when every shard of the matrix (1 to its total, each once)
+# completed with success and ran its test step with success; skipped when every test job was
+# skipped (the tests were not run for this event); failed, running or missing otherwise
+# (missing: no test job, a shard or its test step absent, or only some shards run). A skipped
+# test job whose name is still the unexpanded matrix template (a draft's run, kept beside the
+# shards of the run after it was marked ready on the same head) is set aside: it counts only
+# when nothing else ran (skipped), and never stands in for a shard. Prints the word; returns 1
+# when a job's steps could not be read (the word is then `unknown`).
+test_result() {
+  local id status conclusion name k n total="" seen="" count=0 skipped=0 passed=0 word="" steps step
+  local templates=0
+  while read -r id status conclusion name; do
+    [ -n "$id" ] || continue
+    if [ "$status $conclusion" = "completed skipped" ] && [[ "$name" == *'${{'* ]]; then
+      templates=$((templates + 1))
+      continue
+    fi
+    count=$((count + 1))
+    case "$status $conclusion" in
+      "completed success") ;;
+      "completed skipped") skipped=$((skipped + 1)); continue ;;
+      completed\ *) word="failed"; continue ;;
+      *) [ "$word" = "failed" ] || word="running"; continue ;;
+    esac
+    if ! [[ "$name" =~ $TEST_SHARD_RE ]]; then
+      [ -n "$word" ] || word="missing"
+      continue
+    fi
+    k="${BASH_REMATCH[1]}" n="${BASH_REMATCH[2]}"
+    if { [ -n "$total" ] && [ "$total" != "$n" ]; } || [ "$k" -gt "$n" ] || has "$seen" "$k"; then
+      [ -n "$word" ] || word="missing"
+      continue
+    fi
+    total="$n" seen="${seen:+$seen }$k"
+    steps=$(cd_gh api "repos/${CD_REPO}/actions/jobs/${id}" --jq '.steps[] | "\(.status) \(.conclusion // "none") \(.name)"') \
+      || { echo "unknown"; return 1; }
+    step=$(grep " ${TEST_STEP}\$" <<< "$steps" | head -n 1 || true)
+    case "$step" in
+      completed\ success\ *) passed=$((passed + 1)) ;;
+      "") [ -n "$word" ] || word="missing" ;;
+      completed\ skipped\ *) [ -n "$word" ] || word="missing" ;;
+      completed\ *) word="failed" ;;
+      *) [ "$word" = "failed" ] || word="running" ;;
+    esac
+  done <<< "$1"
+  if [ -n "$word" ]; then echo "$word"
+  elif [ "$count" -eq 0 ] && [ "$templates" -gt 0 ]; then echo "skipped"
+  elif [ "$count" -eq 0 ]; then echo "missing"
+  elif [ "$skipped" -eq "$count" ]; then echo "skipped"
+  elif [ "$skipped" -eq 0 ] && [ "$passed" -eq "$count" ] && [ "$passed" = "$total" ]; then echo "passed"
+  else echo "missing"
+  fi
+}
+
 facts() {
   local parents=() p eligibility shape="unknown" upstream="" paths files file touched="" workflows="" checks
-  local job tests="missing" steps step times pushed="none" since="" t name block="" unknown=0 now
+  local tests="missing" shards="" times pushed="none" since="" t name block="" unknown=0 now
   read_pull "$number" || untold "Pull request #${number} could not be read."
   if ! is_sync; then
     printf 'state: not-a-sync\nshort: #%s is not an open sync pull request of %s into %s.\n' "$number" "$CD_REPO" "$HARDEN_BRANCH"
@@ -307,7 +366,7 @@ facts() {
 "
   fi
 
-  # CI on exactly this head, and whether the test step ran.
+  # CI on exactly this head, and whether every test shard ran its test step.
   if checks=$(cd_gh api --paginate "repos/${CD_REPO}/commits/${head}/check-runs?filter=latest&per_page=100" \
     --jq '.check_runs[] | "\(.id) \(.status) \(.conclusion // "none") \(.name)"'); then
     checks=$(grep -v " ${STATUS_CONTEXT}\$" <<< "$checks" || true)
@@ -323,27 +382,18 @@ facts() {
         *) block="${block}blocking: check not finished: ${name}
 " ;;
       esac
-      if [ "${name#* * }" = "$TEST_JOB" ]; then
-        job="$p"
-        if steps=$(cd_gh api "repos/${CD_REPO}/actions/jobs/${job}" --jq '.steps[] | "\(.status) \(.conclusion // "none") \(.name)"'); then
-          step=$(grep " ${TEST_STEP}\$" <<< "$steps" | head -n 1 || true)
-          case "$step" in
-            "") tests="missing" ;;
-            completed\ skipped\ *) tests="skipped" ;;
-            completed\ *) tests="ran $(cut -d ' ' -f 2 <<< "$step")" ;;
-            *) tests="running" ;;
-          esac
-        else
-          tests="unknown" unknown=1
-        fi
-      fi
+      case "${name#* * }" in
+        "$TEST_JOB_PREFIX"*) shards="${shards}${p} ${name}
+" ;;
+      esac
     done <<< "$checks"
+    tests=$(test_result "$shards") || unknown=1
   else
     tests="unknown" unknown=1 block="${block}blocking: the checks could not be read
 "
   fi
   printf 'tests: %s\n' "$tests"
-  [ "$tests" = "ran success" ] || block="${block}blocking: the test step did not run and pass on this head (${tests})
+  [ "$tests" = "passed" ] || block="${block}blocking: the tests did not run and pass on every shard of this head (${tests})
 "
 
   # The labels with their times, and the last push.

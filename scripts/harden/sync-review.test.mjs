@@ -11,10 +11,19 @@ const WORKFLOW = readFileSync(
   new URL("../../.github/workflows/upstream-sync-merge.yml", import.meta.url),
   "utf8",
 );
-const TEST_JOB = "Build, test and install";
+// CI as .github/workflows/ci.yml runs it: the tests in three shards (check runs 101 to 103).
+const SHARDS = ["Test (1/3)", "Test (2/3)", "Test (3/3)"];
+const SHARD_IDS = [101, 102, 103];
+const shardRuns = (conclusions) =>
+  SHARDS.map((name, i) => {
+    const conclusion = Array.isArray(conclusions) ? conclusions[i] : conclusions;
+    return [name, conclusion === null ? "in_progress" : "completed", conclusion, SHARD_IDS[i]];
+  });
 const PASSED = [
-  [TEST_JOB, "completed", "success"],
-  ["CodeQL", "completed", "skipped"],
+  ["Typecheck and lint", "completed", "success", 100],
+  ...shardRuns("success"),
+  ["Build and install", "completed", "success", 104],
+  ["CodeQL", "completed", "skipped", 105],
 ];
 const TEST_STEPS = [
   ["Set up job", "completed", "success"],
@@ -64,7 +73,7 @@ function syncPullRequest({
     [at(19), base, "branch_creation"],
   ]);
   gh.checkRuns(head, PASSED);
-  gh.job(100, TEST_STEPS);
+  for (const id of SHARD_IDS) gh.job(id, TEST_STEPS);
   gh.openPulls([{ number: 7, head: { sha: head, ref: SYNC }, labels: [] }]);
   const env = {
     ...gh.env,
@@ -163,10 +172,14 @@ describe("facts: GitHub's records about one sync pull request at one head", () =
     expect(result.protected).toBe("none");
     expect(result.workflows).toBe("none");
     expect(sync.all(result, "check")).toEqual([
-      `completed success ${TEST_JOB}`,
+      "completed success Typecheck and lint",
+      "completed success Test (1/3)",
+      "completed success Test (2/3)",
+      "completed success Test (3/3)",
+      "completed success Build and install",
       "completed skipped CodeQL",
     ]);
-    expect(result.tests).toBe("ran success");
+    expect(result.tests).toBe("passed");
     expect(sync.all(result, "label")).toEqual(["sync-first-pass 2026-11-23T15:00:00Z"]);
     expect(result.pushed).toBe(`2026-11-23T14:50:00Z ${sync.head}`);
     expect(sync.all(result, "pushed-since")).toEqual(["none"]);
@@ -205,12 +218,13 @@ describe("facts: GitHub's records about one sync pull request at one head", () =
       [".github/workflows/new.yml"],
       ["apps/web/x.ts", "state/upstream-base"],
     ]);
+    // A test job skipped by CI (a draft, say): its one check run, the matrix never expanded.
     sync.gh.checkRuns(sync.head, [
-      [TEST_JOB, "completed", "success"],
-      ["CodeQL", "completed", "failure"],
-      ["Lint", "in_progress", null],
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the workflow's own expression text
+      ["Test (${{ matrix.shard }}/${{ strategy.job-total }})", "completed", "skipped", 101],
+      ["CodeQL", "completed", "failure", 105],
+      ["Lint", "in_progress", null, 106],
     ]);
-    sync.gh.job(100, [["Run pnpm test", "completed", "skipped"]]);
     const result = sync.run(["facts", "7", "--head", sync.head]);
     expect(result.code).toBe(0);
     expect(result.state).toBe("blocked");
@@ -223,7 +237,7 @@ describe("facts: GitHub's records about one sync pull request at one head", () =
       "it changes workflow files: .github/workflows/new.yml",
       "check failed: completed failure CodeQL",
       "check not finished: in_progress none Lint",
-      "the test step did not run and pass on this head (skipped)",
+      "the tests did not run and pass on every shard of this head (skipped)",
       "sync-first-pass was added before the last push",
       "sync-needs-review is on",
     ]);
@@ -237,13 +251,114 @@ describe("facts: GitHub's records about one sync pull request at one head", () =
 
   it("counts a test job without the test step, or none at all, as tests not run", () => {
     const sync = syncPullRequest();
-    sync.gh.job(100, [["Set up job", "completed", "success"]]);
+    sync.gh.job(102, [["Set up job", "completed", "success"]]);
     expect(sync.run(["facts", "7", "--head", sync.head]).tests).toBe("missing");
     sync.gh.checkRuns(sync.head, [["CodeQL", "completed", "success"]]);
     expect(sync.run(["facts", "7", "--head", sync.head]).tests).toBe("missing");
     sync.gh.checkRuns(sync.head, []);
     const none = sync.run(["facts", "7", "--head", sync.head]);
     expect(sync.all(none, "blocking")).toContain("the head has no checks");
+  });
+
+  it.each([
+    ["every shard passed", "success", "passed"],
+    [
+      "one shard failed and the others were cancelled",
+      ["success", "failure", "cancelled"],
+      "failed",
+    ],
+    ["one shard is still running", ["success", null, "success"], "running"],
+    ["a failed shard beside a running one", ["failure", null, "success"], "failed"],
+    ["every shard was skipped", "skipped", "skipped"],
+    ["only some shards ran", ["success", "skipped", "success"], "missing"],
+  ])("reads the test shards: %s", (_name, conclusions, tests) => {
+    const sync = syncPullRequest();
+    sync.gh.checkRuns(sync.head, [
+      ...shardRuns(conclusions),
+      ["CodeQL", "completed", "skipped", 105],
+    ]);
+    const result = sync.run(["facts", "7", "--head", sync.head]);
+    expect(result.tests).toBe(tests);
+    if (tests === "passed") expect(sync.all(result, "blocking")).toEqual([]);
+    else
+      expect(sync.all(result, "blocking")).toContain(
+        `the tests did not run and pass on every shard of this head (${tests})`,
+      );
+  });
+
+  // A draft's skipped test job (the matrix never expanded) left beside the shards of the run
+  // after the pull request was marked ready, on the same head.
+  const TEMPLATE = [
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the workflow's own expression text
+    "Test (${{ matrix.shard }}/${{ strategy.job-total }})",
+    "completed",
+    "skipped",
+    99,
+  ];
+
+  it("sets a draft's skipped template job aside when every shard ran and passed", () => {
+    const sync = syncPullRequest();
+    sync.gh.checkRuns(sync.head, [TEMPLATE, ...shardRuns("success")]);
+    const result = sync.run(["facts", "7", "--head", sync.head]);
+    expect(result.tests).toBe("passed");
+    expect(sync.all(result, "blocking")).toEqual([]);
+  });
+
+  it.each([
+    ["a shard missing", shardRuns("success").slice(0, 2), "missing"],
+    ["a shard failed", shardRuns(["success", "failure", "cancelled"]), "failed"],
+    ["a shard skipped", shardRuns(["success", "skipped", "success"]), "missing"],
+    ["no shard ran", [], "skipped"],
+  ])("never counts the template job toward a pass: %s", (_name, shards, tests) => {
+    const sync = syncPullRequest();
+    sync.gh.checkRuns(sync.head, [TEMPLATE, ...shards]);
+    const result = sync.run(["facts", "7", "--head", sync.head]);
+    expect(result.tests).toBe(tests);
+    expect(sync.all(result, "blocking")).toContain(
+      `the tests did not run and pass on every shard of this head (${tests})`,
+    );
+  });
+
+  it("passes the tests only when every shard of the matrix ran, each once", () => {
+    const sync = syncPullRequest();
+    const other = (runs) => [...runs, ["CodeQL", "completed", "skipped", 105]];
+    // A shard missing from the head's checks.
+    sync.gh.checkRuns(sync.head, other(shardRuns("success").slice(0, 2)));
+    expect(sync.run(["facts", "7", "--head", sync.head]).tests).toBe("missing");
+    // The same shard twice, standing in for the third.
+    sync.gh.checkRuns(
+      sync.head,
+      other([...shardRuns("success").slice(0, 2), ["Test (2/3)", "completed", "success", 103]]),
+    );
+    expect(sync.run(["facts", "7", "--head", sync.head]).tests).toBe("missing");
+    // Shards of different totals.
+    sync.gh.checkRuns(
+      sync.head,
+      other([...shardRuns("success").slice(0, 2), ["Test (3/4)", "completed", "success", 103]]),
+    );
+    expect(sync.run(["facts", "7", "--head", sync.head]).tests).toBe("missing");
+    // A test job whose name is not a shard's.
+    sync.gh.checkRuns(sync.head, other([["Test (all)", "completed", "success", 101]]));
+    expect(sync.run(["facts", "7", "--head", sync.head]).tests).toBe("missing");
+  });
+
+  it("reads each passed shard's test step: skipped or failed there is not a pass", () => {
+    const sync = syncPullRequest();
+    sync.gh.job(103, [["Run pnpm test", "completed", "skipped"]]);
+    expect(sync.run(["facts", "7", "--head", sync.head]).tests).toBe("missing");
+    sync.gh.job(103, [["Run pnpm test", "completed", "failure"]]);
+    expect(sync.run(["facts", "7", "--head", sync.head]).tests).toBe("failed");
+  });
+
+  it("says unknown, never a pass, when a shard's steps can't be read", () => {
+    const sync = syncPullRequest();
+    sync.gh.checkRuns(sync.head, [
+      ...shardRuns("success").slice(0, 2),
+      ["Test (3/3)", "completed", "success", 109],
+    ]);
+    const result = sync.run(["facts", "7", "--head", sync.head]);
+    expect(result.tests).toBe("unknown");
+    expect(result.code).toBe(2);
   });
 
   it("refuses a head that moved, and a pull request that is not a sync", () => {
@@ -352,9 +467,9 @@ describe("label: the review's verdict, and only an allowed one", () => {
 
   it("refuses approval while a fact stands against it, and says which", () => {
     const sync = syncPullRequest();
-    sync.gh.checkRuns(sync.head, [[TEST_JOB, "completed", "failure"]]);
+    sync.gh.checkRuns(sync.head, shardRuns(["success", "failure", "cancelled"]));
     const result = refused(sync, ["--review", "second", "--verdict", "approved"]);
-    expect(result.short).toContain("check failed: completed failure Build, test and install");
+    expect(result.short).toContain("check failed: completed failure Test (2/3)");
   });
 
   it("refuses approval without the first review's proposal, or next to needs-review or hold", () => {
@@ -380,7 +495,7 @@ describe("label: the review's verdict, and only an allowed one", () => {
 
   it("proposes approval for the first review only when its facts are clear", () => {
     const blocked = syncPullRequest({ labels: [] });
-    blocked.gh.checkRuns(blocked.head, [[TEST_JOB, "completed", "failure"]]);
+    blocked.gh.checkRuns(blocked.head, shardRuns("failure"));
     const result = refused(blocked, ["--review", "first", "--verdict", "first-pass"]);
     expect(result.short).toMatch(/^Not proposed: .*check failed: completed failure/);
     expect(blocked.gh.labelsCreated()).toEqual([]);
