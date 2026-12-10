@@ -1,0 +1,135 @@
+import type { VerificationPageDays } from "@codeden/contracts";
+import { FolderPlus, ShieldCheck, TriangleAlert } from "lucide-react";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
+import { PageHeader } from "@/routes/page-header";
+import { Figures, ProjectBlock, Trend } from "./project-block";
+import { useVerificationPage } from "./use-verification";
+
+/**
+ * The Verification page, under the Dashboard (`docs/codeharden-verification-page.md`): per
+ * project, what verification found, from the record. A lazy route: nothing here loads with the
+ * app's entry.
+ */
+
+const WINDOWS: VerificationPageDays[] = [7, 30, 90];
+
+function State({
+  icon,
+  title,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div
+      className="flex flex-col items-center gap-2 px-6 py-16 text-center"
+      data-testid="verification-state"
+    >
+      <span className="text-muted-foreground [&_svg]:size-8">{icon}</span>
+      <h2 className="text-sm font-semibold">{title}</h2>
+      {children && <div className="max-w-md text-sm text-muted-foreground">{children}</div>}
+    </div>
+  );
+}
+
+export function VerificationPage() {
+  const [days, setDays] = useState<VerificationPageDays>(30);
+  const { data, isLoading, error, refetch } = useVerificationPage(days);
+  const runs = data?.projects.reduce((n, p) => n + p.runs + p.open.length, 0) ?? 0;
+
+  let body: React.ReactNode;
+  if (isLoading) {
+    body = (
+      <div className="space-y-2 p-4" data-testid="verification-loading">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-16 w-full" />
+        ))}
+      </div>
+    );
+  } else if (error || !data) {
+    body = (
+      <State icon={<TriangleAlert />} title="The Verification page couldn't be loaded">
+        <p>{error instanceof Error ? error.message : "No answer from the server."}</p>
+        <Button className="mt-3" size="sm" variant="outline" onClick={() => void refetch()}>
+          Try again
+        </Button>
+      </State>
+    );
+  } else if (data.projects.length === 0) {
+    body = (
+      <State icon={<FolderPlus />} title="No GitHub projects yet">
+        <p>Verification checks pull requests, so it needs a project on GitHub.</p>
+      </State>
+    );
+  } else if (runs === 0 && data.all.measures.finishedPrs === 0) {
+    body = (
+      <State icon={<ShieldCheck />} title="Nothing verified yet">
+        <p>
+          Switch on Verification mode in a factory project's PM strip, or ask its PM to verify a
+          pull request. What each run finds shows up here.
+        </p>
+      </State>
+    );
+  } else {
+    body = (
+      <>
+        <section
+          aria-label="All projects"
+          className="space-y-2 border-b border-border px-3 py-3"
+          data-testid="verification-all"
+        >
+          <h2 className="text-sm font-semibold">All projects</h2>
+          <Figures m={data.all.measures} days={days} />
+          <Trend range={data.range} series={data.all.series} />
+        </section>
+        {data.projects.map((p) => (
+          <ProjectBlock key={p.projectId} view={p} range={data.range} days={days} />
+        ))}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader
+        icon={<ShieldCheck />}
+        title="Verification"
+        meta={
+          data
+            ? `${data.projects.length} project${data.projects.length === 1 ? "" : "s"}`
+            : undefined
+        }
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto bg-card" data-testid="verification-page">
+        <div className="flex items-center gap-1 border-b border-border px-3 py-1.5">
+          {WINDOWS.map((d) => (
+            <Button
+              key={d}
+              size="xs"
+              variant="ghost"
+              aria-pressed={days === d}
+              className={cn(days === d && "bg-muted font-semibold")}
+              onClick={() => setDays(d)}
+            >
+              {d}d
+            </Button>
+          ))}
+        </div>
+        {data?.record && (
+          <p
+            className="border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-2 text-xs"
+            role="status"
+          >
+            {data.record}
+          </p>
+        )}
+        {body}
+      </div>
+    </>
+  );
+}

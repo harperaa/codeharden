@@ -2,6 +2,7 @@ import { DashboardSettings, dashboardStatsOf, type VerificationModeView } from "
 import type { DashboardApi } from "../harden-dashboard-api";
 import { ApiRequestError } from "../http";
 import { type DashboardScenario, dashboardScenario } from "./harden-dashboard-scenario";
+import { mockVerificationApi } from "./harden-verification";
 
 const later = <T>(value: T, ms = 120): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(value), ms));
@@ -111,5 +112,6 @@ export function mockDashboardApi(scenario: DashboardScenario = dashboardScenario
       verificationModes.set(projectId, mode);
       return later(modeView(projectId));
     },
+    ...mockVerificationApi(),
   };
 }

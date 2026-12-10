@@ -371,6 +371,9 @@ export function createDashboardEnv(): DashboardEnv {
         return env.deleteOutcome;
       },
       revokeLink: record("revokeLink"),
+      acknowledged: (...args) => {
+        env.calls.push({ name: "acknowledged", args });
+      },
     },
     file: env.file,
     log: () => {},

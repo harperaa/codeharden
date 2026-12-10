@@ -19,6 +19,8 @@ import { ACTIVE_STAGES, OWNED_STAGES, VIEW_ITEMS } from "../../services/factory/
 import { isHardenedForkCheckout } from "../../services/harden/checkout";
 import { retryRunFailed } from "../../services/inbox-retry";
 import { HardenSandboxService } from "../sandboxes/wrapper";
+import { recordAcknowledged } from "../verification/page-actions";
+import { verificationOf } from "../verification/routes";
 import type {
   DashboardDeps,
   DashboardFactoryView,
@@ -196,6 +198,9 @@ export function servicesDeps(s: AppServices): DashboardDeps {
       },
       deleteSandbox: (backend, name) => deleteSandbox(s, backend, name),
       revokeLink: (sessionId, remote) => revokeLink(s, sessionId, remote),
+      acknowledged: (projectId, number, head, ids) => {
+        recordAcknowledged(verificationOf(s).pageCtx(), projectId, number, head, ids);
+      },
     },
     file: dashboardFile(s.paths.home),
     log: (message) => console.warn(`[codeharden] dashboard: ${message}`),

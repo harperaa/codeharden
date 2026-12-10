@@ -11,6 +11,7 @@ import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { auditHead } from "./audit-head";
 import { VERIFICATION_STATUS_CONTEXT } from "./ci";
 import { readOutside } from "./outside-read";
+import { REGRESSION_LABEL } from "./page-actions";
 import type { VerificationPorts } from "./ports";
 
 /** Who starts verification's sessions: a mark of its own, outside the factory's. */
@@ -229,6 +230,17 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         );
         return new Map((cmp.files ?? []).map((f) => [f.filename, f.patch ?? null]));
       },
+      merges: (projectId) =>
+        s.github.data
+          .prs(projectId, "closed", 2_000)
+          .flatMap((p) =>
+            p.state === "merged" && p.mergedAt ? [{ number: p.number, mergedAt: p.mergedAt }] : [],
+          ),
+      regressionIssues: (projectId) =>
+        s.github.data
+          .issues(projectId, "open")
+          .filter((i) => i.labels.some((l) => l.toLowerCase() === REGRESSION_LABEL))
+          .map((i) => ({ number: i.number, author: i.author, title: i.title, body: i.body ?? "" })),
     },
     sessions: {
       get: (id) => s.sessionRepo.find(id)?.session ?? null,

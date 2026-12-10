@@ -1,9 +1,16 @@
-import { VerificationFindingConfirm, VerificationSettingsPatch } from "@codeden/contracts";
+import {
+  VerificationAcceptRequest,
+  VerificationEscapeRequest,
+  VerificationFindingConfirm,
+  VerificationPageDays,
+  VerificationSettingsPatch,
+} from "@codeden/contracts";
 import { Hono } from "hono";
 import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
-import { errorMessage, forbidden } from "../../services/errors";
+import { badRequest, errorMessage, forbidden } from "../../services/errors";
+import { acceptHead, pageOf, personEscape, prRunsOf } from "./page-actions";
 import { VerificationService } from "./service";
 import { servicesPorts } from "./services-ports";
 
@@ -72,7 +79,43 @@ export function stopHardenVerification(s: AppServices): void {
  * strip's switch. Changing it is for this computer only, and no MCP tool reaches it.
  */
 export function verificationRoutes(s: AppServices) {
+  const prOf = (raw: string) => {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n <= 0) throw badRequest("Not a pull request number", "bad_number");
+    return n;
+  };
   return new Hono()
+    .get("/", (c) => {
+      const days = VerificationPageDays.safeParse(Number(c.req.query("days") ?? 30));
+      if (!days.success) throw badRequest("days is 7, 30 or 90", "bad_days");
+      return c.json(pageOf(verificationOf(s).pageCtx(), days.data));
+    })
+    .get("/projects/:id/prs/:n", (c) => {
+      const id = c.req.param("id");
+      s.projects.get(id);
+      return c.json(prRunsOf(verificationOf(s).db, id, prOf(c.req.param("n"))));
+    })
+    .post("/projects/:id/prs/:n/verify", async (c) => {
+      const res = await verificationOf(s).request(c.req.param("id"), prOf(c.req.param("n")), null);
+      return c.json({ kind: res.kind, text: res.text });
+    })
+    .post("/accept", jsonBody(VerificationAcceptRequest), (c) => {
+      // As a Dashboard merge: a person on the computer running the app, never another device.
+      if (isRemoteRequest(c)) {
+        throw forbidden(
+          "A pull request is accepted on the computer running the app.",
+          "this_computer_only",
+        );
+      }
+      const req = c.req.valid("json");
+      s.projects.get(req.projectId);
+      return c.json(acceptHead(verificationOf(s).pageCtx(), req));
+    })
+    .post("/escapes", jsonBody(VerificationEscapeRequest), async (c) => {
+      const req = c.req.valid("json");
+      s.projects.get(req.projectId);
+      return c.json(await personEscape(verificationOf(s).pageCtx(), req));
+    })
     .get("/projects/:id/settings", (c) => c.json(verificationOf(s).modeView(c.req.param("id"))))
     .patch("/projects/:id/settings", jsonBody(VerificationSettingsPatch), (c) => {
       if (isRemoteRequest(c)) {

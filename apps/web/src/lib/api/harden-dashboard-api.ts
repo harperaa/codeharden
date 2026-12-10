@@ -7,7 +7,15 @@ import {
   DashboardRefreshResult,
   DashboardRollup,
   DashboardSettings,
+  type VerificationAcceptRequest,
+  VerificationEscape,
+  type VerificationEscapeRequest,
   VerificationModeView,
+  VerificationOverride,
+  VerificationPage,
+  type VerificationPageDays,
+  VerificationPrRuns,
+  VerificationVerifyResult,
 } from "@codeden/contracts";
 import type { Fetcher } from "./http";
 
@@ -26,6 +34,16 @@ export interface DashboardApi {
   verificationMode(projectId: string): Promise<VerificationModeView>;
   /** Switch it (this computer only). */
   setVerificationMode(projectId: string, mode: boolean): Promise<VerificationModeView>;
+  /** The Verification page over 7, 30 or 90 days. */
+  verificationPage(days: VerificationPageDays): Promise<VerificationPage>;
+  /** One pull request's runs, each with its checks and fix rounds. */
+  verificationPrRuns(projectId: string, prNumber: number): Promise<VerificationPrRuns>;
+  /** Accept a head that didn't pass (this computer only). */
+  verificationAccept(req: VerificationAcceptRequest): Promise<VerificationOverride>;
+  /** Record a problem found after a verified pull request merged. */
+  verificationEscape(req: VerificationEscapeRequest): Promise<VerificationEscape>;
+  /** Verify one pull request now: the run a PM's `verify_pull_request` starts. */
+  verificationVerify(projectId: string, prNumber: number): Promise<VerificationVerifyResult>;
 }
 
 export function httpDashboardApi(http: Fetcher): DashboardApi {
@@ -52,6 +70,23 @@ export function httpDashboardApi(http: Fetcher): DashboardApi {
         `${base}/verification/projects/${encodeURIComponent(projectId)}/settings`,
         { mode },
         (v) => VerificationModeView.parse(v),
+      ),
+    verificationPage: (days) =>
+      http.get(`${base}/verification?days=${days}`, (v) => VerificationPage.parse(v)),
+    verificationPrRuns: (projectId, prNumber) =>
+      http.get(
+        `${base}/verification/projects/${encodeURIComponent(projectId)}/prs/${prNumber}`,
+        (v) => VerificationPrRuns.parse(v),
+      ),
+    verificationAccept: (req) =>
+      http.post(`${base}/verification/accept`, req, (v) => VerificationOverride.parse(v)),
+    verificationEscape: (req) =>
+      http.post(`${base}/verification/escapes`, req, (v) => VerificationEscape.parse(v)),
+    verificationVerify: (projectId, prNumber) =>
+      http.post(
+        `${base}/verification/projects/${encodeURIComponent(projectId)}/prs/${prNumber}/verify`,
+        {},
+        (v) => VerificationVerifyResult.parse(v),
       ),
   };
 }

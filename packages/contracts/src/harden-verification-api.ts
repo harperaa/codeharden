@@ -5,12 +5,17 @@ import {
   VERIFICATION_TEXT_MAX,
   VerificationCause,
   VerificationCheckName,
+  VerificationCheckResult,
+  VerificationEscape,
+  VerificationFixRound,
+  VerificationOverride,
+  VerificationRun,
 } from "./harden-verification";
 
 /**
- * Verification settings, measures and the record file's state
- * (`docs/codeharden-verification-design.md` §3.3, §4, §6). The page, its routes and the runner's
- * test-job protocol come in later phases.
+ * Verification settings, measures, the record file's state and the Verification page
+ * (`docs/codeharden-verification-design.md` §3.3, §3.5, §4, §6). The runner's test-job protocol
+ * comes in a later phase.
  */
 
 /** The local test commands a person confirmed for a project (§3.2); off until confirmed. */
@@ -266,3 +271,117 @@ export const VerificationMeasures = z.object({
   ),
 });
 export type VerificationMeasures = z.infer<typeof VerificationMeasures>;
+
+// --- The Verification page (§3.5, phase 3) -----------------------------------------------------
+
+/** The page's windows, in days. */
+export const VerificationPageDays = z.union([z.literal(7), z.literal(30), z.literal(90)]);
+export type VerificationPageDays = z.infer<typeof VerificationPageDays>;
+
+/** One local day of the trend: the day's measures, null where nothing finished that day. */
+export const VerificationTrendPoint = z.object({
+  /** `YYYY-MM-DD`, local. */
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  finishedPrs: z.int().nonnegative(),
+  firstPassRate: Rate,
+  timeToVerifiedMs: Ms,
+  costPerVerifiedUsd: z.number().nonnegative().nullable(),
+});
+export type VerificationTrendPoint = z.infer<typeof VerificationTrendPoint>;
+
+/** A pull request whose latest run hasn't finished, needs a person, or failed (`open`). */
+export const VerificationOpenItem = z.object({
+  prNumber: z.int().positive(),
+  runId: Id,
+  headSha: z.string().min(1),
+  state: z.enum(["running", "needs_person", "failed"]),
+  /** The checks that failed on the run, with their causes. */
+  failures: z
+    .array(z.object({ check: VerificationCheckName, cause: VerificationCause.nullable() }))
+    .max(20),
+  fixRounds: z.int().nonnegative(),
+  startedAt: Timestamp,
+  finishedAt: Timestamp.nullable(),
+  /** A person already accepted this head. */
+  accepted: z.boolean(),
+});
+export type VerificationOpenItem = z.infer<typeof VerificationOpenItem>;
+
+/** One cause's failures per day of the window (the top five causes of a project). */
+export const VerificationCauseSeries = z.object({
+  cause: VerificationCause,
+  counts: z.array(z.int().nonnegative()),
+});
+export type VerificationCauseSeries = z.infer<typeof VerificationCauseSeries>;
+
+/** One project's block of the page, from its records. */
+export const VerificationProjectView = z.object({
+  projectId: Id,
+  /** The stored mode, and whether it applies now (`VerificationModeView`). */
+  mode: z.boolean(),
+  active: z.boolean(),
+  measures: VerificationMeasures,
+  series: z.array(VerificationTrendPoint),
+  causes: z.array(VerificationCauseSeries).max(5),
+  /** Runs started in the window. */
+  runs: z.int().nonnegative(),
+  open: z.array(VerificationOpenItem).max(100),
+  /** Escapes recorded in the window, newest first. */
+  escapes: z.array(VerificationEscape).max(50),
+});
+export type VerificationProjectView = z.infer<typeof VerificationProjectView>;
+
+/** `GET /api/harden/dashboard/verification/?days=`: every project with records, and all of them. */
+export const VerificationPage = z.object({
+  days: VerificationPageDays,
+  /** The window's days, oldest first; every series has one point per day. */
+  range: z.array(z.string()),
+  generatedAt: Timestamp,
+  /** Why the record can't be used now; null when it can. */
+  record: z.string().nullable(),
+  all: z.object({ measures: VerificationMeasures, series: z.array(VerificationTrendPoint) }),
+  projects: z.array(VerificationProjectView),
+});
+export type VerificationPage = z.infer<typeof VerificationPage>;
+
+/** `GET …/projects/:id/prs/:n`: a pull request's runs, each with its checks and fix rounds. */
+export const VerificationPrRuns = z.object({
+  projectId: Id,
+  prNumber: z.int().positive(),
+  runs: z.array(
+    z.object({
+      run: VerificationRun,
+      checks: z.array(VerificationCheckResult),
+      fixes: z.array(VerificationFixRound),
+    }),
+  ),
+  overrides: z.array(VerificationOverride),
+  escapes: z.array(VerificationEscape),
+});
+export type VerificationPrRuns = z.infer<typeof VerificationPrRuns>;
+
+/** `POST …/accept` (this computer only): a person accepts a head that didn't pass, with why. */
+export const VerificationAcceptRequest = z.strictObject({
+  projectId: Id,
+  prNumber: z.int().positive(),
+  headSha: z.string().min(7).max(64),
+  reason: z.string().trim().min(1).max(VERIFICATION_TEXT_MAX),
+});
+export type VerificationAcceptRequest = z.infer<typeof VerificationAcceptRequest>;
+
+/** `POST …/escapes`: a person records a problem found after a verified pull request merged. */
+export const VerificationEscapeRequest = z.strictObject({
+  projectId: Id,
+  prNumber: z.int().positive(),
+  shouldHaveCaught: z.union([VerificationCheckName, z.literal("unknown")]).default("unknown"),
+  cause: VerificationCause.default("other"),
+  note: z.string().trim().min(1).max(VERIFICATION_TEXT_MAX),
+});
+export type VerificationEscapeRequest = z.infer<typeof VerificationEscapeRequest>;
+
+/** `POST …/projects/:id/prs/:n/verify`: what `verify_pull_request` answers. */
+export const VerificationVerifyResult = z.object({
+  kind: z.enum(["started", "joined", "factory", "refused"]),
+  text: z.string(),
+});
+export type VerificationVerifyResult = z.infer<typeof VerificationVerifyResult>;

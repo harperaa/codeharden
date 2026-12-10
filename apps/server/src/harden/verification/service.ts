@@ -15,6 +15,7 @@ import { RunDriver } from "./driver";
 import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
 import { startNewRecord } from "./lesson-import";
 import { OutsideReview } from "./outside-review";
+import { type PageCtx, regressionEscapes } from "./page-actions";
 import type { VerificationPorts } from "./ports";
 import { type PreflightRequest, type PreflightResult, runPreflight } from "./preflight";
 import { latestPerCheck, VerificationRecordDb } from "./record-db";
@@ -61,6 +62,8 @@ export class VerificationService {
     { head: string | null; kind: string; at: number }
   >();
   private readonly considering = new Set<string>();
+  /** `regression` issues' pull requests that weren't an escape yet, and when they were asked. */
+  private readonly regressionAsked = new Map<string, number>();
   /** The reset in flight (`startNew`), shared by every request made while it runs. */
   private resetting: Promise<VerificationStartNewResult> | null = null;
   /** Bumped by each new record: a write begun before it is dropped. */
@@ -214,6 +217,7 @@ export class VerificationService {
   async tick(): Promise<void> {
     await this.status.retry();
     await Promise.all([...this.active.values()].map((a) => this.driver.step(a)));
+    await this.regressions();
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
       const tools = this.settings.project(project.id).outsideReviewers.names;
@@ -361,6 +365,28 @@ export class VerificationService {
       this.ports.log(`verification: #${number}: ${errorMessage(error)}`);
     } finally {
       this.considering.delete(key);
+    }
+  }
+
+  /** What the Verification page's reads and actions use (`page-actions.ts`). */
+  pageCtx(): PageCtx {
+    return {
+      ports: this.ports,
+      db: this.db,
+      recorder: this.recorder,
+      settings: this.settings,
+      modeActive: (id) => this.modeActive(id),
+    };
+  }
+
+  /** Escapes from trusted authors' `regression` issues, in every GitHub project (each tick). */
+  private async regressions(): Promise<void> {
+    if (this.db.status().state !== "ok") return;
+    for (const project of this.ports.projects()) {
+      if (!this.ports.github.isGithubProject(project.id)) continue;
+      await regressionEscapes(this.pageCtx(), project, this.regressionAsked).catch(
+        (error: unknown) => this.ports.log(`verification: regressions: ${errorMessage(error)}`),
+      );
     }
   }
 

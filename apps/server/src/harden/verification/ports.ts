@@ -75,6 +75,15 @@ export interface VerificationGithub {
    * gives no patch for. A file not in the map isn't in the compare.
    */
   compare(projectId: string, from: string, to: string): Promise<Map<string, string | null>>;
+  /** Merged pull requests as last synced (no API call), with when they merged. Phase 3. */
+  merges(projectId: string): Array<{ number: number; mergedAt: string }>;
+  /**
+   * Open issues labelled `regression`, as last synced (no API call): their author and the text
+   * that may name the pull request they are about. Phase 3.
+   */
+  regressionIssues(
+    projectId: string,
+  ): Array<{ number: number; author: string | null; title: string; body: string }>;
 }
 
 /** An outside tool's review comment on a line of the pull request. */

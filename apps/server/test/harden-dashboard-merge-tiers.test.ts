@@ -170,6 +170,13 @@ describe("merge: offered with an acknowledgement", () => {
     expect(item?.assessment.confidence?.value).toBeLessThanOrEqual(25);
     expect(await code(await mergeReq(12))).toBe("merged");
     expect(env.calls.filter((c) => c.name === "merge")).toHaveLength(1);
+    // Verification's record gets what the person vouched for, once, after the merge.
+    expect(env.calls.filter((c) => c.name === "acknowledged")).toEqual([
+      {
+        name: "acknowledged",
+        args: ["p1", 12, headOf(12), ["no_tests", "protected_files", "untrusted_author"]],
+      },
+    ]);
   });
 
   it("refuses a missing, partial or stale acknowledgement", async () => {
