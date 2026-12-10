@@ -28,8 +28,8 @@ The first half is organised by six principles. Each has three parts: **In place*
 | [2. Use it the way a person would](#2-use-it-the-way-a-person-would) | CI installs and starts the packed CLI; the desktop workflow starts the macOS, Linux and Windows apps and requires each to stop; the self-update test; factory screenshots; the published npm package installed and run after a publish; the nightly end-to-end run | End-to-end suites only nightly, after a merge; the `.deb` and the macOS `.zip` files not started | A feature map |
 | [3. The builder does not grade its own work](#3-the-builder-does-not-grade-its-own-work) | A factory reviewer on another provider; two separate sync reviews; code scanning; the Dashboard rebuilds what it shows before a merge | The review can fall back to the builder's provider; review outside the factory is a practice; labels don't record who set them | Wait for another provider on sensitive paths; an automatic review of sensitive changes as a check |
 | [4. Irreversible steps get a person or a hard block](#4-irreversible-steps-get-a-person-or-a-hard-block) | Refusals in front of every one-way step; the owner's yes, approvals and second factors; `setup-fork.sh` reports which checks are required | The owner's yes and who set a label aren't checked in code; the quarantine status blocks nothing unless required | Required checks on `harden`; a checkable record of the owner's yes |
-| [5. Every correction becomes a check](#5-every-correction-becomes-a-check) | The drift guard; workflow-shape, prompt-pinning and migration tests; hook tests; regression tests; the classifier comparison in CI | Some standing rules are still only written instructions | A docs guard; more rules moved into tests |
-| [6. Code before model calls](#6-code-before-model-calls) | The quarantine, the merge and release rules, the classifier, most factory and Dashboard checks are code; model verdicts are fenced by code | The sync reviews' mechanical steps are carried out by a model following instructions | One script for the reviews' mechanical steps; code first for new checks |
+| [5. Every correction becomes a check](#5-every-correction-becomes-a-check) | The drift guard; workflow-shape, prompt-pinning and migration tests; hook tests; regression tests; the classifier comparison in CI; the docs guard | Some standing rules are still only written instructions | More rules moved into tests |
+| [6. Code before model calls](#6-code-before-model-calls) | The quarantine, the merge and release rules, the classifier, most factory and Dashboard checks, and `sync-review.sh`'s mechanical review steps are code; model verdicts are fenced by code | The sync reviews still use model prompts to judge the change | Code first for new checks |
 
 ## Roadmap
 
@@ -41,9 +41,9 @@ This table is the single place for the status of planned work; the sections belo
 | `setup-fork.sh` reports whether the required checks are set on the working branch | 4 | 1 | done | #106, PR #115 |
 | CI fails when a classifier change loosens a verdict against the base branch | 6 | 1 | done | #107, PR #116 |
 | Docs guard: fails on text that describes removed behaviour (`scripts/harden/removed-behaviour-docs.test.mjs`, see [principle 5](#5-every-correction-becomes-a-check)) | 5 | 2 | done | #108, PR #121 |
-| One script for the mechanical steps of the sync reviews | 6 | 2 | in progress | #109 |
+| One script for the mechanical steps of the sync reviews | 6 | 2 | done | #109, PR #123 |
 | Start-and-quit check for the Windows and Linux installers | 2 | 2 | done | #110, PR #117 |
-| Scheduled end-to-end run on the working branch | 2 | 2 | in progress | #111 |
+| Scheduled end-to-end run on the working branch | 2 | 2 | done | #111, PR #125 |
 | Design: verification mode, verification records, Verification page, learning loop | 1, 3, 5 | 3 | done | [the design](codeharden-verification-design.md), PR #114 |
 | Verification phase 1: records and contracts (the record file, its projections and rebuild, the measures, the settings file; no behaviour or UI yet) | 1, 5 | 4 | done | #118, PR #120 |
 | Verification mode for pull requests made outside the factory (toggle on the PM tab, and on request in the PM thread) | 3 | 4 | proposed | after the design |
@@ -247,7 +247,6 @@ All of these run inside `pnpm test`, so in CI on every pull request into `harden
 
 ### Planned
 
-- A CI comparison that fails when a change to the approval classifier loosens a verdict against the base branch. *Tracked in #107.*
 - Move further AGENTS.md rules into tests as they are corrected. *Proposed, not yet approved.*
 
 ## 6. Code before model calls
@@ -258,7 +257,7 @@ Where a check can be decided by code, code decides it. A model's judgement is us
 
 **Decided entirely by code**
 
-- *Upstream syncs:* the 48-hour quarantine and its states (`scripts/harden/upstream-eligible.sh`, `upstream-quarantine.sh`, `sync-cooldown.sh`), the "Sync quarantine" status, the mirror, the merge refusals (`sync-merge.sh`), the waiver's checks (`sync-waiver.sh`).
+- *Upstream syncs:* the 48-hour quarantine and its states (`scripts/harden/upstream-eligible.sh`, `upstream-quarantine.sh`, `sync-cooldown.sh`), the "Sync quarantine" status, the mirror, the merge refusals (`sync-merge.sh`), the waiver's checks (`sync-waiver.sh`), and `sync-review.sh`: listing pending reviews, checking the pull request head, eligibility, protected paths and CI facts, and applying a review label under its rules.
 - *Pull requests:* the approval classifier, which decides which commands an agent may run without asking (`packages/providers/src/policy/`); CI and its CI result gate; the factory's `protected_paths`, `size`, `ci`, `test_results` and `ui_evidence` checks and its trust, auto-merge, daily-limit, pause and budget rules; the Dashboard's merge rule, acknowledgements and head and fingerprint pinning; the guards inside `pnpm test`.
 - *Releases:* the release-time re-check (`scripts/harden/sync-cooldown-release.sh`), the tarball checks (`npm-release.mjs`), the desktop workflow's tag, environment and release-code checks (`release-code.mjs`).
 - *Updates:* the package name and repository fixed at build time (`packages/contracts/src/harden-channel.ts`), the checks before switching.
@@ -270,21 +269,19 @@ Where a check can be decided by code, code decides it. A model's judgement is us
 
 ### Not in place
 
-- The two sync reviews are prompts. Several of their steps are mechanical and still carried out by the model following instructions: asking the quarantine helper first, checking the head's shape, confirming that CI ran the tests on this exact head, choosing exactly one label, noticing a push after a verdict. The merge and the release check the rule again in code; what the reviews fetch and run before a sync exists is kept by instruction ([Where it is enforced](codeharden-sync-cooldown.md#where-it-is-enforced)).
-- Which label an agent adds is an instruction.
+- The two sync reviews still use model prompts to judge the change. What the reviews fetch and run before a sync exists is kept by instruction ([Where it is enforced](codeharden-sync-cooldown.md#where-it-is-enforced)).
+- Which review verdict to choose remains a model judgement.
 - Which issues the factory builds and how it splits them are a model's decisions, within the trust rules above.
 - The rules listed under principle 5 as written instructions.
 
 ### Planned
 
-- One script the sync reviews must run that performs the mechanical steps (eligibility, the head's shape, CI ran the tests on this exact head, labels and pushes since the verdict) and prints a result the prompt only reports, so the model judges only the diff. *Tracked in #109.*
-- Sync label changes made by that script, not by hand. *Proposed, not yet approved.*
 - A standing rule for new verification work: write the check as code first, and say why whenever a model call is used instead. *Proposed, not yet approved.*
 - Review each existing prompt step once and move every mechanical one into a script with a test. *Proposed, not yet approved.*
 
 ## Planned: how verification runs, is measured and improves
 
-**Nothing in this part is built yet**; the [Roadmap](#roadmap) has its status, and [the verification design](codeharden-verification-design.md) has the details. Each subsection says what happens today, as the code does it, and then what is proposed.
+**Phase 1 (records and contracts) is done; the later phases are proposed.** The [Roadmap](#roadmap) has their status, and [the verification design](codeharden-verification-design.md) has the details. Each subsection says what happens today, as the code does it, and then what is proposed.
 
 The build order follows the design's phases: records and contracts first, then verification mode, the Verification page, faster reruns, the learning loop, and lessons and checks across projects.
 
