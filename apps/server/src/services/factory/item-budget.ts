@@ -31,8 +31,8 @@ import { BUILDER_FAILED_REASON } from "./turn-race";
 /** Stages whose items an agent may still work on or pick up: checked against the cap. */
 const BUDGETED_STAGES: FactoryItemStage[] = ["backlog", "building", "verifying"];
 
-/** "$5.00", "1,000,000 tokens" or both: what a retry gives an item. */
-function allowance(limits: Pick<FactoryLimits, "itemBudget">): string {
+/** "$5.00", "1,000,000 tokens" or both: what a retry gives an item. Exported for its tests. */
+export function allowance(limits: Pick<FactoryLimits, "itemBudget">): string {
   const { usd, tokens } = limits.itemBudget;
   return [
     usd !== undefined ? `$${usd.toFixed(2)}` : null,
