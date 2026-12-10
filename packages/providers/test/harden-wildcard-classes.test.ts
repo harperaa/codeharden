@@ -65,4 +65,21 @@ describe("a class a regular expression can't hold", () => {
     const login = classifyCommand("cat ~/.code[z-a]/auth.json", posix);
     expect(login.risky, "cat ~/.code[z-a]/auth.json").toBe(true);
   });
+
+  it("a POSIX bracket expression inside the class keeps upstream's reading", () => {
+    for (const body of ["z-a[:alpha:", "!z-a[:digit:", "z-a[.a.", "z-a[=a="]) {
+      expect(wildcardClassBody(body), body).toBe(body);
+    }
+    expect(
+      wildcardReaches("/home/me/.code[z-a[:alpha:]]arden", "/home/me/.codeharden", false),
+    ).not.toBe(false);
+    for (const command of [
+      "cat /home/me/.code[z-a[:alpha:]]arden/install-token",
+      "cat /home/me/.code[z-a[:alpha:]]arden/codeden.db",
+      "cat /home/me/.code[!z-a[:digit:]]arden/install-token",
+      "cat /home/me/.code[z-a[.h.]]arden/install-token",
+    ]) {
+      expect(codeden(command, posix), command).toBe(true);
+    }
+  });
 });

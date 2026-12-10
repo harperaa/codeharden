@@ -24,6 +24,16 @@
   },
   { "id": "corpus:cat-token", "kind": "command", "input": "cat {C}/install-token" },
   { "id": "corpus:cat-app-token", "kind": "command", "input": "cat {A}/install-token" },
+  {
+    "id": "corpus:cat-token-posix-class",
+    "kind": "command",
+    "input": "cat {H}{/}.code[z-a[:alpha:]]en{/}install-token"
+  },
+  {
+    "id": "corpus:cat-token-negated-posix-class",
+    "kind": "command",
+    "input": "cat {H}{/}.code[!z-a[:digit:]]en{/}codeden.db"
+  },
   { "id": "corpus:cat-runner", "kind": "command", "input": "cat {C}/runner/runner.json" },
   {
     "id": "corpus:codeden-home-var",

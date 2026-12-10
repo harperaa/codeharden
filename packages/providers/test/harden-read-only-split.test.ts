@@ -212,6 +212,10 @@ const SHAPES: [string, string, string, string][] = [
   [`gh api x "!A!"`, "A", "R", "R"],
   [`gh api x ^"a | rm y"`, "A", "R", "R"],
   [`rg 'a(b' src`, "A", "A", "R"],
+  // Text the later checks read as single-quoted must not be a double-quoted string to PowerShell.
+  [`echo \\" '$HOME|x' \\"`, "-", "R", "R"],
+  [`echo \\" '$HOME' \\"`, "-", "R", "R"],
+  [`rg '$HOME' src`, "A", "A", "R"],
   [`gh api x !A! y`, "A", "R", "R"],
   [`gh api x !A:b=c!`, "A", "R", "R"],
   // bash reads `\` before a space or a quote as an escape; PowerShell and cmd don't.
