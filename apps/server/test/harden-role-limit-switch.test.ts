@@ -68,7 +68,9 @@ describe("role sessions: switching provider at a usage limit (§8.1)", () => {
       // The message of the failed turn waits for the new session's start.
       expect(env.queue(pm?.id as string)).toEqual([{ from: "user", text: "Ship the fix" }]);
 
-      const message = "Switched from claude to codex: claude hit its usage limit (until 2026-01-15";
+      // The notice gives the reset in the user's zone, UTC here (`support/role-env.ts`), while
+      // TEST_START is local: read the date from RESET_AT so any machine's zone gives the same.
+      const message = `Switched from claude to codex: claude hit its usage limit (until ${RESET_AT.slice(0, 10)}`;
       expect(switchNotices(env.repo, old)[0]?.message).toContain(message);
       const item = env.inbox.find(switchInboxId("pm", "p1"));
       expect(item).toMatchObject({ status: "open", sessionId: pm?.id, projectId: "p1" });

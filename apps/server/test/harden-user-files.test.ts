@@ -53,14 +53,17 @@ describe("loadUserJsonFile", () => {
 
 describe("image-usage.json", () => {
   const name = "image-usage.json";
-  const today = localDate();
+  // One fixed clock for the stores and `today`, so no test straddles local midnight.
+  const NOW = new Date(2026, 5, 15, 12, 0, 0);
+  const now = () => NOW;
+  const today = localDate(NOW);
 
   it("keeps a damaged file before a reservation writes over it, and reports the reset", () => {
     const file = join(dir, name);
     const original = `{ "date": "${today}", "total": 50, "byProject": { "demo": 50 }, }\n`;
     writeFileSync(file, original);
     const resets: FileReset[] = [];
-    const store = new ImageUsageStore(file, undefined, (r) => resets.push(r));
+    const store = new ImageUsageStore(file, now, (r) => resets.push(r));
 
     expect(resets).toHaveLength(1);
     expect(resets[0]?.copy).toBe(join(dir, copiesOf(name)[0] as string));
@@ -75,14 +78,14 @@ describe("image-usage.json", () => {
     const original = JSON.stringify({ date: today, total: -3, byProject: {} });
     writeFileSync(file, original);
     const resets: FileReset[] = [];
-    new ImageUsageStore(file, undefined, (r) => resets.push(r)).reserve(1, { global: 5 }, null);
+    new ImageUsageStore(file, now, (r) => resets.push(r)).reserve(1, { global: 5 }, null);
     expect(resets[0]?.reason).toMatch(/^total: /);
     expect(copyText(name)).toBe(original);
   });
 
   it("starts a missing file at zero with no copy and no reset", () => {
     const onReset = vi.fn();
-    const store = new ImageUsageStore(join(dir, name), undefined, onReset);
+    const store = new ImageUsageStore(join(dir, name), now, onReset);
     expect(store.today()).toEqual({ date: today, total: 0, byProject: {} });
     expect(onReset).not.toHaveBeenCalled();
     expect(readdirSync(dir)).toEqual([]);
