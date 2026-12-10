@@ -133,7 +133,9 @@ describe("spot-checks in the loop (#380)", () => {
     expect(inboxItem()?.title).toBe(`1 merge to spot-check (${env.project.name})`);
 
     // Found a problem: recorded, filed as a follow-up issue the factory takes on, and the inbox
-    // item resolves with nothing left.
+    // item resolves with nothing left. Decided a second later, so the recent list's newest-first
+    // order below never rests on two decisions in the same millisecond.
+    s.later(1_000);
     const note = "The timer never stops when the tab is hidden";
     const bad = await env.factory.decideSpotCheck(env.project.id, b.id, {
       verdict: "problem",

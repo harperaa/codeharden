@@ -233,18 +233,27 @@ describe("failures outside the work's code", () => {
     await tick();
     expect(item(created)).toMatchObject({ stage: "verifying", pr: { number: pr.ref.number } });
 
-    // A fourth infrastructure failure stays failed.
+    // With two recoveries behind it, a third infrastructure failure is still put back.
     const at = new Date().toISOString();
-    env.factory.data.updateItem(created, (i) => ({
-      ...i,
-      stage: "failed",
-      failureKind: "infrastructure",
-      nudges: Object.fromEntries(
-        Array.from({ length: MAX_RECOVERIES }, (_, n) => [`infra_${n + 1}`, at]),
-      ),
-    }));
+    const failedAfter = (recovered: number) =>
+      env.factory.data.updateItem(created, (i) => ({
+        ...i,
+        stage: "failed",
+        failureKind: "infrastructure",
+        nudges: Object.fromEntries(
+          Array.from({ length: recovered }, (_, n) => [`infra_${n + 1}`, at]),
+        ),
+      }));
+    failedAfter(2);
+    await tick();
+    expect(item(created).stage).not.toBe("failed");
+    expect(item(created).nudges.infra_3).toBeDefined();
+
+    // A fourth infrastructure failure stays failed.
+    failedAfter(3);
     await tick();
     expect(item(created).stage).toBe("failed");
+    expect(MAX_RECOVERIES).toBe(3);
   });
 
   it("CI that never started: stuck when Actions are off, otherwise recovered with a CI kick", async () => {
