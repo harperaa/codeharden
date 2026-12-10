@@ -7,7 +7,14 @@ import type { ProviderSession } from "../src/adapter";
 import { OpenCodeAdapter } from "../src/opencode/adapter";
 import type { OpenCodeClient } from "../src/opencode/client";
 import { OpenCodeCommands } from "../src/opencode/commands";
-import { hardenListedCommands } from "../src/opencode/harden-commands";
+import { hardenListedCommands, runOpenCodeCommandsInTests } from "../src/opencode/harden-commands";
+
+// The providers suite shares modules between files (`isolate: false`), and
+// `opencode-commands.test.ts` switches the command route on for its own tests without switching
+// it off. So this file sets the switch the way the product ships it (off) before every test, and
+// leaves it that way after, whatever ran before it in the same worker.
+beforeEach(() => runOpenCodeCommandsInTests(false));
+afterEach(() => runOpenCodeCommandsInTests(false));
 
 /** A client whose lists hold two commands and the given skills. */
 function stubClient(skills: unknown[] = [{ id: "pdf", name: "pdf", path: "/s/pdf/SKILL.md" }]) {

@@ -69,6 +69,17 @@ const REMOVED = [
       /\bto (?:release|publish)\b[^.\n]{0,30}\b(?:dispatch|run|enable) (?:the |upstream's )?Release workflow\b/i,
     ],
   },
+  {
+    id: "ci-single-job",
+    what: 'CI as one job, "Build, test and install", and the sync reviews\' `tests: ran success`',
+    replacedBy:
+      'parallel jobs in `.github/workflows/ci.yml`: "Typecheck and lint", the test shards "Test (1/3)" to "Test (3/3)", "Build and install", then "CI result"; `sync-review.sh facts` says `tests: passed` when every shard ran its test step and passed',
+    phrases: [
+      /\bBuild, test and install\b/,
+      /\bran success\b/,
+      /\bone (?:build-and-test|Linux) job\b/i,
+    ],
+  },
 ];
 
 /**
@@ -82,6 +93,13 @@ const ALLOWED = [
     file: "docs/codeharden-sync-cooldown.md",
     pattern: /\(There used to be a second 48 hours after the approval, called the cooldown/,
     reason: "history: says the second wait (and the automatic merge after it) existed and is gone",
+  },
+  {
+    id: "ci-single-job",
+    file: "docs/DESIGN.md",
+    pattern: /"CI on main is red \(Build, test and install on abc1234\)/,
+    reason:
+      "upstream's design doc: an example of the factory's status text naming a check, about any project's CI, not a description of CodeHarden's ci.yml",
   },
 ];
 
