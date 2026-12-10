@@ -30,37 +30,38 @@ describe("the merge queue", () => {
     const a = await verifying("success", "Add a counter", 3);
     const b = await verifying("success", "Add a timer", 4);
     pause();
-    review(a.id);
+    // B, the newer PR, is approved first, so the queue's order can't come from PR numbers.
+    review(b.id);
     await tick();
     later(1_000);
-    review(b.id);
+    review(a.id);
     await tick();
     expect(env.gh.merges).toEqual([]);
     const queued = (await env.factory.status(env.project.id)).pullRequests;
     expect(queued.map((p) => [p.itemId, p.state, p.queuePosition])).toEqual([
-      [a.id, "queued", 1],
-      [b.id, "queued", 2],
+      [b.id, "queued", 1],
+      [a.id, "queued", 2],
     ]);
 
-    // The oldest approval merges. Main moved, so B is behind: GitHub merges main into it (no
+    // The oldest approval merges. Main moved, so A is behind: GitHub merges main into it (no
     // agent), its head pinned.
-    const before = b.pr.headSha as string;
+    const before = a.pr.headSha as string;
     env.factory.resume(env.project.id);
     await tick();
-    expect(env.gh.merges.map((m) => m.number)).toEqual([a.pr.ref.number]);
-    expect(item(b.id).stage).toBe("verifying");
-    expect(env.gh.updates).toEqual([{ number: b.pr.ref.number, expectedHeadSha: before }]);
-    expect(await prEntry(b.id)).toMatchObject({ state: "updating", queuePosition: 1 });
+    expect(env.gh.merges.map((m) => m.number)).toEqual([b.pr.ref.number]);
+    expect(item(a.id).stage).toBe("verifying");
+    expect(env.gh.updates).toEqual([{ number: a.pr.ref.number, expectedHeadSha: before }]);
+    expect(await prEntry(a.id)).toMatchObject({ state: "updating", queuePosition: 1 });
 
     // CI runs on the new head: it waits in the queue until CI passes.
     await tick();
-    expect(await prEntry(b.id)).toMatchObject({ state: "waiting_ci", queuePosition: 1 });
+    expect(await prEntry(a.id)).toMatchObject({ state: "waiting_ci", queuePosition: 1 });
     expect(env.gh.merges).toHaveLength(1);
-    b.pr.checks = "success";
+    a.pr.checks = "success";
     await tick();
-    expect(env.gh.merges.map((m) => m.number)).toEqual([a.pr.ref.number, b.pr.ref.number]);
-    expect(item(b.id).stage).toBe("watching");
-    expect(await prEntry(b.id)).toMatchObject({ state: "merged", queuePosition: null });
+    expect(env.gh.merges.map((m) => m.number)).toEqual([b.pr.ref.number, a.pr.ref.number]);
+    expect(item(a.id).stage).toBe("watching");
+    expect(await prEntry(a.id)).toMatchObject({ state: "merged", queuePosition: null });
     // Merging main in needs no new review.
     expect(env.messages.some((m) => /range-diff/.test(m.text))).toBe(false);
     expect(env.gh.updates).toHaveLength(1);
