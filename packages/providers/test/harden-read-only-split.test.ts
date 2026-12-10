@@ -294,6 +294,48 @@ describe("the Claude hook reads the PowerShell tool's quotes PowerShell's way", 
   });
 });
 
+/** Whitespace PowerShell separates at, other than a space and a tab, by class. */
+const OTHER_SPACES: [string, number][] = [
+  ["vertical tab", 0x0b],
+  ["form feed", 0x0c],
+  ["next line U+0085", 0x85],
+  ["no-break space U+00A0", 0xa0],
+  ["ogham space U+1680", 0x1680],
+  ["Mongolian vowel separator U+180E", 0x180e],
+  ["en quad U+2000", 0x2000],
+  ["thin space U+2009", 0x2009],
+  ["hair space U+200A", 0x200a],
+  ["line separator U+2028", 0x2028],
+  ["paragraph separator U+2029", 0x2029],
+  ["narrow no-break space U+202F", 0x202f],
+  ["medium mathematical space U+205F", 0x205f],
+  ["ideographic space U+3000", 0x3000],
+  ["byte order mark U+FEFF", 0xfeff],
+];
+
+describe("whitespace PowerShell separates at, other than a space and a tab", () => {
+  it.each(OTHER_SPACES)("%s", (_name, code) => {
+    const s = String.fromCodePoint(code);
+    const plan = new ClaudePolicy("full", ctx, false);
+    plan.setPlanning(true);
+    const agent = new ClaudePolicy("read_only", ctx, false);
+    for (const command of [`rg x${s}--pre=rm .`, `sort x${s}-o${s}out.txt`, `rg "a${s}b" src`]) {
+      expect(pmDenial(command, "PowerShell"), command).toMatch(/Unicode whitespace/);
+      expect(plan.denial("PowerShell", { command }), command).toMatch(/Unicode whitespace/);
+      expect(agent.denial("PowerShell", { command }), command).toMatch(/Unicode whitespace/);
+      expect(readOnlyCommandDenial(command, { shell: "any", allowChecks: true })).toMatch(
+        /Unicode whitespace/,
+      );
+    }
+  });
+
+  it("leaves Claude's Bash tool, a space and a tab as they were", () => {
+    expect(pmDenial(`rg "a${String.fromCodePoint(0xa0)}b" src`, "Bash")).toBeUndefined();
+    expect(pmDenial(`rg "a\tb" src`, "PowerShell")).toBeUndefined();
+    expect(pmDenial(`rg "a b" src`, "PowerShell")).toBeUndefined();
+  });
+});
+
 /** Every program the lexer of `dialect` finds in `line`, nested ones included, and its writes. */
 function lexed(line: string, dialect: "posix" | "powershell") {
   const programs: string[] = [];

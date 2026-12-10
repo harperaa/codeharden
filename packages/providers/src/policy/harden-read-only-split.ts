@@ -30,6 +30,7 @@
  *
  * A carriage return on its own is refused for every shell. Where PowerShell or cmd may run the
  * command (`powershell`, `any`), these are refused too (`windowsShellsDenial`): `<#` and `--%`,
+ * whitespace other than a space or a tab (PowerShell separates at U+0085, U+00A0 and the like),
  * typographic quotes, `\"` anywhere, and two or more `%` or `!`. So is any of `& | < > ^ % !`
  * inside quotes, as the allowlist or PowerShell reads them (the program may be a `.cmd` or `.bat`
  * file, or a shim for one, whatever its name), and, outside quotes, a `\` before whitespace, a
@@ -65,6 +66,15 @@ const char = (code: number) => String.fromCodePoint(code);
  * (ordinary characters to it), which are treated as line breaks here only to refuse more.
  */
 const LINE_BREAKS = ["\n", "\r", char(0x85), char(0x2028), char(0x2029)];
+/**
+ * Whitespace other than a space, a tab, `\n` and `\r` (which have rules of their own): vertical
+ * tab, form feed, U+0085, U+00A0, U+1680, U+180E, U+2000 to U+200A, U+2028, U+2029, U+202F,
+ * U+205F, U+3000 and U+FEFF. PowerShell separates arguments or lines at them; bash doesn't.
+ */
+const OTHER_WHITESPACE = new RegExp(
+  `[${["\\v", "\\f", ...[0x85, 0xa0, 0x1680, 0x180e, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff].map((c) => `\\u{${c.toString(16)}}`), "\\u{2000}-\\u{200a}"].join("")}]`,
+  "u",
+);
 /** Typographic quotes, which PowerShell reads as quotes: U+2018 to U+201E. */
 const TYPOGRAPHIC_QUOTES = [0x2018, 0x2019, 0x201a, 0x201b, 0x201c, 0x201d, 0x201e].map(char);
 /**
@@ -234,6 +244,9 @@ function differs(shell: ReadOnlyShell, name: string, c: string): string {
 function windowsShellsDenial(command: string): string | undefined {
   if (POWERSHELL_MODES.test(command)) {
     return "PowerShell block comments (<#) and --% are not allowed in a read-only session";
+  }
+  if (OTHER_WHITESPACE.test(command) || /[^\S \t\n\r]/u.test(command)) {
+    return "PowerShell reads Unicode whitespace other than a space or a tab as a separator, so it is not allowed in a read-only session; use a plain space";
   }
   if (holdsAny(command, TYPOGRAPHIC_QUOTES)) {
     return "PowerShell reads typographic quotes as quotes, so they are not allowed in a read-only session; use ' or \" instead";
