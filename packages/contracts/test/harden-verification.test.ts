@@ -13,7 +13,6 @@ import {
   VerificationMeasures,
   VerificationModeView,
   VerificationOverride,
-  VerificationPreflight,
   VerificationProjectSettings,
   VerificationRecord,
   VerificationRecordMarkerFile,
@@ -39,8 +38,10 @@ const run: VerificationRun = {
   origin: "verification",
   prNumber: 12,
   headSha: sha,
+  changeKey: null,
   diffKey: null,
   trigger: "request",
+  cause: null,
   requestedBy: { kind: "pm", sessionId: "pm-1" },
   changeClass: "small",
   reviewerUsed: { provider: "codex", model: null, effort: null },
@@ -181,30 +182,38 @@ const outsideFinding: VerificationFinding = {
   confirmedBy: "alert_fixed",
 };
 
-const preflight: VerificationPreflight = {
+/** A preflight: a run with `trigger: preflight` and no pull request or head yet. */
+const preflight: VerificationRun = {
+  ...run,
   id: "pf1",
-  projectId: "p1",
-  origin: "verification",
-  trigger: "preflight",
   prNumber: null,
   headSha: null,
-  sessionId: "s1",
   changeKey: "c".repeat(64),
-  baseBranch: "main",
-  baseSha: sha,
-  checks: [
-    {
-      check: "test_results",
-      state: "fail",
-      detail: "No test results",
-      cause: "missing_test_results",
-    },
-  ],
-  state: "failed",
-  cause: null,
-  opened: false,
-  startedAt: at,
-  finishedAt: at,
+  diffKey: null,
+  trigger: "preflight",
+  requestedBy: { kind: "session", sessionId: "s1" },
+  changeClass: null,
+  reviewerUsed: null,
+  outside: false,
+  prSession: { sessionId: "s1", startedBy: "user" },
+};
+
+/** A preflight's stage 0 check: no pull request or head either. */
+const preflightCheck: VerificationCheckResult = {
+  ...check,
+  id: "pc1",
+  runId: "pf1",
+  prNumber: null,
+  headSha: null,
+  check: "test_results",
+  stage: 0,
+  detail: "No test results",
+  cause: "missing_test_results",
+  inputKey: "",
+  reused: null,
+  flaky: false,
+  flakyItems: [],
+  actor: { kind: "code" },
 };
 
 describe("verification records", () => {
@@ -223,25 +232,53 @@ describe("verification records", () => {
     expect(roundTrip(VerificationLesson, lesson)).toEqual(lesson);
     expect(roundTrip(VerificationFinding, finding)).toEqual(finding);
     expect(roundTrip(VerificationFinding, outsideFinding)).toEqual(outsideFinding);
-    expect(roundTrip(VerificationPreflight, preflight)).toEqual(preflight);
+    expect(roundTrip(VerificationRun, preflight)).toEqual(preflight);
+    expect(roundTrip(VerificationCheckResult, preflightCheck)).toEqual(preflightCheck);
     expect(roundTrip(VerificationRun, { ...run, trigger: "alert" })).toMatchObject({
       trigger: "alert",
     });
   });
 
-  it("keeps a preflight without a pull request or head, and its own error's cause", () => {
-    expect(() => VerificationPreflight.parse({ ...preflight, prNumber: 12 })).toThrow();
-    expect(() => VerificationPreflight.parse({ ...preflight, headSha: sha })).toThrow();
-    expect(() => VerificationPreflight.parse({ ...preflight, state: "needs_person" })).toThrow();
-    const error = { ...preflight, state: "error", cause: "provider_unavailable", changeKey: null };
-    expect(roundTrip(VerificationPreflight, error)).toEqual(error);
+  it("keeps a preflight, and only a preflight, without a pull request or head", () => {
+    expect(() => VerificationRun.parse({ ...preflight, prNumber: 12 })).toThrow();
+    expect(() => VerificationRun.parse({ ...preflight, headSha: sha })).toThrow();
+    expect(() => VerificationRun.parse({ ...preflight, state: "needs_person" })).toThrow();
+    expect(() => VerificationRun.parse({ ...preflight, state: "superseded" })).toThrow();
+    expect(() => VerificationRun.parse({ ...run, prNumber: null, headSha: null })).toThrow();
+    expect(() => VerificationRun.parse({ ...run, changeKey: "k" })).toThrow();
+    // Its own error ends it `error`, with the cause.
+    const error = {
+      ...preflight,
+      state: "error",
+      cause: "provider_unavailable",
+      changeKey: null,
+      finishedAt: at,
+    };
+    expect(roundTrip(VerificationRun, error)).toEqual(error);
+    // A check has both or neither.
+    expect(() => VerificationCheckResult.parse({ ...preflightCheck, headSha: sha })).toThrow();
+    expect(() => VerificationCheckResult.parse({ ...check, prNumber: null })).toThrow();
+  });
+
+  it("says what confirmed a finding only when it is addressed, and why only when dismissed", () => {
+    expect(() => VerificationFinding.parse({ ...outsideFinding, state: "open" })).toThrow();
+    expect(() =>
+      VerificationFinding.parse({ ...finding, state: "possibly_addressed", confirmedBy: "person" }),
+    ).toThrow();
+    expect(() =>
+      VerificationFinding.parse({ ...finding, dismissedReason: "false positive" }),
+    ).toThrow();
+    const dismissed = { ...finding, state: "dismissed", dismissedReason: "false positive" };
+    expect(roundTrip(VerificationFinding, dismissed)).toEqual(dismissed);
   });
 
   it("reads rows stored under phase 1's contract with the new fields' defaults", () => {
     const strip = <T extends object>(v: T, keys: string[]) =>
       Object.fromEntries(Object.entries(v).filter(([k]) => !keys.includes(k)));
     expect(
-      VerificationRun.parse(strip(run, ["origin", "changeClass", "reviewerUsed", "outside"])),
+      VerificationRun.parse(
+        strip(run, ["origin", "changeClass", "reviewerUsed", "outside", "changeKey", "cause"]),
+      ),
     ).toEqual({
       ...run,
       changeClass: null,
@@ -307,7 +344,9 @@ describe("verification records", () => {
       ["mode.changed", { mode: true, by: "person" }],
       ["finding.recorded", finding],
       ["finding.changed", outsideFinding],
-      ["preflight.recorded", preflight],
+      ["run.started", preflight],
+      ["check.finished", preflightCheck],
+      ["run.finished", { ...preflight, state: "failed", finishedAt: at }],
     ];
     payloads.forEach(([kind, payload], i) => {
       const record = { seq: i + 1, at, projectId: "p1", kind, payload };

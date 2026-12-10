@@ -122,14 +122,62 @@ describe("preflight", () => {
   it("opens with one line when stage 0 passes, recorded without a pull request, status or round", async () => {
     expect(await preflight(WITH_TESTS)).toEqual({ line: "preflight: stage 0 passed" });
     expect(recorded()).toMatchObject([
-      { trigger: "preflight", prNumber: null, headSha: null, state: "passed", opened: true },
+      {
+        trigger: "preflight",
+        prNumber: null,
+        headSha: null,
+        state: "passed",
+        requestedBy: { kind: "session", sessionId: "owner" },
+      },
     ]);
     expect(recorded()[0]?.changeKey).toBe(key(modified(), BASE, true));
     // The diff is to the working tree from the base the call would use.
     expect(env.state.diffs).toEqual(["origin/main"]);
     expect(env.state.posted).toEqual([]);
+    // Not a pull request's run: not in `runs`, `checks` or the measures' first runs.
     expect(env.service.db.runs()).toEqual([]);
+    expect(env.service.db.checks()).toEqual([]);
     expect(env.service.db.records({ kinds: ["fix.started"] })).toEqual([]);
+  });
+
+  it("is recorded as a run: run.started, stage 0's check.finished, run.finished", async () => {
+    await preflight();
+    const records = env.service.db.records().filter((r) => r.kind !== "mode.changed");
+    expect(records.map((r) => r.kind)).toEqual([
+      "run.started",
+      "check.finished",
+      "check.finished",
+      "check.finished",
+      "run.finished",
+    ]);
+    const [started, ...rest] = records;
+    const finished = rest.at(-1);
+    const runId = started?.kind === "run.started" ? started.payload.id : "";
+    expect(started?.payload).toMatchObject({
+      trigger: "preflight",
+      prNumber: null,
+      headSha: null,
+      state: "running",
+      changeKey: key(modified()),
+    });
+    for (const r of rest.slice(0, -1)) {
+      expect(r.payload).toMatchObject({ runId, prNumber: null, headSha: null, stage: 0 });
+    }
+    expect(rest.slice(0, -1).map((r) => "check" in r.payload && r.payload.check)).toEqual([
+      "protected_paths",
+      "size",
+      "test_results",
+    ]);
+    expect(finished?.payload).toMatchObject({ id: runId, state: "failed", trigger: "preflight" });
+    const checks = env.service.db.preflightChecks(runId);
+    expect(checks.find((c) => c.check === "test_results")).toMatchObject({
+      state: "fail",
+      cause: "missing_test_results",
+    });
+    // The projection is rebuilt from those records alone.
+    const before = env.service.db.projectionRows();
+    env.service.db.rebuild();
+    expect(env.service.db.projectionRows()).toEqual(before);
   });
 
   it("refuses the first call with a failure, opens the second for the same change", async () => {
@@ -141,13 +189,8 @@ describe("preflight", () => {
     expect(second).toEqual({
       line: expect.stringMatching(/^preflight: opened with stage 0 failures \(test_results\)/),
     });
-    expect(recorded().map((p) => [p.state, p.opened])).toEqual([
-      ["failed", false],
-      ["failed", true],
-    ]);
-    expect(recorded()[0]?.checks.find((c) => c.check === "test_results")?.cause).toBe(
-      "missing_test_results",
-    );
+    expect(recorded().map((p) => p.state)).toEqual(["failed", "failed"]);
+    expect(recorded()[0]?.changeKey).toBe(recorded()[1]?.changeKey);
   });
 
   it("refuses again when a file changed, or the base moved on, with the same failure", async () => {
@@ -203,10 +246,10 @@ describe("preflight", () => {
     expect(await preflight()).toHaveProperty("line");
     env.state.failOpenPr = true;
     expect(await preflight()).toHaveProperty("line");
-    expect(recorded().map((p) => [p.state, p.cause, p.opened])).toEqual([
-      ["error", "provider_unavailable", true],
-      ["error", "github_error", true],
-      ["error", "github_error", true],
+    expect(recorded().map((p) => [p.state, p.cause, p.trigger])).toEqual([
+      ["error", "provider_unavailable", "preflight"],
+      ["error", "github_error", "preflight"],
+      ["error", "github_error", "preflight"],
     ]);
   });
 });

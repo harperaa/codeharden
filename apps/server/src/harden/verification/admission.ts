@@ -1,9 +1,9 @@
-import type { Project, VerificationRun } from "@codeden/contracts";
+import type { Project } from "@codeden/contracts";
 import { type ActiveRun, addRequester, newActive } from "./active-run";
 import { ciNamesFromMerged } from "./ci";
 import type { RunDriver } from "./driver";
 import type { PrRead, VerificationPorts } from "./ports";
-import type { VerificationRecordDb } from "./record-db";
+import type { PrRun, VerificationRecordDb } from "./record-db";
 import type { Recorder } from "./recorder";
 import { changeClass } from "./rules";
 import type { RunEnd } from "./run-end";
@@ -12,14 +12,14 @@ import type { VerificationSettingsStore } from "./settings";
 /** How many times the mode tries a head again after its run ended `error`. */
 export const ERROR_RETRIES = 2;
 
-export type AdmitOptions = Pick<VerificationRun, "trigger" | "requestedBy" | "previousRunId"> &
+export type AdmitOptions = Pick<PrRun, "trigger" | "requestedBy" | "previousRunId"> &
   Pick<ActiveRun, "outside" | "owner"> & {
     /** The PM session that asked (`verify_pull_request`); undefined for the mode. */
     requester?: string | null;
   };
 
 export type AdmitResult =
-  | { kind: "started" | "joined"; run: VerificationRun }
+  | { kind: "started" | "joined"; run: PrRun }
   | { kind: "not_started"; why: string };
 
 /**
@@ -124,8 +124,10 @@ export class Admission {
       origin: "verification",
       prNumber: read.number,
       headSha: head,
+      changeKey: null,
       diffKey: pr.diffKey ?? null,
       trigger: o.trigger,
+      cause: null,
       requestedBy: o.requestedBy,
       prSession: { sessionId: o.owner?.id ?? null, startedBy: o.owner?.startedBy.kind ?? null },
       full: true,

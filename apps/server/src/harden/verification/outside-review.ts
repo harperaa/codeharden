@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { VerificationCause, VerificationFinding, VerificationRun } from "@codeden/contracts";
+import type { VerificationCause, VerificationFinding } from "@codeden/contracts";
 import type { HeadChecks } from "./ci";
 import type { OutsideAlert, OutsideComment, OutsideRead, VerificationPorts } from "./ports";
-import type { VerificationRecordDb } from "./record-db";
+import type { PrRun, VerificationRecordDb } from "./record-db";
 
 /**
  * Outside review tools' findings (`docs/codeharden-verification-design.md` §3.3, "Findings"; §3.1,
@@ -113,14 +113,17 @@ export class OutsideReview {
   /**
    * Read the pull request's outside reviews and bring its findings up to date against `run`'s
    * head. `late`: the run has ended, so a new finding is listed for a person instead of carried
-   * in a round. Returns the read and the high or critical alerts first seen now.
+   * in a round. Returns the read, the high or critical alerts first seen now, and the findings
+   * first seen now that were listed for a person.
    */
   async sync(
-    run: VerificationRun,
+    run: PrRun,
     names: readonly string[],
     late: boolean,
-  ): Promise<{ read: OutsideRead; newHigh: VerificationFinding[] }> {
-    if (names.length === 0) return { read: { comments: [], alerts: [] }, newHigh: [] };
+  ): Promise<{ read: OutsideRead; newHigh: VerificationFinding[]; listed: VerificationFinding[] }> {
+    if (names.length === 0) {
+      return { read: { comments: [], alerts: [] }, newHigh: [], listed: [] };
+    }
     const read = await this.ports.github.outside(run.projectId, run.prNumber);
     const known = new Map(
       this.db
@@ -129,11 +132,12 @@ export class OutsideReview {
         .map((f) => [f.url as string, f]),
     );
     const newHigh: VerificationFinding[] = [];
+    const recorded: VerificationFinding[] = [];
     for (const c of read.comments) {
       const tool = confirmedTool(names, [c.author]);
       if (!tool) continue;
       const seen = known.get(c.url);
-      if (!seen) this.record(run, tool, fromComment(c), late);
+      if (!seen) recorded.push(this.record(run, tool, fromComment(c), late));
       else if (c.resolved && !settled(seen))
         this.change(seen, { state: "addressed", confirmedBy: "thread_resolved" });
     }
@@ -155,10 +159,15 @@ export class OutsideReview {
       // An alert first seen fixed or dismissed was never an open finding here.
       if (a.state !== "open") continue;
       const f = this.record(run, tool, fromAlert(a), late);
+      recorded.push(f);
       if (isHighAlert(f)) newHigh.push(f);
     }
     await this.touched(run);
-    return { read, newHigh };
+    return {
+      read,
+      newHigh,
+      listed: recorded.filter((f) => f.state === "listed_for_person"),
+    };
   }
 
   /** A person's confirmation (this computer only): the finding was addressed. */
@@ -170,7 +179,7 @@ export class OutsideReview {
    * Open findings whose lines a later head changed become `possibly_addressed`: an edit to a line
    * isn't proof of a fix, so it counts as no correction.
    */
-  private async touched(run: VerificationRun): Promise<void> {
+  private async touched(run: PrRun): Promise<void> {
     const open = this.db
       .findings({ projectId: run.projectId, prNumber: run.prNumber })
       .filter(
@@ -199,7 +208,7 @@ export class OutsideReview {
   }
 
   /** Open findings of a run that no round carries: listed for a person. */
-  listForPerson(run: VerificationRun): VerificationFinding[] {
+  listForPerson(run: PrRun): VerificationFinding[] {
     return this.db
       .findings({ projectId: run.projectId, prNumber: run.prNumber })
       .filter((f) => f.source === "outside_review" && f.runId === run.id && f.state === "open")
@@ -207,7 +216,7 @@ export class OutsideReview {
   }
 
   private record(
-    run: VerificationRun,
+    run: PrRun,
     tool: string,
     f: Pick<
       VerificationFinding,

@@ -104,20 +104,43 @@ export const VerificationReviewerUsed = z.object({
 });
 export type VerificationReviewerUsed = z.infer<typeof VerificationReviewerUsed>;
 
-/** One verification of one head of a pull request. */
-export const VerificationRun = z.object({
+/**
+ * Why a run started. `alert` (phase 2b): a high or critical code scanning alert after a `passed`
+ * run on the same head; its `run.started` supersedes that run (§3.1, "Fix rounds"). `preflight`
+ * (phase 2b): stage 0 on a session's branch before its pull request exists (§3.1, "Preflight").
+ */
+export const VerificationTrigger = z.enum([
+  "mode",
+  "request",
+  "push",
+  "full",
+  "retry",
+  "alert",
+  "preflight",
+]);
+export type VerificationTrigger = z.infer<typeof VerificationTrigger>;
+
+const runFields = z.object({
   id: Id,
   projectId: Id,
   origin: VerificationOrigin.default("verification"),
-  prNumber: z.int().positive(),
-  headSha: z.string().min(1),
+  /** Null only for a preflight: its pull request doesn't exist yet. */
+  prNumber: z.int().positive().nullable(),
+  /** Null only for a preflight: there may be no commit yet. */
+  headSha: z.string().min(1).nullable(),
+  /**
+   * A preflight's key: sha256 of what would be pushed (§3.1, "Preflight"); null on every other
+   * run, and on a preflight that couldn't read the change.
+   */
+  changeKey: z.string().min(1).nullable().default(null),
   /** The change's own diff key (unchanged by merging the default branch in); null: unknown. */
   diffKey: z.string().min(1).nullable(),
+  trigger: VerificationTrigger,
   /**
-   * Why it started. `alert` (phase 2b): a high or critical code scanning alert after a `passed`
-   * run on the same head; its `run.started` supersedes that run (§3.1, "Fix rounds").
+   * Why a run ended `error` when that is known: a preflight that couldn't run records
+   * `provider_unavailable` or `github_error` here. Null otherwise.
    */
-  trigger: z.enum(["mode", "request", "push", "full", "retry", "alert"]),
+  cause: VerificationCause.nullable().default(null),
   requestedBy: z.object({
     kind: z.enum(["mode", "pm", "person", "session"]),
     sessionId: Id.optional(),
@@ -143,43 +166,84 @@ export const VerificationRun = z.object({
   startedAt: Timestamp,
   finishedAt: Timestamp.nullable(),
 });
+
+/**
+ * A preflight, and only a preflight, has no pull request and no head (both null); it never ends
+ * `needs_person` or `superseded`. Every other run has both and no `changeKey`.
+ */
+function runShape(
+  run: {
+    trigger: VerificationTrigger;
+    prNumber: number | null;
+    headSha: string | null;
+    changeKey: string | null;
+    state: VerificationRunState;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const preflight = run.trigger === "preflight";
+  const issue = (path: string, message: string) =>
+    ctx.addIssue({ code: "custom", path: [path], message });
+  if (preflight !== (run.prNumber === null)) {
+    issue("prNumber", "Only a preflight run has no pull request");
+  }
+  if (preflight !== (run.headSha === null)) issue("headSha", "Only a preflight run has no head");
+  if (!preflight && run.changeKey !== null) issue("changeKey", "Only a preflight has a changeKey");
+  if (preflight && (run.state === "needs_person" || run.state === "superseded")) {
+    issue("state", "A preflight ends passed, failed or error");
+  }
+}
+
+/** One verification of one head of a pull request, or a preflight before it exists. */
+export const VerificationRun = runFields.superRefine(runShape);
 export type VerificationRun = z.infer<typeof VerificationRun>;
 
 /** A result reused from an earlier run with the same input key. */
 export const VerificationReuse = z.object({ fromRunId: Id, inputKey: z.string().min(1) });
 export type VerificationReuse = z.infer<typeof VerificationReuse>;
 
-/** One check's result on one head. */
-export const VerificationCheckResult = z.object({
-  id: Id,
-  runId: Id,
-  projectId: Id,
-  prNumber: z.int().positive(),
-  headSha: z.string().min(1),
-  check: VerificationCheckName,
-  stage: VerificationStage,
-  state: MergeCheckState,
-  /** A failure that needs a person rather than a fix. */
-  escalate: z.boolean(),
-  detail: z.string().max(VERIFICATION_TEXT_MAX),
-  cause: VerificationCause.nullable(),
-  startedAt: Timestamp,
-  finishedAt: Timestamp,
-  durationMs: z.int().nonnegative(),
-  /** Model cost of the check (the reviewer's session), from the usage ledger; null: none or unknown. */
-  costUsd: z.number().nonnegative().nullable(),
-  tokens: z.int().nonnegative().nullable(),
-  /** What the result depends on (§3.2); empty when the check is never reused. */
-  inputKey: z.string(),
-  checkVersion: z.int().nonnegative(),
-  reused: VerificationReuse.nullable(),
-  /** Passed only on a retry. */
-  flaky: z.boolean(),
-  flakyItems: z.array(z.string().min(1)).max(VERIFICATION_FLAKY_ITEMS_MAX),
-  /** Why the audit was skipped (`security` only); null otherwise. */
-  auditSkipped: z.string().max(VERIFICATION_TEXT_MAX).nullable(),
-  actor: VerificationActor,
-});
+/** One check's result on one head; a preflight run's checks have no pull request or head (null). */
+export const VerificationCheckResult = z
+  .object({
+    id: Id,
+    runId: Id,
+    projectId: Id,
+    prNumber: z.int().positive().nullable(),
+    headSha: z.string().min(1).nullable(),
+    check: VerificationCheckName,
+    stage: VerificationStage,
+    state: MergeCheckState,
+    /** A failure that needs a person rather than a fix. */
+    escalate: z.boolean(),
+    detail: z.string().max(VERIFICATION_TEXT_MAX),
+    cause: VerificationCause.nullable(),
+    startedAt: Timestamp,
+    finishedAt: Timestamp,
+    durationMs: z.int().nonnegative(),
+    /** Model cost of the check (the reviewer's session), from the usage ledger; null: none or unknown. */
+    costUsd: z.number().nonnegative().nullable(),
+    tokens: z.int().nonnegative().nullable(),
+    /** What the result depends on (§3.2); empty when the check is never reused. */
+    inputKey: z.string(),
+    checkVersion: z.int().nonnegative(),
+    reused: VerificationReuse.nullable(),
+    /** Passed only on a retry. */
+    flaky: z.boolean(),
+    flakyItems: z.array(z.string().min(1)).max(VERIFICATION_FLAKY_ITEMS_MAX),
+    /** Why the audit was skipped (`security` only); null otherwise. */
+    auditSkipped: z.string().max(VERIFICATION_TEXT_MAX).nullable(),
+    actor: VerificationActor,
+  })
+  .superRefine((check, ctx) => {
+    // A preflight's check has neither; every other check has both.
+    if ((check.prNumber === null) !== (check.headSha === null)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["headSha"],
+        message: "A check without a pull request (a preflight's) has no head either",
+      });
+    }
+  });
 export type VerificationCheckResult = z.infer<typeof VerificationCheckResult>;
 
 /** Who or what made a fix round's change. */
@@ -297,75 +361,52 @@ export type VerificationLesson = z.infer<typeof VerificationLesson>;
  * the factory passes its reviewer's findings; an outside tool's `text` is data, stored and shown,
  * never put into a prompt. Its state changes are `finding.changed` rows carrying it whole.
  */
-export const VerificationFinding = z.object({
-  id: Id,
-  projectId: Id,
-  origin: VerificationOrigin.default("verification"),
-  prNumber: z.int().positive(),
-  runId: Id.nullable(),
-  headSha: z.string().min(1),
-  source: z.enum(["reviewer", "outside_review"]),
-  tool: z.string().min(1).max(200).nullable(),
-  ruleId: z.string().min(1).max(200).nullable(),
-  severity: z.string().min(1).max(50).nullable(),
-  cause: VerificationCause,
-  path: z.string().min(1).max(1000).nullable(),
-  lines: z.object({ start: z.int().positive(), end: z.int().positive() }).nullable(),
-  text: z.string().max(VERIFICATION_TEXT_MAX),
-  url: z.string().min(1).max(2000).nullable(),
-  state: z.enum(["open", "possibly_addressed", "addressed", "dismissed", "listed_for_person"]),
-  /** The later commit whose change touched the lines it names (`possibly_addressed`). */
-  touchedBy: z
-    .object({ headSha: z.string().min(1) })
-    .nullable()
-    .default(null),
-  /** What confirmed it was addressed; set only with `addressed`. */
-  confirmedBy: z.enum(["thread_resolved", "alert_fixed", "person"]).nullable().default(null),
-  /** GitHub's dismissal reason of an alert (`dismissed`); never counted as a correction. */
-  dismissedReason: z.string().max(VERIFICATION_TEXT_MAX).nullable().default(null),
-  at: Timestamp,
-});
+export const VerificationFinding = z
+  .object({
+    id: Id,
+    projectId: Id,
+    origin: VerificationOrigin.default("verification"),
+    prNumber: z.int().positive(),
+    runId: Id.nullable(),
+    headSha: z.string().min(1),
+    source: z.enum(["reviewer", "outside_review"]),
+    tool: z.string().min(1).max(200).nullable(),
+    ruleId: z.string().min(1).max(200).nullable(),
+    severity: z.string().min(1).max(50).nullable(),
+    cause: VerificationCause,
+    path: z.string().min(1).max(1000).nullable(),
+    lines: z.object({ start: z.int().positive(), end: z.int().positive() }).nullable(),
+    text: z.string().max(VERIFICATION_TEXT_MAX),
+    url: z.string().min(1).max(2000).nullable(),
+    state: z.enum(["open", "possibly_addressed", "addressed", "dismissed", "listed_for_person"]),
+    /** The later commit whose change touched the lines it names (`possibly_addressed`). */
+    touchedBy: z
+      .object({ headSha: z.string().min(1) })
+      .nullable()
+      .default(null),
+    /** What confirmed it was addressed; set only with `addressed`. */
+    confirmedBy: z.enum(["thread_resolved", "alert_fixed", "person"]).nullable().default(null),
+    /** GitHub's dismissal reason of an alert (`dismissed`); never counted as a correction. */
+    dismissedReason: z.string().max(VERIFICATION_TEXT_MAX).nullable().default(null),
+    at: Timestamp,
+  })
+  .superRefine((f, ctx) => {
+    if (f.confirmedBy !== null && f.state !== "addressed") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["confirmedBy"],
+        message: "Only an addressed finding says what confirmed it",
+      });
+    }
+    if (f.dismissedReason !== null && f.state !== "dismissed") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["dismissedReason"],
+        message: "Only a dismissed finding has a dismissal reason",
+      });
+    }
+  });
 export type VerificationFinding = z.infer<typeof VerificationFinding>;
-
-/**
- * A preflight (§3.1, "Preflight", phase 2b): stage 0 on a session's branch before its pull
- * request exists, asked by `create_pull_request`. Decided in one step, so one record carries the
- * run and its checks. It has no pull request or head yet (`prNumber`, `headSha` null): it is keyed
- * by what would be pushed (`changeKey`). It posts no commit status, uses no fix round and is not a
- * first run. `error`: preflight couldn't run (the runner or GitHub didn't answer), with its cause;
- * the pull request then opened as usual.
- */
-export const VerificationPreflight = z.object({
-  id: Id,
-  projectId: Id,
-  origin: z.literal("verification").default("verification"),
-  trigger: z.literal("preflight"),
-  prNumber: z.null(),
-  headSha: z.null(),
-  /** The session whose `create_pull_request` asked; its next pull request is the preflight's. */
-  sessionId: Id,
-  /** sha256 of what would be pushed (§3.1); null when it couldn't be read. */
-  changeKey: z.string().min(1).nullable(),
-  baseBranch: z.string().min(1),
-  /** The base commit the diff was made from; null when it couldn't be read. */
-  baseSha: z.string().min(1).nullable(),
-  checks: z.array(
-    z.object({
-      check: VerificationCheckName,
-      state: MergeCheckState,
-      detail: z.string().max(VERIFICATION_TEXT_MAX),
-      cause: VerificationCause.nullable(),
-    }),
-  ),
-  state: z.enum(["passed", "failed", "error"]),
-  /** Why it couldn't run (`github_error`, `provider_unavailable`); null otherwise. */
-  cause: VerificationCause.nullable(),
-  /** This call let the pull request open (no failure, a repeat, or its own error). */
-  opened: z.boolean(),
-  startedAt: Timestamp,
-  finishedAt: Timestamp,
-});
-export type VerificationPreflight = z.infer<typeof VerificationPreflight>;
 
 /** `flaky.recorded`: a check that passed only on a retry, and what was flaky. */
 export const VerificationFlaky = z.object({
@@ -390,17 +431,15 @@ const record = <K extends string, P extends z.ZodType>(kind: K, payload: P) =>
   });
 
 /** A run as it starts: `running`, not finished. */
-export const VerificationRunStarted = VerificationRun.extend({
-  state: z.literal("running"),
-  finishedAt: z.null(),
-});
+export const VerificationRunStarted = runFields
+  .extend({ state: z.literal("running"), finishedAt: z.null() })
+  .superRefine(runShape);
 export type VerificationRunStarted = z.infer<typeof VerificationRunStarted>;
 
 /** A run as it ends: any state but `running`, with its end time. */
-export const VerificationRunFinished = VerificationRun.extend({
-  state: VerificationRunState.exclude(["running"]),
-  finishedAt: Timestamp,
-});
+export const VerificationRunFinished = runFields
+  .extend({ state: VerificationRunState.exclude(["running"]), finishedAt: Timestamp })
+  .superRefine(runShape);
 export type VerificationRunFinished = z.infer<typeof VerificationRunFinished>;
 
 /**
@@ -423,7 +462,6 @@ export const VerificationRecord = z
     record("mode.changed", VerificationModeChange),
     record("finding.recorded", VerificationFinding),
     record("finding.changed", VerificationFinding),
-    record("preflight.recorded", VerificationPreflight),
   ])
   .superRefine((value, ctx) => {
     const payload = value.payload as { projectId?: unknown };

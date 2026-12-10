@@ -11,7 +11,8 @@ import { errorMessage } from "../../services/errors";
 
 /**
  * The record file's schema version; a file with a newer one is refused and left untouched.
- * 2 (phase 2a): the `findings` projection. 3 (phase 2b): the `preflights` projection. An older
+ * 2 (phase 2a): the `findings` projection. 3 (phase 2b): the `preflight_runs` and
+ * `preflight_checks` projections. An older
  * file keeps every row; its projections are filled again by replaying them (`openRecordFile`).
  */
 export const VERIFICATION_SCHEMA_VERSION = 3;
@@ -84,17 +85,31 @@ export const VERIFICATION_SCHEMA = [
     data TEXT NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS findings_pr ON findings (project_id, pr_number)",
-  // A preflight has no pull request or head yet, so it isn't a row of `runs` (§3.1, "Preflight").
-  `CREATE TABLE IF NOT EXISTS preflights (
+  // A preflight run (`trigger: preflight`) has no pull request or head yet, and `runs` and
+  // `checks` need both, so its run and checks are projected here; the records are the same
+  // `run.started`, `check.finished` and `run.finished` as every run's (§3.1, "Preflight").
+  `CREATE TABLE IF NOT EXISTS preflight_runs (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL,
-    session_id TEXT NOT NULL,
+    session_id TEXT,
     change_key TEXT,
     state TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    data TEXT NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS preflight_runs_session ON preflight_runs (session_id)",
+  `CREATE TABLE IF NOT EXISTS preflight_checks (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    check_name TEXT NOT NULL,
+    state TEXT NOT NULL,
+    cause TEXT,
     finished_at TEXT NOT NULL,
     data TEXT NOT NULL
   )`,
-  "CREATE INDEX IF NOT EXISTS preflights_session ON preflights (session_id)",
+  "CREATE INDEX IF NOT EXISTS preflight_checks_run ON preflight_checks (run_id)",
 ];
 
 /** The projection tables, in the order they are emptied and compared. */
@@ -104,7 +119,8 @@ export const PROJECTION_TABLES = [
   "lessons",
   "reuse_index",
   "findings",
-  "preflights",
+  "preflight_runs",
+  "preflight_checks",
 ] as const;
 
 /** Thrown when a record contradicts the projections (an unknown run, a second active run). */
@@ -121,6 +137,21 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       const r = record.payload;
       if (r.state !== "running" || r.finishedAt !== null) {
         throw new ProjectionConflict(`run.started for ${r.id} isn't a running run`);
+      }
+      if (r.trigger === "preflight") {
+        db.prepare(
+          "INSERT INTO preflight_runs (id, project_id, session_id, change_key, state, started_at, finished_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ).run(
+          r.id,
+          r.projectId,
+          r.requestedBy.sessionId ?? null,
+          r.changeKey,
+          r.state,
+          r.startedAt,
+          r.finishedAt,
+          JSON.stringify(r),
+        );
+        return;
       }
       db.prepare(
         "INSERT INTO runs (id, project_id, pr_number, head_sha, state, started_at, finished_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -152,8 +183,18 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
     }
     case "run.finished": {
       const r = record.payload;
+      if (r.trigger === "preflight") {
+        const stored = samePreflight(db, r.id, r.projectId);
+        if (stored.state !== "running") {
+          throw new ProjectionConflict(`preflight ${r.id} already ended ${stored.state}`);
+        }
+        db.prepare(
+          "UPDATE preflight_runs SET state = ?, finished_at = ?, change_key = ?, data = ? WHERE id = ?",
+        ).run(r.state, r.finishedAt, r.changeKey, JSON.stringify(r), r.id);
+        return;
+      }
       // The contract gives it an end state and time (`VerificationRunFinished`). Only a running run ends, once; a retry after `error` is a new run (trigger `retry`).
-      const stored = sameRun(db, r.id, r);
+      const stored = sameRun(db, r.id, prRun(r));
       if (stored.state !== "running") {
         throw new ProjectionConflict(`run ${r.id} already ended ${stored.state}`);
       }
@@ -167,8 +208,28 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
     }
     case "check.finished": {
       const c = record.payload;
+      if (c.prNumber === null) {
+        // A preflight's check: never reused (nothing was run, and there is no head).
+        const stored = samePreflight(db, c.runId, c.projectId);
+        if (stored.state !== "running") {
+          throw new ProjectionConflict(`preflight ${c.runId} already ended ${stored.state}`);
+        }
+        db.prepare(
+          "INSERT INTO preflight_checks (id, run_id, project_id, check_name, state, cause, finished_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ).run(
+          c.id,
+          c.runId,
+          c.projectId,
+          c.check,
+          c.state,
+          c.cause,
+          c.finishedAt,
+          JSON.stringify(c),
+        );
+        return;
+      }
       // A late result for a run that has ended (superseded) is still a fact about its head.
-      sameRun(db, c.runId, c);
+      sameRun(db, c.runId, prRun(c));
       db.prepare(
         "INSERT INTO checks (id, run_id, project_id, pr_number, head_sha, check_name, state, cause, finished_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
@@ -240,16 +301,30 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       }
       return;
     }
-    case "preflight.recorded": {
-      const p = record.payload;
-      db.prepare(
-        "INSERT INTO preflights (id, project_id, session_id, change_key, state, finished_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      ).run(p.id, p.projectId, p.sessionId, p.changeKey, p.state, p.finishedAt, JSON.stringify(p));
-      return;
-    }
     default:
       return;
   }
+}
+
+/** A pull request's run or check: the contract gives it a pull request and head (only a preflight's has none). */
+function prRun(r: { projectId: string; prNumber: number | null; headSha: string | null }): {
+  projectId: string;
+  prNumber: number;
+  headSha: string;
+} {
+  if (r.prNumber === null || r.headSha === null) {
+    throw new ProjectionConflict("a pull request's run without a pull request or head");
+  }
+  return { projectId: r.projectId, prNumber: r.prNumber, headSha: r.headSha };
+}
+
+/** The stored preflight run `runId` of `projectId`; throws when there is none. */
+function samePreflight(db: DatabaseSync, runId: string, projectId: string): { state: string } {
+  const row = db.prepare("SELECT project_id, state FROM preflight_runs WHERE id = ?").get(runId);
+  if (!row || String(row.project_id) !== projectId) {
+    throw new ProjectionConflict(`no preflight ${runId} in project ${projectId}`);
+  }
+  return { state: String(row.state) };
 }
 
 /**
@@ -324,8 +399,6 @@ export function recordKeys(record: VerificationRecord): {
     case "finding.recorded":
     case "finding.changed":
       return { prNumber: record.payload.prNumber, runId: record.payload.runId };
-    case "preflight.recorded":
-      return { prNumber: null, runId: null };
     case "override.recorded":
     case "escape.recorded":
       return { prNumber: record.payload.prNumber, runId: null };

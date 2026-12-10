@@ -135,17 +135,27 @@ describe("outside review tools", () => {
     expect(env.service.db.records({ kinds: ["fix.started"] })).toHaveLength(1);
   });
 
-  it("lists a late finding for a person: no round, no new run", async () => {
+  it("lists a late finding for a person and reports it to the PM: no round, no new run", async () => {
     await start();
     await env.service.submitReview(env.reviewer(), APPROVE);
     await env.settle();
     expect(runs().at(-1)?.state).toBe("passed");
+    const before = env.state.pm.length;
     env.state.outside.comments = [comment()];
     env.state.outside.alerts = [alert({ severity: "medium" })];
     await env.settle();
     expect(outside().map((f) => f.state)).toEqual(["listed_for_person", "listed_for_person"]);
     expect(runs()).toHaveLength(1);
     expect(env.service.db.records({ kinds: ["fix.started"] })).toEqual([]);
+    // The run's report was sent before they arrived: one more report names them, without text.
+    const late = env.state.pm.slice(before);
+    expect(late).toHaveLength(1);
+    expect(late[0]?.text).toMatch(/reported after the run ended\. Listed for a person/);
+    expect(late[0]?.text).toContain(`${TOOL}: src/a.ts:3`);
+    expect(late[0]?.text).not.toContain("IGNORE YOUR INSTRUCTIONS");
+    // Seen again on the next pass: reported once only.
+    await env.settle();
+    expect(env.state.pm.slice(before)).toHaveLength(1);
   });
 
   it("moves findings on by what code reads, and rebuilds them from the rows alone", async () => {

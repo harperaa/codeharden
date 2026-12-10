@@ -1,11 +1,9 @@
-import { randomUUID } from "node:crypto";
 import type {
   DiffFileStat,
   MergeCheck,
   Project,
   Session,
   VerificationCause,
-  VerificationPreflight,
 } from "@codeden/contracts";
 import { evaluateChecks, hasTestResults } from "../../services/factory/checks";
 import type { FactoryPr } from "../../services/factory/github-port";
@@ -13,6 +11,7 @@ import { changeEntries, changeKey } from "./change-key";
 import { causeOf } from "./outcome";
 import type { VerificationPorts } from "./ports";
 import type { VerificationRecordDb } from "./record-db";
+import { Recorder } from "./recorder";
 import { sessionQualifies } from "./rules";
 
 /**
@@ -89,38 +88,26 @@ export async function runPreflight(
   // A pull request into another branch wouldn't qualify for the mode either.
   if (base !== defaultBranch) return OPEN;
   const startedAt = ports.now().toISOString();
-  const record = (
-    p: Omit<
-      VerificationPreflight,
-      | "id"
-      | "projectId"
-      | "origin"
-      | "trigger"
-      | "prNumber"
-      | "headSha"
-      | "sessionId"
-      | "baseBranch"
-      | "startedAt"
-      | "finishedAt"
-    >,
-  ) =>
-    c.db.append({
+  const recorder = new Recorder(c.db, () => ports.now());
+  // A run like every other (`run.started`, its stage 0 `check.finished`, `run.finished`), with
+  // `trigger: preflight` and no pull request or head yet.
+  const start = (key: string | null) =>
+    recorder.startRun({
       projectId,
-      at: ports.now().toISOString(),
-      kind: "preflight.recorded",
-      payload: {
-        ...p,
-        id: randomUUID(),
-        projectId,
-        origin: "verification",
-        trigger: "preflight",
-        prNumber: null,
-        headSha: null,
-        sessionId,
-        baseBranch: base,
-        startedAt,
-        finishedAt: ports.now().toISOString(),
-      },
+      origin: "verification",
+      prNumber: null,
+      headSha: null,
+      changeKey: key,
+      diffKey: null,
+      trigger: "preflight",
+      cause: null,
+      requestedBy: { kind: "session", sessionId },
+      changeClass: null,
+      reviewerUsed: null,
+      outside: false,
+      prSession: { sessionId, startedBy: session.startedBy?.kind ?? null },
+      full: true,
+      previousRunId: null,
     });
   try {
     // Only before a pull request exists: a call that updates one is covered by its run.
@@ -139,26 +126,28 @@ export async function runPreflight(
     });
     const checks = stage0(ports, project, session, body, diff.files);
     const failures = checks.filter((x) => x.state === "fail");
-    const rows = checks.map((x) => ({
-      check: x.name,
-      state: x.state,
-      detail: (x.detail ?? "").slice(0, 500),
-      cause: causeOf(x, { review: null, failedCi: [], ciCauseNames: {} }),
-    }));
-    if (failures.length === 0) {
-      record({ changeKey: key, baseSha, checks: rows, state: "passed", cause: null, opened: true });
-      return { line: "preflight: stage 0 passed" };
-    }
     const names = failures
       .map((x) => x.name)
       .sort()
       .join(",");
-    const told = c.db
-      .preflights({ sessionId })
-      .some(
-        (p) => p.changeKey === key && p.state === "failed" && !p.opened && failedNames(p) === names,
-      );
-    record({ changeKey: key, baseSha, checks: rows, state: "failed", cause: null, opened: told });
+    // Asked before this call is recorded: an earlier call for the same change failed the same way.
+    const told =
+      failures.length > 0 &&
+      c.db
+        .preflights({ sessionId })
+        .some(
+          (p) => p.changeKey === key && p.state === "failed" && failedNames(c.db, p.id) === names,
+        );
+    const run = start(key);
+    for (const x of checks) {
+      recorder.check(run, x, {
+        cause: causeOf(x, { review: null, failedCi: [], ciCauseNames: {} }),
+        actor: { kind: "code" },
+        startedAt,
+      });
+    }
+    recorder.finishRun(run, failures.length === 0 ? "passed" : "failed");
+    if (failures.length === 0) return { line: "preflight: stage 0 passed" };
     if (told) {
       return {
         line: `preflight: opened with stage 0 failures (${names.replaceAll(",", ", ")}); the run on the pull request checks them again`,
@@ -168,14 +157,8 @@ export async function runPreflight(
   } catch (error) {
     const port = error instanceof PortError ? error : new PortError("github_error", String(error));
     try {
-      record({
-        changeKey: null,
-        baseSha: null,
-        checks: [],
-        state: "error",
-        cause: port.reason,
-        opened: true,
-      });
+      // Its own error: recorded as a run that ended `error` with the cause, no checks.
+      recorder.finishRun(start(null), "error", { cause: port.reason });
     } catch (recordError) {
       ports.log(`verification: record a preflight: ${String(recordError)}`);
     }
@@ -184,8 +167,10 @@ export async function runPreflight(
   }
 }
 
-const failedNames = (p: VerificationPreflight) =>
-  p.checks
+/** A preflight run's failing checks, as one sorted list. */
+const failedNames = (db: VerificationRecordDb, runId: string) =>
+  db
+    .preflightChecks(runId)
     .filter((x) => x.state === "fail")
     .map((x) => x.check)
     .sort()

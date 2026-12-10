@@ -105,7 +105,7 @@ const STATE_TEXT: Record<VerificationRunFinished["state"], string> = {
 
 /** The one message the PM gets when a run it asked for ends, or one needs a person. */
 export function pmReport(
-  run: Pick<VerificationRunFinished, "prNumber" | "headSha" | "state">,
+  run: { prNumber: number; headSha: string; state: VerificationRunFinished["state"] },
   checks: ReadonlyArray<Pick<MergeCheck, "name" | "state" | "detail">>,
   why: string | null,
   listed: readonly VerificationFinding[] = [],
@@ -119,6 +119,21 @@ export function pmReport(
     ...(listed.length
       ? ["Outside review tools' findings listed for a person (no round started for them):"]
       : []),
+    ...listed.map(outsideLine),
+    "`get_verification` shows its checks and findings.",
+  ].join("\n");
+}
+
+/**
+ * The PM's message for outside review tools' findings that arrived after a run had ended (its
+ * report was already sent): listed for a person, by tool, place and link only; no round starts.
+ */
+export function lateFindingsReport(
+  run: { prNumber: number; headSha: string },
+  listed: readonly VerificationFinding[],
+): string {
+  return [
+    `Verification of #${run.prNumber} at ${run.headSha.slice(0, 7)}: outside review tools reported after the run ended. Listed for a person (no round started for them):`,
     ...listed.map(outsideLine),
     "`get_verification` shows its checks and findings.",
   ].join("\n");

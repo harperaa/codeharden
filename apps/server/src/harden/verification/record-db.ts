@@ -5,7 +5,6 @@ import {
   VerificationCheckResult,
   VerificationFinding,
   VerificationLesson,
-  VerificationPreflight,
   VerificationRecord,
   type VerificationRecordInput,
   type VerificationRecordKind,
@@ -43,6 +42,21 @@ export {
 export interface VerificationRecordDbOptions {
   home: string;
   log?: (message: string) => void;
+}
+
+/** A pull request's run: every run but a preflight, so it has a pull request and a head. */
+export type PrRun = VerificationRun & { prNumber: number; headSha: string };
+/** A check of a pull request's run. */
+export type PrCheck = VerificationCheckResult & { prNumber: number; headSha: string };
+
+/** `runs` and `checks` hold only pull requests' rows (a preflight's are in their own tables). */
+function onPr<T extends { prNumber: number | null; headSha: string | null }>(
+  row: T,
+): T & { prNumber: number; headSha: string } {
+  if (row.prNumber === null || row.headSha === null) {
+    throw new RecordDecodeError("a pull request's row without a pull request or head");
+  }
+  return row as T & { prNumber: number; headSha: string };
 }
 
 /** Which records to read. */
@@ -219,8 +233,8 @@ export class VerificationRecordDb {
     return this.status();
   }
 
-  /** Runs, oldest first; optionally of one project or one pull request. */
-  runs(filter: { projectId?: string; prNumber?: number } = {}): VerificationRun[] {
+  /** Pull requests' runs, oldest first; optionally of one project or one pull request. */
+  runs(filter: { projectId?: string; prNumber?: number } = {}): PrRun[] {
     const { sql, args } = whereOf([
       ["project_id = ?", filter.projectId],
       ["pr_number = ?", filter.prNumber],
@@ -229,7 +243,7 @@ export class VerificationRecordDb {
       parseRows(
         // Runs started in the same millisecond keep the order they were recorded in.
         db.prepare(`SELECT data FROM runs${sql} ORDER BY started_at, rowid`).all(...args),
-        (v) => VerificationRun.parse(v),
+        (v) => onPr(VerificationRun.parse(v)),
       ),
     );
   }
@@ -241,14 +255,14 @@ export class VerificationRecordDb {
    * and on replay alike, so `rowid` follows it. A result's own time isn't used, since a clock that
    * moved back would put an older result last.
    */
-  checks(filter: { projectId?: string; runId?: string } = {}): VerificationCheckResult[] {
+  checks(filter: { projectId?: string; runId?: string } = {}): PrCheck[] {
     const { sql, args } = whereOf([
       ["project_id = ?", filter.projectId],
       ["run_id = ?", filter.runId],
     ]);
     return this.use((db) =>
       parseRows(db.prepare(`SELECT data FROM checks${sql} ORDER BY rowid`).all(...args), (v) =>
-        VerificationCheckResult.parse(v),
+        onPr(VerificationCheckResult.parse(v)),
       ),
     );
   }
@@ -276,12 +290,23 @@ export class VerificationRecordDb {
     );
   }
 
-  /** Preflights, oldest first; optionally of one session. */
-  preflights(filter: { sessionId?: string } = {}): VerificationPreflight[] {
+  /** Preflight runs (`trigger: preflight`), oldest first; optionally of one session. */
+  preflights(filter: { sessionId?: string } = {}): VerificationRun[] {
     const { sql, args } = whereOf([["session_id = ?", filter.sessionId]]);
     return this.use((db) =>
-      parseRows(db.prepare(`SELECT data FROM preflights${sql} ORDER BY rowid`).all(...args), (v) =>
-        VerificationPreflight.parse(v),
+      parseRows(
+        db.prepare(`SELECT data FROM preflight_runs${sql} ORDER BY rowid`).all(...args),
+        (v) => VerificationRun.parse(v),
+      ),
+    );
+  }
+
+  /** A preflight run's checks, in the order recorded. */
+  preflightChecks(runId: string): VerificationCheckResult[] {
+    return this.use((db) =>
+      parseRows(
+        db.prepare("SELECT data FROM preflight_checks WHERE run_id = ? ORDER BY rowid").all(runId),
+        (v) => VerificationCheckResult.parse(v),
       ),
     );
   }
@@ -318,7 +343,8 @@ export class VerificationRecordDb {
         lessons: "id",
         reuse_index: "project_id, check_name, input_key",
         findings: "id",
-        preflights: "id",
+        preflight_runs: "id",
+        preflight_checks: "id",
       };
       const out = {} as Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>[]>;
       for (const table of PROJECTION_TABLES) {
