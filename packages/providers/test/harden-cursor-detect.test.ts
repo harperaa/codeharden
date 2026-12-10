@@ -106,7 +106,8 @@ describe("detectCursor", () => {
   it("asks for `agent update` when the CLI has no ACP server, and `agent login` when signed out", async () => {
     process.env.FAKE_ACP_NO_ACP = "1";
     process.env.FAKE_ACP_STATUS = "Not logged in";
-    const status = await detectCursor({ executable: fakeAgent, probe });
+    // No Cursor key in the environment it reads, whatever the shell running the tests has.
+    const status = await detectCursor({ executable: fakeAgent, probe, env: {} });
     expect(status.supported).toBe(false);
     expect(status.issues).toEqual([
       expect.objectContaining({
