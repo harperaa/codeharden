@@ -507,6 +507,15 @@ const CALL_SITES = [
   ["packages/providers/src/claude/tools.ts", "the Grep tool is judged with a length and work limit of its own", holds('return judgedFile([target ?? "", filter ?? ""], () => grepRisk(target, filter, ctx));')],
   ["packages/providers/src/policy/run-folder.ts", "the folders a command runs in are read within a bound (past it the command asks), not in time with the cube of its length", holds("const budget = folderBudget();"), holds("budget.words(tokens.length - k);"), holds("budget.folders(out.length);")],
   ["packages/providers/src/policy/read-only.ts", "a command longer than the limit is refused in a read-only session", holds("if (command.length > MAX_COMMAND_CHARS) {")],
+  // --- the read-only allowlist leaves an operator inside quotes alone where every shell that may run the command reads the quotes the same (packages/providers/src/policy/harden-read-only-split.ts; tests in packages/providers/test/harden-read-only-split.test.ts)
+  ["packages/providers/src/policy/harden-read-only-split.ts", "the quote-aware split and the shell option it reads", "hardenReadOnlySplit", "HardenReadOnlyOptions", "ReadOnlyShell"],
+  ["packages/providers/src/policy/read-only.ts", "the allowlist splits a command through the fork's quote-aware split, and its options carry the shell", holds("const simples = hardenReadOnlySplit(command, options, splitCommands, unquoted);"), holds("export interface ReadOnlyCommandOptions extends HardenReadOnlyOptions {")],
+  ["packages/providers/src/claude/permissions.ts", "Claude's Bash tool is a POSIX shell and its PowerShell tool PowerShell, for the read-only split", holds('shell: toolName === "PowerShell" ? "powershell" : "posix",')],
+  ["packages/providers/src/acp/policy.ts", "an ACP agent's shell isn't known, so the read-only split counts cmd's quoting too", holds('readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" })')],
+  ["packages/providers/src/opencode/policy.ts", "OpenCode's shell isn't known, so the read-only split counts cmd's quoting too", holds('readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" })')],
+  // --- a wildcard class a regular expression can't hold (a range written backwards) is read as any one character, not as a pattern that reaches everything (packages/providers/src/harden/wildcard-classes.ts; tests in packages/providers/test/harden-wildcard-classes.test.ts)
+  ["packages/providers/src/harden/wildcard-classes.ts", "the class body that stands for any one character", "wildcardClassBody"],
+  ["packages/providers/src/policy/wildcard.ts", "a wildcard's class goes through the fork's reading of classes a regular expression can't hold", holds('import { wildcardClassBody } from "../harden/wildcard-classes";'), holds('out.push({ kind: "class", body: wildcardClassBody(body) });')],
   ["packages/providers/src/policy/workdir.ts", "a line too long or too involved to read is not known to only read", holds("(line) => line.length <= MAX_COMMAND_CHARS && readsOnly("), holds("return bounded(")],
   ["packages/providers/src/policy/paths.ts", "a brace expansion in a cd is found without reading on to a far closing brace", holds("\\{[^{}]*\\}/.test(raw)")],
   // --- the app's home compared as the file system compares paths (packages/providers/src/harden/file-system-names.ts, moved-folders.ts; tests in packages/providers/test/harden-file-system-names.test.ts)
@@ -1202,6 +1211,8 @@ describe("the fork's call sites are still there", () => {
       ["packages/providers/src/policy/shell-readings.ts", "variableReadings(() => groupInputs(parseShell(src, dialect, mode)), scope)", "resolveVariables(groupInputs(parseShell(src, dialect, mode)), new Map(scope))"],
       ["packages/providers/src/policy/shell-readings.ts", "  spend(src.length * modes.length);\n", ""],
       ["packages/providers/src/policy/read-only.ts", "if (command.length > MAX_COMMAND_CHARS) {", "if (false) {"],
+      ["packages/providers/src/policy/read-only.ts", "const simples = hardenReadOnlySplit(command, options, splitCommands, unquoted);", "const simples = splitCommands(command);"],
+      ["packages/providers/src/policy/wildcard.ts", 'body: wildcardClassBody(body) });', "body });"],
       ["packages/providers/src/policy/workdir.ts", "line.length <= MAX_COMMAND_CHARS && readsOnly(", "readsOnly("],
       ["packages/providers/src/policy/paths.ts", "\\{[^{}]*\\}/.test(raw)", "\\{[^}]*\\}/.test(raw)"],
       ["packages/providers/src/policy/inline-code.ts", "if (!WRITES.test(code) && !opensToWrite(code)) return [];", "if (!WRITES.test(code)) return [];"],

@@ -4,6 +4,8 @@
  * search's name filter reaches CodeDen's own home or its credential files (§11.2).
  */
 
+import { wildcardClassBody } from "../harden/wildcard-classes";
+
 /** True when a path holds a wildcard. */
 export const WILDCARD = /[*?[]/;
 
@@ -39,7 +41,7 @@ function tokens(pattern: string, literal = 0): Token[] {
         .slice(i + 1, end)
         .replace(/^!/, "^")
         .replace(/\\/g, "\\\\");
-      out.push({ kind: "class", body });
+      out.push({ kind: "class", body: wildcardClassBody(body) });
       i = end;
     } else {
       out.push({ kind: "char", char: c });

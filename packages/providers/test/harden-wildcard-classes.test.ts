@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { wildcardClassBody } from "../src/harden/wildcard-classes";
+import { classifyCommand, type RiskContext } from "../src/policy/risk";
+import { wildcardPattern, wildcardReaches } from "../src/policy/wildcard";
+
+/**
+ * CodeHarden: a wildcard class with a range written backwards (`[z-a]`, or the `[-1` of a jq
+ * filter) is read as any one character, not as a malformed pattern that reaches everything
+ * (`harden/wildcard-classes.ts`).
+ */
+
+const posix: RiskContext = {
+  cwd: "/home/me/projects/app",
+  platform: "linux",
+  home: "/home/me",
+  tempRoots: ["/tmp"],
+  codedenHome: "/home/me/.codeharden",
+  shell: "posix",
+};
+const win: RiskContext = {
+  cwd: "C:\\Users\\me\\projects\\app",
+  platform: "win32",
+  home: "C:\\Users\\me",
+  tempRoots: ["C:\\Users\\me\\AppData\\Local\\Temp"],
+  codedenHome: "C:\\Users\\me\\.codeharden",
+};
+
+const codeden = (command: string, ctx: RiskContext) => {
+  const r = classifyCommand(command, ctx);
+  return r.risky && r.codeden === true;
+};
+
+describe("a class a regular expression can't hold", () => {
+  it("matches any one character", () => {
+    expect(wildcardClassBody("a-z")).toBe("a-z");
+    expect(new RegExp(`^[${wildcardClassBody("z-a")}]$`).test("/")).toBe(true);
+    expect(wildcardPattern("/x/[z-a]y", false)?.test("/x/qy")).toBe(true);
+    expect(wildcardPattern("/x/[z-a]y", false)?.test("/x/qqy")).toBe(false);
+    expect(wildcardReaches("/x/[z-a]y", "/home/me/.codeharden", false)).toBe(false);
+    expect(wildcardReaches("/home/me/.code[z-a]arden", "/home/me/.codeharden", false)).toBe(true);
+  });
+
+  it("a jq filter that looks like such a pattern is not read as CodeDen's home", () => {
+    for (const filter of [
+      "[.headRefOid, .mergeable, .commits[-1].messageHeadline]",
+      "[.a, .b[-1].c]",
+    ]) {
+      expect(codeden(`gh pr view 1 --jq '${filter}'`, posix), filter).toBe(false);
+      expect(codeden(`gh pr view 1 --jq "${filter}"`, posix), filter).toBe(false);
+      expect(codeden(`cat '${filter}'`, posix), filter).toBe(false);
+    }
+  });
+
+  it("still reaches CodeDen's home, its credentials and an agent CLI's login", () => {
+    for (const [command, ctx] of [
+      ["cat /home/me/.code[z-a]arden/codeden.db", posix],
+      ["cat ~/.codeharde[z-a]/install-token", posix],
+      ["ls ~/[z-a]codeharden", posix],
+      ["cat '/home/me/.codeharden/[z-a]nstall-token'", posix],
+      ["cat ~/[z-a]*/runner/runner.json", posix],
+      ["type C:\\Users\\me\\.codehard[z-a]n\\install-token", win],
+    ] as const) {
+      expect(codeden(command, ctx), command).toBe(true);
+    }
+    const login = classifyCommand("cat ~/.code[z-a]/auth.json", posix);
+    expect(login.risky, "cat ~/.code[z-a]/auth.json").toBe(true);
+  });
+});
