@@ -63,15 +63,24 @@ function expression(key) {
   if (!found) throw new Error(`ci.yml has no "${key}: \${{ ... }}"`);
   return found[1];
 }
-/** The test step: its `if` is the line after its `id`. */
-const TESTS_IF = /- run: pnpm test\n +id: tests\n +if: \$\{\{ (.+) \}\}\n/.exec(CI)?.[1] ?? "";
+/** The text of one job of ci.yml, up to the next job. */
+function job(id) {
+  const found = new RegExp(`\\n {2}${id}:\\n([\\s\\S]*?)(?=\\n {2}[a-z]+:\\n|$)`).exec(CI);
+  if (!found) throw new Error(`ci.yml has no job "${id}"`);
+  return found[1];
+}
+const TEST_JOB = job("test");
+/** The test shards' job: its `if`. */
+const TESTS_IF = /^ {4}if: \$\{\{ (.+) \}\}$/m.exec(TEST_JOB)?.[1] ?? "";
+const CODE_CHANGED = "needs.changes.outputs.code == 'true'";
 
 /**
  * A workflow expression made of `==`, `&&`, `||`, `!` and quoted strings reads the same in
- * JavaScript, so it is evaluated as written against a `github` and `vars` context.
+ * JavaScript, so it is evaluated as written against a `github`, `vars` and `needs` context.
  */
-function evaluate(text, { github, vars = {} }) {
-  return Boolean(new Function("github", "vars", `return (${text});`)(github, vars));
+function evaluate(text, { github, vars = {}, code = "true" }) {
+  const needs = { changes: { outputs: { code } } };
+  return Boolean(new Function("github", "vars", "needs", `return (${text});`)(github, vars, needs));
 }
 const pullRequest = (base, draft = false, head = "codeden/some-work") => ({
   event_name: "pull_request",
@@ -109,22 +118,47 @@ describe("when CI runs the tests", () => {
       { github: pullRequest("harden"), vars: { HARDEN_BRANCH: "work" } },
       false,
     ],
+    [
+      "a documentation-only pull request into harden",
+      { github: pullRequest("harden"), code: "false" },
+      false,
+    ],
   ])("%s", (_name, context, expected) => {
     expect(TESTS_IF).not.toBe("");
     expect(evaluate(TESTS_IF, context)).toBe(expected);
   });
 
-  it("the result job expects the tests exactly when the test step runs", () => {
-    expect(expression("TESTS_EXPECTED")).toBe(TESTS_IF);
-    expect(expression("tests")).toBe("steps.tests.outcome");
-    expect(expression("TESTS")).toBe("needs.check.outputs.tests");
+  it("the result job expects the tests exactly when the test shards run for code", () => {
+    expect(TESTS_IF).toBe(`${CODE_CHANGED} && ${expression("TESTS_EXPECTED")}`);
+    expect(expression("TEST")).toBe("needs.test.result");
+  });
+
+  it("runs every shard of pnpm test, in the step the sync reviews read", () => {
+    expect(TEST_JOB).toMatch(
+      /^ {4}name: Test \(\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}\)$/m,
+    );
+    expect(TEST_JOB).toMatch(/^ {8}shard: \[1, 2, 3\]$/m);
+    expect(TEST_JOB).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the workflow's own expression text
+      "      - name: Run pnpm test\n        run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}\n",
+    );
+    // The step always runs when its job does: no condition of its own.
+    expect(TEST_JOB).not.toMatch(/^ {8}if:/m);
+    const review = readFileSync(join(WORKFLOWS, "../../scripts/harden/sync-review.sh"), "utf8");
+    expect(review).toContain('TEST_JOB_PREFIX="Test ("');
+    expect(review).toContain('TEST_STEP="Run pnpm test"');
   });
 
   it("a draft marked ready for review starts a run, and no switch turns the tests off", () => {
     const types = /^ {2}pull_request:\n(?: +#.*\n)* +types: \[(.+)\]$/m.exec(CI)?.[1].split(", ");
     expect(types).toEqual(["opened", "synchronize", "reopened", "ready_for_review"]);
     expect(CI).not.toContain("CI_TESTS");
-    expect(CI.match(/pnpm test$/gm)).toHaveLength(1);
+    expect(CI.match(/run: pnpm test\b/g)).toHaveLength(1);
+  });
+
+  it("gives the jobs read access to the repository and nothing else", () => {
+    expect(CI).toMatch(/\npermissions:\n {2}contents: read\n\n/);
+    expect(CI.match(/permissions:/g)).toHaveLength(1);
   });
 
   it("a newer push to a pull request cancels its older run", () => {
@@ -136,53 +170,69 @@ describe("when CI runs the tests", () => {
 });
 
 describe("the CI result job", () => {
-  const script = (/name: The check passed[\s\S]*?\n {8}run: \|\n([\s\S]*)$/.exec(CI)?.[1] ?? "")
+  const script = (/name: The checks passed[\s\S]*?\n {8}run: \|\n([\s\S]*)$/.exec(CI)?.[1] ?? "")
     .split("\n")
     .map((line) => line.replace(/^ {10}/, ""))
     .join("\n");
   const result = (env) =>
     spawnSync("bash", ["-eo", "pipefail", "-c", script], {
       encoding: "utf8",
-      env: { PATH: process.env.PATH, CHANGES: "success", CODE: "true", ...env },
+      env: {
+        PATH: process.env.PATH,
+        CHANGES: "success",
+        CODE: "true",
+        STATIC: "success",
+        PACKAGE: "success",
+        ...env,
+      },
     });
+  const expected = { TESTS_EXPECTED: "true" };
+  const notExpected = { TESTS_EXPECTED: "false" };
 
   it.each([
-    ["the tests ran and passed", { CHECK: "success", TESTS: "success", TESTS_EXPECTED: "true" }, 0],
+    ["every shard ran and passed", { TEST: "success", ...expected }, 0],
     [
       "a draft: the checks passed, the tests were not expected",
-      { CHECK: "success", TESTS: "skipped", TESTS_EXPECTED: "false" },
+      { TEST: "skipped", ...notExpected },
       0,
     ],
     [
       "a push: the checks passed, the tests were not expected",
-      { CHECK: "success", TESTS: "skipped", TESTS_EXPECTED: "false" },
+      { TEST: "skipped", ...notExpected },
       0,
     ],
     [
-      "documentation only: the check was skipped",
-      { CODE: "false", CHECK: "skipped", TESTS: "", TESTS_EXPECTED: "true" },
+      "documentation only: every check was skipped",
+      { CODE: "false", STATIC: "skipped", TEST: "skipped", PACKAGE: "skipped", ...expected },
       0,
     ],
     [
-      "the tests were expected but skipped",
-      { CHECK: "success", TESTS: "skipped", TESTS_EXPECTED: "true" },
+      "documentation only, but a check ran",
+      { CODE: "false", STATIC: "success", TEST: "skipped", PACKAGE: "skipped", ...expected },
       1,
     ],
+    ["the tests were expected but skipped", { TEST: "skipped", ...expected }, 1],
+    ["the tests were expected but nothing reported them", { TEST: "", ...expected }, 1],
+    ["a shard failed", { TEST: "failure", ...expected }, 1],
+    ["a shard was cancelled", { TEST: "cancelled", ...expected }, 1],
+    ["the tests ran where they were not expected", { TEST: "success", ...notExpected }, 1],
+    ["typecheck or lint failed", { STATIC: "failure", TEST: "success", ...expected }, 1],
+    ["the build and install failed", { PACKAGE: "failure", TEST: "success", ...expected }, 1],
     [
-      "the tests were expected but nothing reported them",
-      { CHECK: "success", TESTS: "", TESTS_EXPECTED: "true" },
-      1,
-    ],
-    ["the tests failed", { CHECK: "failure", TESTS: "failure", TESTS_EXPECTED: "true" }, 1],
-    ["the check was cancelled", { CHECK: "cancelled", TESTS: "", TESTS_EXPECTED: "true" }, 1],
-    [
-      "the check was skipped although code changed",
-      { CHECK: "skipped", TESTS: "", TESTS_EXPECTED: "true" },
+      "the build was skipped although code changed",
+      { PACKAGE: "skipped", TEST: "skipped", ...notExpected },
       1,
     ],
     [
       "change detection failed",
-      { CHANGES: "failure", CODE: "", CHECK: "skipped", TESTS: "", TESTS_EXPECTED: "true" },
+      {
+        CHANGES: "failure",
+        CODE: "",
+        STATIC: "skipped",
+        TEST: "skipped",
+        PACKAGE: "skipped",
+        ...expected,
+      },
       1,
     ],
   ])("%s", (_name, env, status) => {
@@ -190,9 +240,15 @@ describe("the CI result job", () => {
     expect(result(env).status).toBe(status);
   });
 
+  it("reads every job's result", () => {
+    expect(expression("STATIC")).toBe("needs.static.result");
+    expect(expression("PACKAGE")).toBe("needs.package.result");
+    expect(expression("CHANGES")).toBe("needs.changes.result");
+  });
+
   it("always runs, so a pull request never waits for a result", () => {
     expect(CI).toMatch(
-      /\n {2}result:\n {4}name: CI result\n {4}needs: \[changes, check\]\n {4}if: always\(\)\n/,
+      /\n {2}result:\n {4}name: CI result\n {4}needs: \[changes, static, test, package\]\n {4}if: always\(\)\n/,
     );
   });
 });

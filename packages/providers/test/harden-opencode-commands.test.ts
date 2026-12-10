@@ -2,12 +2,19 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent, ProviderCommand } from "@codeden/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProviderSession } from "../src/adapter";
 import { OpenCodeAdapter } from "../src/opencode/adapter";
 import type { OpenCodeClient } from "../src/opencode/client";
 import { OpenCodeCommands } from "../src/opencode/commands";
-import { hardenListedCommands } from "../src/opencode/harden-commands";
+import { hardenListedCommands, runOpenCodeCommandsInTests } from "../src/opencode/harden-commands";
+
+// The providers suite shares modules between files (`isolate: false`), and
+// `opencode-commands.test.ts` switches the command route on for its own tests without switching
+// it off. So this file sets the switch the way the product ships it (off) before every test, and
+// leaves it that way after, whatever ran before it in the same worker.
+beforeEach(() => runOpenCodeCommandsInTests(false));
+afterEach(() => runOpenCodeCommandsInTests(false));
 
 /** A client whose lists hold two commands and the given skills. */
 function stubClient(skills: unknown[] = [{ id: "pdf", name: "pdf", path: "/s/pdf/SKILL.md" }]) {
@@ -21,6 +28,18 @@ function stubClient(skills: unknown[] = [{ id: "pdf", name: "pdf", path: "/s/pdf
 }
 
 describe("slash commands in OpenCode sessions are plain prompts in this fork", () => {
+  it("ships with the command route off", async () => {
+    // The hooks above set the switch, so the other tests would pass with any default. Read it
+    // from a fresh copy of the module that nothing has switched. The shared copy is switched on
+    // first: if the import below returned the shared copy instead of a fresh one, the test fails.
+    runOpenCodeCommandsInTests(true);
+    vi.resetModules();
+    const fresh = await import("../src/opencode/harden-commands");
+    expect(fresh.hardenListedCommands).not.toBe(hardenListedCommands);
+    expect(fresh.hardenListedCommands([{ name: "hello" }])).toEqual([]);
+    expect(hardenListedCommands([{ name: "hello" }])).toEqual([{ name: "hello" }]);
+  });
+
   it("drops the commands OpenCode lists", () => {
     expect(hardenListedCommands([{ name: "hello" }])).toEqual([]);
   });
