@@ -22,11 +22,15 @@ export function vRun(over: Partial<VerificationRun> = {}): VerificationRun {
   return {
     id: "run-1",
     projectId: "p1",
+    origin: "verification",
     prNumber: 1,
     headSha: "a".repeat(40),
     diffKey: "diff-1",
     trigger: "mode",
     requestedBy: { kind: "mode" },
+    changeClass: null,
+    reviewerUsed: null,
+    outside: false,
     prSession: { sessionId: "s1", startedBy: "user" },
     full: true,
     previousRunId: null,
@@ -167,8 +171,10 @@ export function vFix(over: Partial<VerificationFixRound> = {}): VerificationFixR
   return {
     id: "fix-1",
     runId: "run-1",
+    origin: "verification",
     prNumber: 1,
     round: 1,
+    kind: "fix",
     failures: [{ check: "ci", cause: "test_failure" }],
     fixer: { kind: "owning_session", sessionId: "s1" },
     startedAt: at(10),
@@ -185,6 +191,7 @@ export function vOverride(over: Partial<VerificationOverride> = {}): Verificatio
   return {
     id: "ov-1",
     projectId: "p1",
+    origin: "verification",
     prNumber: 1,
     headSha: "a".repeat(40),
     kind: "accept",
@@ -199,6 +206,7 @@ export function vEscape(over: Partial<VerificationEscape> = {}): VerificationEsc
   return {
     id: "esc-1",
     projectId: "p1",
+    origin: "verification",
     prNumber: 1,
     mergeSha: "c".repeat(40),
     source: "revert",
@@ -228,6 +236,8 @@ export function vLesson(over: Partial<VerificationLesson> = {}): VerificationLes
     lastSeenAt: at(15),
     changedAt: null,
     replacedBy: null,
+    importedFrom: null,
+    origin: "verification",
     ...over,
   };
 }

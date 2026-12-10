@@ -6,16 +6,20 @@ import {
   VerificationCheckName,
   VerificationCheckResult,
   VerificationEscape,
+  VerificationFinding,
   VerificationFixRound,
   VerificationLesson,
   VerificationMeasures,
+  VerificationModeView,
   VerificationOverride,
   VerificationProjectSettings,
   VerificationRecord,
   VerificationRecordMarkerFile,
   VerificationRecordStatus,
+  VerificationReviewSubmission,
   VerificationRun,
   VerificationSettingsFile,
+  VerificationSettingsPatch,
   VerifyPullRequestInput,
 } from "../src/index";
 
@@ -30,11 +34,15 @@ const sha = "a".repeat(40);
 const run: VerificationRun = {
   id: "run-1",
   projectId: "p1",
+  origin: "verification",
   prNumber: 12,
   headSha: sha,
   diffKey: null,
   trigger: "request",
   requestedBy: { kind: "pm", sessionId: "pm-1" },
+  changeClass: "small",
+  reviewerUsed: { provider: "codex", model: null, effort: null },
+  outside: true,
   prSession: { sessionId: null, startedBy: null },
   full: true,
   previousRunId: null,
@@ -72,8 +80,10 @@ const check: VerificationCheckResult = {
 const fix: VerificationFixRound = {
   id: "f1",
   runId: "run-1",
+  origin: "verification",
   prNumber: 12,
   round: 1,
+  kind: "fix",
   failures: [{ check: "review", cause: null }],
   fixer: { kind: "fixer_session", sessionId: "s3", provider: "claude-code" },
   startedAt: at,
@@ -87,6 +97,7 @@ const fix: VerificationFixRound = {
 const override: VerificationOverride = {
   id: "o1",
   projectId: "p1",
+  origin: "verification",
   prNumber: 12,
   headSha: sha,
   kind: "merged_unverified",
@@ -98,6 +109,7 @@ const override: VerificationOverride = {
 const escapeRow: VerificationEscape = {
   id: "e1",
   projectId: "p1",
+  origin: "verification",
   prNumber: 12,
   mergeSha: sha,
   source: "issue",
@@ -111,6 +123,7 @@ const escapeRow: VerificationEscape = {
 const lesson: VerificationLesson = {
   id: "l1",
   projectId: "p1",
+  origin: "verification",
   text: "Run lint before pushing.",
   key: "run lint before pushing",
   cause: "lint",
@@ -124,6 +137,27 @@ const lesson: VerificationLesson = {
   lastSeenAt: at,
   changedAt: at,
   replacedBy: { issue: 50, pr: 51 },
+  importedFrom: null,
+};
+
+const finding: VerificationFinding = {
+  id: "fd1",
+  projectId: "p1",
+  origin: "verification",
+  prNumber: 12,
+  runId: "run-1",
+  headSha: sha,
+  source: "reviewer",
+  tool: null,
+  ruleId: null,
+  severity: null,
+  cause: "defect",
+  path: "src/a.ts",
+  lines: null,
+  text: "Off by one in the loop",
+  url: null,
+  state: "open",
+  at,
 };
 
 describe("verification records", () => {
@@ -135,9 +169,53 @@ describe("verification records", () => {
     expect(roundTrip(VerificationRun, run)).toEqual(run);
     expect(roundTrip(VerificationCheckResult, check)).toEqual(check);
     expect(roundTrip(VerificationFixRound, fix)).toEqual(fix);
+    const released = { ...fix, outcome: "not_sent" as const };
+    expect(roundTrip(VerificationFixRound, released)).toEqual(released);
     expect(roundTrip(VerificationOverride, override)).toEqual(override);
     expect(roundTrip(VerificationEscape, escapeRow)).toEqual(escapeRow);
     expect(roundTrip(VerificationLesson, lesson)).toEqual(lesson);
+    expect(roundTrip(VerificationFinding, finding)).toEqual(finding);
+  });
+
+  it("reads rows stored under phase 1's contract with the new fields' defaults", () => {
+    const strip = <T extends object>(v: T, keys: string[]) =>
+      Object.fromEntries(Object.entries(v).filter(([k]) => !keys.includes(k)));
+    expect(
+      VerificationRun.parse(strip(run, ["origin", "changeClass", "reviewerUsed", "outside"])),
+    ).toEqual({
+      ...run,
+      changeClass: null,
+      reviewerUsed: null,
+      outside: false,
+    });
+    expect(VerificationFixRound.parse(strip(fix, ["origin", "kind"]))).toEqual(fix);
+    expect(VerificationLesson.parse(strip(lesson, ["origin", "importedFrom"]))).toEqual(lesson);
+    expect(VerificationOverride.parse(strip(override, ["origin"]))).toEqual(override);
+    expect(VerificationEscape.parse(strip(escapeRow, ["origin"]))).toEqual(escapeRow);
+  });
+
+  it("round-trips the reviewer's submission, the settings patch and the mode view", () => {
+    const sub = {
+      verdict: "request_changes",
+      summary: "Needs a test",
+      criteria: [{ criterion: "Does X", met: false }],
+      vision: { aligned: true },
+      tests: { adequate: false },
+      security: { concerns: [] },
+      lessons: [{ text: "Add a test with each fix.", cause: "missing_tests" }],
+      findings: [{ cause: "missing_tests", path: "src/a.ts", text: "No test" }],
+    };
+    expect(roundTrip(VerificationReviewSubmission, sub)).toMatchObject(sub);
+    expect(
+      VerificationReviewSubmission.safeParse({ ...sub, findings: [{ cause: "nope", text: "x" }] })
+        .success,
+    ).toBe(false);
+    expect(roundTrip(VerificationSettingsPatch, { mode: true })).toEqual({ mode: true });
+    // Only the mode: nothing else rides in through the route.
+    expect(VerificationSettingsPatch.safeParse({ mode: true, ciChecks: null }).success).toBe(false);
+    const view = { projectId: "p1", mode: true, active: false, blocked: "why", record: null };
+    expect(roundTrip(VerificationModeView, view)).toEqual(view);
+    expect(VerificationProjectSettings.parse({}).smallChangeLines).toBe(50);
   });
 
   it("round-trips every record kind", () => {
@@ -156,6 +234,7 @@ describe("verification records", () => {
       ["lesson.recorded", lesson],
       ["lesson.changed", { ...lesson, state: "retired" }],
       ["mode.changed", { mode: true, by: "person" }],
+      ["finding.recorded", finding],
     ];
     payloads.forEach(([kind, payload], i) => {
       const record = { seq: i + 1, at, projectId: "p1", kind, payload };
@@ -236,6 +315,7 @@ describe("verification settings and measures", () => {
     const settings = VerificationProjectSettings.parse({});
     expect(settings).toEqual({
       mode: false,
+      smallChangeLines: 50,
       localTests: { test: null, testRelated: null, confirmedAt: null },
       ciCauseNames: DEFAULT_VERIFICATION_CI_CAUSE_NAMES,
       ciChecks: null,
@@ -280,6 +360,9 @@ describe("verification settings and measures", () => {
       version: 1,
       createdAt: at,
     });
+    const named = { version: 1 as const, createdAt: at, recordId: "rec-1" };
+    expect(roundTrip(VerificationRecordMarkerFile, named)).toEqual(named);
+    expect(VerificationRecordMarkerFile.safeParse({ ...named, recordId: "" }).success).toBe(false);
   });
 
   it("round-trips measures, with null for empty denominators", () => {

@@ -9,8 +9,12 @@ import { errorMessage } from "../../services/errors";
  * `records` in `seq` order.
  */
 
-/** The record file's schema version; a file with a newer one is refused and left untouched. */
-export const VERIFICATION_SCHEMA_VERSION = 1;
+/**
+ * The record file's schema version; a file with a newer one is refused and left untouched.
+ * 2 (phase 2a): the `findings` projection. An older file keeps every row; its projections are
+ * filled again by replaying them (`openRecordFile`).
+ */
+export const VERIFICATION_SCHEMA_VERSION = 2;
 
 /** Run every time the file is opened; a later version adds to it, never rewrites rows. */
 export const VERIFICATION_SCHEMA = [
@@ -71,10 +75,19 @@ export const VERIFICATION_SCHEMA = [
     finished_at TEXT NOT NULL,
     PRIMARY KEY (project_id, check_name, input_key)
   )`,
+  `CREATE TABLE IF NOT EXISTS findings (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    pr_number INTEGER NOT NULL,
+    run_id TEXT,
+    state TEXT NOT NULL,
+    data TEXT NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS findings_pr ON findings (project_id, pr_number)",
 ];
 
 /** The projection tables, in the order they are emptied and compared. */
-export const PROJECTION_TABLES = ["runs", "checks", "lessons", "reuse_index"] as const;
+export const PROJECTION_TABLES = ["runs", "checks", "lessons", "reuse_index", "findings"] as const;
 
 /** Thrown when a record contradicts the projections (an unknown run, a second active run). */
 export class ProjectionConflict extends Error {}
@@ -173,6 +186,14 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       sameRun(db, f.runId, { projectId: record.projectId, prNumber: f.prNumber });
       return;
     }
+    case "finding.recorded": {
+      const f = record.payload;
+      if (f.runId !== null) sameRun(db, f.runId, f);
+      db.prepare(
+        "INSERT INTO findings (id, project_id, pr_number, run_id, state, data) VALUES (?, ?, ?, ?, ?, ?)",
+      ).run(f.id, f.projectId, f.prNumber, f.runId, f.state, JSON.stringify(f));
+      return;
+    }
     default:
       return;
   }
@@ -247,6 +268,7 @@ export function recordKeys(record: VerificationRecord): {
     case "fix.finished":
     case "lesson.recorded":
     case "lesson.changed":
+    case "finding.recorded":
       return { prNumber: record.payload.prNumber, runId: record.payload.runId };
     case "override.recorded":
     case "escape.recorded":

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   VerificationCheckResult,
+  VerificationFinding,
   VerificationLesson,
   VerificationRecord,
   type VerificationRecordInput,
@@ -11,6 +12,7 @@ import {
   VerificationRun,
 } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
+import type { MarkerState } from "./ownership";
 import {
   PROJECTION_TABLES,
   ProjectionConflict,
@@ -224,22 +226,28 @@ export class VerificationRecordDb {
     ]);
     return this.use((db) =>
       parseRows(
-        db.prepare(`SELECT data FROM runs${sql} ORDER BY started_at, id`).all(...args),
+        // Runs started in the same millisecond keep the order they were recorded in.
+        db.prepare(`SELECT data FROM runs${sql} ORDER BY started_at, rowid`).all(...args),
         (v) => VerificationRun.parse(v),
       ),
     );
   }
 
-  /** Check results, oldest first; optionally of one project or one run. */
+  /**
+   * Check results, oldest first (in the order recorded); optionally of one project or one run.
+   * A check whose result changed during a run has a row per result: `latestPerCheck` reads the
+   * current one. The order is the record's (`seq`): rows are projected in `seq` order, on append
+   * and on replay alike, so `rowid` follows it. A result's own time isn't used, since a clock that
+   * moved back would put an older result last.
+   */
   checks(filter: { projectId?: string; runId?: string } = {}): VerificationCheckResult[] {
     const { sql, args } = whereOf([
       ["project_id = ?", filter.projectId],
       ["run_id = ?", filter.runId],
     ]);
     return this.use((db) =>
-      parseRows(
-        db.prepare(`SELECT data FROM checks${sql} ORDER BY finished_at, id`).all(...args),
-        (v) => VerificationCheckResult.parse(v),
+      parseRows(db.prepare(`SELECT data FROM checks${sql} ORDER BY rowid`).all(...args), (v) =>
+        VerificationCheckResult.parse(v),
       ),
     );
   }
@@ -250,6 +258,19 @@ export class VerificationRecordDb {
     return this.use((db) =>
       parseRows(db.prepare(`SELECT data FROM lessons${sql} ORDER BY id`).all(...args), (v) =>
         VerificationLesson.parse(v),
+      ),
+    );
+  }
+
+  /** Findings, oldest first; optionally of one project or one pull request. */
+  findings(filter: { projectId?: string; prNumber?: number } = {}): VerificationFinding[] {
+    const { sql, args } = whereOf([
+      ["project_id = ?", filter.projectId],
+      ["pr_number = ?", filter.prNumber],
+    ]);
+    return this.use((db) =>
+      parseRows(db.prepare(`SELECT data FROM findings${sql} ORDER BY rowid`).all(...args), (v) =>
+        VerificationFinding.parse(v),
       ),
     );
   }
@@ -285,6 +306,7 @@ export class VerificationRecordDb {
         checks: "id",
         lessons: "id",
         reuse_index: "project_id, check_name, input_key",
+        findings: "id",
       };
       const out = {} as Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>[]>;
       for (const table of PROJECTION_TABLES) {
@@ -307,9 +329,9 @@ export class VerificationRecordDb {
    * moved aside as `.set-aside-<time>` (renamed, never deleted, and never over an earlier
    * set-aside file), and an empty record is made in its place. Nothing is carried over. An
    * undecodable row stops blocking the store only once that has succeeded: on a throw the
-   * record stays unavailable.
+   * record stays unavailable. `oldMarker` is what this home's marker said before (`ownsRecord`).
    */
-  startNew(now: Date): { movedTo: string | null } {
+  startNew(now: Date): { movedTo: string | null; oldMarker: MarkerState } {
     this.close();
     const result = makeNewRecordFile(this.file, this.marker, now);
     this.undecodable = null;
@@ -327,6 +349,16 @@ export class VerificationRecordDb {
     }
     this.db = null;
   }
+}
+
+/** Each check's newest result, in the order the checks first appeared. */
+export function latestPerCheck(
+  rows: readonly VerificationCheckResult[],
+): VerificationCheckResult[] {
+  // A Map keeps each key where it was first set, and `set` replaces the value: the newest wins.
+  const byCheck = new Map<string, VerificationCheckResult>();
+  for (const row of rows) byCheck.set(row.check, row);
+  return [...byCheck.values()];
 }
 
 type Arg = string | number;

@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startNewRecord } from "../src/harden/verification/lesson-import";
+import { VERIFICATION_SCHEMA_VERSION } from "../src/harden/verification/projections";
 import {
   VERIFICATION_RECORD_FILE,
   VERIFICATION_RECORD_MARKER_FILE,
@@ -21,7 +23,7 @@ import {
   VerificationRecordUnavailable,
 } from "../src/harden/verification/record-db";
 import { moveAside } from "../src/harden/verification/record-file";
-import { T0, vHistory, vStarted } from "./support/verification-fixtures";
+import { T0, vHistory, vLesson, vStarted } from "./support/verification-fixtures";
 
 /**
  * Verification phase 1: whose file `<home>/harden-verification.db` is, and what is refused
@@ -167,9 +169,14 @@ describe("opening", () => {
 });
 
 describe("the marker", () => {
-  it("is written before use when a record of ours has none (an interrupted first open)", () => {
+  it("is written before use when a first open stopped before adopting the new file", () => {
     oneRun();
     rmSync(marker());
+    // A first open commits the schema with no id, then adopts: stopped in between, there is
+    // neither an id nor a marker.
+    const raw = new DatabaseSync(file());
+    raw.prepare("DELETE FROM meta WHERE key = 'record_id'").run();
+    raw.close();
     const fresh = new VerificationRecordDb({ home });
     expect(fresh.status().state).toBe("ok");
     expect(existsSync(marker())).toBe(true);
@@ -177,15 +184,19 @@ describe("the marker", () => {
     fresh.close();
   });
 
-  it("that can't be written makes the record unavailable, with nothing written", () => {
+  it("that can't be written makes the record unavailable, with no id written", () => {
     oneRun();
     rmSync(marker());
+    const raw0 = new DatabaseSync(file());
+    raw0.prepare("DELETE FROM meta WHERE key = 'record_id'").run();
+    raw0.close();
     mkdirSync(marker());
     const fresh = new VerificationRecordDb({ home });
     expectUnusable(fresh, "unreadable");
     fresh.close();
     const raw = new DatabaseSync(file(), { readOnly: true });
     expect(raw.prepare("SELECT COUNT(*) AS n FROM records").get()?.n).toBe(1);
+    expect(raw.prepare("SELECT value FROM meta WHERE key = 'record_id'").get()).toBeUndefined();
     raw.close();
   });
 });
@@ -260,6 +271,75 @@ describe("Start a new record", () => {
   });
 });
 
+describe("whose record it is (rule 5)", () => {
+  const now = new Date("2026-12-06T12:00:00.000Z");
+  const markerJson = () => JSON.parse(readFileSync(marker(), "utf8")) as { recordId?: string };
+  const fileId = (path: string) => {
+    const raw = new DatabaseSync(path, { readOnly: true });
+    const id = raw.prepare("SELECT value FROM meta WHERE key = 'record_id'").get()?.value;
+    raw.close();
+    return id === undefined ? null : String(id);
+  };
+  const withLesson = (store: VerificationRecordDb, text: string) => {
+    store.append({ projectId: "p1", at: T0, kind: "lesson.recorded", payload: vLesson({ text }) });
+    store.close();
+  };
+
+  /** A record with the same schema and a lesson in it, made in another home (another id). */
+  const foreignRecord = () => {
+    const other = mkdtempSync(join(tmpdir(), "harden-verification-other-"));
+    const theirs = new VerificationRecordDb({ home: other });
+    withLesson(theirs, "Foreign lesson");
+    return { other, bytes: readFileSync(join(other, VERIFICATION_RECORD_FILE)) };
+  };
+
+  it("names the record's id in the marker and the file", () => {
+    expect(db.status().state).toBe("ok");
+    db.close();
+    expect(markerJson().recordId).toBeTruthy();
+    expect(fileId(file())).toBe(markerJson().recordId);
+  });
+
+  // Every marker × file × location case is in `harden-verification-ownership.test.ts`; these
+  // check what the page is told.
+  it("refuses another home's record when this home has no marker, and imports nothing", () => {
+    const { other, bytes } = foreignRecord();
+    writeFileSync(file(), bytes);
+    const store = new VerificationRecordDb({ home });
+    expectUnusable(store, "foreign");
+    expect(store.status().reason).toContain("doesn't name");
+    expect(existsSync(marker())).toBe(false);
+
+    const result = startNewRecord(store, now);
+    expect(result.importedLessons).toBe(0);
+    expect(result.importProblem).toMatch(/isn't confirmed as this home's/);
+    expect(store.lessons("p1")).toEqual([]);
+    store.close();
+    rmSync(other, { recursive: true, force: true });
+  });
+
+  it("names the marker when it can't be read", () => {
+    withLesson(db, "Our lesson");
+    writeFileSync(marker(), "not a marker");
+    const store = new VerificationRecordDb({ home });
+    expectUnusable(store, "foreign");
+    expect(store.status().reason).toContain("marker can't be read");
+    store.close();
+  });
+
+  it("a new record and its marker share one id, and the next start carries its lessons over", () => {
+    withLesson(db, "Our lesson");
+    const id = markerJson().recordId;
+    const store = new VerificationRecordDb({ home });
+    const result = startNewRecord(store, now);
+    expect(result).toMatchObject({ importedLessons: 1, importProblem: null });
+    expect(store.lessons("p1").map((l) => l.text)).toEqual(["Our lesson"]);
+    store.close();
+    expect(markerJson().recordId).not.toBe(id);
+    expect(fileId(file())).toBe(markerJson().recordId);
+  });
+});
+
 describe("a schema upgrade", () => {
   it("keeps every record and fills the projections from them", () => {
     // A file of an earlier schema: the log and its meta, no projection tables yet.
@@ -286,7 +366,26 @@ describe("a schema upgrade", () => {
     expect(db.projectionRows()).toEqual(live);
     db.close();
     const check = new DatabaseSync(file(), { readOnly: true });
-    expect(check.prepare("SELECT value FROM meta WHERE key = 'schema'").get()?.value).toBe("1");
+    expect(check.prepare("SELECT value FROM meta WHERE key = 'schema'").get()?.value).toBe(
+      String(VERIFICATION_SCHEMA_VERSION),
+    );
     check.close();
+  });
+
+  it("reads a phase 1 file (schema 1) and gives its rows the new fields' defaults", () => {
+    const records = vHistory();
+    for (const r of records) db.append(r);
+    db.close();
+    const raw = new DatabaseSync(file());
+    raw.exec("DROP TABLE findings");
+    raw.prepare("UPDATE meta SET value = '1' WHERE key = 'schema'").run();
+    raw.close();
+
+    const again = new VerificationRecordDb({ home });
+    expect(again.status().state).toBe("ok");
+    expect(again.records()).toHaveLength(records.length);
+    expect(again.runs().every((r) => r.origin === "verification")).toBe(true);
+    expect(again.findings({})).toEqual([]);
+    again.close();
   });
 });

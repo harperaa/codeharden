@@ -1,0 +1,96 @@
+import { VerificationSettingsPatch } from "@codeden/contracts";
+import { Hono } from "hono";
+import { jsonBody } from "../../routes/validate";
+import { isRemoteRequest } from "../../security";
+import type { AppServices } from "../../services/container";
+import { errorMessage, forbidden } from "../../services/errors";
+import { VerificationService } from "./service";
+import { servicesPorts } from "./services-ports";
+
+/** How often active runs take a step and mode projects' open pull requests are looked at. */
+const TICK_MS = 60_000;
+
+const services = new WeakMap<AppServices, VerificationService>();
+const running = new WeakMap<AppServices, { stop(): void }>();
+
+/** The app's verification service, made on first use (its record file opens on first use too). */
+export function verificationOf(s: AppServices): VerificationService {
+  let service = services.get(s);
+  if (!service) {
+    service = new VerificationService(servicesPorts(s), s.paths.home);
+    services.set(s, service);
+  }
+  return service;
+}
+
+/**
+ * Start the service with the Dashboard's routes: upstream's PR events and a tick every minute.
+ * Stopped by `stopHardenVerification` beside `stopHardenDashboard`; no new upstream call site.
+ */
+export function startHardenVerification(s: AppServices): void {
+  if (running.has(s)) return;
+  const service = () => verificationOf(s);
+  const unsubscribe = s.store.subscribe((events) => {
+    for (const e of events) {
+      if (!e.type.startsWith("pr.")) continue;
+      const pr = (e.payload as { pr?: { projectId?: string; number?: number } }).pr;
+      if (pr?.projectId && pr.number)
+        service().onEvent(e.type, { projectId: pr.projectId, number: pr.number });
+    }
+  });
+  const first = setTimeout(() => {
+    void Promise.resolve()
+      .then(() => service().resume())
+      .catch((error: unknown) =>
+        console.warn(`[codeharden] verification: resume: ${errorMessage(error)}`),
+      );
+  }, 5_000);
+  const tick = setInterval(() => {
+    void service()
+      .tick()
+      .catch((error: unknown) => console.warn(`[codeharden] verification: ${errorMessage(error)}`));
+  }, TICK_MS);
+  first.unref?.();
+  tick.unref?.();
+  running.set(s, {
+    stop() {
+      unsubscribe();
+      clearTimeout(first);
+      clearInterval(tick);
+    },
+  });
+}
+
+export function stopHardenVerification(s: AppServices): void {
+  running.get(s)?.stop();
+  running.delete(s);
+  services.get(s)?.db.close();
+}
+
+/**
+ * `/api/harden/dashboard/verification` (design §4, "Routes"): the project's mode for the PM
+ * strip's switch. Changing it is for this computer only, and no MCP tool reaches it.
+ */
+export function verificationRoutes(s: AppServices) {
+  return new Hono()
+    .get("/projects/:id/settings", (c) => c.json(verificationOf(s).modeView(c.req.param("id"))))
+    .patch("/projects/:id/settings", jsonBody(VerificationSettingsPatch), (c) => {
+      if (isRemoteRequest(c)) {
+        throw forbidden(
+          "Verification mode is changed on the computer running the app.",
+          "this_computer_only",
+        );
+      }
+      s.projects.get(c.req.param("id"));
+      return c.json(verificationOf(s).setMode(c.req.param("id"), c.req.valid("json").mode));
+    })
+    .post("/record/start-new", async (c) => {
+      if (isRemoteRequest(c)) {
+        throw forbidden(
+          "A new record is started on the computer running the app.",
+          "this_computer_only",
+        );
+      }
+      return c.json(await verificationOf(s).startNew());
+    });
+}

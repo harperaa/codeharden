@@ -1,0 +1,279 @@
+import type { ChecksState, MergeCheck, VerificationCause } from "@codeden/contracts";
+import { errorMessage } from "../../services/errors";
+import { evaluateChecks } from "../../services/factory/checks";
+import type { ActiveRun } from "./active-run";
+import { computeCi } from "./ci";
+import { causeOf, outcomeOf, withSkippedAudit } from "./outcome";
+import type { PrRead, VerificationPorts } from "./ports";
+import { REVIEW_NUDGE } from "./prompts";
+import type { Recorder } from "./recorder";
+import { briefOutsideReviewer, startReviewer } from "./reviewer-start";
+import { failedAndFixed, type RunEnd } from "./run-end";
+
+/**
+ * One step of a run on its head (`docs/codeharden-verification-design.md` §3.1, "What one run
+ * does"): stage 0 before any model call, then CI, the audit and one reviewer side by side, the
+ * factory's `evaluateChecks`, and the run's end (passed, failed with a fix round, a person).
+ * Every run is full: nothing is reused before phase 4.
+ */
+export class RunDriver {
+  constructor(
+    private readonly ports: VerificationPorts,
+    private readonly recorder: Recorder,
+    private readonly end: RunEnd,
+    /** The pull request's head moved: the service decides whether the new head gets a run. */
+    private readonly headMoved: (projectId: string, number: number) => void,
+  ) {}
+
+  async step(a: ActiveRun): Promise<void> {
+    if (a.busy || a.ended) return;
+    a.busy = true;
+    try {
+      await this.advance(a);
+      a.errors = 0;
+    } catch (error) {
+      a.errors += 1;
+      this.ports.log(`verification: #${a.run.prNumber}: ${errorMessage(error)}`);
+      // Three failed passes end the run `error`; its status stays pending, never success.
+      if (a.errors >= 3) await this.end.finish(a, "error", errorMessage(error), []);
+    } finally {
+      a.busy = false;
+    }
+  }
+
+  private async advance(a: ActiveRun): Promise<void> {
+    const { run } = a;
+    const gh = this.ports.github;
+    const read = await gh.read(run.projectId, run.prNumber);
+    if (read.state !== "open") return this.end.closed(a, read.state === "merged");
+    if (read.headSha !== run.headSha) {
+      await this.end.finish(a, "superseded", "a new head was pushed", []);
+      this.headMoved(run.projectId, run.prNumber);
+      return;
+    }
+    // Retargeted without a push: everything judged against the old base (the diff, stage 0, the
+    // review) is dropped and judged again against the branch it targets now.
+    if (a.pr && read.baseBranch !== a.baseBranch) await this.rebased(a, read.baseBranch);
+    a.baseBranch = read.baseBranch;
+    if (!a.pr) {
+      const pr = await gh.details(run.projectId, run.prNumber);
+      if (a.ended) return;
+      // Details of a newer head aren't this run's; the next step sees the push.
+      if (pr.headSha !== run.headSha) return;
+      a.pr = pr;
+    }
+    const nowMs = this.ports.now().getTime();
+    const tuning = this.ports.tuning(run.projectId);
+    const evaluate = (
+      checks: ChecksState,
+      failed: string[],
+      evidence: { screenshots: boolean; testOutput: boolean } | null,
+    ) =>
+      evaluateChecks({
+        pr: { ...(a.pr as NonNullable<ActiveRun["pr"]>), checks, failedChecks: failed },
+        issueTitle: null,
+        review: a.verdict,
+        approvedHead: a.verdict ? run.headSha : null,
+        reviewer: run.reviewerUsed?.provider ?? null,
+        // Null, so a docs-only change is reviewed too: nothing the factory checks is skipped.
+        type: null,
+        evidence: evidence ? evidence.screenshots : null,
+        testOutput: evidence ? evidence.testOutput : null,
+        audit: a.audit,
+        auditConfigured: tuning.auditCommand !== null,
+        ciTimedOut: nowMs - a.firstSeenMs >= this.ports.ciGraceMs,
+        limits: a.project.factoryLimits,
+        tuning,
+        largeChange: null,
+        revert: false,
+        areas: this.ports.areas(run.projectId),
+        now: this.ports.now().toISOString(),
+      });
+
+    // Stage 0: protected paths and size stop the run before any model call.
+    if (!a.stage0Done) {
+      const first = evaluate("pending", [], null).checks;
+      const stops = first.filter(
+        (c) => (c.name === "protected_paths" || c.name === "size") && c.state === "fail",
+      );
+      if (stops.length > 0) {
+        for (const c of first.filter((c) => c.name === "protected_paths" || c.name === "size")) {
+          this.record(a, c, []);
+        }
+        const why = stops.map((c) => c.detail ?? c.name).join("; ");
+        return this.end.finish(a, "needs_person", why, first);
+      }
+      a.stage0Done = true;
+    }
+
+    await this.reviewer(a, read, nowMs);
+    if (a.ended) return;
+    this.audit(a, tuning.auditCommand);
+
+    const head = await gh.headChecks(run.projectId, run.headSha);
+    const ci = computeCi({
+      ...head,
+      listed: a.settings.ciChecks?.names ?? null,
+      listedSource: a.settings.ciChecks?.source ?? null,
+      firstSeenMs: a.firstSeenMs,
+      nowMs,
+      graceMs: this.ports.ciGraceMs,
+      pendingMinutes: a.settings.ciPendingMinutes,
+    });
+    const evidence = await gh.evidence(run.projectId, run.prNumber);
+    // Superseded or let go while GitHub answered: nothing more of this run is recorded or sent.
+    if (a.ended) return;
+    let { checks } = evaluate(ci.state, ci.failed, evidence);
+    if (a.auditSkipped) ({ checks } = withSkippedAudit(checks, a.verdict, a.auditSkipped));
+    checks = checks.map((c): MergeCheck => {
+      if (c.name === "ci" && c.state === "pending" && ci.pendingWhy) {
+        return ci.person
+          ? { ...c, state: "fail", escalate: true, detail: ci.person.detail }
+          : { ...c, detail: ci.pendingWhy };
+      }
+      if (c.name === "review" && a.reviewPerson && !a.verdict) {
+        return { ...c, state: "fail", escalate: true, detail: a.reviewPerson.detail };
+      }
+      return c;
+    });
+    for (const c of checks) this.record(a, c, ci.failed, ci.person?.cause);
+    const outcome = outcomeOf(checks);
+    if (outcome === "escalate") {
+      const why = checks.filter((c) => c.escalate).map((c) => `${c.name}: ${c.detail ?? ""}`);
+      return this.end.finish(a, "needs_person", why.join("; "), checks);
+    }
+    if (outcome === "pass") return this.end.finish(a, "passed", null, checks);
+    if (outcome === "pending") return;
+    // A failure while the review still runs waits for the verdict (up to `waitForReviewMinutes`),
+    // so one round carries CI's failures and the review's findings together.
+    const reviewOpen = !a.verdict && !a.reviewPerson;
+    a.failSinceMs ??= nowMs;
+    if (reviewOpen && nowMs - a.failSinceMs < a.settings.waitForReviewMinutes * 60_000) return;
+    return failedAndFixed(this.end, a, checks, ci.failed);
+  }
+
+  /**
+   * Record a check once it is decided (pass, fail or skipped), and again whenever its result
+   * changes (CI that passed, then failed); an unchanged result isn't recorded twice. It counts as
+   * recorded only once its record was written, so a refused write is tried again next step.
+   */
+  private record(
+    a: ActiveRun,
+    c: MergeCheck,
+    failedCi: readonly string[],
+    ciPersonCause?: VerificationCause,
+  ): void {
+    // The review is decided by a verdict or a person, never by a check that is still waiting.
+    if (a.ended || c.state === "pending" || a.recorded.get(c.name) === c.state) return;
+    const reviewer = a.run.reviewerUsed;
+    const byModel = c.name === "review" || c.name === "tests";
+    const cause =
+      c.name === "ci" && c.escalate && ciPersonCause
+        ? ciPersonCause
+        : c.name === "review" && c.escalate && a.reviewPerson
+          ? a.reviewPerson.cause
+          : causeOf(c, { review: a.verdict, failedCi, ciCauseNames: a.settings.ciCauseNames });
+    this.recorder.check(a.run, c, {
+      cause,
+      startedAt: a.run.startedAt,
+      auditSkipped: a.auditSkipped,
+      costUsd:
+        c.name === "review" && a.reviewer ? this.ports.sessions.cost([a.reviewer.sessionId]) : null,
+      actor:
+        byModel && reviewer && a.verdict
+          ? {
+              kind: "model",
+              provider: reviewer.provider,
+              ...(reviewer.model ? { model: reviewer.model } : {}),
+              ...(a.reviewer ? { sessionId: a.reviewer.sessionId } : {}),
+              crossProvider: reviewer.provider !== a.owner?.provider,
+            }
+          : { kind: c.name === "ci" ? "ci" : c.escalate && byModel ? "person" : "code" },
+    });
+    a.recorded.set(c.name, c.state);
+  }
+
+  /** Start the reviewer, send an outside reviewer its brief once its place is a sandbox, and handle a stall. */
+  private async reviewer(a: ActiveRun, read: PrRead, nowMs: number): Promise<void> {
+    const sessions = this.ports.sessions;
+    if (a.verdict || a.reviewPerson) return;
+    if (!a.reviewer) return startReviewer(this.ports, a, read);
+    const r = a.reviewer;
+    if (!r.briefSent) return briefOutsideReviewer(this.ports, a, r, nowMs);
+    if (!sessions.idle(r.sessionId)) {
+      r.idleSinceMs = null;
+      return;
+    }
+    r.idleSinceMs ??= nowMs;
+    if (nowMs - r.idleSinceMs < a.settings.stallMinutes * 60_000) return;
+    if (!r.nudged) {
+      await sessions.message(r.sessionId, REVIEW_NUDGE);
+      r.nudged = true;
+      r.idleSinceMs = null;
+      return;
+    }
+    await sessions.stop(r.sessionId);
+    a.stalls += 1;
+    a.reviewer = null;
+    if (a.stalls >= 2) {
+      a.reviewPerson = {
+        cause: "reviewer_stalled",
+        detail: "Two reviewers stopped without a verdict: a person reviews it",
+      };
+    }
+  }
+
+  /**
+   * The pull request now targets `base`: its details, stage 0, the verdict and its findings were
+   * for the old comparison. They are dropped, the reviewer is stopped (a late verdict is then
+   * refused: it isn't the run's reviewer), and the next pass reads, checks and reviews again.
+   * The audit stays: it judged the head's own commit, which didn't change.
+   */
+  private async rebased(a: ActiveRun, base: string): Promise<void> {
+    this.ports.log(
+      `verification: #${a.run.prNumber} now targets ${base}: its checks and review start again`,
+    );
+    const r = a.reviewer;
+    a.reviewer = null;
+    a.pr = null;
+    a.stage0Done = false;
+    a.verdict = null;
+    a.findings = [];
+    a.reviewPerson = null;
+    a.stalls = 0;
+    a.failSinceMs = null;
+    if (r) {
+      await this.ports.sessions
+        .stop(r.sessionId)
+        .catch((error: unknown) =>
+          this.ports.log(`verification: stop the reviewer: ${errorMessage(error)}`),
+        );
+    }
+  }
+
+  /**
+   * The audit, on exactly the run's head in a checkout made for it (never a session's working
+   * tree, whose uncommitted changes aren't the head's); skipped with the reason when that
+   * checkout can't be made, and always for an outside pull request (nothing of it runs here).
+   */
+  private audit(a: ActiveRun, command: string | null): void {
+    if (!command || a.audit || a.auditRunning || a.auditSkipped) return;
+    if (a.outside) {
+      a.auditSkipped = "an outside pull request: its dependencies aren't installed here";
+      return;
+    }
+    a.auditRunning = true;
+    void this.ports
+      .auditHead(command, a.run.projectId, a.run.headSha)
+      .then((result) => {
+        if ("skipped" in result) a.auditSkipped = result.skipped;
+        else a.audit = result;
+      })
+      .catch((error: unknown) => {
+        a.audit = { ok: false, detail: errorMessage(error) };
+      })
+      .finally(() => {
+        a.auditRunning = false;
+      });
+  }
+}

@@ -6,6 +6,7 @@ import type { VerificationRecordInput } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ProjectionConflict } from "../src/harden/verification/projections";
 import {
+  latestPerCheck,
   VERIFICATION_RECORD_FILE,
   VerificationRecordDb,
   VerificationRecordUnavailable,
@@ -185,6 +186,23 @@ describe("records must be consistent", () => {
     });
     db.append({ projectId: "p1", at: at(2), kind: "check.finished", payload: vCheck() });
     expect(db.checks({ runId: "run-1" })).toHaveLength(1);
+  });
+
+  it("takes a check's current result by recorded order, even when the clock moved back", () => {
+    // run-1 is started by this block's `beforeEach`.
+    const result = (id: string, state: "pass" | "fail", minutes: number) =>
+      db.append({
+        projectId: "p1",
+        at: at(minutes),
+        kind: "check.finished",
+        payload: vCheck({ id, state, finishedAt: at(minutes) }),
+      });
+    result("check-pass", "pass", 10);
+    result("check-fail", "fail", 5);
+    const current = () => latestPerCheck(db.checks({ runId: "run-1" }));
+    expect(current().map((c) => [c.id, c.state])).toEqual([["check-fail", "fail"]]);
+    db.rebuild();
+    expect(current().map((c) => [c.id, c.state])).toEqual([["check-fail", "fail"]]);
   });
 
   it("fix rounds belong to an existing run of the same pull request and project", () => {

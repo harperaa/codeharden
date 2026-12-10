@@ -1,0 +1,324 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+  cleanLessons,
+  lessonKey,
+  type MergeCheck,
+  type VerificationActor,
+  type VerificationCause,
+  type VerificationCheckResult,
+  type VerificationFixRound,
+  type VerificationReviewSubmission,
+  type VerificationRun,
+  type VerificationRunFinished,
+  type VerificationStage,
+} from "@codeden/contracts";
+import type { VerificationRecordDb } from "./record-db";
+
+/**
+ * Appends verification's facts (`docs/codeharden-verification-design.md` §3.3, "Recorded from
+ * the first run"): runs, checks, fix rounds, the reviewer's findings and lessons, overrides and
+ * escapes. Lessons are recorded `listed` and reach no brief in phase 2.
+ */
+
+const STAGE: Record<MergeCheck["name"], VerificationStage> = {
+  protected_paths: 0,
+  size: 0,
+  test_results: 0,
+  ui_evidence: 0,
+  ci: 1,
+  security: 1,
+  review: 2,
+  tests: 2,
+};
+
+/** The version of each check's logic as verification runs it; raised when it changes. */
+export const CHECK_VERSION = 1;
+
+const short = (text: string | null, max = 500) => (text ?? "").slice(0, max);
+
+export class Recorder {
+  constructor(
+    private readonly db: VerificationRecordDb,
+    private readonly now: () => Date,
+  ) {}
+
+  private at(): string {
+    return this.now().toISOString();
+  }
+
+  startRun(
+    run: Omit<VerificationRun, "state" | "finishedAt" | "startedAt" | "id">,
+  ): VerificationRun {
+    const started = {
+      ...run,
+      id: randomUUID(),
+      state: "running" as const,
+      startedAt: this.at(),
+      finishedAt: null,
+    };
+    this.db.append({
+      projectId: run.projectId,
+      at: started.startedAt,
+      kind: "run.started",
+      payload: started,
+    });
+    return started;
+  }
+
+  finishRun(
+    run: VerificationRun,
+    state: VerificationRunFinished["state"],
+  ): VerificationRunFinished {
+    const finished = { ...run, state, finishedAt: this.at() };
+    this.db.append({
+      projectId: run.projectId,
+      at: finished.finishedAt,
+      kind: "run.finished",
+      payload: finished,
+    });
+    return finished;
+  }
+
+  check(
+    run: VerificationRun,
+    c: MergeCheck,
+    extra: {
+      cause: VerificationCause | null;
+      actor: VerificationActor;
+      startedAt: string;
+      costUsd?: number | null;
+      auditSkipped?: string | null;
+      escalate?: boolean;
+    },
+  ): VerificationCheckResult {
+    const finishedAt = this.at();
+    const result: VerificationCheckResult = {
+      id: randomUUID(),
+      runId: run.id,
+      projectId: run.projectId,
+      prNumber: run.prNumber,
+      headSha: run.headSha,
+      check: c.name,
+      stage: STAGE[c.name],
+      state: c.state,
+      escalate: extra.escalate ?? c.escalate,
+      detail: short(c.detail),
+      cause: extra.cause,
+      startedAt: extra.startedAt,
+      finishedAt,
+      durationMs: Math.max(0, Date.parse(finishedAt) - Date.parse(extra.startedAt)),
+      costUsd: extra.costUsd ?? null,
+      tokens: null,
+      inputKey: "",
+      checkVersion: CHECK_VERSION,
+      reused: null,
+      flaky: false,
+      flakyItems: [],
+      auditSkipped: c.name === "security" ? (extra.auditSkipped ?? null) : null,
+      actor: extra.actor,
+    };
+    this.db.append({
+      projectId: run.projectId,
+      at: finishedAt,
+      kind: "check.finished",
+      payload: result,
+    });
+    return result;
+  }
+
+  fixStarted(
+    run: VerificationRun,
+    round: number,
+    failures: VerificationFixRound["failures"],
+    fixer: VerificationFixRound["fixer"],
+  ): VerificationFixRound {
+    const fix: VerificationFixRound = {
+      id: randomUUID(),
+      runId: run.id,
+      origin: "verification",
+      prNumber: run.prNumber,
+      round,
+      kind: "fix",
+      failures,
+      fixer,
+      startedAt: this.at(),
+      finishedAt: null,
+      outcome: null,
+      newHead: null,
+      turnedGreen: [],
+      costUsd: null,
+    };
+    this.db.append({
+      projectId: run.projectId,
+      at: fix.startedAt,
+      kind: "fix.started",
+      payload: fix,
+    });
+    return fix;
+  }
+
+  fixFinished(
+    projectId: string,
+    fix: VerificationFixRound,
+    end: Pick<VerificationFixRound, "outcome" | "newHead" | "turnedGreen" | "costUsd">,
+  ): VerificationFixRound {
+    const done = { ...fix, ...end, finishedAt: this.at() };
+    this.db.append({ projectId, at: done.finishedAt, kind: "fix.finished", payload: done });
+    return done;
+  }
+
+  /** The reviewer's findings, one `finding.recorded` each. */
+  findings(run: VerificationRun, findings: VerificationReviewSubmission["findings"]): void {
+    for (const f of findings) {
+      this.db.append({
+        projectId: run.projectId,
+        at: this.at(),
+        kind: "finding.recorded",
+        payload: {
+          id: randomUUID(),
+          projectId: run.projectId,
+          origin: "verification",
+          prNumber: run.prNumber,
+          runId: run.id,
+          headSha: run.headSha,
+          source: "reviewer",
+          tool: null,
+          ruleId: null,
+          severity: null,
+          cause: f.cause,
+          path: f.path ?? null,
+          lines: null,
+          text: short(f.text),
+          url: null,
+          state: "open",
+          at: this.at(),
+        },
+      });
+    }
+  }
+
+  /**
+   * The reviewer's lessons, cleaned as the factory's are, each `listed` (no brief in phase 2);
+   * a lesson the project already has is seen again (`times`), never recorded twice.
+   */
+  lessons(
+    run: VerificationRun,
+    lessons: VerificationReviewSubmission["lessons"],
+    area: string | null,
+    reviewerProvider: string | null,
+  ): number {
+    // Cleaned together (duplicates, secrets, the cap), each keeping the cause it came with.
+    const kept = new Set(cleanLessons(lessons.map((l) => l.text)));
+    const texts = lessons.flatMap((l) => {
+      const text = cleanLessons([l.text])[0];
+      return text && kept.delete(text) ? [{ text, cause: l.cause }] : [];
+    });
+    const known = new Map(this.db.lessons(run.projectId).map((l) => [l.key, l]));
+    let recorded = 0;
+    for (const { text, cause } of texts) {
+      const key = lessonKey(text);
+      const seen = known.get(key);
+      const at = this.at();
+      if (seen) {
+        this.db.append({
+          projectId: run.projectId,
+          at,
+          kind: "lesson.changed",
+          payload: { ...seen, times: seen.times + 1, lastSeenAt: at, changedAt: at },
+        });
+        continue;
+      }
+      this.db.append({
+        projectId: run.projectId,
+        at,
+        kind: "lesson.recorded",
+        payload: {
+          id: createHash("sha256").update(`${run.projectId}\n${key}`).digest("hex").slice(0, 32),
+          projectId: run.projectId,
+          origin: "verification",
+          text,
+          key,
+          cause,
+          area,
+          runId: run.id,
+          prNumber: run.prNumber,
+          reviewerProvider,
+          times: 1,
+          state: "listed",
+          createdAt: at,
+          lastSeenAt: at,
+          changedAt: null,
+          replacedBy: null,
+          importedFrom: null,
+        },
+      });
+      recorded += 1;
+    }
+    return recorded;
+  }
+
+  override(
+    run: Pick<VerificationRun, "projectId" | "prNumber" | "headSha">,
+    kind: "merged_unverified",
+    checks: MergeCheck["name"][],
+    reason: string,
+  ): void {
+    this.db.append({
+      projectId: run.projectId,
+      at: this.at(),
+      kind: "override.recorded",
+      payload: {
+        id: randomUUID(),
+        projectId: run.projectId,
+        origin: "verification",
+        prNumber: run.prNumber,
+        headSha: run.headSha,
+        kind,
+        checks,
+        reason: short(reason),
+        at: this.at(),
+      },
+    });
+  }
+
+  escape(
+    projectId: string,
+    prNumber: number,
+    mergeSha: string,
+    revertPr: number,
+    note: string,
+  ): void {
+    this.db.append({
+      projectId,
+      at: this.at(),
+      kind: "escape.recorded",
+      payload: {
+        id: randomUUID(),
+        projectId,
+        origin: "verification",
+        prNumber,
+        mergeSha,
+        source: "revert",
+        ref: revertPr,
+        shouldHaveCaught: "unknown",
+        cause: "other",
+        note: short(note),
+        at: this.at(),
+      },
+    });
+  }
+}
+
+/** The longest common folder of the paths (at most three levels); null when they share none. */
+export function areaOf(paths: readonly string[]): string | null {
+  const folders = paths.map((p) => p.split("/").slice(0, -1));
+  if (folders.length === 0) return null;
+  const first = folders[0] as string[];
+  const common: string[] = [];
+  for (let i = 0; i < Math.min(3, first.length); i++) {
+    if (folders.every((f) => f[i] === first[i])) common.push(first[i] as string);
+    else break;
+  }
+  // A leading "/" leaves an empty first folder: paths that share only the root share no area.
+  return common.join("/") || null;
+}

@@ -13,6 +13,7 @@ import { checkSignIn, inspectGit } from "./checks";
 import { hardenGitChanges, hardenGitWip, hardenHandoffPush } from "./handoff-git";
 import { applyInstallScriptEnv, applyInstallScripts, INSTALL_SCRIPT_ENV } from "./install-scripts";
 import { hardenPush } from "./push";
+import { hardenFetchPr } from "./verify-fetch";
 
 /**
  * What a runner in a sandbox keeps for its sessions (`docs/codeharden-cloud-sandboxes.md` §9.2,
@@ -122,6 +123,7 @@ type HardenSandboxCommand = RunnerCommandOf<
   | "harden.git.changes"
   | "harden.git.wip"
   | "harden.git.handoffPush"
+  | "harden.git.fetchPr"
 >;
 
 /** The fork's sandbox commands (one `case` group in `commands.ts`). */
@@ -173,6 +175,15 @@ export async function executeHardenSandbox(
         );
       }
       return hardenHandoffPush(command);
+    // Verification's outside reviewer of a fork's pull request: a sandbox's runner only.
+    case "harden.git.fetchPr":
+      if (!state.userHome) {
+        throw new CommandError(
+          "not_allowed",
+          "A fork's pull request head is fetched only in a sandbox's clone",
+        );
+      }
+      return hardenFetchPr(command);
   }
 }
 

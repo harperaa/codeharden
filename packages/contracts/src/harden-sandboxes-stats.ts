@@ -7,6 +7,10 @@ import {
   HardenSandboxRunnerCommandResults,
   HardenSandboxRunnerCommands,
 } from "./harden-sandboxes-sign-in";
+import {
+  HardenVerificationRunnerCommandResults,
+  HardenVerificationRunnerCommands,
+} from "./harden-verification-fetch";
 
 /**
  * Live CPU, memory and disk of a sandbox's runner (`docs/codeharden-cloud-sandboxes.md` §10.2):
@@ -41,7 +45,9 @@ export type RunnerStats = z.infer<typeof RunnerStats>;
  * `runner/commands.ts`): `harden.stats` reads the runner's own figures and nothing else, and
  * `harden.preview.*` runs a session's dev preview in its sandbox (`harden-preview.ts`), and
  * `harden.gate.*` puts the token gate of a public link in front of it (`harden-public-link.ts`),
- * and `harden.git.changes`/`harden.git.wip` list and commit a handoff's work (`harden-handoff.ts`).
+ * and `harden.git.changes`/`harden.git.wip` list and commit a handoff's work (`harden-handoff.ts`),
+ * and `harden.git.fetchPr` puts a fork's pull request head under an outside reviewer
+ * (`harden-verification-fetch.ts`).
  */
 export const HardenRunnerCommands = [
   z.object({ name: z.literal("harden.stats") }),
@@ -49,6 +55,7 @@ export const HardenRunnerCommands = [
   ...HardenGateRunnerCommands,
   ...HardenSandboxRunnerCommands,
   ...HardenHandoffRunnerCommands,
+  ...HardenVerificationRunnerCommands,
 ] as const;
 
 /** Their results, spread into upstream's `RunnerCommandResults`. */
@@ -58,6 +65,7 @@ export const HardenRunnerCommandResults = {
   ...HardenGateRunnerCommandResults,
   ...HardenSandboxRunnerCommandResults,
   ...HardenHandoffRunnerCommandResults,
+  ...HardenVerificationRunnerCommandResults,
 } as const;
 
 /**

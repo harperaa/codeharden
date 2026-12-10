@@ -316,6 +316,7 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
     case "harden.git.changes":
     case "harden.git.wip":
     case "harden.git.handoffPush":
+    case "harden.git.fetchPr":
       return executeHardenSandbox(core, command);
 
     default: {

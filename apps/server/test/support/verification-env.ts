@@ -1,0 +1,297 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  FactoryTuning,
+  type MergeCheck,
+  type Session,
+  type VerificationReviewSubmission,
+} from "@codeden/contracts";
+import type { HeadChecks } from "../../src/harden/verification/ci";
+import type {
+  MergedPr,
+  PrRead,
+  StartSpec,
+  VerificationPorts,
+} from "../../src/harden/verification/ports";
+import { VerificationService } from "../../src/harden/verification/service";
+import type { Commenter } from "../../src/services/factory/github-port";
+import { project } from "./dashboard-env";
+
+/**
+ * A verification service over real SQLite in a temp home and scripted ports: one GitHub project
+ * `p1` (`acme/p1`, a software factory), pull request #7 opened by the session `owner`, CI that
+ * passes, and sessions that only record what was asked of them. Tests change `state` and call
+ * `settle()` to let the run take its steps.
+ */
+
+export const SHA_A = "a".repeat(40);
+export const SHA_B = "b".repeat(40);
+export const T0_MS = Date.parse("2026-12-01T10:00:00.000Z");
+
+export interface VPr extends PrRead {
+  body: string;
+  files: string[];
+}
+
+export const passing = (): HeadChecks => ({
+  runs: [{ name: "test", status: "completed", conclusion: "success", app: "github-actions" }],
+  statuses: [],
+});
+export const failing = (): HeadChecks => ({
+  runs: [{ name: "test", status: "completed", conclusion: "failure", app: "github-actions" }],
+  statuses: [],
+});
+
+export const APPROVE: VerificationReviewSubmission = {
+  verdict: "approve",
+  summary: "Looks right",
+  criteria: [],
+  vision: { aligned: true },
+  tests: { adequate: true },
+  security: { concerns: [] },
+  lessons: [],
+  findings: [],
+} as unknown as VerificationReviewSubmission;
+
+export const CHANGES: VerificationReviewSubmission = {
+  ...APPROVE,
+  verdict: "request_changes",
+  summary: "Off by one",
+  findings: [{ cause: "defect", path: "src/a.ts", text: "The loop stops one short" }],
+} as VerificationReviewSubmission;
+
+export function createVerificationEnv() {
+  const home = mkdtempSync(join(tmpdir(), "harden-verification-svc-"));
+  const state = {
+    nowMs: T0_MS,
+    project: project("p1", { autonomyMode: "software_factory" }),
+    pr: {
+      number: 7,
+      state: "open",
+      draft: false,
+      baseBranch: "main",
+      headBranch: "codeden/feature",
+      headSha: SHA_A,
+      headRepo: "acme/p1",
+      author: "me",
+      title: "Add a feature",
+      labels: [],
+      quarantine: null,
+      body: "Does it.\n\n## Test results\n\nall pass",
+      files: ["src/a.ts", "src/a.test.ts"],
+    } as VPr,
+    checks: new Map<string, HeadChecks>(),
+    posted: [] as Array<{ sha: string; state: string; description: string }>,
+    sessions: new Map<string, Session>(),
+    started: [] as StartSpec[],
+    messages: [] as Array<{ sessionId: string; text: string }>,
+    stopped: [] as string[],
+    inbox: [] as Array<{ id: string; title: string; body: string }>,
+    pm: [] as Array<{ text: string; sessionId?: string }>,
+    busy: new Set<string>(),
+    place: new Map<string, "sandbox" | "local" | "unknown">(),
+    sandbox: null as string | null,
+    factoryItem: null as { title: string; stage: string; checks: MergeCheck[] } | null,
+    commenters: [] as Commenter[],
+    merged: new Map<number, MergedPr>(),
+    tuning: FactoryTuning.parse({}),
+    linked: true,
+    /** Session starts fail (the app stopping before a reviewer exists). */
+    failStart: false,
+    /** Heads the audit ran on, and why it was skipped when set. */
+    audits: [] as string[],
+    auditSkip: null as string | null,
+    /** A session's branch tip by id; otherwise the pull request's head. */
+    tips: new Map<string, string | null>(),
+    /** Status writes GitHub refuses while true. */
+    failStatus: false,
+    /** Reads of the pull request fail while true. */
+    failRead: false,
+    /** The next session start waits for this before it returns. */
+    holdStart: null as Promise<void> | null,
+    /** The review provider the scripted choice gives; null: none is available. */
+    reviewerProvider: "codex" as string | null,
+    /** Calls to `details` (each admission reads it once). */
+    detailsCalls: 0,
+    /** The head `details` describes; defaults to the pull request's. */
+    detailsHead: null as string | null,
+    /** What `refs/pull/<n>/head` reads as in a sandbox clone; defaults to the pull request's head. */
+    prRef: null as string | null,
+    /** `fetchPrHead` calls: the session and the head it was asked for. */
+    fetches: [] as Array<{ sessionId: string; number: number; sha: string }>,
+    /** Messages to sessions are refused while true. */
+    failMessage: false,
+  };
+  const owner = {
+    id: "owner",
+    projectId: "p1",
+    provider: "fake",
+    model: null,
+    startedBy: { kind: "user" },
+    workKey: "issue:7",
+    worktreePath: "/tmp/p1-wt",
+    branch: "codeden/feature",
+    autonomy: "auto",
+  } as unknown as Session;
+  state.sessions.set(owner.id, owner);
+
+  const ports: VerificationPorts = {
+    now: () => new Date(state.nowMs),
+    projects: () => [state.project],
+    ciGraceMs: 5 * 60_000,
+    tuning: () => state.tuning,
+    areas: () => ({ globs: [], topics: [] }),
+    auditHead: async (_command, _projectId, sha) => {
+      state.audits.push(sha);
+      return state.auditSkip ? { skipped: state.auditSkip } : { ok: true, detail: "clean" };
+    },
+    log: () => undefined,
+    factoryItem: () => state.factoryItem,
+    inbox: (item) => {
+      state.inbox.push(item);
+    },
+    tellPm: async (_projectId, text, sessionId) => {
+      state.pm.push({ text, sessionId });
+    },
+    github: {
+      isGithubProject: () => true,
+      repo: () => ({ fullName: "acme/p1", defaultBranch: "main" }),
+      viewerLogin: async () => "me",
+      read: async () => {
+        if (state.failRead) throw new Error("GitHub is down");
+        return { ...state.pr };
+      },
+      details: async () => {
+        state.detailsCalls += 1;
+        return {
+          ref: { projectId: "p1", number: 7 } as never,
+          title: state.pr.title,
+          body: state.pr.body,
+          headSha: state.detailsHead ?? state.pr.headSha,
+          headBranch: state.pr.headBranch,
+          checks: "pending",
+          failedChecks: [],
+          mergeable: "mergeable",
+          additions: 10,
+          deletions: 2,
+          files: state.pr.files,
+          addedFiles: [],
+        };
+      },
+      evidence: async () => ({ screenshots: false, testOutput: false }),
+      headChecks: async (_p, sha) => state.checks.get(sha) ?? passing(),
+      postStatus: async (_p, sha, s, description) => {
+        if (state.failStatus) throw new Error("GitHub is down");
+        state.posted.push({ sha, state: s, description });
+      },
+      mergedHeads: async () => [passing()],
+      commenters: async () => state.commenters,
+      openPrs: () =>
+        state.pr.state === "open"
+          ? [{ number: 7, headSha: state.pr.headSha, sessionId: "owner" }]
+          : [],
+      mergedPr: async (_p, number) => state.merged.get(number) ?? null,
+    },
+    sessions: {
+      get: (id) => state.sessions.get(id) ?? null,
+      byWorkKey: (_p, key) => [...state.sessions.values()].find((s) => s.workKey === key) ?? null,
+      linked: () => (state.linked ? owner : null),
+      branchTip: async (session) =>
+        state.tips.has(session.id) ? (state.tips.get(session.id) ?? null) : state.pr.headSha,
+      fetchPrHead: async (session, number, sha) => {
+        state.fetches.push({ sessionId: session.id, number, sha });
+        const commit = state.prRef ?? state.pr.headSha;
+        if (commit !== sha) return { commit, checkedOut: false, detail: "another head" };
+        // The reviewer's branch now points at the fetched head.
+        state.tips.set(session.id, sha);
+        return { commit, checkedOut: true, detail: null };
+      },
+      isAncestor: async () => false,
+      place: (id) => state.place.get(id) ?? "unknown",
+      sandboxFor: () => state.sandbox,
+      reviewer: () =>
+        state.reviewerProvider
+          ? { provider: state.reviewerProvider, model: null, crossProvider: true }
+          : { wait: "no review provider is available" },
+      start: async (spec) => {
+        if (state.failStart) throw new Error("stopping");
+        const hold = state.holdStart;
+        if (hold) {
+          state.holdStart = null;
+          await hold;
+        }
+        state.started.push(spec);
+        const id = `${spec.kind}-${state.started.length}`;
+        const prefix = spec.kind === "review" ? "harden:verify:review:" : "harden:verify:fix:";
+        state.sessions.set(id, {
+          id,
+          projectId: spec.projectId,
+          provider: spec.provider,
+          model: spec.model,
+          startedBy: { kind: "pm", id: "harden-verification" },
+          workKey: `${prefix}${spec.runId}`,
+          autonomy: spec.sandbox ? "read_only" : "auto",
+          cwd: `/ws/${id}`,
+          branch: `codeden/verify-${id}`,
+        } as unknown as Session);
+        // A new session is at work on its brief until a test says it went idle.
+        state.busy.add(id);
+        return id;
+      },
+      message: async (sessionId, text) => {
+        if (state.failMessage) throw new Error("the session refused the message");
+        state.messages.push({ sessionId, text });
+      },
+      stop: async (sessionId) => {
+        state.stopped.push(sessionId);
+      },
+      idle: (id) => !state.busy.has(id),
+      usable: (id) => state.sessions.has(id) && !state.stopped.includes(id),
+      cost: () => null,
+    },
+  };
+
+  let service = new VerificationService(ports, home);
+  const flush = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  return {
+    home,
+    state,
+    owner,
+    ports,
+    get service() {
+      return service;
+    },
+    /** Let started steps finish, take one tick, and let that finish. */
+    async settle(ticks = 1) {
+      await flush();
+      for (let i = 0; i < ticks; i++) {
+        await service.tick();
+        await flush();
+      }
+    },
+    minutes(n: number) {
+      state.nowMs += n * 60_000;
+    },
+    /** The run's reviewer session id (the newest review session). */
+    reviewer(): string {
+      const spec = [...state.started].reverse().find((s) => s.kind === "review");
+      if (!spec) throw new Error("no reviewer started");
+      return `review-${state.started.lastIndexOf(spec) + 1}`;
+    },
+    /** A fresh service over the same home and ports (a restart). */
+    restart() {
+      service.db.close();
+      service = new VerificationService(ports, home);
+      return service;
+    },
+    close() {
+      service.db.close();
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+
+export type VerificationEnv = ReturnType<typeof createVerificationEnv>;
