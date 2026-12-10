@@ -21,23 +21,27 @@
  *   (`\"` doesn't close it); outside quotes a backslash escapes the next character (`\"` opens
  *   nothing). `$'…'` and `$"…"` are other quoting and aren't read.
  * - PowerShell: `'…'` is literal but for `''`, a literal quote; in `"…"` `""` is a literal quote
- *   and the backtick escapes, while `\` escapes nothing, so `"a\" (rm x) "` runs `rm`. The
- *   typographic quotes `‘’‚‛` and `“”„` are quotes too.
+ *   and the backtick escapes, while `\` escapes nothing. The typographic quotes `‘’‚‛` and `“”„`
+ *   are quotes too, and a carriage return on its own ends a command. It hands a `.cmd` or `.bat`
+ *   program its arguments through cmd, quoted only where they hold whitespace.
  * - cmd: only `"` quotes, and `'` is an ordinary character; outside quotes `^` escapes the next
  *   character; `%NAME%` is expanded before the line is read at all, so a line holding `%` is not
  *   read.
  *
+ * A carriage return on its own is refused for every shell. Where PowerShell or cmd may run the
+ * command (`powershell`, `any`), these are refused too (`windowsShellsDenial`): `<#` and `--%`,
+ * typographic quotes, `\"` anywhere, and two or more `%`. So is any of `& | < > ^ % !` inside quotes, as the
+ * allowlist or PowerShell reads them: the program may be a `.cmd` or `.bat` file, or a shim for
+ * one, whatever its name.
+ *
  * The checks after the split (redirects, parentheses and braces, variables) read quotes as
  * `unquoted` and `parseShellWords` (`./shell-words`) do: bash's way. So a command is refused when
  * a shell that may run it leaves a character those checks treat as quoted outside its quotes, and
- * that character means something to a shell (`; & | < > ( ) { } $ @` or a line break): PowerShell
- * would run `(rm x)` in `rg "a\" (rm x) "b"`, cmd would write the file in `rg '>' out`, and bash
- * would in `rg \"a > out \"`. Otherwise an operator is left alone exactly where those checks see
- * it quoted, which is then inside quotes in every shell that may run the command. Where a shell's
- * reading can't be made (an unclosed quote, a line break inside quotes, `$'…'`, cmd's `%`), a
- * command with such a character inside the allowlist's quotes is refused, and any other is left
- * to upstream's split. With PowerShell possible, a block comment (`<#`) or the
- * stop-parsing token (`--%`), which change how the rest is read, is refused.
+ * that character means something to a shell (`; & | < > ( ) { } $ @` or a line break).
+ * Otherwise an operator is left alone exactly where those checks see it quoted, which is then
+ * inside quotes in every shell that may run the command. Where a shell's reading can't be made
+ * (an unclosed quote, a line break inside quotes, `$'…'`, cmd's `%`), a command with such a
+ * character inside the allowlist's quotes is refused, and any other is left to upstream's split.
  */
 
 /** The shell that runs a read-only session's command (see the top of this file). */
@@ -55,8 +59,20 @@ export interface HardenReadOnlyOptions {
 
 const char = (code: number) => String.fromCodePoint(code);
 
-/** Line breaks: `\n` and `\r`, and the ones PowerShell reads too (U+0085, U+2028, U+2029). */
+/**
+ * Line breaks: `\n` and `\r`. Also U+0085 (whitespace to PowerShell) and U+2028 and U+2029
+ * (ordinary characters to it), which are treated as line breaks here only to refuse more.
+ */
 const LINE_BREAKS = ["\n", "\r", char(0x85), char(0x2028), char(0x2029)];
+/** Typographic quotes, which PowerShell reads as quotes: U+2018 to U+201E. */
+const TYPOGRAPHIC_QUOTES = [0x2018, 0x2019, 0x201a, 0x201b, 0x201c, 0x201d, 0x201e].map(char);
+/**
+ * Characters cmd gives a meaning to. PowerShell hands a `.cmd` or `.bat` program its arguments
+ * through cmd, quoting only those with whitespace, and cmd re-reads them; a program named
+ * without an extension, or a shim with one, may be such a file. So on the PowerShell and
+ * unknown-shell paths none of these may stand inside quotes.
+ */
+const CMD_META = new Set(["&", "|", "<", ">", "^", "%", "!"]);
 /** PowerShell's single quotes: `'` and U+2018 to U+201B. */
 const PS_SINGLE = ["'", ...[0x2018, 0x2019, 0x201a, 0x201b].map(char)];
 /** PowerShell's double quotes: `"` and U+201C to U+201E. */
@@ -205,6 +221,27 @@ function differs(shell: ReadOnlyShell, name: string, c: string): string {
 }
 
 /**
+ * Why a command is refused where PowerShell or cmd may run it, before any split: syntax that
+ * changes how PowerShell reads the rest, typographic quotes, `\"` (PowerShell doesn't take `\` as an escape, so the quote
+ * ends or starts a string there), and a pair of `%` (cmd expands `%NAME%` before reading).
+ */
+function windowsShellsDenial(command: string): string | undefined {
+  if (POWERSHELL_MODES.test(command)) {
+    return "PowerShell block comments (<#) and --% are not allowed in a read-only session";
+  }
+  if (holdsAny(command, TYPOGRAPHIC_QUOTES)) {
+    return "PowerShell reads typographic quotes as quotes, so they are not allowed in a read-only session; use ' or \" instead";
+  }
+  if (command.includes('\\"')) {
+    return "PowerShell doesn't read \\ as an escape, so \\\" is not allowed in a read-only session; write the argument without it";
+  }
+  if ((command.match(/%/g)?.length ?? 0) >= 2) {
+    return "cmd expands %NAME% before it reads a command, so two % signs are not allowed in a read-only session";
+  }
+  return undefined;
+}
+
+/**
  * The simple commands of `command` for the read-only allowlist, or why it is refused. `crude` is
  * upstream's split and `unquoted` upstream's blanking of quoted parts (`./shell-words`).
  */
@@ -216,11 +253,27 @@ export function hardenReadOnlySplit(
 ): string[] | string {
   const shell = options.shell;
   if (!shell) return crude(command);
-  if (shell !== "posix" && POWERSHELL_MODES.test(command)) {
-    return "PowerShell block comments (<#) and --% are not allowed in a read-only session";
+  // PowerShell starts a new command at a carriage return on its own; bash doesn't, but the
+  // classifier's own reading of a POSIX line does, so it is refused on every path.
+  if (/\r(?!\n)/.test(command)) {
+    return "a carriage return on its own may start a new command, so it is not allowed in a read-only session";
+  }
+  if (shell !== "posix") {
+    const refused = windowsShellsDenial(command);
+    if (refused) return refused;
+  }
+  const allowlist = allowlistQuotes(command);
+  if (shell !== "posix") {
+    const ps = powershellQuotes(command);
+    for (let i = 0; i < command.length; i += 1) {
+      const c = command[i] as string;
+      // Where PowerShell's reading can't be made, any character may be inside its quotes.
+      if (CMD_META.has(c) && (allowlist.inside[i] || !ps || ps[i])) {
+        return `a .cmd or .bat program gets a quoted ${c} from PowerShell or cmd without its quotes, so it is not allowed in a read-only session; leave &, |, <, >, ^, % and ! out of quoted arguments here`;
+      }
+    }
   }
   if (holdsAny(command, [...BACK.keys()])) return crude(command);
-  const allowlist = allowlistQuotes(command);
   if (allowlist.blanked !== unquoted(command)) return crude(command);
   const shells = readings(command, shell);
   for (const [name, inside] of shells) {
