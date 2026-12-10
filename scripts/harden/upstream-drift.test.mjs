@@ -181,7 +181,9 @@ const ALLOWED = [
   ["packages/contracts/src/input.ts", /^\s*"codeden",$/, WHY.sender],
   ["apps/server/src/events/reducer/signin.ts", /by: "codeden"/, WHY.resolver],
   ["apps/server/src/services/inbox-settle.ts", /const by = "codeden" as const/, WHY.resolver],
-  ["packages/contracts/src/entities/inbox.ts", /z\.enum\(\["codeden", "factory"\]\)/, WHY.resolver],
+  ["packages/contracts/src/entities/inbox.ts", /z\.enum\(\["codeden", "factory", "pm"\]\)/, WHY.resolver],
+  ["apps/server/src/services/automations/triage.ts", /by: "codeden"/, WHY.resolver],
+  ["apps/server/src/services/github/triage-inbox.ts", /by: "codeden"/, WHY.resolver],
   [/^(?:apps\/server\/src\/routes\/api\.ts|packages\/contracts\/src\/ws\.ts)$/, /name: (?:"codeden"|z\.literal\("codeden"\)),/, "the protocol name in the health answer; a running server is found through its own home's lock file, so this name doesn't tell installs apart"],
   // --- the MCP server name
   ["apps/server/src/mcp/prompt.ts", /MCP_SERVER_NAME = "codeden"/, WHY.mcp],

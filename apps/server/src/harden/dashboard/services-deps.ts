@@ -12,7 +12,6 @@ import { and, asc, gt, inArray, sql } from "drizzle-orm";
 import { events } from "../../db/schema";
 import type { AppServices } from "../../services/container";
 import { heldIssues, issueHeld } from "../../services/factory/hold";
-import { takenIn } from "../../services/factory/intake";
 import { ownedPr } from "../../services/factory/pr-status";
 import { recoverable } from "../../services/factory/recover";
 import { specPending } from "../../services/factory/spec-approval";
@@ -105,7 +104,7 @@ export function servicesDeps(s: AppServices): DashboardDeps {
       : [];
     return {
       needs,
-      held: openIssues.length ? heldIssues(ctx, projectId, loop, all, (i) => takenIn(loop, i)) : [],
+      held: openIssues.length ? heldIssues(ctx, projectId, loop, all) : [],
       activePrs: new Set(active.flatMap((i) => (i.pr ? [i.pr.number] : []))),
       heldIssueNumbers: new Set(openIssues.filter(issueHeld).map((i) => i.number)),
       recentReverts: all.filter(
