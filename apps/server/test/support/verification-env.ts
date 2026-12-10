@@ -154,7 +154,7 @@ export function createVerificationEnv() {
     /** GitHub's open pull request lookup fails while true. */
     failOpenPr: false,
     // Outside review tools (phase 2b).
-    outside: { comments: [], alerts: [] } as OutsideRead,
+    outside: { comments: [], alerts: [], unread: [] } as OutsideRead,
     /** File patches in a compare, by `<from>...<to>:<path>`. */
     patches: new Map<string, string>(),
     /** Compares fail while true. */
@@ -256,11 +256,16 @@ export function createVerificationEnv() {
         if (state.outsideHold) await state.outsideHold;
         return structuredClone(state.outside);
       },
-      comparePatch: async (_p, from, to, path) => {
+      compare: async (_p, from, to) => {
         state.compares += 1;
         if (state.compareHold) await state.compareHold;
         if (state.failCompare) throw new Error("GitHub is down");
-        return state.patches.get(`${from}...${to}:${path}`) ?? null;
+        const prefix = `${from}...${to}:`;
+        return new Map(
+          [...state.patches]
+            .filter(([key]) => key.startsWith(prefix))
+            .map(([key, patch]) => [key.slice(prefix.length), patch]),
+        );
       },
     },
     sessions: {

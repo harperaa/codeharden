@@ -4,6 +4,7 @@ import type {
   Session,
   VerificationCause,
   VerificationFinding,
+  VerificationOutsideSource,
   VerificationProjectSettings,
 } from "@codeden/contracts";
 import type { VerifyPr } from "./ports";
@@ -66,6 +67,8 @@ export interface ActiveRun {
   failSinceMs: number | null;
   /** Port failures in a row; three end the run `error`. */
   errors: number;
+  /** The outside review sources the last step couldn't read; recorded when the run ends. */
+  outsideUnread: VerificationOutsideSource[];
   /** A step is running (one at a time per run). */
   busy: boolean;
   /**
@@ -104,6 +107,7 @@ export function newActive(
     recorded: new Map(),
     failSinceMs: null,
     errors: 0,
+    outsideUnread: [],
     busy: false,
     ended: false,
   };

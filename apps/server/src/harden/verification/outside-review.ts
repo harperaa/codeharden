@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { VerificationCause, VerificationFinding } from "@codeden/contracts";
+import type {
+  VerificationCause,
+  VerificationFinding,
+  VerificationFixRound,
+} from "@codeden/contracts";
 import type { HeadChecks } from "./ci";
 import type { OutsideAlert, OutsideComment, OutsideRead, VerificationPorts } from "./ports";
 import type { PrRun, VerificationRecordDb } from "./record-db";
@@ -14,6 +18,34 @@ import type { PrRun, VerificationRecordDb } from "./record-db";
 
 /** Code scanning severities that fail `security` and start an alert run after a pass. */
 const HIGH = new Set(["high", "critical"]);
+
+/** Commit pairs whose compare is kept in memory at most. */
+const MAX_COMPARES = 50;
+
+/**
+ * Outside findings a dispatched fix round carried, by id, from the round records: a round
+ * recorded `not_sent` was released, so what it named was never carried.
+ */
+export function carriedByRounds(
+  db: VerificationRecordDb,
+  projectId: string,
+  prNumber: number,
+): Set<string> {
+  const rounds = new Map<string, VerificationFixRound>();
+  const released = new Set<string>();
+  for (const r of db.records({ projectId, kinds: ["fix.started", "fix.finished"] })) {
+    if (r.kind !== "fix.started" && r.kind !== "fix.finished") continue;
+    if (r.payload.prNumber !== prNumber) continue;
+    if (r.kind === "fix.started") rounds.set(r.payload.id, r.payload);
+    else if (r.payload.outcome === "not_sent") released.add(r.payload.id);
+  }
+  const carried = new Set<string>();
+  for (const round of rounds.values()) {
+    if (released.has(round.id)) continue;
+    for (const id of round.findings) carried.add(id);
+  }
+  return carried;
+}
 
 /** The confirmed name one of the candidates matches (case aside); null when none does. */
 export function confirmedTool(
@@ -222,6 +254,8 @@ function openState(
 export class OutsideReview {
   /** Compares already made, by `<finding>:<head>`: each is asked once. */
   private readonly compared = new Set<string>();
+  /** GitHub's compares read so far, by `<repository>:<from>...<to>`, oldest first. */
+  private readonly compares = new Map<string, Map<string, string | null>>();
 
   constructor(
     private readonly ports: VerificationPorts,
@@ -242,7 +276,7 @@ export class OutsideReview {
     late: boolean,
     live: () => boolean = () => true,
   ): Promise<{ read: OutsideRead; newHigh: VerificationFinding[]; listed: VerificationFinding[] }> {
-    const none = { read: { comments: [], alerts: [] }, newHigh: [], listed: [] };
+    const none = { read: { comments: [], alerts: [], unread: [] }, newHigh: [], listed: [] };
     if (names.length === 0) return none;
     const read = await this.ports.github.outside(run.projectId, run.prNumber);
     if (!live()) return none;
@@ -357,12 +391,8 @@ export class OutsideReview {
       if (this.compared.has(key)) continue;
       let patch: string | null;
       try {
-        patch = await this.ports.github.comparePatch(
-          run.projectId,
-          f.headSha,
-          run.headSha,
-          f.path as string,
-        );
+        const files = await this.patches(run.projectId, f.headSha, run.headSha);
+        patch = files.get(f.path as string) ?? null;
       } catch (error) {
         // Not compared: tried again on a later pass. This head's own checks and alerts go on.
         if (!live()) return;
@@ -383,6 +413,28 @@ export class OutsideReview {
         );
       }
     }
+  }
+
+  /**
+   * The compare `from...to`, asked of GitHub once per repository and commit pair (a pair's
+   * patches never change), however many findings it is read for. A failed read isn't kept, so a
+   * later pass asks again. The oldest pairs are let go past `MAX_COMPARES`.
+   */
+  private async patches(
+    projectId: string,
+    from: string,
+    to: string,
+  ): Promise<Map<string, string | null>> {
+    const key = `${this.ports.github.repo(projectId).fullName}:${from}...${to}`;
+    const known = this.compares.get(key);
+    if (known) return known;
+    const files = await this.ports.github.compare(projectId, from, to);
+    this.compares.set(key, files);
+    for (const old of this.compares.keys()) {
+      if (this.compares.size <= MAX_COMPARES) break;
+      this.compares.delete(old);
+    }
+    return files;
   }
 
   /** Findings no round or run will carry (a late high alert with no alert run): listed for a person. */

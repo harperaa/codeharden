@@ -135,6 +135,15 @@ export class RunDriver {
     const tools = this.outsideTools(run.projectId);
     const { read: outside } = await this.outside.sync(run, tools, false, () => !a.ended);
     if (a.ended) return;
+    // Each source is read on its own, and the run's record names the one that couldn't be. Without
+    // the alerts `security` can't be judged: the step fails (three in a row end the run `error`,
+    // its status never success). Without the threads it goes on: a tool's comment never fails a
+    // run, and one read later is listed for a person.
+    a.outsideUnread = outside.unread.map((u) => u.source);
+    const scanning = outside.unread.find((u) => u.source === "code_scanning");
+    if (scanning) {
+      throw new Error(`code scanning alerts couldn't be read: ${scanning.error}`);
+    }
     // An alert is judged by GitHub's current answer for the pull request's ref: one still open
     // there is open on this head, whichever head it was first recorded on (the finding keeps that
     // head as where it came from).

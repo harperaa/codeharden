@@ -10,7 +10,7 @@ import { errorMessage } from "../../services/errors";
 import { notAuthorFixable } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { causeOf } from "./outcome";
-import { changeFinding, claimReport, endReport } from "./outside-review";
+import { carriedByRounds, changeFinding, claimReport, endReport } from "./outside-review";
 import type { VerificationPorts } from "./ports";
 import { fixMessage, pmReport, statusText } from "./prompts";
 import { latestPerCheck, type VerificationRecordDb } from "./record-db";
@@ -48,7 +48,7 @@ export class RunEnd {
   ): Promise<void> {
     // Once: a second end (a step and an event at the same moment) does nothing.
     if (a.ended) return;
-    const finished = this.recorder.finishRun(a.run, state);
+    const finished = this.recorder.finishRun(a.run, state, { outsideUnread: a.outsideUnread });
     a.ended = true;
     this.remove(a, state);
     // No reviewer outlives its run: its work isn't wanted any more, and a late verdict is
@@ -95,10 +95,17 @@ export class RunEnd {
     const onHead = (f: VerificationFinding) =>
       f.source === "outside_review" && f.headSha === a.run.headSha;
     // Needing a person, no round carries this head's open outside findings any more: listed, so
-    // the person's report names them.
-    if (state === "needs_person") {
+    // the person's report names them. Failed without a round of its own (a request, or the mode
+    // off), the same, except what a dispatched round already carried (the round records say).
+    const noRound =
+      state === "failed" &&
+      !this.fixes(projectId, prNumber).some(
+        (f) => f.started.runId === a.run.id && f.finished?.outcome !== "not_sent",
+      );
+    if (state === "needs_person" || noRound) {
+      const carried = noRound ? carriedByRounds(this.db, projectId, prNumber) : new Set<string>();
       for (const f of this.db.findings({ projectId, prNumber })) {
-        if (onHead(f) && f.state === "open") {
+        if (onHead(f) && f.state === "open" && !carried.has(f.id)) {
           changeFinding(this.db, now, f, { state: "listed_for_person" }, (x) => x.state === "open");
         }
       }

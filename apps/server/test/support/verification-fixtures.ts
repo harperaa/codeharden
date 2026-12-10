@@ -32,6 +32,7 @@ export function vRun(over: Partial<PrRun> = {}): PrRun {
     changeClass: null,
     reviewerUsed: null,
     outside: false,
+    outsideUnread: [],
     prSession: { sessionId: "s1", startedBy: "user" },
     full: true,
     previousRunId: null,
