@@ -4,7 +4,7 @@ import { evaluateChecks } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { computeCi } from "./ci";
 import { causeOf, outcomeOf, withSkippedAudit } from "./outcome";
-import { isHighAlert, type OutsideReview, toolsReported } from "./outside-review";
+import { confirmedTool, isHighAlert, type OutsideReview, toolsReported } from "./outside-review";
 import type { PrRead, VerificationPorts } from "./ports";
 import { REVIEW_NUDGE } from "./prompts";
 import type { VerificationRecordDb } from "./record-db";
@@ -130,12 +130,25 @@ export class RunDriver {
     // Confirmed outside review tools (phase 2b): their findings on this head ride in a fix round;
     // a high or critical code scanning alert fails `security`.
     const tools = a.settings.outsideReviewers.names;
-    const { read: outside } = await this.outside.sync(run, tools, false);
+    const { read: outside } = await this.outside.sync(run, tools, false, () => !a.ended);
     if (a.ended) return;
+    // An alert is judged by GitHub's current answer for the pull request's ref: one still open
+    // there is open on this head, whichever head it was first recorded on (the finding keeps that
+    // head as where it came from).
+    const liveAlerts = new Set(
+      outside.alerts
+        .filter((x) => x.state === "open" && confirmedTool(tools, [x.tool]))
+        .map((x) => x.url),
+    );
     const openOutside = this.db
       .findings({ projectId: run.projectId, prNumber: run.prNumber })
       .filter(
-        (f) => f.source === "outside_review" && f.headSha === run.headSha && f.state === "open",
+        (f) =>
+          f.source === "outside_review" &&
+          f.state !== "addressed" &&
+          f.state !== "dismissed" &&
+          ((f.url !== null && liveAlerts.has(f.url)) ||
+            (f.headSha === run.headSha && f.state === "open")),
       );
     const high = openOutside.filter(isHighAlert);
     let { checks } = evaluate(ci.state, ci.failed, evidence);

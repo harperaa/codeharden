@@ -24,6 +24,8 @@ import { sessionQualifies } from "./rules";
 
 /** What `create_pull_request` sends that preflight reads. */
 export interface PreflightRequest {
+  /** The pull request's title: stage 0's protected-topic reading sees it as the run would. */
+  title?: string;
   body?: string;
   draft?: boolean;
   base?: string;
@@ -124,7 +126,7 @@ export async function runPreflight(
       baseSha,
       hasTestResults: hasTestResults(body),
     });
-    const checks = stage0(ports, project, session, body, diff.files);
+    const checks = stage0(ports, project, session, { title: input.title ?? "", body }, diff.files);
     const failures = checks.filter((x) => x.state === "fail");
     const names = failures
       .map((x) => x.name)
@@ -181,13 +183,14 @@ function stage0(
   ports: VerificationPorts,
   project: Project,
   session: Session,
-  body: string,
+  pr0: { title: string; body: string },
   files: readonly DiffFileStat[],
 ): MergeCheck[] {
+  const { title, body } = pr0;
   const pr: FactoryPr = {
-    // No pull request yet: the checks read files, sizes and the body, never the ref.
+    // No pull request yet: the checks read files, sizes, the title and the body, never the ref.
     ref: { number: 0, url: "", state: "open" },
-    title: "",
+    title,
     body,
     headSha: null,
     headBranch: session.branch ?? "",

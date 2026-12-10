@@ -18,11 +18,67 @@ export interface ChangeEntry {
   blob: string;
 }
 
-const unquote = (path: string): string =>
-  path.startsWith('"') && path.endsWith('"') ? path.slice(1, -1) : path;
+const ESCAPES: Record<string, number> = {
+  a: 7,
+  b: 8,
+  t: 9,
+  n: 10,
+  v: 11,
+  f: 12,
+  r: 13,
+  '"': 34,
+  "\\": 92,
+};
 
-/** `a/<p> b/<p>` of an entry whose two paths are the same (a change in place). */
+/**
+ * One C-quoted path as git writes it (a tab, a newline, a quote, a backslash or a byte outside
+ * ASCII makes git quote it): `"a\tb"`, `"\303\251"`. Returns the decoded path and where the
+ * quoted part ends, or null when it isn't a well-formed quoted path.
+ */
+function readQuoted(text: string, from = 0): { path: string; end: number } | null {
+  if (text[from] !== '"') return null;
+  const bytes: number[] = [];
+  for (let i = from + 1; i < text.length; i += 1) {
+    const ch = text[i] as string;
+    if (ch === '"') return { path: Buffer.from(bytes).toString("utf8"), end: i + 1 };
+    if (ch !== "\\") {
+      bytes.push(...Buffer.from(ch, "utf8"));
+      continue;
+    }
+    const next = text[i + 1] ?? "";
+    const octal = text.slice(i + 1, i + 4);
+    if (/^[0-7]{3}$/.test(octal)) {
+      bytes.push(Number.parseInt(octal, 8));
+      i += 3;
+    } else if (next in ESCAPES) {
+      bytes.push(ESCAPES[next] as number);
+      i += 1;
+    } else {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** A path from a header line: git's quoting decoded when it is quoted, else as written. */
+const unquote = (path: string): string => {
+  const q = readQuoted(path);
+  return q && q.end === path.length ? q.path : path;
+};
+
+/**
+ * The path of an entry whose two sides are the same (a change in place), from its `diff --git`
+ * header: `a/<p> b/<p>`, or `"a/<p>" "b/<p>"` when git quoted it. Null when the two differ or
+ * the header can't be read.
+ */
 function samePath(header: string): string | null {
+  if (header.startsWith('"')) {
+    const a = readQuoted(header);
+    const b = a && header[a.end] === " " ? readQuoted(header, a.end + 1) : null;
+    if (!a || !b || b.end !== header.length) return null;
+    const left = a.path.replace(/^a\//, "");
+    return a.path.startsWith("a/") && b.path === `b/${left}` ? left : null;
+  }
   const n = (header.length - 5) / 2;
   if (!Number.isInteger(n) || n < 1) return null;
   const path = header.slice(2, 2 + n);
@@ -98,6 +154,8 @@ export function changeEntries(patch: string): ChangeEntry[] {
     const inPlace = samePath(first);
     if (status !== "added") oldPath ??= inPlace;
     if (status !== "deleted") newPath ??= inPlace;
+    // A header that still gave no path is keyed by itself, so two such changes never match.
+    if (oldPath === null && newPath === null) newPath = `?${first}`;
     const blob =
       status === "deleted"
         ? "deleted"

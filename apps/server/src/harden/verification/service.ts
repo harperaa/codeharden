@@ -219,12 +219,15 @@ export class VerificationService {
       for (const pr of this.ports.github.openPrs(project.id)) {
         await this.consider(project.id, pr.number);
         if (this.db.status().state !== "ok") continue;
+        // Asked after every wait: a new record started meanwhile gets nothing of this pass.
+        const generation = this.generation;
         const ctx = {
           ports: this.ports,
           db: this.db,
           outside: this.outside,
           admission: this.admission,
           active: this.active,
+          live: () => this.generation === generation && this.resetting === null,
         };
         await afterRunPass(ctx, project, pr.number, tools).catch((error: unknown) =>
           this.ports.log(`verification: #${pr.number}: outside review: ${errorMessage(error)}`),

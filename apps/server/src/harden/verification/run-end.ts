@@ -84,20 +84,22 @@ export class RunEnd {
     }
     // Each requester gets its one report (a request that joined a mode run included); without
     // one, the mode tells the PM only when a person is needed.
+    const listed =
+      state === "superseded"
+        ? []
+        : this.db
+            .findings({ projectId, prNumber })
+            .filter((f) => f.runId === a.run.id && f.state === "listed_for_person");
+    // Outside tools' findings listed for a person are always reported: without a requester, the
+    // project's PM gets the run's report for them.
     const to: Array<string | null> =
       a.requesters.length > 0
         ? state === "superseded"
           ? []
           : a.requesters
-        : state === "needs_person"
+        : state === "needs_person" || listed.length > 0
           ? [null]
           : [];
-    const listed =
-      to.length > 0
-        ? this.db
-            .findings({ projectId, prNumber })
-            .filter((f) => f.runId === a.run.id && f.state === "listed_for_person")
-        : [];
     for (const sessionId of to) {
       await this.ports
         .tellPm(projectId, pmReport(finished, checks, why, listed), sessionId ?? undefined)

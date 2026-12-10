@@ -86,6 +86,32 @@ describe("changeKey", () => {
     ]);
   });
 
+  it("decodes git's quoting in a mode-only change's header, so two such changes never match", () => {
+    const quotedModeOnly = (path: string) =>
+      [`diff --git "a/${path}" "b/${path}"`, "old mode 100644", "new mode 100755", ""].join("\n");
+    expect(changeEntries(quotedModeOnly("my\\tscript.sh"))).toMatchObject([
+      { oldPath: "my\tscript.sh", newPath: "my\tscript.sh" },
+    ]);
+    // An octal-escaped UTF-8 name: "é.sh".
+    expect(changeEntries(quotedModeOnly("\\303\\251.sh"))).toMatchObject([
+      { oldPath: "é.sh", newPath: "é.sh" },
+    ]);
+    expect(key(quotedModeOnly("a\\tb.sh"))).not.toBe(key(quotedModeOnly("c\\td.sh")));
+    // A quoted rename and a quoted `---`/`+++` pair decode the same way.
+    const quotedRename = [
+      'diff --git "a/x\\ty" "b/x\\tz"',
+      "similarity index 100%",
+      'rename from "x\\ty"',
+      'rename to "x\\tz"',
+      "",
+    ].join("\n");
+    expect(changeEntries(quotedRename)).toMatchObject([{ oldPath: "x\ty", newPath: "x\tz" }]);
+    // A header no rule reads is keyed by itself rather than by no path at all.
+    const odd = (h: string) =>
+      [`diff --git ${h}`, "old mode 100644", "new mode 100755", ""].join("\n");
+    expect(key(odd('"a/x" "b/y" extra'))).not.toBe(key(odd('"a/p" "b/q" extra')));
+  });
+
   it("gives a mode-only change and a pure rename a key of their own, stable on a second read", () => {
     const keys = [key(""), key(modeOnly), key(pureRename)];
     expect(new Set(keys).size).toBe(3);
@@ -200,6 +226,15 @@ describe("preflight", () => {
     env.state.baseSha = "d".repeat(40);
     expect(await preflight()).toHaveProperty("answer");
     expect(new Set(recorded().map((p) => p.changeKey)).size).toBe(3);
+  });
+
+  it("reads the title the call sends for protected topics", async () => {
+    env.state.topics = ["payments"];
+    const answer = await preflight({ ...WITH_TESTS, title: "Rework payments retries" });
+    expect("answer" in answer && answer.answer).toMatch(/protected_paths: .*topics: payments/);
+    expect(await preflight({ ...WITH_TESTS, title: "Rework retries" })).toEqual({
+      line: "preflight: stage 0 passed",
+    });
   });
 
   it("names a protected path as needing a person", async () => {

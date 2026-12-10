@@ -57,6 +57,14 @@ describe("outside review rules", () => {
     expect(confirmedTool(["CodeQL"], [null, "other"])).toBeNull();
   });
 
+  it("matches an app with or without the trailing [bot], on either side", () => {
+    expect(confirmedTool(["review-bot[bot]"], ["review-bot"])).toBe("review-bot[bot]");
+    expect(confirmedTool(["review-bot"], ["Review-Bot[bot]"])).toBe("review-bot");
+    // `[bot]` alone names no tool.
+    expect(confirmedTool(["[bot]"], ["[bot]"])).toBeNull();
+    expect(confirmedTool(["review-bot"], ["review-bot-2[bot]"])).toBeNull();
+  });
+
   it("gives an alert its cause from the rule", () => {
     expect(alertCause(["security"], null)).toBe("security_concern");
     expect(alertCause([], "medium")).toBe("security_concern");
@@ -133,6 +141,19 @@ describe("outside review tools", () => {
     await env.settle();
     expect(runs().at(-1)?.state).toBe("failed");
     expect(env.service.db.records({ kinds: ["fix.started"] })).toHaveLength(1);
+  });
+
+  it("reports a finding listed on a passing run the mode started to the project's PM", async () => {
+    env.state.outside.alerts = [alert({ severity: "medium" })];
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(runs().at(-1)?.state).toBe("passed");
+    expect(outside()).toMatchObject([{ state: "listed_for_person" }]);
+    const report = env.state.pm.find((m) => /listed for a person/.test(m.text));
+    expect(report?.sessionId).toBeUndefined();
+    expect(report?.text).toContain("CodeQL: src/a.ts:10 rule js/sql-injection");
+    expect(report?.text).not.toContain("Query built from user input");
   });
 
   it("lists a late finding for a person and reports it to the PM: no round, no new run", async () => {
@@ -265,6 +286,78 @@ describe("a high alert", () => {
     // A rebuild reads the passed run as superseded again.
     env.service.db.rebuild();
     expect(runs()[0]?.state).toBe("superseded");
+  });
+
+  it("still fails security on a later head while GitHub reports it open, keeping where it came from", async () => {
+    env.state.outside.alerts = [alert()];
+    await start();
+    env.state.pr.headSha = SHA_B;
+    await start();
+    const runB = runs().at(-1);
+    expect(runB?.headSha).toBe(SHA_B);
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    const security = env.service.db
+      .checks({ runId: runB?.id })
+      .filter((c) => c.check === "security")
+      .at(-1);
+    expect(security).toMatchObject({ state: "fail", cause: "security_concern" });
+    // The finding still names the head it was first recorded on.
+    expect(outside()).toMatchObject([{ headSha: SHA_A }]);
+  });
+
+  it("starts the alert run on a later pass when GitHub didn't answer, and only one", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    const before = env.state.pm.length;
+    env.state.outside.alerts = [alert()];
+    env.state.failRead = true;
+    await env.settle();
+    expect(runs()).toHaveLength(1);
+    // Kept open for the next pass, not listed or reported.
+    expect(outside()).toMatchObject([{ state: "open" }]);
+    expect(env.state.pm.slice(before)).toEqual([]);
+    env.state.failRead = false;
+    await env.settle();
+    expect(runs()).toHaveLength(2);
+    expect(runs()[1]).toMatchObject({ trigger: "alert", headSha: SHA_A });
+    await env.settle();
+    expect(runs()).toHaveLength(2);
+  });
+
+  it("never starts an ordinary run on a pull request that isn't the project's own", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    const before = env.state.pm.length;
+    env.state.linked = false;
+    env.state.outside.alerts = [alert()];
+    await env.settle();
+    expect(runs()).toHaveLength(1);
+    expect(outside()).toMatchObject([{ state: "listed_for_person" }]);
+    expect(env.state.pm.slice(before)).toHaveLength(1);
+  });
+
+  it("writes nothing into a new record started while GitHub was answering", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    let release = () => {};
+    env.state.outsideHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    env.state.outside.alerts = [alert()];
+    const reads = env.state.outsideReads;
+    const tick = env.service.tick();
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    // The pass is waiting on GitHub's answer when the new record starts.
+    expect(env.state.outsideReads).toBe(reads + 1);
+    await env.service.startNew();
+    release();
+    await tick;
+    expect(env.service.db.records({ kinds: ["finding.recorded", "finding.changed"] })).toEqual([]);
+    expect(env.service.db.runs()).toEqual([]);
   });
 
   it("after a run that needs a person is listed and reported to the PM, with no alert run", async () => {

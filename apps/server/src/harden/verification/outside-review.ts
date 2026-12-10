@@ -21,11 +21,22 @@ export function confirmedTool(
   candidates: ReadonlyArray<string | null>,
 ): string | null {
   for (const c of candidates) {
-    const hit = c ? names.find((n) => n.toLowerCase() === c.toLowerCase()) : undefined;
+    const key = c ? toolKey(c) : "";
+    const hit = key ? names.find((n) => toolKey(n) === key) : undefined;
     if (hit) return hit;
   }
   return null;
 }
+
+/**
+ * A name as compared: case aside and without a trailing `[bot]`, which GitHub adds to an app's
+ * login on REST but not on GraphQL, so `review-bot[bot]` and `review-bot` are one tool.
+ */
+const toolKey = (name: string) =>
+  name
+    .trim()
+    .toLowerCase()
+    .replace(/\[bot\]$/, "");
 
 /** §3.3's table: a scanner alert tagged `security` or with a severity, else `other`. */
 export function alertCause(tags: readonly string[], severity: string | null): VerificationCause {
@@ -114,17 +125,20 @@ export class OutsideReview {
    * Read the pull request's outside reviews and bring its findings up to date against `run`'s
    * head. `late`: the run has ended, so a new finding is listed for a person instead of carried
    * in a round. Returns the read, the high or critical alerts first seen now, and the findings
-   * first seen now that were listed for a person.
+   * first seen now that were listed for a person. `live` is asked after every wait on GitHub and
+   * before anything is written: when it says no (the run was let go, a new record started),
+   * nothing more is recorded, so nothing of the old record lands in a new file.
    */
   async sync(
     run: PrRun,
     names: readonly string[],
     late: boolean,
+    live: () => boolean = () => true,
   ): Promise<{ read: OutsideRead; newHigh: VerificationFinding[]; listed: VerificationFinding[] }> {
-    if (names.length === 0) {
-      return { read: { comments: [], alerts: [] }, newHigh: [], listed: [] };
-    }
+    const none = { read: { comments: [], alerts: [] }, newHigh: [], listed: [] };
+    if (names.length === 0) return none;
     const read = await this.ports.github.outside(run.projectId, run.prNumber);
+    if (!live()) return none;
     const known = new Map(
       this.db
         .findings({ projectId: run.projectId, prNumber: run.prNumber })
@@ -162,7 +176,7 @@ export class OutsideReview {
       recorded.push(f);
       if (isHighAlert(f)) newHigh.push(f);
     }
-    await this.touched(run);
+    await this.touched(run, live);
     return {
       read,
       newHigh,
@@ -179,7 +193,7 @@ export class OutsideReview {
    * Open findings whose lines a later head changed become `possibly_addressed`: an edit to a line
    * isn't proof of a fix, so it counts as no correction.
    */
-  private async touched(run: PrRun): Promise<void> {
+  private async touched(run: PrRun, live: () => boolean): Promise<void> {
     const open = this.db
       .findings({ projectId: run.projectId, prNumber: run.prNumber })
       .filter(
@@ -199,6 +213,7 @@ export class OutsideReview {
         run.headSha,
         f.path as string,
       );
+      if (!live()) return;
       this.compared.add(key);
       const lines = f.lines as { start: number; end: number };
       if (patch && patchTouches(patch, lines.start, lines.end)) {

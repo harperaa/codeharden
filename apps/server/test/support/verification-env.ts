@@ -84,6 +84,8 @@ export function createVerificationEnv() {
       files: ["src/a.ts", "src/a.test.ts"],
     } as VPr,
     checks: new Map<string, HeadChecks>(),
+    /** The project's protected topics (stage 0 reads the title and body for them). */
+    topics: [] as string[],
     posted: [] as Array<{ sha: string; state: string; description: string }>,
     sessions: new Map<string, Session>(),
     started: [] as StartSpec[],
@@ -112,6 +114,10 @@ export function createVerificationEnv() {
     failRead: false,
     /** The next session start waits for this before it returns. */
     holdStart: null as Promise<void> | null,
+    /** Reads of the outside review tools wait for this before they answer. */
+    outsideHold: null as Promise<void> | null,
+    /** Reads of the outside review tools made so far. */
+    outsideReads: 0,
     /** The review provider the scripted choice gives; null: none is available. */
     reviewerProvider: "codex" as string | null,
     /** Calls to `details` (each admission reads it once). */
@@ -162,7 +168,7 @@ export function createVerificationEnv() {
     projects: () => [state.project],
     ciGraceMs: 5 * 60_000,
     tuning: () => state.tuning,
-    areas: () => ({ globs: [], topics: [] }),
+    areas: () => ({ globs: [], topics: state.topics }),
     auditHead: async (_command, _projectId, sha) => {
       state.audits.push(sha);
       return state.auditSkip ? { skipped: state.auditSkip } : { ok: true, detail: "clean" };
@@ -217,7 +223,11 @@ export function createVerificationEnv() {
         if (state.failOpenPr) throw new Error("GitHub is down");
         return state.openPr;
       },
-      outside: async () => structuredClone(state.outside),
+      outside: async () => {
+        state.outsideReads += 1;
+        if (state.outsideHold) await state.outsideHold;
+        return structuredClone(state.outside);
+      },
       comparePatch: async (_p, from, to, path) =>
         state.patches.get(`${from}...${to}:${path}`) ?? null,
     },
