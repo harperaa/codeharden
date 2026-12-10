@@ -388,6 +388,12 @@ export const VerificationFinding = z
     confirmedBy: z.enum(["thread_resolved", "alert_fixed", "person"]).nullable().default(null),
     /** GitHub's dismissal reason of an alert (`dismissed`); never counted as a correction. */
     dismissedReason: z.string().max(VERIFICATION_TEXT_MAX).nullable().default(null),
+    /**
+     * When a report naming it reached a project manager (an outside finding listed for a person);
+     * null: nobody was told yet. Kept apart from `runId`, which says which run's head it is on: a
+     * finding no run owns, or one a failed report left out, is still told once.
+     */
+    reportedAt: Timestamp.nullable().default(null),
     at: Timestamp,
   })
   .superRefine((f, ctx) => {

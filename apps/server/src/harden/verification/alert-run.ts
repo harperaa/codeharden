@@ -3,7 +3,7 @@ import { errorMessage } from "../../services/errors";
 import type { ActiveRun } from "./active-run";
 import type { Admission } from "./admission";
 import { ownershipOf } from "./facts";
-import { isHighAlert, type OutsideReview } from "./outside-review";
+import { confirmedTool, isHighAlert, type OutsideReview } from "./outside-review";
 import type { VerificationPorts } from "./ports";
 import { lateFindingsReport } from "./prompts";
 import type { PrRun, VerificationRecordDb } from "./record-db";
@@ -39,37 +39,42 @@ export async function afterRunPass(
   number: number,
   tools: readonly string[],
 ): Promise<void> {
-  if (tools.length === 0) return;
   const last = c.db.runs({ projectId: project.id, prNumber: number }).at(-1);
-  // A run still going reads the tools itself on each step.
+  // A run still going reads the tools itself on each step, and its end reports what it listed.
   if (!last || last.state === "running" || c.active.has(last.id)) return;
-  const { newHigh, listed } = await c.outside.sync(last, tools, true, c.live);
-  if (!c.live()) return;
-  // High alerts the ended run's head still owes a run, from the record.
-  const pending = c.db
-    .findings({ projectId: project.id, prNumber: number })
-    .filter(
-      (f) =>
-        f.source === "outside_review" &&
-        f.runId === last.id &&
-        f.state === "open" &&
-        isHighAlert(f),
-    );
-  const decision = pending.length > 0 ? await alertRun(c, project, number, last) : "none";
-  if (!c.live()) return;
-  // On an older head (no run of its own to supersede): listed at once, as any late finding.
-  const older = newHigh.filter((f) => f.runId !== last.id);
-  const unrun = c.outside.list([...older, ...(decision === "no_run" ? pending : [])]);
-  const toTell = [...listed, ...unrun];
-  // The run's report was already sent: findings listed now get a report of their own, to the
-  // PM that asked for the run, else the project's PM.
-  if (toTell.length > 0) {
-    const to = last.requestedBy.kind === "pm" ? last.requestedBy.sessionId : undefined;
-    await c.ports
-      .tellPm(project.id, lateFindingsReport(last, toTell), to)
-      .catch((error: unknown) =>
-        c.ports.log(`verification: tell the PM of late findings: ${errorMessage(error)}`),
+  if (tools.length > 0) {
+    // A finding on an older commit, or on a run that ended, is recorded listed for a person.
+    await c.outside.sync(last, tools, true, c.live);
+    if (!c.live()) return;
+    // High alerts the ended run's head still owes a run, from the record: only a tool still
+    // confirmed starts one (an unconfirmed tool's findings stay as history).
+    const pending = c.db
+      .findings({ projectId: project.id, prNumber: number })
+      .filter(
+        (f) =>
+          f.source === "outside_review" &&
+          f.runId === last.id &&
+          f.state === "open" &&
+          isHighAlert(f) &&
+          confirmedTool(tools, [f.tool]) !== null,
       );
+    const decision = pending.length > 0 ? await alertRun(c, project, number, last) : "none";
+    if (!c.live()) return;
+    // Listed as the record has them now (`list` reads each again), so nothing is undone.
+    if (decision === "no_run") c.outside.list(pending);
+  }
+  // Every finding listed for a person that no report reached yet, whichever run (or none) it is
+  // on: claimed first, so a report is sent once, and given back when it couldn't be sent. The
+  // run's report was already sent: these get a report of their own, to the PM that asked for the
+  // run, else the project's PM.
+  const toTell = c.outside.claimReport(c.outside.unreported(project.id, number));
+  if (toTell.length === 0) return;
+  const to = last.requestedBy.kind === "pm" ? last.requestedBy.sessionId : undefined;
+  try {
+    await c.ports.tellPm(project.id, lateFindingsReport(last, toTell), to);
+  } catch (error) {
+    c.ports.log(`verification: tell the PM of late findings: ${errorMessage(error)}`);
+    if (c.live()) c.outside.unclaimReport(toTell);
   }
 }
 

@@ -164,6 +164,7 @@ const finding: VerificationFinding = {
   touchedBy: null,
   confirmedBy: null,
   dismissedReason: null,
+  reportedAt: null,
   at,
 };
 
@@ -180,6 +181,7 @@ const outsideFinding: VerificationFinding = {
   state: "addressed",
   touchedBy: { headSha: "b".repeat(40) },
   confirmedBy: "alert_fixed",
+  reportedAt: at,
 };
 
 /** A preflight: a run with `trigger: preflight` and no pull request or head yet. */
@@ -287,7 +289,9 @@ describe("verification records", () => {
     });
     expect(VerificationFixRound.parse(strip(fix, ["origin", "kind", "findings"]))).toEqual(fix);
     expect(
-      VerificationFinding.parse(strip(finding, ["touchedBy", "confirmedBy", "dismissedReason"])),
+      VerificationFinding.parse(
+        strip(finding, ["touchedBy", "confirmedBy", "dismissedReason", "reportedAt"]),
+      ),
     ).toEqual(finding);
     expect(VerificationLesson.parse(strip(lesson, ["origin", "importedFrom"]))).toEqual(lesson);
     expect(VerificationOverride.parse(strip(override, ["origin"]))).toEqual(override);

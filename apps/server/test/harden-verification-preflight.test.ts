@@ -97,6 +97,12 @@ describe("changeKey", () => {
       { oldPath: "é.sh", newPath: "é.sh" },
     ]);
     expect(key(quotedModeOnly("a\\tb.sh"))).not.toBe(key(quotedModeOnly("c\\td.sh")));
+    // Characters outside the BMP (git writes them raw with core.quotePath off) decode whole:
+    // two different emoji beside a tab are two different paths.
+    expect(changeEntries(quotedModeOnly("😀\\t.sh"))).toMatchObject([
+      { oldPath: "😀\t.sh", newPath: "😀\t.sh" },
+    ]);
+    expect(key(quotedModeOnly("😀\\t.sh"))).not.toBe(key(quotedModeOnly("😁\\t.sh")));
     // A quoted rename and a quoted `---`/`+++` pair decode the same way.
     const quotedRename = [
       'diff --git "a/x\\ty" "b/x\\tz"',

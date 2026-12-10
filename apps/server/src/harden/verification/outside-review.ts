@@ -112,6 +112,80 @@ export function outsideCounts(findings: readonly VerificationFinding[]) {
 
 const settled = (f: VerificationFinding) => f.state === "addressed" || f.state === "dismissed";
 
+type FindingPatch = Partial<
+  Pick<
+    VerificationFinding,
+    "state" | "touchedBy" | "confirmedBy" | "dismissedReason" | "reportedAt"
+  >
+>;
+
+/**
+ * Change a finding as the record has it now, never as an earlier read of it had it: it is read
+ * again first, so a person's confirmation, or a `touchedBy`, written since that read is kept.
+ * `when` is asked of the current finding; null when it says no (nothing is written).
+ */
+export function changeFinding(
+  db: VerificationRecordDb,
+  now: () => Date,
+  f: VerificationFinding,
+  patch: FindingPatch,
+  when: (current: VerificationFinding) => boolean = () => true,
+): VerificationFinding | null {
+  const current = db
+    .findings({ projectId: f.projectId, prNumber: f.prNumber })
+    .find((x) => x.id === f.id);
+  // Not in the record (a new record started meanwhile): nothing of the old one is written.
+  if (!current || !when(current)) return null;
+  const next = { ...current, ...patch };
+  db.append({
+    projectId: f.projectId,
+    at: now().toISOString(),
+    kind: "finding.changed",
+    payload: next,
+  });
+  return next;
+}
+
+/**
+ * Claim findings for a report before it is sent (`reportedAt`), so two passes never both tell
+ * the PM of one finding; `unclaim` gives them back when no report went out, for the next pass.
+ */
+export function claimReport(
+  db: VerificationRecordDb,
+  now: () => Date,
+  findings: readonly VerificationFinding[],
+): VerificationFinding[] {
+  const at = now().toISOString();
+  return findings.flatMap(
+    (f) => changeFinding(db, now, f, { reportedAt: at }, (x) => x.reportedAt === null) ?? [],
+  );
+}
+
+export function unclaimReport(
+  db: VerificationRecordDb,
+  now: () => Date,
+  findings: readonly VerificationFinding[],
+): void {
+  for (const f of findings) changeFinding(db, now, f, { reportedAt: null });
+}
+
+/**
+ * Where an outside finding stands when it is recorded or reopened against `run`: carried by the
+ * run (`open`), or listed for a person. One on another head than `run`'s (another run's, or a
+ * commit no run had) is never carried by `run`'s round; a late one never starts a round, a high
+ * alert aside, which waits for its alert run.
+ */
+function openState(
+  f: Pick<VerificationFinding, "runId" | "severity">,
+  run: PrRun,
+  late: boolean,
+): "open" | "listed_for_person" {
+  if (f.runId !== run.id) return "listed_for_person";
+  return late && !isHighAlert({ source: "outside_review", severity: f.severity })
+    ? "listed_for_person"
+    : "open";
+}
+
 export class OutsideReview {
   /** Compares already made, by `<finding>:<head>`: each is asked once. */
   private readonly compared = new Set<string>();
@@ -147,32 +221,51 @@ export class OutsideReview {
     );
     const newHigh: VerificationFinding[] = [];
     const recorded: VerificationFinding[] = [];
+    const unsettled = (x: VerificationFinding) => !settled(x);
     for (const c of read.comments) {
       const tool = confirmedTool(names, [c.author]);
       if (!tool) continue;
       const seen = known.get(c.url);
-      if (!seen) recorded.push(this.record(run, tool, fromComment(c), late));
-      else if (c.resolved && !settled(seen))
-        this.change(seen, { state: "addressed", confirmedBy: "thread_resolved" });
+      // A thread already resolved when first read is recorded addressed: nothing is left to tell.
+      if (!seen) recorded.push(this.record(run, tool, fromComment(c), late, c.resolved));
+      else if (c.resolved)
+        this.change(seen, { state: "addressed", confirmedBy: "thread_resolved" }, unsettled);
     }
     for (const a of read.alerts) {
       const tool = confirmedTool(names, [a.tool]);
       if (!tool) continue;
       const seen = known.get(a.url);
       if (seen) {
-        if (settled(seen)) continue;
+        if (a.state === "open") {
+          // GitHub reopened an alert it had closed (the same alert): open again, on the head it
+          // was first seen on, and told of again. A person's own confirmation stands.
+          this.change(
+            seen,
+            {
+              state: openState(seen, run, late),
+              confirmedBy: null,
+              dismissedReason: null,
+              reportedAt: null,
+            },
+            (x) =>
+              x.state === "dismissed" ||
+              (x.state === "addressed" && x.confirmedBy === "alert_fixed"),
+          );
+          continue;
+        }
         if (a.state === "fixed")
-          this.change(seen, { state: "addressed", confirmedBy: "alert_fixed" });
+          this.change(seen, { state: "addressed", confirmedBy: "alert_fixed" }, unsettled);
         if (a.state === "dismissed")
-          this.change(seen, {
-            state: "dismissed",
-            dismissedReason: a.dismissedReason ?? "dismissed",
-          });
+          this.change(
+            seen,
+            { state: "dismissed", dismissedReason: a.dismissedReason ?? "dismissed" },
+            unsettled,
+          );
         continue;
       }
       // An alert first seen fixed or dismissed was never an open finding here.
       if (a.state !== "open") continue;
-      const f = this.record(run, tool, fromAlert(a), late);
+      const f = this.record(run, tool, fromAlert(a), late, false);
       recorded.push(f);
       if (isHighAlert(f)) newHigh.push(f);
     }
@@ -186,7 +279,29 @@ export class OutsideReview {
 
   /** A person's confirmation (this computer only): the finding was addressed. */
   confirm(f: VerificationFinding): VerificationFinding {
-    return this.change(f, { state: "addressed", confirmedBy: "person" });
+    return this.change(f, { state: "addressed", confirmedBy: "person" }) ?? f;
+  }
+
+  /**
+   * Outside findings of the pull request listed for a person that no report reached yet:
+   * whichever run, or none, they are on. The caller makes sure no run of it is still going (that
+   * run's end reports its own).
+   */
+  unreported(projectId: string, prNumber: number): VerificationFinding[] {
+    return this.db
+      .findings({ projectId, prNumber })
+      .filter(
+        (f) =>
+          f.source === "outside_review" && f.state === "listed_for_person" && f.reportedAt === null,
+      );
+  }
+
+  claimReport(findings: readonly VerificationFinding[]): VerificationFinding[] {
+    return claimReport(this.db, () => this.ports.now(), findings);
+  }
+
+  unclaimReport(findings: readonly VerificationFinding[]): void {
+    unclaimReport(this.db, () => this.ports.now(), findings);
   }
 
   /**
@@ -217,24 +332,30 @@ export class OutsideReview {
       this.compared.add(key);
       const lines = f.lines as { start: number; end: number };
       if (patch && patchTouches(patch, lines.start, lines.end)) {
-        this.change(f, { state: "possibly_addressed", touchedBy: { headSha: run.headSha } });
+        // Read again first: a person may have confirmed it while GitHub answered.
+        this.change(
+          f,
+          { state: "possibly_addressed", touchedBy: { headSha: run.headSha } },
+          (x) => x.state === "open" || x.state === "listed_for_person",
+        );
       }
     }
   }
 
   /** Findings no round or run will carry (a late high alert with no alert run): listed for a person. */
   list(findings: readonly VerificationFinding[]): VerificationFinding[] {
-    return findings
-      .filter((f) => f.state === "open")
-      .map((f) => this.change(f, { state: "listed_for_person" }));
+    return findings.flatMap(
+      (f) => this.change(f, { state: "listed_for_person" }, (x) => x.state === "open") ?? [],
+    );
   }
 
   /** Open findings of a run that no round carries: listed for a person. */
   listForPerson(run: PrRun): VerificationFinding[] {
-    return this.db
-      .findings({ projectId: run.projectId, prNumber: run.prNumber })
-      .filter((f) => f.source === "outside_review" && f.runId === run.id && f.state === "open")
-      .map((f) => this.change(f, { state: "listed_for_person" }));
+    return this.list(
+      this.db
+        .findings({ projectId: run.projectId, prNumber: run.prNumber })
+        .filter((f) => f.source === "outside_review" && f.runId === run.id && f.state === "open"),
+    );
   }
 
   private record(
@@ -247,16 +368,18 @@ export class OutsideReview {
       commit: string | null;
     },
     late: boolean,
+    resolved: boolean,
   ): VerificationFinding {
     const headSha = f.commit ?? run.headSha;
     const at = this.ports.now().toISOString();
+    // A finding on an older commit belongs to the pull request, not to this run's head.
+    const runId = headSha === run.headSha ? run.id : null;
     const finding: VerificationFinding = {
       id: randomUUID(),
       projectId: run.projectId,
       origin: "verification",
       prNumber: run.prNumber,
-      // A finding on an older commit belongs to the pull request, not to this run's head.
-      runId: headSha === run.headSha ? run.id : null,
+      runId,
       headSha,
       source: "outside_review",
       tool,
@@ -267,14 +390,11 @@ export class OutsideReview {
       lines: f.lines,
       text: f.text.slice(0, 500),
       url: f.url,
-      // A late finding never starts a round: it is listed for a person (a high alert's run aside).
-      state:
-        late && !isHighAlert({ source: "outside_review", severity: f.severity })
-          ? "listed_for_person"
-          : "open",
+      state: resolved ? "addressed" : openState({ runId, severity: f.severity }, run, late),
       touchedBy: null,
-      confirmedBy: null,
+      confirmedBy: resolved ? "thread_resolved" : null,
       dismissedReason: null,
+      reportedAt: null,
       at,
     };
     this.db.append({ projectId: run.projectId, at, kind: "finding.recorded", payload: finding });
@@ -283,18 +403,10 @@ export class OutsideReview {
 
   private change(
     f: VerificationFinding,
-    patch: Partial<
-      Pick<VerificationFinding, "state" | "touchedBy" | "confirmedBy" | "dismissedReason">
-    >,
-  ): VerificationFinding {
-    const next = { ...f, ...patch };
-    this.db.append({
-      projectId: f.projectId,
-      at: this.ports.now().toISOString(),
-      kind: "finding.changed",
-      payload: next,
-    });
-    return next;
+    patch: FindingPatch,
+    when?: (current: VerificationFinding) => boolean,
+  ): VerificationFinding | null {
+    return changeFinding(this.db, () => this.ports.now(), f, patch, when);
   }
 }
 

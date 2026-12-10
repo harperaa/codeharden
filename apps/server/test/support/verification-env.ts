@@ -149,6 +149,14 @@ export function createVerificationEnv() {
     outside: { comments: [], alerts: [] } as OutsideRead,
     /** File patches in a compare, by `<from>...<to>:<path>`. */
     patches: new Map<string, string>(),
+    /** Compares fail while true. */
+    failCompare: false,
+    /** Compares wait for this before they answer. */
+    compareHold: null as Promise<void> | null,
+    /** Compares asked so far. */
+    compares: 0,
+    /** Messages to the PM fail while true. */
+    failPm: false,
   };
   const owner = {
     id: "owner",
@@ -179,6 +187,7 @@ export function createVerificationEnv() {
       state.inbox.push(item);
     },
     tellPm: async (_projectId, text, sessionId) => {
+      if (state.failPm) throw new Error("the PM can't be reached");
       state.pm.push({ text, sessionId });
     },
     github: {
@@ -228,8 +237,12 @@ export function createVerificationEnv() {
         if (state.outsideHold) await state.outsideHold;
         return structuredClone(state.outside);
       },
-      comparePatch: async (_p, from, to, path) =>
-        state.patches.get(`${from}...${to}:${path}`) ?? null,
+      comparePatch: async (_p, from, to, path) => {
+        state.compares += 1;
+        if (state.compareHold) await state.compareHold;
+        if (state.failCompare) throw new Error("GitHub is down");
+        return state.patches.get(`${from}...${to}:${path}`) ?? null;
+      },
     },
     sessions: {
       get: (id) => state.sessions.get(id) ?? null,

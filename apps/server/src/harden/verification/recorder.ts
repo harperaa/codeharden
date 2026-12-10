@@ -199,6 +199,7 @@ export class Recorder {
           touchedBy: null,
           confirmedBy: null,
           dismissedReason: null,
+          reportedAt: null,
           at: this.at(),
         },
       });

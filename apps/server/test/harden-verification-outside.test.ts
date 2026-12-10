@@ -16,6 +16,8 @@ import {
   type VerificationEnv,
 } from "./support/verification-env";
 
+const SHA_D = "d".repeat(40);
+
 /**
  * Verification phase 2b, outside review tools and the late-alert run
  * (`docs/codeharden-verification-design.md` §3.1 "Fix rounds", §3.3 "Findings"): only confirmed
@@ -233,6 +235,87 @@ describe("outside review tools", () => {
     env.service.db.rebuild();
     expect(env.service.db.projectionRows()).toEqual(before);
   });
+
+  it("records a thread already resolved when first read as addressed, and tells nobody", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    const before = env.state.pm.length;
+    env.state.outside.comments = [comment({ resolved: true })];
+    await env.settle(2);
+    expect(outside()).toMatchObject([{ state: "addressed", confirmedBy: "thread_resolved" }]);
+    expect(env.state.pm.slice(before)).toEqual([]);
+  });
+
+  it("lists and reports once a finding on an earlier commit first read during a later run", async () => {
+    await start();
+    env.state.pr.headSha = SHA_B;
+    await start();
+    // Read while the run on SHA_B goes on: it is on SHA_A, which no round of this run carries.
+    env.state.outside.comments = [comment({ commit: SHA_A })];
+    await env.settle();
+    expect(outside()).toMatchObject([{ runId: null, state: "listed_for_person" }]);
+    const before = env.state.pm.length;
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle(2);
+    expect(runs().at(-1)?.state).toBe("passed");
+    const told = env.state.pm.slice(before).filter((m) => m.text.includes(`${TOOL}: src/a.ts:3`));
+    expect(told).toHaveLength(1);
+    expect(outside()[0]?.reportedAt).not.toBeNull();
+    await env.settle();
+    expect(env.state.pm.slice(before).filter((m) => m.text.includes(TOOL))).toHaveLength(1);
+  });
+
+  it("reports findings a failed comparison or PM message left out on a later pass, once", async () => {
+    await start();
+    env.state.pr.headSha = SHA_B;
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(runs().at(-1)?.state).toBe("passed");
+    const before = env.state.pm.length;
+    // Recorded, then the comparison of its lines throws: the pass ends there.
+    env.state.outside.comments = [comment({ commit: SHA_A })];
+    env.state.failCompare = true;
+    await env.settle();
+    expect(outside()).toMatchObject([{ state: "listed_for_person", reportedAt: null }]);
+    expect(env.state.pm.slice(before)).toEqual([]);
+    // The PM can't be reached: given back for the next pass.
+    env.state.failCompare = false;
+    env.state.failPm = true;
+    await env.settle();
+    expect(outside()).toMatchObject([{ reportedAt: null }]);
+    env.state.failPm = false;
+    await env.settle();
+    expect(env.state.pm.slice(before)).toHaveLength(1);
+    expect(env.state.pm.slice(before)[0]?.text).toContain(`${TOOL}: src/a.ts:3`);
+    await env.settle();
+    expect(env.state.pm.slice(before)).toHaveLength(1);
+  });
+
+  it("keeps a person's confirmation made while GitHub compared the lines", async () => {
+    env.state.outside.comments = [comment()];
+    await start();
+    const [found] = outside();
+    let release = () => {};
+    env.state.compareHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    env.state.patches.set(`${SHA_A}...${SHA_B}:src/a.ts`, "@@ -3,2 +3,2 @@\n-a\n-b\n+c\n+d");
+    env.state.pr.headSha = SHA_B;
+    const compares = env.state.compares;
+    const pushed = start();
+    for (let i = 0; i < 50 && env.state.compares === compares; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(env.state.compares).toBe(compares + 1);
+    env.service.confirmFinding(found?.id ?? "");
+    release();
+    await pushed;
+    expect(outside()).toMatchObject([
+      { state: "addressed", confirmedBy: "person", touchedBy: null },
+    ]);
+  });
 });
 
 describe("a high alert", () => {
@@ -304,6 +387,70 @@ describe("a high alert", () => {
     expect(security).toMatchObject({ state: "fail", cause: "security_concern" });
     // The finding still names the head it was first recorded on.
     expect(outside()).toMatchObject([{ headSha: SHA_A }]);
+  });
+
+  it("fails security again when GitHub reopens an alert it dismissed, keeping where it came from", async () => {
+    const securityOf = (runId?: string) =>
+      env.service.db
+        .checks({ runId })
+        .filter((c) => c.check === "security")
+        .at(-1);
+    env.state.outside.alerts = [alert()];
+    await start();
+    env.state.outside.alerts = [alert({ state: "dismissed", dismissedReason: "won't fix" })];
+    await env.settle();
+    expect(outside()).toMatchObject([{ state: "dismissed" }]);
+    // Still dismissed: a later head doesn't count it.
+    env.state.pr.headSha = SHA_B;
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(securityOf(runs().at(-1)?.id)).toMatchObject({ state: "pass" });
+    // Reopened by GitHub (the same alert): open again, and `security` fails on the next head.
+    env.state.outside.alerts = [alert()];
+    env.state.pr.headSha = SHA_D;
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(outside()).toMatchObject([
+      { headSha: SHA_A, dismissedReason: null, state: "listed_for_person" },
+    ]);
+    expect(securityOf(runs().at(-1)?.id)).toMatchObject({
+      state: "fail",
+      cause: "security_concern",
+    });
+  });
+
+  it("starts no alert run for a tool no longer confirmed, and keeps its finding", async () => {
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    // Recorded on the passed head while GitHub can't be read for the run.
+    env.state.outside.alerts = [alert()];
+    env.state.failRead = true;
+    await env.settle();
+    expect(outside()).toMatchObject([{ tool: "CodeQL", state: "open" }]);
+    env.service.setOutsideReviewers("p1", [TOOL]);
+    env.state.failRead = false;
+    await env.settle(2);
+    expect(runs()).toHaveLength(1);
+    expect(outside()).toMatchObject([{ tool: "CodeQL", state: "open" }]);
+  });
+
+  it("keeps what a later head did to an older-head alert's lines when it is listed", async () => {
+    await start();
+    env.state.pr.headSha = SHA_B;
+    await start();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(runs().at(-1)?.state).toBe("passed");
+    env.state.patches.set(`${SHA_A}...${SHA_B}:src/a.ts`, "@@ -10,1 +10,1 @@\n-a\n+b");
+    env.state.outside.alerts = [alert({ commit: SHA_A })];
+    await env.settle(2);
+    expect(runs()).toHaveLength(2);
+    expect(outside()).toMatchObject([
+      { runId: null, state: "possibly_addressed", touchedBy: { headSha: SHA_B } },
+    ]);
   });
 
   it("starts the alert run on a later pass when GitHub didn't answer, and only one", async () => {

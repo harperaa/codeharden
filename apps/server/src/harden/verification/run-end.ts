@@ -10,6 +10,7 @@ import { errorMessage } from "../../services/errors";
 import { notAuthorFixable } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { causeOf } from "./outcome";
+import { claimReport, unclaimReport } from "./outside-review";
 import type { VerificationPorts } from "./ports";
 import { fixMessage, pmReport, statusText } from "./prompts";
 import { latestPerCheck, type VerificationRecordDb } from "./record-db";
@@ -84,12 +85,22 @@ export class RunEnd {
     }
     // Each requester gets its one report (a request that joined a mode run included); without
     // one, the mode tells the PM only when a person is needed.
+    // This run's findings listed for a person that no report reached yet, claimed before the
+    // report goes out so the late pass (which may run meanwhile) doesn't tell of them too.
+    const now = () => this.ports.now();
     const listed =
       state === "superseded"
         ? []
-        : this.db
-            .findings({ projectId, prNumber })
-            .filter((f) => f.runId === a.run.id && f.state === "listed_for_person");
+        : claimReport(
+            this.db,
+            now,
+            this.db
+              .findings({ projectId, prNumber })
+              .filter(
+                (f) =>
+                  f.runId === a.run.id && f.state === "listed_for_person" && f.reportedAt === null,
+              ),
+          );
     // Outside tools' findings listed for a person are always reported: without a requester, the
     // project's PM gets the run's report for them.
     const to: Array<string | null> =
@@ -100,13 +111,19 @@ export class RunEnd {
         : state === "needs_person" || listed.length > 0
           ? [null]
           : [];
+    let told = false;
     for (const sessionId of to) {
       await this.ports
         .tellPm(projectId, pmReport(finished, checks, why, listed), sessionId ?? undefined)
+        .then(() => {
+          told = true;
+        })
         .catch((error: unknown) =>
           this.ports.log(`verification: tell the PM: ${errorMessage(error)}`),
         );
     }
+    // No report went out: the late pass tells of them once it can.
+    if (!told) unclaimReport(this.db, now, listed);
   }
 
   /**

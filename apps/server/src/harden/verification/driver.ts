@@ -145,6 +145,7 @@ export class RunDriver {
       .filter(
         (f) =>
           f.source === "outside_review" &&
+          confirmedTool(tools, [f.tool]) !== null &&
           f.state !== "addressed" &&
           f.state !== "dismissed" &&
           ((f.url !== null && liveAlerts.has(f.url)) ||

@@ -42,7 +42,11 @@ function readQuoted(text: string, from = 0): { path: string; end: number } | nul
     const ch = text[i] as string;
     if (ch === '"') return { path: Buffer.from(bytes).toString("utf8"), end: i + 1 };
     if (ch !== "\\") {
-      bytes.push(...Buffer.from(ch, "utf8"));
+      // A whole code point, never half of a surrogate pair: one half alone would encode as the
+      // replacement character, and two different emoji would read as the same path.
+      const point = String.fromCodePoint(text.codePointAt(i) as number);
+      bytes.push(...Buffer.from(point, "utf8"));
+      i += point.length - 1;
       continue;
     }
     const next = text[i + 1] ?? "";
