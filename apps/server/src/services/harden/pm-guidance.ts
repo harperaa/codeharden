@@ -55,7 +55,7 @@ export function withDecisionGuidance(
   prompt: string,
   role: Role,
   style: HardenDecisionStyle | undefined,
-  session?: Pick<Session, "role" | "projectId">,
+  session?: Pick<Session, "role" | "projectId" | "workKey">,
 ): string {
   const blocks = [decisionGuidance(role, style), sessionLessonsBlock(session)].filter(
     (b): b is string => !!b,

@@ -37,6 +37,7 @@ let merged: Map<number, number>;
 let calls: string[];
 let factory: FactoryLesson[];
 let learn: boolean;
+let confirmed: string[];
 let service: LearningService;
 
 const append = (r: Omit<VerificationRecordInput, "projectId">) =>
@@ -51,11 +52,13 @@ beforeEach(() => {
   calls = [];
   factory = [];
   learn = true;
+  confirmed = ["codeql"];
   service = new LearningService(db, {
     now: () => new Date(now),
     projectIds: () => ["p1"],
     learnFromReviews: () => learn,
     modeActive: () => true,
+    confirmedTools: () => confirmed,
     factoryLessons: () => factory,
     forgetFactoryLesson: (_p, id) => {
       // Forget's copy must already be in the record when the factory forgets.
@@ -303,6 +306,23 @@ describe("proposals", () => {
     expect(service.view("p1").corrections).toEqual([
       { cause: "security_concern", count: 2, by: { outside_addressed: 2 } },
     ]);
+    // A tool a person removed counts for nothing more; its findings stay in the record.
+    confirmed = [];
+    expect(service.view("p1").corrections).toEqual([]);
+    confirmed = ["codeql"];
+    // A finding found 40 days ago and confirmed addressed now is a correction of now.
+    const old = db.findings({ projectId: "p1" }).find((f) => f.id === "f3");
+    append({ at: iso(-40), kind: "finding.changed", payload: { ...old, state: "open" } as never });
+    now = t0 + 45 * DAY;
+    append({
+      at: iso(45),
+      kind: "finding.changed",
+      payload: { ...old, state: "addressed", confirmedBy: "alert_fixed" } as never,
+    });
+    expect(service.view("p1").corrections).toEqual([
+      { cause: "security_concern", count: 1, by: { outside_addressed: 1 } },
+    ]);
+    now = t0 + 3 * DAY;
     run("run-4", 1);
     outside("f4", "run-4", "addressed");
     service.pass();

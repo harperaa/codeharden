@@ -10,6 +10,7 @@ import {
   type VerificationProposal,
 } from "@codeden/contracts";
 import type { Correction, FailureOccurrence } from "./learning-failures";
+import { AREA_MAX } from "./learning-rules";
 import { agentsMdText, codeCheckText, processFixText } from "./learning-texts";
 
 /**
@@ -51,6 +52,13 @@ export type ProposalDraft = Omit<
   | "createdAt"
   | "changedAt"
 >;
+
+/** A lesson's area fits a proposal (lessons recorded before phase 5 have no length limit). */
+const fitsArea = (area: string | null) => area === null || area.length <= AREA_MAX;
+
+/** Whether a failure's folder is a lesson's area or under it; an unknown folder is in none. */
+const inArea = (folder: string | null, area: string | null) =>
+  area === null || (folder !== null && (folder === area || folder.startsWith(`${area}/`)));
 
 /** The key of a code check proposal for a cause in an area. */
 export const codeCheckKey = (cause: string, area: string | null) =>
@@ -121,12 +129,17 @@ export function retiredLessonProposal(
   fixes: readonly Correction[],
   existing: readonly VerificationProposal[],
 ): ProposalDraft | null {
-  if (lesson.cause === null) return null;
+  // The lesson is still retired; only no check is proposed for a cause no check can prevent.
+  if (lesson.cause === null || NOT_A_CHECK.has(lesson.cause) || !fitsArea(lesson.area)) return null;
   const key = `code_check:lesson:${lesson.id}`;
   if (existing.some((p) => p.key === key)) return null;
   const cause = lesson.cause;
+  // The same runs the effect measured: the lesson's cause, in its area, since it entered briefs.
   const list = failures.filter(
-    (f) => f.cause === cause && Date.parse(f.at) >= Date.parse(effect.enteredBriefsAt),
+    (f) =>
+      f.cause === cause &&
+      inArea(f.area, lesson.area) &&
+      Date.parse(f.at) >= Date.parse(effect.enteredBriefsAt),
   );
   const prs = new Set(list.map((f) => f.prNumber));
   return {
@@ -222,7 +235,7 @@ export function agentsMdProposal(
   effect: VerificationLessonEffect,
   existing: readonly VerificationProposal[],
 ): ProposalDraft | null {
-  if (lesson.cause === null) return null;
+  if (lesson.cause === null || !fitsArea(lesson.area)) return null;
   // Proposed once: a dismissed line isn't offered again.
   const key = `agents_md_line:${lesson.id}`;
   if (existing.some((p) => p.key === key)) return null;

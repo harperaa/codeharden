@@ -20,7 +20,7 @@ Entering briefs is a `lesson.changed` record; the first record still says `liste
 Lessons in briefs (`in_briefs` or `restored`) reach agents in two places, both through the factory's "notes, not instructions" block:
 
 - **The factory's briefs** (the builder, the reviser and the reviewer): at most 5 of the brief's 20 lesson places, the newest first, after the factory's own lessons and never repeating one of them.
-- **Agent sessions' system prompts** in a project with verification mode on and in effect, and the verification reviewer's brief for a project's own pull request. An outside pull request's reviewer gets none.
+- **Agent sessions' system prompts** in a project with verification mode on and in effect (a verification reviewer's session excepted), and the verification reviewer's brief for a project's own pull request. An outside pull request's reviewer gets none, in its brief or its system prompt.
 
 With **Learn from reviews** off, no verification lesson reaches any brief or system prompt, whatever its state.
 
@@ -46,15 +46,15 @@ A lesson in briefs with **no effect** is retired by code and a code check is pro
 
 ## Proposals
 
-Proposals are written by code from facts only: the cause, the area, the counts, the pull request numbers and the time lost. A path is named only when it is a plain path; a command, a finding's text or a reviewer's words are never in one.
+Code-check and process-fix proposals are written by code from facts only: the cause, the area, the counts, the pull request numbers and the time lost. A path is named only when it is a plain path; a command, a finding's text or a reviewer's words are never in one. An `AGENTS.md` proposal is the exception: the line it proposes is the lesson itself, which a reviewer wrote on trusted work, shown in a text block and marked as a reviewer's words; nothing else in it comes from a model.
 
-- **A code check**: a cause seen on 3 different runs in 30 days in one area (failed checks, reviewer findings, and outside tools' findings once confirmed addressed), or a lesson retired for no effect. Causes that no code check can catch (protected paths, a stalled reviewer, GitHub or the provider being down, conflicts, CI not starting or stuck, no safe place, other) are never proposed.
+- **A code check**: a cause seen on 3 different runs in 30 days in one area (failed checks, reviewer findings, and outside tools' findings once confirmed addressed, from the tools confirmed now), or a lesson retired for no effect (naming the failures of its cause in its area since it entered briefs). Causes that no code check can catch (protected paths, a stalled reviewer, GitHub or the provider being down, conflicts, CI not starting or stuck, no safe place, other) are never proposed, a retired lesson's included.
 - **A process fix**: a process cause seen 3 times in 30 days (an approval wait, a stopped and resumed session, a restarted builder, a push after ready, a merge conflict), with the kind of fix code chose from the cause: a guidance line, an allowed command (which the person picks: the text never names one), a setting, a look at the runner, or the merge order.
 - **An `AGENTS.md` line**: a lesson that reduced its cause for 60 days in a row. Proposed once per lesson.
 
-One proposal of a kind, cause and area is open or filed at a time; after it is merged or dismissed, a new one counts only what happened since.
+One proposal of a kind, cause and area is open or filed at a time. After it is merged or dismissed, a new one counts what happened since the previous one was created, so failures recorded while it was open count towards the next.
 
-A person **files** a proposal (it opens an issue in the project's repository with the proposal's title and text, without labels) or **dismisses** it with a reason. Nothing is filed by code. When a merged pull request closes the filed issue, the proposal is **merged** and the lessons it concerns leave the briefs: an `AGENTS.md` line's lesson becomes `in_repository`, a code check's lessons (its own lesson, or the lessons of its cause and area) become `replaced_by_check`. Both are still measured.
+A person **files** a proposal (it opens an issue in the project's repository with the proposal's title and text, without labels) or **dismisses** it with a reason. Nothing is filed by code. When GitHub has closed the filed issue (as completed) and a merged pull request names it, the proposal is **merged** and the lessons it concerns leave the briefs: an `AGENTS.md` line's lesson becomes `in_repository`, a code check's lessons (its own lesson, or the lessons of its cause and area) become `replaced_by_check`. Both are still measured.
 
 **Start a new record** carries open and filed proposals over with the lessons; runs stay in the set-aside file.
 
@@ -88,7 +88,7 @@ The loop runs 15 seconds after the server starts and then every 10 minutes: it e
 - A run counts once per cause, however many checks or findings it had with it.
 - Runs recorded before areas were (and factory runs, which have none) count only for lessons without an area.
 - A factory lesson's "no effect" means it was recorded again after it entered the factory's briefs.
-- Proposals are read from their records (the last record of each wins); they have no table of their own, so the record's schema didn't change.
+- Proposals are read from their records (the last record of each wins), with no table of their own. The record's schema version is still raised (to 6), so an older build refuses the file as newer instead of failing on the new record kinds.
 - Issues are filed without labels, so the factory treats them as any issue by this install's account.
 
 ## Known limits

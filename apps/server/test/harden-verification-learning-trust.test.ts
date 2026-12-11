@@ -51,6 +51,7 @@ beforeEach(() => {
     projectIds: () => ["p1"],
     learnFromReviews: () => true,
     modeActive: () => true,
+    confirmedTools: () => ["CodeQL"],
     factoryLessons: () => [],
     forgetFactoryLesson: () => undefined,
     createIssue: async () => 1,
@@ -90,7 +91,7 @@ function active(run: ReturnType<typeof vStarted>, outside: boolean) {
 function reachingAgents(): string {
   return [
     ...withVerificationBriefLessons("p1", []),
-    sessionLessonsBlock({ role: "agent", projectId: "p1" }) ?? "",
+    sessionLessonsBlock({ role: "agent", projectId: "p1", workKey: "" }) ?? "",
     withReviewerLessons("brief", "p1"),
   ].join("\n");
 }

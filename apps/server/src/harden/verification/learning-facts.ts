@@ -19,7 +19,13 @@ import {
   type FailureOccurrence,
   failureOccurrences,
 } from "./learning-failures";
-import { briefsFrom, factoryLessonNoEffect, IN_BRIEF_STATES, lessonEffect } from "./learning-rules";
+import {
+  briefLessons,
+  briefsFrom,
+  factoryLessonNoEffect,
+  IN_BRIEF_STATES,
+  lessonEffect,
+} from "./learning-rules";
 import type { PrCheck, PrRun, VerificationRecordDb } from "./record-db";
 
 /**
@@ -46,16 +52,33 @@ export interface LearningFacts {
   corrections: Correction[];
 }
 
-/** Read one project's facts from the record. */
-export function readFacts(db: VerificationRecordDb, projectId: string): LearningFacts {
+/**
+ * Read one project's facts from the record. With `confirmedTools`, outside review findings count
+ * only for the tools confirmed now, as on the page's Outside review heading: a removed tool's
+ * findings stay in the record as history, out of the measures and proposals.
+ */
+export function readFacts(
+  db: VerificationRecordDb,
+  projectId: string,
+  confirmedTools?: readonly string[],
+): LearningFacts {
   const runs = db.runs({ projectId });
   const checks = db.checks({ projectId });
-  const findings = db.findings({ projectId });
+  const confirmed = confirmedTools && new Set(confirmedTools.map((n) => n.toLowerCase()));
+  const findings = db
+    .findings({ projectId })
+    .filter(
+      (f) =>
+        !confirmed ||
+        f.source !== "outside_review" ||
+        (f.tool !== null && confirmed.has(f.tool.toLowerCase())),
+    );
   const records = db.records({
     projectId,
     kinds: [
       "fix.started",
       "fix.finished",
+      "finding.changed",
       "process.recorded",
       "proposal.recorded",
       "proposal.changed",
@@ -67,8 +90,14 @@ export function readFacts(db: VerificationRecordDb, projectId: string): Learning
   const proposals = new Map<string, VerificationProposal>();
   const process: VerificationProcessEvent[] = [];
   const enteredAt = new Map<string, string>();
+  const addressedAt = new Map<string, string>();
   for (const r of records) {
     switch (r.kind) {
+      case "finding.changed":
+        if (r.payload.state === "addressed" && !addressedAt.has(r.payload.id)) {
+          addressedAt.set(r.payload.id, r.at);
+        }
+        break;
       case "fix.started":
       case "fix.finished":
         fixes.set(r.payload.id, r.payload);
@@ -104,7 +133,7 @@ export function readFacts(db: VerificationRecordDb, projectId: string): Learning
     enteredAt,
     failures,
     causes: causesByRun(failures),
-    corrections: corrections(fixList, findings),
+    corrections: corrections(fixList, findings, addressedAt),
   };
 }
 
@@ -134,11 +163,13 @@ export function lessonView(
   facts: LearningFacts,
   lesson: VerificationLesson,
   now: number,
+  /** The lessons briefs carry now (`briefLessons`: the project learns, at most five). */
+  delivered: ReadonlySet<string>,
 ): VerificationLessonView {
   const entered = facts.enteredAt.get(lesson.id);
   return {
     lesson,
-    inBriefs: IN_BRIEF_STATES.has(lesson.state),
+    inBriefs: delivered.has(lesson.id),
     briefsFrom: lesson.state === "listed" ? new Date(briefsFrom(lesson)).toISOString() : null,
     effect:
       entered && lesson.origin === "verification"
@@ -154,12 +185,13 @@ export function learningView(
   flags: { learnFromReviews: boolean; mode: boolean },
   now: number,
 ): VerificationLearningView {
+  const delivered = new Set(briefLessons(facts.lessons, flags.learnFromReviews).map((l) => l.id));
   return {
     projectId: facts.projectId,
     learnFromReviews: flags.learnFromReviews,
     mode: flags.mode,
     lessons: facts.lessons
-      .map((l) => lessonView(facts, l, now))
+      .map((l) => lessonView(facts, l, now, delivered))
       .sort(
         (a, b) =>
           Number(b.inBriefs) - Number(a.inBriefs) ||

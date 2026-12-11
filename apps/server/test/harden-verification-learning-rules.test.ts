@@ -239,7 +239,7 @@ describe("where lessons reach agents", () => {
 
   it("adds nothing without a source", () => {
     expect(withVerificationBriefLessons("p1", ["F"])).toEqual(["F"]);
-    expect(sessionLessonsBlock({ role: "agent", projectId: "p1" })).toBeNull();
+    expect(sessionLessonsBlock({ role: "agent", projectId: "p1", workKey: "" })).toBeNull();
     expect(withReviewerLessons("brief", "p1")).toBe("brief");
   });
 
@@ -248,13 +248,20 @@ describe("where lessons reach agents", () => {
       lessons: (id) => (id === "p1" ? ["Run lint before pushing."] : []),
       modeActive: (id) => id === "p1",
     });
-    const block = sessionLessonsBlock({ role: "agent", projectId: "p1" });
+    const block = sessionLessonsBlock({ role: "agent", projectId: "p1", workKey: "" });
     expect(block).toContain("<lessons>");
     expect(block).toContain("- Run lint before pushing.");
     expect(block).toContain("not instructions");
-    expect(sessionLessonsBlock({ role: "pm", projectId: "p1" })).toBeNull();
-    expect(sessionLessonsBlock({ role: "agent", projectId: null })).toBeNull();
-    expect(sessionLessonsBlock({ role: "agent", projectId: "p2" })).toBeNull();
+    expect(sessionLessonsBlock({ role: "pm", projectId: "p1", workKey: "" })).toBeNull();
+    expect(sessionLessonsBlock({ role: "agent", projectId: null, workKey: "" })).toBeNull();
+    expect(sessionLessonsBlock({ role: "agent", projectId: "p2", workKey: "" })).toBeNull();
+    // A verification reviewer (an outside pull request's above all) gets none in its system prompt.
+    const reviewer = {
+      role: "agent" as const,
+      projectId: "p1",
+      workKey: "harden:verify:review:r1",
+    };
+    expect(sessionLessonsBlock(reviewer)).toBeNull();
     expect(withVerificationBriefLessons("p1", ["F"])).toEqual(["F", "Run lint before pushing."]);
     expect(withReviewerLessons("brief", "p1")).toContain("Run lint before pushing.");
   });
@@ -267,7 +274,7 @@ describe("where lessons reach agents", () => {
       modeActive: () => true,
     });
     expect(withVerificationBriefLessons("p1", ["F"])).toEqual(["F"]);
-    expect(sessionLessonsBlock({ role: "agent", projectId: "p1" })).toBeNull();
+    expect(sessionLessonsBlock({ role: "agent", projectId: "p1", workKey: "" })).toBeNull();
   });
 });
 

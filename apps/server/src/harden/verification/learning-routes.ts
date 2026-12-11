@@ -8,6 +8,7 @@ import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { badRequest, errorMessage, forbidden } from "../../services/errors";
+import type { FactoryContext } from "../../services/factory/context";
 import { forgetLesson } from "../../services/factory/lessons";
 import { setVerificationLessonSource } from "./brief-lessons";
 import { LearningService } from "./learning";
@@ -18,6 +19,23 @@ const LEARNING_PASS_MS = 10 * 60_000;
 
 const services = new WeakMap<AppServices, LearningService>();
 const running = new WeakMap<AppServices, { stop(): void }>();
+
+/**
+ * The merged pull request that resolved a filed proposal's issue, as the factory settles a closed
+ * issue (`closed-issues.ts`): only an issue GitHub closed as completed (or without a reason) is
+ * resolved by the merged pull request that names it. A "Fixes #n" merged into another branch
+ * leaves the issue open, so it counts for nothing.
+ */
+export function resolvingPr(
+  github: Pick<FactoryContext["github"], "issue" | "mergedPrClosing">,
+  projectId: string,
+  issue: number,
+): number | null {
+  const read = github.issue(projectId, issue);
+  if (read?.state !== "closed") return null;
+  if (read.stateReason && read.stateReason !== "completed") return null;
+  return github.mergedPrClosing(projectId, issue)?.number ?? null;
+}
 
 /** The app's learning service, over the verification record (made on first use). */
 export function learningOf(s: AppServices): LearningService {
@@ -31,14 +49,15 @@ export function learningOf(s: AppServices): LearningService {
       learnFromReviews: (projectId) =>
         ctx.store.loopOrNew(projectId, ctx.now()).tuning.learnFromReviews,
       modeActive: (projectId) => verification.modeActive(projectId),
+      confirmedTools: (projectId) =>
+        verification.settings.project(projectId).outsideReviewers.names,
       factoryLessons: (projectId) => ctx.store.lessons(projectId),
       forgetFactoryLesson: (projectId, lessonId) => {
         forgetLesson(ctx, projectId, lessonId);
       },
       createIssue: async (projectId, issue) =>
         (await ctx.github.createIssue(projectId, { ...issue, labels: [] })).number,
-      mergedPrClosing: (projectId, issue) =>
-        ctx.github.mergedPrClosing(projectId, issue)?.number ?? null,
+      mergedPrClosing: (projectId, issue) => resolvingPr(ctx.github, projectId, issue),
       log: (message) => console.warn(`[codeharden] ${message}`),
     });
     services.set(s, service);

@@ -39,6 +39,10 @@ function lessonState(l: VerificationLessonView): string {
       ? `listed, enters briefs ${new Date(l.briefsFrom).toLocaleString()}`
       : "listed";
   }
+  // In briefs by its state, but not carried now (learning is off, or five newer lessons are).
+  if (l.lesson.state === "in_briefs" || l.lesson.state === "restored") {
+    return `${words(l.lesson.state)}, not carried now`;
+  }
   return words(l.lesson.state);
 }
 

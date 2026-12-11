@@ -1,4 +1,8 @@
-import type { VerificationLessonAction, VerificationProposalAction } from "@codeden/contracts";
+import type {
+  VerificationLearningView,
+  VerificationLessonAction,
+  VerificationProposalAction,
+} from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useClient } from "@/lib/api";
@@ -15,34 +19,41 @@ export function useLearning(projectId: string) {
   const query = useQuery({
     queryKey: key,
     queryFn: () => client.dashboard.verificationLearning(projectId),
+    // The server's pass promotes, retires and proposes on its own: read again like the page.
+    refetchInterval: 60_000,
     retry: false,
   });
-  const settle = (view: Awaited<ReturnType<typeof client.dashboard.verificationLearning>>) =>
+  // A read still in flight would land after an action's answer and show the state before it.
+  const settle = async (view: VerificationLearningView) => {
+    await queryClient.cancelQueries({ queryKey: key });
     queryClient.setQueryData(key, view);
+  };
   const lesson = useMutation({
     mutationFn: (a: { id: string; action: VerificationLessonAction }) =>
       client.dashboard.verificationLessonAction(projectId, a.id, a.action),
-    onSuccess: (view, a) => {
-      settle(view);
+    onSuccess: async (view, a) => {
+      await settle(view);
       toast.success(
         a.action === "forget"
           ? "Forgotten in the factory; a copy stays in the record."
           : a.action === "retire"
             ? "Retired: it leaves briefs."
-            : "Restored: it is back in briefs.",
+            : view.learnFromReviews
+              ? "Restored: it is back in briefs."
+              : "Restored. Learn from reviews is off, so no lesson reaches briefs.",
       );
     },
-    onError: (error) => toast.error("Nothing changed", { description: reason(error) }),
+    onError: (error) => toast.error("Not done", { description: reason(error) }),
   });
   const proposal = useMutation({
     mutationFn: (a: { id: string; action: VerificationProposalAction; reason?: string }) =>
       client.dashboard.verificationProposalAction(projectId, a.id, a.action, a.reason),
-    onSuccess: (view, a) => {
-      settle(view);
+    onSuccess: async (view, a) => {
+      await settle(view);
       const filed = view.proposals.find((p) => p.id === a.id);
       toast.success(a.action === "file" ? `Filed as issue #${filed?.issue ?? "?"}.` : "Dismissed.");
     },
-    onError: (error) => toast.error("Nothing changed", { description: reason(error) }),
+    onError: (error) => toast.error("Not done", { description: reason(error) }),
   });
   return { query, lesson, proposal };
 }

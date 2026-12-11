@@ -119,6 +119,8 @@ export function causesByRun(
 export function corrections(
   fixes: readonly VerificationFixRound[],
   findings: readonly VerificationFinding[],
+  /** When each outside finding was first recorded as addressed (its `finding.changed`). */
+  addressedAt: ReadonlyMap<string, string> = new Map(),
 ): Correction[] {
   const latest = new Map<string, VerificationFixRound>();
   for (const f of fixes) latest.set(f.id, f);
@@ -144,7 +146,8 @@ export function corrections(
       cause: f.cause,
       by: "outside_addressed",
       what: f.tool ?? "outside review",
-      at: f.at,
+      // Dated when it was confirmed addressed, as a fix round by when it finished.
+      at: addressedAt.get(f.id) ?? f.at,
     });
   }
   return out.sort((a, b) => a.at.localeCompare(b.at));

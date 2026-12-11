@@ -28,22 +28,37 @@ export const IN_BRIEF_STATES: ReadonlySet<VerificationLessonState> = new Set([
   "restored",
 ]);
 
-/** A file's folder, cut to three levels; null for a file at the repository's root. */
-export function folderOf(path: string): string | null {
+/** Longest area the record keeps (a run's areas, a proposal's area). */
+export const AREA_MAX = 300;
+
+/** A file's folder cut to three levels; null for a file at the repository's root. */
+function folderPath(path: string): string | null {
   const folders = path.split("/").filter(Boolean).slice(0, -1).slice(0, 3);
   return folders.length > 0 ? folders.join("/") : null;
 }
 
 /**
+ * A file's folder, cut to three levels; null for a file at the repository's root, and for one
+ * longer than `AREA_MAX` (never cut short: a shortened name would be another folder).
+ */
+export function folderOf(path: string): string | null {
+  const folder = folderPath(path);
+  return folder !== null && folder.length <= AREA_MAX ? folder : null;
+}
+
+/**
  * The folders a change touches, for `VerificationRun.areas`: each file's folder (three levels at
- * most), distinct and sorted. Null when there are more than `VERIFICATION_RUN_AREAS_MAX`: such a
- * change is counted in no area rather than in some of them.
+ * most), distinct and sorted. Null when there are more than `VERIFICATION_RUN_AREAS_MAX`, or a
+ * folder is longer than the record keeps: such a change is counted in no area rather than in some
+ * of them, and its run is still recorded.
  */
 export function runAreas(files: readonly string[]): string[] | null {
   const folders = new Set<string>();
   for (const file of files) {
-    const folder = folderOf(file);
-    if (folder) folders.add(folder);
+    const folder = folderPath(file);
+    if (folder === null) continue;
+    if (folder.length > AREA_MAX) return null;
+    folders.add(folder);
   }
   return folders.size > VERIFICATION_RUN_AREAS_MAX ? null : [...folders].sort();
 }

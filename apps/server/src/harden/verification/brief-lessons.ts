@@ -1,5 +1,6 @@
 import { LESSONS_IN_BRIEF, type Session } from "@codeden/contracts";
 import { lessonsBlock } from "../../services/factory/prompts";
+import { REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { mergeBriefLessons } from "./learning-rules";
 
 /**
@@ -50,9 +51,11 @@ export function withVerificationBriefLessons(projectId: string, factory: string[
  * sessions without a project and projects not in the mode get nothing.
  */
 export function sessionLessonsBlock(
-  session: Pick<Session, "role" | "projectId"> | undefined,
+  session: Pick<Session, "role" | "projectId" | "workKey"> | undefined,
 ): string | null {
   if (session?.role !== "agent" || !session.projectId) return null;
+  // A verification reviewer gets lessons only in its brief, and an outside pull request's none.
+  if (session.workKey.startsWith(REVIEW_WORK_KEY_PREFIX)) return null;
   try {
     if (!source?.modeActive(session.projectId)) return null;
   } catch {

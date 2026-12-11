@@ -46,13 +46,18 @@ export interface LearningPorts {
   learnFromReviews(projectId: string): boolean;
   /** Verification mode is on and the project is a factory. */
   modeActive(projectId: string): boolean;
+  /** The outside review tools confirmed for the project now (Verification settings). */
+  confirmedTools(projectId: string): readonly string[];
   /** The factory's lessons of the project, forgotten ones included. */
   factoryLessons(projectId: string): FactoryLesson[];
   /** The factory's own `forgetLesson`, through `s.factory.ctx`. */
   forgetFactoryLesson(projectId: string, lessonId: string): void;
   /** Open an issue in the project's repository; its number. */
   createIssue(projectId: string, issue: { title: string; body: string }): Promise<number>;
-  /** The merged pull request that closes the issue, if one is known. */
+  /**
+   * The merged pull request that resolved the issue: only once GitHub closed the issue (as
+   * completed, or without a reason) and a merged pull request names it; null otherwise.
+   */
   mergedPrClosing(projectId: string, issue: number): number | null;
   log(message: string): void;
 }
@@ -60,11 +65,21 @@ export interface LearningPorts {
 export class LearningService {
   /** Proposals being filed now: a second click while one is in flight files nothing. */
   private readonly filing = new Set<string>();
+  /**
+   * Issues GitHub opened whose recording failed, by proposal: the next File records the same
+   * issue instead of opening a second one. Held in memory, so a restart in between forgets it.
+   */
+  private readonly created = new Map<string, number>();
 
   constructor(
     private readonly db: VerificationRecordDb,
     private readonly ports: LearningPorts,
   ) {}
+
+  /** The project's facts, outside findings only from the tools confirmed now. */
+  private facts(projectId: string): LearningFacts {
+    return readFacts(this.db, projectId, this.ports.confirmedTools(projectId));
+  }
 
   private at(): string {
     return this.ports.now().toISOString();
@@ -93,7 +108,7 @@ export class LearningService {
   passProject(projectId: string): void {
     const now = this.ports.now().getTime();
     const learn = this.ports.learnFromReviews(projectId);
-    let facts = readFacts(this.db, projectId);
+    let facts = this.facts(projectId);
     if (facts.lessons.length === 0 && facts.runs.length === 0 && facts.proposals.length === 0) {
       return;
     }
@@ -104,7 +119,7 @@ export class LearningService {
       if (promotable(lesson, now, learn, (id) => own.has(id)))
         this.changeLesson(lesson, "in_briefs");
     }
-    facts = readFacts(this.db, projectId);
+    facts = this.facts(projectId);
     const drafts: ProposalDraft[] = [];
     for (const lesson of facts.lessons) {
       const entered = facts.enteredAt.get(lesson.id);
@@ -113,7 +128,8 @@ export class LearningService {
       if (!effect) continue;
       // Only a lesson code put in briefs is retired by code; a person's restore stands.
       if (lesson.state === "in_briefs" && effect.verdict === "no_effect") {
-        this.changeLesson(lesson, "retired");
+        // Its replacement first: if retiring fails, the next pass retires it and finds the
+        // proposal already there (one per lesson); the other way round, it would be lost.
         const draft = retiredLessonProposal(
           lesson,
           effect,
@@ -121,7 +137,8 @@ export class LearningService {
           facts.corrections,
           facts.proposals,
         );
-        if (draft) drafts.push(draft);
+        if (draft) this.recordProposal(draft);
+        this.changeLesson(lesson, "retired");
         continue;
       }
       if (
@@ -137,7 +154,7 @@ export class LearningService {
       ...processFixProposals(projectId, facts.process, facts.proposals, now),
     );
     for (const draft of drafts) this.recordProposal(draft);
-    this.followFiled(readFacts(this.db, projectId));
+    this.followFiled(this.facts(projectId));
   }
 
   private changeLesson(
@@ -188,28 +205,34 @@ export class LearningService {
       if (p.state !== "filed" || p.issue === null) continue;
       const pr = this.ports.mergedPrClosing(p.projectId, p.issue);
       if (pr === null) continue;
-      this.changeProposal(p, { state: "merged", pr });
+      // The lessons first, the proposal last: a pass that stops between them leaves the proposal
+      // filed, so the next one finishes the lessons it didn't reach (those done are skipped).
       const replacedBy = { issue: p.issue, pr };
+      const open = (l: VerificationLesson) =>
+        ["listed", "in_briefs", "restored", "retired"].includes(l.state);
       if (p.kind === "agents_md_line") {
         const lesson = facts.lessons.find((l) => l.id === p.lessonId);
-        if (lesson) this.changeLesson(lesson, "in_repository", { replacedBy });
-        continue;
+        if (lesson && open(lesson)) this.changeLesson(lesson, "in_repository", { replacedBy });
+      } else if (p.kind === "code_check") {
+        for (const lesson of facts.lessons) {
+          const related = p.lessonId
+            ? lesson.id === p.lessonId
+            : lesson.origin === "verification" &&
+              lesson.cause === p.cause &&
+              lesson.area === p.area;
+          if (related && open(lesson)) {
+            this.changeLesson(lesson, "replaced_by_check", { replacedBy });
+          }
+        }
       }
-      if (p.kind !== "code_check") continue;
-      for (const lesson of facts.lessons) {
-        const related = p.lessonId
-          ? lesson.id === p.lessonId
-          : lesson.origin === "verification" && lesson.cause === p.cause && lesson.area === p.area;
-        const open = ["listed", "in_briefs", "restored", "retired"].includes(lesson.state);
-        if (related && open) this.changeLesson(lesson, "replaced_by_check", { replacedBy });
-      }
+      this.changeProposal(p, { state: "merged", pr });
     }
   }
 
   /** The page's view of one project. */
   view(projectId: string): VerificationLearningView {
     return learningView(
-      readFacts(this.db, projectId),
+      this.facts(projectId),
       this.ports.factoryLessons(projectId),
       {
         learnFromReviews: this.ports.learnFromReviews(projectId),
@@ -295,7 +318,7 @@ export class LearningService {
     action: "file" | "dismiss",
     reason: string | undefined,
   ): Promise<VerificationLearningView> {
-    const p = readFacts(this.db, projectId).proposals.find((x) => x.id === proposalId);
+    const p = this.facts(projectId).proposals.find((x) => x.id === proposalId);
     if (!p) throw notFound("No such proposal", "proposal_not_found");
     if (p.state !== "open") throw conflict(`The proposal is ${p.state}`, "proposal_not_open");
     if (action === "dismiss") {
@@ -306,10 +329,15 @@ export class LearningService {
     if (this.filing.has(p.id)) throw conflict("The proposal is being filed", "proposal_filing");
     this.filing.add(p.id);
     try {
-      const issue = await this.ports.createIssue(projectId, { title: p.title, body: p.text });
+      // An issue GitHub already opened for it whose recording failed is recorded, not opened again.
+      const issue =
+        this.created.get(p.id) ??
+        (await this.ports.createIssue(projectId, { title: p.title, body: p.text }));
+      this.created.set(p.id, issue);
       // The issue exists whatever happened meanwhile: recorded on the proposal as it now is.
-      const now = readFacts(this.db, projectId).proposals.find((x) => x.id === p.id) ?? p;
+      const now = this.facts(projectId).proposals.find((x) => x.id === p.id) ?? p;
       this.changeProposal(now, { state: "filed", issue, dismissedReason: null });
+      this.created.delete(p.id);
     } finally {
       this.filing.delete(p.id);
     }
