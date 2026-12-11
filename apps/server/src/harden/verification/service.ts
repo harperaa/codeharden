@@ -13,8 +13,11 @@ import { Admission } from "./admission";
 import { afterRunPass, owedListing, reportLate } from "./alert-run";
 import { RunDriver } from "./driver";
 import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
+import { fixForwardCandidates } from "./fix-forward";
+import { runIntake } from "./intake";
 import { startNewRecord } from "./lesson-import";
 import { OutsideReview } from "./outside-review";
+import { seenTools } from "./outside-tools";
 import { type PageCtx, regressionEscapes } from "./page-actions";
 import type { VerificationPorts } from "./ports";
 import { type PreflightRequest, type PreflightResult, runPreflight } from "./preflight";
@@ -66,6 +69,8 @@ export class VerificationService {
   private readonly regressionAsked = new Map<string, number>();
   /** A regression pass is under way (`regressions`). */
   private regressing = false;
+  /** Merges read for fix-forward candidates (`projectId#number`). */
+  private readonly fixForwardLooked = new Set<string>();
   /** The reset in flight (`startNew`), shared by every request made while it runs. */
   private resetting: Promise<VerificationStartNewResult> | null = null;
   /** Bumped by each new record: a write begun before it is dropped. */
@@ -190,6 +195,8 @@ export class VerificationService {
       const runs = [...this.active.values()];
       this.active.clear();
       this.considered.clear();
+      // The new record has no candidates: the merges are read again for it.
+      this.fixForwardLooked.clear();
       for (const a of runs) {
         a.ended = true;
         if (a.reviewer) await this.ports.sessions.stop(a.reviewer.sessionId).catch(() => undefined);
@@ -420,15 +427,40 @@ export class VerificationService {
     if (this.regressing || this.db.status().state !== "ok") return;
     this.regressing = true;
     try {
+      this.intake();
       for (const project of this.ports.projects()) {
         if (!this.ports.github.isGithubProject(project.id)) continue;
         await regressionEscapes(this.pageCtx(), project, this.regressionAsked).catch(
           (error: unknown) => this.ports.log(`verification: regressions: ${errorMessage(error)}`),
         );
+        // Phase 3b: fix-forward candidates from merges not looked at yet.
+        await fixForwardCandidates(this.pageCtx(), project, this.fixForwardLooked).catch(
+          (error: unknown) => this.ports.log(`verification: fix-forward: ${errorMessage(error)}`),
+        );
       }
     } finally {
       this.regressing = false;
     }
+  }
+
+  /**
+   * One pass of the factory intake (phase 3b, `intake.ts`): upstream's log after its cursor, into
+   * the record with `origin: factory` and the process records. Never while a new record starts.
+   */
+  intake(): number {
+    const source = this.ports.events;
+    if (!source || this.resetting !== null || this.db.status().state !== "ok") return 0;
+    try {
+      return runIntake(this.db, source, (id) => this.settings.project(id).ciCauseNames);
+    } catch (error) {
+      this.ports.log(`verification: factory intake: ${errorMessage(error)}`);
+      return 0;
+    }
+  }
+
+  /** The outside review tools seen on the project's recent pull requests (the Confirm tools list). */
+  seenTools(projectId: string): Promise<string[]> {
+    return seenTools(this.ports, this.db, projectId);
   }
 
   /** `verify_pull_request` (`request.ts`): one full run on the current head, or the active one joined. */

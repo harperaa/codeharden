@@ -4,7 +4,9 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   VerificationCheckResult,
   VerificationFinding,
+  type VerificationFixRound,
   VerificationLesson,
+  VerificationProcessEvent,
   VerificationRecord,
   type VerificationRecordInput,
   type VerificationRecordKind,
@@ -74,6 +76,44 @@ const isConstraint = (error: unknown): boolean => {
   const code = (error as { errcode?: unknown } | null)?.errcode;
   return typeof code === "number" && (code & 0xff) === SQLITE_CONSTRAINT;
 };
+
+/** `meta` keys of the factory intake: its cursor in upstream's log, and its saved state. */
+const INTAKE_CURSOR = "intake_seq";
+const INTAKE_STATE = "intake_state";
+
+/** What an intake batch can do inside its transaction (`intakeBatch`). */
+export interface IntakeTx {
+  append(input: VerificationRecordInput): VerificationRecord;
+  /** Run `fn` in a savepoint: a record that contradicts the projections is undone, null back. */
+  attempt<T>(fn: () => T): T | null;
+  /** Whether the record has a run of this pull request (any origin). */
+  knowsPr(projectId: string, prNumber: number): boolean;
+  /** The pull request's runs as they now stand, oldest first. */
+  runs(projectId: string, prNumber: number): PrRun[];
+  lesson(id: string): VerificationLesson | null;
+  /** The pull request's fix rounds, each as last recorded. */
+  fixes(projectId: string, prNumber: number): VerificationFixRound[];
+}
+
+/** Append one checked record and apply it, inside the caller's transaction. */
+function insertRecord(db: DatabaseSync, checked: VerificationRecord): VerificationRecord {
+  const keys = recordKeys(checked);
+  const inserted = db
+    .prepare(
+      "INSERT INTO records (project_id, pr_number, run_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .run(
+      checked.projectId,
+      keys.prNumber,
+      keys.runId,
+      checked.kind,
+      checked.at,
+      JSON.stringify(checked.payload),
+    );
+  const stored = { ...checked, seq: Number(inserted.lastInsertRowid) } as VerificationRecord;
+  project(db, stored);
+  return stored;
+}
 
 const parseRows = <T>(rows: Record<string, unknown>[], parse: (v: unknown) => T): T[] =>
   rows.map((row) => {
@@ -174,24 +214,98 @@ export class VerificationRecordDb {
    */
   append(input: VerificationRecordInput): VerificationRecord {
     const checked = VerificationRecord.parse({ ...input, seq: 1 });
-    return this.transaction((db) => {
-      const keys = recordKeys(checked);
-      const inserted = db
-        .prepare(
-          "INSERT INTO records (project_id, pr_number, run_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .run(
-          checked.projectId,
-          keys.prNumber,
-          keys.runId,
-          checked.kind,
-          checked.at,
-          JSON.stringify(checked.payload),
-        );
-      const stored = { ...checked, seq: Number(inserted.lastInsertRowid) } as VerificationRecord;
-      project(db, stored);
-      return stored;
+    return this.transaction((db) => insertRecord(db, checked));
+  }
+
+  /**
+   * The factory intake's cursor (the last upstream `seq` it read) and its saved state, from
+   * `meta`; 0 and null before its first pass.
+   */
+  intakeCursor(): { cursor: number; state: string | null } {
+    return this.use((db) => {
+      const read = (key: string) =>
+        db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as
+          | { value: string }
+          | undefined;
+      return {
+        cursor: Number(read(INTAKE_CURSOR)?.value ?? 0),
+        state: read(INTAKE_STATE)?.value ?? null,
+      };
     });
+  }
+
+  /**
+   * One intake batch in one transaction (§3.3, "Replay without loss or duplicates"): every record
+   * `work` appends, and the cursor and state it returns, commit together or not at all. A record
+   * that contradicts the projections is skipped through `attempt` (a savepoint), never half
+   * written.
+   */
+  intakeBatch(work: (tx: IntakeTx) => { cursor: number; state: string }): void {
+    this.transaction((db) => {
+      const tx: IntakeTx = {
+        append: (input) => insertRecord(db, VerificationRecord.parse({ ...input, seq: 1 })),
+        attempt: (fn) => {
+          db.exec("SAVEPOINT intake_row");
+          try {
+            const out = fn();
+            db.exec("RELEASE intake_row");
+            return out;
+          } catch (error) {
+            db.exec("ROLLBACK TO intake_row");
+            db.exec("RELEASE intake_row");
+            if (error instanceof ProjectionConflict || isConstraint(error)) return null;
+            throw error;
+          }
+        },
+        knowsPr: (projectId, prNumber) =>
+          db
+            .prepare("SELECT 1 FROM runs WHERE project_id = ? AND pr_number = ? LIMIT 1")
+            .get(projectId, prNumber) !== undefined,
+        runs: (projectId, prNumber) =>
+          parseRows(
+            db
+              .prepare(
+                "SELECT data FROM runs WHERE project_id = ? AND pr_number = ? ORDER BY started_at, rowid",
+              )
+              .all(projectId, prNumber),
+            (v) => onPr(VerificationRun.parse(v)),
+          ),
+        lesson: (id) => {
+          const row = db.prepare("SELECT data FROM lessons WHERE id = ?").get(id);
+          return row ? VerificationLesson.parse(JSON.parse(String(row.data))) : null;
+        },
+        fixes: (projectId, prNumber) => {
+          const rows = readRecords(
+            db
+              .prepare(
+                "SELECT seq, project_id, kind, at, data FROM records WHERE project_id = ? AND pr_number = ? AND kind IN ('fix.started', 'fix.finished') ORDER BY seq",
+              )
+              .all(projectId, prNumber),
+          );
+          const last = new Map<string, VerificationFixRound>();
+          for (const r of rows) {
+            if (r.kind === "fix.started" || r.kind === "fix.finished")
+              last.set(r.payload.id, r.payload);
+          }
+          return [...last.values()];
+        },
+      };
+      const { cursor, state } = work(tx);
+      const put = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
+      put.run(INTAKE_CURSOR, String(cursor));
+      put.run(INTAKE_STATE, state);
+    });
+  }
+
+  /** Process records, oldest first; optionally of one project. */
+  processes(projectId?: string): VerificationProcessEvent[] {
+    const { sql, args } = whereOf([["project_id = ?", projectId]]);
+    return this.use((db) =>
+      parseRows(
+        db.prepare(`SELECT data FROM process${sql} ORDER BY ended_at, rowid`).all(...args),
+        (v) => VerificationProcessEvent.parse(v),
+      ),
+    );
   }
 
   /** Records in `seq` order. A row this build can't read makes the record unreadable. */
@@ -345,6 +459,7 @@ export class VerificationRecordDb {
         findings: "id",
         preflight_runs: "id",
         preflight_checks: "id",
+        process: "id",
       };
       const out = {} as Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>[]>;
       for (const table of PROJECTION_TABLES) {

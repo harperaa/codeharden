@@ -34,5 +34,11 @@ export function lazyMockDashboardApi(): DashboardApi {
     verificationEscape: async (req) => (await api()).verificationEscape(req),
     verificationVerify: async (projectId, prNumber) =>
       (await api()).verificationVerify(projectId, prNumber),
+    verificationDecideEscape: async (id, d) => (await api()).verificationDecideEscape(id, d),
+    verificationOutsideTools: async (projectId) =>
+      (await api()).verificationOutsideTools(projectId),
+    verificationConfirmTools: async (projectId, names) =>
+      (await api()).verificationConfirmTools(projectId, names),
+    verificationConfirmFinding: async (id) => (await api()).verificationConfirmFinding(id),
   };
 }

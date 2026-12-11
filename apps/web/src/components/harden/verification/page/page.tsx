@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/routes/page-header";
+import { AllFigures3b } from "./project-3b";
 import { Figures, ProjectBlock, Trend } from "./project-block";
 import { useVerificationPage } from "./use-verification";
 
@@ -91,6 +92,7 @@ export function VerificationPage() {
         >
           <h2 className="text-sm font-semibold">All projects</h2>
           <Figures m={data.all.measures} days={days} />
+          <AllFigures3b all={data.all} days={days} />
           <Trend range={data.range} series={data.all.series} />
         </section>
         {data.projects.map((p) => (
@@ -126,6 +128,16 @@ export function VerificationPage() {
             </Button>
           ))}
         </div>
+        {data && data.intakeSkipped > 0 && (
+          <p
+            className="border-b border-border px-4 py-2 text-xs text-muted-foreground"
+            role="status"
+          >
+            {data.intakeSkipped} event{data.intakeSkipped === 1 ? "" : "s"} of the factory's log
+            couldn't be read and {data.intakeSkipped === 1 ? "was" : "were"} skipped: the factory's
+            figures may miss a little.
+          </p>
+        )}
         {data?.record && (
           <p
             className="border-b border-status-waiting/40 bg-status-waiting/10 px-4 py-2 text-xs"
