@@ -93,4 +93,52 @@ describe("verification page routes", () => {
     const db = verificationOf(server.services).db;
     expect(db.records({ kinds: ["override.recorded"] })).toEqual([]);
   });
+
+  it("decide a fix-forward candidate on this computer only, and once", async () => {
+    const db = verificationOf(server.services).db;
+    const at = new Date().toISOString();
+    db.append({
+      projectId: "p1",
+      at,
+      kind: "escape.recorded",
+      payload: {
+        id: "e1",
+        projectId: "p1",
+        origin: "verification",
+        prNumber: 3,
+        mergeSha: "c".repeat(40),
+        source: "fix_forward",
+        ref: 9,
+        state: "candidate",
+        shouldHaveCaught: "unknown",
+        cause: "other",
+        note: "#9 says it fixes #3",
+        dismissedReason: null,
+        at,
+      },
+    });
+    const decision = { decision: "dismiss", reason: "A follow-up, not a fix" };
+    const phone = await call("POST", "/escapes/e1/decide", decision, PHONE);
+    expect(phone.status).toBe(403);
+    expect(phone.body).toMatchObject({ error: { code: "this_computer_only" } });
+    expect(db.records({ kinds: ["escape.changed"] })).toEqual([]);
+    const here = await call("POST", "/escapes/e1/decide", decision);
+    expect(here.status).toBe(200);
+    expect(here.body).toMatchObject({
+      state: "dismissed",
+      dismissedReason: "A follow-up, not a fix",
+    });
+    expect((await call("POST", "/escapes/e1/decide", decision)).status).toBe(409);
+    expect((await call("POST", "/escapes/nope/decide", decision)).status).toBe(404);
+    // The record keeps both rows: the candidate as it was, and the decision.
+    expect(db.records({ kinds: ["escape.recorded", "escape.changed"] })).toHaveLength(2);
+  });
+
+  it("answer a project's outside tools, confirmed and seen", async () => {
+    const project = await server.services.projects.create({
+      source: { type: "local", path: mkdtempSync(join(base, "project-")) },
+    });
+    const tools = await call("GET", `/projects/${project.project.id}/outside-tools`);
+    expect(tools).toEqual({ status: 200, body: { confirmed: [], seen: [] } });
+  });
 });

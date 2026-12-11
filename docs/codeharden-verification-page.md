@@ -2,7 +2,7 @@
 
 The Verification page shows, per project, what verification found: how often pull requests pass on their first run, how long and how much it takes to verify one, what fails and why, what is still open, and what went wrong after a merge. Every figure comes from the verification record (`<home>/harden-verification.db`); the page computes nothing that isn't in it.
 
-It is part of [How CodeHarden verifies changes](codeharden-verification.md). [Verification mode](codeharden-verification-mode.md) says how runs start and what one run does; [the verification design](codeharden-verification-design.md) (§3.5) has the reasoning. This page describes phase 3a; the [Roadmap](codeharden-verification.md#roadmap) lists what comes next.
+It is part of [How CodeHarden verifies changes](codeharden-verification.md). [Verification mode](codeharden-verification-mode.md) says how runs start and what one run does; [the verification design](codeharden-verification-design.md) (§3.5) has the reasoning. This page describes phases 3a and 3b; the [Roadmap](codeharden-verification.md#roadmap) lists what comes next.
 
 ## Opening it
 
@@ -22,6 +22,13 @@ At the top, **7d · 30d · 90d** picks the window. Every figure says in its tool
 - **Overrides**: accepts, acknowledgements given on a Dashboard merge, and merges before verification passed.
 - **Escapes**: problems recorded against verified pull requests merged in the window, out of those merges.
 - **The trend**: first pass, time to verified and cost per verified, one point per day. A day on which nothing finished is a gap, never a zero.
+- **Waiting on you**: the median time a run that needed a person waited for what ended the wait (a new run, an accept or the merge).
+- **Approvals**: the time agents of pull requests the record knows waited on approvals.
+- **Caught before PR**: of the preflights that failed, the share whose pull request opened without that failure.
+- **CI on docs-only pushes**: of the heads CI ran on, the share whose push changed documentation only, with the CI time they took.
+- **Factory vs verification**: first pass of the factory's pull requests and of verification's, side by side (the tooltip has cost and fix rounds).
+
+A rate whose denominator is 0 shows "–", never 0%.
 
 Then one block per GitHub project, which folds:
 
@@ -31,7 +38,17 @@ Then one block per GitHub project, which folds:
 - **Slowest**: p50 and p90 per check, over executed results.
 - **Causes**: failures per day for the five most frequent causes.
 - **Escapes**: the escapes recorded in the window, and **Record escape…**.
+- **Waiting**: waiting on you (median and count), verified to merge (median), and approvals in all, with the approvals split by the kind of command (compound, network, git, package manager, other).
+- **Process**: the process records ended in the window, by cause, most time lost first: approval waits, stops and resumes, merge conflicts, pushes after a pull request was ready, builder restarts. Beside them, caught before PR and CI on docs-only pushes for the project.
+- **Classes**: per change class (docs only, small, ordinary, sensitive; a pull request's class is its latest run's): finished pull requests, first pass, cost per verified and escapes per verified merge. Only pull requests verification ran on; the factory's have no class.
+- **Factory vs verification**: first pass, cost per verified and mean fix rounds of the factory's pull requests and of verification's. When a factory item has a pull request whose head isn't known yet, the count is shown: it has no run until the head is known.
+- **Outside review**: the tools confirmed for the project and **Confirm tools…**, then per confirmed tool its findings (open, addressed, possibly addressed, dismissed), and the findings a later head possibly addressed, each with **Confirm addressed**.
+- **Fix-forward**: candidates (see below), each with **Confirm…** and **Dismiss…**.
 - **Trend**: the project's own first pass, time to verified and cost per verified per day.
+
+A pull request's runs (opened from its number) also show the factory's runs with their stage (their check times are approximate, marked ≈: the factory records when a check was decided, not when it started), and **Before the pull request**: the preflights of the session that opened it, with what failed.
+
+When some events of the factory's log couldn't be read, a line at the top says how many were skipped.
 
 Empty, loading and error states are as on the Dashboard. While the record can't be used (missing, unreadable, made by a newer build), the page says why and shows no figures.
 
@@ -40,6 +57,9 @@ Empty, loading and error states are as on the Dashboard. While the record can't 
 - **Accept…** records that you accept the latest run's head although it didn't pass, with why. It is an override (`accept`) with the checks that hadn't passed, counted under Overrides; it changes nothing on GitHub and merges nothing. It works only on the computer running the app, like a Dashboard merge: from another device it is refused (403 `this_computer_only`). Only the head the latest run verified can be accepted, and only once that run ended needing a person or failed; a newer head, a running run or a passed one is refused. A second accept of the same head returns the first.
 - **Verify** starts the same run a project manager's `verify_pull_request` does: one full run on the pull request's current head, or joins the run already on it. A sync is refused and a factory item is answered with the factory's own checks, as for the PM.
 - **Record escape…** records a problem found after a verified pull request merged: the pull request, the check that should have caught it (or "not sure") and what went wrong. It is refused for a pull request that was never verified or isn't merged.
+- **Confirm…** on a fix-forward candidate records it as an escape against the pull request it names, with what went wrong and the check that should have caught it. **Dismiss…** keeps it with your reason, counted nowhere. Both work only on the computer running the app (403 `this_computer_only` from another device), and once: a decided candidate is refused (409). The candidate stays in the record as it was; the decision is a record of its own.
+- **Confirm tools…** lists the bots and code scanning tools seen on the project's five most recent pull requests the record knows (read when the list opens, kept ten minutes), ticked when already confirmed. Confirming sets the project's outside review tools; it works only on the computer running the app. A tool counts only once confirmed: until then its findings aren't read.
+- **Confirm addressed** on a possibly addressed finding records that it was addressed (this computer only).
 
 ## Facts recorded for the page
 
@@ -48,6 +68,20 @@ Beside what verification mode records, phase 3a adds:
 - **Escapes from `regression` issues.** An open issue labelled `regression`, opened by an author the project trusts (the factory's rule: this install's GitHub account or the project's trusted authors), that names a merged pull request with a passed run (`#n` in its title or body) is an escape against it, recorded once per issue and pull request (the check is made again right before it is written, so overlapping reads record it once, and nothing is written into a record started meanwhile). A recorded escape stays when the issue is closed later. Issues by anyone else record nothing. They are read from the synced issues every minute, in every GitHub project, whether verification mode is on or not.
 - **The Dashboard's acknowledgements.** A Dashboard merge on which a person ticked acknowledgements (protected or sensitive files, an untrusted author, a large change, no tests) records an `acknowledge` override, when the record knows that pull request. The checks it names are `protected_paths`, `size` and `tests`; an untrusted author has no check and is named in the reason.
 - **Accepts and a person's escapes**, from the actions above.
+
+Phase 3b adds:
+
+- **The factory's work.** Every minute the server reads upstream's event log after where it last stopped (the whole log on the first pass, up to 10,000 events per pass), and records the factory's pull requests with `origin: factory`. It reads the log and never writes it or a factory item. Each batch of 500 events, the place it reached and what it remembers commit together, so a crash rereads a batch rather than skipping or doubling one.
+  - A run per head of a factory item's pull request, started at whichever comes later, the item's event or the pull request's head. A new head supersedes the run before it.
+  - Its checks as the item records them, once decided (pass, fail, skipped; a pending state is never a row), with the cause read as verification reads it. Their times are approximate and their cost isn't split from the item's.
+  - A revise round (the item's attempts rising) is a fix round; it finishes when the next head decides the checks that failed, with those that turned green.
+  - The run ends by the item's stage: merged, watching or reverted is passed, or abandoned with a `merged_unverified` override when a check hadn't passed; a stop or a closed pull request is abandoned; escalated, or failed as stuck, needs a person; rejected or failed is failed.
+  - A reverted item, and a spot-check where a person found a problem, are escapes against the pull request, once each.
+  - The factory's lessons are copied with `origin: factory` (in briefs, or forgotten once the factory removed them); verification's own lesson matching never reads them.
+  - An event of a known kind that can't be read is skipped and counted (the line at the top of the page).
+- **Process records**, in sessions that own a pull request the record knows (factory builders included): an approval from request to answer, with the kind of command; a session stopped then resumed (with the factory's reason for a stopped builder or reviewer); a pull request from `conflicting` to `mergeable`, and a factory rebuild of a pull request that kept conflicting; a push to a pull request whose run had started (or whose factory checks had all passed) that no fix round brought; a runner restart or a new builder until its next turn. Each says how long was lost.
+- **Fix-forward candidates.** A pull request merged in the last seven days whose description says it fixes a merged, verified pull request (`Fixes #n`, `Fixes: #n`, `Fix for #n`), and whose title doesn't start with `Revert`, is a candidate against it. A candidate counts nowhere until a person confirms it; a number that names an issue, or a pull request never verified, is ignored. Each merge is read once.
+- **Docs-only pushes.** When a run starts on a new head, the paths the push changed are read from GitHub (beside the other reads, never waited on), and the run records whether all of them were documentation.
 
 ## Routes
 
@@ -61,6 +95,10 @@ All under `/api/harden/dashboard/verification`, behind the app's sign-in:
 | `POST /projects/:id/prs/:n/verify` | Verify now, as `verify_pull_request` |
 | `POST /accept` | Accept a head (this computer only) |
 | `POST /escapes` | Record a person's escape |
+| `POST /escapes/:id/decide` | Confirm or dismiss a fix-forward candidate (`VerificationEscapeDecision`; this computer only) |
+| `GET /projects/:id/outside-tools` | The outside review tools confirmed, and those seen on recent pull requests |
+| `PATCH /projects/:id/settings` | With `outsideReviewers` and `confirm: true`: confirm the tools (this computer only) |
+| `POST /findings/:id/confirm` | Confirm an outside finding was addressed (this computer only) |
 
 ## Trying it with the mock client
 
@@ -68,7 +106,10 @@ All under `/api/harden/dashboard/verification`, behind the app's sign-in:
 
 ## Known limits
 
-- The factory's own work (its runs, revise rounds and spot-check problems), process records (approval waits, stops, conflicts, runner restarts), fix-forward escape candidates, the waiting and per-class measures, and the page's Process, Outside review, Waiting and Classes headings are phase 3b.
+- The factory's figures are as good as its log: its check times are when a check was decided, a check's cost is in the item's, and a pull request whose head never reached the log has no run (counted on the project).
+- Process records are kept only for sessions owning a pull request the record already knows when the event is read: waits before the first run on a pull request aren't counted.
+- Who confirmed or dismissed a fix-forward candidate isn't recorded; only that it was done on the computer running the app, and why.
+- A push's docs-only reading needs GitHub's answer by the time the run starts; a slow answer leaves it unknown (not counted either way).
 - Merges are read from the synced pull requests, so a merge older than the sync's window doesn't count towards escapes or finished pull requests.
 - A `regression` issue is recorded as an escape only while it is open, and names a pull request only by `#n`. Once recorded, the escape is kept: closing the issue doesn't remove it, and it counts while the pull request's merge is in the window.
 - The "All projects" figures use a fix-round limit of 2 for "reached the limit"; each project's block uses its own.

@@ -10,8 +10,11 @@ import {
   type VerificationAcceptRequest,
   VerificationActiveCount,
   VerificationEscape,
+  type VerificationEscapeDecision,
   type VerificationEscapeRequest,
+  VerificationFinding,
   VerificationModeView,
+  VerificationOutsideTools,
   VerificationOverride,
   VerificationPage,
   type VerificationPageDays,
@@ -47,6 +50,14 @@ export interface DashboardApi {
   verificationEscape(req: VerificationEscapeRequest): Promise<VerificationEscape>;
   /** Verify one pull request now: the run a PM's `verify_pull_request` starts. */
   verificationVerify(projectId: string, prNumber: number): Promise<VerificationVerifyResult>;
+  /** Confirm or dismiss a fix-forward candidate (this computer only). */
+  verificationDecideEscape(id: string, d: VerificationEscapeDecision): Promise<VerificationEscape>;
+  /** The outside review tools confirmed, and the ones seen on recent pull requests. */
+  verificationOutsideTools(projectId: string): Promise<VerificationOutsideTools>;
+  /** Confirm the outside review tools that count (this computer only). */
+  verificationConfirmTools(projectId: string, names: string[]): Promise<VerificationModeView>;
+  /** Confirm an outside finding was addressed (this computer only). */
+  verificationConfirmFinding(id: string): Promise<VerificationFinding>;
 }
 
 export function httpDashboardApi(http: Fetcher): DashboardApi {
@@ -92,6 +103,26 @@ export function httpDashboardApi(http: Fetcher): DashboardApi {
         `${base}/verification/projects/${encodeURIComponent(projectId)}/prs/${prNumber}/verify`,
         {},
         (v) => VerificationVerifyResult.parse(v),
+      ),
+    verificationDecideEscape: (id, d) =>
+      http.post(`${base}/verification/escapes/${encodeURIComponent(id)}/decide`, d, (v) =>
+        VerificationEscape.parse(v),
+      ),
+    verificationOutsideTools: (projectId) =>
+      http.get(
+        `${base}/verification/projects/${encodeURIComponent(projectId)}/outside-tools`,
+        (v) => VerificationOutsideTools.parse(v),
+      ),
+    verificationConfirmTools: (projectId, names) =>
+      http.call(
+        "PATCH",
+        `${base}/verification/projects/${encodeURIComponent(projectId)}/settings`,
+        { outsideReviewers: names, confirm: true },
+        (v) => VerificationModeView.parse(v),
+      ),
+    verificationConfirmFinding: (id) =>
+      http.post(`${base}/verification/findings/${encodeURIComponent(id)}/confirm`, {}, (v) =>
+        VerificationFinding.parse(v),
       ),
   };
 }

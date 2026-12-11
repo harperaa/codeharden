@@ -88,14 +88,16 @@ describe("the Verification page's contracts", () => {
         },
       ],
     };
-    expect(roundTrip(VerificationPage, page)).toEqual(page);
+    // A phase 3a page still parses: phase 3b's fields take their defaults.
+    expect(roundTrip(VerificationPage, page)).toEqual(VerificationPage.parse(page));
+    expect(roundTrip(VerificationPage, page)).toMatchObject(page);
     expect(() => VerificationPage.parse({ ...page, days: 14 })).toThrow();
     expect(() => VerificationPageDays.parse(30)).not.toThrow();
   });
 
   it("round-trips a pull request's runs, and the requests with their defaults", () => {
     const runs = { projectId: "p1", prNumber: 7, runs: [], overrides: [], escapes: [] };
-    expect(roundTrip(VerificationPrRuns, runs)).toEqual(runs);
+    expect(roundTrip(VerificationPrRuns, runs)).toEqual({ ...runs, preflights: [] });
     const accept = { projectId: "p1", prNumber: 7, headSha: sha, reason: "Read it" };
     expect(roundTrip(VerificationAcceptRequest, accept)).toEqual(accept);
     expect(() => VerificationAcceptRequest.parse({ ...accept, reason: "  " })).toThrow();

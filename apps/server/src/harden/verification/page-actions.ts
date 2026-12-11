@@ -12,8 +12,11 @@ import type {
 } from "@codeden/contracts";
 import { conflict, errorMessage, notFound } from "../../services/errors";
 import { isTrustedAuthor, trustedLogins } from "../../services/factory/trust";
-import type { MeasureRows } from "./measures";
-import { buildPage, pageRows } from "./page";
+import { intakeFigures } from "./intake";
+import { emptyIntakeState, withoutHead } from "./intake-state";
+import { latestEscapes, type MeasureRows } from "./measures";
+import { seenToolsCached } from "./outside-tools";
+import { buildPage, emptyExtra, pageExtra, pageRows } from "./page";
 import type { VerificationPorts } from "./ports";
 import { type VerificationRecordDb, VerificationRecordUnavailable } from "./record-db";
 import type { Recorder } from "./recorder";
@@ -83,10 +86,17 @@ export function pageOf(ctx: PageCtx, days: VerificationPageDays): VerificationPa
     escapes: [],
     merges: [],
   };
+  let extra = emptyExtra();
+  let intake = { skipped: 0, state: emptyIntakeState() };
   if (usable) {
     // `status()` doesn't decode rows: a row this build can't read surfaces only here.
+    // Kept only when every read succeeds: an unreadable record shows no figures at all.
     try {
-      rows = pageRows(db, merges);
+      const nextRows = pageRows(db, merges);
+      const nextIntake = intakeFigures(db);
+      extra = pageExtra(db, nextIntake.skipped);
+      rows = nextRows;
+      intake = nextIntake;
     } catch (error) {
       if (!(error instanceof VerificationRecordUnavailable)) throw error;
       usable = false;
@@ -98,12 +108,16 @@ export function pageOf(ctx: PageCtx, days: VerificationPageDays): VerificationPa
     now: ports.now(),
     record: reason,
     rows,
+    extra,
     projects: projects.map((p) => ({
       id: p.id,
       mode: ctx.settings.project(p.id).mode,
       active: ctx.modeActive(p.id) && usable,
       openPrs: new Set(ports.github.openPrs(p.id).map((o) => o.number)),
       fixLimit: ports.tuning(p.id).maxFixAttempts,
+      confirmedTools: ctx.settings.project(p.id).outsideReviewers.names,
+      seenTools: seenToolsCached(ports, p.id),
+      factoryWithoutHead: withoutHead(intake.state, p.id),
     })),
   });
 }
@@ -122,10 +136,32 @@ export function prRunsOf(
   );
   // A fix round's rows: the last one recorded for each round stands.
   const lastFix = new Map(fixes.map((f) => [f.id, f]));
+  const runs = db.runs({ projectId, prNumber });
+  // The preflights of the session that opened it whose next pull request from that session is
+  // this one (§3.5; the same link the Caught before figure makes).
+  const first = runs.find((r) => r.origin === "verification");
+  const session = first?.prSession.sessionId ?? null;
+  const sessionRuns = session
+    ? db
+        .runs({ projectId })
+        .filter((r) => r.origin === "verification" && r.prSession.sessionId === session)
+        .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+    : [];
+  const preflights = session
+    ? db
+        .preflights({ sessionId: session })
+        .filter(
+          (p) =>
+            p.projectId === projectId &&
+            sessionRuns.find((r) => Date.parse(r.startedAt) >= Date.parse(p.startedAt))
+              ?.prNumber === prNumber,
+        )
+        .map((run) => ({ run, checks: db.preflightChecks(run.id) }))
+    : [];
   return {
     projectId,
     prNumber,
-    runs: db.runs({ projectId, prNumber }).map((run) => ({
+    runs: runs.map((run) => ({
       run,
       checks: db.checks({ projectId, runId: run.id }),
       fixes: [...lastFix.values()].filter((f) => f.runId === run.id),
@@ -133,9 +169,8 @@ export function prRunsOf(
     overrides: records.flatMap((r) =>
       r.kind === "override.recorded" && r.payload.prNumber === prNumber ? [r.payload] : [],
     ),
-    escapes: records.flatMap((r) =>
-      r.kind === "escape.recorded" && r.payload.prNumber === prNumber ? [r.payload] : [],
-    ),
+    escapes: latestEscapes(records).filter((e) => e.prNumber === prNumber),
+    preflights,
   };
 }
 
