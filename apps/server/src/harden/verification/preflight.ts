@@ -110,6 +110,7 @@ export async function runPreflight(
       cause: null,
       requestedBy: { kind: "session", sessionId },
       changeClass: null,
+      areas: null,
       reviewerUsed: null,
       outside: false,
       prSession: { sessionId, startedBy: session.startedBy?.kind ?? null },

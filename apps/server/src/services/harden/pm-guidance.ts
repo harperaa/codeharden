@@ -2,7 +2,9 @@ import {
   HARDEN_DECISION_STYLE_DEFAULT,
   type HardenDecisionStyle,
   type Role,
+  type Session,
 } from "@codeden/contracts";
+import { sessionLessonsBlock } from "../../harden/verification/brief-lessons";
 
 export type { HardenDecisionStyle };
 
@@ -45,13 +47,18 @@ export function decisionGuidance(
 
 /**
  * A session's CodeDen system prompt with the decision style's block appended for the PM and the
- * orchestrator; agent sessions and the "Report everything" style get the prompt unchanged.
+ * orchestrator ("Report everything" adds none). With the session given, an agent session of a
+ * project in verification mode also gets the project's verification lessons as notes
+ * (`harden/verification/brief-lessons.ts`); other agent sessions get the prompt unchanged.
  */
 export function withDecisionGuidance(
   prompt: string,
   role: Role,
   style: HardenDecisionStyle | undefined,
+  session?: Pick<Session, "role" | "projectId">,
 ): string {
-  const block = decisionGuidance(role, style);
-  return block ? `${prompt}\n\n${block}` : prompt;
+  const blocks = [decisionGuidance(role, style), sessionLessonsBlock(session)].filter(
+    (b): b is string => !!b,
+  );
+  return blocks.length > 0 ? [prompt, ...blocks].join("\n\n") : prompt;
 }

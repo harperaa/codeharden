@@ -301,6 +301,17 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       }
       return;
     }
+    case "proposal.changed": {
+      // No table of their own (read from `records`), but a change needs the proposal it changes.
+      const p = record.payload;
+      const known = db
+        .prepare(
+          "SELECT 1 FROM records WHERE kind = 'proposal.recorded' AND project_id = ? AND json_extract(data, '$.id') = ?",
+        )
+        .get(p.projectId, p.id);
+      if (!known) throw new ProjectionConflict(`no proposal ${p.id} in project ${p.projectId}`);
+      return;
+    }
     default:
       return;
   }
@@ -402,6 +413,11 @@ export function recordKeys(record: VerificationRecord): {
     case "override.recorded":
     case "escape.recorded":
       return { prNumber: record.payload.prNumber, runId: null };
+    case "process.recorded":
+      return { prNumber: record.payload.prNumber, runId: null };
+    case "proposal.recorded":
+    case "proposal.changed":
+      return { prNumber: record.payload.pr, runId: null };
     case "flaky.recorded":
       return { prNumber: null, runId: record.payload.runId };
     case "mode.changed":

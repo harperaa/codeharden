@@ -10,6 +10,7 @@ import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { badRequest, errorMessage, forbidden } from "../../services/errors";
+import { learningRoutes, startHardenLearning, stopHardenLearning } from "./learning-routes";
 import { acceptHead, pageOf, personEscape, prRunsOf } from "./page-actions";
 import { VerificationService } from "./service";
 import { servicesPorts } from "./services-ports";
@@ -59,6 +60,7 @@ export function startHardenVerification(s: AppServices): void {
   }, TICK_MS);
   first.unref?.();
   tick.unref?.();
+  startHardenLearning(s);
   running.set(s, {
     stop() {
       unsubscribe();
@@ -69,6 +71,7 @@ export function startHardenVerification(s: AppServices): void {
 }
 
 export function stopHardenVerification(s: AppServices): void {
+  stopHardenLearning(s);
   running.get(s)?.stop();
   running.delete(s);
   services.get(s)?.db.close();
@@ -85,6 +88,7 @@ export function verificationRoutes(s: AppServices) {
     return n;
   };
   return new Hono()
+    .route("/", learningRoutes(s))
     .get("/", (c) => {
       const days = VerificationPageDays.safeParse(Number(c.req.query("days") ?? 30));
       if (!days.success) throw badRequest("days is 7, 30 or 90", "bad_days");

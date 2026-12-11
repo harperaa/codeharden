@@ -19,7 +19,8 @@ import type { PrRun, VerificationRecordDb } from "./record-db";
 /**
  * Appends verification's facts (`docs/codeharden-verification-design.md` §3.3, "Recorded from
  * the first run"): runs, checks, fix rounds, the reviewer's findings and lessons, overrides and
- * escapes. Lessons are recorded `listed` and reach no brief in phase 2.
+ * escapes. Lessons are recorded `listed`; only the learning loop's promotion rule moves one into
+ * briefs (`learning-rules.ts`, `promotable`).
  */
 
 const STAGE: Record<MergeCheck["name"], VerificationStage> = {
@@ -218,8 +219,9 @@ export class Recorder {
   }
 
   /**
-   * The reviewer's lessons, cleaned as the factory's are, each `listed` (no brief in phase 2);
-   * a lesson the project already has is seen again (`times`), never recorded twice.
+   * The reviewer's lessons, cleaned as the factory's are, each `listed` (in no brief until the
+   * learning loop promotes it); a lesson the project already has is seen again (`times`), never
+   * recorded twice, and keeps its state (a retired or forgotten one stays out of briefs).
    */
   lessons(
     run: PrRun,

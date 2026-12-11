@@ -1,5 +1,6 @@
 import { errorMessage } from "../../services/errors";
 import type { ActiveRun } from "./active-run";
+import { withReviewerLessons } from "./brief-lessons";
 import type { PrRead, VerificationPorts } from "./ports";
 import { outsideReviewerBrief, reviewerBrief } from "./prompts";
 
@@ -69,12 +70,15 @@ export async function startReviewer(
     title: `Verify #${a.run.prNumber}: ${pr.title}`.slice(0, 200),
     brief: outside
       ? null
-      : reviewerBrief({
-          ...pr,
-          number: a.run.prNumber,
-          headSha: a.run.headSha,
-          baseBranch: a.baseBranch,
-        }),
+      : withReviewerLessons(
+          reviewerBrief({
+            ...pr,
+            number: a.run.prNumber,
+            headSha: a.run.headSha,
+            baseBranch: a.baseBranch,
+          }),
+          a.run.projectId,
+        ),
     sandbox,
   });
   if (a.ended) {

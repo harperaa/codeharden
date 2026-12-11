@@ -373,7 +373,7 @@ const CALL_SITES = [
   // --- the decision style: the PM's and the orchestrator's prompt get the fork's block, a setting in Settings › General
   ["packages/contracts/src/index.ts", "exports the decision style setting", /export \* from "\.\/harden-decision-style"/],
   ["packages/contracts/src/settings.ts", "the fork's own settings, the decision style among them", /harden: HardenSettings\.prefault\(\{\}\),/],
-  ["apps/server/src/services/sessions/launcher.ts", "the PM's and the orchestrator's system prompt get the decision style's block after upstream's role prompt", "withDecisionGuidance", /withDecisionGuidance\(\s*codedenSystemPrompt\(session, project\),\s*session\.role,\s*this\.deps\.decisionStyle\?\.\(\),?\s*\)/],
+  ["apps/server/src/services/sessions/launcher.ts", "the PM's and the orchestrator's system prompt get the decision style's block after upstream's role prompt, and an agent session of a project in verification mode gets the project's verification lessons (the session, the fourth argument; learning loop, call site 5)", "withDecisionGuidance", /withDecisionGuidance\(\s*codedenSystemPrompt\(session, project\),\s*session\.role,\s*this\.deps\.decisionStyle\?\.\(\),\s*session,?\s*\)/],
   ["apps/server/src/services/container.ts", "the launcher reads the decision style from the settings", /decisionStyle: \(\) => opts\.settings\.get\(\)\.harden\.decisionStyle,/],
   ["apps/server/src/services/harden/pm-guidance.ts", "the guidance itself, on unless Report everything is chosen", "PM_DECISION_GUIDANCE", "ORCHESTRATOR_DECISION_GUIDANCE", "withDecisionGuidance", /if \(style !== "resolve"\) return null;/],
   ["apps/web/src/components/settings/sections-core.tsx", "the Decision style section in Settings › General", /<DecisionStyleSettingsSection \/>/],
@@ -480,6 +480,8 @@ const CALL_SITES = [
   ["apps/web/src/router.tsx", "the Verification page, as a lazy route under the Dashboard", /import\("@\/components\/harden\/verification\/page\/page"\)/, /path: "\/dashboard\/verification",\n\s+component: VerificationPage,/],
   // --- Verification's preflight before a pull request exists (phase 2b, call site 7)
   ["apps/server/src/mcp/tools/github/create-pull-request.ts", "create_pull_request asks preflight before it commits, pushes or opens anything", /import \{ hardenPreflight \} from "\.\.\/\.\.\/\.\.\/harden\/verification\/preflight-hook";/, /const preflight = await hardenPreflight\(services, sessionId, input\);\n\s+if \("answer" in preflight\) return preflight\.answer;\n\s+const result = await services\.github\.createPullRequest\(sessionId, input\);/],
+  // --- The learning loop: verification lessons in the factory's briefs (phase 5, call site 4; call site 5 is the launcher's withDecisionGuidance entry)
+  ["apps/server/src/services/factory/lessons.ts", "the factory's builders and reviewers get the verification lessons in briefs after the factory's own, within its 20 places", /import \{ withVerificationBriefLessons \} from "\.\.\/\.\.\/harden\/verification\/brief-lessons";/, /return withVerificationBriefLessons\(\n\s+projectId,\n\s+lessonsInForce\(ctx, projectId\)/],
   // --- The Dashboard: a fork-only page in upstream's sidebar and router, with its own API (docs/codeharden-dashboard.md)
   ["packages/contracts/src/index.ts", "exports the Dashboard's contracts", /export \* from "\.\/harden-dashboard"/, /export \* from "\.\/harden-dashboard-scores"/],
   ["apps/server/src/routes/api.ts", "the Dashboard's routes", /\.route\("\/harden\/dashboard", hardenDashboardRoutes\(s\)\)/],
