@@ -38,7 +38,7 @@ const TONE: Record<ProdPreviewStatus, Tone> = {
 };
 
 /** What Prod preview is, on the help icon after its label. */
-export const PROD_PREVIEW_ABOUT = `Builds this session's branch of ${HARDEN_PRODUCT_NAME} as the real package and runs it beside the app you use, on its own port and home, so you can try the change as it would ship without touching your data.`;
+export const PROD_PREVIEW_ABOUT = `Builds this session's branch of ${HARDEN_PRODUCT_NAME} as the real package and runs it beside the app you use, with its own home folder and port, so you can try the change as it would ship. It runs as you, like any program you start.`;
 
 /** How the home was filled, as the strip says it. */
 export function homeLabel(state: ProdPreviewState): string | null {

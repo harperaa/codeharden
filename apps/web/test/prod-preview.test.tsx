@@ -107,6 +107,9 @@ describe("the Prod preview strip", () => {
     act(() => help.focus());
     expect((await screen.findByRole("tooltip")).textContent).toBe(PROD_PREVIEW_ABOUT);
     expect(PROD_PREVIEW_ABOUT).toMatch(/^Builds this session's branch of \S+ as the real package/);
+    // Its own home and port are what it has; the code it runs isn't held back from your files.
+    expect(PROD_PREVIEW_ABOUT).toMatch(/its own home folder and port/);
+    expect(PROD_PREVIEW_ABOUT).not.toMatch(/without touching|your data/);
   });
 
   it("shows the step under way while it builds", async () => {
