@@ -230,6 +230,23 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         );
         return new Map((cmp.files ?? []).map((f) => [f.filename, f.patch ?? null]));
       },
+      pushPaths: async (projectId, from, to) => {
+        const { owner, repo: name } = repo(projectId);
+        const cmp = await run(
+          async (o) =>
+            (
+              await o.rest.repos.compareCommitsWithBasehead({
+                owner,
+                repo: name,
+                basehead: `${from}...${to}`,
+              })
+            ).data,
+        );
+        // A renamed file's old path counts too: a code file moved into docs isn't a docs push.
+        return (cmp.files ?? []).flatMap((f) =>
+          f.previous_filename ? [f.filename, f.previous_filename] : [f.filename],
+        );
+      },
       merges: (projectId) =>
         s.github.data
           .prs(projectId, "closed", 2_000)
@@ -243,6 +260,7 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           .filter((i) => i.labels.some((l) => l.toLowerCase() === REGRESSION_LABEL))
           .map((i) => ({ number: i.number, author: i.author, title: i.title, body: i.body ?? "" })),
     },
+    events: { listAfter: (afterSeq, limit) => s.store.listAfter(afterSeq, limit) },
     sessions: {
       get: (id) => s.sessionRepo.find(id)?.session ?? null,
       byWorkKey: (projectId, workKey) =>

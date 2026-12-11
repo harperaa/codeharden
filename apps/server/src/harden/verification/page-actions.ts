@@ -12,8 +12,11 @@ import type {
 } from "@codeden/contracts";
 import { conflict, errorMessage, notFound } from "../../services/errors";
 import { isTrustedAuthor, trustedLogins } from "../../services/factory/trust";
-import type { MeasureRows } from "./measures";
-import { buildPage, pageRows } from "./page";
+import { intakeFigures } from "./intake";
+import { emptyIntakeState, withoutHead } from "./intake-state";
+import { latestEscapes, type MeasureRows } from "./measures";
+import { seenToolsCached } from "./outside-tools";
+import { buildPage, emptyExtra, pageExtra, pageRows } from "./page";
 import type { VerificationPorts } from "./ports";
 import { type VerificationRecordDb, VerificationRecordUnavailable } from "./record-db";
 import type { Recorder } from "./recorder";
@@ -83,10 +86,14 @@ export function pageOf(ctx: PageCtx, days: VerificationPageDays): VerificationPa
     escapes: [],
     merges: [],
   };
+  let extra = emptyExtra();
+  let intake = { skipped: 0, state: emptyIntakeState() };
   if (usable) {
     // `status()` doesn't decode rows: a row this build can't read surfaces only here.
     try {
       rows = pageRows(db, merges);
+      intake = intakeFigures(db);
+      extra = pageExtra(db, intake.skipped);
     } catch (error) {
       if (!(error instanceof VerificationRecordUnavailable)) throw error;
       usable = false;
@@ -98,12 +105,16 @@ export function pageOf(ctx: PageCtx, days: VerificationPageDays): VerificationPa
     now: ports.now(),
     record: reason,
     rows,
+    extra,
     projects: projects.map((p) => ({
       id: p.id,
       mode: ctx.settings.project(p.id).mode,
       active: ctx.modeActive(p.id) && usable,
       openPrs: new Set(ports.github.openPrs(p.id).map((o) => o.number)),
       fixLimit: ports.tuning(p.id).maxFixAttempts,
+      confirmedTools: ctx.settings.project(p.id).outsideReviewers.names,
+      seenTools: seenToolsCached(ports, p.id),
+      factoryWithoutHead: withoutHead(intake.state, p.id),
     })),
   });
 }
@@ -122,10 +133,20 @@ export function prRunsOf(
   );
   // A fix round's rows: the last one recorded for each round stands.
   const lastFix = new Map(fixes.map((f) => [f.id, f]));
+  const runs = db.runs({ projectId, prNumber });
+  // The preflights of the session that opened it, before its first run (§3.5).
+  const first = runs.find((r) => r.origin === "verification");
+  const session = first?.prSession.sessionId ?? null;
+  const preflights = session
+    ? db
+        .preflights({ sessionId: session })
+        .filter((p) => p.projectId === projectId && p.startedAt <= (first?.startedAt ?? ""))
+        .map((run) => ({ run, checks: db.preflightChecks(run.id) }))
+    : [];
   return {
     projectId,
     prNumber,
-    runs: db.runs({ projectId, prNumber }).map((run) => ({
+    runs: runs.map((run) => ({
       run,
       checks: db.checks({ projectId, runId: run.id }),
       fixes: [...lastFix.values()].filter((f) => f.runId === run.id),
@@ -133,9 +154,8 @@ export function prRunsOf(
     overrides: records.flatMap((r) =>
       r.kind === "override.recorded" && r.payload.prNumber === prNumber ? [r.payload] : [],
     ),
-    escapes: records.flatMap((r) =>
-      r.kind === "escape.recorded" && r.payload.prNumber === prNumber ? [r.payload] : [],
-    ),
+    escapes: latestEscapes(records).filter((e) => e.prNumber === prNumber),
+    preflights,
   };
 }
 

@@ -1,15 +1,34 @@
 import type {
   VerificationCause,
   VerificationCauseSeries,
+  VerificationEscape,
+  VerificationFinding,
   VerificationMeasures,
   VerificationOpenItem,
   VerificationPage,
   VerificationPageDays,
+  VerificationProcessEvent,
   VerificationProjectView,
   VerificationTrendPoint,
 } from "@codeden/contracts";
 import { localDay } from "../../services/factory/policy";
-import { computeMeasures, type MeasureMerge, type MeasureRows, measureRowsOf } from "./measures";
+import {
+  computeMeasures,
+  latestEscapes,
+  type MeasureMerge,
+  type MeasureRows,
+  measureRowsOf,
+} from "./measures";
+import {
+  caughtBeforeOf,
+  ciDocsOnlyOf,
+  classesOf,
+  originsOf,
+  outsideOf,
+  type PreflightRows,
+  processOf,
+  waitingOf,
+} from "./measures-process";
 import type { PrRun, VerificationRecordDb } from "./record-db";
 
 /**
@@ -27,7 +46,30 @@ export interface PageProject {
   openPrs: ReadonlySet<number>;
   /** The project's fix-round limit (`maxFixAttempts`). */
   fixLimit: number;
+  /** The outside review tools a person confirmed, and the unconfirmed names seen (phase 3b). */
+  confirmedTools?: readonly string[];
+  seenTools?: readonly string[];
+  /** Factory items whose pull request has no known head (the intake's state). */
+  factoryWithoutHead?: number;
 }
+
+/** What the page reads beside the measure rows (phase 3b). */
+export interface PageExtra {
+  process: VerificationProcessEvent[];
+  preflights: PreflightRows[];
+  findings: VerificationFinding[];
+  /** Every escape as it now stands, candidates and dismissed ones included. */
+  escapes: VerificationEscape[];
+  intakeSkipped: number;
+}
+
+export const emptyExtra = (): PageExtra => ({
+  process: [],
+  preflights: [],
+  findings: [],
+  escapes: [],
+  intakeSkipped: 0,
+});
 
 export interface PageInput {
   days: VerificationPageDays;
@@ -36,6 +78,7 @@ export interface PageInput {
   record: string | null;
   projects: PageProject[];
   rows: MeasureRows;
+  extra?: PageExtra;
 }
 
 const OPEN_MAX = 100;
@@ -115,7 +158,8 @@ function causeSeries(perDayMeasures: VerificationMeasures[]): VerificationCauseS
 export function openItems(rows: MeasureRows, project: PageProject): VerificationOpenItem[] {
   const latest = new Map<number, PrRun>();
   for (const run of rows.runs) {
-    if (run.projectId !== project.id) continue;
+    // The factory's own work is shown and acted on in its panel; open items are verification's.
+    if (run.projectId !== project.id || run.origin === "factory") continue;
     const seen = latest.get(run.prNumber);
     if (!seen || Date.parse(run.startedAt) >= Date.parse(seen.startedAt))
       latest.set(run.prNumber, run);
@@ -168,24 +212,48 @@ export function buildPage(input: PageInput): VerificationPage {
   const inWindow = (iso: string) => iso >= window.from && iso < window.to;
   const ids = new Set(input.projects.map((p) => p.id));
   const allRows = rowsOf(input.rows, ids);
+  const extra = input.extra ?? emptyExtra();
+  const of = <T extends { projectId: string }>(list: readonly T[], keep: ReadonlySet<string>) =>
+    list.filter((x) => keep.has(x.projectId));
+  const preflightsOf = (keep: ReadonlySet<string>) =>
+    extra.preflights.filter((p) => keep.has(p.run.projectId));
+  const newestFirst = (list: VerificationEscape[]) =>
+    list
+      .filter((e) => inWindow(new Date(e.at).toISOString()))
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+      .slice(0, ESCAPES_MAX);
   const projects: VerificationProjectView[] = input.projects.map((p) => {
-    const rows = rowsOf(allRows, new Set([p.id]));
+    const one = new Set([p.id]);
+    const rows = rowsOf(allRows, one);
     const perDay = daily(rows, range, p.fixLimit);
+    const w = { ...window, fixLimit: p.fixLimit };
+    const process = of(extra.process, one);
     return {
       projectId: p.id,
       mode: p.mode,
       active: p.active,
-      measures: computeMeasures(rows, { ...window, fixLimit: p.fixLimit }),
+      measures: computeMeasures(rows, w),
       series: series(range, perDay),
       causes: causeSeries(perDay),
       runs: rows.runs.filter((r) => inWindow(new Date(r.startedAt).toISOString())).length,
       open: openItems(rows, p),
-      escapes: rows.escapes
-        .filter((e) => inWindow(new Date(e.at).toISOString()))
+      escapes: newestFirst(rows.escapes),
+      // Candidates wait for a person whenever they were recorded.
+      escapeCandidates: of(extra.escapes, one)
+        .filter((e) => e.state === "candidate")
         .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
         .slice(0, ESCAPES_MAX),
+      process: processOf(process, w),
+      waiting: waitingOf(rows, process, w),
+      caughtBefore: caughtBeforeOf(preflightsOf(one), rows, w),
+      ciDocsOnly: ciDocsOnlyOf(rows, w),
+      classes: classesOf(rows, w),
+      origins: originsOf(rows, w),
+      outside: outsideOf(of(extra.findings, one), p.confirmedTools ?? [], p.seenTools ?? [], w),
+      factoryWithoutHead: p.factoryWithoutHead ?? 0,
     };
   });
+  const allProcess = of(extra.process, ids);
   return {
     days: input.days,
     range,
@@ -194,8 +262,24 @@ export function buildPage(input: PageInput): VerificationPage {
     all: {
       measures: computeMeasures(allRows, window),
       series: series(range, daily(allRows, range, 2)),
+      waiting: waitingOf(allRows, allProcess, window),
+      caughtBefore: caughtBeforeOf(preflightsOf(ids), allRows, window),
+      ciDocsOnly: ciDocsOnlyOf(allRows, window),
+      origins: originsOf(allRows, window),
     },
     projects,
+    intakeSkipped: extra.intakeSkipped,
+  };
+}
+
+/** What the page reads beside the measure rows: process, preflights, findings, every escape. */
+export function pageExtra(db: VerificationRecordDb, intakeSkipped: number): PageExtra {
+  return {
+    process: db.processes(),
+    preflights: db.preflights().map((run) => ({ run, checks: db.preflightChecks(run.id) })),
+    findings: db.findings(),
+    escapes: latestEscapes(db.records({ kinds: ["escape.recorded", "escape.changed"] })),
+    intakeSkipped,
   };
 }
 
@@ -211,6 +295,7 @@ export function pageRows(db: VerificationRecordDb, merges: MeasureMerge[]): Meas
         "fix.finished",
         "override.recorded",
         "escape.recorded",
+        "escape.changed",
       ],
     }),
     merges,

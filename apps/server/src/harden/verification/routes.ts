@@ -1,7 +1,9 @@
 import {
   VerificationAcceptRequest,
+  VerificationEscapeDecision,
   VerificationEscapeRequest,
   VerificationFindingConfirm,
+  VerificationOutsideTools,
   VerificationPageDays,
   VerificationSettingsPatch,
 } from "@codeden/contracts";
@@ -10,6 +12,7 @@ import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { badRequest, errorMessage, forbidden } from "../../services/errors";
+import { decideEscape } from "./fix-forward";
 import { acceptHead, pageOf, personEscape, prRunsOf } from "./page-actions";
 import { VerificationService } from "./service";
 import { servicesPorts } from "./services-ports";
@@ -116,6 +119,29 @@ export function verificationRoutes(s: AppServices) {
       s.projects.get(req.projectId);
       return c.json(await personEscape(verificationOf(s).pageCtx(), req));
     })
+    .post("/escapes/:id/decide", jsonBody(VerificationEscapeDecision), (c) => {
+      // A fix-forward candidate is confirmed or dismissed by a person on this computer only.
+      if (isRemoteRequest(c)) {
+        throw forbidden(
+          "A fix-forward escape is decided on the computer running the app.",
+          "this_computer_only",
+        );
+      }
+      return c.json(
+        decideEscape(verificationOf(s).pageCtx(), c.req.param("id"), c.req.valid("json")),
+      );
+    })
+    .get("/projects/:id/outside-tools", async (c) => {
+      const id = c.req.param("id");
+      s.projects.get(id);
+      const service = verificationOf(s);
+      return c.json(
+        VerificationOutsideTools.parse({
+          confirmed: service.settings.project(id).outsideReviewers.names,
+          seen: await service.seenTools(id),
+        }),
+      );
+    })
     .get("/projects/:id/settings", (c) => c.json(verificationOf(s).modeView(c.req.param("id"))))
     .patch("/projects/:id/settings", jsonBody(VerificationSettingsPatch), (c) => {
       if (isRemoteRequest(c)) {
@@ -127,7 +153,7 @@ export function verificationRoutes(s: AppServices) {
       const id = c.req.param("id");
       s.projects.get(id);
       const patch = c.req.valid("json");
-      // A minimal confirmation of the outside review tools (the page's list comes in phase 3).
+      // The outside review tools a person confirmed on the page's Outside review heading.
       if (patch.outsideReviewers && patch.confirm) {
         verificationOf(s).setOutsideReviewers(id, patch.outsideReviewers);
       }

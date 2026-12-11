@@ -23,7 +23,7 @@ import { dur, usd, useVerificationActions, useVerificationPrRuns, words } from "
  * and the element that had focus when it opened gets it back when it closes (the dialogs open
  * from a button, not from a dialog trigger, so nothing else returns it).
  */
-function useDialogSession(key: string | null) {
+export function useDialogSession(key: string | null) {
   const id = useRef(0);
   const shown = useRef<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -248,6 +248,9 @@ export function RunsDialog({
           <section key={run.id} className="space-y-1 border-t border-border pt-2 text-xs">
             <h3 className="font-medium">
               {run.headSha?.slice(0, 7)} · {words(run.state)} · {words(run.trigger)}
+              {run.origin === "factory" &&
+                run.factoryStage &&
+                ` (stage ${words(run.factoryStage)})`}
               {fixes.length > 0 && ` · ${fixes.length} fix round${fixes.length === 1 ? "" : "s"}`}
             </h3>
             <table className="w-full">
@@ -257,7 +260,17 @@ export function RunsDialog({
                     <td className="py-0.5 pr-2">{words(c.check)}</td>
                     <td className="pr-2">{c.state}</td>
                     <td className="pr-2 text-muted-foreground">{c.cause ? words(c.cause) : ""}</td>
-                    <td className="pr-2 tabular-nums">{dur(c.durationMs)}</td>
+                    <td
+                      className="pr-2 tabular-nums"
+                      title={
+                        c.durationApproximate
+                          ? "Approximate: from the factory's check times, not timed by verification"
+                          : undefined
+                      }
+                    >
+                      {c.durationApproximate ? "≈" : ""}
+                      {dur(c.durationMs)}
+                    </td>
                     <td className="pr-2 tabular-nums">
                       {c.costUsd === null ? "" : usd(c.costUsd)}
                     </td>
@@ -272,6 +285,22 @@ export function RunsDialog({
             </table>
           </section>
         ))}
+        {data && data.preflights.length > 0 && (
+          <section className="space-y-1 border-t border-border pt-2 text-xs">
+            <h3 className="font-medium">Before the pull request</h3>
+            <ul data-testid="verification-preflights">
+              {data.preflights.map(({ run, checks }) => {
+                const failed = checks.filter((c) => c.state === "fail").map((c) => words(c.check));
+                return (
+                  <li key={run.id}>
+                    Preflight {new Date(run.startedAt).toLocaleString()} ·{" "}
+                    {failed.length ? `failed: ${failed.join(", ")}` : "passed"}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
       </DialogContent>
     </Dialog>
   );

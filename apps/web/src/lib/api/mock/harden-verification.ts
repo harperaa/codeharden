@@ -21,6 +21,10 @@ type VerificationCalls = Pick<
   | "verificationAccept"
   | "verificationEscape"
   | "verificationVerify"
+  | "verificationDecideEscape"
+  | "verificationOutsideTools"
+  | "verificationConfirmTools"
+  | "verificationConfirmFinding"
 >;
 
 /**
@@ -56,6 +60,9 @@ export function mockVerificationApi(
   const scenario = verificationScenario(variant);
   const accepted = new Map<string, VerificationOverride>();
   const escapes: VerificationEscape[] = [];
+  const decided = new Map<string, VerificationEscape>();
+  const confirmedTools = new Map<string, string[]>();
+  const confirmedFindings = new Set<string>();
   const acceptsOf = (projectId?: string) =>
     [...accepted.values()].filter((o) => projectId === undefined || o.projectId === projectId)
       .length;
@@ -67,14 +74,27 @@ export function mockVerificationApi(
         all: { ...page.all, measures: withActions(page.all.measures, acceptsOf(), escapes) },
         projects: page.projects.map((p) => {
           const mine = escapes.filter((e) => e.projectId === p.projectId);
+          const confirmedHere = p.escapeCandidates.flatMap((e) => {
+            const d = decided.get(e.id);
+            return d?.state === "confirmed" ? [d] : [];
+          });
+          const tools = confirmedTools.get(p.projectId);
           return {
             ...p,
-            measures: withActions(p.measures, acceptsOf(p.projectId), mine),
+            measures: withActions(p.measures, acceptsOf(p.projectId), [...mine, ...confirmedHere]),
             open: p.open.map((o) => ({
               ...o,
               accepted: o.accepted || accepted.has(`${p.projectId}#${o.prNumber}#${o.headSha}`),
             })),
-            escapes: [...mine, ...p.escapes],
+            escapes: [...confirmedHere, ...mine, ...p.escapes],
+            escapeCandidates: p.escapeCandidates.filter((e) => !decided.has(e.id)),
+            outside: {
+              ...p.outside,
+              confirmed: tools ?? p.outside.confirmed,
+              possiblyAddressed: p.outside.possiblyAddressed.filter(
+                (f) => !confirmedFindings.has(f.id),
+              ),
+            },
           };
         }),
       });
@@ -121,6 +141,8 @@ export function mockVerificationApi(
         shouldHaveCaught: req.shouldHaveCaught ?? "unknown",
         cause: req.cause ?? "other",
         note: req.note,
+        state: "confirmed",
+        dismissedReason: null,
         at: new Date().toISOString(),
       };
       escapes.unshift(recorded);
@@ -131,5 +153,50 @@ export function mockVerificationApi(
         kind: "started" as const,
         text: `Verifying #${prNumber}: one full run on its head.`,
       }),
+    verificationDecideEscape: async (id, d) => {
+      const candidate = scenario
+        .page(30)
+        .projects.flatMap((p) => p.escapeCandidates)
+        .find((e) => e.id === id);
+      if (!candidate)
+        throw new ApiRequestError(404, "verification_escape", "No escape with that id");
+      if (decided.has(id)) {
+        throw new ApiRequestError(409, "verification_escape_decided", "This escape is decided.");
+      }
+      const out: VerificationEscape =
+        d.decision === "confirm"
+          ? {
+              ...candidate,
+              state: "confirmed",
+              shouldHaveCaught: d.shouldHaveCaught,
+              note: `${candidate.note} — confirmed: ${d.reason}`,
+            }
+          : { ...candidate, state: "dismissed", dismissedReason: d.reason };
+      decided.set(id, out);
+      return later(out);
+    },
+    verificationOutsideTools: async (projectId) => {
+      const view = scenario.page(30).projects.find((p) => p.projectId === projectId)?.outside;
+      return later({
+        confirmed: confirmedTools.get(projectId) ?? view?.confirmed ?? [],
+        seen: view?.seen ?? [],
+      });
+    },
+    verificationConfirmTools: async (projectId, names) => {
+      confirmedTools.set(projectId, names);
+      return later({ projectId, mode: true, active: true, blocked: null, record: null });
+    },
+    verificationConfirmFinding: async (id) => {
+      const f = scenario
+        .page(30)
+        .projects.flatMap((p) => p.outside.possiblyAddressed.map((x) => ({ p, x })))
+        .find((e) => e.x.id === id);
+      if (!f) throw new ApiRequestError(404, "verification_finding", "No finding with that id");
+      confirmedFindings.add(id);
+      // The page re-reads its own figures; the finding's own row isn't shown from this answer.
+      return later({ id } as unknown as Awaited<
+        ReturnType<DashboardApi["verificationConfirmFinding"]>
+      >);
+    },
   };
 }
