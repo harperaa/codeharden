@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { FactoryItem, GithubPr, MergeCheck, Session } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type IntakeSource, intakeFigures, runIntake } from "../src/harden/verification/intake";
-import { factoryRunEnd, failedCiNames } from "../src/harden/verification/intake-factory";
+import { factoryRunEnd, failedCiNames } from "../src/harden/verification/intake-factory-rows";
 import { commandClass, parseIntakeState } from "../src/harden/verification/intake-state";
 import { VerificationRecordDb } from "../src/harden/verification/record-db";
 import { sampleSession } from "./helpers";

@@ -1,16 +1,6 @@
-import type {
-  FactoryItem,
-  FactoryLesson,
-  MergeCheck,
-  MergeCheckName,
-  VerificationActor,
-  VerificationCheckResult,
-  VerificationLesson,
-  VerificationRunFinished,
-  VerificationStage,
-} from "@codeden/contracts";
+import type { FactoryItem, VerificationRunFinished } from "@codeden/contracts";
+import { checkRow, factoryCause, factoryEscapes, factoryRunEnd } from "./intake-factory-rows";
 import { type IntakeCtx, type ItemMemo, prKey, recordProcess } from "./intake-state";
-import { causeOf } from "./outcome";
 import type { PrRun } from "./record-db";
 
 /**
@@ -21,71 +11,9 @@ import type { PrRun } from "./record-db";
  * factory's store.
  */
 
-const STAGE: Record<MergeCheckName, VerificationStage> = {
-  protected_paths: 0,
-  size: 0,
-  test_results: 0,
-  ui_evidence: 0,
-  ci: 1,
-  security: 1,
-  review: 2,
-  tests: 2,
-};
-
-const MERGED = new Set(["merged", "watching", "reverted"]);
 const DECIDED = new Set(["pass", "fail", "skipped"]);
 
 const ms = (iso: string) => Date.parse(iso);
-
-/**
- * The run state §3.3's table gives an item, the first row that applies from the top; null while
- * it is still running. `notPassed`: the checks not passed at a merge (`merged_unverified`).
- */
-export function factoryRunEnd(
-  item: Pick<FactoryItem, "stage" | "checks" | "stop" | "failureKind">,
-  prClosed: boolean,
-): { state: VerificationRunFinished["state"]; notPassed: MergeCheckName[] } | null {
-  if (MERGED.has(item.stage)) {
-    const notPassed = item.checks
-      .filter((c) => c.state !== "pass" && c.state !== "skipped")
-      .map((c) => c.name);
-    return { state: notPassed.length ? "abandoned" : "passed", notPassed };
-  }
-  if (item.stop || prClosed) return { state: "abandoned", notPassed: [] };
-  if (item.stage === "escalated" || (item.stage === "failed" && item.failureKind === "stuck")) {
-    return { state: "needs_person", notPassed: [] };
-  }
-  if (item.stage === "rejected" || item.stage === "failed") {
-    return { state: "failed", notPassed: [] };
-  }
-  return null;
-}
-
-/** Who decided a factory check: CI, the factory's reviewer, or code. */
-function actorOf(item: FactoryItem, name: MergeCheckName): VerificationActor {
-  if (name === "ci") return { kind: "ci" };
-  if (name === "review" || name === "tests" || name === "security") {
-    if (!item.reviewerProvider) return { kind: "code" };
-    return {
-      kind: "model",
-      provider: item.reviewerProvider,
-      ...(item.reviewerSessionId ? { sessionId: item.reviewerSessionId } : {}),
-      crossProvider: item.reviewerNote === null && item.reviewerProvider !== item.builderProvider,
-    };
-  }
-  return { kind: "code" };
-}
-
-/** The failed CI check names in the factory's detail ("CI failed: a, b and 2 more"). */
-export function failedCiNames(detail: string | null): string[] {
-  const m = /^CI failed: (.*)$/.exec(detail ?? "");
-  if (!m?.[1] || m[1] === "see the PR") return [];
-  return m[1]
-    .replace(/ and \d+ more$/, "")
-    .split(", ")
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
 
 function memoOf(c: IntakeCtx, item: FactoryItem): ItemMemo {
   const memo = c.state.items[item.id] ?? {
@@ -208,47 +136,6 @@ export function endFactoryRunOnClose(c: IntakeCtx, projectId: string, number: nu
   endRun(c, memo, "abandoned");
 }
 
-function checkRow(
-  c: IntakeCtx,
-  item: FactoryItem,
-  memo: ItemMemo,
-  check: MergeCheck,
-  startedAt: string,
-): VerificationCheckResult {
-  const cause = causeOf(check, {
-    review: item.review,
-    failedCi: failedCiNames(check.detail),
-    ciCauseNames: c.ciCauseNames(item.projectId),
-  });
-  return {
-    id: `fc-${c.event.seq}-${item.id}-${check.name}`,
-    runId: memo.runId as string,
-    projectId: item.projectId,
-    prNumber: memo.pr as number,
-    headSha: memo.runHead as string,
-    check: check.name,
-    stage: STAGE[check.name],
-    state: check.state,
-    escalate: check.escalate,
-    detail: (check.detail ?? "").slice(0, 500),
-    cause,
-    startedAt,
-    finishedAt: check.at,
-    durationMs: Math.max(0, ms(check.at) - ms(startedAt)),
-    durationApproximate: true,
-    sourceSeq: c.event.seq,
-    costUsd: null,
-    tokens: null,
-    inputKey: "",
-    checkVersion: 0,
-    reused: null,
-    flaky: false,
-    flakyItems: [],
-    auditSkipped: null,
-    actor: actorOf(item, check.name),
-  };
-}
-
 /** `factory.item.updated`: everything an item's change says, compared with its previous event. */
 export function onFactoryItem(c: IntakeCtx, item: FactoryItem): void {
   const { state, tx, event } = c;
@@ -336,14 +223,7 @@ export function onFactoryItem(c: IntakeCtx, item: FactoryItem): void {
       finishRound(c, memo, "stopped");
       const failures = item.checks
         .filter((ch) => ch.state === "fail")
-        .map((ch) => ({
-          check: ch.name,
-          cause: causeOf(ch, {
-            review: item.review,
-            failedCi: failedCiNames(ch.detail),
-            ciCauseNames: c.ciCauseNames(item.projectId),
-          }),
-        }));
+        .map((ch) => ({ check: ch.name, cause: factoryCause(c, item, ch) }));
       const id = `ff-${event.seq}-${item.id}`;
       const started = tx.attempt(() =>
         tx.append({
@@ -421,7 +301,7 @@ export function onFactoryItem(c: IntakeCtx, item: FactoryItem): void {
     }
   }
   memo.attempts = item.attempts;
-  escapes(c, item, memo);
+  factoryEscapes(c, item, memo);
 }
 
 /** Close the item's open round: what turned green on the head that followed it. */
@@ -451,90 +331,6 @@ function finishRound(
         newHead: moved ? memo.runHead : null,
         turnedGreen,
       },
-    }),
-  );
-}
-
-/** A reverted item, and a spot-check's "Found a problem", are escapes (§3.3, "Escapes"). */
-function escapes(c: IntakeCtx, item: FactoryItem, memo: ItemMemo): void {
-  if (memo.pr === null || !item.mergeSha) return;
-  const found: Array<{ key: string; source: "revert" | "spot_check"; note: string }> = [];
-  if (item.stage === "reverted") {
-    found.push({ key: "revert", source: "revert", note: "The factory reverted its merge" });
-  }
-  if (item.spotCheck?.state === "problem") {
-    found.push({
-      key: `spot:${item.spotCheck.sampledAt}`,
-      source: "spot_check",
-      note: `Spot-check: ${item.spotCheck.note ?? "a person found a problem"}`,
-    });
-  }
-  for (const e of found) {
-    if (memo.escaped.includes(e.key)) continue;
-    const written = c.tx.attempt(() =>
-      c.tx.append({
-        projectId: item.projectId,
-        at: c.event.ts,
-        kind: "escape.recorded",
-        payload: {
-          id: `fe-${c.event.seq}-${item.id}-${e.source}`,
-          projectId: item.projectId,
-          origin: "factory",
-          prNumber: memo.pr as number,
-          mergeSha: item.mergeSha as string,
-          source: e.source,
-          ref: null,
-          state: "confirmed",
-          shouldHaveCaught: "unknown",
-          cause: "other",
-          note: e.note.slice(0, 500),
-          dismissedReason: null,
-          at: c.event.ts,
-        },
-      }),
-    );
-    if (written) memo.escaped.push(e.key);
-  }
-}
-
-/** `factory.lesson.updated`: the lesson copied, or its change recorded, with `origin: factory`. */
-export function onFactoryLesson(c: IntakeCtx, lesson: FactoryLesson): void {
-  const id = `factory-lesson-${lesson.id}`;
-  const existing = c.tx.lesson(id);
-  const next: VerificationLesson = {
-    id,
-    projectId: lesson.projectId,
-    origin: "factory",
-    text: lesson.text,
-    key: lesson.key,
-    cause: null,
-    area: null,
-    runId: null,
-    prNumber: lesson.prNumber,
-    reviewerProvider: lesson.reviewerProvider,
-    times: lesson.times,
-    state: lesson.removedAt ? "forgotten_in_factory" : "in_briefs",
-    createdAt: lesson.createdAt,
-    lastSeenAt: lesson.lastSeenAt,
-    changedAt: existing ? c.event.ts : null,
-    replacedBy: null,
-    importedFrom: null,
-  };
-  if (
-    existing &&
-    existing.times === next.times &&
-    existing.lastSeenAt === next.lastSeenAt &&
-    existing.state === next.state &&
-    existing.text === next.text
-  ) {
-    return;
-  }
-  c.tx.attempt(() =>
-    c.tx.append({
-      projectId: lesson.projectId,
-      at: c.event.ts,
-      kind: existing ? "lesson.changed" : "lesson.recorded",
-      payload: next,
     }),
   );
 }

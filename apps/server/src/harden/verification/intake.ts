@@ -7,7 +7,8 @@ import {
   type VerificationProjectSettings,
 } from "@codeden/contracts";
 import { z } from "zod";
-import { onFactoryItem, onFactoryLesson } from "./intake-factory";
+import { onFactoryItem } from "./intake-factory";
+import { onFactoryLesson } from "./intake-factory-rows";
 import { onApproval, onPr, onSession, onTurn } from "./intake-process";
 import { type IntakeCtx, type IntakeEvent, parseIntakeState } from "./intake-state";
 import type { VerificationRecordDb } from "./record-db";
