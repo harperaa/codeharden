@@ -15,7 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { Tone } from "@/lib/format";
 import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
-import { ProdPreviewControl } from "../prod-preview/control";
+import { ProdPreviewControl, type ProdPreviewParts } from "../prod-preview/control";
 import { VerificationModeSwitch } from "../verification/mode-switch";
 import { DevPreviewPublicLink } from "./public-link";
 import { DevPreviewSandboxChip, DevPreviewSandboxLink } from "./sandbox-link";
@@ -93,7 +93,7 @@ function DevPreviewStrip(target: PreviewTarget) {
   const busy = turn.isPending || restart.isPending;
   const blocked = state.enabled ? null : (state.unavailable ?? (state.remote ? REMOTE : null));
   const ended = state.status === "stopped" || state.status === "failed";
-  return (
+  const strip = (prod: ProdPreviewParts | null) => (
     <div className="shrink-0 border-b border-border/70" data-testid="dev-preview-bar">
       <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1 text-2xs">
         <Tooltip>
@@ -195,6 +195,8 @@ function DevPreviewStrip(target: PreviewTarget) {
         )}
         {/* The PM thread's strip also carries the project's Verification mode. */}
         {base && <VerificationModeSwitch projectId={target.projectId} />}
+        {/* A session of this app's own repository: its Prod preview, on the same line. */}
+        {prod?.inline}
         <span className="ml-auto flex items-center gap-1">
           {state.base && state.enabled && (
             <span className="mr-1 text-muted-foreground" data-testid="dev-preview-base">
@@ -231,11 +233,15 @@ function DevPreviewStrip(target: PreviewTarget) {
           {state.logTail.join("\n")}
         </pre>
       )}
+      {prod?.below}
       {logOpen && <LogDialog previewKey={state.key} onClose={() => setLogOpen(false)} />}
       {setup.dialog}
-      {/* A session of this app's own repository: its Prod preview, under Dev preview. */}
-      {target.sessionId && <ProdPreviewControl sessionId={target.sessionId} />}
     </div>
+  );
+  return target.sessionId ? (
+    <ProdPreviewControl sessionId={target.sessionId}>{strip}</ProdPreviewControl>
+  ) : (
+    strip(null)
   );
 }
 

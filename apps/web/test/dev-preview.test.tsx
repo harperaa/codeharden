@@ -210,6 +210,27 @@ describe("the preview bar on a session", () => {
     expect(session).not.toHaveBeenCalled();
     expect(screen.queryByTestId("dev-preview-bar")).toBeNull();
   });
+
+  it("puts this app's own Prod preview on Dev preview's line, its output under it", async () => {
+    const client = clientWith({ session: async () => sessionState() });
+    const offState = client.prodPreview.state;
+    client.prodPreview.state = async (sessionId) => ({
+      ...(await offState(sessionId)),
+      offered: true,
+      unavailable: null,
+      status: "failed",
+      message: "Build failed with exit code 2.",
+      logTail: ["error TS2322: nope"],
+    });
+    renderWithClient(<DevPreviewBar session={agent} />, client);
+    const prod = await screen.findByTestId("prod-preview-switch");
+    const row = screen.getByTestId("dev-preview-switch").closest(".flex-wrap");
+    expect(row).not.toBeNull();
+    expect(row?.contains(prod)).toBe(true);
+    expect(row?.contains(screen.getByTestId("prod-preview-message"))).toBe(true);
+    // The failed run's output is a second line, under the row.
+    expect(row?.contains(screen.getByTestId("prod-preview-tail"))).toBe(false);
+  });
 });
 
 describe("the preview bar on the PM thread", () => {
