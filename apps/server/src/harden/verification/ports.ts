@@ -9,6 +9,7 @@ import type {
 } from "@codeden/contracts";
 import type { Commenter, FactoryPr, PrEvidence } from "../../services/factory/github-port";
 import type { HeadChecks } from "./ci";
+import type { IntakeSource } from "./intake";
 import type { PrFacts } from "./rules";
 
 /**
@@ -80,6 +81,11 @@ export interface VerificationGithub {
    * `identical`): a delta review may then cover only the commits between them. Phase 4.
    */
   descends(projectId: string, from: string, to: string): Promise<boolean>;
+  /**
+   * The paths a push changed (the compare `from...to`, names only), for "CI on docs-only pushes"
+   * (phase 3b). Absent: a run's `pushDocsOnly` stays null.
+   */
+  pushPaths?(projectId: string, from: string, to: string): Promise<string[]>;
   /** Merged pull requests as last synced (no API call), with when they merged. Phase 3. */
   merges(projectId: string): Array<{ number: number; mergedAt: string }>;
   /**
@@ -223,6 +229,11 @@ export interface VerificationPorts {
   projects(): Project[];
   github: VerificationGithub;
   sessions: VerificationSessions;
+  /**
+   * Upstream's event log, read only, for the factory intake (phase 3b): events after a `seq`,
+   * oldest first. Absent: no intake (the factory's history isn't recorded).
+   */
+  events?: IntakeSource;
   /** The factory item for this pull request, if one owns it, with its current checks. */
   factoryItem(
     projectId: string,

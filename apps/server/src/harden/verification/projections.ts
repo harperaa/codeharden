@@ -12,12 +12,12 @@ import { errorMessage } from "../../services/errors";
 /**
  * The record file's schema version; a file with a newer one is refused and left untouched.
  * 2 (phase 2a): the `findings` projection. 3 (phase 2b): the `preflight_runs` and
- * `preflight_checks` projections. 4 (phase 4): `review.recorded` rows, the stored verdicts a
- * later run may reuse (an older build refuses the file as newer rather than failing to read
- * them). An older file keeps every row; its projections are filled again by replaying them
- * (`openRecordFile`).
+ * `preflight_checks` projections. 4 (phase 3b): the `process` projection. 5 (phase 4a):
+ * `review.recorded` rows, the stored verdicts a later run may reuse (an older build refuses the
+ * file as newer rather than failing to read them). An older file keeps every row; its
+ * projections are filled again by replaying them (`openRecordFile`).
  */
-export const VERIFICATION_SCHEMA_VERSION = 4;
+export const VERIFICATION_SCHEMA_VERSION = 5;
 
 /** Run every time the file is opened; a later version adds to it, never rewrites rows. */
 export const VERIFICATION_SCHEMA = [
@@ -112,6 +112,15 @@ export const VERIFICATION_SCHEMA = [
     data TEXT NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS preflight_checks_run ON preflight_checks (run_id)",
+  // Process records (phase 3b): what wasted a run without failing a check (§3.3).
+  `CREATE TABLE IF NOT EXISTS process (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    cause TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    data TEXT NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS process_project ON process (project_id, ended_at)",
 ];
 
 /** The projection tables, in the order they are emptied and compared. */
@@ -123,6 +132,7 @@ export const PROJECTION_TABLES = [
   "findings",
   "preflight_runs",
   "preflight_checks",
+  "process",
 ] as const;
 
 /** Thrown when a record contradicts the projections (an unknown run, a second active run). */
@@ -309,6 +319,13 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       }
       return;
     }
+    case "process.recorded": {
+      const p = record.payload;
+      db.prepare(
+        "INSERT INTO process (id, project_id, cause, ended_at, data) VALUES (?, ?, ?, ?, ?)",
+      ).run(p.id, p.projectId, p.cause, p.endedAt, JSON.stringify(p));
+      return;
+    }
     default:
       return;
   }
@@ -410,6 +427,8 @@ export function recordKeys(record: VerificationRecord): {
       return { prNumber: record.payload.prNumber, runId: record.payload.runId };
     case "override.recorded":
     case "escape.recorded":
+    case "escape.changed":
+    case "process.recorded":
       return { prNumber: record.payload.prNumber, runId: null };
     case "flaky.recorded":
       return { prNumber: null, runId: record.payload.runId };

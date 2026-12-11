@@ -49,7 +49,7 @@ This table is the single place for the status of planned work; the sections belo
 | Verification phase 2a: verification mode's core run and the on-request path (the switch on the PM strip, `verify_pull_request` and `get_verification`, fix rounds, the `CodeHarden verification` status, recording from the first run; [Verification mode](codeharden-verification-mode.md)) | 3 | 4 | done | #133 |
 | Verification phase 2b: preflight, outside review tools and the late-alert run ([Verification mode](codeharden-verification-mode.md)) | 3 | 4 | done | #144 |
 | Verification phase 3a: the Verification page under Dashboard, by project (measures, trend, open items, accept, escapes from `regression` issues and by a person, the Dashboard's acknowledgements recorded; [The Verification page](codeharden-verification-page.md)) | 1 | 5 | done | #154 |
-| Verification phase 3b: the factory's work and process records on the page, fix-forward escapes, the waiting and per-class measures, and the page's remaining headings | 1, 5 | 5 | proposed | after 3a |
+| Verification phase 3b: the factory's work and process records on the page, fix-forward escapes, the waiting and per-class measures, and the page's remaining headings, with the outside tools confirmed from a list ([The Verification page](codeharden-verification-page.md)) | 1, 5 | 5 | done | #159 |
 | Faster reruns, phase 4a: the review reused when what it judged didn't change, delta reviews of new commits, the late-alert run without a review, every other check on the final head ([Verification mode](codeharden-verification-mode.md#reruns-what-a-new-run-reuses)) | 6 | 6 | done | [the design, phase 4a](codeharden-verification-design.md#9-build-plan) |
 | Faster reruns, phase 4b: local test commands (`test`, `testRelated`) on this computer and in sandboxes, flaky retries, audit reuse, the reviewer per change class, verified pull requests kept mergeable after a merge, the merge order | 6 | 6 | proposed | after 4a |
 | Learning loop: every correction recorded with its cause and measured | 5 | 7 | proposed | after the design |
@@ -368,9 +368,10 @@ The cheapest checks come first, everything inside a stage runs in parallel, and 
 **Today**
 
 - [The Verification page](codeharden-verification-page.md) sits under Dashboard in the sidebar (phase 3a). Per project, from the verification record: the headline measures with their trend, open items (running, needing you, failed) with **Accept…** (this computer only) and **Verify**, the causes that fail most and their trend, the slowest checks, and escapes, including those from trusted authors' `regression` issues. A Dashboard merge with acknowledgements is recorded there as an override.
+- Phase 3b adds the factory's work, read from upstream's event log into the record (a run per head, its checks, revise rounds as fix rounds, reverts and spot-check problems as escapes, its lessons), process records (approval waits by kind of command, stops and resumes, conflicts, pushes after ready, builder restarts), fix-forward escape candidates a person confirms or dismisses, and the headings Waiting, Process, Classes, Factory vs verification and Outside review, with the outside tools confirmed from a list of those seen.
 - The factory panel still shows the scorecard, lessons and spot-checks for factory work; the Dashboard shows what needs a person now.
 
-**Proposed** (the rest is phase 3b and later)
+**Proposed** (the rest is phase 4 and later)
 
 - The Verification page grouped by project like the Dashboard. Per project:
   - the headline measures, with their trend;

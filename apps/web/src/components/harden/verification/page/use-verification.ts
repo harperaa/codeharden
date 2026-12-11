@@ -1,5 +1,6 @@
 import type {
   VerificationAcceptRequest,
+  VerificationEscapeDecision,
   VerificationEscapeRequest,
   VerificationPageDays,
 } from "@codeden/contracts";
@@ -60,7 +61,43 @@ export function useVerificationActions() {
     onError: (error) => toast.error("Not verified", { description: reason(error) }),
     onSettled: settled,
   });
-  return { accept, recordEscape, verify };
+  const decideEscape = useMutation({
+    mutationFn: (req: { id: string; decision: VerificationEscapeDecision }) =>
+      client.dashboard.verificationDecideEscape(req.id, req.decision),
+    onSuccess: (e) =>
+      toast.success(
+        e.state === "confirmed"
+          ? `Escape confirmed against #${e.prNumber}.`
+          : `Candidate against #${e.prNumber} dismissed.`,
+      ),
+    onError: (error) => toast.error("Not decided", { description: reason(error) }),
+    onSettled: settled,
+  });
+  const confirmTools = useMutation({
+    mutationFn: (req: { projectId: string; names: string[] }) =>
+      client.dashboard.verificationConfirmTools(req.projectId, req.names),
+    onSuccess: () => toast.success("Outside review tools confirmed."),
+    onError: (error) => toast.error("Tools not confirmed", { description: reason(error) }),
+    onSettled: settled,
+  });
+  const confirmFinding = useMutation({
+    mutationFn: (id: string) => client.dashboard.verificationConfirmFinding(id),
+    onSuccess: () => toast.success("Finding confirmed as addressed."),
+    onError: (error) => toast.error("Not confirmed", { description: reason(error) }),
+    onSettled: settled,
+  });
+  return { accept, recordEscape, verify, decideEscape, confirmTools, confirmFinding };
+}
+
+/** The tools confirmed and seen for the Confirm tools list; read only while it is open. */
+export function useOutsideTools(projectId: string, open: boolean) {
+  const client = useClient();
+  return useQuery({
+    queryKey: [...verificationKey, "tools", projectId],
+    queryFn: () => client.dashboard.verificationOutsideTools(projectId),
+    enabled: open,
+    retry: false,
+  });
 }
 
 /** A rate as a whole percentage; "–" when there is no data. */
