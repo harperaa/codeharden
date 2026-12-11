@@ -9,6 +9,7 @@ import type {
 } from "@codeden/contracts";
 import type { Commenter, FactoryPr, PrEvidence } from "../../services/factory/github-port";
 import type { HeadChecks } from "./ci";
+import type { RequiredCheck } from "./ci-list";
 import type { IntakeSource } from "./intake";
 import type { PrFacts } from "./rules";
 
@@ -46,8 +47,14 @@ export interface VerificationGithub {
     state: "pending" | "success" | "failure",
     description: string,
   ): Promise<void>;
-  /** Check runs on the heads of the most recently merged pull requests (`ciChecks`' first fill). */
+  /** Check runs on the heads of the most recently merged pull requests (`ciChecks`' fill). */
   mergedHeads(projectId: string, limit: number): Promise<HeadChecks[]>;
+  /**
+   * The status checks the default branch requires (classic branch protection and rulesets);
+   * empty when it requires none. Throws when GitHub couldn't say. Absent: never read, as a
+   * failed read.
+   */
+  requiredChecks?(projectId: string): Promise<RequiredCheck[]>;
   /** Everyone who commented on or reviewed the pull request. */
   commenters(projectId: string, number: number): Promise<Commenter[]>;
   /** Open pull requests as last synced (no API call): number, head and linked session. */

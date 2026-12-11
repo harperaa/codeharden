@@ -97,6 +97,36 @@ describe("admission", () => {
     expect(runs()).toEqual([]);
   });
 
+  it("fills a list code filled under the old rule again, from branch protection", async () => {
+    const settings = () => env.service.settings.project("p1");
+    env.service.settings.setProject("p1", {
+      ...settings(),
+      ciChecks: { names: ["test", "path-filtered"], source: "merged_prs", confirmedAt: null },
+    });
+    env.ports.github.requiredChecks = async () => [{ context: "test", appId: 15368 }];
+    expect((await env.service.request("p1", 7, "pm-1")).kind).toBe("started");
+    expect(settings().ciChecks).toEqual({
+      names: ["test"],
+      source: "branch_protection",
+      appIds: { test: 15368 },
+      confirmedAt: null,
+    });
+  });
+
+  it("never changes a CI list a person set", async () => {
+    const settings = () => env.service.settings.project("p1");
+    const person = { names: ["mine"], source: "person" as const, confirmedAt: null };
+    env.service.settings.setProject("p1", { ...settings(), ciChecks: person });
+    let asked = 0;
+    env.ports.github.requiredChecks = async () => {
+      asked += 1;
+      return [{ context: "test", appId: 15368 }];
+    };
+    expect((await env.service.request("p1", 7, "pm-1")).kind).toBe("started");
+    expect(settings().ciChecks).toEqual(person);
+    expect(asked).toBe(0);
+  });
+
   it("looks again at a pull request retargeted without a push, after the cached answer expires", async () => {
     modeOn();
     env.state.pr.baseBranch = "release/2.x";

@@ -80,6 +80,17 @@ const REMOVED = [
       /\bone (?:build-and-test|Linux) job\b/i,
     ],
   },
+  {
+    id: "verification-ci-list-once",
+    what: "verification's CI check list filled once, with every GitHub Actions check any recently merged pull request reported",
+    replacedBy:
+      "the default branch's required status checks, else the checks that reported on every recently merged pull request, filled again while code's (docs/codeharden-verification-design.md §3.2, \"How the list is filled\")",
+    phrases: [
+      /\bfilled once from (?:the GitHub Actions checks of )?(?:recently )?merged pull requests\b/i,
+      /\bfills the list once\b/i,
+      /\bfilled by code once from merged pull requests\b/i,
+    ],
+  },
 ];
 
 /**

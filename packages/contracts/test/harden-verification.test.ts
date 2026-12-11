@@ -490,6 +490,28 @@ describe("verification settings and measures", () => {
       },
     };
     expect(roundTrip(VerificationSettingsFile, file)).toEqual(file);
+    // A list filled from branch protection keeps the app each required check must come from.
+    const fromProtection = {
+      ...file,
+      projects: {
+        p1: {
+          ...file.projects.p1,
+          ciChecks: {
+            names: ["CI result", "external"],
+            source: "branch_protection",
+            appIds: { "CI result": 15368 },
+            confirmedAt: null,
+          },
+        },
+      },
+    };
+    expect(roundTrip(VerificationSettingsFile, fromProtection)).toEqual(fromProtection);
+    expect(() =>
+      VerificationSettingsFile.parse({
+        version: 1,
+        projects: { p1: { ciChecks: { names: [], source: "somewhere", confirmedAt: null } } },
+      }),
+    ).toThrow();
     expect(VerificationSettingsFile.parse({ version: 1 })).toEqual({ version: 1, projects: {} });
     expect(() => VerificationSettingsFile.parse({ version: 2, projects: {} })).toThrow();
   });
