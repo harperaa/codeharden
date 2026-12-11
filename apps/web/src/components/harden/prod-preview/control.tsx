@@ -1,4 +1,9 @@
-import type { ProdPreviewPlan, ProdPreviewState, ProdPreviewStatus } from "@codeden/contracts";
+import {
+  HARDEN_PRODUCT_NAME,
+  type ProdPreviewPlan,
+  type ProdPreviewState,
+  type ProdPreviewStatus,
+} from "@codeden/contracts";
 import { ExternalLink, ListChecks } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
@@ -30,6 +35,9 @@ const TONE: Record<ProdPreviewStatus, Tone> = {
   stopped: "idle",
   failed: "failed",
 };
+
+/** What Prod preview is, on its label's tooltip (before any reason it can't start). */
+export const PROD_PREVIEW_ABOUT = `Builds this session's branch of ${HARDEN_PRODUCT_NAME} as the real package and runs it beside the app you use, on its own port and home, so you can try the change as it would ship without touching your data.`;
 
 /** How the home was filled, as the strip says it. */
 export function homeLabel(state: ProdPreviewState): string | null {
@@ -128,9 +136,10 @@ export function ProdPreviewControl({
             <span className="font-medium text-foreground/80">Prod preview</span>
           </span>
         </TooltipTrigger>
-        {blocked && (
-          <TooltipContent className="max-w-72 text-left leading-snug">{blocked}</TooltipContent>
-        )}
+        <TooltipContent className="max-w-72 text-left leading-snug">
+          <p>{PROD_PREVIEW_ABOUT}</p>
+          {blocked && <p className="mt-1.5">{blocked}</p>}
+        </TooltipContent>
       </Tooltip>
       {on && (
         <span

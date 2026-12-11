@@ -3,10 +3,10 @@ import type {
   ProdPreviewState,
   StartProdPreviewRequest,
 } from "@codeden/contracts";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ProdPreviewConfirmDialog } from "@/components/harden/prod-preview/confirm-dialog";
-import { ProdPreviewControl } from "@/components/harden/prod-preview/control";
+import { PROD_PREVIEW_ABOUT, ProdPreviewControl } from "@/components/harden/prod-preview/control";
 import { ProdPreviewInstanceSettings } from "@/components/harden/prod-preview/instance-settings";
 import { ProdPreviewCredentialsSetting } from "@/components/harden/prod-preview/settings-row";
 import { createMockClient } from "@/lib/api/mock";
@@ -93,6 +93,20 @@ describe("the Prod preview strip", () => {
     await screen.findByTestId("prod-preview-blocked");
     expect(text("prod-preview-blocked")).toMatch(/computer running/);
     expect(disabled("prod-preview-switch")).toBe(true);
+    // The disabled switch's label takes the keyboard focus: what it is, then why not.
+    const trigger = screen.getByTestId("prod-preview-switch").parentElement as HTMLElement;
+    act(() => trigger.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      `${PROD_PREVIEW_ABOUT}Prod previews are started on the computer running the app.`,
+    );
+  });
+
+  it("says what it is on keyboard focus", async () => {
+    renderWithClient(<Control />, withState({}));
+    const toggle = await screen.findByTestId("prod-preview-switch");
+    act(() => toggle.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(PROD_PREVIEW_ABOUT);
+    expect(PROD_PREVIEW_ABOUT).toMatch(/^Builds this session's branch of \S+ as the real package/);
   });
 
   it("shows the step under way while it builds", async () => {

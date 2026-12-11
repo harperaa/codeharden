@@ -6,9 +6,13 @@ import {
   devPreviewSessionKey,
   type Session,
 } from "@codeden/contracts";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { DevPreviewBar, DevPreviewPmBar } from "@/components/harden/dev-preview/bar";
+import {
+  DEV_PREVIEW_ABOUT,
+  DevPreviewBar,
+  DevPreviewPmBar,
+} from "@/components/harden/dev-preview/bar";
 import { settingsOf } from "@/components/harden/dev-preview/form";
 import { DevPreviewLimitsSettings } from "@/components/harden/dev-preview/limits-settings";
 import { DevPreviewProjectSettings } from "@/components/harden/dev-preview/project-settings";
@@ -209,6 +213,27 @@ describe("the preview bar on a session", () => {
     expect(base).not.toHaveBeenCalled();
     expect(session).not.toHaveBeenCalled();
     expect(screen.queryByTestId("dev-preview-bar")).toBeNull();
+  });
+
+  it("says what it is on keyboard focus, then why it can't start", async () => {
+    const reason = "Previews are started on the computer running the app.";
+    const view = renderWithClient(
+      <DevPreviewBar session={agent} />,
+      clientWith({ session: async () => sessionState() }),
+    );
+    const toggle = await screen.findByTestId("dev-preview-switch");
+    act(() => toggle.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(DEV_PREVIEW_ABOUT);
+    view.unmount();
+    renderWithClient(
+      <DevPreviewBar session={agent} />,
+      clientWith({ session: async () => sessionState({ unavailable: reason }) }),
+    );
+    await screen.findByTestId("dev-preview-blocked");
+    // The switch is disabled; the label around it takes the focus instead.
+    const trigger = screen.getByTestId("dev-preview-switch").parentElement as HTMLElement;
+    act(() => trigger.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(`${DEV_PREVIEW_ABOUT}${reason}`);
   });
 
   it("puts this app's own Prod preview on Dev preview's line, its output under it", async () => {

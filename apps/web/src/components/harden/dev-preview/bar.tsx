@@ -47,6 +47,10 @@ const TONE: Record<DevPreviewStatus, Tone> = {
 
 const REMOTE = "Previews are started on the computer running the app.";
 
+/** What Dev preview is, on its label's tooltip (before any reason it can't start). */
+export const DEV_PREVIEW_ABOUT =
+  "Runs this project's dev server in this session's own copy of the code (on the PM thread: the base branch). The page reloads as the agent edits.";
+
 /**
  * The strip under a thread's header: a session's own dev preview, or on the PM thread the
  * preview of the project's base branch. It is there for every project, set up or not, and
@@ -98,7 +102,7 @@ function DevPreviewStrip(target: PreviewTarget) {
       <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1 text-2xs">
         <Tooltip>
           <TooltipTrigger asChild>
-            {/* Focusable while disabled, so the reason is reachable by keyboard too. */}
+            {/* The switch's focus opens it; focusable while disabled, so it is reachable then too. */}
             <span className="inline-flex items-center gap-2" tabIndex={blocked ? 0 : undefined}>
               <Switch
                 size="sm"
@@ -114,9 +118,10 @@ function DevPreviewStrip(target: PreviewTarget) {
               <span className="font-medium text-foreground/80">Dev preview</span>
             </span>
           </TooltipTrigger>
-          {blocked && (
-            <TooltipContent className="max-w-72 text-left leading-snug">{blocked}</TooltipContent>
-          )}
+          <TooltipContent className="max-w-72 text-left leading-snug">
+            <p>{DEV_PREVIEW_ABOUT}</p>
+            {blocked && <p className="mt-1.5">{blocked}</p>}
+          </TooltipContent>
         </Tooltip>
         {(state.enabled || ended) && <StatusChip state={state} />}
         <DevPreviewSandboxChip state={state} />
