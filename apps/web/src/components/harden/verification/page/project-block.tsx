@@ -10,6 +10,7 @@ import { TrendChart, type TrendSeries } from "@/components/harden/dashboard/tren
 import { Button } from "@/components/ui/button";
 import { useProject } from "@/lib/queries";
 import { AcceptDialog, EscapeDialog, RunsDialog } from "./dialogs";
+import { LearningSection } from "./learning-section";
 import { dur, pct, usd, useVerificationActions, words } from "./use-verification";
 
 /** One project's block of the Verification page (`docs/codeharden-verification-page.md`). */
@@ -285,6 +286,9 @@ export function ProjectBlock({
                 Record escape…
               </Button>
             </div>
+          </Row>
+          <Row label="Lessons">
+            <LearningSection projectId={view.projectId} />
           </Row>
           <Row label="Trend">
             <Trend range={range} series={view.series} />
