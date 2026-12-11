@@ -75,6 +75,11 @@ export interface VerificationGithub {
    * gives no patch for. A file not in the map isn't in the compare.
    */
   compare(projectId: string, from: string, to: string): Promise<Map<string, string | null>>;
+  /**
+   * Whether `to` descends from `from` (GitHub's compare `from...to` says `ahead` or
+   * `identical`): a delta review may then cover only the commits between them. Phase 4.
+   */
+  descends(projectId: string, from: string, to: string): Promise<boolean>;
   /** Merged pull requests as last synced (no API call), with when they merged. Phase 3. */
   merges(projectId: string): Array<{ number: number; mergedAt: string }>;
   /**

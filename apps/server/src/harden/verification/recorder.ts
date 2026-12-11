@@ -9,6 +9,7 @@ import {
   type VerificationEscape,
   type VerificationFixRound,
   type VerificationOverride,
+  type VerificationReuse,
   type VerificationReviewSubmission,
   type VerificationRun,
   type VerificationRunFinished,
@@ -103,6 +104,10 @@ export class Recorder {
       costUsd?: number | null;
       auditSkipped?: string | null;
       escalate?: boolean;
+      /** What the result depends on (§3.2); empty when it is never reused. */
+      inputKey?: string;
+      /** The earlier run whose result this is (phase 4: a reused review); null when it ran here. */
+      reused?: VerificationReuse | null;
     },
   ): VerificationCheckResult & Pick<R, "prNumber" | "headSha"> {
     const finishedAt = this.at();
@@ -123,9 +128,9 @@ export class Recorder {
       durationMs: Math.max(0, Date.parse(finishedAt) - Date.parse(extra.startedAt)),
       costUsd: extra.costUsd ?? null,
       tokens: null,
-      inputKey: "",
+      inputKey: extra.inputKey ?? "",
       checkVersion: CHECK_VERSION,
-      reused: null,
+      reused: extra.reused ?? null,
       flaky: false,
       flakyItems: [],
       auditSkipped: c.name === "security" ? (extra.auditSkipped ?? null) : null,

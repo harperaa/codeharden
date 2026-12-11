@@ -230,6 +230,21 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         );
         return new Map((cmp.files ?? []).map((f) => [f.filename, f.patch ?? null]));
       },
+      descends: async (projectId, from, to) => {
+        const { owner, repo: name } = repo(projectId);
+        const cmp = await run(
+          async (o) =>
+            (
+              await o.rest.repos.compareCommitsWithBasehead({
+                owner,
+                repo: name,
+                basehead: `${from}...${to}`,
+                per_page: 1,
+              })
+            ).data,
+        );
+        return cmp.status === "ahead" || cmp.status === "identical";
+      },
       merges: (projectId) =>
         s.github.data
           .prs(projectId, "closed", 2_000)
