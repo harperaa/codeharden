@@ -12,6 +12,7 @@ import type {
   VerificationTrendPoint,
 } from "@codeden/contracts";
 import { localDay } from "../../services/factory/policy";
+import { activeCount } from "./active-count";
 import {
   computeMeasures,
   latestEscapes,
@@ -204,24 +205,6 @@ export function openItems(rows: MeasureRows, project: PageProject): Verification
     .slice(0, OPEN_MAX);
 }
 
-/**
- * Pull requests in verification right now: each pull request's latest run (verification's own,
- * never a preflight, which has no pull request here) when it started and hasn't ended. A run
- * waiting on its reviewer or in a fix round is still `running`, so it counts. Each once.
- */
-export function inVerificationCount(rows: MeasureRows, projectId: string): number {
-  const latest = new Map<number, PrRun>();
-  for (const run of rows.runs) {
-    if (run.projectId !== projectId || run.origin === "factory") continue;
-    const seen = latest.get(run.prNumber);
-    if (!seen || Date.parse(run.startedAt) >= Date.parse(seen.startedAt))
-      latest.set(run.prNumber, run);
-  }
-  let n = 0;
-  for (const run of latest.values()) if (run.state === "running") n++;
-  return n;
-}
-
 /** The whole page. */
 export function buildPage(input: PageInput): VerificationPage {
   const range = windowDays(input.now, input.days);
@@ -255,7 +238,9 @@ export function buildPage(input: PageInput): VerificationPage {
       causes: causeSeries(perDay),
       runs: rows.runs.filter((r) => inWindow(new Date(r.startedAt).toISOString())).length,
       open: openItems(rows, p),
-      inVerification: inVerificationCount(rows, p.id),
+      // The sidebar badge's count, per project. `rows.runs` is oldest first (record order),
+      // as `activeCount` expects.
+      inVerification: activeCount(rows.runs, one),
       escapes: newestFirst(rows.escapes),
       // Candidates wait for a person whenever they were recorded.
       escapeCandidates: of(extra.escapes, one)
