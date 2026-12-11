@@ -1,7 +1,8 @@
 import type { VerificationPage as Page } from "@codeden/contracts";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VerificationPage } from "@/components/harden/verification/page/page";
+import { useVerificationView } from "@/components/harden/verification/page/view-state";
 import type { CodeDenClient } from "@/lib/api";
 import { createMockClient } from "@/lib/api/mock";
 import { verificationScenario } from "@/lib/api/mock/harden-verification-scenario";
@@ -21,6 +22,13 @@ function clientWith(extra: Partial<CodeDenClient["dashboard"]> = {}) {
 }
 
 describe("Verification page, phase 3b", () => {
+  // Blocks start folded; these tests read inside them.
+  beforeEach(() => {
+    useVerificationView.setState({
+      folded: { "p-storefront": false, "p-billing": false, "p-notes": false },
+    });
+  });
+
   it("shows waiting, process, classes, origins and outside review", async () => {
     renderWithClient(<VerificationPage />, clientWith(), { withRouter: true });
     const all = await screen.findByTestId("verification-all-3b");

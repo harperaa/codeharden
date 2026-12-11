@@ -164,6 +164,14 @@ describe("phase 3b page views", () => {
     });
   });
 
+  it("reads the in-verification count, 0 for a view without one, never negative", () => {
+    const field = VerificationProjectView.shape.inVerification;
+    expect(field.parse(undefined)).toBe(0);
+    expect(field.parse(3)).toBe(3);
+    expect(field.safeParse(-1).success).toBe(false);
+    expect(field.safeParse(1.5).success).toBe(false);
+  });
+
   it("takes a decision with a reason, and nothing else", () => {
     const d = { decision: "confirm", reason: " It broke the header ", shouldHaveCaught: "review" };
     expect(VerificationEscapeDecision.parse(d)).toEqual({ ...d, reason: "It broke the header" });

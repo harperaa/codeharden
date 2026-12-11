@@ -357,6 +357,13 @@ export const VerificationProjectView = z.object({
   /** Runs started in the window. */
   runs: z.int().nonnegative(),
   open: z.array(VerificationOpenItem).max(100),
+  /**
+   * Pull requests in verification right now: each counted once when its latest run started and
+   * hasn't ended (waiting on its reviewer or in a fix round included). Preflights and the
+   * factory's runs aren't counted. Not capped like `open`. `VerificationActiveCount`'s count, for
+   * this project alone.
+   */
+  inVerification: z.int().nonnegative().default(0),
   /** Confirmed escapes recorded in the window, newest first. */
   escapes: z.array(VerificationEscape).max(50),
   /** Fix-forward candidates waiting for a person's confirm or dismiss, newest first (phase 3b). */
@@ -449,3 +456,10 @@ export const VerificationVerifyResult = z.object({
   text: z.string(),
 });
 export type VerificationVerifyResult = z.infer<typeof VerificationVerifyResult>;
+
+/**
+ * `GET …/verification/active-count`: the sidebar's Verification badge. Pull requests across all
+ * projects whose latest run is still running, each counted once; preflights don't count.
+ */
+export const VerificationActiveCount = z.object({ active: z.int().nonnegative() });
+export type VerificationActiveCount = z.infer<typeof VerificationActiveCount>;

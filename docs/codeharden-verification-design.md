@@ -316,7 +316,7 @@ It extends the factory's lessons; it does not copy them.
 
 ### 3.5 The Verification page
 
-A lazy route, `/dashboard/verification`, opened from a second row under the Dashboard entry in the sidebar (drawn by the fork's `nav-row.tsx`). It is grouped by project like the Dashboard, with the same project lines, folding and "Show more". Its charts reuse the Dashboard's SVG trend chart (`trend-chart.tsx`), so no chart library is added, and all of it loads with the route, never in the entry chunk. The figures in the sketch are made up, to show the layout.
+A lazy route, `/dashboard/verification`, opened from the sidebar row right after the Dashboard entry, at the same level (drawn by the fork's `nav-row.tsx`), whose badge counts the pull requests whose latest run is still running (`GET …/active-count`). It is grouped by project like the Dashboard, with the same project lines, folding and "Show more". Its charts reuse the Dashboard's SVG trend chart (`trend-chart.tsx`), so no chart library is added, and all of it loads with the route, never in the entry chunk. The figures in the sketch are made up, to show the layout.
 
 ```
 Dashboard
@@ -389,7 +389,7 @@ New files `packages/contracts/src/harden-verification.ts` (records) and `harden-
   - `HardenVerifyJobState`: `jobId`, `state` (`running` | `passed` | `failed` | `timed_out` | `stopped`), `exitCode` (nullable), `failedFiles` (≤ 50), `logTail` (≤ 40 lines, secrets masked), `durationMs`.
 - Requests: `VerificationSettingsPatch` (`mode?`; `localTests?` only with `confirm: true`; `outsideReviewers?` and `reviewByClass?`), `VerificationAcceptRequest` (`prNumber`, `headSha`, `reason`), `VerificationEscapeRequest` (also `{ escapeId, decision: confirm | dismiss, reason }` for a candidate), `VerificationLessonAction` (`retire` | `restore` | `forget`, the last for a factory lesson), `VerificationShareLessonRequest` (`lessonId` or `cause`, `text` as the person confirmed it), `VerificationProposalAction` (`file` | `dismiss`), `VerificationFindingConfirm` (`findingId`, `note` ≤ 500: a person's confirmation that a finding was addressed).
 
-Routes, all inside the fork's `hardenDashboardRoutes` under `/api/harden/dashboard/verification/`: `GET /?days=` (the page), `GET /projects/:id/prs/:n` (a PR's runs), `GET|PATCH /projects/:id/settings` (local test commands, outside review tools and review by class: this computer only), `POST /projects/:id/prs/:n/verify`, `POST /accept` (this computer only), `POST /escapes`, `POST /lessons/:id/:action`, `POST /lessons/share` (this computer only), `POST /proposals/:id/:action`, `POST /findings/:id/confirm` (this computer only).
+Routes, all inside the fork's `hardenDashboardRoutes` under `/api/harden/dashboard/verification/`: `GET /?days=` (the page), `GET /active-count` (the sidebar badge), `GET /projects/:id/prs/:n` (a PR's runs), `GET|PATCH /projects/:id/settings` (local test commands, outside review tools and review by class: this computer only), `POST /projects/:id/prs/:n/verify`, `POST /accept` (this computer only), `POST /escapes`, `POST /lessons/:id/:action`, `POST /lessons/share` (this computer only), `POST /proposals/:id/:action`, `POST /findings/:id/confirm` (this computer only).
 
 PM tools, in `hardenVerificationTools`: `verify_pull_request`, `get_verification`, `verification_shared_check` (role `pm`); `verification_submit_review` (the verification reviewer's work key only). None of them changes the mode, the settings or a lesson's scope.
 

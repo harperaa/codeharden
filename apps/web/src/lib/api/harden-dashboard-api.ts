@@ -8,6 +8,7 @@ import {
   DashboardRollup,
   DashboardSettings,
   type VerificationAcceptRequest,
+  VerificationActiveCount,
   VerificationEscape,
   type VerificationEscapeDecision,
   type VerificationEscapeRequest,
@@ -40,6 +41,8 @@ export interface DashboardApi extends LearningApi {
   setVerificationMode(projectId: string, mode: boolean): Promise<VerificationModeView>;
   /** The Verification page over 7, 30 or 90 days. */
   verificationPage(days: VerificationPageDays): Promise<VerificationPage>;
+  /** The sidebar's Verification badge: pull requests in verification right now. */
+  verificationActiveCount(): Promise<VerificationActiveCount>;
   /** One pull request's runs, each with its checks and fix rounds. */
   verificationPrRuns(projectId: string, prNumber: number): Promise<VerificationPrRuns>;
   /** Accept a head that didn't pass (this computer only). */
@@ -86,6 +89,8 @@ export function httpDashboardApi(http: Fetcher): DashboardApi {
       ),
     verificationPage: (days) =>
       http.get(`${base}/verification?days=${days}`, (v) => VerificationPage.parse(v)),
+    verificationActiveCount: () =>
+      http.get(`${base}/verification/active-count`, (v) => VerificationActiveCount.parse(v)),
     verificationPrRuns: (projectId, prNumber) =>
       http.get(
         `${base}/verification/projects/${encodeURIComponent(projectId)}/prs/${prNumber}`,
