@@ -39,6 +39,16 @@ export const CHECK_VERSION = 1;
 
 const short = (text: string | null, max = 500) => (text ?? "").slice(0, max);
 
+/** The run's fields only the factory intake (or a push's compare) sets; null otherwise. */
+type FactoryRunField = "factoryItemId" | "factoryStage" | "sourceSeq" | "pushDocsOnly";
+
+/** What a caller gives `startRun`: the run without what the recorder fills in. */
+export type RunInit = Omit<
+  VerificationRun,
+  "state" | "finishedAt" | "startedAt" | "id" | "outsideUnread" | FactoryRunField
+> &
+  Partial<Pick<VerificationRun, FactoryRunField>>;
+
 export class Recorder {
   constructor(
     private readonly db: VerificationRecordDb,
@@ -49,19 +59,25 @@ export class Recorder {
     return this.now().toISOString();
   }
 
-  /** A pull request's run, or a preflight (`trigger: preflight`, no pull request or head). */
-  startRun<
-    R extends Omit<VerificationRun, "state" | "finishedAt" | "startedAt" | "id" | "outsideUnread">,
-  >(
+  /**
+   * A pull request's run, or a preflight (`trigger: preflight`, no pull request or head). The
+   * factory's fields (phase 3b) default to null: only the factory intake writes them.
+   */
+  startRun<R extends RunInit>(
     run: R,
-  ): R & {
-    id: string;
-    state: "running";
-    startedAt: string;
-    finishedAt: null;
-    outsideUnread: VerificationRun["outsideUnread"];
-  } {
+  ): R &
+    Pick<VerificationRun, FactoryRunField> & {
+      id: string;
+      state: "running";
+      startedAt: string;
+      finishedAt: null;
+      outsideUnread: VerificationRun["outsideUnread"];
+    } {
     const started = {
+      factoryItemId: null,
+      factoryStage: null,
+      sourceSeq: null,
+      pushDocsOnly: null,
       ...run,
       outsideUnread: [],
       id: randomUUID(),
@@ -122,6 +138,8 @@ export class Recorder {
       startedAt: extra.startedAt,
       finishedAt,
       durationMs: Math.max(0, Date.parse(finishedAt) - Date.parse(extra.startedAt)),
+      durationApproximate: false,
+      sourceSeq: null,
       costUsd: extra.costUsd ?? null,
       tokens: null,
       inputKey: "",
@@ -164,6 +182,7 @@ export class Recorder {
       newHead: null,
       turnedGreen: [],
       costUsd: null,
+      sourceSeq: null,
     };
     this.db.append({
       projectId: run.projectId,
@@ -235,7 +254,13 @@ export class Recorder {
       const text = cleanLessons([l.text])[0];
       return text && kept.delete(text) ? [{ text, cause: l.cause }] : [];
     });
-    const known = new Map(this.db.lessons(run.projectId).map((l) => [l.key, l]));
+    // Verification's own lessons only: a factory lesson copied by the intake is the factory's.
+    const known = new Map(
+      this.db
+        .lessons(run.projectId)
+        .filter((l) => l.origin === "verification")
+        .map((l) => [l.key, l]),
+    );
     let recorded = 0;
     for (const { text, cause } of texts) {
       const key = lessonKey(text);
@@ -324,16 +349,31 @@ export class Recorder {
     });
   }
 
-  /** An escape from any source: a revert, a `regression` issue, or a person on the page. */
-  escapeOf(e: Omit<VerificationEscape, "id" | "origin" | "at">): VerificationEscape {
+  /**
+   * An escape from any source: a revert, a `regression` issue, a person on the page, or (as a
+   * `candidate`) a fix-forward. Confirmed unless said otherwise.
+   */
+  escapeOf(
+    e: Omit<VerificationEscape, "id" | "origin" | "at" | "state" | "dismissedReason"> &
+      Partial<Pick<VerificationEscape, "state">>,
+  ): VerificationEscape {
     const payload: VerificationEscape = {
       ...e,
+      state: e.state ?? "confirmed",
+      dismissedReason: null,
       id: randomUUID(),
       origin: "verification",
       note: short(e.note),
       at: this.at(),
     };
     this.db.append({ projectId: e.projectId, at: payload.at, kind: "escape.recorded", payload });
+    return payload;
+  }
+
+  /** A person's decision on a candidate: the escape as it now is, whole (`escape.changed`). */
+  escapeChanged(e: VerificationEscape): VerificationEscape {
+    const payload: VerificationEscape = { ...e, note: short(e.note) };
+    this.db.append({ projectId: e.projectId, at: this.at(), kind: "escape.changed", payload });
     return payload;
   }
 }

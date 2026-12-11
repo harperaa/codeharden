@@ -2,7 +2,7 @@ import type { FactoryLimits, Session, VerificationChangeClass } from "@codeden/c
 import { docsOnly } from "../../services/factory/checks";
 import { clashGroups } from "../../services/factory/fast-merge";
 import type { FactoryPr } from "../../services/factory/github-port";
-import { changedPaths } from "../../services/factory/policy";
+import { changedPaths, isDocFile } from "../../services/factory/policy";
 import { changeSize } from "../../services/factory/size";
 import { isTrustedAuthor, trustedLogins } from "../../services/factory/trust";
 import { protectedPaths, sensitiveAreas } from "../dashboard/sensitive";
@@ -172,4 +172,12 @@ export function changeClass(
   if (docsOnly(pr)) return "docs_only";
   if (changeSize(pr).lines <= project.smallChangeLines && addedFiles.length === 0) return "small";
   return "ordinary";
+}
+
+/**
+ * Whether a push changed documentation only (phase 3b's "CI on docs-only pushes"): every path the
+ * compare from the previous head lists is documentation. An empty compare says nothing (null).
+ */
+export function pushDocsOnly(paths: readonly string[]): boolean | null {
+  return paths.length === 0 ? null : paths.every(isDocFile);
 }

@@ -8,7 +8,12 @@ import type {
   VerificationProjectView,
   VerificationTrendPoint,
 } from "@codeden/contracts";
-import { VerificationPrRuns } from "@codeden/contracts";
+import {
+  VerificationPage as PageSchema,
+  VerificationProjectView as ProjectSchema,
+  VerificationPrRuns,
+} from "@codeden/contracts";
+import { all3b, storefront3b } from "./harden-verification-scenario-3b";
 
 /**
  * The mock client's Verification page (`VITE_CODEDEN_MOCK=1`, `docs/codeharden-verification-page.md`):
@@ -98,6 +103,8 @@ function escapeRow(over: Partial<VerificationEscape>, now: Date): VerificationEs
     shouldHaveCaught: "unknown",
     cause: "other",
     note: "",
+    state: "confirmed",
+    dismissedReason: null,
     at: new Date(now.getTime() - 2 * DAY_MS).toISOString(),
     ...over,
   };
@@ -108,7 +115,7 @@ function project(
   over: Partial<VerificationProjectView>,
   days: string[],
 ): VerificationProjectView {
-  return {
+  return ProjectSchema.parse({
     projectId,
     mode: false,
     active: false,
@@ -125,11 +132,12 @@ function project(
     open: [],
     escapes: [],
     ...over,
-  };
+  });
 }
 
 export function verificationScenario(variant: VerificationVariant) {
-  const page = (days: VerificationPageDays): VerificationPage => {
+  const page = (days: VerificationPageDays): VerificationPage => PageSchema.parse(build(days));
+  const build = (days: VerificationPageDays): unknown => {
     const now = new Date();
     const days_ = range(days, now);
     const base = {
@@ -227,6 +235,7 @@ export function verificationScenario(variant: VerificationVariant) {
             now,
           ),
         ],
+        ...storefront3b(now, scale),
       },
       days_,
     );
@@ -273,6 +282,7 @@ export function verificationScenario(variant: VerificationVariant) {
           costPerVerifiedUsd: 1.64,
         }),
         series: trend(days_, 2),
+        ...all3b(scale),
       },
       projects: [storefront, billing, notes],
     };

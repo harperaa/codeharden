@@ -6,7 +6,7 @@ import { runAreas } from "./learning-rules";
 import type { PrRead, VerificationPorts } from "./ports";
 import type { PrRun, VerificationRecordDb } from "./record-db";
 import type { Recorder } from "./recorder";
-import { changeClass } from "./rules";
+import { changeClass, pushDocsOnly } from "./rules";
 import type { RunEnd } from "./run-end";
 import type { VerificationSettingsStore } from "./settings";
 
@@ -90,6 +90,29 @@ export class Admission {
     return this.serial(project.id, read.number, () => this.admitNow(project, read, o));
   }
 
+  /**
+   * Whether the push that brought `head` changed documentation only, from the compare with the
+   * previous run's head on this pull request. Started beside the reads admission waits for and
+   * never waited on itself: `get()` is the answer if it is in by then, else null (as for a first
+   * head or a failed read), so a slow compare never holds a run.
+   */
+  private pushDocs(projectId: string, number: number, head: string): { get(): boolean | null } {
+    let answer: boolean | null = null;
+    const before = this.c.db
+      .runs({ projectId, prNumber: number })
+      .filter((r) => r.headSha !== head)
+      .at(-1)?.headSha;
+    const paths = this.c.ports.github.pushPaths;
+    if (before && paths) {
+      void paths(projectId, before, head)
+        .then((files) => {
+          answer = pushDocsOnly(files);
+        })
+        .catch(() => undefined);
+    }
+    return { get: () => answer };
+  }
+
   private activeOn(projectId: string, number: number): ActiveRun[] {
     return [...this.c.active.values()].filter(
       (a) => a.run.projectId === projectId && a.run.prNumber === number,
@@ -119,6 +142,7 @@ export class Admission {
       return { kind: "not_started", why: "this head was verified already" };
     }
     if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };
+    const pushDocs = this.pushDocs(project.id, read.number, head);
     await this.fillCiChecks(project.id);
     const pr = await ports.github.details(project.id, read.number);
     // Looked at again after the awaits: a person may have switched the mode off meanwhile, a
@@ -165,6 +189,7 @@ export class Admission {
     const run = recorder.startRun({
       projectId: project.id,
       origin: "verification",
+      pushDocsOnly: pushDocs.get(),
       prNumber: read.number,
       headSha: head,
       changeKey: null,

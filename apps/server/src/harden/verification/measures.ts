@@ -52,7 +52,7 @@ const ENDED: ReadonlySet<VerificationRunState> = new Set(["passed", "failed", "n
 const REUSABLE: ReadonlySet<VerificationCheckName> = new Set(["review", "security", "local_tests"]);
 const FLAKY_CHECKED: ReadonlySet<VerificationCheckName> = new Set(["ci", "local_tests"]);
 
-const prKey = (projectId: string, prNumber: number) => `${projectId}#${prNumber}`;
+export const prKey = (projectId: string, prNumber: number) => `${projectId}#${prNumber}`;
 const ms = (iso: string) => Date.parse(iso);
 
 /** Nearest-rank percentile of `values` (0 < p ≤ 1); null when there are none. */
@@ -90,25 +90,28 @@ function runsByPr(runs: PrRun[]): Map<string, PrRun[]> {
   return out;
 }
 
-/** Compute every measure of §3.3 over the window. */
-export function computeMeasures(rows: MeasureRows, window: MeasureWindow): VerificationMeasures {
+/** `[from, to)` as a test on an ISO time. */
+export function windowTest(window: { from: string; to: string }): (iso: string | null) => boolean {
   const from = ms(window.from);
   const to = ms(window.to);
-  const inWindow = (iso: string | null) => iso !== null && ms(iso) >= from && ms(iso) < to;
-  const limit = window.fixLimit ?? 2;
+  return (iso) => iso !== null && ms(iso) >= from && ms(iso) < to;
+}
 
-  const byPr = runsByPr(rows.runs);
+/**
+ * The pull requests finished in the window (each with its runs, oldest first), the verified ones
+ * among them, and the keys of those merged in it.
+ */
+export function finishedIn(
+  rows: Pick<MeasureRows, "runs" | "merges">,
+  window: { from: string; to: string },
+): { finished: PrRun[][]; verified: PrRun[][]; mergedIn: Set<string> } {
+  const inWindow = windowTest(window);
   const mergedIn = new Set(
     rows.merges.filter((m) => inWindow(m.at)).map((m) => prKey(m.projectId, m.prNumber)),
   );
-  const fixesOf = (runs: PrRun[]) => {
-    const ids = new Set(runs.map((r) => r.id));
-    return rows.fixes.filter((f) => ids.has(f.runId));
-  };
-
   const finished: PrRun[][] = [];
   const verified: PrRun[][] = [];
-  for (const [key, runs] of byPr) {
+  for (const [key, runs] of runsByPr(rows.runs)) {
     const last = runs[runs.length - 1];
     if (!last) continue;
     const ended = ENDED.has(last.state) && inWindow(last.finishedAt);
@@ -116,6 +119,18 @@ export function computeMeasures(rows: MeasureRows, window: MeasureWindow): Verif
     finished.push(runs);
     if (runs.some((r) => r.state === "passed" && inWindow(r.finishedAt))) verified.push(runs);
   }
+  return { finished, verified, mergedIn };
+}
+
+/** Compute every measure of §3.3 over the window. */
+export function computeMeasures(rows: MeasureRows, window: MeasureWindow): VerificationMeasures {
+  const inWindow = windowTest(window);
+  const limit = window.fixLimit ?? 2;
+  const fixesOf = (runs: PrRun[]) => {
+    const ids = new Set(runs.map((r) => r.id));
+    return rows.fixes.filter((f) => ids.has(f.runId));
+  };
+  const { finished, verified, mergedIn } = finishedIn(rows, window);
 
   // First pass: the first run passed and no fix round started from it.
   const firstPass = finished.filter((runs) => {
@@ -237,6 +252,8 @@ export function measureRowsOf(
   const runs = new Map<string, PrRun>();
   const fixes = new Map<string, VerificationFixRound>();
   const rows: MeasureRows = { runs: [], checks: [], fixes: [], overrides: [], escapes: [], merges };
+  // Only a confirmed escape counts; a candidate or a dismissed one is listed apart (`latestEscapes`).
+  rows.escapes = latestEscapes(records).filter((e) => e.state === "confirmed");
   for (const record of [...records].sort((a, b) => a.seq - b.seq)) {
     switch (record.kind) {
       // A preflight (no pull request or head) is not a run of a pull request: it counts in no
@@ -263,9 +280,6 @@ export function measureRowsOf(
       case "override.recorded":
         rows.overrides.push(record.payload);
         break;
-      case "escape.recorded":
-        rows.escapes.push(record.payload);
-        break;
       default:
         break;
     }
@@ -273,4 +287,14 @@ export function measureRowsOf(
   rows.runs = [...runs.values()];
   rows.fixes = [...fixes.values()];
   return rows;
+}
+
+/** Every escape as it now stands: an `escape.changed` replaces the one it carries, in `seq` order. */
+export function latestEscapes(records: VerificationRecord[]): VerificationEscape[] {
+  const out = new Map<string, VerificationEscape>();
+  for (const r of [...records].sort((a, b) => a.seq - b.seq)) {
+    if (r.kind === "escape.recorded" || r.kind === "escape.changed")
+      out.set(r.payload.id, r.payload);
+  }
+  return [...out.values()];
 }

@@ -11,6 +11,22 @@ import {
   VerificationOverride,
   VerificationRun,
 } from "./harden-verification";
+import {
+  emptyVerificationOutside,
+  emptyVerificationWaiting,
+  VerificationCaughtBefore,
+  VerificationCiDocsOnly,
+  VerificationClassRow,
+  VerificationOriginRow,
+  VerificationOutsideView,
+  VerificationProcessRow,
+  VerificationWaiting,
+} from "./harden-verification-page";
+
+export * from "./harden-verification-page";
+
+const noCaught = () => ({ failed: 0, caught: 0, rate: null });
+const noDocsOnly = () => ({ headsWithCi: 0, docsOnlyWithCi: 0, rate: null, ciMs: 0 });
 
 export * from "./harden-verification-learning";
 
@@ -103,6 +119,17 @@ export const VerificationSettingsPatch = z
     path: ["confirm"],
   });
 export type VerificationSettingsPatch = z.infer<typeof VerificationSettingsPatch>;
+
+/**
+ * The Confirm tools list (`GET …/verification/projects/:id/outside-tools`, phase 3b): the tools
+ * a person confirmed, and the tools seen on the project's recent pull requests (bot comment
+ * authors and code scanning tools), to choose from.
+ */
+export const VerificationOutsideTools = z.object({
+  confirmed: z.array(OutsideToolName).max(50),
+  seen: z.array(z.string().min(1).max(100)).max(50),
+});
+export type VerificationOutsideTools = z.infer<typeof VerificationOutsideTools>;
 
 /** A person's confirmation that an outside tool's finding was addressed (this computer only). */
 export const VerificationFindingConfirm = z.strictObject({
@@ -330,8 +357,22 @@ export const VerificationProjectView = z.object({
   /** Runs started in the window. */
   runs: z.int().nonnegative(),
   open: z.array(VerificationOpenItem).max(100),
-  /** Escapes recorded in the window, newest first. */
+  /** Confirmed escapes recorded in the window, newest first. */
   escapes: z.array(VerificationEscape).max(50),
+  /** Fix-forward candidates waiting for a person's confirm or dismiss, newest first (phase 3b). */
+  escapeCandidates: z.array(VerificationEscape).max(50).default([]),
+  /** Process records in the window, by cause, most time lost first (phase 3b). */
+  process: z.array(VerificationProcessRow).default([]),
+  waiting: VerificationWaiting.default(emptyVerificationWaiting),
+  caughtBefore: VerificationCaughtBefore.default(noCaught),
+  ciDocsOnly: VerificationCiDocsOnly.default(noDocsOnly),
+  /** The headline figures per change class, of verification's own runs (phase 3b). */
+  classes: z.array(VerificationClassRow).default([]),
+  /** The headline figures per origin: the factory's history and verification (phase 3b). */
+  origins: z.array(VerificationOriginRow).default([]),
+  outside: VerificationOutsideView.default(emptyVerificationOutside),
+  /** Factory items whose pull request has no known head, so no run (§3.3). */
+  factoryWithoutHead: z.int().nonnegative().default(0),
 });
 export type VerificationProjectView = z.infer<typeof VerificationProjectView>;
 
@@ -343,8 +384,20 @@ export const VerificationPage = z.object({
   generatedAt: Timestamp,
   /** Why the record can't be used now; null when it can. */
   record: z.string().nullable(),
-  all: z.object({ measures: VerificationMeasures, series: z.array(VerificationTrendPoint) }),
+  all: z.object({
+    measures: VerificationMeasures,
+    series: z.array(VerificationTrendPoint),
+    waiting: VerificationWaiting.default(emptyVerificationWaiting),
+    caughtBefore: VerificationCaughtBefore.default(noCaught),
+    ciDocsOnly: VerificationCiDocsOnly.default(noDocsOnly),
+    origins: z.array(VerificationOriginRow).default([]),
+  }),
   projects: z.array(VerificationProjectView),
+  /**
+   * Upstream events the factory intake couldn't read (a newer shape) and moved past (phase 3b):
+   * counted and named so a gap in the factory's history shows.
+   */
+  intakeSkipped: z.int().nonnegative().default(0),
 });
 export type VerificationPage = z.infer<typeof VerificationPage>;
 
@@ -361,6 +414,13 @@ export const VerificationPrRuns = z.object({
   ),
   overrides: z.array(VerificationOverride),
   escapes: z.array(VerificationEscape),
+  /**
+   * Preflights of the session that opened the pull request, before its first run (phase 3b):
+   * stage 0 on its branch before the pull request existed.
+   */
+  preflights: z
+    .array(z.object({ run: VerificationRun, checks: z.array(VerificationCheckResult) }))
+    .default([]),
 });
 export type VerificationPrRuns = z.infer<typeof VerificationPrRuns>;
 

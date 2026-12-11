@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useProject } from "@/lib/queries";
 import { AcceptDialog, EscapeDialog, RunsDialog } from "./dialogs";
 import { LearningSection } from "./learning-section";
+import { ProjectRows3b } from "./project-3b";
 import { dur, pct, usd, useVerificationActions, words } from "./use-verification";
 
 /** One project's block of the Verification page (`docs/codeharden-verification-page.md`). */
@@ -118,7 +119,7 @@ export function Trend({ range, series }: { range: string[]; series: Verification
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+export function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[8rem_1fr] gap-2 py-1 text-xs">
       <span className="text-muted-foreground">{label}</span>
@@ -287,6 +288,7 @@ export function ProjectBlock({
               </Button>
             </div>
           </Row>
+          <ProjectRows3b view={view} days={days} />
           <Row label="Lessons">
             <LearningSection projectId={view.projectId} />
           </Row>

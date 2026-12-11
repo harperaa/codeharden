@@ -51,6 +51,10 @@ const run: VerificationRun = {
   prSession: { sessionId: null, startedBy: null },
   full: true,
   previousRunId: null,
+  factoryItemId: null,
+  factoryStage: null,
+  sourceSeq: null,
+  pushDocsOnly: null,
   state: "running",
   startedAt: at,
   finishedAt: null,
@@ -71,6 +75,8 @@ const check: VerificationCheckResult = {
   startedAt: at,
   finishedAt: at,
   durationMs: 1200,
+  durationApproximate: false,
+  sourceSeq: null,
   costUsd: null,
   tokens: null,
   inputKey: "k",
@@ -98,6 +104,7 @@ const fix: VerificationFixRound = {
   newHead: null,
   turnedGreen: [],
   costUsd: 0.3,
+  sourceSeq: null,
 };
 
 const override: VerificationOverride = {
@@ -120,9 +127,11 @@ const escapeRow: VerificationEscape = {
   mergeSha: sha,
   source: "issue",
   ref: 40,
+  state: "confirmed",
   shouldHaveCaught: "unknown",
   cause: "defect",
   note: "",
+  dismissedReason: null,
   at,
 };
 
@@ -293,6 +302,10 @@ describe("verification records", () => {
           "outsideUnread",
           "changeKey",
           "cause",
+          "factoryItemId",
+          "factoryStage",
+          "sourceSeq",
+          "pushDocsOnly",
         ]),
       ),
     ).toEqual({
@@ -301,7 +314,12 @@ describe("verification records", () => {
       reviewerUsed: null,
       outside: false,
     });
-    expect(VerificationFixRound.parse(strip(fix, ["origin", "kind", "findings"]))).toEqual(fix);
+    expect(
+      VerificationFixRound.parse(strip(fix, ["origin", "kind", "findings", "sourceSeq"])),
+    ).toEqual(fix);
+    expect(
+      VerificationCheckResult.parse(strip(check, ["durationApproximate", "sourceSeq"])),
+    ).toEqual(check);
     expect(
       VerificationFinding.parse(
         strip(finding, ["touchedBy", "confirmedBy", "dismissedReason", "reportedAt"]),
@@ -309,7 +327,9 @@ describe("verification records", () => {
     ).toEqual(finding);
     expect(VerificationLesson.parse(strip(lesson, ["origin", "importedFrom"]))).toEqual(lesson);
     expect(VerificationOverride.parse(strip(override, ["origin"]))).toEqual(override);
-    expect(VerificationEscape.parse(strip(escapeRow, ["origin"]))).toEqual(escapeRow);
+    expect(
+      VerificationEscape.parse(strip(escapeRow, ["origin", "state", "dismissedReason"])),
+    ).toEqual(escapeRow);
   });
 
   it("round-trips the reviewer's submission, the settings patch and the mode view", () => {

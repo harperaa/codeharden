@@ -93,7 +93,7 @@ The loop runs 15 seconds after the server starts and then every 10 minutes: it e
 
 ## Known limits
 
-- Process records come from the factory intake of phase 3b; until it records them, no process fix is proposed.
+- Process fixes are proposed from the process records the factory intake writes (phase 3b), so only for what the intake records.
 - The effect measure needs the lesson's area to have had runs before and after: a lesson in a quiet folder stays "not measurable" or "too early" for a long time.
 - A merged pull request closes a filed issue only as GitHub reports it to the app's synced pull requests.
 - Lessons and checks across projects (global lessons, shared checks) are phase 6.

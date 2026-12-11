@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Id, ProviderId, Timestamp } from "./common";
-import { MergeCheckName, MergeCheckState } from "./factory-api";
+import { FactoryItemStage, MergeCheckName, MergeCheckState } from "./factory-api";
 import { LESSON_MAX } from "./factory-lessons";
 import { VerificationCause } from "./harden-verification-cause";
 import { VerificationProcessEvent } from "./harden-verification-process";
@@ -88,6 +88,8 @@ export type VerificationReviewerUsed = z.infer<typeof VerificationReviewerUsed>;
  * Why a run started. `alert` (phase 2b): a high or critical code scanning alert after a `passed`
  * run on the same head; its `run.started` supersedes that run (§3.1, "Fix rounds"). `preflight`
  * (phase 2b): stage 0 on a session's branch before its pull request exists (§3.1, "Preflight").
+ * `factory` (phase 3b): a run read from the factory's history, one per head of a factory item's
+ * pull request (§3.3, "The factory's work").
  */
 export const VerificationTrigger = z.enum([
   "mode",
@@ -97,6 +99,7 @@ export const VerificationTrigger = z.enum([
   "retry",
   "alert",
   "preflight",
+  "factory",
 ]);
 export type VerificationTrigger = z.infer<typeof VerificationTrigger>;
 
@@ -126,9 +129,21 @@ const runFields = z.object({
    */
   cause: VerificationCause.nullable().default(null),
   requestedBy: z.object({
-    kind: z.enum(["mode", "pm", "person", "session"]),
+    kind: z.enum(["mode", "pm", "person", "session", "factory"]),
     sessionId: Id.optional(),
   }),
+  /** `origin: factory` only: the factory item the run was read from. */
+  factoryItemId: Id.nullable().default(null),
+  /** `origin: factory` only: the item's stage when the row was written (§3.3's table). */
+  factoryStage: FactoryItemStage.nullable().default(null),
+  /** `origin: factory` only: the upstream event log's `seq` that made the row, for tracing. */
+  sourceSeq: z.int().positive().nullable().default(null),
+  /**
+   * Whether the push that brought this head changed documentation only (`docsOnly` over the
+   * compare from the previous run's head); null for a first head, when it couldn't be read, and
+   * on factory runs. Read for "CI on docs-only pushes" (§3.3).
+   */
+  pushDocsOnly: z.boolean().nullable().default(null),
   /** The change's class (§3.1); null on rows stored before phase 2. */
   changeClass: VerificationChangeClass.nullable().default(null),
   /**
@@ -221,6 +236,10 @@ export const VerificationCheckResult = z
     startedAt: Timestamp,
     finishedAt: Timestamp,
     durationMs: z.int().nonnegative(),
+    /** The duration is the time between two of the factory's events (`origin: factory`). */
+    durationApproximate: z.boolean().default(false),
+    /** `origin: factory` only: the upstream event log's `seq` that made the row. */
+    sourceSeq: z.int().positive().nullable().default(null),
     /** Model cost of the check (the reviewer's session), from the usage ledger; null: none or unknown. */
     costUsd: z.number().nonnegative().nullable(),
     tokens: z.int().nonnegative().nullable(),
@@ -286,6 +305,8 @@ export const VerificationFixRound = z.object({
   newHead: z.string().min(1).nullable(),
   turnedGreen: z.array(VerificationCheckName),
   costUsd: z.number().nonnegative().nullable(),
+  /** `origin: factory` only: the upstream event log's `seq` that made the row. */
+  sourceSeq: z.int().positive().nullable().default(null),
 });
 export type VerificationFixRound = z.infer<typeof VerificationFixRound>;
 
@@ -303,21 +324,59 @@ export const VerificationOverride = z.object({
 });
 export type VerificationOverride = z.infer<typeof VerificationOverride>;
 
-/** A problem found after a verified pull request merged (§3.3, "Escapes"). */
-export const VerificationEscape = z.object({
-  id: Id,
-  projectId: Id,
-  origin: VerificationOrigin.default("verification"),
-  prNumber: z.int().positive(),
-  mergeSha: z.string().min(1),
-  source: z.enum(["revert", "issue", "person"]),
-  /** The reverting pull request's or the issue's number. */
-  ref: z.int().positive().nullable(),
-  shouldHaveCaught: z.union([VerificationCheckName, z.literal("unknown")]),
-  cause: VerificationCause,
-  note: z.string().max(VERIFICATION_TEXT_MAX),
-  at: Timestamp,
-});
+/**
+ * Where an escape came from: a revert, a trusted author's `regression` issue, a person on the
+ * page, a factory spot-check's "Found a problem" (`spot_check`), or a later pull request that
+ * says it fixes this one (`fix_forward`, a candidate until a person confirms it).
+ */
+export const VerificationEscapeSource = z.enum([
+  "revert",
+  "issue",
+  "person",
+  "spot_check",
+  "fix_forward",
+]);
+export type VerificationEscapeSource = z.infer<typeof VerificationEscapeSource>;
+
+/**
+ * A problem found after a verified pull request merged (§3.3, "Escapes"). Only a `confirmed` one
+ * counts; a fix-forward starts as a `candidate`, which a person confirms or dismisses
+ * (`escape.changed`, carrying it whole). Rows stored before phase 3b read as `confirmed`.
+ */
+export const VerificationEscape = z
+  .object({
+    id: Id,
+    projectId: Id,
+    origin: VerificationOrigin.default("verification"),
+    prNumber: z.int().positive(),
+    mergeSha: z.string().min(1),
+    source: VerificationEscapeSource,
+    /** The reverting or fixing pull request's, or the issue's, number. */
+    ref: z.int().positive().nullable(),
+    state: z.enum(["confirmed", "candidate", "dismissed"]).default("confirmed"),
+    shouldHaveCaught: z.union([VerificationCheckName, z.literal("unknown")]),
+    cause: VerificationCause,
+    note: z.string().max(VERIFICATION_TEXT_MAX),
+    /** Why a person dismissed a candidate; null otherwise. */
+    dismissedReason: z.string().max(VERIFICATION_TEXT_MAX).nullable().default(null),
+    at: Timestamp,
+  })
+  .superRefine((e, ctx) => {
+    if (e.state !== "confirmed" && e.source !== "fix_forward") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["state"],
+        message: "Only a fix-forward escape is a candidate or dismissed",
+      });
+    }
+    if ((e.dismissedReason !== null) !== (e.state === "dismissed")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["dismissedReason"],
+        message: "A dismissed escape, and only one, has a reason",
+      });
+    }
+  });
 export type VerificationEscape = z.infer<typeof VerificationEscape>;
 
 /**
@@ -489,13 +548,14 @@ export const VerificationRecord = z
     record("fix.finished", VerificationFixRound),
     record("override.recorded", VerificationOverride),
     record("escape.recorded", VerificationEscape),
+    record("escape.changed", VerificationEscape),
+    record("process.recorded", VerificationProcessEvent),
     record("flaky.recorded", VerificationFlaky),
     record("lesson.recorded", VerificationLesson),
     record("lesson.changed", VerificationLesson),
     record("mode.changed", VerificationModeChange),
     record("finding.recorded", VerificationFinding),
     record("finding.changed", VerificationFinding),
-    record("process.recorded", VerificationProcessEvent),
     record("proposal.recorded", VerificationProposal),
     record("proposal.changed", VerificationProposal),
   ])
