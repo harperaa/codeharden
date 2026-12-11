@@ -1,5 +1,11 @@
 import type { VerificationPageDays } from "@codeden/contracts";
-import { FolderPlus, ShieldCheck, TriangleAlert } from "lucide-react";
+import {
+  ChevronsDownUp,
+  ChevronsUpDown,
+  FolderPlus,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,6 +14,7 @@ import { PageHeader } from "@/routes/page-header";
 import { AllFigures3b } from "./project-3b";
 import { Figures, ProjectBlock, Trend } from "./project-block";
 import { useVerificationPage } from "./use-verification";
+import { useVerificationView } from "./view-state";
 
 /**
  * The Verification page, under the Dashboard (`docs/codeharden-verification-page.md`): per
@@ -42,6 +49,8 @@ export function VerificationPage() {
   const [days, setDays] = useState<VerificationPageDays>(30);
   const { data, isLoading, error, refetch } = useVerificationPage(days);
   const runs = data?.projects.reduce((n, p) => n + p.runs + p.open.length, 0) ?? 0;
+  const collapseAll = useVerificationView((s) => s.collapseAll);
+  const expandAll = useVerificationView((s) => s.expandAll);
 
   let body: React.ReactNode;
   if (isLoading) {
@@ -111,6 +120,24 @@ export function VerificationPage() {
           data
             ? `${data.projects.length} project${data.projects.length === 1 ? "" : "s"}`
             : undefined
+        }
+        actions={
+          data && data.projects.length > 0 ? (
+            // On a phone the two buttons are icons (their words stay for screen readers).
+            <>
+              <Button size="sm" variant="ghost" onClick={collapseAll} title="Collapse all">
+                <ChevronsDownUp /> <span className="sr-only sm:not-sr-only">Collapse all</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => expandAll(data.projects.map((p) => p.projectId))}
+                title="Expand all"
+              >
+                <ChevronsUpDown /> <span className="sr-only sm:not-sr-only">Expand all</span>
+              </Button>
+            </>
+          ) : undefined
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto bg-card" data-testid="verification-page">
