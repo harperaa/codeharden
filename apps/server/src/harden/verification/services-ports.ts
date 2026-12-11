@@ -13,6 +13,7 @@ import { VERIFICATION_STATUS_CONTEXT } from "./ci";
 import { readOutside } from "./outside-read";
 import { REGRESSION_LABEL } from "./page-actions";
 import type { VerificationPorts } from "./ports";
+import { readRequiredChecks } from "./required-checks";
 
 /** Who starts verification's sessions: a mark of its own, outside the factory's. */
 const VERIFY_STARTER = { kind: "pm", id: "harden-verification" } as const;
@@ -73,6 +74,7 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           status: r.status,
           conclusion: r.conclusion ?? null,
           app: r.app?.slug ?? null,
+          appId: r.app?.id ?? null,
         })),
       };
     });
@@ -173,12 +175,16 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         );
       },
       mergedHeads: async (projectId, limit) => {
+        // Only merges into the default branch, filtered in the query so its row limit counts only
+        // them: a merge into another branch could drop a check from the intersection.
+        const { defaultBranch } = repo(projectId);
         const merged = s.github.data
-          .prs(projectId, "closed", 50)
+          .prs(projectId, "closed", 50, defaultBranch)
           .filter((p) => p.state === "merged" && p.headSha)
           .slice(0, limit);
         return Promise.all(merged.map((p) => headChecks(projectId, p.headSha as string)));
       },
+      requiredChecks: (projectId) => run((o) => readRequiredChecks(o, repo(projectId))),
       commenters: (projectId, number) => ctx.github.commenters(projectId, number, { pr: true }),
       openPrs: (projectId) =>
         s.github.data

@@ -52,11 +52,25 @@ export const DEFAULT_VERIFICATION_CI_CAUSE_NAMES: Partial<Record<VerificationCau
   build: ["build"],
 };
 
+/**
+ * Where a project's CI check names came from: filled by code from the default branch's required
+ * status checks (`branch_protection`) or from the checks every recently merged pull request
+ * reported (`merged_prs`), and filled again by code while they stay one of those; or confirmed by
+ * a person (`person`), which code never changes.
+ */
+export const VerificationCiChecksSource = z.enum(["merged_prs", "branch_protection", "person"]);
+export type VerificationCiChecksSource = z.infer<typeof VerificationCiChecksSource>;
+
 /** The check names that count as CI on a head (§3.2), and where they came from. */
 export const VerificationCiChecks = z.object({
   names: z.array(z.string().min(1).max(200)).max(100),
-  /** Filled once by code from merged pull requests, or confirmed by a person. */
-  source: z.enum(["merged_prs", "person"]),
+  source: VerificationCiChecksSource,
+  /**
+   * `branch_protection` only: the GitHub App id a required check must come from, by name (GitHub
+   * Actions is 15368). Only that app's check runs count for the name; a name without an entry
+   * counts any check run or commit status of that name, as branch protection does.
+   */
+  appIds: z.record(z.string().min(1).max(200), z.int().positive()).optional(),
   confirmedAt: Timestamp.nullable(),
 });
 export type VerificationCiChecks = z.infer<typeof VerificationCiChecks>;
@@ -79,7 +93,7 @@ export const VerificationProjectSettings = z.object({
   ciCauseNames: z
     .partialRecord(VerificationCause, z.array(z.string().min(1).max(100)).max(20))
     .default(() => structuredClone(DEFAULT_VERIFICATION_CI_CAUSE_NAMES)),
-  /** Null until filled from merged pull requests or confirmed by a person. */
+  /** Null until filled from branch protection or merged pull requests, or confirmed by a person. */
   ciChecks: VerificationCiChecks.nullable().default(null),
   /** How long a fix round waits for the review's verdict to join CI's failures. */
   waitForReviewMinutes: z.int().min(0).max(240).default(10),

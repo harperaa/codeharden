@@ -280,15 +280,85 @@ describe("computeCi", () => {
     );
   });
 
-  it("lists GitHub Actions' check names from merged heads, once each", () => {
+  it("lists only the GitHub Actions checks that reported on every merged head", () => {
     const heads = [
       {
-        runs: [run("test", "success"), { ...run("other", "success"), app: "codecov" }],
+        runs: [
+          run("CI result", "success"),
+          run("test", "success"),
+          { ...run("other", "success"), app: "codecov" },
+          run("lint", "success"),
+        ],
         statuses: [],
       },
-      { runs: [run("test", "success"), run("lint", "success")], statuses: [] },
+      // A path-filtered workflow ran on the first head only; `lint` was skipped here.
+      {
+        runs: [
+          run("test", "failure"),
+          run("CI result", "success"),
+          run("No looser classifier verdicts", "success"),
+          run("lint", "skipped"),
+        ],
+        statuses: [],
+      },
+      { runs: [run("CI result", "success"), run("test", "success")], statuses: [] },
     ];
-    expect(ciNamesFromMerged(heads)).toEqual(["test", "lint"]);
+    expect(ciNamesFromMerged(heads)).toEqual(["CI result", "test"]);
+    expect(ciNamesFromMerged([])).toEqual([]);
+  });
+
+  it("counts only the named app's runs for a required check that names one", () => {
+    const fromProtection = {
+      ...base,
+      listed: ["CI result", "external"],
+      listedSource: "branch_protection" as const,
+      listedAppIds: { "CI result": 15368 },
+    };
+    const ours = { ...run("CI result", "success"), appId: 15368 };
+    const external = { context: "external", state: "success" };
+    // Another app's run, or a commit status, of the same name doesn't stand in for it.
+    const otherApp = { ...run("CI result", "success"), app: "someone-else", appId: 99 };
+    expect(computeCi({ ...fromProtection, runs: [otherApp], statuses: [external] }).state).toBe(
+      "pending",
+    );
+    expect(
+      computeCi({
+        ...fromProtection,
+        runs: [],
+        statuses: [external, { context: "CI result", state: "success" }],
+      }).state,
+    ).toBe("pending");
+    // A name required from any source counts a commit status.
+    expect(computeCi({ ...fromProtection, runs: [ours], statuses: [external] }).state).toBe(
+      "success",
+    );
+    // A listed check that failed still fails; an unlisted one that failed does too.
+    const red = { ...ours, conclusion: "failure" };
+    expect(computeCi({ ...fromProtection, runs: [red], statuses: [external] }).state).toBe(
+      "failure",
+    );
+    const unlisted = run("No looser classifier verdicts", "failure");
+    expect(
+      computeCi({ ...fromProtection, runs: [ours, unlisted], statuses: [external] }).state,
+    ).toBe("failure");
+    // A name that is also an object property is only bound when the list binds it.
+    const propertyNames = {
+      ...base,
+      listed: ["constructor"],
+      listedSource: "branch_protection" as const,
+      listedAppIds: {},
+    };
+    expect(
+      computeCi({
+        ...propertyNames,
+        runs: [],
+        statuses: [{ context: "constructor", state: "success" }],
+      }).state,
+    ).toBe("success");
+    // Listed and not reported still waits, then goes to a person after the grace.
+    expect(
+      computeCi({ ...fromProtection, runs: [ours], statuses: [], nowMs: 400_000 }).person,
+    ).toMatchObject({ cause: "ci_not_started" });
   });
 });
 

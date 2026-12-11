@@ -132,6 +132,7 @@ export class RunDriver {
       ...head,
       listed: a.settings.ciChecks?.names ?? null,
       listedSource: a.settings.ciChecks?.source ?? null,
+      listedAppIds: a.settings.ciChecks?.appIds ?? null,
       firstSeenMs: a.firstSeenMs,
       nowMs,
       graceMs: this.ports.ciGraceMs,

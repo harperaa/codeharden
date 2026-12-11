@@ -1,4 +1,8 @@
-import type { ChecksState, VerificationCause } from "@codeden/contracts";
+import type {
+  ChecksState,
+  VerificationCause,
+  VerificationCiChecksSource,
+} from "@codeden/contracts";
 
 /**
  * CI on a head as verification counts it (`docs/codeharden-verification-design.md` §3.2, "CI").
@@ -17,6 +21,8 @@ export interface HeadCheckRun {
   conclusion: string | null;
   /** The app that reported it (`github-actions`); null when unknown. */
   app: string | null;
+  /** That app's id (GitHub Actions is 15368); null or absent when unknown. */
+  appId?: number | null;
 }
 
 /** A commit status on the head. */
@@ -37,9 +43,12 @@ export interface CiInput extends HeadChecks {
   /**
    * Where the names came from. Names filled from merged pull requests' GitHub Actions runs count
    * only GitHub Actions runs, so another publisher using the same name can't stand in for the
-   * check that was expected; names a person listed count any run or status of that name.
+   * check that was expected; a required check from branch protection that names its app counts
+   * only that app's runs (`listedAppIds`); other names count any run or status of that name.
    */
-  listedSource?: "merged_prs" | "person" | null;
+  listedSource?: VerificationCiChecksSource | null;
+  /** `branch_protection` only: the app id each name must come from (`VerificationCiChecks.appIds`). */
+  listedAppIds?: Readonly<Record<string, number>> | null;
   /** When the run first saw this head (ms). */
   firstSeenMs: number;
   nowMs: number;
@@ -83,16 +92,38 @@ function pending(i: HeadChecks): boolean {
 }
 
 /**
+ * Which reports may stand for a listed name: names filled from merged pull requests take only
+ * GitHub Actions runs, a required check that names its app only that app's runs (no commit
+ * status), any other name any run or status.
+ */
+function publisherOf(i: CiInput, name: string): (r: HeadCheckRun) => boolean {
+  if (i.listedSource === "merged_prs") return (r) => r.app === "github-actions";
+  const appId = boundApp(i, name);
+  if (appId !== undefined) return (r) => r.appId === appId;
+  return () => true;
+}
+
+/** The app a `branch_protection` name is bound to; own keys only (`constructor` is a name). */
+function boundApp(i: CiInput, name: string): number | undefined {
+  const ids = i.listedAppIds;
+  if (i.listedSource !== "branch_protection" || !ids || !Object.hasOwn(ids, name)) return undefined;
+  return ids[name];
+}
+
+/** Whether a commit status of the listed name may stand for it (see `publisherOf`). */
+function statusesCount(i: CiInput, name: string): boolean {
+  if (i.listedSource === "merged_prs") return false;
+  return boundApp(i, name) === undefined;
+}
+
+/**
  * How a listed name reported on the head: passed, failed, skipped, or not at all (a neutral
  * run counts as not at all).
  */
 function reportOf(i: CiInput, name: string): "passed" | "failed" | "skipped" | "missing" {
-  const actionsOnly = i.listedSource === "merged_prs";
-  const runs = i.runs.filter(
-    (r) =>
-      r.name === name && r.status === "completed" && (!actionsOnly || r.app === "github-actions"),
-  );
-  const statuses = actionsOnly ? [] : i.statuses.filter((s) => s.context === name);
+  const from = publisherOf(i, name);
+  const runs = i.runs.filter((r) => r.name === name && r.status === "completed" && from(r));
+  const statuses = statusesCount(i, name) ? i.statuses.filter((s) => s.context === name) : [];
   if (
     runs.some((r) => PASSED.has(r.conclusion ?? "")) ||
     statuses.some((s) => s.state === "success")
@@ -111,13 +142,10 @@ function reportOf(i: CiInput, name: string): "passed" | "failed" | "skipped" | "
 
 /** Whether a check run of this listed name is queued or running on the head. */
 function startedListed(i: CiInput, name: string): boolean {
-  const actionsOnly = i.listedSource === "merged_prs";
+  const from = publisherOf(i, name);
   return (
-    i.runs.some(
-      (r) =>
-        r.name === name && r.status !== "completed" && (!actionsOnly || r.app === "github-actions"),
-    ) ||
-    (!actionsOnly && i.statuses.some((s) => s.context === name && s.state === "pending"))
+    i.runs.some((r) => r.name === name && r.status !== "completed" && from(r)) ||
+    (statusesCount(i, name) && i.statuses.some((s) => s.context === name && s.state === "pending"))
   );
 }
 
@@ -188,15 +216,27 @@ export function computeCi(i: CiInput): CiResult {
 }
 
 /**
- * The CI check names to list for a project (§3.2, "How the list is filled"): the check runs
- * GitHub Actions reported on the heads of recently merged pull requests, de-duplicated in order.
+ * The CI check names to list for a project when its default branch requires none (§3.2, "How
+ * the list is filled"): the GitHub Actions checks that reported on the head of every one of the
+ * recently merged pull requests, in the first head's order. A check that ran on only some of them
+ * (a path-filtered or conditional workflow), or was skipped or neutral on one, isn't listed: it
+ * would otherwise wait on every pull request it never runs for.
  */
 export function ciNamesFromMerged(heads: readonly HeadChecks[]): string[] {
-  const names: string[] = [];
-  for (const head of heads) {
-    for (const run of head.runs) {
-      if (run.app === "github-actions" && !names.includes(run.name)) names.push(run.name);
-    }
-  }
-  return names.slice(0, 100);
+  const reported = (head: HeadChecks) =>
+    new Set(
+      head.runs
+        .filter(
+          (r) =>
+            r.app === "github-actions" &&
+            r.status === "completed" &&
+            r.conclusion !== null &&
+            r.conclusion !== "skipped" &&
+            r.conclusion !== "neutral",
+        )
+        .map((r) => r.name),
+    );
+  const [first, ...rest] = heads.map(reported);
+  if (!first) return [];
+  return [...first].filter((name) => rest.every((names) => names.has(name))).slice(0, 100);
 }

@@ -1,6 +1,6 @@
 import type { Project } from "@codeden/contracts";
 import { type ActiveRun, addRequester, newActive } from "./active-run";
-import { ciNamesFromMerged } from "./ci";
+import { CI_LIST_REFILL_MS, deriveCiChecks, sameCiChecks } from "./ci-list";
 import type { RunDriver } from "./driver";
 import type { PrRead, VerificationPorts } from "./ports";
 import type { PrRun, VerificationRecordDb } from "./record-db";
@@ -46,6 +46,8 @@ const isClosed = (state: string) => state === "closed" || state === "merged";
  */
 export class Admission {
   private readonly turns = new Map<string, Promise<unknown>>();
+  /** When code last filled each project's CI check list (ms), in this process. */
+  private readonly ciFilledAt = new Map<string, number>();
   private resetting = false;
 
   constructor(
@@ -236,22 +238,32 @@ export class Admission {
   }
 
   /**
-   * Fill the CI check names once from recently merged pull requests (§3.2). The settings are
-   * read again after GitHub answers, so a switch a person flipped meanwhile is kept, and a list
-   * filled meanwhile is left as it is.
+   * Fill the CI check names (§3.2, `ci-list.ts`): from the default branch's required checks, else
+   * from the checks every recently merged pull request reported. Tried on every admission while
+   * there is no list; a list code filled is filled again at most once an hour per project; a
+   * person's list is never touched. The settings are read again after GitHub answers, so a switch
+   * a person flipped meanwhile is kept, and a list changed meanwhile is left as it is.
    */
   private async fillCiChecks(projectId: string): Promise<void> {
-    if (this.c.settings.project(projectId).ciChecks !== null) return;
-    const names = ciNamesFromMerged(
-      await this.c.ports.github.mergedHeads(projectId, 5).catch(() => []),
-    );
-    if (names.length === 0) return;
+    const before = this.c.settings.project(projectId).ciChecks;
+    if (before?.source === "person") return;
+    const nowMs = this.c.ports.now().getTime();
+    if (
+      before !== null &&
+      nowMs - (this.ciFilledAt.get(projectId) ?? -Infinity) < CI_LIST_REFILL_MS
+    ) {
+      return;
+    }
+    this.ciFilledAt.set(projectId, nowMs);
+    const { github } = this.c.ports;
+    const required = github.requiredChecks?.bind(github);
+    const next = await deriveCiChecks(before, {
+      required: required && (() => required(projectId)),
+      merged: () => github.mergedHeads(projectId, 5),
+    });
+    if (!next) return;
     const now = this.c.settings.project(projectId);
-    if (now.ciChecks !== null) return;
-    this.c.settings.setProject(
-      projectId,
-      { ...now, ciChecks: { names, source: "merged_prs", confirmedAt: null } },
-      this.c.ports.now(),
-    );
+    if (!sameCiChecks(now.ciChecks, before)) return;
+    this.c.settings.setProject(projectId, { ...now, ciChecks: next }, this.c.ports.now());
   }
 }
