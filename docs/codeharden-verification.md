@@ -51,7 +51,7 @@ This table is the single place for the status of planned work; the sections belo
 | Verification phase 3a: the Verification page under Dashboard, by project (measures, trend, open items, accept, escapes from `regression` issues and by a person, the Dashboard's acknowledgements recorded; [The Verification page](codeharden-verification-page.md)) | 1 | 5 | done | #154 |
 | Verification phase 3b: the factory's work and process records on the page, fix-forward escapes, the waiting and per-class measures, and the page's remaining headings | 1, 5 | 5 | proposed | after 3a |
 | Faster reruns: only what a change affects, full run on the final head | 6 | 6 | proposed | after the design |
-| Learning loop: every correction recorded with its cause and measured | 5 | 7 | proposed | after the design |
+| Learning loop: every correction recorded with its cause and measured (lessons into briefs after the promotion rule, the effect measure and retirement, code-check, process-fix and `AGENTS.md` proposals filed by a person; [The learning loop](codeharden-verification-learning.md)) | 5 | 7 | done | phase 5 |
 | Required status checks on the working branch (a GitHub setting, applied by the owner) | 4 | 1 | proposed | owner |
 
 ## 1. Done means proven
@@ -353,13 +353,11 @@ The cheapest checks come first, everything inside a stage runs in parallel, and 
 
 - A factory reviewer can record up to three **lessons** with a verdict; new builders and reviewers get the 20 most recent in their briefs, after a day's wait and only from trusted sources, and a person can forget one ([Lessons](software-factory.md#lessons-the-factory-learns-from-its-reviews)). A lesson is a note in a brief, not a check, and nothing measures whether it reduced the failure it came from.
 - Outside the factory, a correction becomes a test when the person fixing it writes one ([principle 5](#5-every-correction-becomes-a-check)).
+- [The learning loop](codeharden-verification-learning.md) (phase 5): every verification failure and correction is recorded with a cause set by code. A verification reviewer's lesson from trusted work enters the factory's briefs (at most 5 of the 20 places), the system prompt of agent sessions in verification mode and the verification reviewer's brief a day after it was recorded, while **Learn from reviews** is on. Each is measured against its cause before and after (reduces, no effect, too early, not measurable) and retired by code when it has no effect; a person restores it. A factory lesson recorded again after it entered briefs is flagged "no effect", and only a person forgets it. A cause seen on 3 runs in 30 days in one area is proposed as a code check, a repeated process cause as a process fix, and a lesson that reduced its cause for 60 days as an `AGENTS.md` line; a person files or dismisses each, and when the filed issue's pull request merges, its lessons leave the briefs.
 
 **Proposed**
 
-- Every failure gets a cause.
-- When a cause repeats, a correction is created: a deterministic check where possible ([principles 5](#5-every-correction-becomes-a-check) and [6](#6-code-before-model-calls)), otherwise an entry in the builders' brief for that area.
-- Builders receive the recurring causes for the paths they touch.
-- Each correction shows the failure rate for its cause before and after it, and a correction that does not reduce it is flagged.
+- Lessons and checks across projects (phase 6): a lesson or check that works in one project offered to the others, never applied without a person or their PM.
 
 ### E. The Verification page
 
@@ -387,7 +385,7 @@ The cheapest checks come first, everything inside a stage runs in parallel, and 
 - A **Verification mode** switch on the project manager's strip, off by default and usable in the software factory and dark factory modes. Only a person changes it, on the computer running the app; no agent tool does.
 - When on, every pull request a session of the project opened (a person's, the project manager's, the orchestrator's or an automation's), into the default branch, ready for review and owned by that session, goes through the factory's checks, an independent review in a session of its own and fix rounds (up to the factory's `maxFixAttempts`, the fixer chosen by code), reported as the commit status `CodeHarden verification`. It never merges anything. Upstream syncs and factory items keep their own process.
 - On or off, the project manager verifies a named pull request once with `verify_pull_request` and reads where it stands with `get_verification`; a pull request from outside the project's sessions is reviewed read-only, in a sandbox only.
-- Every run is recorded from the first one: checks with their causes, fix rounds and what turned green, the reviewer's findings, lessons (listed, in no brief yet), merges before verification passed and reverts of verified work.
+- Every run is recorded from the first one: checks with their causes, fix rounds and what turned green, the reviewer's findings, lessons (listed; they reach briefs through [the learning loop](codeharden-verification-learning.md)), merges before verification passed and reverts of verified work.
 - Phase 2b (#144): stage 0 runs as a preflight inside `create_pull_request` before anything is pushed (a failure refuses once, a second call with the same change opens anyway); outside review tools a person confirmed have their findings recorded and carried into fix rounds by location only; and a high or critical code scanning alert after a passed run starts a full run on that head, turning the status from success to failure.
 
 ### The design point, decided

@@ -80,7 +80,7 @@ Every run is recorded from the first one, in `<home>/harden-verification.db`:
 - fix rounds, and on the next head which of their failures turned green;
 - the reviewer's findings, and the confirmed outside review tools' findings with each change of their state (possibly addressed, addressed and by what, dismissed and why);
 - each preflight (above);
-- the reviewer's lessons, cleaned like the factory's and kept as `listed` only when every commenter on the pull request is trusted. No lesson reaches any brief yet;
+- the reviewer's lessons, cleaned like the factory's and kept as `listed` only when every commenter on the pull request is trusted. A listed lesson reaches briefs only through [the learning loop](codeharden-verification-learning.md)'s promotion rule;
 - a merge before verification passed (`merged_unverified`, with the checks that hadn't passed), also when the run had already ended (failed, or waiting for a person), once per head; and a merged `Revert "…"` pull request into the default branch that names a verified one (an escape).
 
 **Start a new record** (`POST /api/harden/dashboard/verification/record/start-new`, this computer only) sets the old file aside, never deleting it, and starts an empty one. The lessons the old file held are carried over with their state and the name of the file they came from; runs, checks and findings stay in the set-aside file. A lesson row that can't be read, or can't be added to the new record, is skipped and counted: the answer's `importedLessons` is the number carried over, and `importProblem` gives the number of rows that couldn't be read and the first error from adding one, not which lessons were left out (the set-aside file still has them).

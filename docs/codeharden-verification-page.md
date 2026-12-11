@@ -31,6 +31,7 @@ Then one block per GitHub project, which folds:
 - **Slowest**: p50 and p90 per check, over executed results.
 - **Causes**: failures per day for the five most frequent causes.
 - **Escapes**: the escapes recorded in the window, and **Record escape…**.
+- **Lessons**: the project's lessons with their effect, the factory's lessons flagged "no effect", proposals with **File issue** and **Dismiss…**, and corrections by cause ([The learning loop](codeharden-verification-learning.md), which also lists its routes).
 - **Trend**: the project's own first pass, time to verified and cost per verified per day.
 
 Empty, loading and error states are as on the Dashboard. While the record can't be used (missing, unreadable, made by a newer build), the page says why and shows no figures.
