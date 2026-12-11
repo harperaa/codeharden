@@ -3,10 +3,10 @@ import type {
   ProdPreviewState,
   StartProdPreviewRequest,
 } from "@codeden/contracts";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ProdPreviewConfirmDialog } from "@/components/harden/prod-preview/confirm-dialog";
-import { ProdPreviewControl } from "@/components/harden/prod-preview/control";
+import { PROD_PREVIEW_ABOUT, ProdPreviewControl } from "@/components/harden/prod-preview/control";
 import { ProdPreviewInstanceSettings } from "@/components/harden/prod-preview/instance-settings";
 import { ProdPreviewCredentialsSetting } from "@/components/harden/prod-preview/settings-row";
 import { createMockClient } from "@/lib/api/mock";
@@ -54,6 +54,22 @@ const base: ProdPreviewState = {
   remote: false,
 };
 
+/** The control's parts, placed as the Dev preview strip places them: the row, then below it. */
+function Control() {
+  return (
+    <ProdPreviewControl sessionId="s1">
+      {(parts) =>
+        parts && (
+          <>
+            <div>{parts.inline}</div>
+            {parts.below}
+          </>
+        )
+      }
+    </ProdPreviewControl>
+  );
+}
+
 function withState(state: Partial<ProdPreviewState>) {
   const client = createMockClient();
   client.prodPreview.state = async () => ({ ...base, ...state });
@@ -64,24 +80,41 @@ describe("the Prod preview strip", () => {
   it("shows nothing for a project that isn't this app's repository", async () => {
     const client = withState({ offered: false });
     const spy = vi.spyOn(client.prodPreview, "state");
-    renderWithClient(<ProdPreviewControl sessionId="s1" />, client);
+    renderWithClient(<Control />, client);
     await waitFor(() => expect(spy).toHaveBeenCalled());
     expect(screen.queryByTestId("prod-preview-control")).toBeNull();
   });
 
   it("is off and disabled with the reason when it can't start here", async () => {
     renderWithClient(
-      <ProdPreviewControl sessionId="s1" />,
+      <Control />,
       withState({ unavailable: "Prod previews are started on the computer running the app." }),
     );
     await screen.findByTestId("prod-preview-blocked");
     expect(text("prod-preview-blocked")).toMatch(/computer running/);
     expect(disabled("prod-preview-switch")).toBe(true);
+    // The disabled switch's label takes the keyboard focus and gives the reason alone.
+    const trigger = screen.getByTestId("prod-preview-switch").parentElement as HTMLElement;
+    act(() => trigger.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "Prod previews are started on the computer running the app.",
+    );
+  });
+
+  it("says what it is on the help icon after its label", async () => {
+    renderWithClient(<Control />, withState({}));
+    const help = await screen.findByRole("button", { name: "What is Prod preview?" });
+    act(() => help.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(PROD_PREVIEW_ABOUT);
+    expect(PROD_PREVIEW_ABOUT).toMatch(/^Builds this session's branch of \S+ as the real package/);
+    // Its own home and port are what it has; the code it runs isn't held back from your files.
+    expect(PROD_PREVIEW_ABOUT).toMatch(/its own home folder and port/);
+    expect(PROD_PREVIEW_ABOUT).not.toMatch(/without touching|your data/);
   });
 
   it("shows the step under way while it builds", async () => {
     renderWithClient(
-      <ProdPreviewControl sessionId="s1" />,
+      <Control />,
       withState({
         status: "building",
         homeMode: "empty",
@@ -101,7 +134,7 @@ describe("the Prod preview strip", () => {
 
   it("offers Open, the version, the port and the home when it runs", async () => {
     renderWithClient(
-      <ProdPreviewControl sessionId="s1" />,
+      <Control />,
       withState({
         status: "running",
         homeMode: "copy",
@@ -121,7 +154,7 @@ describe("the Prod preview strip", () => {
 
   it("can't be opened from another device", async () => {
     renderWithClient(
-      <ProdPreviewControl sessionId="s1" />,
+      <Control />,
       withState({ status: "running", port: 43300, url: "http://127.0.0.1:43300", remote: true }),
     );
     await screen.findByTestId("prod-preview-open");
@@ -130,7 +163,7 @@ describe("the Prod preview strip", () => {
 
   it("shows the failing step's message and output", async () => {
     renderWithClient(
-      <ProdPreviewControl sessionId="s1" />,
+      <Control />,
       withState({
         status: "failed",
         message: "Build failed with exit code 2.",
