@@ -42,6 +42,7 @@ import {
   Snapshot,
   SpeechSummaryResponse,
   StartSessionResponse,
+  SystemUsage,
   ToolOutputResponse,
   TranscriptSearchResponse,
   UpdateStatus,
@@ -237,6 +238,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     getUpdates: (o) =>
       get(`/updates${o?.refresh ? "?refresh=1" : ""}`, (v) => UpdateStatus.parse(v)),
     updates: httpUpdatesApi(http, origin),
+    getSystemUsage: () => get("/system/usage", (v) => SystemUsage.parse(v)),
     secureFoundation: httpSecureFoundationApi(http),
     devPreview: httpDevPreviewApi(http),
     hardenSandboxes: httpHardenSandboxesApi(http),
@@ -275,7 +277,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
         SlashCommandList.parse(v),
       ),
     listProjectChecks: (id) =>
-      get(`/projects/${enc(id)}/checks`, (v) => ProjectChecksResponse.parse(v).checks),
+      get(`/projects/${enc(id)}/checks`, (v) => ProjectChecksResponse.parse(v)),
     openTerminal: (o) => openTerminalSocket(wsBase, o),
     artifactUrl: (id) => `${origin}/api/artifacts/${enc(id)}`,
     remoteImageUrl: async (url) => {

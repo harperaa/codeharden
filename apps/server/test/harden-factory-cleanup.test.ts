@@ -171,6 +171,7 @@ describe("archiving finished factory work (§10.1)", () => {
     const lens = await env.factory.ctx.sessions.startLens(env.project.id, "security", "Look", {
       provider: "auto",
       model: null,
+      effort: null,
     });
     const lensId = lens.status === "started" ? lens.sessionId : "";
     env.repo.update(lensId, (s) => ({
