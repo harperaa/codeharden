@@ -223,6 +223,8 @@ export function verificationScenario(variant: VerificationVariant) {
           openItem({ prNumber: 135, state: "running", finishedAt: null, headSha: sha("d") }, now),
           openItem({ prNumber: 136, state: "running", finishedAt: null, headSha: sha("e") }, now),
         ],
+        // #135 and #136 above.
+        inVerification: 2,
         escapes: [
           escapeRow(
             {
@@ -243,6 +245,7 @@ export function verificationScenario(variant: VerificationVariant) {
       const one = {
         ...storefront,
         open: [storefront.open[0] as VerificationOpenItem],
+        inVerification: 0,
         escapes: [],
       };
       return { ...base, all: { measures: one.measures, series: one.series }, projects: [one] };
