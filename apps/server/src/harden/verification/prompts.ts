@@ -69,6 +69,11 @@ export function deltaReviewerBrief(
     pr.body.slice(0, 6000) || "(no description)",
     "```",
     `The earlier review (\`${from}\`) said: ${v.verdict}: ${v.summary.slice(0, 1500)}`,
+    ...(v.vision.aligned
+      ? []
+      : [
+          `- not aligned with the vision${v.vision.note ? `: ${v.vision.note.slice(0, 300)}` : ""}`,
+        ]),
     ...(v.tests.adequate ? [] : [`- tests not adequate${v.tests.note ? `: ${v.tests.note}` : ""}`]),
     ...v.security.concerns.map((c) => `- security concern: ${c.slice(0, 300)}`),
     ...unmet,

@@ -71,12 +71,18 @@ export async function resumeRuns(ctx: {
     // reviewer isn't asked again (it is stopped with the run). It stands only while the diff it
     // judged is the pull request's: the driver checks that against GitHub's diff key and, when it
     // isn't, drops it, and the review goes on as before the restart.
-    const stored = storedReviews(db, run.projectId, run.prNumber).findLast(
-      (r) => r.runId === run.id,
-    );
+    // A run whose review covered only the commits since an earlier one isn't a full run, after a
+    // restart as before it. The brief a resumed reviewer got isn't stored: when an earlier review
+    // of another head exists it may have been a delta one, and unknown counts as not full. The
+    // same reviewer answers if a stored verdict is dropped, so `full` stays as set here.
+    const reviews = storedReviews(db, run.projectId, run.prNumber);
+    const stored = reviews.findLast((r) => r.runId === run.id);
     if (stored) {
       a.verdict = stored.verdict;
       a.storedVerdictDiffKey = stored.diffKey;
+      if (stored.scope === "delta") a.run = { ...a.run, full: false };
+    } else if (a.reviewer && reviews.some((r) => r.headSha !== run.headSha)) {
+      a.run = { ...a.run, full: false };
     }
     ctx.active.set(run.id, a);
   }

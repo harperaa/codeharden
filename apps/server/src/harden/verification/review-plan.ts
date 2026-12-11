@@ -44,6 +44,9 @@ export async function decideReview(
   const settingsKey = reviewSettingsKey({
     outside: a.outside,
     tuning: ports.tuning(run.projectId),
+    baseBranch: a.baseBranch,
+    title: a.pr?.title ?? null,
+    body: a.pr?.body ?? null,
   });
   const inputKey = reviewInputKey({ diffKey, headSha: run.headSha, settingsKey });
   const previous = storedReviews(db, run.projectId, run.prNumber).at(-1) ?? null;

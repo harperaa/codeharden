@@ -450,7 +450,10 @@ export const VerificationReview = z
     diffKey: z.string().min(1).nullable(),
     /** What the review's result depends on: sha256 over the check, its version, settings, diff. */
     inputKey: z.string().min(1),
-    /** The settings the review ran under (outside or not, the reviewer's tuning); a change means a new review. */
+    /**
+     * What the review judged besides the diff and the settings it ran under (outside or not, the
+     * reviewer's tuning, the base branch, the title and description); a change means a new review.
+     */
     settingsKey: z.string().min(1),
     scope: z.enum(["whole", "delta"]),
     deltaFrom: z.string().min(1).nullable(),

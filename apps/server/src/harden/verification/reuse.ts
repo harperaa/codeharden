@@ -25,12 +25,18 @@ const sha256 = (parts: unknown[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
 /**
- * The settings a review ran under: a change to any of them means a new review. An outside pull
- * request's read-only review is never taken for an ordinary one, or the other way round.
+ * What a review judged besides the diff, and the settings it ran under: a change to any of them
+ * means a new review. An outside pull request's read-only review is never taken for an ordinary
+ * one, or the other way round; the branch it targets is what the diff was read against; the
+ * title and description carry the acceptance criteria the verdict was given for (unknown, null,
+ * never matches a known one).
  */
 export function reviewSettingsKey(i: {
   outside: boolean;
   tuning: Pick<FactoryTuning, "reviewerProvider" | "reviewerModel" | "reviewerFallback">;
+  baseBranch: string;
+  title: string | null;
+  body: string | null;
 }): string {
   return sha256([
     "review-settings",
@@ -38,6 +44,9 @@ export function reviewSettingsKey(i: {
     i.tuning.reviewerProvider,
     i.tuning.reviewerModel,
     i.tuning.reviewerFallback,
+    i.baseBranch,
+    i.title,
+    i.body,
   ]);
 }
 
@@ -86,11 +95,13 @@ export type ReviewPlan =
  * How the review of a new run is done, in this order:
  *
  * 1. An outside pull request is always reviewed whole (its reviewer reads only, in a sandbox).
- * 2. No stored review on the pull request, or one under other settings: whole.
+ * 2. No stored review on the pull request, or one under other settings, another base branch or
+ *    another title or description: whole.
  * 3. The stored verdict passed and its `diffKey` is known and equal to this head's (the same head,
  *    or a push that only brought the default branch in): reused, the factory's own approval rule.
- * 4. This head descends from the stored review's head (GitHub says so; unknown counts as no), and
- *    fewer than two delta reviews came in a row: a delta review of the commits between them.
+ * 4. Both diff keys are known, this head descends from the stored review's head (GitHub says so;
+ *    unknown counts as no), and fewer than two delta reviews came in a row: a delta review of the
+ *    commits between them.
  * 5. Otherwise: whole.
  */
 export function planReview(i: {
@@ -107,7 +118,10 @@ export function planReview(i: {
   if (i.outside) return { kind: "whole", why: "an outside pull request is always reviewed whole" };
   if (!p) return { kind: "whole", why: "no earlier review of this pull request" };
   if (p.settingsKey !== i.settingsKey) {
-    return { kind: "whole", why: "the review settings changed since the earlier review" };
+    return {
+      kind: "whole",
+      why: "the review settings, the base branch, the title or the description changed since the earlier review",
+    };
   }
   if (p.diffKey !== null && p.diffKey === i.diffKey && cleanVerdict(p.verdict)) {
     return {
@@ -119,7 +133,13 @@ export function planReview(i: {
           : "the change's own lines are unchanged since the review",
     };
   }
-  if (p.headSha !== i.headSha && i.descends === true && p.chain < VERIFICATION_MAX_DELTA_CHAIN) {
+  const keysKnown = p.diffKey !== null && i.diffKey !== null;
+  if (
+    p.headSha !== i.headSha &&
+    keysKnown &&
+    i.descends === true &&
+    p.chain < VERIFICATION_MAX_DELTA_CHAIN
+  ) {
     return { kind: "delta", from: p, chain: p.chain + 1 };
   }
   return {
@@ -127,9 +147,11 @@ export function planReview(i: {
     why:
       p.headSha === i.headSha
         ? "the earlier review of this head didn't pass, or its diff is unknown"
-        : i.descends !== true
-          ? "this head doesn't descend from the reviewed one (or GitHub couldn't say)"
-          : `${VERIFICATION_MAX_DELTA_CHAIN} delta reviews came in a row`,
+        : !keysKnown
+          ? "the diff of this head or of the reviewed one is unknown"
+          : i.descends !== true
+            ? "this head doesn't descend from the reviewed one (or GitHub couldn't say)"
+            : `${VERIFICATION_MAX_DELTA_CHAIN} delta reviews came in a row`,
   };
 }
 

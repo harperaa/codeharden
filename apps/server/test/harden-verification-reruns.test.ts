@@ -117,6 +117,15 @@ describe("a push that only brings the default branch in", () => {
     await push(SHA_B);
     expect(reviews()).toHaveLength(2);
   });
+
+  it("reviews again after the description changed (its acceptance criteria)", async () => {
+    await passFirst();
+    env.state.diffKeys.set(SHA_B, "dk-1");
+    env.state.pr = { ...env.state.pr, body: `${env.state.pr.body}\n\nAlso removes the old one.` };
+    await push(SHA_B);
+    expect(reviews()).toHaveLength(2);
+    expect(checkOf("review")?.reused ?? null).toBeNull();
+  });
 });
 
 describe("a late high alert on a passed head", () => {
@@ -169,7 +178,10 @@ describe("new commits after a review", () => {
     env.state.checks.set(SHA_A, failing());
     await env.service.consider("p1", 7);
     await env.settle();
-    await env.service.submitReview(env.reviewer(), CHANGES);
+    await env.service.submitReview(env.reviewer(), {
+      ...CHANGES,
+      vision: { aligned: false, note: "Adds a second settings store" },
+    });
     await env.settle();
     expect(lastRun()?.state).toBe("failed");
 
@@ -182,6 +194,7 @@ describe("new commits after a review", () => {
     expect(delta?.brief).toContain(`git diff ${SHA_A.slice(0, 12)}..${SHA_B.slice(0, 12)}`);
     expect(delta?.brief).toContain("The loop stops one short");
     expect(delta?.brief).toContain("request_changes: Off by one");
+    expect(delta?.brief).toContain("not aligned with the vision: Adds a second settings store");
     await env.service.submitReview(env.reviewer(), CHANGES);
     await env.settle();
     expect(stored().at(-1)).toMatchObject({
@@ -224,6 +237,21 @@ describe("new commits after a review", () => {
     await push(SHA_E);
     expect(reviews()[2]?.brief).not.toContain("git diff");
   });
+
+  it("get a whole review after the pull request was retargeted to another base", async () => {
+    env.state.diffKeys.set(SHA_A, "dk-1");
+    env.state.checks.set(SHA_A, failing());
+    await env.service.consider("p1", 7);
+    await env.settle();
+    await env.service.submitReview(env.reviewer(), CHANGES);
+    await env.settle();
+    // A descendant head on a pull request that now targets another branch.
+    env.state.pr = { ...env.state.pr, baseBranch: "release" };
+    env.state.diffKeys.set(SHA_B, "dk-2");
+    env.state.descends.add(`${SHA_A}...${SHA_B}`);
+    await push(SHA_B);
+    expect(reviews().at(-1)?.brief).not.toContain("git diff");
+  });
 });
 
 describe("a restart", () => {
@@ -242,6 +270,28 @@ describe("a restart", () => {
     expect(lastRun()?.state).toBe("passed");
     expect(reviews()).toHaveLength(1);
     expect(env.state.messages).toEqual([]);
+  });
+
+  it("still counts a run with a delta review as not full", async () => {
+    env.state.diffKeys.set(SHA_A, "dk-1");
+    env.state.checks.set(SHA_A, failing());
+    await env.service.consider("p1", 7);
+    await env.settle();
+    await env.service.submitReview(env.reviewer(), CHANGES);
+    await env.settle();
+    env.state.diffKeys.set(SHA_B, "dk-2");
+    env.state.descends.add(`${SHA_A}...${SHA_B}`);
+    env.state.checks.set(SHA_B, pending());
+    await push(SHA_B);
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(stored().at(-1)).toMatchObject({ headSha: SHA_B, scope: "delta" });
+    expect(lastRun()?.state).toBe("running");
+
+    await env.restart().resume();
+    env.state.checks.set(SHA_B, success());
+    await env.settle();
+    expect(lastRun()).toMatchObject({ headSha: SHA_B, state: "passed", full: false });
   });
 
   it("drops a stored verdict whose diff no longer matches", async () => {

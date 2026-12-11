@@ -21,7 +21,8 @@ import {
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const tuning = FactoryTuning.parse({});
-const settingsKey = reviewSettingsKey({ outside: false, tuning });
+const brief = { baseBranch: "main", title: "Add a thing", body: "It adds the thing." };
+const settingsKey = reviewSettingsKey({ outside: false, tuning, ...brief });
 
 const approve: ReviewVerdict = {
   verdict: "approve",
@@ -103,10 +104,14 @@ describe("the review's reuse rule", () => {
   });
 
   it("never reuses after a settings change, and never across outside and own reviews", () => {
-    const other = reviewSettingsKey({ outside: false, tuning: { ...tuning, reviewerModel: "m2" } });
+    const other = reviewSettingsKey({
+      outside: false,
+      tuning: { ...tuning, reviewerModel: "m2" },
+      ...brief,
+    });
     expect(other).not.toBe(settingsKey);
     expect(plan({ settingsKey: other })).toMatchObject({ kind: "whole" });
-    const outsideKey = reviewSettingsKey({ outside: true, tuning });
+    const outsideKey = reviewSettingsKey({ outside: true, tuning, ...brief });
     expect(outsideKey).not.toBe(settingsKey);
     expect(plan({ settingsKey: outsideKey }).kind).toBe("whole");
     // An outside pull request is always reviewed whole, even under its own settings.
@@ -117,6 +122,30 @@ describe("the review's reuse rule", () => {
         previous: stored({ settingsKey: outsideKey }),
       }).kind,
     ).toBe("whole");
+  });
+
+  it("reviews whole after the base branch, the title or the description changed (the acceptance criteria)", () => {
+    const changed = [
+      { ...brief, baseBranch: "release" },
+      { ...brief, title: "Add another thing" },
+      { ...brief, body: "It adds the thing, and also removes one." },
+      { ...brief, title: null, body: null },
+    ];
+    for (const c of changed) {
+      const key = reviewSettingsKey({ outside: false, tuning, ...c });
+      expect(key).not.toBe(settingsKey);
+      // Not reused on an equal diff key, and no delta from a review given for other criteria.
+      expect(plan({ settingsKey: key }).kind).toBe("whole");
+      expect(plan({ settingsKey: key, diffKey: "dk-2" }).kind).toBe("whole");
+    }
+    expect(reviewSettingsKey({ outside: false, tuning, ...brief })).toBe(settingsKey);
+  });
+
+  it("never reviews only the delta when either diff key is unknown", () => {
+    const p = plan({ diffKey: null });
+    expect(p.kind).toBe("whole");
+    expect(p.kind === "whole" && p.why).toMatch(/unknown/);
+    expect(plan({ diffKey: "dk-2", previous: stored({ diffKey: null }) }).kind).toBe("whole");
   });
 
   it("reviews only the delta for a head that descends from the reviewed one, at most twice in a row", () => {
