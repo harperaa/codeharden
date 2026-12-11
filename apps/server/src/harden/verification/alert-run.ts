@@ -15,8 +15,9 @@ import type { PrRun, VerificationRecordDb } from "./record-db";
  * verified head, with one exception: a high or critical code scanning alert on the head of a run
  * that `passed`, on a pull request of the project's own sessions, starts a new full run on that
  * head (`trigger: alert`). Its `run.started` supersedes the passed run, the status goes
- * `pending`, and `security` fails on it. Phase 4 will reuse every other result; until then the
- * run is full, the review included.
+ * `pending`, and `security` fails on it. The passed run's stored review is reused when its diff
+ * key is known (phase 4, `reuse.ts`), so no reviewer runs; stage 0, CI, the audit and the alerts
+ * are judged on the head again.
  *
  * What is still to do is read from the record, not from what this pass happened to see first: a
  * high alert recorded on the ended run's head stays `open` until an alert run starts (and carries

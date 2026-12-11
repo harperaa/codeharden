@@ -25,6 +25,7 @@ import { latestPerCheck, VerificationRecordDb } from "./record-db";
 import { Recorder } from "./recorder";
 import { resumeRuns } from "./recovery";
 import { type RequestResult, requestRun } from "./request";
+import { recordReview } from "./review-plan";
 import { qualifies } from "./rules";
 import { RunEnd } from "./run-end";
 import { VerificationSettingsStore } from "./settings";
@@ -516,6 +517,19 @@ export class VerificationService {
       summary: truncateReviewSummary(verdict.summary),
       lessons: [],
     });
+    // Stored for the head it was asked about, so a later run may reuse it (phase 4). A reviewer
+    // picked up after a restart has no recorded plan: whether it reviewed a delta isn't known, so
+    // its verdict counts for this run only and is never stored for reuse.
+    if (a.review) {
+      recordReview(
+        this.db,
+        () => this.ports.now(),
+        a.run,
+        a.review,
+        a.verdict,
+        a.pr?.diffKey ?? null,
+      );
+    }
     this.recorder.findings(a.run, findings);
     // Our reviewer's only: an outside tool's text never reaches the fixer (`outsideLine`).
     a.findings = this.db

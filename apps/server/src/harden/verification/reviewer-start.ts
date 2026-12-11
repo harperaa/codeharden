@@ -2,7 +2,7 @@ import { errorMessage } from "../../services/errors";
 import type { ActiveRun } from "./active-run";
 import { withReviewerLessons } from "./brief-lessons";
 import type { PrRead, VerificationPorts } from "./ports";
-import { outsideReviewerBrief, reviewerBrief } from "./prompts";
+import { deltaReviewerBrief, outsideReviewerBrief, reviewerBrief } from "./prompts";
 
 /**
  * A run's reviewer (`docs/codeharden-verification-design.md` §3.1): started on exactly the run's
@@ -56,6 +56,18 @@ export async function startReviewer(
     return;
   }
   const pr = a.pr as NonNullable<ActiveRun["pr"]>;
+  const facts = { ...pr, number: a.run.prNumber, headSha: a.run.headSha, baseBranch: a.baseBranch };
+  // A delta review (phase 4) only for a project's own pull request: an outside one is always whole.
+  const plan = a.review?.plan;
+  const brief = outside
+    ? null
+    : plan?.kind === "delta"
+      ? deltaReviewerBrief(facts, {
+          headSha: plan.from.headSha,
+          verdict: plan.from.verdict,
+          findings: a.review?.earlier ?? [],
+        })
+      : reviewerBrief(facts);
   const id = await sessions.start({
     projectId: a.run.projectId,
     kind: "review",
@@ -68,17 +80,9 @@ export async function startReviewer(
     provider: used.provider,
     model: used.model,
     title: `Verify #${a.run.prNumber}: ${pr.title}`.slice(0, 200),
-    brief: outside
-      ? null
-      : withReviewerLessons(
-          reviewerBrief({
-            ...pr,
-            number: a.run.prNumber,
-            headSha: a.run.headSha,
-            baseBranch: a.baseBranch,
-          }),
-          a.run.projectId,
-        ),
+    // A project's own pull request's reviewer gets the project's lessons in briefs (phase 5); an
+    // outside one's gets none.
+    brief: brief === null ? null : withReviewerLessons(brief, a.run.projectId),
     sandbox,
   });
   if (a.ended) {

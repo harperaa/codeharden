@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Id, ProviderId, Timestamp } from "./common";
-import { FactoryItemStage, MergeCheckName, MergeCheckState } from "./factory-api";
+import { FactoryItemStage, MergeCheckName, MergeCheckState, ReviewVerdict } from "./factory-api";
 import { LESSON_MAX } from "./factory-lessons";
 import { VerificationCause } from "./harden-verification-cause";
 import { VerificationProcessEvent } from "./harden-verification-process";
@@ -175,7 +175,10 @@ const runFields = z.object({
     sessionId: Id.nullable(),
     startedBy: z.string().min(1).nullable(),
   }),
-  /** A full run: nothing reused. */
+  /**
+   * A full run: nothing reused. True when a run starts; its `run.finished` says false when it
+   * reused a stored review (phase 4, §3.2), and every other check still ran on its head.
+   */
   full: z.boolean(),
   previousRunId: Id.nullable(),
   state: VerificationRunState,
@@ -500,6 +503,53 @@ export const VerificationFinding = z
   });
 export type VerificationFinding = z.infer<typeof VerificationFinding>;
 
+/** Most delta reviews in a row before a whole review is due again (§3.2, "Reuse: the exact rule"). */
+export const VERIFICATION_MAX_DELTA_CHAIN = 2;
+
+/**
+ * `review.recorded` (phase 4): our own reviewer's verdict, stored for the head it was asked
+ * about, so a later run can reuse it when nothing it judged changed (§3.2, "Reuse: the exact
+ * rule"): the same `diffKey` and the same `settingsKey`, or, for a head that descends from this
+ * one, as the base of a delta review. `scope: delta` covered only the commits from `deltaFrom` to
+ * `headSha`, with the earlier verdict in its brief; `chain` counts delta reviews in a row (0 for a
+ * whole review).
+ */
+export const VerificationReview = z
+  .object({
+    id: Id,
+    projectId: Id,
+    runId: Id,
+    prNumber: z.int().positive(),
+    headSha: z.string().min(1),
+    /** The pull request's diff key at this head; null: unknown, so never reused by key. */
+    diffKey: z.string().min(1).nullable(),
+    /** What the review's result depends on: sha256 over the check, its version, settings, diff. */
+    inputKey: z.string().min(1),
+    /**
+     * What the review judged besides the diff and the settings it ran under (outside or not, the
+     * reviewer's tuning, the base branch, the title and description); a change means a new review.
+     */
+    settingsKey: z.string().min(1),
+    scope: z.enum(["whole", "delta"]),
+    deltaFrom: z.string().min(1).nullable(),
+    chain: z.int().min(0).max(VERIFICATION_MAX_DELTA_CHAIN),
+    verdict: ReviewVerdict,
+    reviewer: VerificationReviewerUsed.nullable(),
+    at: Timestamp,
+  })
+  .superRefine((r, ctx) => {
+    const delta = r.scope === "delta";
+    if (delta !== (r.deltaFrom !== null) || delta !== r.chain > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scope"],
+        message:
+          "A delta review names the head it extends and counts at least 1; a whole review neither",
+      });
+    }
+  });
+export type VerificationReview = z.infer<typeof VerificationReview>;
+
 /** `flaky.recorded`: a check that passed only on a retry, and what was flaky. */
 export const VerificationFlaky = z.object({
   check: VerificationCheckName,
@@ -558,6 +608,7 @@ export const VerificationRecord = z
     record("finding.changed", VerificationFinding),
     record("proposal.recorded", VerificationProposal),
     record("proposal.changed", VerificationProposal),
+    record("review.recorded", VerificationReview),
   ])
   .superRefine((value, ctx) => {
     const payload = value.payload as { projectId?: unknown };

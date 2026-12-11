@@ -1,5 +1,6 @@
 import type {
   MergeCheck,
+  ReviewVerdict,
   VerificationCause,
   VerificationFinding,
   VerificationRunFinished,
@@ -31,6 +32,54 @@ export function reviewerBrief(pr: {
     pr.body.slice(0, 6000) || "(no description)",
     "```",
     "Read the diff and the code around it. Run the project's tests and checks that cover the change when you can; install dependencies only with the project's own lockfile. Check the change does what it says, has tests where code changed, keeps the docs true and adds no security problem. Don't edit, commit or push anything.",
+    SUBMIT,
+  ].join("\n\n");
+}
+
+/**
+ * A delta review (phase 4, §3.2): the head descends from one reviewed before, so only the commits
+ * since then are reviewed, with that review's verdict and our own reviewer's findings (text
+ * included; an outside tool's text never). The verdict still covers the whole pull request at
+ * this head.
+ */
+export function deltaReviewerBrief(
+  pr: {
+    number: number;
+    title: string;
+    body: string;
+    headBranch: string;
+    headSha: string;
+    baseBranch: string;
+  },
+  earlier: {
+    headSha: string;
+    verdict: ReviewVerdict;
+    findings: ReadonlyArray<{ cause: VerificationCause; path: string | null; text: string }>;
+  },
+): string {
+  const from = earlier.headSha.slice(0, 12);
+  const v = earlier.verdict;
+  const unmet = v.criteria.filter((c) => !c.met).map((c) => `- not met: ${c.criterion}`);
+  const found = earlier.findings.map(
+    (f) => `- ${f.cause}${f.path ? ` in ${f.path}` : ""}: ${f.text}`,
+  );
+  return [
+    `Review pull request #${pr.number}, "${pr.title}", independently: you did not write it. Its head commit \`${pr.headSha.slice(0, 12)}\` (branch \`${pr.headBranch}\`) is checked out here. An earlier review covered it up to \`${from}\`; review only what changed since then: \`git diff ${from}..${pr.headSha.slice(0, 12)}\`, and the code around it.`,
+    "Its acceptance criteria are what its description says it does:",
+    "```text",
+    pr.body.slice(0, 6000) || "(no description)",
+    "```",
+    `The earlier review (\`${from}\`) said: ${v.verdict}: ${v.summary.slice(0, 1500)}`,
+    ...(v.vision.aligned
+      ? []
+      : [
+          `- not aligned with the vision${v.vision.note ? `: ${v.vision.note.slice(0, 300)}` : ""}`,
+        ]),
+    ...(v.tests.adequate ? [] : [`- tests not adequate${v.tests.note ? `: ${v.tests.note}` : ""}`]),
+    ...v.security.concerns.map((c) => `- security concern: ${c.slice(0, 300)}`),
+    ...unmet,
+    ...(found.length ? ["Its findings:", found.join("\n")] : []),
+    `Check that each of those is fixed by the new commits, and that the new commits add no problem of their own. Your verdict covers the whole pull request at this head: carry forward what the earlier review found sound, unless the new commits change it. Run the project's tests and checks that cover the change when you can; install dependencies only with the project's own lockfile. Don't edit, commit or push anything. Compare with \`origin/${pr.baseBranch}\` if you need the whole change.`,
     SUBMIT,
   ].join("\n\n");
 }

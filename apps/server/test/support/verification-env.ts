@@ -169,6 +169,13 @@ export function createVerificationEnv() {
     compareHold: null as Promise<void> | null,
     /** Compares asked so far. */
     compares: 0,
+    // Reuse (phase 4).
+    /** The pull request's diff key by head (`details`); a head not listed has none (unknown). */
+    diffKeys: new Map<string, string>(),
+    /** `from...to` pairs GitHub says descend (`to` from `from`); others don't. */
+    descends: new Set<string>(),
+    /** Descent checks fail while true (GitHub can't say). */
+    failDescends: false,
     /** Messages to the PM fail while true. */
     failPm: false,
     /** The project has no PM session while true: the port sends nothing and says so. */
@@ -236,7 +243,9 @@ export function createVerificationEnv() {
       details: async () => {
         state.detailsCalls += 1;
         if (state.mergeOnDetails) state.pr = { ...state.pr, state: "merged" };
+        const head = state.detailsHead ?? state.pr.headSha;
         return {
+          diffKey: (head && state.diffKeys.get(head)) ?? null,
           ref: { number: 7, url: "https://github.com/acme/p1/pull/7", state: state.detailsState },
           title: state.pr.title,
           body: state.pr.body,
@@ -283,6 +292,10 @@ export function createVerificationEnv() {
             .filter(([key]) => key.startsWith(prefix))
             .map(([key, patch]) => [key.slice(prefix.length), patch]),
         );
+      },
+      descends: async (_p, from, to) => {
+        if (state.failDescends) throw new Error("GitHub is down");
+        return state.descends.has(`${from}...${to}`);
       },
       merges: () => [...state.merges],
       regressionIssues: () => state.regressionIssues.map((i) => ({ ...i })),

@@ -9,6 +9,7 @@ import type {
 } from "@codeden/contracts";
 import type { VerifyPr } from "./ports";
 import type { PrRun } from "./record-db";
+import type { RunReview } from "./review-plan";
 
 /**
  * A run in progress, in memory beside its records (`docs/codeharden-verification-design.md`
@@ -51,6 +52,17 @@ export interface ActiveRun {
   stalls: number;
   /** Why no reviewer can start now (no provider available); the review waits. */
   reviewerWait: string | null;
+  /**
+   * How this run is reviewed (phase 4): a stored verdict reused, a delta review or a whole one.
+   * Decided once before any reviewer starts; null until then, and again after a retarget.
+   */
+  review: RunReview | null;
+  /**
+   * After a restart, the diff key the stored verdict of this run was given for: it is kept only
+   * while the pull request's diff key is still that (a retarget, or an unknown key, drops it).
+   * Undefined when the verdict didn't come from the record.
+   */
+  storedVerdictDiffKey?: string | null;
   verdict: ReviewVerdict | null;
   findings: VerificationFinding[];
   /** The review goes to a person without a verdict (`no_safe_place`, `reviewer_stalled`). */
@@ -103,6 +115,7 @@ export function newActive(
     reviewer: null,
     stalls: 0,
     reviewerWait: null,
+    review: null,
     verdict: null,
     findings: [],
     reviewPerson: null,

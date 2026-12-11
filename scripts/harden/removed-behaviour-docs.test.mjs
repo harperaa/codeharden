@@ -80,6 +80,18 @@ const REMOVED = [
       /\bone (?:build-and-test|Linux) job\b/i,
     ],
   },
+  {
+    id: "verification-review-not-reused",
+    what: "verification's late-alert run reviewing the head again, and the reviewer's verdict kept only in memory until its run ends",
+    replacedBy:
+      'stored verdicts (`review.recorded`) reused when what they judged didn\'t change, delta reviews of new commits, and a stored verdict used after a restart (docs/codeharden-verification-mode.md, "Reruns: what a new run reuses")',
+    phrases: [
+      /\breusing results (?:comes|come) later\b/i,
+      /\bverdict is held in memory\b/i,
+      /\balert run (?:still )?runs the review\b/i,
+      /\balert run runs every check again\b/i,
+    ],
+  },
 ];
 
 /**

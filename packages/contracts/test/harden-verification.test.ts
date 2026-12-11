@@ -3,6 +3,7 @@ import {
   DEFAULT_VERIFICATION_CI_CAUSE_NAMES,
   GetVerificationInput,
   MergeCheckName,
+  VERIFICATION_MAX_DELTA_CHAIN,
   VerificationCheckName,
   VerificationCheckResult,
   VerificationEscape,
@@ -17,6 +18,7 @@ import {
   VerificationRecord,
   VerificationRecordMarkerFile,
   VerificationRecordStatus,
+  VerificationReview,
   VerificationReviewSubmission,
   VerificationRun,
   VerificationSettingsFile,
@@ -58,6 +60,31 @@ const run: VerificationRun = {
   state: "running",
   startedAt: at,
   finishedAt: null,
+};
+
+const storedReview: VerificationReview = {
+  id: "rv-1",
+  projectId: "p1",
+  runId: "run-1",
+  prNumber: 12,
+  headSha: sha,
+  diffKey: "dk-1",
+  inputKey: "ik-1",
+  settingsKey: "sk-1",
+  scope: "whole",
+  deltaFrom: null,
+  chain: 0,
+  verdict: {
+    verdict: "approve",
+    summary: "Looks right",
+    criteria: [{ criterion: "does it", met: true }],
+    vision: { aligned: true },
+    tests: { adequate: true },
+    security: { concerns: [] },
+    lessons: [],
+  },
+  reviewer: { provider: "codex", model: null, effort: null },
+  at,
 };
 
 const check: VerificationCheckResult = {
@@ -385,11 +412,30 @@ describe("verification records", () => {
       ["run.started", preflight],
       ["check.finished", preflightCheck],
       ["run.finished", { ...preflight, state: "failed", finishedAt: at }],
+      ["review.recorded", storedReview],
+      ["review.recorded", { ...storedReview, scope: "delta", deltaFrom: "b".repeat(40), chain: 2 }],
     ];
     payloads.forEach(([kind, payload], i) => {
       const record = { seq: i + 1, at, projectId: "p1", kind, payload };
       expect(roundTrip(VerificationRecord, record)).toEqual(record);
     });
+  });
+
+  it("keeps a stored review's scope, the head it extends and its chain consistent", () => {
+    expect(VerificationReview.parse(storedReview).chain).toBe(0);
+    // A delta names the head it extends and counts at least one; a whole review neither.
+    expect(() => VerificationReview.parse({ ...storedReview, scope: "delta" })).toThrow();
+    expect(() => VerificationReview.parse({ ...storedReview, chain: 1 })).toThrow();
+    expect(() => VerificationReview.parse({ ...storedReview, deltaFrom: sha })).toThrow();
+    // No more than two delta reviews in a row.
+    expect(() =>
+      VerificationReview.parse({
+        ...storedReview,
+        scope: "delta",
+        deltaFrom: sha,
+        chain: VERIFICATION_MAX_DELTA_CHAIN + 1,
+      }),
+    ).toThrow();
   });
 
   it("refuses a started run that isn't running, a finished one that is, and another project", () => {
