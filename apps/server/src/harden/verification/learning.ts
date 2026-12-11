@@ -19,6 +19,7 @@ import {
 import {
   briefLessons,
   IN_BRIEF_STATES,
+  lessonAfterRuns,
   lessonEffect,
   promotable,
   reducedForDays,
@@ -55,8 +56,8 @@ export interface LearningPorts {
   /** Open an issue in the project's repository; its number. */
   createIssue(projectId: string, issue: { title: string; body: string }): Promise<number>;
   /**
-   * The merged pull request that resolved the issue: only once GitHub closed the issue (as
-   * completed, or without a reason) and a merged pull request names it; null otherwise.
+   * The merged pull request that resolved the issue: only once GitHub closed the issue as
+   * completed with that pull request's merge (`resolvingPr`); null otherwise.
    */
   mergedPrClosing(projectId: string, issue: number): number | null;
   log(message: string): void;
@@ -121,9 +122,14 @@ export class LearningService {
     }
     facts = this.facts(projectId);
     const drafts: ProposalDraft[] = [];
+    // Lessons are judged only while briefs deliver them: nothing while the project doesn't learn
+    // from reviews, and only the lessons the brief carries now (at most five). The record doesn't
+    // say which lessons a brief carried in the past, so a lesson carried now is judged over its
+    // whole time in briefs.
+    const delivered = new Set(briefLessons(facts.lessons, learn).map((l) => l.id));
     for (const lesson of facts.lessons) {
       const entered = facts.enteredAt.get(lesson.id);
-      if (!entered || lesson.origin !== "verification") continue;
+      if (!entered || lesson.origin !== "verification" || !delivered.has(lesson.id)) continue;
       const effect = lessonEffect(lesson, entered, facts.runs, facts.causes, now);
       if (!effect) continue;
       // Only a lesson code put in briefs is retired by code; a person's restore stands.
@@ -136,6 +142,7 @@ export class LearningService {
           facts.failures,
           facts.corrections,
           facts.proposals,
+          lessonAfterRuns(lesson, entered, facts.runs, now),
         );
         if (draft) this.recordProposal(draft);
         this.changeLesson(lesson, "retired");
@@ -201,6 +208,14 @@ export class LearningService {
    * (its own, or those of its cause and area) are `replaced_by_check`.
    */
   private followFiled(facts: LearningFacts): void {
+    // Each lesson as it is now: two proposals merged in one pass that concern the same lesson see
+    // the first one's change, and the second leaves it as the first made it.
+    const lessons = new Map(facts.lessons.map((l) => [l.id, l]));
+    const open = (l: VerificationLesson) =>
+      ["listed", "in_briefs", "restored", "retired"].includes(l.state);
+    const change = (lesson: VerificationLesson, state: VerificationLesson["state"], extra = {}) => {
+      if (open(lesson)) lessons.set(lesson.id, this.changeLesson(lesson, state, extra));
+    };
     for (const p of facts.proposals) {
       if (p.state !== "filed" || p.issue === null) continue;
       const pr = this.ports.mergedPrClosing(p.projectId, p.issue);
@@ -208,21 +223,17 @@ export class LearningService {
       // The lessons first, the proposal last: a pass that stops between them leaves the proposal
       // filed, so the next one finishes the lessons it didn't reach (those done are skipped).
       const replacedBy = { issue: p.issue, pr };
-      const open = (l: VerificationLesson) =>
-        ["listed", "in_briefs", "restored", "retired"].includes(l.state);
       if (p.kind === "agents_md_line") {
-        const lesson = facts.lessons.find((l) => l.id === p.lessonId);
-        if (lesson && open(lesson)) this.changeLesson(lesson, "in_repository", { replacedBy });
+        const lesson = p.lessonId ? lessons.get(p.lessonId) : undefined;
+        if (lesson) change(lesson, "in_repository", { replacedBy });
       } else if (p.kind === "code_check") {
-        for (const lesson of facts.lessons) {
+        for (const lesson of [...lessons.values()]) {
           const related = p.lessonId
             ? lesson.id === p.lessonId
             : lesson.origin === "verification" &&
               lesson.cause === p.cause &&
               lesson.area === p.area;
-          if (related && open(lesson)) {
-            this.changeLesson(lesson, "replaced_by_check", { replacedBy });
-          }
+          if (related) change(lesson, "replaced_by_check", { replacedBy });
         }
       }
       this.changeProposal(p, { state: "merged", pr });
@@ -321,12 +332,23 @@ export class LearningService {
     const p = this.facts(projectId).proposals.find((x) => x.id === proposalId);
     if (!p) throw notFound("No such proposal", "proposal_not_found");
     if (p.state !== "open") throw conflict(`The proposal is ${p.state}`, "proposal_not_open");
+    // Neither action while a File is in flight: a dismissal then would be overwritten as filed.
+    if (this.filing.has(p.id)) throw conflict("The proposal is being filed", "proposal_filing");
     if (action === "dismiss") {
       if (!reason) throw badRequest("A dismissal needs a reason", "reason_required");
+      // GitHub opened its issue and recording it failed: File again records that issue; a
+      // dismissal would leave it unlinked. (A File that failed before an issue existed left
+      // nothing here, so Dismiss is open again.)
+      const opened = this.created.get(p.id);
+      if (opened !== undefined) {
+        throw conflict(
+          `Issue #${opened} was opened for this proposal; File it again to record it`,
+          "proposal_issue_unrecorded",
+        );
+      }
       this.changeProposal(p, { state: "dismissed", dismissedReason: reason });
       return this.view(projectId);
     }
-    if (this.filing.has(p.id)) throw conflict("The proposal is being filed", "proposal_filing");
     this.filing.add(p.id);
     try {
       // An issue GitHub already opened for it whose recording failed is recorded, not opened again.

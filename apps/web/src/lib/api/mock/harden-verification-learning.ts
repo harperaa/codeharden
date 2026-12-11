@@ -8,8 +8,8 @@ import { ApiRequestError } from "../http";
 
 /**
  * The mock client's lessons and proposals for the Verification page: one lesson in briefs that
- * reduces its cause, one listed lesson waiting out its day, a factory lesson flagged "no effect"
- * and an open code check. Actions change this mock session's copy as the server's record would.
+ * reduces its cause, one listed lesson waiting out its day, one carried over by Start a new
+ * record, a factory lesson flagged "no effect" and an open code check. Actions change this mock session's copy as the server's record would.
  */
 
 const day = 24 * 60 * 60 * 1000;
@@ -48,7 +48,15 @@ function learningFor(projectId: string): VerificationLearningView {
     area: "apps/web/src",
     key: "code_check:missing_tests:apps/web/src",
     title: "Add a check: missing tests in apps/web/src",
-    text: "Missing tests failed 3 runs in apps/web/src in the last 30 days.",
+    text: [
+      "Missing tests failed 3 runs in `apps/web/src` in the last 30 days.",
+      "",
+      "- #41 `apps/web/src/cart/total.ts`",
+      "- #44 `apps/web/src/search/filters.ts`",
+      "- #47 `apps/web/src/hooks/use-cart.ts`",
+      "",
+      "Add a check that fails when a changed file here has no test beside it.",
+    ].join("\n"),
     count: 3,
     lostMs: null,
     fixKind: null,
@@ -85,6 +93,16 @@ function learningFor(projectId: string): VerificationLearningView {
         lesson: lesson("l2", "Keep route handlers small.", "listed", 0),
         inBriefs: false,
         briefsFrom: new Date(Date.now() + day).toISOString(),
+        effect: null,
+      },
+      {
+        // Carried over by Start a new record: never promoted by code.
+        lesson: {
+          ...lesson("l3", "Name the migration after the table it changes.", "listed", 40),
+          importedFrom: "harden-verification.set-aside-1.db",
+        },
+        inBriefs: false,
+        briefsFrom: ago(39),
         effect: null,
       },
     ],

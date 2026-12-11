@@ -34,6 +34,27 @@ describe("Lessons and proposals", () => {
     expect(section.textContent).toContain("Corrections, 30 days: missing tests 4");
   });
 
+  it("says a carried-over lesson isn't promoted, not that it enters briefs on a date", async () => {
+    setup();
+    const section = await screen.findByTestId("verification-learning");
+    const row = within(section)
+      .getByText("Name the migration after the table it changes.")
+      .closest("li") as HTMLElement;
+    expect(row.textContent).toContain("listed, carried over: not promoted automatically");
+    expect(row.textContent).not.toContain("enters briefs");
+  });
+
+  it("shows the issue text File issue would open before the click", async () => {
+    const spies = setup();
+    const list = await screen.findByTestId("verification-proposals");
+    const preview = within(list).getByTestId("proposal-text") as HTMLDetailsElement;
+    expect(preview.open).toBe(false);
+    fireEvent.click(within(preview).getByText("Issue text File issue would open"));
+    expect(preview.open).toBe(true);
+    expect(preview.textContent).toContain("- #44 `apps/web/src/search/filters.ts`");
+    expect(spies.verificationProposalAction).not.toHaveBeenCalled();
+  });
+
   it("retires a lesson and forgets a flagged factory lesson on a click", async () => {
     const spies = setup();
     await screen.findByTestId("verification-learning");

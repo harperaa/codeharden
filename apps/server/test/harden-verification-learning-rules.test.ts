@@ -159,6 +159,35 @@ describe("the effect measure", () => {
     for (const r of post.slice(-40)) back.set(r.id, new Set(["defect"]));
     expect(reducedForDays(lesson, day(0), [...pre, ...post], back, t0 + 80 * DAY, 60)).toBe(false);
   });
+
+  it("compares rates exactly at the no-effect bound", () => {
+    const f = (runs: number, failures: number) => ({
+      runs,
+      failures,
+      per10: (failures / runs) * 10,
+    });
+    // 8 in 12 after 5 in 6 is exactly 80%: floating point put it just under, as "reduces".
+    expect(lessonVerdict(f(6, 5), f(12, 8))).toBe("no_effect");
+    expect(lessonVerdict(f(3, 3), f(10, 8))).toBe("no_effect");
+    expect(lessonVerdict(f(6, 5), f(12, 7))).toBe("reduces");
+  });
+
+  it("checks 60 daily verdicts, today's the first: not the 61st day back", () => {
+    const pre = runs("pre", 10, -25, 20);
+    const post = runs("post", 10, 0.5, 0.4); // Ten runs within its first day: measurable from day 1.
+    const lesson = vLesson({ cause: "defect", area: "apps/web" });
+    const causes = failed([pre, post], [5, 0], "defect");
+    const now = t0 + 60.2 * DAY;
+    // 60 days back (day 0.2) it was too early to tell; the 60 days since all say reduces.
+    expect(lessonEffect(lesson, day(0), [...pre, ...post], causes, now - 60 * DAY)?.verdict).toBe(
+      "too_early",
+    );
+    expect(lessonEffect(lesson, day(0), [...pre, ...post], causes, now - 59 * DAY)?.verdict).toBe(
+      "reduces",
+    );
+    expect(reducedForDays(lesson, day(0), [...pre, ...post], causes, now, 60)).toBe(true);
+    expect(reducedForDays(lesson, day(0), [...pre, ...post], causes, now - DAY, 60)).toBe(false);
+  });
 });
 
 describe("promotion", () => {

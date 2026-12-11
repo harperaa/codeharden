@@ -37,10 +37,10 @@ Each window gives the runs and how many of them failed with the lesson's cause (
 
 1. fewer than 3 failures before: **not measurable**;
 2. fewer than 10 runs after: **too early**;
-3. after at or above 0.8 × before: **no effect**;
+3. after at or above 0.8 × before (compared exactly, in whole numbers): **no effect**;
 4. otherwise: **reduces**.
 
-A lesson in briefs with **no effect** is retired by code and a code check is proposed in its place. A person's **Restore** puts it back and code never retires a restored lesson again. A lesson that has **reduced** its cause on every one of the last 60 days is proposed as an `AGENTS.md` line.
+A lesson is judged only while briefs deliver it: nothing is retired or proposed from a lesson's effect while the project doesn't learn from reviews, or while the lesson isn't one of the five a brief carries. A lesson in briefs with **no effect** is retired by code and a code check is proposed in its place, naming the failures of the runs its "after" figures counted. A person's **Restore** puts it back and code never retires a restored lesson again. A lesson that has **reduced** its cause on each of the last 60 days (today's verdict and the 59 before it) is proposed as an `AGENTS.md` line.
 
 **The factory's own lessons** have no cause in the factory's store, so they are not measured. One recorded again by a reviewer after it entered the factory's briefs is flagged **no effect**, with **Forget** beside it. Code never forgets one: Forget is a person's click, and it first records a copy of the lesson in the verification record (`forgotten_in_factory`), then calls the factory's own Forget. The copy reaches no brief.
 
@@ -48,13 +48,13 @@ A lesson in briefs with **no effect** is retired by code and a code check is pro
 
 Code-check and process-fix proposals are written by code from facts only: the cause, the area, the counts, the pull request numbers and the time lost. A path is named only when it is a plain path; a command, a finding's text or a reviewer's words are never in one. An `AGENTS.md` proposal is the exception: the line it proposes is the lesson itself, which a reviewer wrote on trusted work, shown in a text block and marked as a reviewer's words; nothing else in it comes from a model.
 
-- **A code check**: a cause seen on 3 different runs in 30 days in one area (failed checks, reviewer findings, and outside tools' findings once confirmed addressed, from the tools confirmed now), or a lesson retired for no effect (naming the failures of its cause in its area since it entered briefs). Causes that no code check can catch (protected paths, a stalled reviewer, GitHub or the provider being down, conflicts, CI not starting or stuck, no safe place, other) are never proposed, a retired lesson's included.
+- **A code check**: a cause seen on 3 different runs in 30 days in one area (failed checks, reviewer findings, and outside tools' findings once confirmed addressed, from the tools confirmed now), or a lesson retired for no effect (naming the failures of its cause in its area in the runs its effect counted since it entered briefs). Causes that no code check can catch (protected paths, a stalled reviewer, GitHub or the provider being down, conflicts, CI not starting or stuck, no safe place, other) are never proposed, a retired lesson's included.
 - **A process fix**: a process cause seen 3 times in 30 days (an approval wait, a stopped and resumed session, a restarted builder, a push after ready, a merge conflict), with the kind of fix code chose from the cause: a guidance line, an allowed command (which the person picks: the text never names one), a setting, a look at the runner, or the merge order.
 - **An `AGENTS.md` line**: a lesson that reduced its cause for 60 days in a row. Proposed once per lesson.
 
 One proposal of a kind, cause and area is open or filed at a time. After it is merged or dismissed, a new one counts what happened since the previous one was created, so failures recorded while it was open count towards the next.
 
-A person **files** a proposal (it opens an issue in the project's repository with the proposal's title and text, without labels) or **dismisses** it with a reason. Nothing is filed by code. When GitHub has closed the filed issue (as completed) and a merged pull request names it, the proposal is **merged** and the lessons it concerns leave the briefs: an `AGENTS.md` line's lesson becomes `in_repository`, a code check's lessons (its own lesson, or the lessons of its cause and area) become `replaced_by_check`. Both are still measured.
+A person **files** a proposal (it opens an issue in the project's repository with the proposal's title and text, without labels) or **dismisses** it with a reason. Nothing is filed by code. Dismiss is refused while File is in flight for that proposal, and while an issue GitHub opened for it still waits to be recorded (File again records that issue instead of opening another); a File that failed before any issue existed leaves Dismiss open. When GitHub has closed the filed issue as completed (a closed issue without GitHub's reason stays filed), and a merged pull request that links it was merged at most two minutes before the issue closed, the proposal is **merged** and the lessons it concerns leave the briefs: an `AGENTS.md` line's lesson becomes `in_repository`, a code check's lessons (its own lesson, or the lessons of its cause and area) become `replaced_by_check`. Both are still measured.
 
 **Start a new record** carries open and filed proposals over with the lessons; runs stay in the set-aside file.
 
@@ -64,7 +64,7 @@ The page shows, per cause over the last 30 days, the failures a fix round turned
 
 ## On the page
 
-Each project's block on the Verification page has **Lessons**: each verification lesson with its cause, its state (listed with the time it enters briefs, in briefs, retired, restored, replaced by a check, in the repository) and its effect, with **Retire** and **Restore**; the factory's lessons with the **no effect** flag and **Forget**; open and filed proposals with **File issue** and **Dismiss…**; and the corrections by cause. Every action is for this computer only (403 `this_computer_only` from another device).
+Each project's block on the Verification page has **Lessons**: each verification lesson with its cause, its state (listed with the time it enters briefs, or carried over and not promoted automatically; in briefs; retired; restored; replaced by a check; in the repository) and its effect, with **Retire** and **Restore**; the factory's lessons with the **no effect** flag and **Forget**; open and filed proposals with **File issue** and **Dismiss…**, and the issue's text to read before filing; and the corrections by cause. Every action is for this computer only (403 `this_computer_only` from another device).
 
 ## Routes
 
@@ -95,5 +95,7 @@ The loop runs 15 seconds after the server starts and then every 10 minutes: it e
 
 - Process fixes are proposed from the process records the factory intake writes (phase 3b), so only for what the intake records.
 - The effect measure needs the lesson's area to have had runs before and after: a lesson in a quiet folder stays "not measurable" or "too early" for a long time.
-- A merged pull request closes a filed issue only as GitHub reports it to the app's synced pull requests.
+- A merged pull request closes a filed issue only as GitHub reports it to the app's synced pull requests. The synced data doesn't say which pull request closed an issue, and a pull request's links include closing keywords in its body, so the times are the evidence: an issue closed as completed more than two minutes after the merge (a person closing it later, or a sync that recorded no merge time) stays filed, and a person closing it by hand within two minutes of such a merge would count.
+- Which lessons a brief carried in the past isn't recorded: a lesson carried now is judged over its whole time in briefs, including any time it was outside the five a brief carries.
+- An issue GitHub opened whose recording failed is remembered in memory only: a restart before File is pressed again forgets it, and File then opens a second issue.
 - Lessons and checks across projects (global lessons, shared checks) are phase 6.

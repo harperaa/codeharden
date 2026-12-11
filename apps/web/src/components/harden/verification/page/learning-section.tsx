@@ -35,6 +35,8 @@ function effectText(e: VerificationLessonEffect): string {
 function lessonState(l: VerificationLessonView): string {
   if (l.inBriefs) return "in briefs";
   if (l.lesson.state === "listed") {
+    // Carried over by Start a new record: code never promotes it; a person decides.
+    if (l.lesson.importedFrom !== null) return "listed, carried over: not promoted automatically";
     return l.briefsFrom
       ? `listed, enters briefs ${new Date(l.briefsFrom).toLocaleString()}`
       : "listed";
@@ -188,6 +190,14 @@ export function LearningSection({ projectId }: { projectId: string }) {
                   </Button>
                 </>
               )}
+              <details className="w-full" data-testid="proposal-text">
+                <summary className="cursor-pointer text-muted-foreground text-xs">
+                  {p.state === "filed" ? "Issue text" : "Issue text File issue would open"}
+                </summary>
+                <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border p-2 text-xs">
+                  {p.text}
+                </pre>
+              </details>
             </li>
           ))}
         </ul>

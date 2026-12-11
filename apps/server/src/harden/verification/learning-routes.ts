@@ -1,4 +1,6 @@
 import {
+  type GithubIssue,
+  type GithubPr,
   VerificationLessonAction,
   VerificationProposalAction,
   VerificationProposalActionBody,
@@ -8,7 +10,6 @@ import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { badRequest, errorMessage, forbidden } from "../../services/errors";
-import type { FactoryContext } from "../../services/factory/context";
 import { forgetLesson } from "../../services/factory/lessons";
 import { setVerificationLessonSource } from "./brief-lessons";
 import { LearningService } from "./learning";
@@ -21,20 +22,41 @@ const services = new WeakMap<AppServices, LearningService>();
 const running = new WeakMap<AppServices, { stop(): void }>();
 
 /**
- * The merged pull request that resolved a filed proposal's issue, as the factory settles a closed
- * issue (`closed-issues.ts`): only an issue GitHub closed as completed (or without a reason) is
- * resolved by the merged pull request that names it. A "Fixes #n" merged into another branch
- * leaves the issue open, so it counts for nothing.
+ * How soon after a pull request's merge GitHub closes an issue the merge closed. GitHub does it
+ * within seconds; both times are GitHub's own.
+ */
+export const CLOSED_BY_MERGE_MS = 2 * 60_000;
+
+/** What `resolvingPr` reads of the synced GitHub data. */
+export interface ClosureReader {
+  issue(projectId: string, issue: number): GithubIssue | null;
+  /** The project's closed and merged pull requests, as synced. */
+  closedPrs(projectId: string): readonly GithubPr[];
+}
+
+/**
+ * The merged pull request that resolved a filed proposal's issue, or null while that can't be
+ * established. The issue must be closed with GitHub's reason `completed` (a closed issue without
+ * a reason stays filed), and a merged pull request that links it must have been merged at most
+ * `CLOSED_BY_MERGE_MS` before the issue closed. The synced data doesn't say which pull request
+ * closed an issue, and a link may be only a closing keyword in the body (which closes nothing
+ * when the pull request goes to another branch), so the times are the evidence: an issue a person
+ * closed later, after a pull request that named it, stays filed.
  */
 export function resolvingPr(
-  github: Pick<FactoryContext["github"], "issue" | "mergedPrClosing">,
+  github: ClosureReader,
   projectId: string,
   issue: number,
 ): number | null {
   const read = github.issue(projectId, issue);
-  if (read?.state !== "closed") return null;
-  if (read.stateReason && read.stateReason !== "completed") return null;
-  return github.mergedPrClosing(projectId, issue)?.number ?? null;
+  if (read?.state !== "closed" || read.stateReason !== "completed" || !read.closedAt) return null;
+  const closed = Date.parse(read.closedAt);
+  const pr = github.closedPrs(projectId).find((p) => {
+    if (p.state !== "merged" || !p.mergedAt || !p.linkedIssues.includes(issue)) return false;
+    const merged = Date.parse(p.mergedAt);
+    return closed >= merged && closed - merged <= CLOSED_BY_MERGE_MS;
+  });
+  return pr?.number ?? null;
 }
 
 /** The app's learning service, over the verification record (made on first use). */
@@ -57,7 +79,15 @@ export function learningOf(s: AppServices): LearningService {
       },
       createIssue: async (projectId, issue) =>
         (await ctx.github.createIssue(projectId, { ...issue, labels: [] })).number,
-      mergedPrClosing: (projectId, issue) => resolvingPr(ctx.github, projectId, issue),
+      mergedPrClosing: (projectId, issue) =>
+        resolvingPr(
+          {
+            issue: (p, n) => s.github.data.issue(p, n) ?? null,
+            closedPrs: (p) => s.github.data.prs(p, "closed", 200),
+          },
+          projectId,
+          issue,
+        ),
       log: (message) => console.warn(`[codeharden] ${message}`),
     });
     services.set(s, service);

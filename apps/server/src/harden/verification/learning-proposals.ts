@@ -60,16 +60,27 @@ const fitsArea = (area: string | null) => area === null || area.length <= AREA_M
 const inArea = (folder: string | null, area: string | null) =>
   area === null || (folder !== null && (folder === area || folder.startsWith(`${area}/`)));
 
-/** The key of a code check proposal for a cause in an area. */
+/**
+ * The key of a code check proposal for a cause in an area. An unknown area has no third part, so
+ * it can't be a folder's: git can store a folder named `*`.
+ */
 export const codeCheckKey = (cause: string, area: string | null) =>
-  `code_check:${cause}:${area ?? "*"}`;
+  area === null ? `code_check:${cause}` : `code_check:${cause}:${area}`;
+
+/**
+ * Keys recorded for the same proposal by an earlier build: an unknown area was `*`. They still
+ * block and set the cutoff, so a proposal recorded under one isn't offered again.
+ */
+const earlierKeys = (cause: string, area: string | null) =>
+  area === null ? [`code_check:${cause}:*`] : [];
 
 /** Whether a key may be proposed now, and what counts towards it: only what came after the last. */
 function keyState(
   existing: readonly VerificationProposal[],
   key: string,
+  also: readonly string[] = [],
 ): { blocked: boolean; since: number } {
-  const same = existing.filter((p) => p.key === key);
+  const same = existing.filter((p) => p.key === key || also.includes(p.key));
   const blocked = same.some((p) => p.state === "open" || p.state === "filed");
   const since = Math.max(0, ...same.map((p) => Date.parse(p.createdAt)));
   return { blocked, since };
@@ -94,7 +105,8 @@ export function codeCheckProposals(
   }
   const out: ProposalDraft[] = [];
   for (const [key, all] of groups) {
-    const { blocked, since } = keyState(existing, key);
+    const head = all[0] as FailureOccurrence;
+    const { blocked, since } = keyState(existing, key, earlierKeys(head.cause, head.area));
     if (blocked) continue;
     const list = all.filter((f) => Date.parse(f.at) > since);
     // One per run: a run whose check and finding both had the cause is one occurrence.
@@ -128,18 +140,18 @@ export function retiredLessonProposal(
   failures: readonly FailureOccurrence[],
   fixes: readonly Correction[],
   existing: readonly VerificationProposal[],
+  /** The runs the effect's "after" figures counted (`lessonAfterRuns`). */
+  afterRuns: ReadonlySet<string>,
 ): ProposalDraft | null {
   // The lesson is still retired; only no check is proposed for a cause no check can prevent.
   if (lesson.cause === null || NOT_A_CHECK.has(lesson.cause) || !fitsArea(lesson.area)) return null;
   const key = `code_check:lesson:${lesson.id}`;
   if (existing.some((p) => p.key === key)) return null;
   const cause = lesson.cause;
-  // The same runs the effect measured: the lesson's cause, in its area, since it entered briefs.
+  // The runs the effect measured after it entered briefs, and in them the lesson's cause in its
+  // area: a run that started before (counted "before") isn't named, even if its check failed later.
   const list = failures.filter(
-    (f) =>
-      f.cause === cause &&
-      inArea(f.area, lesson.area) &&
-      Date.parse(f.at) >= Date.parse(effect.enteredBriefsAt),
+    (f) => afterRuns.has(f.runId) && f.cause === cause && inArea(f.area, lesson.area),
   );
   const prs = new Set(list.map((f) => f.prNumber));
   return {

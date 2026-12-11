@@ -94,6 +94,27 @@ export interface EffectRun {
   areas: readonly string[] | null;
 }
 
+/** The runs touching `area` that started in `[from, to)`. */
+function runsIn(area: string | null, runs: readonly EffectRun[], from: number, to: number) {
+  return runs.filter((r) => {
+    const t = Date.parse(r.startedAt);
+    return t >= from && t < to && touchesArea(r.areas, area);
+  });
+}
+
+/**
+ * The runs a lesson's "after" figures counted as of `now` (`lessonEffect`): the evidence a retired
+ * lesson's replacement names.
+ */
+export function lessonAfterRuns(
+  lesson: Pick<VerificationLesson, "area">,
+  enteredBriefsAt: string,
+  runs: readonly EffectRun[],
+  now: number,
+): Set<string> {
+  return new Set(runsIn(lesson.area, runs, Date.parse(enteredBriefsAt), now + 1).map((r) => r.id));
+}
+
 /**
  * A lesson's figures over `[from, to)`: the runs touching its area that started then, and how
  * many of them failed with its cause (a run counts once, however many of its checks or findings
@@ -107,10 +128,7 @@ export function lessonFigures(
   from: number,
   to: number,
 ): VerificationLessonFigures {
-  const inWindow = runs.filter((r) => {
-    const t = Date.parse(r.startedAt);
-    return t >= from && t < to && touchesArea(r.areas, area);
-  });
+  const inWindow = runsIn(area, runs, from, to);
   const failures = inWindow.filter((r) => causesOfRun.get(r.id)?.has(cause)).length;
   return {
     runs: inWindow.length,
@@ -126,9 +144,12 @@ export function lessonVerdict(
 ): VerificationLessonVerdict {
   if (before.failures < LESSON_MIN_BEFORE_FAILURES) return "not_measurable";
   if (after.runs < LESSON_MIN_AFTER_RUNS) return "too_early";
-  const b = before.per10 ?? 0;
-  const a = after.per10 ?? 0;
-  return a >= LESSON_NO_EFFECT_RATIO * b ? "no_effect" : "reduces";
+  // after/afterRuns ≥ ratio × before/beforeRuns, in whole numbers so the threshold itself is
+  // exact (floating point puts 8 in 12 after 5 in 6 just under 80%).
+  const percent = Math.round(LESSON_NO_EFFECT_RATIO * 100);
+  return 100 * after.failures * before.runs >= percent * before.failures * after.runs
+    ? "no_effect"
+    : "reduces";
 }
 
 /**
@@ -175,7 +196,7 @@ export function reducedForDays(
   days: number,
 ): boolean {
   if (now - Date.parse(enteredBriefsAt) < days * DAY_MS) return false;
-  for (let k = 0; k <= days; k++) {
+  for (let k = 0; k < days; k++) {
     const effect = lessonEffect(lesson, enteredBriefsAt, runs, causesOfRun, now - k * DAY_MS);
     if (effect?.verdict !== "reduces") return false;
   }

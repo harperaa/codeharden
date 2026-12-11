@@ -76,6 +76,7 @@ export function readFacts(
   const records = db.records({
     projectId,
     kinds: [
+      "finding.recorded",
       "fix.started",
       "fix.finished",
       "finding.changed",
@@ -91,13 +92,20 @@ export function readFacts(
   const process: VerificationProcessEvent[] = [];
   const enteredAt = new Map<string, string>();
   const addressedAt = new Map<string, string>();
+  const findingState = new Map<string, VerificationFinding["state"]>();
   for (const r of records) {
     switch (r.kind) {
-      case "finding.changed":
-        if (r.payload.state === "addressed" && !addressedAt.has(r.payload.id)) {
-          addressedAt.set(r.payload.id, r.at);
+      case "finding.recorded":
+      case "finding.changed": {
+        // The latest move into addressed: a reopened alert fixed again is dated by the second
+        // fix; a change that leaves it addressed keeps the date.
+        const id = r.payload.id;
+        if (r.kind === "finding.changed" && r.payload.state === "addressed") {
+          if (findingState.get(id) !== "addressed") addressedAt.set(id, r.at);
         }
+        findingState.set(id, r.payload.state);
         break;
+      }
       case "fix.started":
       case "fix.finished":
         fixes.set(r.payload.id, r.payload);
