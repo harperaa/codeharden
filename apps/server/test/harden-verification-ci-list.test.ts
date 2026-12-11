@@ -152,4 +152,26 @@ describe("ciChecksFromRequired", () => {
     ).toEqual({ names: ["CI result"], appIds: { "CI result": 15368 } });
     expect(ciChecksFromRequired([])).toBeNull();
   });
+
+  it("never lists verification's own status, and falls back when it was the only one", async () => {
+    const own = { context: "CodeHarden verification", appId: null };
+    expect(ciChecksFromRequired([own, { context: "CI result", appId: 15368 }])?.names).toEqual([
+      "CI result",
+    ]);
+    expect(ciChecksFromRequired([own])).toBeNull();
+    const next = await deriveCiChecks(null, {
+      required: required(own),
+      merged: async () => merged,
+    });
+    expect(next).toMatchObject({ names: ["CI result", "Test (1/3)"], source: "merged_prs" });
+  });
+
+  it("keeps an app for a check named like an object property", () => {
+    expect(
+      ciChecksFromRequired([
+        { context: "constructor", appId: 15368 },
+        { context: "toString", appId: null },
+      ])?.appIds,
+    ).toEqual({ constructor: 15368 });
+  });
 });

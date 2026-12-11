@@ -98,15 +98,22 @@ function pending(i: HeadChecks): boolean {
  */
 function publisherOf(i: CiInput, name: string): (r: HeadCheckRun) => boolean {
   if (i.listedSource === "merged_prs") return (r) => r.app === "github-actions";
-  const appId = i.listedSource === "branch_protection" ? i.listedAppIds?.[name] : undefined;
+  const appId = boundApp(i, name);
   if (appId !== undefined) return (r) => r.appId === appId;
   return () => true;
+}
+
+/** The app a `branch_protection` name is bound to; own keys only (`constructor` is a name). */
+function boundApp(i: CiInput, name: string): number | undefined {
+  const ids = i.listedAppIds;
+  if (i.listedSource !== "branch_protection" || !ids || !Object.hasOwn(ids, name)) return undefined;
+  return ids[name];
 }
 
 /** Whether a commit status of the listed name may stand for it (see `publisherOf`). */
 function statusesCount(i: CiInput, name: string): boolean {
   if (i.listedSource === "merged_prs") return false;
-  return !(i.listedSource === "branch_protection" && i.listedAppIds?.[name] !== undefined);
+  return boundApp(i, name) === undefined;
 }
 
 /**

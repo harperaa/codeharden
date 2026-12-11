@@ -1,5 +1,5 @@
 import type { VerificationCiChecks } from "@codeden/contracts";
-import { ciNamesFromMerged, type HeadChecks } from "./ci";
+import { ciNamesFromMerged, type HeadChecks, VERIFICATION_STATUS_CONTEXT } from "./ci";
 
 /**
  * How a project's CI check list is filled by code (`docs/codeharden-verification-design.md`
@@ -19,18 +19,22 @@ export interface RequiredCheck {
 /** How often a list code filled is read again from GitHub, per project. */
 export const CI_LIST_REFILL_MS = 60 * 60_000;
 
-/** The list from the required checks, in order, once each; null when none are required. */
+/**
+ * The list from the required checks, in order, once each; null when none are required.
+ * Verification's own status is never listed: it would wait on the status verification posts.
+ */
 export function ciChecksFromRequired(
   required: readonly RequiredCheck[],
 ): Pick<VerificationCiChecks, "names" | "appIds"> | null {
   const names: string[] = [];
-  const appIds: Record<string, number> = {};
+  // No prototype: a check named `constructor` or `__proto__` is a plain key.
+  const appIds: Record<string, number> = Object.create(null);
   for (const check of required) {
     const name = check.context.trim();
-    if (!name || name.length > 200) continue;
+    if (!name || name.length > 200 || name === VERIFICATION_STATUS_CONTEXT) continue;
     if (!names.includes(name)) names.push(name);
     // Required with an app by one rule and with any source by another: the app one holds too.
-    if (check.appId !== null && check.appId > 0 && appIds[name] === undefined) {
+    if (check.appId !== null && check.appId > 0 && !Object.hasOwn(appIds, name)) {
       appIds[name] = check.appId;
     }
   }

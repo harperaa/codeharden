@@ -175,9 +175,12 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         );
       },
       mergedHeads: async (projectId, limit) => {
+        // Only merges into the default branch: one into another branch could drop a check from
+        // the intersection that every default-branch merge ran.
+        const { defaultBranch } = repo(projectId);
         const merged = s.github.data
           .prs(projectId, "closed", 50)
-          .filter((p) => p.state === "merged" && p.headSha)
+          .filter((p) => p.state === "merged" && p.headSha && p.baseBranch === defaultBranch)
           .slice(0, limit);
         return Promise.all(merged.map((p) => headChecks(projectId, p.headSha as string)));
       },

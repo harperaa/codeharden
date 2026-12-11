@@ -341,6 +341,20 @@ describe("computeCi", () => {
     expect(
       computeCi({ ...fromProtection, runs: [ours, unlisted], statuses: [external] }).state,
     ).toBe("failure");
+    // A name that is also an object property is only bound when the list binds it.
+    const propertyNames = {
+      ...base,
+      listed: ["constructor"],
+      listedSource: "branch_protection" as const,
+      listedAppIds: {},
+    };
+    expect(
+      computeCi({
+        ...propertyNames,
+        runs: [],
+        statuses: [{ context: "constructor", state: "success" }],
+      }).state,
+    ).toBe("success");
     // Listed and not reported still waits, then goes to a person after the grace.
     expect(
       computeCi({ ...fromProtection, runs: [ours], statuses: [], nowMs: 400_000 }).person,
