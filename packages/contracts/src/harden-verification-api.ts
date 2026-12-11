@@ -12,6 +12,8 @@ import {
   VerificationRun,
 } from "./harden-verification";
 
+export * from "./harden-verification-learning";
+
 /**
  * Verification settings, measures, the record file's state and the Verification page
  * (`docs/codeharden-verification-design.md` §3.3, §3.5, §4, §6). The runner's test-job protocol
@@ -156,6 +158,8 @@ export type VerificationReviewSubmission = z.infer<typeof VerificationReviewSubm
 export const VerificationStartNewResult = z.object({
   movedTo: z.string().nullable(),
   importedLessons: z.int().nonnegative(),
+  /** Open and filed proposals carried over (phase 5); 0 from a server before it. */
+  importedProposals: z.int().nonnegative().default(0),
   /** Why nothing could be imported from the old file; null when it was read. */
   importProblem: z.string().nullable(),
 });

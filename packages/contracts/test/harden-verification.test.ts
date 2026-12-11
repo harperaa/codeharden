@@ -44,6 +44,7 @@ const run: VerificationRun = {
   cause: null,
   requestedBy: { kind: "pm", sessionId: "pm-1" },
   changeClass: "small",
+  areas: ["apps/server/src"],
   reviewerUsed: { provider: "codex", model: null, effort: null },
   outside: true,
   outsideUnread: [],
