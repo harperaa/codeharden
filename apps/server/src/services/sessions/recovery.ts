@@ -1,4 +1,5 @@
 import type { ProviderInfo, Session } from "@codeden/contracts";
+import { hardenContinueMessage } from "../../harden/sandboxes/hooks";
 import { errorMessage } from "../errors";
 import { type RunnerDeps, type RunnerPort, runnerForSession } from "../runner-port";
 import { lastCompaction } from "./compact";
@@ -174,7 +175,8 @@ export class SessionRecovery {
     }
     try {
       this.deps.log?.(`recovery: resuming session ${session.id}`);
-      await this.deps.sessions.continueAfterRestart(session.id, RESTART_CONTINUE_MESSAGE);
+      const message = hardenContinueMessage(this.deps.repo, session.id) ?? RESTART_CONTINUE_MESSAGE;
+      await this.deps.sessions.continueAfterRestart(session.id, message);
     } catch (error) {
       // A turn is running: the session came back by another path, so there is nothing to resume.
       if (isTurnRunningError(error)) {

@@ -1,11 +1,13 @@
 import {
   CODEDEN_VERSION,
+  HARDEN_PRODUCT_NAME,
   HealthResponse,
   ReleaseNotes,
   type UpdateInstallRequest,
   UpdateStatus,
 } from "@codeden/contracts";
 import type { Fetcher } from "./http";
+import { hardenMockReleaseNotes } from "./mock/harden-release-notes";
 
 /** One-click self-update (§16): install, restart, roll back, release notes. */
 export interface UpdatesApi {
@@ -45,16 +47,14 @@ export function httpUpdatesApi(http: Fetcher, origin: string): UpdatesApi {
 /** The mock client is always up to date and running from source. */
 export function mockUpdatesApi(): UpdatesApi {
   const unavailable = () =>
-    Promise.reject(new Error("You're running CodeDen from source: pull and rebuild to update."));
+    Promise.reject(
+      new Error(`You're running ${HARDEN_PRODUCT_NAME} from source: pull and rebuild to update.`),
+    );
   return {
     install: unavailable,
     restart: unavailable,
     rollback: unavailable,
-    notes: async (version) => ({
-      version,
-      body: `### What's new in ${version}\n\n- Mock release notes.`,
-      url: `https://github.com/leonvanzyl/codeden/releases/tag/v${version}`,
-    }),
+    notes: async (version) => hardenMockReleaseNotes(version),
     serverVersion: async () => CODEDEN_VERSION,
   };
 }

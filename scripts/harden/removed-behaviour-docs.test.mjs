@@ -1,0 +1,345 @@
+// Docs and comments must not describe behaviour that was removed ("When behaviour is removed" in
+// AGENTS.md). REMOVED below lists what CodeHarden once did and no longer does, with the phrases
+// that described it and what replaced it. The test reads the tracked docs and the fork's
+// comments as text (no network, nothing run) and fails on a line that still describes one of
+// them, outside ALLOWED.
+//
+// When a pull request removes behaviour, it adds an entry here in the same pull request. Keep a
+// phrase to the wording that really described the removed behaviour: live features with similar
+// words (the factory's auto-merge, "the Release workflow stays disabled") must not match.
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+
+/** Behaviour that was removed: the phrases that described it and what replaced it. */
+const REMOVED = [
+  {
+    id: "sync-auto-merge",
+    what: 'the "Upstream sync merge" workflow merges an approved sync by itself',
+    replacedBy:
+      'the owner decides in CodeHarden, and a session merges on that yes with `scripts/harden/sync-merge.sh merge` (docs/codeharden-sync-cooldown.md, "The owner\'s decision")',
+    phrases: [
+      /(?<!\b(?:no|never) (?:sync |daily )?)\b(?:sync |daily )?workflow (?:may |will |then )?merges? (?:it|the sync|a sync|the pull request|approved|sync pull requests)\b/i,
+      /\bmerged (?:at|on|in) the (?:sync workflow's |workflow's )?next (?:daily )?run\b/i,
+      /\bmerges? it on (?:its|the) next (?:daily )?run\b/i,
+      /\bmerged by the (?:sync )?workflow\b/i,
+      /\bthe merge job\b/i,
+      /\|\s*The automatic merge\s*\|/i,
+      /\bonce approved, merged\b/i,
+      /\bworkflow, after it merges a sync\b/i,
+    ],
+  },
+  {
+    id: "wait-after-approval",
+    what: "a second 48-hour wait after `sync-approved` before the merge",
+    replacedBy:
+      "one 48-hour quarantine before a sync is made (`scripts/harden/upstream-eligible.sh`, `QUARANTINE_HOURS` in `scripts/harden/sync-cooldown.sh`); nothing waits after the approval",
+    phrases: [
+      /\b48 hours after (?:it is |it was |the |its )?approv/i,
+      /\bapproved and then waited\b/i,
+      /\bcooling down until\b/i,
+      /\bstatus "Sync cooldown"/i,
+      /\btwo waits\b/i,
+    ],
+  },
+  {
+    id: "workflow-release-after-sync",
+    what: "a workflow cuts a release after it merges a sync",
+    replacedBy:
+      'a maintainer, or an agent the owner asked, runs `scripts/harden/release.sh` after the merge; no workflow releases (AGENTS.md "Releasing", docs/codeharden-npm-release.md)',
+    phrases: [
+      /\brelease job\b/i,
+      /\bafter (?:the workflow|it) merges a sync,? it (?:makes|cuts|tags) a release\b/i,
+      /\bright after the merge, in the same run\b/i,
+      /\bsync workflow (?:releases|cuts a release|makes a release|tags a release)\b/i,
+    ],
+  },
+  {
+    id: "release-yml-path",
+    what: "upstream's Release workflow (`.github/workflows/release.yml`) as CodeHarden's release path",
+    replacedBy:
+      '`scripts/harden/release.sh` for the release, `scripts/harden/publish.sh` for npm and the "Desktop installers" workflow (`harden-desktop.yml`) for the installers; release.yml stays disabled (AGENTS.md "Releasing")',
+    phrases: [
+      /\brelease\.yml\b[^.\n]{0,40}\b(?:publishes|releases|tags|cuts)\b/i,
+      /\bRelease workflow (?:publishes|releases|cuts|makes|tags) (?:CodeHarden|the release|a release|this fork)/i,
+      /\btag (?:triggers|starts|runs) (?:the |upstream's )?Release workflow\b/i,
+      /\bto (?:release|publish)\b[^.\n]{0,30}\b(?:dispatch|run|enable) (?:the |upstream's )?Release workflow\b/i,
+    ],
+  },
+  {
+    id: "ci-single-job",
+    what: 'CI as one job, "Build, test and install", and the sync reviews\' `tests: ran success`',
+    replacedBy:
+      'parallel jobs in `.github/workflows/ci.yml`: "Typecheck and lint", the test shards "Test (1/3)" to "Test (3/3)", "Build and install", then "CI result"; `sync-review.sh facts` says `tests: passed` when every shard ran its test step and passed',
+    phrases: [
+      /\bBuild, test and install\b/,
+      /\bran success\b/,
+      /\bone (?:build-and-test|Linux) job\b/i,
+    ],
+  },
+  {
+    id: "verification-ci-list-once",
+    what: "verification's CI check list filled once, with every GitHub Actions check any recently merged pull request reported",
+    replacedBy:
+      "the default branch's required status checks, else the checks that reported on every recently merged pull request, filled again while code's (docs/codeharden-verification-design.md §3.2, \"How the list is filled\")",
+    phrases: [
+      /\bfilled once from (?:the GitHub Actions checks of )?(?:recently )?merged pull requests\b/i,
+      /\bfills the list once\b/i,
+      /\bfilled by code once from merged pull requests\b/i,
+    ],
+  },
+  {
+    id: "verification-review-not-reused",
+    what: "verification's late-alert run reviewing the head again, and the reviewer's verdict kept only in memory until its run ends",
+    replacedBy:
+      'stored verdicts (`review.recorded`) reused when what they judged didn\'t change, delta reviews of new commits, and a stored verdict used after a restart (docs/codeharden-verification-mode.md, "Reruns: what a new run reuses")',
+    phrases: [
+      /\breusing results (?:comes|come) later\b/i,
+      /\bverdict is held in memory\b/i,
+      /\balert run (?:still )?runs the review\b/i,
+      /\balert run runs every check again\b/i,
+    ],
+  },
+];
+
+/**
+ * Lines that match a phrase but don't describe the removed behaviour as current: history,
+ * upstream's own docs about upstream. `file` is the exact path, `pattern` matches the line,
+ * `reason` is what a reviewer judges. An entry that excuses nothing fails as stale.
+ */
+const ALLOWED = [
+  {
+    id: "wait-after-approval",
+    file: "docs/codeharden-sync-cooldown.md",
+    pattern: /\(There used to be a second 48 hours after the approval, called the cooldown/,
+    reason: "history: says the second wait (and the automatic merge after it) existed and is gone",
+  },
+  {
+    id: "ci-single-job",
+    file: "docs/DESIGN.md",
+    pattern: /"CI on main is red \(Build, test and install on abc1234\)/,
+    reason:
+      "upstream's design doc: an example of the factory's status text naming a check, about any project's CI, not a description of CodeHarden's ci.yml",
+  },
+];
+
+/** Tracked files whose text, or whose comments, are scanned. */
+const FULL_TEXT = [
+  /^docs\/.+\.md$/,
+  /^README\.md$/,
+  /^AGENTS\.md$/,
+  /^apps\/server\/templates\/harden-sync\//,
+];
+/** The fork's scripts (shell, JS/TS, and extensionless ones such as the hook) and contracts. */
+const COMMENTS_ONLY = [
+  /^scripts\/harden\/(?:[^/]+\/)*(?:[^/]+\.(?:sh|[cm]?[jt]s)|[^/.]+)$/,
+  /^packages\/contracts\/src\/harden-[^/]+\.ts$/,
+];
+/** Tests and their fixtures spell the phrases on purpose. */
+const SKIPPED = [/\.test\.[cm]?[jt]s$/, /(?:^|\/)test-support\//, /\.(?:svg|png|ico|icns)$/];
+
+function scanMode(file) {
+  if (SKIPPED.some((p) => p.test(file))) return null;
+  if (FULL_TEXT.some((p) => p.test(file))) return "text";
+  if (COMMENTS_ONLY.some((p) => p.test(file))) return "comments";
+  return null;
+}
+
+/** The comment part of one line ("" when it has none). Line-based, good enough for prose. */
+function commentOf(file, line, text) {
+  const shell = /\.(?:sh|ya?ml)$/.test(file) || text.startsWith("#!");
+  const trimmed = line.trim();
+  if (shell) {
+    if (trimmed.startsWith("#!")) return "";
+    if (trimmed.startsWith("#")) return trimmed;
+    const at = line.indexOf(" # ");
+    return at === -1 ? "" : line.slice(at + 3);
+  }
+  if (/^(?:\/\/|\/\*|\*)/.test(trimmed)) return trimmed;
+  const at = line.indexOf(" // ");
+  return at === -1 ? "" : line.slice(at + 4);
+}
+
+/** Every line of `text` that describes removed behaviour: `{ file, line, entry, text }`. */
+function scan(file, text, mode = scanMode(file)) {
+  if (!mode) return [];
+  const hits = [];
+  text.split("\n").forEach((raw, index) => {
+    const line = mode === "text" ? raw : commentOf(file, raw, text);
+    if (!line) return;
+    for (const entry of REMOVED) {
+      if (entry.phrases.some((p) => p.test(line))) {
+        hits.push({ file, line: index + 1, entry, text: raw.trim() });
+      }
+    }
+  });
+  return hits;
+}
+
+/** Splits hits into those ALLOWED excuses and the rest; marks the entries used. */
+function filterAllowed(hits, allowed = ALLOWED, used = new Set()) {
+  return hits.filter((hit) => {
+    const entry = allowed.find(
+      (a) => a.id === hit.entry.id && a.file === hit.file && a.pattern.test(hit.text),
+    );
+    if (entry) used.add(entry);
+    return !entry;
+  });
+}
+
+function describeHit(hit) {
+  return `${hit.file}:${hit.line}: describes removed behaviour "${hit.entry.what}" (${hit.entry.id}); now: ${hit.entry.replacedBy}`;
+}
+
+function trackedFiles() {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  );
+  const result = spawnSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8", env });
+  if (result.status !== 0) throw new Error(`git ls-files failed: ${result.stderr}`);
+  return result.stdout.split("\0").filter(Boolean);
+}
+
+describe("docs and comments don't describe removed behaviour", () => {
+  it("no scanned line describes removed behaviour outside the allowed list", () => {
+    const files = trackedFiles().filter((file) => scanMode(file));
+    expect(files).toContain("AGENTS.md");
+    expect(files).toContain("docs/codeharden-sync-cooldown.md");
+    expect(files).toContain("scripts/harden/sync-merge.sh");
+    const used = new Set();
+    const hits = [];
+    for (const file of files) {
+      let text;
+      try {
+        text = readFileSync(`${ROOT}/${file}`, "utf8");
+      } catch {
+        continue; // deleted in the working tree but still in the index
+      }
+      hits.push(...filterAllowed(scan(file, text), ALLOWED, used));
+    }
+    const message = hits.map(describeHit).join("\n");
+    expect(
+      message,
+      "Rewrite these lines to say what happens now, or, if a line is history, add an ALLOWED entry with its reason.",
+    ).toBe("");
+    const stale = ALLOWED.filter((entry) => !used.has(entry));
+    expect(
+      stale.map((e) => `${e.file}: ${e.pattern}`),
+      "These ALLOWED entries excuse nothing any more: remove them.",
+    ).toEqual([]);
+  });
+
+  it("every entry says what was removed and what replaced it; every allow has a reason", () => {
+    const ids = REMOVED.map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const entry of REMOVED) {
+      expect(entry.what.length, entry.id).toBeGreaterThan(10);
+      expect(entry.replacedBy.length, entry.id).toBeGreaterThan(10);
+      expect(entry.phrases.length, entry.id).toBeGreaterThan(0);
+    }
+    for (const allow of ALLOWED) {
+      expect(ids, `${allow.file}: unknown id`).toContain(allow.id);
+      expect(allow.reason.trim().length, allow.file).toBeGreaterThan(10);
+    }
+  });
+
+  it("flags the wording that described the removed behaviour, with file, line and pointer", () => {
+    const samples = {
+      "sync-auto-merge": [
+        "Review it, then label it: `sync-approved` (the workflow merges it on its next daily run, if its checks pass).",
+        "then reviewed twice for security and function and, once approved, merged at the next daily run.",
+        "| The automatic merge | The merge job asks the rule. |",
+        'The "Upstream sync merge" workflow, after it merges a sync pull request, and a maintainer.',
+        "a sync that changes one is not merged by the workflow.",
+      ],
+      "wait-after-approval": [
+        "reviewed, and merged 48 hours after approval.",
+        "Upstream changes reach users only after they were approved and then waited 48 hours.",
+        'pending with the time it ends ("Cooling down until 2026-01-07 14:55 UTC")',
+        "So there are two waits, 48 hours before a sync and 48 hours after.",
+      ],
+      "workflow-release-after-sync": [
+        "After the workflow merges a sync it makes a release on `harden`.",
+        "| It is released | right after the merge, in the same run |",
+        "The sync workflow's release job runs the same script.",
+      ],
+      "release-yml-path": [
+        "Pushing the tag triggers the Release workflow, which publishes to npm.",
+        "`.github/workflows/release.yml` publishes the package.",
+        "To release, dispatch the Release workflow from the Actions tab.",
+      ],
+    };
+    for (const [id, lines] of Object.entries(samples)) {
+      for (const line of lines) {
+        const hits = scan("docs/example.md", `Intro.\n${line}\n`);
+        expect(
+          hits.map((h) => h.entry.id),
+          line,
+        ).toContain(id);
+        const hit = hits.find((h) => h.entry.id === id);
+        expect(hit.line).toBe(2);
+        expect(describeHit(hit)).toMatch(/^docs\/example\.md:2: describes removed behaviour/);
+        expect(describeHit(hit)).toContain(`"${hit.entry.what}"`);
+        expect(describeHit(hit)).toContain(`now: ${hit.entry.replacedBy}`);
+        expect(describeHit(hit)).not.toContain("\n");
+      }
+    }
+  });
+
+  it("leaves live features and today's wording alone", () => {
+    const fine = [
+      "With **auto-merge** on, trusted work joins the merge queue and CodeDen squash-merges it.",
+      "After an automatic merge the factory watches CI on the default branch for up to 120 minutes.",
+      "Upstream's Release workflow (`.github/workflows/release.yml`) is disabled here and stays disabled.",
+      "The Release workflow stays disabled: it reacts to every `v*.*.*` tag and publishes to npm.",
+      "`sync-approved` is the second review's verdict, and nothing merges it by itself.",
+      "No sync is merged by itself. The second review approves.",
+      "No workflow runs it, and no workflow merges a sync: a maintainer runs it.",
+      'the "Upstream sync merge" workflow merges nothing and cuts no tag.',
+      "There is one wait, the 48 hours before a sync.",
+    ];
+    for (const line of fine) expect(scan("docs/example.md", line), line).toEqual([]);
+  });
+
+  it("scans the docs and the fork's comments, not code, tests or the changelog", () => {
+    expect(scanMode("docs/codeharden-sync-cooldown.md")).toBe("text");
+    expect(scanMode("README.md")).toBe("text");
+    expect(scanMode("AGENTS.md")).toBe("text");
+    expect(scanMode("apps/server/templates/harden-sync/upstream-sync-review.md")).toBe("text");
+    expect(scanMode("scripts/harden/sync-merge.sh")).toBe("comments");
+    expect(scanMode("scripts/harden/hooks/pre-push")).toBe("comments");
+    expect(scanMode("packages/contracts/src/harden-channel.ts")).toBe("comments");
+    expect(scanMode("scripts/harden/sync-merge.test.mjs")).toBeNull();
+    expect(scanMode("scripts/harden/test-support/stub-gh-cooldown.sh")).toBeNull();
+    expect(scanMode("CODEHARDEN-CHANGELOG.md")).toBeNull();
+    expect(scanMode("scripts/harden/brand/README.md")).toBeNull();
+    expect(scanMode("scripts/harden/brand/mark.svg")).toBeNull();
+    expect(scanMode("scripts/harden/dashboard-preview/server.ts")).toBe("comments");
+    expect(scanMode("apps/server/src/server.ts")).toBeNull();
+
+    const sh =
+      "#!/usr/bin/env bash\n# The workflow merges it on its next run.\necho 'the merge job'\n";
+    expect(scan("scripts/harden/x.sh", sh).map((h) => h.line)).toEqual([2]);
+    const ts = 'const a = "the release job";\n// The sync workflow releases after the merge.\n';
+    expect(scan("packages/contracts/src/harden-x.ts", ts).map((h) => h.line)).toEqual([2]);
+  });
+
+  it("an allow entry excuses only its own file and line, and reports when it was used", () => {
+    const allow = [
+      { id: "wait-after-approval", file: "docs/a.md", pattern: /^History:/, reason: "history" },
+    ];
+    const line = "History: there were two waits.";
+    const used = new Set();
+    expect(filterAllowed(scan("docs/a.md", line), allow, used)).toEqual([]);
+    expect(used.size).toBe(1);
+    const unused = new Set();
+    expect(filterAllowed(scan("docs/b.md", line), allow, unused)).toHaveLength(1);
+    expect(
+      filterAllowed(scan("docs/a.md", "Now there are two waits."), allow, unused),
+    ).toHaveLength(1);
+    expect(unused.size).toBe(0);
+  });
+});

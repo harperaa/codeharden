@@ -1,6 +1,7 @@
 import {
   type ActivitySummary,
   CODEDEN_VERSION,
+  HARDEN_VERSION,
   type HealthResponse,
   type InboxItem,
   type Session,
@@ -8,11 +9,16 @@ import {
   type SettingsPatch,
   type Snapshot,
   summarizeActivity,
+  UPSTREAM_VERSION,
 } from "@codeden/contracts";
 import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { rowToAutomation } from "../db/rows";
 import { automations, inboxItems, sessions } from "../db/schema";
+import { hardenDashboardRoutes } from "../harden/dashboard/routes";
+import { hardenProdPreviewRoutes } from "../harden/prod-preview/routes";
+import { hardenSandboxRoutes } from "../harden/sandboxes/routes";
+import { hardenStoppedSandboxGuard } from "../harden/sandboxes/stopped-guard";
 import type { AppServices } from "../services/container";
 import { badRequest } from "../services/errors";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
@@ -20,6 +26,7 @@ import { sessionSnapshot } from "../services/sessions/snapshot";
 import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
 import { automationRoutes, projectAutomationRoutes } from "./automations";
 import { browserRoutes, sessionBrowserRoutes } from "./browser";
+import { devPreviewRoutes } from "./dev-preview";
 import { executionRoutes } from "./execution";
 import { factoryRoutes, projectFactoryRoutes } from "./factory";
 import { githubRoutes, projectGithubRoutes, prRoutes, sessionGithubRoutes } from "./github";
@@ -30,6 +37,7 @@ import { conflictRoutes, orchestrationRoutes } from "./orchestration";
 import { projectRoutes } from "./projects";
 import { remoteImageRoutes } from "./remote-image";
 import { searchRoutes } from "./search";
+import { secureFoundationRoutes } from "./secure-foundation";
 import { sessionFileRoutes } from "./session-files";
 import { sessionRoutes } from "./sessions";
 import { artifactRoutes, fileRoutes, providerRoutes, secretRoutes, setupRoutes } from "./system";
@@ -67,6 +75,8 @@ export function createApi(ctx: ApiContext) {
           ok: true,
           name: "codeden",
           version: CODEDEN_VERSION,
+          hardenVersion: HARDEN_VERSION,
+          upstreamVersion: UPSTREAM_VERSION,
           uptimeSec: (Date.now() - ctx.startedAt) / 1000,
         };
         return c.json(body);
@@ -78,12 +88,18 @@ export function createApi(ctx: ApiContext) {
         c.json(sessionSnapshot(s, c.req.param("id"), c.req.valid("query"))),
       )
       .route("/projects", projectRoutes(s))
+      .route("/secure-foundation", secureFoundationRoutes(s))
+      .route("/dev-preview", devPreviewRoutes(s))
+      .route("/harden/sandboxes", hardenSandboxRoutes(s))
+      .route("/harden/dashboard", hardenDashboardRoutes(s))
+      .route("/harden/prod-preview", hardenProdPreviewRoutes(s))
       .route("/execution", executionRoutes(s))
       .route("/projects", projectGithubRoutes(s))
       .route("/projects", projectFactoryRoutes(s))
       .route("/factory", factoryRoutes(s))
       .route("/prs", prRoutes(s))
       .route("/github", githubRoutes(s))
+      .use("/sessions/:id/*", hardenStoppedSandboxGuard(s))
       .route("/sessions", sessionGithubRoutes(s))
       .route("/sessions", sessionRoutes(s, ctx.network.token))
       .route("/sessions", workbenchRoutes(s))
@@ -151,6 +167,8 @@ function buildSnapshot(ctx: ApiContext): Snapshot {
   return {
     seq,
     serverVersion: CODEDEN_VERSION,
+    hardenVersion: HARDEN_VERSION,
+    upstreamVersion: UPSTREAM_VERSION,
     generatedAt: new Date().toISOString(),
     settings: s.settings.get(),
     projects: s.projects.list(),

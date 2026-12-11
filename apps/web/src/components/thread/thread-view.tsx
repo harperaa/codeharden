@@ -2,6 +2,8 @@ import { Sparkles } from "lucide-react";
 import { useMemo } from "react";
 import { EmptyState } from "@/components/common/bits";
 import { SessionComposer } from "@/components/composer/composer";
+import { DevPreviewBar } from "@/components/harden/dev-preview/bar";
+import { HardenComposerLock } from "@/components/harden/sandboxes/composer-lock";
 import { ArchivedRoleNotice, isArchivedRole } from "@/components/orchestration/start-fresh";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -98,6 +100,7 @@ export function ThreadView({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ThreadHeader session={session} running={running} />
+      <DevPreviewBar session={session} />
       <McpNotice session={session} />
       {error ? (
         <EmptyState icon={<Sparkles />} title="Couldn't load this session" className="flex-1">
@@ -128,7 +131,9 @@ export function ThreadView({
           {/* Shown while a turn runs too: a suggestion can be queued behind it (§7.5). */}
           {!archived && <FollowupChips session={session} followups={followups} />}
           <QueuedMessages session={session} running={running} />
-          <SessionComposer session={session} running={running} checking={checking} />
+          <HardenComposerLock session={session}>
+            <SessionComposer session={session} running={running} checking={checking} />
+          </HardenComposerLock>
         </>
       )}
     </div>

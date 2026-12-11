@@ -37,6 +37,10 @@ const server = await startServer({
   builtinProviders: values.builtin,
   waitForRunner: true,
   userHome: values["user-home"],
+  // Secrets in memory, never the OS keychain: the run must not read or write the real
+  // keychain, and on a Linux machine without a Secret Service (a CI runner has no D-Bus
+  // session) the keychain module's constructor spins on the main thread forever.
+  secrets: "memory",
   ...(values["no-path-refresh"] ? { refreshPath: async () => undefined } : {}),
   log: (m) => console.log(`[codeden] ${m}`),
 });

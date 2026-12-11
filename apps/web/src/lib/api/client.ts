@@ -67,6 +67,7 @@ import type {
   UserInputInit,
 } from "@codeden/contracts";
 import type { AutomationsApi } from "./automations-api";
+import type { DevPreviewApi } from "./dev-preview-api";
 import type { FactoryApi } from "./factory-api";
 import type {
   AgentConfigApi,
@@ -77,8 +78,12 @@ import type {
   SecretsApi,
   VoiceApi,
 } from "./feature-apis";
+import type { DashboardApi } from "./harden-dashboard-api";
+import type { ProdPreviewApi } from "./harden-prod-preview-api";
+import type { HardenSandboxesApi } from "./harden-sandboxes-api";
 import type { AuthApi, NetworkApi } from "./network-api";
 import type { QueueApi } from "./queue-api";
+import type { SecureFoundationApi } from "./secure-foundation-api";
 import type { MentionCandidate, OpenTerminalOptions, TerminalChannel } from "./types";
 import type { UpdatesApi } from "./updates-api";
 
@@ -279,6 +284,15 @@ export interface CodeDenClient {
   getSystemUsage(): Promise<SystemUsage>;
   /** One-click self-update: install, restart, roll back, release notes (§16). */
   readonly updates: UpdatesApi;
+  /** The "Secure Foundation" add-project option. */
+  readonly secureFoundation: SecureFoundationApi;
+  readonly devPreview: DevPreviewApi;
+  /** Settings › Sandboxes (CodeHarden). */
+  readonly hardenSandboxes: HardenSandboxesApi;
+  /** The Dashboard: everything that waits on you, across projects. */
+  readonly dashboard: DashboardApi;
+  /** Prod preview: a session's worktree built and run beside the app (CodeHarden). */
+  readonly prodPreview: ProdPreviewApi;
   loginCommand(tool: LoginToolId): Promise<LoginCommandResponse>;
   /** Ask a provider for its models again (a model was released, the CLI was updated). */
   refreshModels(providerId: string): Promise<RefreshModelsResponse>;

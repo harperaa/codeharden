@@ -49,7 +49,11 @@ import {
 } from "@codeden/contracts";
 import { httpAutomationsApi } from "./automations-api";
 import type { CodeDenClient, SendMode } from "./client";
+import { httpDevPreviewApi } from "./dev-preview-api";
 import { httpFactoryApi } from "./factory-api";
+import { httpDashboardApi } from "./harden-dashboard-api";
+import { httpProdPreviewApi } from "./harden-prod-preview-api";
+import { httpHardenSandboxesApi } from "./harden-sandboxes-api";
 import { createFetcher } from "./http";
 import {
   httpAgentConfigApi,
@@ -62,6 +66,7 @@ import { httpGithubApi, httpOrchestrationApi, httpSessionConflictApi } from "./h
 import { httpAuthApi, httpNetworkApi } from "./network-api";
 import { httpQueueApi } from "./queue-api";
 import { RealtimeSocket } from "./realtime-socket";
+import { httpSecureFoundationApi } from "./secure-foundation-api";
 import { openTerminalSocket } from "./terminal-channel";
 import type { MentionCandidate } from "./types";
 import { httpUpdatesApi } from "./updates-api";
@@ -234,6 +239,11 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       get(`/updates${o?.refresh ? "?refresh=1" : ""}`, (v) => UpdateStatus.parse(v)),
     updates: httpUpdatesApi(http, origin),
     getSystemUsage: () => get("/system/usage", (v) => SystemUsage.parse(v)),
+    secureFoundation: httpSecureFoundationApi(http),
+    devPreview: httpDevPreviewApi(http),
+    hardenSandboxes: httpHardenSandboxesApi(http),
+    dashboard: httpDashboardApi(http),
+    prodPreview: httpProdPreviewApi(http),
     async completeSetup() {
       await post("/setup/complete");
     },

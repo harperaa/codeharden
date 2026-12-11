@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { AutonomyLevel, ProviderId, QuietHours, ReasoningEffort } from "./common";
+import { HardenSettings } from "./harden-decision-style";
+import { HARDEN_AUTO_SWITCH_ON_LIMIT_DEFAULT } from "./harden-defaults";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
 import { DictationEngine, WhisperModelId } from "./voice-api";
@@ -119,7 +121,7 @@ export const Settings = z.object({
        * ready provider by itself, and back once the limit has reset. Off: the turn fails as any
        * other. Agent sessions aren't moved; they wait for the reset (`sessions.autoRetry`).
        */
-      autoSwitchOnLimit: z.boolean().default(true),
+      autoSwitchOnLimit: z.boolean().default(HARDEN_AUTO_SWITCH_ON_LIMIT_DEFAULT),
       /**
        * Providers the user turned off in Settings → Providers. CodeDen leaves them out of new
        * work: the pickers, Auto, the factory, role fallbacks and the utility model never choose
@@ -293,6 +295,8 @@ export const Settings = z.object({
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
   tokenSaver: TokenSaverSettings.prefault({}),
+  /** CodeHarden's own settings (`harden-decision-style.ts`). */
+  harden: HardenSettings.prefault({}),
   /** Master switch; individual automations are still off by default (§10). */
   automations: z
     .object({

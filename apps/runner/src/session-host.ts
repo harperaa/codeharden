@@ -13,6 +13,7 @@ import {
 import { CommandError } from "./errors";
 import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
+import { hardenSessionOptions } from "./harden/sandbox";
 import { agentSessionOptions } from "./session-env";
 
 export { CommandError };
@@ -111,7 +112,9 @@ export class SessionHost {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
       let opened: ProviderSession;
       try {
-        opened = await adapter.openSession(agentSessionOptions(cmd.options));
+        opened = await adapter.openSession(
+          agentSessionOptions(hardenSessionOptions(this, cmd.providerId, cmd.options)),
+        );
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         // How the provider classified it (a CLI too old, not signed in): the server keeps new

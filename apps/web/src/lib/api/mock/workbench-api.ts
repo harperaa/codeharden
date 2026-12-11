@@ -2,6 +2,7 @@ import {
   type ClaudeSdkStatus,
   CODEDEN_VERSION,
   type DiffResult,
+  HARDEN_INSTALL_COMMAND,
   READ_ALOUD_SUMMARY_MAX_CHARS,
   type SetupStatus,
   type SystemUsage,
@@ -20,6 +21,7 @@ import {
   sessionDiffs,
   slashCommands,
 } from "./fixtures/workbench";
+import { HARDEN_MOCK_UPDATE } from "./harden-release-notes";
 import type { MockWorld } from "./world";
 
 const delay = <T>(value: T, ms = 120): Promise<T> =>
@@ -34,7 +36,6 @@ const hiddenHistory = new Set<string>();
  */
 const mockUpdate =
   typeof window !== "undefined" && /[?&]mock-update\b/.test(window.location.search);
-const [major = 0, minor = 0, patch = 0] = CODEDEN_VERSION.split(".").map((n) => Number(n) || 0);
 
 const artifacts: Record<string, () => string> = {
   "art-ci-shot": ciFailureShot,
@@ -137,14 +138,14 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
     getSystemUsage: () => delay(mockSystemUsage(), 120),
     getUpdates: () =>
       delay({
-        current: CODEDEN_VERSION,
-        latest: mockUpdate ? `${major}.${minor}.${patch + 1}` : CODEDEN_VERSION,
+        current: mockUpdate ? HARDEN_MOCK_UPDATE.current : CODEDEN_VERSION,
+        latest: mockUpdate ? HARDEN_MOCK_UPDATE.latest : CODEDEN_VERSION,
         updateAvailable: mockUpdate,
         enabled: true,
         mode: "notify" as const,
         checkedAt: new Date().toISOString(),
         error: null,
-        command: "npm i -g codeden@latest",
+        command: HARDEN_INSTALL_COMMAND,
         source: mockUpdate ? ("packaged" as const) : ("source" as const),
         state: "idle" as const,
         target: null,

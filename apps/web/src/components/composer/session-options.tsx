@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef } from "react";
 import { toast } from "sonner";
+import { RunsOnSessionPicker } from "@/components/harden/sandboxes/runs-on-picker";
 import { AUTONOMY, supportsReadOnly } from "@/components/thread/autonomy";
 import { useClient } from "@/lib/api";
 import { snapshotKey, useSnapshotData } from "@/lib/queries";
@@ -131,6 +132,7 @@ export function SessionOptions({ session, running }: { session: Session; running
           }}
         />
       )}
+      <RunsOnSessionPicker session={session} />
       {session.role === "agent" && providerInfo && (
         <PlanToggle
           value={session.planMode ?? false}

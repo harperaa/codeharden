@@ -46,8 +46,13 @@ export class GithubStore {
     return row ? rowToIssue(row, this.sessionsByIssue(projectId).get(number) ?? []) : undefined;
   }
 
-  /** `open` includes drafts; `closed` includes merged PRs. */
-  prs(projectId: string, state: IssueStateFilter = "open", limit = 500): GithubPr[] {
+  /** `open` includes drafts; `closed` includes merged PRs; `baseBranch` keeps only PRs into it. */
+  prs(
+    projectId: string,
+    state: IssueStateFilter = "open",
+    limit = 500,
+    baseBranch?: string,
+  ): GithubPr[] {
     const states =
       state === "open" ? ["open", "draft"] : state === "closed" ? ["closed", "merged"] : undefined;
     return this.db
@@ -57,6 +62,7 @@ export class GithubStore {
         and(
           eq(githubPrs.projectId, projectId),
           states ? inArray(githubPrs.state, states) : undefined,
+          baseBranch !== undefined ? eq(githubPrs.baseBranch, baseBranch) : undefined,
         ),
       )
       .orderBy(desc(githubPrs.updatedAt))

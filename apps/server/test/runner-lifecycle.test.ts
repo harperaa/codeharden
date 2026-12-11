@@ -65,7 +65,10 @@ describe("runner lifecycle (real processes)", () => {
       out += d;
     });
     const exited = new Promise((r) => child.once("exit", r));
-    await waitUntil(() => out.includes("ready"), 30_000);
+    // Starting the child (tsx, the server, then its runner, also through tsx) competes for
+    // CPU on a busy CI machine and has taken over 30 s; give the start the same room as the
+    // runner start itself (90 s, as in the harness's own runner deadlines).
+    await waitUntil(() => out.includes("ready"), 90_000);
 
     const lockFile = join(home, "runner", "runner.json");
     const lock = readLiveRunnerLock(lockFile);
@@ -111,7 +114,7 @@ describe("runner lifecycle (real processes)", () => {
     expect(reply?.item.kind === "assistant_message" && reply.item.text).toBe(`Echo: ${prompt}`);
     const status = await server.runner?.request({ name: "runner.status" });
     expect(status?.journal.unacked).toBe(0);
-  }, 150_000);
+  }, 240_000);
 
   it("drains and replaces a runner of a different version", async () => {
     const home = newHome();
