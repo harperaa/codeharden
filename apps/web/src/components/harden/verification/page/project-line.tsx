@@ -21,7 +21,7 @@ export function ProjectLine({
   folded: boolean;
   onToggle: () => void;
 }) {
-  const figures = foldSummary(view);
+  const figures = foldSummary(view, days);
   return (
     <button
       type="button"
@@ -37,11 +37,13 @@ export function ProjectLine({
       <span className="text-xs text-muted-foreground">
         Mode: {view.active ? "on" : view.mode ? "on (not in effect)" : "off"}
       </span>
-      {/* Kept when open too, like the Dashboard's line: the block's own rows give the detail. */}
+      {/*
+        Kept when open too, like the Dashboard's line: the block's own rows give the detail. Each
+        figure's own tooltip says what it counts: some are over the window, some are now.
+      */}
       <span
         className="text-xs text-muted-foreground tabular-nums"
         data-testid="verification-fold-summary"
-        title={`In verification: now; the rest over the last ${days} days${folded ? "; open the project for more" : ""}`}
       >
         {figures.map((f, i) => (
           <span key={f.key}>

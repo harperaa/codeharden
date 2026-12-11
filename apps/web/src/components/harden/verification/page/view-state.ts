@@ -46,7 +46,7 @@ export interface FoldFigure {
   key: string;
   text: string;
   bad?: boolean;
-  /** Its own tooltip, for a figure that isn't over the window. */
+  /** What it counts, and whether over the window or now. */
   hint?: string;
 }
 
@@ -56,29 +56,59 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  * The few figures a folded block shows: first, the pull requests in verification right now
  * (always shown, 0 included); then runs in the window, first pass, what needs a person (open
  * items, findings and fix-forward candidates to decide), failed items and escapes. Other zeros
- * are left out.
+ * are left out. Each says in its tooltip what it counts: some are over the window, some are
+ * where things stand now.
  */
-export function foldSummary(view: VerificationProjectView): FoldFigure[] {
+export function foldSummary(view: VerificationProjectView, days: number): FoldFigure[] {
   const count = (s: VerificationProjectView["open"][number]["state"]) =>
     view.open.filter((o) => o.state === s).length;
   const m = view.measures;
-  const decide = view.outside.possiblyAddressed.length + view.escapeCandidates.length;
+  const w = `the last ${days} days`;
+  const findings = view.outside.possiblyAddressed.length;
+  const candidates = view.escapeCandidates.length;
   const out: FoldFigure[] = [
     {
       key: "inVerification",
       text: `${view.inVerification} in verification`,
-      hint: "Pull requests in verification right now: their latest run started and hasn't ended, waiting on the reviewer or a fix round included",
+      hint: "Now: pull requests whose latest run started and hasn't ended, waiting on the reviewer or a fix round included",
     },
-    { key: "runs", text: plural(view.runs, "run") },
   ];
-  if (m.finishedPrs > 0) out.push({ key: "firstPass", text: `${pct(m.firstPassRate)} first pass` });
+  if (view.runs > 0)
+    out.push({ key: "runs", text: plural(view.runs, "run"), hint: `Runs started in ${w}` });
+  if (m.finishedPrs > 0)
+    out.push({
+      key: "firstPass",
+      text: `${pct(m.firstPassRate)} first pass`,
+      hint: `Finished pull requests whose first run passed with no fix round, in ${w}`,
+    });
   const needs = count("needs_person");
   if (needs > 0)
-    out.push({ key: "needsYou", text: `${needs} need${needs === 1 ? "s" : ""} you`, bad: true });
+    out.push({
+      key: "needsYou",
+      text: `${needs} need${needs === 1 ? "s" : ""} you`,
+      bad: true,
+      hint: "Now: open pull requests whose latest run needs a person, however long ago it ended",
+    });
   const failed = count("failed");
-  if (failed > 0) out.push({ key: "failed", text: `${failed} failed`, bad: true });
-  if (decide > 0) out.push({ key: "decide", text: `${decide} to decide` });
+  if (failed > 0)
+    out.push({
+      key: "failed",
+      text: `${failed} failed`,
+      bad: true,
+      hint: "Now: open pull requests whose latest run failed, however long ago it ended",
+    });
+  if (findings + candidates > 0)
+    out.push({
+      key: "decide",
+      text: `${findings + candidates} to decide`,
+      hint: `Fix-forward candidates waiting for you now (${candidates}), and outside findings from ${w} a later head possibly addressed (${findings})`,
+    });
   if (m.escapes.count > 0)
-    out.push({ key: "escapes", text: plural(m.escapes.count, "escape"), bad: true });
+    out.push({
+      key: "escapes",
+      text: plural(m.escapes.count, "escape"),
+      bad: true,
+      hint: `Escapes against pull requests merged in ${w}`,
+    });
   return out;
 }

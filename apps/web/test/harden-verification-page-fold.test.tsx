@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VerificationPage } from "@/components/harden/verification/page/page";
 import {
+  foldSummary,
   useVerificationView,
   VERIFICATION_VIEW_STORAGE_KEY,
 } from "@/components/harden/verification/page/view-state";
@@ -26,6 +27,20 @@ function client(): CodeDenClient {
 const lines = () => screen.getAllByTestId("verification-project-line");
 const stored = () =>
   JSON.parse(localStorage.getItem(VERIFICATION_VIEW_STORAGE_KEY) ?? "{}").state?.folded ?? {};
+
+describe("the folded line's summary", () => {
+  it("leaves out zeros after the first figure, and says which figures are over the window", () => {
+    const empty = verificationScenario("empty").page(7).projects[0];
+    if (!empty) throw new Error("no project");
+    expect(foldSummary(empty, 7).map((f) => f.text)).toEqual(["0 in verification"]);
+    const rich = verificationScenario("rich").page(7).projects[0];
+    if (!rich) throw new Error("no project");
+    const hints = Object.fromEntries(foldSummary(rich, 7).map((f) => [f.key, f.hint]));
+    expect(hints.runs).toContain("last 7 days");
+    expect(hints.needsYou).toMatch(/^Now:/);
+    expect(hints.inVerification).toMatch(/^Now:/);
+  });
+});
 
 describe("Verification page folds", () => {
   beforeEach(() => {
