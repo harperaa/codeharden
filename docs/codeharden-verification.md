@@ -50,7 +50,8 @@ This table is the single place for the status of planned work; the sections belo
 | Verification phase 2b: preflight, outside review tools and the late-alert run ([Verification mode](codeharden-verification-mode.md)) | 3 | 4 | done | #144 |
 | Verification phase 3a: the Verification page under Dashboard, by project (measures, trend, open items, accept, escapes from `regression` issues and by a person, the Dashboard's acknowledgements recorded; [The Verification page](codeharden-verification-page.md)) | 1 | 5 | done | #154 |
 | Verification phase 3b: the factory's work and process records on the page, fix-forward escapes, the waiting and per-class measures, and the page's remaining headings, with the outside tools confirmed from a list ([The Verification page](codeharden-verification-page.md)) | 1, 5 | 5 | done | #159 |
-| Faster reruns: only what a change affects, full run on the final head | 6 | 6 | proposed | after the design |
+| Faster reruns, phase 4a: the review reused when what it judged didn't change, delta reviews of new commits, the late-alert run without a review, every other check on the final head ([Verification mode](codeharden-verification-mode.md#reruns-what-a-new-run-reuses)) | 6 | 6 | done | [the design, phase 4a](codeharden-verification-design.md#9-build-plan) |
+| Faster reruns, phase 4b: local test commands (`test`, `testRelated`) on this computer and in sandboxes, flaky retries, audit reuse, the reviewer per change class, verified pull requests kept mergeable after a merge, the merge order | 6 | 6 | proposed | after 4a |
 | Learning loop: every correction recorded with its cause and measured | 5 | 7 | proposed | after the design |
 | Required status checks on the working branch (a GitHub setting, applied by the owner) | 4 | 1 | proposed | owner |
 
@@ -312,7 +313,8 @@ The cheapest checks come first, everything inside a stage runs in parallel, and 
 **Today**
 
 - CI reruns everything on the new head; nothing is reused between runs except what a cache of the tools keeps.
-- A revise round asks the reviewer to review the whole updated change again. Only after an approval is a re-check limited to what changed since the approved head.
+- In the factory, a revise round asks the reviewer to review the whole updated change again. Only after an approval is a re-check limited to what changed since the approved head.
+- In [verification mode](codeharden-verification-mode.md#reruns-what-a-new-run-reuses), a stored review is reused when what it judged didn't change (the same diff key, the same review settings, a verdict that passed in every part), and a head that descends from the reviewed one gets a delta review of the new commits, at most twice in a row. Stage 0, CI, the audit and the alerts still run on every head, so a pass is always the full run of everything else on the final head.
 - A test that fails is a failure: `pnpm test` retries nothing and records no test as flaky.
 
 **Proposed: rerun only what the fix can affect, in three layers**
