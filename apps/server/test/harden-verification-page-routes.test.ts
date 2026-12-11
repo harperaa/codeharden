@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { VerificationPage, VerificationPrRuns } from "@codeden/contracts";
+import { VerificationActiveCount, VerificationPage, VerificationPrRuns } from "@codeden/contracts";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src";
@@ -68,6 +68,10 @@ describe("verification page routes", () => {
     expect(parsed.days).toBe(90);
     expect(parsed.range).toHaveLength(90);
     expect((await call("GET", "")).body.days).toBe(30);
+    // The sidebar's badge: its own small read, 0 before any run.
+    const count = await call("GET", "/active-count");
+    expect(count.status).toBe(200);
+    expect(VerificationActiveCount.parse(count.body)).toEqual({ active: 0 });
     expect((await call("GET", "?days=12")).status).toBe(400);
   });
 

@@ -385,3 +385,10 @@ export const VerificationVerifyResult = z.object({
   text: z.string(),
 });
 export type VerificationVerifyResult = z.infer<typeof VerificationVerifyResult>;
+
+/**
+ * `GET …/verification/active-count`: the sidebar's Verification badge. Pull requests across all
+ * projects whose latest run is still running, each counted once; preflights don't count.
+ */
+export const VerificationActiveCount = z.object({ active: z.int().nonnegative() });
+export type VerificationActiveCount = z.infer<typeof VerificationActiveCount>;

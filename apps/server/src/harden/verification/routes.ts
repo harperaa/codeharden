@@ -10,6 +10,7 @@ import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { badRequest, errorMessage, forbidden } from "../../services/errors";
+import { activeCountOf } from "./active-count";
 import { acceptHead, pageOf, personEscape, prRunsOf } from "./page-actions";
 import { VerificationService } from "./service";
 import { servicesPorts } from "./services-ports";
@@ -90,6 +91,7 @@ export function verificationRoutes(s: AppServices) {
       if (!days.success) throw badRequest("days is 7, 30 or 90", "bad_days");
       return c.json(pageOf(verificationOf(s).pageCtx(), days.data));
     })
+    .get("/active-count", (c) => c.json(activeCountOf(verificationOf(s).pageCtx())))
     .get("/projects/:id/prs/:n", (c) => {
       const id = c.req.param("id");
       s.projects.get(id);

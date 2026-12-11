@@ -17,6 +17,7 @@ const later = <T>(value: T, ms = 120): Promise<T> =>
 type VerificationCalls = Pick<
   DashboardApi,
   | "verificationPage"
+  | "verificationActiveCount"
   | "verificationPrRuns"
   | "verificationAccept"
   | "verificationEscape"
@@ -79,6 +80,13 @@ export function mockVerificationApi(
         }),
       });
     },
+    // As the server counts: each project's open items that are still running.
+    verificationActiveCount: async () =>
+      later({
+        active: scenario
+          .page(30)
+          .projects.reduce((n, p) => n + p.open.filter((o) => o.state === "running").length, 0),
+      }),
     verificationPrRuns: async (projectId, prNumber) => later(scenario.prRuns(projectId, prNumber)),
     verificationAccept: async (req) => {
       const item = scenario

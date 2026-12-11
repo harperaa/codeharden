@@ -6,7 +6,7 @@ It is part of [How CodeHarden verifies changes](codeharden-verification.md). [Ve
 
 ## Opening it
 
-In the sidebar, **Verification** sits under **Dashboard**. The page loads with its own route (`/dashboard/verification`), never with the app's first load.
+In the sidebar, **Verification** is the row right after **Dashboard**, at the same level. Its badge, styled like Dashboard's, counts the pull requests in verification right now across all projects: each pull request whose latest run is still running (including one waiting on its reviewer or a fix round), counted once. Preflights aren't pull requests and don't count, and there's no badge at 0. It is asked every minute and a few seconds after a pull request or session event. The page loads with its own route (`/dashboard/verification`), never with the app's first load.
 
 At the top, **7d · 30d · 90d** picks the window. Every figure says in its tooltip what it counts and over which window.
 
@@ -56,6 +56,7 @@ All under `/api/harden/dashboard/verification`, behind the app's sign-in:
 | Route | What it does |
 |---|---|
 | `GET /?days=7\|30\|90` | The page (`VerificationPage`); 30 days when not given |
+| `GET /active-count` | The sidebar badge (`VerificationActiveCount`, `{ active }`); 0 while the record can't be used |
 | `GET /projects/:id/prs/:n` | A pull request's runs, with their checks and fix rounds, its overrides and escapes |
 | `POST /projects/:id/prs/:n/verify` | Verify now, as `verify_pull_request` |
 | `POST /accept` | Accept a head (this computer only) |
