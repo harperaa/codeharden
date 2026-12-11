@@ -1,11 +1,12 @@
 import { LayoutDashboard, ShieldCheck } from "lucide-react";
-import { childGroup, childRow, NavRow } from "@/components/shell/sidebar/nav-row";
+import { NavRow } from "@/components/shell/sidebar/nav-row";
 import { useDashboardCount, useDashboardLive } from "./use-dashboard";
 
 /**
- * The sidebar's Dashboard entry, above the Inbox, with how many items wait on you across
- * projects (the server's `needsYou`, the same definition the page counts). Asked every minute
- * and again a few seconds after an event that can change it.
+ * The sidebar's Dashboard entry, above the Inbox, followed by the Verification entry at the same
+ * level. Dashboard shows how many items wait on you across projects (the server's `needsYou`, the
+ * same definition the page counts), asked every minute and again a few seconds after an event
+ * that can change it.
  */
 export function DashboardNavRow() {
   useDashboardLive();
@@ -27,17 +28,12 @@ export function DashboardNavRow() {
           </span>
         )}
       </NavRow>
-      {/* The Verification page, a second row under the Dashboard entry. */}
-      <div className={childGroup}>
-        <NavRow
-          href="/dashboard/verification"
-          link={{ to: "/dashboard/verification" }}
-          className={childRow}
-        >
-          <ShieldCheck className="size-4 text-muted-foreground" />
-          <span className="flex-1">Verification</span>
-        </NavRow>
-      </div>
+      {/* The Verification page: a top-level row directly below Dashboard, its icon level with
+          Dashboard's. Each row matches its own path exactly, so only one of the two is active. */}
+      <NavRow href="/dashboard/verification" link={{ to: "/dashboard/verification" }}>
+        <ShieldCheck className="size-4 text-muted-foreground" />
+        <span className="flex-1">Verification</span>
+      </NavRow>
     </>
   );
 }
