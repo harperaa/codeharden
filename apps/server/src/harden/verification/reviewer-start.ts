@@ -1,5 +1,6 @@
 import { errorMessage } from "../../services/errors";
 import type { ActiveRun } from "./active-run";
+import { withReviewerLessons } from "./brief-lessons";
 import type { PrRead, VerificationPorts } from "./ports";
 import { deltaReviewerBrief, outsideReviewerBrief, reviewerBrief } from "./prompts";
 
@@ -79,7 +80,9 @@ export async function startReviewer(
     provider: used.provider,
     model: used.model,
     title: `Verify #${a.run.prNumber}: ${pr.title}`.slice(0, 200),
-    brief,
+    // A project's own pull request's reviewer gets the project's lessons in briefs (phase 5); an
+    // outside one's gets none.
+    brief: brief === null ? null : withReviewerLessons(brief, a.run.projectId),
     sandbox,
   });
   if (a.ended) {

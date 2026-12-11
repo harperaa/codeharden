@@ -14,10 +14,12 @@ import { errorMessage } from "../../services/errors";
  * 2 (phase 2a): the `findings` projection. 3 (phase 2b): the `preflight_runs` and
  * `preflight_checks` projections. 4 (phase 3b): the `process` projection. 5 (phase 4a):
  * `review.recorded` rows, the stored verdicts a later run may reuse (an older build refuses the
- * file as newer rather than failing to read them). An older file keeps every row; its
- * projections are filled again by replaying them (`openRecordFile`).
+ * file as newer rather than failing to read them). 6 (phase 5): `proposal.recorded` and
+ * `proposal.changed` rows, read from `records` with no table of their own, and the run's `areas`
+ * (for the same reason: an older build refuses the file instead of failing on them). An older
+ * file keeps every row; its projections are filled again by replaying them (`openRecordFile`).
  */
-export const VERIFICATION_SCHEMA_VERSION = 5;
+export const VERIFICATION_SCHEMA_VERSION = 6;
 
 /** Run every time the file is opened; a later version adds to it, never rewrites rows. */
 export const VERIFICATION_SCHEMA = [
@@ -326,6 +328,17 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       ).run(p.id, p.projectId, p.cause, p.endedAt, JSON.stringify(p));
       return;
     }
+    case "proposal.changed": {
+      // No table of their own (read from `records`), but a change needs the proposal it changes.
+      const p = record.payload;
+      const known = db
+        .prepare(
+          "SELECT 1 FROM records WHERE kind = 'proposal.recorded' AND project_id = ? AND json_extract(data, '$.id') = ?",
+        )
+        .get(p.projectId, p.id);
+      if (!known) throw new ProjectionConflict(`no proposal ${p.id} in project ${p.projectId}`);
+      return;
+    }
     default:
       return;
   }
@@ -430,6 +443,9 @@ export function recordKeys(record: VerificationRecord): {
     case "escape.changed":
     case "process.recorded":
       return { prNumber: record.payload.prNumber, runId: null };
+    case "proposal.recorded":
+    case "proposal.changed":
+      return { prNumber: record.payload.pr, runId: null };
     case "flaky.recorded":
       return { prNumber: null, runId: record.payload.runId };
     case "mode.changed":

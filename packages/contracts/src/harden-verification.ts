@@ -2,9 +2,13 @@ import { z } from "zod";
 import { Id, ProviderId, Timestamp } from "./common";
 import { FactoryItemStage, MergeCheckName, MergeCheckState, ReviewVerdict } from "./factory-api";
 import { LESSON_MAX } from "./factory-lessons";
+import { VerificationCause } from "./harden-verification-cause";
 import { VerificationProcessEvent } from "./harden-verification-process";
+import { VerificationProposal } from "./harden-verification-proposal";
 
+export * from "./harden-verification-cause";
 export * from "./harden-verification-process";
+export * from "./harden-verification-proposal";
 
 /**
  * Verification records (`docs/codeharden-verification-design.md` §3.3, §4): append-only facts
@@ -20,6 +24,9 @@ export const VERIFICATION_TEXT_MAX = 500;
 /** Most names a flaky result lists. */
 export const VERIFICATION_FLAKY_ITEMS_MAX = 20;
 
+/** Most folders a run keeps in `areas`; a change across more records none (null). */
+export const VERIFICATION_RUN_AREAS_MAX = 100;
+
 /** A check verification runs: the factory's merge checks plus the optional local tests. */
 export const VerificationCheckName = z.enum([...MergeCheckName.options, "local_tests"]);
 export type VerificationCheckName = z.infer<typeof VerificationCheckName>;
@@ -27,36 +34,6 @@ export type VerificationCheckName = z.infer<typeof VerificationCheckName>;
 /** The stage a check runs in (§3.2): 0 code, 1 CI and audit, 2 the review, 3 the full run. */
 export const VerificationStage = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]);
 export type VerificationStage = z.infer<typeof VerificationStage>;
-
-/** Why a check failed (§3.3), set by code wherever code can tell. */
-export const VerificationCause = z.enum([
-  "protected_path",
-  "oversize",
-  "missing_test_results",
-  "missing_ui_evidence",
-  "type_error",
-  "lint",
-  "test_failure",
-  "build",
-  "ci_other",
-  "ci_not_started",
-  "criterion_unmet",
-  "vision",
-  "missing_tests",
-  "security_concern",
-  "vulnerable_dependency",
-  "defect",
-  "docs_mismatch",
-  "reviewer_stalled",
-  "provider_unavailable",
-  "github_error",
-  "conflict",
-  "ci_stuck",
-  "ci_unconfirmed",
-  "no_safe_place",
-  "other",
-]);
-export type VerificationCause = z.infer<typeof VerificationCause>;
 
 /** Who decided a check's result. */
 export const VerificationActor = z.object({
@@ -169,6 +146,16 @@ const runFields = z.object({
   pushDocsOnly: z.boolean().nullable().default(null),
   /** The change's class (§3.1); null on rows stored before phase 2. */
   changeClass: VerificationChangeClass.nullable().default(null),
+  /**
+   * The folders (at most three levels) of the files the pull request changes, at most
+   * `VERIFICATION_RUN_AREAS_MAX`, for measuring a lesson in its area (§3.4, step 4). Null: not
+   * known (a preflight, a run stored before phase 5, a change with more folders than are kept).
+   */
+  areas: z
+    .array(z.string().min(1).max(300))
+    .max(VERIFICATION_RUN_AREAS_MAX)
+    .nullable()
+    .default(null),
   /** The reviewer it used; null before one started, and on rows stored before phase 2. */
   reviewerUsed: VerificationReviewerUsed.nullable().default(null),
   /**
@@ -395,13 +382,18 @@ export const VerificationEscape = z
   });
 export type VerificationEscape = z.infer<typeof VerificationEscape>;
 
-/** Where a verification lesson stands (§3.4). */
+/**
+ * Where a verification lesson stands (§3.4). Only `in_briefs` and `restored` reach a brief or a
+ * system prompt. `in_repository` (phase 5): its `AGENTS.md` line merged, so the repository
+ * carries it. `forgotten_in_factory`: a copy of a factory lesson a person forgot on the page.
+ */
 export const VerificationLessonState = z.enum([
   "listed",
   "in_briefs",
   "retired",
   "restored",
   "replaced_by_check",
+  "in_repository",
   "forgotten_in_factory",
 ]);
 export type VerificationLessonState = z.infer<typeof VerificationLessonState>;
@@ -614,6 +606,8 @@ export const VerificationRecord = z
     record("mode.changed", VerificationModeChange),
     record("finding.recorded", VerificationFinding),
     record("finding.changed", VerificationFinding),
+    record("proposal.recorded", VerificationProposal),
+    record("proposal.changed", VerificationProposal),
     record("review.recorded", VerificationReview),
   ])
   .superRefine((value, ctx) => {

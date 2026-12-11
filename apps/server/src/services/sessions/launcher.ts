@@ -409,6 +409,7 @@ export class SessionLauncher {
       codedenSystemPrompt(session, project),
       session.role,
       this.deps.decisionStyle?.(),
+      session,
     );
     const settings = this.deps.tokenSaver?.();
     if (!settings) return base;

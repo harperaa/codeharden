@@ -2,6 +2,7 @@ import type { Project } from "@codeden/contracts";
 import { type ActiveRun, addRequester, newActive } from "./active-run";
 import { CI_LIST_REFILL_MS, deriveCiChecks, sameCiChecks } from "./ci-list";
 import type { RunDriver } from "./driver";
+import { runAreas } from "./learning-rules";
 import type { PrRead, VerificationPorts } from "./ports";
 import type { PrRun, VerificationRecordDb } from "./record-db";
 import type { Recorder } from "./recorder";
@@ -205,6 +206,8 @@ export class Admission {
         protectedGlobs: project.factoryLimits.protectedPaths,
         smallChangeLines: settings.smallChangeLines,
       }),
+      // Where the change is, for measuring lessons in their area (phase 5).
+      areas: runAreas(pr.files),
       // Recorded at once, so a restart before the reviewer starts still knows it.
       outside: o.outside,
       // Today's reviewer for every class (the per-class setting is phase 4); picked again while

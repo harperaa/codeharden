@@ -17,6 +17,11 @@ export function lazyMockDashboardApi(): DashboardApi {
     return loaded;
   };
   return {
+    verificationLearning: async (projectId) => (await api()).verificationLearning(projectId),
+    verificationLessonAction: async (projectId, lessonId, action) =>
+      (await api()).verificationLessonAction(projectId, lessonId, action),
+    verificationProposalAction: async (projectId, proposalId, action, reason) =>
+      (await api()).verificationProposalAction(projectId, proposalId, action, reason),
     rollup: async () => (await api()).rollup(),
     count: async () => (await api()).count(),
     history: async (days) => (await api()).history(days),

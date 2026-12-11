@@ -21,10 +21,11 @@ import {
   VerificationPrRuns,
   VerificationVerifyResult,
 } from "@codeden/contracts";
+import { httpLearningApi, type LearningApi } from "./harden-learning-api";
 import type { Fetcher } from "./http";
 
 /** The Dashboard (`/api/harden/dashboard`, `docs/codeharden-dashboard.md`). */
-export interface DashboardApi {
+export interface DashboardApi extends LearningApi {
   rollup(): Promise<DashboardRollup>;
   count(): Promise<DashboardCount>;
   history(days: DashboardHistoryDays): Promise<DashboardHistory>;
@@ -63,6 +64,7 @@ export interface DashboardApi {
 export function httpDashboardApi(http: Fetcher): DashboardApi {
   const base = "/harden/dashboard";
   return {
+    ...httpLearningApi(http, `${base}/verification`),
     rollup: () => http.get(base, (v) => DashboardRollup.parse(v)),
     count: () => http.get(`${base}/count`, (v) => DashboardCount.parse(v)),
     history: (days) => http.get(`${base}/history?days=${days}`, (v) => DashboardHistory.parse(v)),

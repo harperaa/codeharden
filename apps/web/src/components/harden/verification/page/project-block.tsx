@@ -9,6 +9,7 @@ import { TrendChart, type TrendSeries } from "@/components/harden/dashboard/tren
 import { Button } from "@/components/ui/button";
 import { useProject } from "@/lib/queries";
 import { AcceptDialog, EscapeDialog, RunsDialog } from "./dialogs";
+import { LearningSection } from "./learning-section";
 import { ProjectRows3b } from "./project-3b";
 import { ProjectLine } from "./project-line";
 import { dur, pct, usd, useVerificationActions, words } from "./use-verification";
@@ -281,6 +282,9 @@ export function ProjectBlock({
             </div>
           </Row>
           <ProjectRows3b view={view} days={days} />
+          <Row label="Lessons">
+            <LearningSection projectId={view.projectId} />
+          </Row>
           <Row label="Trend">
             <Trend range={range} series={view.series} />
           </Row>

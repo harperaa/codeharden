@@ -125,6 +125,7 @@ describe("phase 3b records", () => {
       sourceSeq: 3,
       pushDocsOnly: null,
       changeClass: null,
+      areas: null,
       reviewerUsed: null,
       outside: false,
       outsideUnread: [],

@@ -10,7 +10,8 @@ import type {
  * What verification tells its reviewer, the fixer and the PM
  * (`docs/codeharden-verification-design.md` §3.1). Written by code; the reviewer's brief follows
  * the factory's review brief for a pull request without an issue: its acceptance criteria are
- * the pull request's own description. No lesson is put into any brief in phase 2.
+ * the pull request's own description. The project's lessons in briefs are added after it by
+ * `brief-lessons.ts` (phase 5); an outside pull request's reviewer gets none.
  */
 
 const SUBMIT =

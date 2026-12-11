@@ -44,6 +44,7 @@ Then one block per GitHub project, which folds. Blocks start folded; the page re
 - **Factory vs verification**: first pass, cost per verified and mean fix rounds of the factory's pull requests and of verification's. When a factory item has a pull request whose head isn't known yet, the count is shown: it has no run until the head is known.
 - **Outside review**: the tools confirmed for the project and **Confirm tools…**, then per confirmed tool its findings (open, addressed, possibly addressed, dismissed), and the findings a later head possibly addressed, each with **Confirm addressed**.
 - **Fix-forward**: candidates (see below), each with **Confirm…** and **Dismiss…**.
+- **Lessons**: the project's lessons with their effect, the factory's lessons flagged "no effect", proposals with **File issue** and **Dismiss…**, and corrections by cause ([The learning loop](codeharden-verification-learning.md), which also lists its routes).
 - **Trend**: the project's own first pass, time to verified and cost per verified per day.
 
 A pull request's runs (opened from its number) also show the factory's runs with their stage (their check times are approximate, marked ≈: the factory records when a check was decided, not when it started), and **Before the pull request**: the preflights of the session that opened it, with what failed.

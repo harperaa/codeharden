@@ -89,6 +89,7 @@ function startRun(c: IntakeCtx, itemId: string, memo: ItemMemo, head: string): v
         sourceSeq: event.seq,
         pushDocsOnly: null,
         changeClass: null,
+        areas: null,
         reviewerUsed: null,
         outside: false,
         outsideUnread: [],

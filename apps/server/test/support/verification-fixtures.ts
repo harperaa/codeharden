@@ -30,6 +30,7 @@ export function vRun(over: Partial<PrRun> = {}): PrRun {
     cause: null,
     requestedBy: { kind: "mode" },
     changeClass: null,
+    areas: null,
     reviewerUsed: null,
     outside: false,
     outsideUnread: [],
