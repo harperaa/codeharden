@@ -509,4 +509,31 @@ describe("the sidebar entry", () => {
     await act(async () => answer({ needsYou: 0, total: 0 }));
     expect(screen.queryByTestId("dashboard-count")).toBeNull();
   });
+
+  it("puts Verification level with Dashboard, with the server's count in the same badge", async () => {
+    const api = mockDashboardApi(dashboardScenario("clear"));
+    api.verificationActiveCount = async () => ({ active: 2 });
+    renderWithClient(<DashboardNavRow />, clientWith(api), { withRouter: true });
+    const badge = await screen.findByTestId("verification-count");
+    expect(badge.textContent).toBe("2 in verification");
+    expect(badge.getAttribute("title")).toBe("2 in verification");
+    const row = screen.getByText("Verification").closest("a") as HTMLAnchorElement;
+    const dashboard = screen.getByText("Dashboard").closest("a") as HTMLAnchorElement;
+    // Siblings with the same classes: no child group, no extra indent.
+    expect(row.parentElement).toBe(dashboard.parentElement);
+    expect(row.className).toBe(dashboard.className);
+  });
+
+  it("shows no Verification badge at 0", async () => {
+    let answer: (count: { active: number }) => void = () => {};
+    const api = mockDashboardApi(dashboardScenario("clear"));
+    api.verificationActiveCount = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    renderWithClient(<DashboardNavRow />, clientWith(api), { withRouter: true });
+    await screen.findByText("Verification");
+    await act(async () => answer({ active: 0 }));
+    expect(screen.queryByTestId("verification-count")).toBeNull();
+  });
 });
