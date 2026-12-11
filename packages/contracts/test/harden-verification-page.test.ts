@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   VerificationAcceptRequest,
+  VerificationActiveCount,
   VerificationEscapeRequest,
   VerificationPage,
   VerificationPageDays,
@@ -112,5 +113,13 @@ describe("the Verification page's contracts", () => {
     });
     const verify = { kind: "started", text: "Verifying #7." };
     expect(roundTrip(VerificationVerifyResult, verify)).toEqual(verify);
+  });
+
+  it("round-trips the sidebar's active count, a whole number not below 0", () => {
+    expect(roundTrip(VerificationActiveCount, { active: 3 })).toEqual({ active: 3 });
+    expect(roundTrip(VerificationActiveCount, { active: 0 })).toEqual({ active: 0 });
+    expect(() => VerificationActiveCount.parse({ active: -1 })).toThrow();
+    expect(() => VerificationActiveCount.parse({ active: 1.5 })).toThrow();
+    expect(() => VerificationActiveCount.parse({})).toThrow();
   });
 });

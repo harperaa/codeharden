@@ -28,10 +28,15 @@ export function dashboardEventMatters(type: string): boolean {
   );
 }
 
-/** What a live event asks for again: the list and the count, never the trend (days, not seconds). */
+/**
+ * What a live event asks for again: the list, the count and the Verification badge, never the
+ * trend (days, not seconds). Verification has no live events of its own: its runs start and end
+ * on pull request events and its reviewers and fix rounds are sessions, all of which match.
+ */
 export const LIVE_KEYS = [
   [...dashboardKey, "rollup"],
   [...dashboardKey, "count"],
+  [...dashboardKey, "verification-active"],
 ] as const;
 
 /** Ask again soon after the events that matter, at most once every `waitMs`. */
@@ -73,6 +78,17 @@ export function useDashboardCount() {
   return useQuery({
     queryKey: [...dashboardKey, "count"],
     queryFn: () => client.dashboard.count(),
+    refetchInterval: 60_000,
+    retry: false,
+  });
+}
+
+/** The sidebar's Verification badge: pull requests in verification now, as the count is asked. */
+export function useVerificationActiveCount() {
+  const client = useClient();
+  return useQuery({
+    queryKey: [...dashboardKey, "verification-active"],
+    queryFn: () => client.dashboard.verificationActiveCount(),
     refetchInterval: 60_000,
     retry: false,
   });

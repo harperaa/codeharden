@@ -3,6 +3,7 @@ import type { Project } from "@codeden/contracts";
 import { type ActiveRun, newActive, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import type { VerificationPorts } from "./ports";
 import { latestPerCheck, type VerificationRecordDb } from "./record-db";
+import { storedReviews } from "./review-plan";
 import type { RunEnd } from "./run-end";
 import type { VerificationSettingsStore } from "./settings";
 
@@ -61,12 +62,28 @@ export async function resumeRuns(ctx: {
     }
     // Each check's last recorded result, so an unchanged one isn't recorded again.
     for (const c of latestPerCheck(db.checks({ runId: run.id }))) a.recorded.set(c.check, c.state);
-    // The findings the reviewer had recorded, so a fix round still carries them; the verdict
-    // itself was in memory and isn't taken as given. Only our reviewer's: an outside tool's
-    // text never reaches a prompt.
+    // The findings the reviewer had recorded, so a fix round still carries them. Only our
+    // reviewer's: an outside tool's text never reaches a prompt.
     a.findings = db
       .findings({ projectId: run.projectId, prNumber: run.prNumber })
       .filter((f) => f.runId === run.id && f.source === "reviewer");
+    // A verdict this run's reviewer submitted is stored (phase 4) and used as given, so its
+    // reviewer isn't asked again (it is stopped with the run). It stands only while the diff it
+    // judged is the pull request's: the driver checks that against GitHub's diff key and, when it
+    // isn't, drops it, and the review goes on as before the restart.
+    // A run whose review covered only the commits since an earlier one isn't a full run, after a
+    // restart as before it. The brief a resumed reviewer got isn't stored: when an earlier review
+    // of another head exists it may have been a delta one, and unknown counts as not full. The
+    // same reviewer answers if a stored verdict is dropped, so `full` stays as set here.
+    const reviews = storedReviews(db, run.projectId, run.prNumber);
+    const stored = reviews.findLast((r) => r.runId === run.id);
+    if (stored) {
+      a.verdict = stored.verdict;
+      a.storedVerdictDiffKey = stored.diffKey;
+      if (stored.scope === "delta") a.run = { ...a.run, full: false };
+    } else if (a.reviewer && reviews.some((r) => r.headSha !== run.headSha)) {
+      a.run = { ...a.run, full: false };
+    }
     ctx.active.set(run.id, a);
   }
 }

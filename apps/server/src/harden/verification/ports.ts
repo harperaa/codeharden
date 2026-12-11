@@ -84,6 +84,11 @@ export interface VerificationGithub {
    */
   compare(projectId: string, from: string, to: string): Promise<Map<string, string | null>>;
   /**
+   * Whether `to` descends from `from` (GitHub's compare `from...to` says `ahead` or
+   * `identical`): a delta review may then cover only the commits between them. Phase 4.
+   */
+  descends(projectId: string, from: string, to: string): Promise<boolean>;
+  /**
    * The paths a push changed (the compare `from...to`, names only), for "CI on docs-only pushes"
    * (phase 3b). Absent: a run's `pushDocsOnly` stays null.
    */
