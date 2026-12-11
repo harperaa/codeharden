@@ -1,7 +1,8 @@
 import type { VerificationPage as Page } from "@codeden/contracts";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VerificationPage } from "@/components/harden/verification/page/page";
+import { useVerificationView } from "@/components/harden/verification/page/view-state";
 import type { CodeDenClient } from "@/lib/api";
 import { createMockClient } from "@/lib/api/mock";
 import { mockVerificationApi } from "@/lib/api/mock/harden-verification";
@@ -21,6 +22,13 @@ function clientWith(page: () => Promise<Page>, extra: Partial<CodeDenClient["das
 }
 
 describe("Verification page", () => {
+  // Blocks start folded; these tests read inside them.
+  beforeEach(() => {
+    useVerificationView.setState({
+      folded: { "p-storefront": false, "p-billing": false, "p-notes": false },
+    });
+  });
+
   it("shows a loading state while the page is asked for", () => {
     const { client } = clientWith(() => new Promise<Page>(() => undefined));
     renderWithClient(<VerificationPage />, client, { withRouter: true });

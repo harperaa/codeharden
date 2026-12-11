@@ -30,9 +30,9 @@ At the top, **7d · 30d · 90d** picks the window. Every figure says in its tool
 
 A rate whose denominator is 0 shows "–", never 0%.
 
-Then one block per GitHub project, which folds:
+Then one block per GitHub project, which folds. Blocks start folded; the page remembers, per browser, which ones you opened or folded, and **Collapse all** / **Expand all** in the header fold or open every one. A project's line always shows its summary. First comes how many pull requests are in verification right now: those whose latest run started and hasn't ended, waiting on its reviewer or in a fix round included, each counted once. Preflights and the factory's runs aren't counted. It is the sidebar badge's count, for that project alone. Then come the window's runs, first pass, what needs you, failed items, findings and fix-forward candidates to decide, and escapes. Zeros are left out after the first, and failures are in red. In verification, needs you, failed and fix-forward candidates are where things stand now. The other figures are over the window. Each figure's tooltip says which. Open, it shows:
 
-- **Mode**: whether verification mode is on and in effect, and what is open (running, needing you, failed), or how many runs the window had.
+- **Mode**: whether verification mode is on and in effect.
 - **Open items**: each pull request whose latest run is still running, needs a person, or failed (the last two only while the pull request is open), with its causes and fix rounds. The number opens the pull request's runs: each head, each check with its time, cost, result, cause, and whether it was reused or who decided it. **Open PR** opens it on GitHub; **Accept…** and **Verify** are below.
 - **Most failing**: the causes with the most failed checks (one per check per head).
 - **Slowest**: p50 and p90 per check, over executed results.

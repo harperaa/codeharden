@@ -12,6 +12,7 @@ import type {
   VerificationTrendPoint,
 } from "@codeden/contracts";
 import { localDay } from "../../services/factory/policy";
+import { activeCount } from "./active-count";
 import {
   computeMeasures,
   latestEscapes,
@@ -237,6 +238,9 @@ export function buildPage(input: PageInput): VerificationPage {
       causes: causeSeries(perDay),
       runs: rows.runs.filter((r) => inWindow(new Date(r.startedAt).toISOString())).length,
       open: openItems(rows, p),
+      // The sidebar badge's count, per project. `rows.runs` is oldest first (record order),
+      // as `activeCount` expects.
+      inVerification: activeCount(rows.runs, one),
       escapes: newestFirst(rows.escapes),
       // Candidates wait for a person whenever they were recorded.
       escapeCandidates: of(extra.escapes, one)

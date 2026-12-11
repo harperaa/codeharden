@@ -4,14 +4,15 @@ import type {
   VerificationProjectView,
   VerificationTrendPoint,
 } from "@codeden/contracts";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { TrendChart, type TrendSeries } from "@/components/harden/dashboard/trend-chart";
 import { Button } from "@/components/ui/button";
 import { useProject } from "@/lib/queries";
 import { AcceptDialog, EscapeDialog, RunsDialog } from "./dialogs";
 import { ProjectRows3b } from "./project-3b";
+import { ProjectLine } from "./project-line";
 import { dur, pct, usd, useVerificationActions, words } from "./use-verification";
+import { isFolded, useVerificationView } from "./view-state";
 
 /** One project's block of the Verification page (`docs/codeharden-verification-page.md`). */
 
@@ -146,14 +147,14 @@ export function ProjectBlock({
   const project = useProject(view.projectId);
   const name = project?.name ?? view.projectId;
   const repo = project?.kind === "github" ? project.github : null;
-  const [folded, setFolded] = useState(false);
+  const folded = useVerificationView((s) => isFolded(s.folded, view.projectId));
+  const toggleFold = useVerificationView((s) => s.toggleFold);
   const [shown, setShown] = useState(OPEN_ROWS);
   const [accepting, setAccepting] = useState<VerificationOpenItem | null>(null);
   const [runsOf, setRunsOf] = useState<number | null>(null);
   const [escaping, setEscaping] = useState(false);
   const { verify } = useVerificationActions();
   const m = view.measures;
-  const count = (s: VerificationOpenItem["state"]) => view.open.filter((o) => o.state === s).length;
   const failing = Object.entries(m.failuresByCause).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0));
   return (
     <section
@@ -161,21 +162,13 @@ export function ProjectBlock({
       className="border-b border-border"
       data-testid="verification-project"
     >
-      <button
-        type="button"
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/40"
-        onClick={() => setFolded(!folded)}
-        aria-expanded={!folded}
-      >
-        {folded ? <ChevronRight className="size-4" /> : <ChevronDown className="size-4" />}
-        <span className="font-semibold">{name}</span>
-        <span className="text-xs text-muted-foreground">
-          Mode: {view.active ? "on" : view.mode ? "on (not in effect)" : "off"}
-          {view.open.length > 0
-            ? ` · Open: ${count("running")} running · ${count("needs_person")} ${count("needs_person") === 1 ? "needs" : "need"} you · ${count("failed")} failed`
-            : ` · ${view.runs} run${view.runs === 1 ? "" : "s"} in ${days} days`}
-        </span>
-      </button>
+      <ProjectLine
+        view={view}
+        name={name}
+        days={days}
+        folded={folded}
+        onToggle={() => toggleFold(view.projectId)}
+      />
       {!folded && (
         <div className="space-y-2 px-10 pb-3">
           <Figures m={m} days={days} />
