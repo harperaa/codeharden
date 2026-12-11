@@ -1,5 +1,182 @@
 # CodeHarden releases
 
+## 2026.1210.2030 — 2026-12-10 20:30
+
+### upstream (leonvanzyl/codeden)
+- ci: under two minutes: core-only test suite, parallel jobs, sharded tests (#708)
+- chore(release): 0.7.15
+- fix(server): add an existing clone of the same repository instead of refusing it (#671)
+- fix(test): measure the machine once per test run (#670)
+- fix(providers): use supported OpenCode reasoning efforts (#690)
+- fix(web): draw huge diffs a page at a time so they can't freeze the window (#669)
+- fix(factory): show every held issue, and drop a closed PR from the merge checks (#672)
+- fix(server): take a new project's default branch from origin, not a stale origin/HEAD (#706)
+- fix(server): don't ask to take on an issue whose work is already running (#678)
+- feat(web): show when each turn's reply was sent in the transcript (#675)
+- test(server): wait for the checks loop's cap again, not a round in between (#681)
+- feat: resolve triage decisions when their issue closes, and let the PM resolve stale inbox items (#674)
+- fix(server): stop a late-answered send from stalling a session's queue (#676)
+- chore(release): 0.7.14
+- fix: replace a runner that stops answering, and remove agents' Compose leftovers (#707)
+- chore(release): 0.7.13
+- feat: make the factory's agent review optional (#701)
+- feat: per-project report of the factory's time per step (#700)
+- chore(release): 0.7.12
+- feat(server): use a VISION.md at the project root as the factory's vision (#692)
+
+### codeharden
+- fix(server): review follow-ups on #158: per-project severity reads, round hold ends at listing, closed PR listings
+- fix(server): outside-alert follow-ups from #156's review (#157)
+- fix(verification): answer the review of the Verification page
+- feat(verification): the Verification page under the Dashboard (phase 3a)
+- fix(server): verification review follow-ups from #149 (items 5-13 of #153)
+- fix(server): verification outside-review follow-ups: carried alerts, one compare per pair, failed-run report, independent alert read
+- fix(server): keep verification going past a failed line comparison, guard preflight and alert runs
+- fix(server): answer the review of the late-alert run and outside reports
+- style(runner): format the leftover-process fixture helper
+- test(server): answer project-redetect's remote lookup offline
+- test: keep four restored suites off the machine's environment
+- test(server): let the recovery sweep's predicate fail its test, keep runner-hub's 120 s
+- test(server): no day or zone dependence in two restored suites
+- fix(providers): match characters outside the BMP in wildcard classes and ?
+- test(server): pin the recovery limit, order spot-check decisions, await the factory's setup
+- test(server): make three restored assertions catch what they claim to
+- test(runner): keep leftover-process fixture pids clear of the worker's own pid
+- test(providers): check the OpenCode command route ships switched off
+- test(providers): make the fork's OpenCode commands test independent of file order
+- Revert "test(providers): put the OpenCode command switch back after the route's tests"
+- test(providers): put the OpenCode command switch back after the route's tests
+- fix(providers): keep upstream's reading of wildcard classes with POSIX bracket expressions
+- fix(scripts): set a draft's skipped template test job aside in sync-review facts
+- fix(providers): refuse other Unicode whitespace in read-only commands for PowerShell and cmd
+- fix(server): count a PM report as told only when it was delivered
+- fix(providers): tighten read-only handling of backslashes and ! for PowerShell and cmd
+- docs: describe reopened alerts, first-read resolved threads and report-once in verification mode
+- fix(server): answer CodeRabbit's second round on verification phase 2b
+- fix(providers): tighten read-only handling of PowerShell and cmd quoting
+- fix(server): answer the outside-tools review findings on verification phase 2b
+- fix(providers): read each shell's quotes in the read-only split
+- fix(server): list and report late high alerts that start no alert run
+- fix(server): record preflight as a run and report late outside findings
+- feat(server): verification phase 2b: preflight, outside review tools and the late-alert run
+- fix(providers): let read-only sessions run quoted operators every shell reads alike
+- test(server): match heldIssues after the 2026-12-10 sync
+- Revert "fix(server): read held issues with heldIssues' current signature in its test"
+- ci: split CI into parallel jobs with sharded tests, keep CI result
+- test: restore the security and data-loss suites upstream #708 deleted
+- fix(server): read held issues with heldIssues' current signature in its test
+- test(server): call heldIssues with its current four arguments
+- fix: adapt the sync to the held-issues API and the inbox resolver ids
+- test(server): reach the item budget retry text through the factory, not an export
+- test(server): cover outbox holds, GitHub repo change, factory hold, inherited CI and item budget readings
+- revert(server): leave the pending-review fix in diff.ts for upstream
+- test(server): cover the GitHub projection rows and the Dashboard brief's input and cache rule
+- fix(server): report a review seen pending once it is submitted
+- test(web): don't race the setup page's polling in the expired-cookie e2e test
+- fix(web): keep the e2e server's secrets in memory so it starts on a Linux runner
+- fix(sandboxes): show a sign-in test's result only for the sign-in it tested
+- fix(sandboxes): endpoint suggestion map, configuration-only test wording, when a change takes effect
+- feat(sandboxes): OpenCode signs in at an OpenAI-compatible endpoint in sandboxes
+- fix(server): write the new marker before creating the reset's replacement record
+- fix(server): finish an interrupted record adoption, order checks by seq
+- fix(server): decide verification record ownership by one rule
+- fix(server): never adopt an id-bearing record beside a marker naming none
+- fix(server): import lessons only from this home's own set-aside record
+- fix(server): an ended run never replaces a newer run's commit status
+- test(scripts): register the pull request head fetch's call sites
+- fix(server): verification keeps runs, statuses and the record consistent
+- fix(server): review a fork's head in the sandbox; a missing listed check decides CI
+- fix(server): verification runs on the exact head, one run per head
+- fix(web): verification switch never shows a setting it can't change
+- fix(server): never resume an outside verification run; CI waits for every listed check
+- feat(server): verification mode's core run and the on-request path
+- fix(server): map invalid git push remote errors to 400
+- docs: list docs guard as in place
+- docs: verification overview up to date after phase 1, sync-review.sh and the nightly run
+- ci: the nightly run owns its issue by the nightly-e2e label
+- ci: report only for the working branch named by HARDEN_BRANCH
+- ci: drop the temporary push trigger of the nightly end-to-end run
+- ci: end a hung nightly suite with timeout and still list its failures; drop the probe
+- ci: TEMPORARY probe: process tree and backtrace of the stalled e2e server
+- ci: write the nightly suites' output to a file; TEMPORARY probe of the e2e server start
+- ci: TEMPORARY push trigger for the first run on this branch
+- ci: nightly end-to-end run on the working branch
+- fix(harden): sync-review label fails closed when the read after the write fails
+- fix(harden): sync-review label checks the head after the write
+- fix(harden): sync-review label re-checks labels after facts, gates first-pass on facts
+- feat(harden): sync-review.sh for the sync reviews' mechanical steps
+- fix(runner): refuse a push remote that starts with -
+- fix(server): keep the verification record unavailable until recheck() reads it all
+- docs: verification design answers the second review of #122: base commit in changeKey, factory heads from pr events, reviewer finding text, full alert run before phase 4, stage table order, whole rows in changed records, nullable factory lesson fields
+- fix(server): keep the verification record unavailable when Start a new record fails
+- docs: verification design answers the review of #122: preflight before a PR only, changeKey from raw fields, late alerts, factory stage map, confirmed findings, nullable check head, intake transaction
+- fix(server): set a verification record aside without replacing another file
+- docs: match the approval note in AGENTS.md to the Claude permission path
+- fix(server): verification record integrity, split the file rules out
+- docs: PM review of #122: desktop start-and-quit checks done, preflight keyed by the change, tables bullet, phase split rule
+- fix(harden): docs guard scans only the listed inputs and reports one line per hit
+- docs: verification design keeps lessons and uses the efficiency the PM's review found; overview roadmap up to date
+- docs: say which shell command forms stop for approval in AGENTS.md
+- test(harden): docs guard fails when a doc or comment describes removed behaviour
+- feat(server): verification records and contracts (phase 1)
+- docs(desktop): say where the macOS start check's diagnostics are
+- docs(desktop): say that only the Linux and Windows start checks ask /api/settings with the token
+- fix(desktop): require the install token, an elapsed-time limit and runner cleanup in the start checks
+- docs: verification design fills the CI list from merged pull requests and gates every message to an outside reviewer
+- test(desktop): run the Linux start-and-quit check against stand-in apps
+- fix(desktop): count no processes as zero in the Windows start check
+- ci(desktop): start the Linux and Windows apps before their installers are uploaded
+- ci(harden): compare retargeted pull requests, and build valid filler command lists
+- docs: verification design names the CI checks, the skipped audit's inputs and the reviewer's first turn
+- ci(harden): judge the base's corpus and contracts in the classifier comparison
+- docs: verification design answers the review: ownership, outside reviewers, CI reading, local tests default, lesson baseline
+- docs: state exactly what RELEASE_APPROVAL=none and a dry run skip
+- ci(harden): fail when a classifier change loosens a verdict against the base branch
+- fix(harden): name the state of an unenforced ruleset with no target branch
+- fix(harden): keep install scripts' caches and temp files in the check's folder; fork-ready rerun command
+- docs: qualify the restart watch, docs-only CI and the release approval
+- docs: run a sandboxed project's verification tests in its sandbox (owner's decision 2)
+- docs: record the owner's verification decisions; explain local tests in sandboxed projects
+- fix(harden): encode the whole package name in the registry URL
+- feat(harden): setup-fork.sh reports the working branch's protection, read only
+- docs: design for verification mode, records and the Verification page
+- feat(harden): check the published npm package after a publish
+- docs: add a roadmap to the verification overview
+- docs: how CodeHarden verifies changes, syncs, releases and updates
+- docs(harden): remove wording about an automatic sync merge and a releasing workflow
+- test(harden): schema-valid cleanup outcomes in the live Sandboxes page test
+- test(harden): direct tests for sandbox wakes, the live Sandboxes page, the compute report and the classifier's disk walk
+- fix(harden): refuse a public link origin with a password, and no port 0 for a URL without one
+- test(harden): cover the Dashboard merge rule's blockers and acknowledgements, and the files a merge vouches for
+- fix(harden): a run's day shares in the compute ledger are never negative
+- fix(harden): read option folders from where the tool starts, a work limit per preview pass, and re-read only the part that climbs
+- fix(harden): one work budget for a judgement's extra readings, folders capped per command line
+- test(harden): the installed app's home inside a prod preview is read by file-system names too
+- test(harden): count the walks of each folder a command runs in where paths are read on disk
+- fix(harden): bound each file tool's judgement, read trailing dots in linear time, and ask when a reading fails
+- fix(harden): a judgement cut short after an extra reading found the app's home keeps the home's weight
+- fix(harden): a judgement cut short is read again without the extra readings, and the more severe verdict counts
+- fix(harden): judge redirections where the shell is, fold a pattern's root, and count only stuck lookups
+- fix(harden): read Windows device, share, trailing-dot and short-name paths in their plain form
+- fix(harden): bound the path readings and look on disk afresh for each judgement
+- fix(harden): protected paths are compared the way the file system compares them
+- fix(harden): Prod preview review fixes
+- fix(harden): Prod preview follow-up fixes
+- fix(harden): Prod preview review fixes
+- fix(harden): Prod preview review fixes
+- fix(harden): Prod preview review fixes
+- docs(harden): Prod preview: the scratch run after the review fixes
+- fix(harden): Prod preview review fixes
+- fix(harden): Prod preview review fixes
+- docs(harden): Prod preview: what the branch's own code decides
+- fix(harden): Prod preview review fixes
+- fix(harden): Prod preview review fixes
+- docs(harden): Prod preview's tested runs, after the review fixes
+- fix(harden): Prod preview review fixes
+- fix(harden): Prod preview review fixes and the neutral sandbox layer
+- feat(harden): Prod preview copies and stays apart safely, with docs
+- feat(harden): Prod preview builds a session's branch and runs it beside the app
+
 ## 2026.1201.1935 — 2026-12-01 19:35
 
 ### codeharden
