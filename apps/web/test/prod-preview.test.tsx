@@ -93,18 +93,18 @@ describe("the Prod preview strip", () => {
     await screen.findByTestId("prod-preview-blocked");
     expect(text("prod-preview-blocked")).toMatch(/computer running/);
     expect(disabled("prod-preview-switch")).toBe(true);
-    // The disabled switch's label takes the keyboard focus: what it is, then why not.
+    // The disabled switch's label takes the keyboard focus and gives the reason alone.
     const trigger = screen.getByTestId("prod-preview-switch").parentElement as HTMLElement;
     act(() => trigger.focus());
     expect((await screen.findByRole("tooltip")).textContent).toBe(
-      `${PROD_PREVIEW_ABOUT}Prod previews are started on the computer running the app.`,
+      "Prod previews are started on the computer running the app.",
     );
   });
 
-  it("says what it is on keyboard focus", async () => {
+  it("says what it is on the help icon after its label", async () => {
     renderWithClient(<Control />, withState({}));
-    const toggle = await screen.findByTestId("prod-preview-switch");
-    act(() => toggle.focus());
+    const help = await screen.findByRole("button", { name: "What is Prod preview?" });
+    act(() => help.focus());
     expect((await screen.findByRole("tooltip")).textContent).toBe(PROD_PREVIEW_ABOUT);
     expect(PROD_PREVIEW_ABOUT).toMatch(/^Builds this session's branch of \S+ as the real package/);
   });

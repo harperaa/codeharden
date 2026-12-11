@@ -7,6 +7,7 @@ import {
 } from "@codeden/contracts";
 import { ExternalLink, RefreshCw, ScrollText } from "lucide-react";
 import { useState } from "react";
+import { InfoHint } from "@/components/common/info-hint";
 import { lazyComponent } from "@/components/common/lazy-component";
 import { StatusDot } from "@/components/common/status-dot";
 import { Button } from "@/components/ui/button";
@@ -47,7 +48,7 @@ const TONE: Record<DevPreviewStatus, Tone> = {
 
 const REMOTE = "Previews are started on the computer running the app.";
 
-/** What Dev preview is, on its label's tooltip (before any reason it can't start). */
+/** What Dev preview is, on the help icon after its label. */
 export const DEV_PREVIEW_ABOUT =
   "Runs this project's dev server in this session's own copy of the code (on the PM thread: the base branch). The page reloads as the agent edits.";
 
@@ -100,29 +101,33 @@ function DevPreviewStrip(target: PreviewTarget) {
   const strip = (prod: ProdPreviewParts | null) => (
     <div className="shrink-0 border-b border-border/70" data-testid="dev-preview-bar">
       <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1 text-2xs">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            {/* The switch's focus opens it; focusable while disabled, so it is reachable then too. */}
-            <span className="inline-flex items-center gap-2" tabIndex={blocked ? 0 : undefined}>
-              <Switch
-                size="sm"
-                aria-label={base ? "Dev preview of the base branch" : "Dev preview"}
-                data-testid="dev-preview-switch"
-                checked={state.enabled}
-                disabled={busy || blocked !== null || setup.loading}
-                // Nothing stored for the project yet: ask first, or lead to the settings.
-                onCheckedChange={(on) =>
-                  on && !state.configured ? void setup.begin() : turn.mutate(on)
-                }
-              />
-              <span className="font-medium text-foreground/80">Dev preview</span>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-72 text-left leading-snug">
-            <p>{DEV_PREVIEW_ABOUT}</p>
-            {blocked && <p className="mt-1.5">{blocked}</p>}
-          </TooltipContent>
-        </Tooltip>
+        <span className="inline-flex items-center gap-1">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              {/* Focusable while disabled, so the reason is reachable by keyboard too. */}
+              <span className="inline-flex items-center gap-2" tabIndex={blocked ? 0 : undefined}>
+                <Switch
+                  size="sm"
+                  aria-label={base ? "Dev preview of the base branch" : "Dev preview"}
+                  data-testid="dev-preview-switch"
+                  checked={state.enabled}
+                  disabled={busy || blocked !== null || setup.loading}
+                  // Nothing stored for the project yet: ask first, or lead to the settings.
+                  onCheckedChange={(on) =>
+                    on && !state.configured ? void setup.begin() : turn.mutate(on)
+                  }
+                />
+                <span className="font-medium text-foreground/80">Dev preview</span>
+              </span>
+            </TooltipTrigger>
+            {blocked && (
+              <TooltipContent className="max-w-72 text-left leading-snug">{blocked}</TooltipContent>
+            )}
+          </Tooltip>
+          <InfoHint label="Dev preview" ariaLabel="What is Dev preview?">
+            {DEV_PREVIEW_ABOUT}
+          </InfoHint>
+        </span>
         {(state.enabled || ended) && <StatusChip state={state} />}
         <DevPreviewSandboxChip state={state} />
         {state.url &&

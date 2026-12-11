@@ -215,16 +215,18 @@ describe("the preview bar on a session", () => {
     expect(screen.queryByTestId("dev-preview-bar")).toBeNull();
   });
 
-  it("says what it is on keyboard focus, then why it can't start", async () => {
-    const reason = "Previews are started on the computer running the app.";
-    const view = renderWithClient(
+  it("says what it is on the help icon after its label", async () => {
+    renderWithClient(
       <DevPreviewBar session={agent} />,
       clientWith({ session: async () => sessionState() }),
     );
-    const toggle = await screen.findByTestId("dev-preview-switch");
-    act(() => toggle.focus());
+    const help = await screen.findByRole("button", { name: "What is Dev preview?" });
+    act(() => help.focus());
     expect((await screen.findByRole("tooltip")).textContent).toBe(DEV_PREVIEW_ABOUT);
-    view.unmount();
+  });
+
+  it("keeps the reason it can't start on the switch, apart from the help", async () => {
+    const reason = "Previews are started on the computer running the app.";
     renderWithClient(
       <DevPreviewBar session={agent} />,
       clientWith({ session: async () => sessionState({ unavailable: reason }) }),
@@ -233,7 +235,7 @@ describe("the preview bar on a session", () => {
     // The switch is disabled; the label around it takes the focus instead.
     const trigger = screen.getByTestId("dev-preview-switch").parentElement as HTMLElement;
     act(() => trigger.focus());
-    expect((await screen.findByRole("tooltip")).textContent).toBe(`${DEV_PREVIEW_ABOUT}${reason}`);
+    expect((await screen.findByRole("tooltip")).textContent).toBe(reason);
   });
 
   it("puts this app's own Prod preview on Dev preview's line, its output under it", async () => {

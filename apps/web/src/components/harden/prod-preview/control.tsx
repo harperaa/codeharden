@@ -7,6 +7,7 @@ import {
 import { ExternalLink, ListChecks } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { InfoHint } from "@/components/common/info-hint";
 import { StatusDot } from "@/components/common/status-dot";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -36,7 +37,7 @@ const TONE: Record<ProdPreviewStatus, Tone> = {
   failed: "failed",
 };
 
-/** What Prod preview is, on its label's tooltip (before any reason it can't start). */
+/** What Prod preview is, on the help icon after its label. */
 export const PROD_PREVIEW_ABOUT = `Builds this session's branch of ${HARDEN_PRODUCT_NAME} as the real package and runs it beside the app you use, on its own port and home, so you can try the change as it would ship without touching your data.`;
 
 /** How the home was filled, as the strip says it. */
@@ -116,31 +117,35 @@ export function ProdPreviewControl({
   const inline = (
     <span className="contents" data-testid="prod-preview-control">
       <span aria-hidden className="h-3.5 w-px shrink-0 bg-border" />
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="inline-flex items-center gap-2" tabIndex={blocked ? 0 : undefined}>
-            <Switch
-              size="sm"
-              aria-label="Prod preview"
-              data-testid="prod-preview-switch"
-              checked={on}
-              disabled={
-                asking ||
-                start.isPending ||
-                stop.isPending ||
-                state.status === "stopping" ||
-                (blocked !== null && !on)
-              }
-              onCheckedChange={(next) => (next ? void ask() : setStopping(true))}
-            />
-            <span className="font-medium text-foreground/80">Prod preview</span>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-72 text-left leading-snug">
-          <p>{PROD_PREVIEW_ABOUT}</p>
-          {blocked && <p className="mt-1.5">{blocked}</p>}
-        </TooltipContent>
-      </Tooltip>
+      <span className="inline-flex items-center gap-1">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="inline-flex items-center gap-2" tabIndex={blocked ? 0 : undefined}>
+              <Switch
+                size="sm"
+                aria-label="Prod preview"
+                data-testid="prod-preview-switch"
+                checked={on}
+                disabled={
+                  asking ||
+                  start.isPending ||
+                  stop.isPending ||
+                  state.status === "stopping" ||
+                  (blocked !== null && !on)
+                }
+                onCheckedChange={(next) => (next ? void ask() : setStopping(true))}
+              />
+              <span className="font-medium text-foreground/80">Prod preview</span>
+            </span>
+          </TooltipTrigger>
+          {blocked && (
+            <TooltipContent className="max-w-72 text-left leading-snug">{blocked}</TooltipContent>
+          )}
+        </Tooltip>
+        <InfoHint label="Prod preview" ariaLabel="What is Prod preview?">
+          {PROD_PREVIEW_ABOUT}
+        </InfoHint>
+      </span>
       {on && (
         <span
           className="inline-flex items-center gap-1.5 text-muted-foreground"
