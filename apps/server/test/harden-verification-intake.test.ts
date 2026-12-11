@@ -189,6 +189,39 @@ describe("factory runs from the item's events", () => {
     });
   });
 
+  it("doesn't finish a round from the failures its own head left behind", () => {
+    prEvent("pr.opened", {}, 1);
+    itemEvent({ checks: [check("review", "fail", 2)] }, 2);
+    itemEvent({ checks: [check("review", "fail", 2)], attempts: 1 }, 3);
+    prEvent("pr.updated", { headSha: HEAD_B }, 4);
+    // The new head's item event carries head A's failure, unchanged.
+    itemEvent({ checks: [check("review", "fail", 2)], attempts: 1 }, 5);
+    intake();
+    expect(kinds("fix.finished")).toHaveLength(0);
+    itemEvent({ checks: [check("review", "pass", 7)], attempts: 1 }, 7);
+    intake();
+    expect(kinds("fix.finished")[0]?.payload).toMatchObject({
+      outcome: "pushed",
+      turnedGreen: ["review"],
+    });
+  });
+
+  it("ends the old pull request's run when a rebuild opens its replacement", () => {
+    prEvent("pr.opened", {}, 1);
+    itemEvent({}, 2);
+    push("pr.opened", { pr: githubPr("p1", 5, { headSha: HEAD_B, mergeable: "mergeable" }) }, 3);
+    itemEvent(
+      {
+        pr: { number: 5, url: "https://github.com/acme/app/pull/5", state: "open" },
+        rebuiltFrom: { number: 4, url: "https://github.com/acme/app/pull/4", state: "open" },
+      },
+      4,
+    );
+    intake();
+    expect(runs().map((r) => r.state)).toEqual(["abandoned"]);
+    expect(db.runs({ projectId: "p1", prNumber: 5 }).map((r) => r.state)).toEqual(["running"]);
+  });
+
   it("ends the run by the stage table, and a merge with a check not passed is abandoned", () => {
     prEvent("pr.opened", {}, 1);
     itemEvent({ checks: [check("ci", "pass", 2), check("review", "fail", 2)] }, 2);

@@ -46,9 +46,8 @@ export async function fixForwardCandidates(
   for (const m of merges) {
     try {
       const merged = await ports.github.mergedPr(project.id, m.number);
-      looked.add(`${project.id}#${m.number}`);
-      if (!merged || isRevertTitle(merged.title)) continue;
-      for (const target of fixesNamed(merged.body)) {
+      const targets = merged && !isRevertTitle(merged.title) ? fixesNamed(merged.body) : [];
+      for (const target of targets) {
         if (target === m.number) continue;
         const runs = db.runs({ projectId: project.id, prNumber: target });
         // A pull request the record knows, verified; an issue number has no run and is ignored.
@@ -64,10 +63,13 @@ export async function fixForwardCandidates(
           state: "candidate",
           shouldHaveCaught: "unknown",
           cause: "other",
-          note: `#${m.number} says it fixes #${target}: ${merged.title}`,
+          note: `#${m.number} says it fixes #${target}: ${merged?.title ?? ""}`,
         });
         count += 1;
       }
+      // Marked read only once every target was: a lookup that failed is tried again next pass, and
+      // `candidateRecorded` keeps a target already recorded from being recorded twice.
+      looked.add(`${project.id}#${m.number}`);
     } catch (error) {
       ports.log(`verification: fix-forward #${m.number}: ${errorMessage(error)}`);
     }

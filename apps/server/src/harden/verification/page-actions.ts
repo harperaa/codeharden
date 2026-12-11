@@ -90,10 +90,13 @@ export function pageOf(ctx: PageCtx, days: VerificationPageDays): VerificationPa
   let intake = { skipped: 0, state: emptyIntakeState() };
   if (usable) {
     // `status()` doesn't decode rows: a row this build can't read surfaces only here.
+    // Kept only when every read succeeds: an unreadable record shows no figures at all.
     try {
-      rows = pageRows(db, merges);
-      intake = intakeFigures(db);
-      extra = pageExtra(db, intake.skipped);
+      const nextRows = pageRows(db, merges);
+      const nextIntake = intakeFigures(db);
+      extra = pageExtra(db, nextIntake.skipped);
+      rows = nextRows;
+      intake = nextIntake;
     } catch (error) {
       if (!(error instanceof VerificationRecordUnavailable)) throw error;
       usable = false;
@@ -134,13 +137,25 @@ export function prRunsOf(
   // A fix round's rows: the last one recorded for each round stands.
   const lastFix = new Map(fixes.map((f) => [f.id, f]));
   const runs = db.runs({ projectId, prNumber });
-  // The preflights of the session that opened it, before its first run (§3.5).
+  // The preflights of the session that opened it whose next pull request from that session is
+  // this one (§3.5; the same link the Caught before figure makes).
   const first = runs.find((r) => r.origin === "verification");
   const session = first?.prSession.sessionId ?? null;
+  const sessionRuns = session
+    ? db
+        .runs({ projectId })
+        .filter((r) => r.origin === "verification" && r.prSession.sessionId === session)
+        .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+    : [];
   const preflights = session
     ? db
         .preflights({ sessionId: session })
-        .filter((p) => p.projectId === projectId && p.startedAt <= (first?.startedAt ?? ""))
+        .filter(
+          (p) =>
+            p.projectId === projectId &&
+            sessionRuns.find((r) => Date.parse(r.startedAt) >= Date.parse(p.startedAt))
+              ?.prNumber === prNumber,
+        )
         .map((run) => ({ run, checks: db.preflightChecks(run.id) }))
     : [];
   return {

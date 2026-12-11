@@ -242,8 +242,11 @@ export function servicesPorts(s: AppServices): VerificationPorts {
               })
             ).data,
         );
+        // GitHub lists at most 300 files: a list that may be cut short is no answer (empty, which
+        // leaves the push's docs-only reading unknown).
+        if (!cmp.files || cmp.files.length >= 300) return [];
         // A renamed file's old path counts too: a code file moved into docs isn't a docs push.
-        return (cmp.files ?? []).flatMap((f) =>
+        return cmp.files.flatMap((f) =>
           f.previous_filename ? [f.filename, f.previous_filename] : [f.filename],
         );
       },

@@ -142,11 +142,24 @@ export function onFactoryItem(c: IntakeCtx, item: FactoryItem): void {
   const memo = memoOf(c, item);
   const before = { ...memo, checks: { ...memo.checks } };
   if (item.pr) {
+    // A rebuild opens its replacement before it closes the old pull request: the old one's run
+    // ends here, while `memo.pr` still names it, and its round with it.
+    if (memo.pr !== null && memo.pr !== item.pr.number && memo.runId && !memo.runEnded) {
+      if (memo.round) finishRound(c, memo, "stopped");
+      endRun(c, memo, "abandoned");
+    }
     memo.pr = item.pr.number;
     state.prItem[prKey(item.projectId, item.pr.number)] = item.id;
   }
   // A new builder replaced the one before: its first turn ends the restart's wait.
-  if (before.builder && item.builderSessionId && item.builderSessionId !== before.builder) {
+  // Timed only once the record knows its pull request, as every wait is.
+  if (
+    before.builder &&
+    item.builderSessionId &&
+    item.builderSessionId !== before.builder &&
+    memo.pr !== null &&
+    tx.knowsPr(item.projectId, memo.pr)
+  ) {
     state.swaps[item.builderSessionId] = { itemId: item.id, at: event.ts };
   }
   memo.builder = item.builderSessionId;
@@ -204,7 +217,7 @@ export function onFactoryItem(c: IntakeCtx, item: FactoryItem): void {
     for (const check of item.checks) {
       const was = before.checks[check.name];
       if (was && was.state === check.state && was.at === check.at) continue;
-      memo.checks[check.name] = { state: check.state, at: check.at };
+      memo.checks[check.name] = { state: check.state, at: check.at, runId: memo.runId };
       if (!DECIDED.has(check.state)) continue;
       const startedAt =
         was && ms(was.at) <= ms(check.at) ? was.at : (memo.runStartedAt ?? check.at);
@@ -264,12 +277,13 @@ export function onFactoryItem(c: IntakeCtx, item: FactoryItem): void {
         };
       }
     }
-    // The round's next head decided what it carried: which checks turned green.
+    // The round's next head decided what it carried: which checks turned green. Only results read
+    // in that head's run count; the failures carried over from the round's head don't.
     const round = memo.round;
     if (round && round.runId !== memo.runId) {
       const decided = round.failures.every((f) => {
         const now = memo.checks[f.check];
-        return now && (now.state === "pass" || now.state === "fail" || now.state === "skipped");
+        return !!now && now.runId === memo.runId && DECIDED.has(now.state);
       });
       if (decided) finishRound(c, memo, "pushed");
     }
@@ -315,7 +329,12 @@ function finishRound(
   memo.round = null;
   const moved = round.runId !== memo.runId;
   const turnedGreen = moved
-    ? round.failures.filter((f) => memo.checks[f.check]?.state === "pass").map((f) => f.check)
+    ? round.failures
+        .filter((f) => {
+          const now = memo.checks[f.check];
+          return now?.state === "pass" && now.runId === memo.runId;
+        })
+        .map((f) => f.check)
     : [];
   const fix = c.tx.fixes(memo.projectId, memo.pr).find((f) => f.id === round.id);
   if (!fix) return;

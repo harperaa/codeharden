@@ -153,7 +153,7 @@ export function ToolsDialog({
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent
-        className="sm:max-w-md"
+        className="max-h-[85vh] overflow-y-auto sm:max-w-md"
         data-testid="verification-tools"
         onCloseAutoFocus={session.onCloseAutoFocus}
       >

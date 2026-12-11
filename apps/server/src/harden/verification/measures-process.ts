@@ -182,7 +182,8 @@ export function caughtBeforeOf(
       .sort((a, b) => ms(a.startedAt) - ms(b.startedAt))[0];
     if (!opened) continue;
     const onPr = current(rows.checks.filter((c) => c.runId === opened.id));
-    if (failing.every((f) => onPr.get(f.check)?.state !== "fail")) caught += 1;
+    // Caught only when each failure passed on the pull request; a check not run there yet isn't.
+    if (failing.every((f) => onPr.get(f.check)?.state === "pass")) caught += 1;
   }
   return { failed, caught, rate: ratio(caught, failed) };
 }
@@ -296,7 +297,15 @@ export function outsideOf(
   window: Window,
 ): VerificationOutsideView {
   const inWindow = windowTest(window);
-  const outside = findings.filter((f) => f.source === "outside_review" && inWindow(f.at));
+  const confirmedSet = new Set(confirmed.map((n) => n.toLowerCase()));
+  // Only the tools confirmed now: a removed tool's findings stay in the record, off these figures.
+  const outside = findings.filter(
+    (f) =>
+      f.source === "outside_review" &&
+      inWindow(f.at) &&
+      f.tool !== null &&
+      confirmedSet.has(f.tool.toLowerCase()),
+  );
   const tools = new Map<string, VerificationOutsideView["tools"][number]>();
   for (const f of outside) {
     const tool = f.tool ?? "unknown";
@@ -315,7 +324,6 @@ export function outsideOf(
     else row.open += 1;
     tools.set(tool, row);
   }
-  const confirmedSet = new Set(confirmed.map((n) => n.toLowerCase()));
   return {
     confirmed: [...confirmed],
     seen: [...new Set(seen)].filter((n) => !confirmedSet.has(n.toLowerCase())).slice(0, 50),

@@ -294,7 +294,11 @@ export function RunsDialog({
                 return (
                   <li key={run.id}>
                     Preflight {new Date(run.startedAt).toLocaleString()} ·{" "}
-                    {failed.length ? `failed: ${failed.join(", ")}` : "passed"}
+                    {failed.length
+                      ? `failed: ${failed.join(", ")}`
+                      : run.state === "passed"
+                        ? "passed"
+                        : words(run.state)}
                   </li>
                 );
               })}

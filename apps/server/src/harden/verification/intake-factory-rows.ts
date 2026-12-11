@@ -57,10 +57,21 @@ export function factoryRunEnd(
   return null;
 }
 
-/** Who decided a factory check: CI, the factory's reviewer, or code. */
-function actorOf(item: FactoryItem, name: MergeCheckName): VerificationActor {
+/**
+ * Who decided a factory check: CI, the factory's reviewer, or code. `security` and `tests` are the
+ * reviewer's only when the factory's detail says so ("Reviewer: …"); a failed audit, or a rule on
+ * the changed files, is code's.
+ */
+export function actorOf(
+  item: FactoryItem,
+  check: Pick<MergeCheck, "name" | "detail">,
+): VerificationActor {
+  const name = check.name;
   if (name === "ci") return { kind: "ci" };
-  if (name === "review" || name === "tests" || name === "security") {
+  const byReviewer =
+    name === "review" ||
+    ((name === "tests" || name === "security") && (check.detail ?? "").startsWith("Reviewer"));
+  if (byReviewer) {
     if (!item.reviewerProvider) return { kind: "code" };
     return {
       kind: "model",
@@ -125,7 +136,7 @@ export function checkRow(
     flaky: false,
     flakyItems: [],
     auditSkipped: null,
-    actor: actorOf(item, check.name),
+    actor: actorOf(item, check),
   };
 }
 

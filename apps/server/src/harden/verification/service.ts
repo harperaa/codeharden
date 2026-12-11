@@ -195,6 +195,8 @@ export class VerificationService {
       const runs = [...this.active.values()];
       this.active.clear();
       this.considered.clear();
+      // The new record has no candidates: the merges are read again for it.
+      this.fixForwardLooked.clear();
       for (const a of runs) {
         a.ended = true;
         if (a.reviewer) await this.ports.sessions.stop(a.reviewer.sessionId).catch(() => undefined);

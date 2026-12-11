@@ -38,10 +38,19 @@ export function onPr(c: IntakeCtx, type: string, pr: GithubPr): void {
     }
     return;
   }
+  // Reopened (upstream reports it as `pr.updated`): no longer closed for a retried item's run.
+  if (pr.state === "open") delete state.closed[key];
   const before = state.heads[key];
   if (pr.headSha) state.heads[key] = pr.headSha;
-  // A conflict, timed from `conflicting` to `mergeable` again.
-  if (pr.mergeable === "conflicting" && !state.conflicts[key]) state.conflicts[key] = event.ts;
+  // A conflict, timed from `conflicting` to `mergeable` again. Every wait starts only once the
+  // record knows the pull request: time before its first run isn't counted.
+  if (
+    pr.mergeable === "conflicting" &&
+    !state.conflicts[key] &&
+    tx.knowsPr(pr.projectId, pr.number)
+  ) {
+    state.conflicts[key] = event.ts;
+  }
   const since = state.conflicts[key];
   if (pr.mergeable === "mergeable" && since) {
     delete state.conflicts[key];
@@ -123,7 +132,9 @@ export function onSession(c: IntakeCtx, session: Session): void {
   };
   state.sessions[session.id] = s;
   if (session.pr) s.pr = session.pr.number;
-  if (session.status === "stopped" && s.status !== "stopped") s.stoppedAt = event.ts;
+  if (session.status === "stopped" && s.status !== "stopped" && ownedPr(c, s) !== null) {
+    s.stoppedAt = event.ts;
+  }
   if (s.status === "stopped" && RESUMED.has(session.status) && s.stoppedAt) {
     const pr = ownedPr(c, s);
     if (pr !== null) {
@@ -158,7 +169,7 @@ export function onApproval(
   if (!sid) return;
   const key = `${sid}:${item.id}`;
   if (!completed) {
-    state.approvals[key] ??= event.ts;
+    if (ownedPr(c, state.sessions[sid]) !== null) state.approvals[key] ??= event.ts;
     return;
   }
   const started = state.approvals[key];
@@ -188,7 +199,7 @@ export function onTurn(c: IntakeCtx, kind: "interrupted" | "started", reason?: s
   if (!sid) return;
   const s = state.sessions[sid];
   if (kind === "interrupted") {
-    if (reason === "runner_restart" && s) s.interruptedAt ??= event.ts;
+    if (reason === "runner_restart" && s && ownedPr(c, s) !== null) s.interruptedAt ??= event.ts;
     return;
   }
   const swap = state.swaps[sid];

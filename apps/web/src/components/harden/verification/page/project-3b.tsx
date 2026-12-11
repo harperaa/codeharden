@@ -140,9 +140,11 @@ export function ProjectRows3b({ view, days }: { view: VerificationProjectView; d
           </table>
         </Row>
       )}
-      {view.origins.length > 0 && (
+      {(view.origins.length > 0 || view.factoryWithoutHead > 0) && (
         <Row label="Factory vs verification">
-          <span data-testid="verification-origins">{originsText(view.origins)}</span>
+          {view.origins.length > 0 && (
+            <span data-testid="verification-origins">{originsText(view.origins)}</span>
+          )}
           {view.factoryWithoutHead > 0 && (
             <div className="text-muted-foreground">
               {plural(view.factoryWithoutHead, "factory item")} with a pull request whose head isn't

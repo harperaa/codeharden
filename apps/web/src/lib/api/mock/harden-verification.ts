@@ -1,5 +1,6 @@
 import type {
   VerificationEscape,
+  VerificationFinding,
   VerificationMeasures,
   VerificationOverride,
 } from "@codeden/contracts";
@@ -69,9 +70,14 @@ export function mockVerificationApi(
   return {
     verificationPage: async (days) => {
       const page = scenario.page(days);
+      // A confirmed candidate counts as an escape everywhere; a dismissed one nowhere.
+      const confirmedAll = [...decided.values()].filter((d) => d.state === "confirmed");
       return later({
         ...page,
-        all: { ...page.all, measures: withActions(page.all.measures, acceptsOf(), escapes) },
+        all: {
+          ...page.all,
+          measures: withActions(page.all.measures, acceptsOf(), [...escapes, ...confirmedAll]),
+        },
         projects: page.projects.map((p) => {
           const mine = escapes.filter((e) => e.projectId === p.projectId);
           const confirmedHere = p.escapeCandidates.flatMap((e) => {
@@ -91,6 +97,19 @@ export function mockVerificationApi(
             outside: {
               ...p.outside,
               confirmed: tools ?? p.outside.confirmed,
+              tools: p.outside.tools.map((t) => {
+                // Each confirmed finding moves from possibly addressed to addressed, once.
+                const moved = p.outside.possiblyAddressed.filter(
+                  (f) => confirmedFindings.has(f.id) && (f.tool ?? "unknown") === t.tool,
+                ).length;
+                return moved === 0
+                  ? t
+                  : {
+                      ...t,
+                      possiblyAddressed: t.possiblyAddressed - moved,
+                      addressed: t.addressed + moved,
+                    };
+              }),
               possiblyAddressed: p.outside.possiblyAddressed.filter(
                 (f) => !confirmedFindings.has(f.id),
               ),
@@ -193,10 +212,31 @@ export function mockVerificationApi(
         .find((e) => e.x.id === id);
       if (!f) throw new ApiRequestError(404, "verification_finding", "No finding with that id");
       confirmedFindings.add(id);
-      // The page re-reads its own figures; the finding's own row isn't shown from this answer.
-      return later({ id } as unknown as Awaited<
-        ReturnType<DashboardApi["verificationConfirmFinding"]>
-      >);
+      // The finding as the server answers it: addressed, confirmed by a person.
+      const finding: VerificationFinding = {
+        id,
+        projectId: f.p.projectId,
+        origin: "verification",
+        prNumber: f.x.prNumber,
+        runId: null,
+        headSha: "d".repeat(40),
+        source: "outside_review",
+        tool: f.x.tool,
+        ruleId: null,
+        severity: null,
+        cause: "other",
+        path: f.x.path,
+        lines: null,
+        text: f.x.text,
+        url: f.x.url,
+        state: "addressed",
+        touchedBy: null,
+        confirmedBy: "person",
+        dismissedReason: null,
+        reportedAt: null,
+        at: new Date().toISOString(),
+      };
+      return later(finding);
     },
   };
 }

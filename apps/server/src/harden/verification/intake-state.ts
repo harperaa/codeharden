@@ -28,8 +28,13 @@ export interface ItemMemo {
   runHead: string | null;
   runStartedAt: string | null;
   runEnded: boolean;
-  /** Each check as last read: state and time. */
-  checks: Partial<Record<MergeCheckName, { state: MergeCheckState; at: string }>>;
+  /**
+   * Each check as last read: state, time, and the run it was read in (a result read before a new
+   * head carries over unchanged until the factory decides it again, so it is not the new head's).
+   */
+  checks: Partial<
+    Record<MergeCheckName, { state: MergeCheckState; at: string; runId?: string | null }>
+  >;
   attempts: number;
   /** A revise round started and not yet seen through to a decided result. */
   round: {
