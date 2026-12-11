@@ -12,10 +12,12 @@ import { errorMessage } from "../../services/errors";
 /**
  * The record file's schema version; a file with a newer one is refused and left untouched.
  * 2 (phase 2a): the `findings` projection. 3 (phase 2b): the `preflight_runs` and
- * `preflight_checks` projections. 4 (phase 3b): the `process` projection. An older
- * file keeps every row; its projections are filled again by replaying them (`openRecordFile`).
+ * `preflight_checks` projections. 4 (phase 3b): the `process` projection. 5 (phase 4a):
+ * `review.recorded` rows, the stored verdicts a later run may reuse (an older build refuses the
+ * file as newer rather than failing to read them). An older file keeps every row; its
+ * projections are filled again by replaying them (`openRecordFile`).
  */
-export const VERIFICATION_SCHEMA_VERSION = 4;
+export const VERIFICATION_SCHEMA_VERSION = 5;
 
 /** Run every time the file is opened; a later version adds to it, never rewrites rows. */
 export const VERIFICATION_SCHEMA = [
@@ -297,6 +299,12 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       ).run(f.id, f.projectId, f.prNumber, f.runId, f.state, JSON.stringify(f));
       return;
     }
+    case "review.recorded": {
+      // No table of its own (read from `records`), but a verdict belongs to its run's head.
+      const r = record.payload;
+      sameRun(db, r.runId, { projectId: r.projectId, prNumber: r.prNumber, headSha: r.headSha });
+      return;
+    }
     case "finding.changed": {
       // The finding as it now is, whole: a rebuild gets its state, `touchedBy`, `confirmedBy`
       // and `dismissedReason` back from these rows alone.
@@ -415,6 +423,7 @@ export function recordKeys(record: VerificationRecord): {
     case "lesson.changed":
     case "finding.recorded":
     case "finding.changed":
+    case "review.recorded":
       return { prNumber: record.payload.prNumber, runId: record.payload.runId };
     case "override.recorded":
     case "escape.recorded":

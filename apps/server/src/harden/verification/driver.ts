@@ -9,6 +9,8 @@ import type { PrRead, VerificationPorts } from "./ports";
 import { REVIEW_NUDGE } from "./prompts";
 import type { VerificationRecordDb } from "./record-db";
 import type { Recorder } from "./recorder";
+import { DECIDED_BY_VERDICT } from "./reuse";
+import { decideReview } from "./review-plan";
 import { briefOutsideReviewer, startReviewer } from "./reviewer-start";
 import { failedAndFixed, type RunEnd } from "./run-end";
 
@@ -16,7 +18,9 @@ import { failedAndFixed, type RunEnd } from "./run-end";
  * One step of a run on its head (`docs/codeharden-verification-design.md` §3.1, "What one run
  * does"): stage 0 before any model call, then CI, the audit and one reviewer side by side, the
  * factory's `evaluateChecks`, and the run's end (passed, failed with a fix round, a person).
- * Every run is full: nothing is reused before phase 4.
+ * Only the review may come from an earlier run (phase 4, `reuse.ts`): stage 0, CI, the audit and
+ * the outside tools' alerts are judged on this head in every run, so a pass is always the full
+ * run of everything else on the final head.
  */
 export class RunDriver {
   constructor(
@@ -67,6 +71,13 @@ export class RunDriver {
       // Details of a newer head aren't this run's; the next step sees the push.
       if (pr.headSha !== run.headSha) return;
       a.pr = pr;
+      if (a.storedVerdictDiffKey !== undefined) {
+        // A verdict stored before a restart stands only for the diff it judged: unknown, or
+        // another (the pull request was retargeted meanwhile), and the review is done again.
+        const kept = a.storedVerdictDiffKey !== null && a.storedVerdictDiffKey === pr.diffKey;
+        if (!kept) a.verdict = null;
+        a.storedVerdictDiffKey = undefined;
+      }
     }
     const nowMs = this.ports.now().getTime();
     const tuning = this.ports.tuning(run.projectId);
@@ -231,6 +242,12 @@ export class RunDriver {
     if (a.ended || c.state === "pending" || a.recorded.get(c.name) === c.state) return;
     const reviewer = a.run.reviewerUsed;
     const byModel = c.name === "review" || c.name === "tests";
+    // A reused verdict decides `review` and `tests` (phase 4); every other check ran here.
+    const plan = a.review?.plan;
+    const reused =
+      plan?.kind === "reuse" && DECIDED_BY_VERDICT.has(c.name)
+        ? { fromRunId: plan.from.runId, inputKey: plan.from.inputKey }
+        : null;
     const cause =
       c.name === "ci" && c.escalate && ciPersonCause
         ? ciPersonCause
@@ -241,15 +258,19 @@ export class RunDriver {
       cause,
       startedAt: a.run.startedAt,
       auditSkipped: a.auditSkipped,
+      inputKey: c.name === "review" && a.review ? a.review.inputKey : "",
+      reused,
       costUsd:
-        c.name === "review" && a.reviewer ? this.ports.sessions.cost([a.reviewer.sessionId]) : null,
+        c.name === "review" && a.reviewer && !reused
+          ? this.ports.sessions.cost([a.reviewer.sessionId])
+          : null,
       actor:
         byModel && reviewer && a.verdict
           ? {
               kind: "model",
               provider: reviewer.provider,
               ...(reviewer.model ? { model: reviewer.model } : {}),
-              ...(a.reviewer ? { sessionId: a.reviewer.sessionId } : {}),
+              ...(a.reviewer && !reused ? { sessionId: a.reviewer.sessionId } : {}),
               crossProvider: reviewer.provider !== a.owner?.provider,
             }
           : { kind: c.name === "ci" ? "ci" : c.escalate && byModel ? "person" : "code" },
@@ -257,10 +278,33 @@ export class RunDriver {
     a.recorded.set(c.name, c.state);
   }
 
-  /** Start the reviewer, send an outside reviewer its brief once its place is a sandbox, and handle a stall. */
+  /**
+   * Decide how the run is reviewed (a stored verdict reused, a delta or a whole review), start
+   * the reviewer, send an outside reviewer its brief once its place is a sandbox, and handle a
+   * stall.
+   */
   private async reviewer(a: ActiveRun, read: PrRead, nowMs: number): Promise<void> {
     const sessions = this.ports.sessions;
     if (a.verdict || a.reviewPerson) return;
+    if (!a.reviewer && !a.review) {
+      const review = await decideReview(this.ports, this.db, a);
+      if (a.ended) return;
+      a.review = review;
+      const { plan } = review;
+      if (plan.kind !== "whole") {
+        // Not a full run any more: the verdict (or the base of the delta) is an earlier review's.
+        // Every other check is still judged on this head, in this run.
+        a.run = { ...a.run, full: false };
+      }
+      if (plan.kind === "reuse") {
+        this.ports.log(
+          `verification: #${a.run.prNumber}: the review of ${plan.from.headSha.slice(0, 7)} stands (${plan.why})`,
+        );
+        a.verdict = plan.from.verdict;
+        a.run = { ...a.run, reviewerUsed: plan.from.reviewer ?? a.run.reviewerUsed };
+        return;
+      }
+    }
     if (!a.reviewer) return startReviewer(this.ports, a, read);
     const r = a.reviewer;
     if (!r.briefSent) return briefOutsideReviewer(this.ports, a, r, nowMs);
@@ -302,6 +346,7 @@ export class RunDriver {
     a.pr = null;
     a.stage0Done = false;
     a.verdict = null;
+    a.review = null;
     a.findings = [];
     a.reviewPerson = null;
     a.stalls = 0;
