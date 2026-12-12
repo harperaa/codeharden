@@ -14,6 +14,7 @@ import {
   ROOT_VISION_FILE,
   type VisionResponse,
 } from "@codeden/contracts";
+import { isLink, staysInsideOutsideGit } from "../../harden/real-path-guard";
 import { badRequest } from "../errors";
 
 export { parseProtectedAreas, parseVision } from "@codeden/contracts";
@@ -79,6 +80,13 @@ function visionFile(project: Project, path: string): string {
   const rel = relative(project.path, file);
   if (rel.startsWith("..") || isAbsolute(rel)) {
     throw badRequest("The vision path must stay inside the project", "invalid_vision_path");
+  }
+  // CodeHarden: the vision is a plain file whose real path stays in the project, outside `.git`.
+  if (isLink(file) || !staysInsideOutsideGit(project.path, file)) {
+    throw badRequest(
+      "The vision file must be a plain file inside the project, not a link",
+      "invalid_vision_path",
+    );
   }
   return file;
 }
