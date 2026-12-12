@@ -110,7 +110,9 @@ export function visionOf(project: Project): {
         principles: [],
         outOfScope: [],
         qualityBar: [],
-        protectedAreas: { globs: [], topics: [] },
+        // CodeHarden: a vision that can't be read (refused as a link, say) protects every path,
+        // so its rules are never silently dropped: every change needs a person until it's fixed.
+        protectedAreas: { globs: ["**"], topics: [] },
       },
     };
   }

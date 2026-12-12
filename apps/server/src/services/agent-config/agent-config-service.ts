@@ -138,7 +138,10 @@ export class AgentConfigService {
   private isReferenced(locator: AgentConfigLocator, absolutePath: string): boolean {
     const project = locator.projectId ? this.project(locator.projectId) : null;
     const target = samePathAs(absolutePath);
-    return this.discovered(project).some((f) => f.kind === "reference" && target(f.absolutePath));
+    // CodeHarden: a reference opens only under the root it was listed under.
+    return this.discovered(project).some(
+      (f) => f.kind === "reference" && f.root === locator.root && target(f.absolutePath),
+    );
   }
 
   // ------------------------------------------------------------------- MCP servers
