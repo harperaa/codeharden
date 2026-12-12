@@ -1,3 +1,4 @@
+import { hardenGhApiDenial } from "./harden-read-only-gh";
 import { matchesLong } from "./read-only-options";
 
 /**
@@ -50,7 +51,7 @@ export function ghDenial(args: string[]): string | undefined {
     if ((method && method !== "get") || fields) {
       return "Only GET requests with gh api are allowed in a read-only session";
     }
-    return undefined;
+    return hardenGhApiDenial(args);
   }
   if (!group || !GH_GROUPS.has(group) || !verb || !READ_ONLY_GH.has(verb)) {
     return "Only read-only gh commands are allowed (view, list, status, diff, checks, search, GET api)";

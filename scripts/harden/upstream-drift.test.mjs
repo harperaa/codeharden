@@ -519,6 +519,12 @@ const CALL_SITES = [
   ["packages/providers/src/claude/permissions.ts", "Claude's Bash tool is a POSIX shell and its PowerShell tool PowerShell, for the read-only split", holds('shell: toolName === "PowerShell" ? "powershell" : "posix",')],
   ["packages/providers/src/acp/policy.ts", "an ACP agent's shell isn't known, so the read-only split counts cmd's quoting too", holds('readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" })')],
   ["packages/providers/src/opencode/policy.ts", "OpenCode's shell isn't known, so the read-only split counts cmd's quoting too", holds('readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" })')],
+  // --- read-only sessions: more gh api forms that send something other than a GET are refused (packages/providers/src/policy/harden-read-only-gh.ts), and an ACP or OpenCode read-only session asks about an allowed command's risk as Auto does (packages/providers/src/harden/read-only-ask.ts); tests in packages/providers/test/harden-read-only-gh.test.ts and harden-read-only-ask.test.ts
+  ["packages/providers/src/policy/harden-read-only-gh.ts", "gh api's glued, clustered and repeated forms, read as gh reads them", "hardenGhApiDenial"],
+  ["packages/providers/src/policy/read-only-tools.ts", "upstream's gh api rule is followed by the fork's", holds("return hardenGhApiDenial(args);")],
+  ["packages/providers/src/harden/read-only-ask.ts", "a risky verdict asks, as at Auto", "hardenReadOnlyShellAsk"],
+  ["packages/providers/src/acp/policy.ts", "an ACP read-only session asks about an allowed command's risk", holds("if (this.isReadOnly) return hardenReadOnlyShellAsk(risk) ?? ALLOW;")],
+  ["packages/providers/src/opencode/policy.ts", "an OpenCode read-only session asks about an allowed command's risk", holds("return hardenReadOnlyShellAsk(risk) ?? ALLOW;")],
   // --- a wildcard class a regular expression can't hold (a range written backwards) is read as any one character, not as a pattern that reaches everything (packages/providers/src/harden/wildcard-classes.ts; tests in packages/providers/test/harden-wildcard-classes.test.ts)
   ["packages/providers/src/harden/wildcard-classes.ts", "the class body that stands for any one character", "wildcardClassBody"],
   ["packages/providers/src/harden/wildcard-classes.ts", "a class that also matches one character outside the Basic Multilingual Plane", "orOutsideBmp"],
@@ -1220,6 +1226,9 @@ describe("the fork's call sites are still there", () => {
       ["packages/providers/src/policy/shell-readings.ts", "  spend(src.length * modes.length);\n", ""],
       ["packages/providers/src/policy/read-only.ts", "if (command.length > MAX_COMMAND_CHARS) {", "if (false) {"],
       ["packages/providers/src/policy/read-only.ts", "const simples = hardenReadOnlySplit(command, options, splitCommands, unquoted);", "const simples = splitCommands(command);"],
+      ["packages/providers/src/policy/read-only-tools.ts", "return hardenGhApiDenial(args);", "return undefined;"],
+      ["packages/providers/src/acp/policy.ts", "return hardenReadOnlyShellAsk(risk) ?? ALLOW;", "return ALLOW;"],
+      ["packages/providers/src/opencode/policy.ts", "return hardenReadOnlyShellAsk(risk) ?? ALLOW;", "return ALLOW;"],
       ["packages/providers/src/policy/wildcard.ts", 'body: wildcardClassBody(body) });', "body });"],
       ["packages/providers/src/policy/workdir.ts", "line.length <= MAX_COMMAND_CHARS && readsOnly(", "readsOnly("],
       ["packages/providers/src/policy/paths.ts", "\\{[^{}]*\\}/.test(raw)", "\\{[^}]*\\}/.test(raw)"],
