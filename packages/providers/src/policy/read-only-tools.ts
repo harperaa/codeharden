@@ -1,4 +1,4 @@
-import { hardenGhApiDenial } from "./harden-read-only-gh";
+import { hardenGhApiDenial, hardenGhCommandDenial } from "./harden-read-only-gh";
 import { matchesLong } from "./read-only-options";
 
 /**
@@ -38,6 +38,8 @@ export function ghDenial(args: string[]): string | undefined {
     else if (!arg.startsWith("-")) positional.push(arg);
   }
   const [group, verb] = positional;
+  const forked = hardenGhCommandDenial(args, group);
+  if (forked) return forked;
   if (group === "search" || group === "status") return undefined;
   if (group === "api") {
     const at = args.findIndex((a) => a === "-x" || a === "--method");

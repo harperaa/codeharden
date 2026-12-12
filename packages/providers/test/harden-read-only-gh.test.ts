@@ -46,6 +46,11 @@ const REFUSED = [
   "gh api graphql -X GET",
   // A short option gh's api doesn't have.
   "gh api repos/o/r/issues -z",
+  // An option before the command that gh's parser reads as taking the next word, so it runs
+  // another command than the one upstream's rule checks.
+  "gh --preview search api repos/o/r/issues",
+  "gh --preview status api repos/o/r/issues",
+  "gh --foo pr merge 5",
 ];
 
 const ALLOWED = [
@@ -60,6 +65,14 @@ const ALLOWED = [
   'gh api repos/o/r/pulls -H "Accept: application/vnd.github+json"',
   'gh api repos/o/r/pulls/5/comments --jq "map(.user.login)"',
   "gh pr list",
+  "gh pr list -L 5",
+  "gh -R o/r pr list",
+  "gh --repo o/r pr view 5",
+  "gh --repo=o/r issue list",
+  "gh -- pr list",
+  "gh search code graphql",
+  "gh search issues api",
+  "gh status",
 ];
 
 describe("read-only gh api: forms that send something other than a GET", () => {

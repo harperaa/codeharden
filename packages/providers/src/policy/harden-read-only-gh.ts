@@ -60,6 +60,40 @@ function methodsOf(word: string, next: string | undefined): string[] | "body" | 
   return [];
 }
 
+/** gh's own options that take no value, which its command parser doesn't skip a word after. */
+const GH_BOOLEAN = new Set(["--help", "-h", "--version"]);
+
+/**
+ * The command gh runs, found the way its command parser finds it: the first word that is not an
+ * option and not taken as an option's value. An option written as one word without `=` (`--x`,
+ * or `-x` alone) takes the next word as its value there unless gh knows it takes none, so
+ * `gh --preview search api …` runs `api`.
+ */
+function ghCommand(args: readonly string[]): string | undefined {
+  for (let i = 0; i < args.length; i += 1) {
+    const word = args[i] as string;
+    if (word === "--") return args[i + 1];
+    if (!word.startsWith("-") || word === "-") return word;
+    const takesNext = !word.includes("=") && (word.startsWith("--") || word.length === 2);
+    if (takesNext && !GH_BOOLEAN.has(word)) i += 1;
+  }
+  return undefined;
+}
+
+/**
+ * Why `gh <args>` (lower-cased) is refused before upstream's rule reads its command group, or
+ * undefined. `group` is the group upstream's rule found; when gh's own parser would run another
+ * command, which of the two checks applies can't be told, so the command is refused.
+ */
+export function hardenGhCommandDenial(
+  args: readonly string[],
+  group: string | undefined,
+): string | undefined {
+  const command = ghCommand(args);
+  if (command === group) return undefined;
+  return "gh may run a different command than the one checked here, so this is not allowed in a read-only session; put the command first (gh pr list …, gh api …) and its options after it";
+}
+
 /** The endpoint words of `gh api`: `graphql`, written with or without a leading `/` or a query. */
 const isGraphql = (word: string) => /^\/*graphql(?:[?#/].*)?$/.test(word);
 

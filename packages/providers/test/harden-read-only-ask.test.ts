@@ -1,9 +1,10 @@
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AutonomyLevel } from "@codeden/contracts";
+import type { AutonomyLevel, ItemOf } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import type { AcpToolState } from "../src/acp/items";
 import { AcpPolicy } from "../src/acp/policy";
+import { hardenReadOnlyScope, hardenRemembers } from "../src/harden/read-only-ask";
 import { OpenCodePolicy, type PermissionCall } from "../src/opencode/policy";
 
 /**
@@ -49,6 +50,46 @@ const SENSITIVE = [
   "cat ~/.claude/.credentials.json",
   "cat ~/.codex/auth.json",
 ];
+
+describe("an approval asked while read-only offers no session-wide grant", () => {
+  const item = {
+    id: "approval-1",
+    kind: "approval_request",
+    status: "in_progress",
+    requestId: "1",
+    action: "command",
+    reason: "r",
+    title: "Run `cat .env`",
+    options: ["allow_once", "allow_session", "deny"],
+  } as ItemOf<"approval_request">;
+
+  it("drops allow_session from a read-only session's options, and keeps them otherwise", () => {
+    expect(hardenReadOnlyScope(item, true).options).toEqual(["allow_once", "deny"]);
+    expect(hardenReadOnlyScope(item, false)).toBe(item);
+  });
+
+  it("remembers an approval only where allow_session was offered and chosen", () => {
+    const readOnly = hardenReadOnlyScope(item, true);
+    expect(hardenRemembers(readOnly, "allow_session")).toBe(false);
+    expect(hardenRemembers(item, "allow_session")).toBe(true);
+    expect(hardenRemembers(item, "allow_once")).toBe(false);
+  });
+
+  it("a grant never recorded leaves the command asking after the level changes", () => {
+    for (const make of [
+      () => new AcpPolicy("read_only", ctx),
+      () => new OpenCodePolicy("read_only", ctx),
+    ]) {
+      const policy = make();
+      const decide = (c: string) =>
+        policy instanceof AcpPolicy ? policy.decide(acpRun(c)) : policy.decide(ocRun(c));
+      expect(decide("cat .env").kind).toBe("ask");
+      // The read-only ask offered no allow_session, so nothing was remembered.
+      policy.setAutonomy("auto");
+      expect(decide("cat .env").kind).toBe("ask");
+    }
+  });
+});
 
 describe("ACP and OpenCode read-only sessions ask about what Auto asks about", () => {
   for (const [provider, make] of sessions) {

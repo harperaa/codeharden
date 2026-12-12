@@ -1,5 +1,6 @@
 import type { ItemOf } from "@codeden/contracts";
 import type { ApprovalBroker } from "../approvals";
+import { hardenReadOnlyScope, hardenRemembers } from "../harden/read-only-ask";
 import { shorten, toJson } from "../util/text";
 import { type AcpToolState, commandOf, mcpOf, pathsOf, workdirOf } from "./items";
 import type { AcpEventMapper } from "./mapper";
@@ -38,7 +39,10 @@ export async function answerPermission(
   const own = deps.own?.(call);
   if (own) return own;
   const decision = deps.policy.decide(call);
-  const item = approvalItem(call, decision, deps, deps.mapper.toolItemId(call.toolCallId));
+  const item = hardenReadOnlyScope(
+    approvalItem(call, decision, deps, deps.mapper.toolItemId(call.toolCallId)),
+    deps.policy.isReadOnly,
+  );
   const trusted = decision.kind === "allow" && isTrustedCall(call, deps);
   if (decision.kind === "allow") {
     if (!trusted) {
@@ -64,7 +68,7 @@ export async function answerPermission(
   }
   const response = await deps.broker.request(ctx, item);
   if (response.kind === "approval" && response.decision !== "deny") {
-    if (response.decision === "allow_session") deps.policy.allowForSession(call);
+    if (hardenRemembers(item, response.decision)) deps.policy.allowForSession(call);
     return select(req.options, "allow");
   }
   if (response.kind === "approval") return select(req.options, "reject");
