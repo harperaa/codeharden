@@ -84,7 +84,7 @@ function visionFile(project: Project, path: string): string {
   // CodeHarden: the vision is a plain file whose real path stays in the project, outside `.git`.
   if (isLink(file) || !staysInsideOutsideGit(project.path, file)) {
     throw badRequest(
-      "The vision file must be a plain file inside the project, not a link",
+      "The vision file is a link or leads outside the project. Replace it with a plain file in the project's checkout; until then every change needs a person",
       "invalid_vision_path",
     );
   }

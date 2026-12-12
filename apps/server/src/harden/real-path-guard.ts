@@ -49,7 +49,11 @@ function realPathOrNull(p: string): string | null {
     let present = true;
     try {
       lstatSync(current);
-    } catch {
+    } catch (error) {
+      // Only a missing entry is walked past; anything else (a name too long, no access, a loop)
+      // decides nothing, so the path is refused instead of walked up one folder at a time.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return null;
       present = false;
     }
     if (present) break;

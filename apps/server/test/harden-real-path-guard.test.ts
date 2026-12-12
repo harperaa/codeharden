@@ -10,6 +10,8 @@ import {
 } from "../src/harden/real-path-guard";
 import { AgentConfigService } from "../src/services/agent-config/agent-config-service";
 import { ServiceError } from "../src/services/errors";
+import { visionOf } from "../src/services/factory/context";
+import { matchingGlobs } from "../src/services/factory/globs";
 import { readVision, writeVision } from "../src/services/factory/vision";
 import { ConfigFiles } from "../src/services/files/config-files";
 import type { ProjectService } from "../src/services/projects/project-service";
@@ -73,6 +75,13 @@ describe("the git folder names", () => {
     expect(staysInsideOutsideGit(proj, join(proj, "new", "folder", "x.md"))).toBe(true);
     expect(staysInsideOutsideGit(proj, join(proj, "..", "x.md"))).toBe(false);
     expect(staysInsideOutsideGit(proj, join(proj, ".GIT", "config"))).toBe(false);
+  });
+
+  it("refuses a path the file system can't look up instead of walking it", () => {
+    // Far longer than any file system takes: the lookup fails with a name too long, not "missing".
+    const deep = join(proj, ...Array.from({ length: 5000 }, () => "a"), "x.md");
+    expect(staysInsideOutsideGit(proj, deep)).toBe(false);
+    expect(staysInsideOutsideGit(proj, join(proj, "b".repeat(300), "x.md"))).toBe(false);
   });
 
   it.runIf(links)("follows links into .git, out of the root, and refuses broken ones", () => {
@@ -208,6 +217,14 @@ describe("the factory vision", () => {
     expect(code(() => readVision(project()))).toBe("invalid_vision_path");
     expect(code(() => writeVision(project(), "# Vision\n"))).toBe("invalid_vision_path");
     expect(readFileSync(join(home, "secret.txt"), "utf8")).toBe("top secret\n");
+  });
+
+  it.runIf(links)("protects every path while the vision is refused", () => {
+    link(join(home, "secret.txt"), join(proj, ".codeden", "VISION.md"));
+    const vision = visionOf(project());
+    expect(vision.exists).toBe(false);
+    expect(matchingGlobs("src/app.ts", vision.parsed.protectedAreas.globs)).toEqual(["**"]);
+    expect(matchingGlobs("README.md", vision.parsed.protectedAreas.globs)).toEqual(["**"]);
   });
 
   it.runIf(links)("refuses a root VISION.md that is a link", () => {
