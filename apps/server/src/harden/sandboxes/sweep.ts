@@ -39,7 +39,16 @@ export async function sweepOrphans(deps: SweepDeps): Promise<string[]> {
   const stopped: string[] = [];
   const removed: string[] = [];
   for (const backend of await sandboxes.cloud.all()) {
-    if ((await sandboxes.config.missing(backend.driver)).length > 0) continue;
+    // Its sign-in lives in the OS keychain, which can refuse to be read (a Linux machine with
+    // no Secret Service answers "PermissionDenied"): that backend is skipped, never the server.
+    let missing: unknown[];
+    try {
+      missing = await sandboxes.config.missing(backend.driver);
+    } catch (error) {
+      deps.log?.(`sandboxes: sweep can't read ${backend.id}'s sign-in: ${errorMessage(error)}`);
+      continue;
+    }
+    if (missing.length > 0) continue;
     let list: CloudSandboxSummary[];
     try {
       list = await backend.listOwn();

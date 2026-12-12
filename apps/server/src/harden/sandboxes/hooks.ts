@@ -151,13 +151,19 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
       }
     })
     .catch((error: unknown) => log?.(`sandboxes: backends: ${errorMessage(error)}`));
-  // Snapshot storage, booked hourly beside the sweep (review of C7, I3).
+  // Snapshot storage, booked hourly beside the sweep (review of C7, I3). Neither may end the
+  // server: a failure (a keychain that refuses to be read, a backend that can't answer) is logged.
   const storage = () =>
-    void sandboxes.cloud.all().then(async (all) => {
-      for (const backend of all) {
-        await bookStorage({ ledger: sandboxes.ledger, now: () => Date.now(), log }, backend);
-      }
-    });
+    void sandboxes.cloud
+      .all()
+      .then(async (all) => {
+        for (const backend of all) {
+          await bookStorage({ ledger: sandboxes.ledger, now: () => Date.now(), log }, backend);
+        }
+      })
+      .catch((error: unknown) => log?.(`sandboxes: storage: ${errorMessage(error)}`));
+  const sweepOrphans = () =>
+    lifecycle.sweep().catch((error: unknown) => log?.(`sandboxes: sweep: ${errorMessage(error)}`));
   const sweepLinks = () =>
     links
       .sweep()
@@ -169,7 +175,7 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
   }, MINUTE);
   const sweep = setInterval(() => {
     if (lifecycle.manual) return;
-    void lifecycle.sweep();
+    void sweepOrphans();
     storage();
   }, HOUR);
   tick.unref?.();
@@ -181,7 +187,7 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     // A link the last run of the server left open closes: nothing of it is known any more.
     void sweepLinks();
     if (!lifecycle.manual) {
-      void lifecycle.sweep();
+      void sweepOrphans();
       storage();
     }
   });
