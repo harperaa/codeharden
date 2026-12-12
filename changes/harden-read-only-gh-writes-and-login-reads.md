@@ -2,5 +2,5 @@
 section: changed
 ---
 
-- **Read-only sessions refuse more `gh api` forms that write to GitHub.** Fields and request methods written in any form gh accepts (glued to the option, run together with other short options, repeated, or after `=`), and the GraphQL endpoint, are refused in a read-only session. Plain GET requests (`gh api repos/o/r/pulls --jq …`, `-X GET`, `--paginate`) run as before.
-- **ACP and OpenCode read-only sessions ask before risky reads.** A read command that Auto would ask about, such as one reading an agent's or gh's login files, SSH keys or `.env` files, now asks in a read-only session of those agents too, as it already did for Claude. Plain reads in the worktree run as before.
+- **Read-only sessions refuse more `gh api` write forms.** A `gh api` command is read the way gh reads its options, and anything that would send a request other than a GET is refused in a read-only session. Plain GET requests (`gh api repos/o/r/pulls --jq …`, `--paginate`) run as before.
+- **ACP and OpenCode read-only sessions ask before reading login files.** A read command that Auto would ask about now asks in a read-only session of those agents too, as it already did for Claude. Plain reads in the worktree run as before.
