@@ -14,6 +14,7 @@ import {
   listRunnerRecords,
 } from "../events/runner-projection";
 import type { EventStore } from "../events/store";
+import { hardenRunnerHooks } from "../harden/sandboxes/runner-hooks";
 import type { McpHandler } from "../mcp/endpoint";
 import { ServiceError } from "../services/errors";
 import { type RunnerPort, type RunnerRouter, runnerPort } from "../services/runner-port";
@@ -164,6 +165,7 @@ export class RunnerHub implements RunnerRouter {
       onStatus: () => this.opts.onStatus?.(),
       onStream: (stream) => this.opts.onStream?.(stream),
       onReady: (runnerId) => this.opts.onReady?.(runnerId),
+      harden: hardenRunnerHooks(this, record),
       log: log && ((message) => log(record.home ? message : `[${spec.id}] ${message}`)),
     });
     // Any runner but the home runner may be a sandbox's, on another disk (§10).

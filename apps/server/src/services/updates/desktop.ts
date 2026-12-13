@@ -2,6 +2,8 @@ import {
   CODEDEN_VERSION,
   type DesktopUpdateCommand,
   type DesktopUpdateState,
+  HARDEN_PRODUCT_NAME,
+  hardenLatestReleaseUrl,
   isNewerVersion,
   type ReleaseNotes,
   type UpdateMode,
@@ -9,7 +11,8 @@ import {
   type UpdateStatus,
 } from "@codeden/contracts";
 import { conflict, errorMessage } from "../errors";
-import { fetchReleaseNotes, type NotesSources } from "./registry";
+import { fetchHardenReleaseNotes, hardenRunningVersion } from "./harden-release-list";
+import type { NotesSources } from "./registry";
 
 /**
  * The desktop app's updater (§17), as the server sees it: the state mirrored from the main
@@ -38,7 +41,7 @@ export interface DesktopUpdateServiceDeps {
 }
 
 const SIX_HOURS = 6 * 3600_000;
-export const DESKTOP_RELEASES_URL = "https://github.com/leonvanzyl/codeden/releases/latest";
+export const DESKTOP_RELEASES_URL = hardenLatestReleaseUrl();
 
 /**
  * Update checks for the desktop app (§17). Same contract and policy as the npm self-update
@@ -127,7 +130,7 @@ export class DesktopUpdateService {
       progress,
       installError: state === "failed" ? (d.error ?? "The update could not be downloaded") : null,
       canRestart: d.unsupported === null,
-      restartCommand: "Quit CodeDen from the tray and open it again",
+      restartCommand: `Quit ${HARDEN_PRODUCT_NAME} from the tray and open it again`,
       installed: [],
       rollbackTo: null,
       canRollback: false,
@@ -178,7 +181,8 @@ export class DesktopUpdateService {
   notes(version: string): Promise<ReleaseNotes> {
     let cached = this.notesCache.get(version);
     if (!cached) {
-      cached = fetchReleaseNotes(version, this.deps.notes, this.deps.fetch);
+      const running = hardenRunningVersion("desktop", this.current, version);
+      cached = fetchHardenReleaseNotes(version, running, this.deps.notes, this.deps.fetch);
       cached.catch(() => this.notesCache.delete(version));
       this.notesCache.set(version, cached);
     }

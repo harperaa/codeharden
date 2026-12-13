@@ -16,6 +16,7 @@ import type { McpTokenStore } from "../../mcp/tokens";
 import type { ArtifactService } from "../artifacts";
 import { errorMessage, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
+import { type HardenDecisionStyle, withDecisionGuidance } from "../harden/pm-guidance";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import {
@@ -66,6 +67,8 @@ export interface LauncherDeps extends RunnerDeps {
   sandboxes?: Pick<SandboxService, "wants" | "place" | "release">;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
+  /** CodeHarden: `Settings.harden.decisionStyle` for the PM's and orchestrator's prompt. */
+  decisionStyle?: () => HardenDecisionStyle;
 }
 
 /**
@@ -402,7 +405,12 @@ export class SessionLauncher {
    * compaction; the others get CodeDen's prompt unchanged.
    */
   private systemPrompt(session: Session, project: Project | null): string {
-    const base = codedenSystemPrompt(session, project);
+    const base = withDecisionGuidance(
+      codedenSystemPrompt(session, project),
+      session.role,
+      this.deps.decisionStyle?.(),
+      session,
+    );
     const settings = this.deps.tokenSaver?.();
     if (!settings) return base;
     const provider = runnerForSession(this.deps, session.id)

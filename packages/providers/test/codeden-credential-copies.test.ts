@@ -262,6 +262,8 @@ describe("wildcardMatchesNumbered", () => {
   it("matches in any case when asked, and says when a pattern is malformed", () => {
     expect(wildcardMatchesNumbered("/H/.CODEDEN/*", prefix, true)).toBe(true);
     expect(wildcardMatchesNumbered("/H/.CODEDEN/*", prefix, false)).toBe(false);
-    expect(wildcardMatchesNumbered("/h/.codeden/[z-a]*", prefix, false)).toBeUndefined();
+    // CodeHarden: a class a regular expression can't hold matches any one character
+    // (`harden/wildcard-classes.ts`), so this reaches the copies instead of being malformed.
+    expect(wildcardMatchesNumbered("/h/.codeden/[z-a]*", prefix, false)).toBe(true);
   });
 });

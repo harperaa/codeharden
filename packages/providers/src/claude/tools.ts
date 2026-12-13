@@ -1,7 +1,8 @@
 import type { ApprovalAction, FileChange, ItemStatus, ToolCallItem } from "@codeden/contracts";
 import { mostSevere, SAFE } from "../policy/assessment";
 import { credentialsRisk } from "../policy/codeden-home";
-import { searchReaches, searchReachesHome } from "../policy/codeden-search";
+import { searchReaches, searchReachesHome } from "../policy/harden-preview-guard";
+import { judgedFile } from "../policy/harden-scan";
 import {
   classifyCommand,
   classifyFetch,
@@ -235,18 +236,27 @@ export function assessClaudeTool(name: string, input: Input, ctx: RiskContext): 
   if (name === "Grep") {
     const target = str(input, "path");
     const filter = str(input, "glob");
-    const roots = target ? [target] : [];
-    const root = searchReaches(roots, filter ? [filter] : [], ctx);
-    const below = root ? undefined : searchReachesHome(roots, ctx);
-    return mostSevere([
-      target ? classifyRead(target, ctx) : SAFE,
-      root ? credentialsRisk(`Reaches CodeDen's own credentials from ${root}`) : SAFE,
-      below ? credentialsRisk(`Reaches CodeDen's own home from ${below}`) : SAFE,
-    ]);
+    return judgedFile([target ?? "", filter ?? ""], () => grepRisk(target, filter, ctx));
   }
   if (name === "Glob") return classifyGlob(str(input, "pattern") ?? "", str(input, "path"), ctx);
   if (name === "WebFetch") return classifyFetch(str(input, "url") ?? "", ctx);
   return { risky: false };
+}
+
+/** The Grep tool's risk: the files under `target` it reads, and CodeDen's home it may reach. */
+function grepRisk(
+  target: string | undefined,
+  filter: string | undefined,
+  ctx: RiskContext,
+): RiskAssessment {
+  const roots = target ? [target] : [];
+  const root = searchReaches(roots, filter ? [filter] : [], ctx);
+  const below = root ? undefined : searchReachesHome(roots, ctx);
+  return mostSevere([
+    target ? classifyRead(target, ctx) : SAFE,
+    root ? credentialsRisk(`Reaches CodeDen's own credentials from ${root}`) : SAFE,
+    below ? credentialsRisk(`Reaches CodeDen's own home from ${below}`) : SAFE,
+  ]);
 }
 
 /** The approval category for a tool call that is not otherwise risky. */

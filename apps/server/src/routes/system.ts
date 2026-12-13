@@ -5,6 +5,7 @@ import {
   FileWriteRequest,
   HideProviderHistoryRequest,
   type HideProviderHistoryResponse,
+  isHardenSandboxSecretKey,
   LoginToolId,
   ProjectModelsQuery,
   type ProjectModelsResponse,
@@ -132,13 +133,17 @@ export function artifactRoutes(s: AppServices) {
 export function secretRoutes(s: AppServices) {
   const keyParam = (raw: string) => {
     const key = SecretKey.safeParse(raw);
-    if (!key.success) throw badRequest("Unknown secret", "unknown_secret");
+    if (!key.success || isHardenSandboxSecretKey(key.data)) {
+      throw badRequest("Unknown secret", "unknown_secret");
+    }
     return key.data;
   };
   return new Hono()
     .get("/", async (c) => {
       const keys = await Promise.all(
-        SecretKey.options.map(async (key) => ({ key, set: (await s.secrets.get(key)) !== null })),
+        SecretKey.options
+          .filter((key) => !isHardenSandboxSecretKey(key))
+          .map(async (key) => ({ key, set: (await s.secrets.get(key)) !== null })),
       );
       const body: SecretsStatus = { backend: s.secrets.backend, keys };
       return c.json(body);

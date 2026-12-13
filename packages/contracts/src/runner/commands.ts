@@ -8,6 +8,7 @@ import {
 import { CHECK_OUTPUT_LIMIT } from "../checks";
 import { AutonomyLevel, Id, ProviderId, ReasoningEffort } from "../common";
 import { UnpushedWork } from "../execution";
+import { HardenRunnerCommandResults, HardenRunnerCommands } from "../harden-sandboxes-stats";
 import { UserInput } from "../input";
 import { CHECK_MAX_TIMEOUT_SEC, ProjectConfigFile } from "../project-config";
 import {
@@ -270,6 +271,7 @@ export const RunnerCommand = z.discriminatedUnion("name", [
   /** `browser.*` (§12.2), defined in `./browser`; `<select>` menus and file inputs in `./browser-forms`. */
   ...BrowserCommands,
   ...BrowserFormCommands,
+  ...HardenRunnerCommands,
   /**
    * Run one of a session's project checks (§9 Project checks) in its working directory and
    * report how it ended, with the end of its combined output. One check runs per session at a
@@ -500,6 +502,7 @@ export const RunnerCommandResults = {
   }),
   ...BrowserCommandResults,
   ...BrowserFormCommandResults,
+  ...HardenRunnerCommandResults,
   "git.checkpoint": z.object({ ref: z.string(), commit: z.string() }),
   "git.status": z.object({
     branch: z.string().nullable(),

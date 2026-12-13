@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id } from "./common";
+import { HARDEN_SANDBOX_BACKEND_IDS, HardenSandboxRef } from "./harden-sandboxes";
 
 /**
  * Execution backends (`docs/remote-runners.md` §5): where a project's agent sessions run. The
@@ -14,7 +15,7 @@ import { Id } from "./common";
  *   repository there. Experimental: GitHub projects only, and only providers that need no
  *   credentials (`ProviderCapabilities.credentialFree`) until credentials reach containers.
  */
-export const ProjectExecutionBackend = z.enum(["local", "docker"]);
+export const ProjectExecutionBackend = z.enum(["local", "docker", ...HARDEN_SANDBOX_BACKEND_IDS]);
 export type ProjectExecutionBackend = z.infer<typeof ProjectExecutionBackend>;
 
 /** A project's execution settings. Defaults to `local`, so projects from before it still parse. */
@@ -82,13 +83,14 @@ export type SandboxSpec = z.infer<typeof SandboxSpec>;
  * keeps the container's name (`RunnerRecord.sandboxRef`), from which the backend finds the rest
  * again after a server restart (`sandboxRefFor`).
  */
-export const SandboxRef = z.object({
+export const DockerSandboxRef = z.object({
   backend: z.literal("docker"),
   /** The container's name. */
   container: z.string().min(1),
   /** The named volume holding the runner's home and its clones. */
   volume: z.string().min(1),
 });
+export const SandboxRef = z.discriminatedUnion("backend", [DockerSandboxRef, HardenSandboxRef]);
 export type SandboxRef = z.infer<typeof SandboxRef>;
 
 /** The named volume of a Docker sandbox, from its container's name. */

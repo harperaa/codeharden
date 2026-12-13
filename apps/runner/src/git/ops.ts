@@ -123,6 +123,10 @@ export async function push(
   const current = await currentBranch(cmd.cwd);
   const branch = cmd.branch ?? current;
   if (!branch) throw new CommandError("detached_head", "Cannot push a detached HEAD");
+  // git reads a leading `-` as an option, and some options name a program to run (#127).
+  if (remote.startsWith("-") || branch.startsWith("-")) {
+    throw new CommandError("invalid_remote", "A remote or branch cannot start with -");
+  }
   const args = ["push"];
   if (cmd.setUpstream !== false) args.push("-u");
   if (cmd.forceWithLease) args.push("--force-with-lease");

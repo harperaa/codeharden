@@ -9,9 +9,12 @@ export * from "./cursor";
 export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
 export * from "./gemini";
+export * from "./harden/dev-preview";
+export * from "./harden/fake-keyed";
 export * from "./image";
 export { ModelCatalog } from "./models";
 export * from "./opencode";
+export * from "./opencode/harden-endpoint-check";
 export { isInWorkspace, isSecretPath, type PathContext } from "./policy/paths";
 export { isProviderLoginFile } from "./policy/provider-logins";
 export { readOnlyCommandDenial } from "./policy/read-only";
@@ -50,6 +53,7 @@ export { resolveNpm } from "./util/npm";
 export { npmFailure, type RunNpmOptions, runNpm } from "./util/npm-run";
 export {
   defaultShell,
+  defaultShellArgs,
   quoteForShell,
   type ShellSyntax,
   shellCommandLine,

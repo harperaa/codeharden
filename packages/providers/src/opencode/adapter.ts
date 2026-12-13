@@ -11,6 +11,7 @@ import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated } from "../util/locate";
 import type { UtilityModel } from "../utility";
 import { detectOpenCode, OPENCODE_MIN_VERSION } from "./detect";
+import { hardenOpenCodeCapabilities } from "./harden-project-config";
 import { locateOpenCode } from "./locate";
 import { fallbackOpenCodeModels, modelEfforts } from "./models";
 import { OpenCodeUtilityModel } from "./one-shot";
@@ -105,7 +106,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   capabilities(): ProviderCapabilities {
-    return { ...capabilities };
+    // CodeHarden: `projectModels` is off for now (`./harden-project-config`).
+    return hardenOpenCodeCapabilities({ ...capabilities });
   }
 
   models(): ModelInfo[] {
