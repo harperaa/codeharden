@@ -4,6 +4,7 @@ import { ApprovalBroker } from "../src/approvals";
 import { handleServerRequest } from "../src/codex/approvals";
 import { CodexEventMapper } from "../src/codex/mapper";
 import type { ServerNotification, ServerRequest } from "../src/codex/protocol";
+import { tokenUsage } from "../src/codex/usage";
 
 const ROOT = "codex-root";
 const CHILD = "codex-child";
@@ -278,21 +279,24 @@ describe("Codex sub-agents", () => {
       outputTokens: 2_000,
       reasoningOutputTokens: 800,
     };
+    const usage = { total: breakdown, last: breakdown, modelContextWindow: null };
     feed(CHILD, "turn/started", { turn: turn(CT, "inProgress") });
-    feed(CHILD, "thread/tokenUsage/updated", {
-      turnId: CT,
-      tokenUsage: { total: breakdown, last: breakdown, modelContextWindow: null },
-    });
+    feed(CHILD, "thread/tokenUsage/updated", { turnId: CT, tokenUsage: usage });
     feed(CHILD, "item/completed", { turnId: CT, item: message("m1", "Done.") });
     feed(CHILD, "turn/completed", { turn: turn(CT, "completed") });
 
     const card = subagentCards(events).at(-1);
     expect(card?.status).toBe("completed");
     expect(card?.stats?.totalTokens).toBe(52_000);
-    // OpenAI counts cached input inside `inputTokens`; the card's input is the uncached part.
+    // OpenAI counts cached input inside `inputTokens`; the card's input is the uncached part,
+    // counted as the session's own turns count it (`tokenUsage`, which decides whether cache
+    // writes are taken out too): never more than the 4,000 that aren't cached reads.
+    const uncached = tokenUsage(usage).inputTokens;
+    expect(uncached).toBeGreaterThan(0);
+    expect(uncached).toBeLessThanOrEqual(4_000);
     expect(card?.stats?.usage).toEqual([
       {
-        inputTokens: 4_000,
+        inputTokens: uncached,
         outputTokens: 2_000,
         cacheReadTokens: 46_000,
         cacheWriteTokens: 1_500,

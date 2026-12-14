@@ -168,10 +168,10 @@ describe("archiving finished factory work (§10.1)", () => {
     expect(second).not.toBe(first);
     expect(session(second).cwd).toBe(session(builder).worktreePath);
     // An area reviewer (a "lens") is long-lived, even in the same folder.
-    const lens = await env.factory.ctx.sessions.startLens(env.project.id, "security", "Look", {
-      provider: "auto",
-      model: null,
-    });
+    // Passed as a variable, not a literal: `effort` is a field of the choice in upstream's newer
+    // factory and unknown to the older one, and either accepts this object.
+    const auto = { provider: "auto", model: null, effort: null };
+    const lens = await env.factory.ctx.sessions.startLens(env.project.id, "security", "Look", auto);
     const lensId = lens.status === "started" ? lens.sessionId : "";
     env.repo.update(lensId, (s) => ({
       ...s,

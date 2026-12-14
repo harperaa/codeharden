@@ -654,6 +654,20 @@ const CALL_SITES = [
 ];
 
 /**
+ * Call sites in upstream files that `harden` doesn't have yet: they arrive with an open sync, and
+ * the fork's change goes into that sync's merge. The same shape as CALL_SITES, checked only once
+ * the file exists, so the entry can land before the sync. After the sync has merged, move the
+ * entry into CALL_SITES, where a file that is gone fails.
+ */
+// biome-ignore format: one entry per line, read as a table
+const CALL_SITES_ON_ARRIVAL = [
+  // upstream 0.7.19: the desktop window's loading page
+  ["apps/desktop/src/main/boot-page.ts", "the product's name in the desktop window's loading page (its title, its status label and its text)", productNameOnlyByConstant],
+  // upstream 0.7.20: local dictation's hints
+  ["apps/server/src/services/voice/hints/dictation-hints.ts", "the text scanned for dictation hints is capped per message (`capDictationHintText`, services/harden/dictation-hints-cap.ts)", holds('import { capDictationHintText } from "../../harden/dictation-hints-cap";'), holds(".map(capDictationHintText)")],
+];
+
+/**
  * The credit on top of README.md: the first line and the sentence that says where the text comes
  * from. Unlike the checks above, this one and README_ALLOWED hold this repository's own prose: a
  * fork that rewrites its README for its own product changes both to match.
@@ -1029,6 +1043,48 @@ describe("the fork's call sites are still there", () => {
       problems.length,
       `\n\nThe fork's change is missing in ${problems.length} place(s). Until it is back, that part of the product uses upstream's value.\n\n${problems.join("\n\n")}\n`,
     ).toBe(0);
+  });
+
+  it("every upstream file that arrived with a sync has the fork's change the sync brings in", () => {
+    const problems = CALL_SITES_ON_ARRIVAL.map((site) => {
+      const text = read(site[0]);
+      return text === null ? null : callSiteProblem(site, text);
+    }).filter(Boolean);
+    expect(
+      problems.length,
+      `\n\nAn upstream file arrived without the fork's change in ${problems.length} place(s). Put it into the sync's merge.\n\n${problems.join("\n\n")}\n`,
+    ).toBe(0);
+  });
+
+  it("checks a file that arrives with a sync once it is there", () => {
+    const site = (file) => CALL_SITES_ON_ARRIVAL.find(([path]) => path === file);
+    const boot = site("apps/desktop/src/main/boot-page.ts");
+    const upstreams = [
+      "/** The CodeDen mark. */",
+      "export function bootPage(dark: boolean): string {",
+      "  return `<title>CodeDen</title><p>Starting CodeDen…</p>`;",
+      "}",
+    ].join("\n");
+    expect(callSiteProblem(boot, upstreams)).toMatch(/boot-page\.ts no longer has/);
+    const forks = [
+      'import { HARDEN_PRODUCT_NAME } from "@codeden/contracts";',
+      "/** The CodeDen mark. */",
+      "export function bootPage(dark: boolean): string {",
+      `  return ${TICK}<title>${D}{HARDEN_PRODUCT_NAME}</title><p>Starting ${D}{HARDEN_PRODUCT_NAME}…</p>${TICK};`,
+      "}",
+    ].join("\n");
+    expect(callSiteProblem(boot, forks)).toBeNull();
+
+    const hints = site("apps/server/src/services/voice/hints/dictation-hints.ts");
+    const call = "    const recent = session ? sessionTerms(this.recentMessages(session.id)) : [];";
+    expect(callSiteProblem(hints, call)).toMatch(/dictation-hints\.ts no longer has/);
+    const capped = [
+      'import { capDictationHintText } from "../../harden/dictation-hints-cap";',
+      "    const recent = session",
+      "      ? sessionTerms(this.recentMessages(session.id).map(capDictationHintText))",
+      "      : [];",
+    ].join("\n");
+    expect(callSiteProblem(hints, capped)).toBeNull();
   });
 
   it("fails when a call site loses the fork's symbol or the file is gone", () => {

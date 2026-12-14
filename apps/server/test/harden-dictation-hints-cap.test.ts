@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+import {
+  capDictationHintText,
+  DICTATION_HINT_TEXT_MAX_CHARS,
+} from "../src/services/harden/dictation-hints-cap";
+
+describe("capDictationHintText", () => {
+  it("leaves a message up to the cap as it is", () => {
+    expect(capDictationHintText("")).toBe("");
+    expect(capDictationHintText("Rename `parseConfig` in config.ts")).toBe(
+      "Rename `parseConfig` in config.ts",
+    );
+    const atCap = "a".repeat(DICTATION_HINT_TEXT_MAX_CHARS);
+    expect(capDictationHintText(atCap)).toBe(atCap);
+  });
+
+  it("keeps the end of a longer message, at most the cap", () => {
+    const end = " then call `loadSettings` from settings_store.ts";
+    const long = `${"x ".repeat(50_000)}${end}`;
+    const capped = capDictationHintText(long);
+    expect(capped).toHaveLength(DICTATION_HINT_TEXT_MAX_CHARS);
+    expect(capped.endsWith(end)).toBe(true);
+    expect(long.endsWith(capped)).toBe(true);
+  });
+
+  it("works as an array callback", () => {
+    const capped = ["short", "y".repeat(DICTATION_HINT_TEXT_MAX_CHARS + 10)].map(
+      capDictationHintText,
+    );
+    expect(capped.map((t) => t.length)).toEqual([5, DICTATION_HINT_TEXT_MAX_CHARS]);
+  });
+});

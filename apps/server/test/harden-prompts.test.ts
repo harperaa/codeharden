@@ -1,3 +1,4 @@
+import * as contracts from "@codeden/contracts";
 import { type Automation, type Notice, TriagePolicy } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import {
@@ -179,8 +180,34 @@ describe("agent system prompt", () => {
   });
 });
 
+/**
+ * The PM prompt's "Project config" section (upstream 0.7.16, #684): what `.codeden/project.json`
+ * is for, then its format from the contracts (`PROJECT_CONFIG_FORMAT`). Pinned on its own, so the
+ * rest of the prompt's snapshot reads the same with the section and without it.
+ */
+const PROJECT_CONFIG_HEADING = "## Project config";
+const PROJECT_CONFIG_INTRO =
+  "The project's setup commands, dev server, default provider and checks live in `.codeden/project.json`, which an agent session writes for you. When you brief one to add or change it, include this format so the file is right; the New session view lists any problems CodeDen finds in it.";
+const PROJECT_CONFIG_SECTION =
+  /\n## Project config\n[\s\S]*?\n(?=## How CodeDen keeps you informed\n)/;
+
 describe("PM system prompt", () => {
-  const pm = rolePrompt("pm");
+  const full = rolePrompt("pm");
+  const pm = full.replace(PROJECT_CONFIG_SECTION, "\n");
+
+  it("has the reviewed Project config section, if the prompt has one", () => {
+    const format = (contracts as Record<string, unknown>).PROJECT_CONFIG_FORMAT;
+    if (!full.includes(PROJECT_CONFIG_HEADING)) {
+      expect(format, "the contracts have the format but the prompt lost its section").toBe(
+        undefined,
+      );
+      return;
+    }
+    expect(typeof format).toBe("string");
+    expect(full.match(PROJECT_CONFIG_SECTION)?.[0]).toBe(
+      `\n${PROJECT_CONFIG_HEADING}\n\n${PROJECT_CONFIG_INTRO}\n\n${format}\n\n`,
+    );
+  });
 
   it("matches the reviewed wording", () => {
     expect(pm).toMatchInlineSnapshot(`
