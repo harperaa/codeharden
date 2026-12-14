@@ -12,7 +12,7 @@
  */
 
 /** How much of each message, from its end, is scanned for dictation hints. */
-export const DICTATION_HINT_TEXT_MAX_CHARS = 4_000;
+export const DICTATION_HINT_TEXT_MAX_CHARS = 500;
 
 /** The end of one message's text, at most `DICTATION_HINT_TEXT_MAX_CHARS` long. */
 export function capDictationHintText(text: string): string {

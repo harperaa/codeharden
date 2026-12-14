@@ -5,6 +5,10 @@ import {
 } from "../src/services/harden/dictation-hints-cap";
 
 describe("capDictationHintText", () => {
+  it("scans at most the last 500 characters of a message", () => {
+    expect(DICTATION_HINT_TEXT_MAX_CHARS).toBe(500);
+  });
+
   it("leaves a message up to the cap as it is", () => {
     expect(capDictationHintText("")).toBe("");
     expect(capDictationHintText("Rename `parseConfig` in config.ts")).toBe(
