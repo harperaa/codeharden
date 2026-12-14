@@ -1057,7 +1057,9 @@ describe("the fork's call sites are still there", () => {
   });
 
   it("checks a file that arrives with a sync once it is there", () => {
-    const site = (file) => CALL_SITES_ON_ARRIVAL.find(([path]) => path === file);
+    // Either list: an entry moves into CALL_SITES once its sync has merged.
+    const site = (file) =>
+      [...CALL_SITES_ON_ARRIVAL, ...CALL_SITES].find(([path]) => path === file);
     const boot = site("apps/desktop/src/main/boot-page.ts");
     const upstreams = [
       "/** The CodeDen mark. */",
