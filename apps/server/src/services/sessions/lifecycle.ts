@@ -9,6 +9,7 @@ import type { Db } from "../../db/client";
 import { rowToItemRecord } from "../../db/rows";
 import { items } from "../../db/schema";
 import type { EventStore } from "../../events/store";
+import { hardenMayStart } from "../../harden/sandboxes/hooks";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import { errorMessage } from "../errors";
@@ -67,7 +68,9 @@ export class SessionLifecycle {
         .activeWork(session.projectId)
         .filter((w) => w.id !== session.id && !later.has(w.id));
       const blockers = findConflicts({ workKey: session.workKey, scope: session.scope }, others);
-      if (blockers.length === 0) this.deps.sessions.startQueued(session);
+      if (blockers.length === 0 && hardenMayStart(this.deps.db, session)) {
+        this.deps.sessions.startQueued(session);
+      }
     });
   }
 

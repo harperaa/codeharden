@@ -18,6 +18,7 @@ import type { Db } from "../../db/client";
 import { automations, githubPrs, inboxItems, projects, sessions } from "../../db/schema";
 import { rateLimitWindows, usageLedger } from "../../db/schema-usage";
 import type { EventStore } from "../../events/store";
+import { hardenComputeUsd } from "../../harden/sandboxes/compute";
 import { writeJsonFile } from "../../json-file";
 import { loadUserJsonFile } from "../../user-json-file";
 import { badRequest } from "../errors";
@@ -212,7 +213,7 @@ export class UsageService {
     );
     const t = totalsOf(rows);
     return {
-      usd: t.costUsd,
+      usd: t.costUsd + hardenComputeUsd(this.opts.db, { fromDay: day, projectId, sessionIds }),
       tokens: t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens,
     };
   }
@@ -290,9 +291,11 @@ export class UsageService {
     const rows = this.rows(periodStart("monthly", today), today);
     return budgets.map((b) => {
       const start = periodStart(b.period, today);
-      const spent = rows
-        .filter((r) => r.day >= start && (!b.projectId || r.projectId === b.projectId))
-        .reduce((a, r) => a + r.costUsd, 0);
+      const spent =
+        rows
+          .filter((r) => r.day >= start && (!b.projectId || r.projectId === b.projectId))
+          .reduce((a, r) => a + r.costUsd, 0) +
+        hardenComputeUsd(this.opts.db, { fromDay: start, projectId: b.projectId });
       return budgetStatus(b, spent, start);
     });
   }

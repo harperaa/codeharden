@@ -6,7 +6,9 @@ import {
 } from "@codeden/contracts";
 import { providerAvailability } from "@/components/composer/model-picker/logic";
 import type { CodeDenClient } from "../client";
+import { mockDevPreviewApi } from "../dev-preview-api";
 import { ApiRequestError } from "../http";
+import { mockSecureFoundationApi } from "../secure-foundation-api";
 import { startAmbient } from "./ambient";
 import { mockArchivedPage } from "./archived";
 import { mockAutomationsApi } from "./automations";
@@ -17,6 +19,9 @@ import { startFactoryDemo } from "./factory-demo";
 import { mockFeatureApis } from "./feature-apis";
 import { makeSession } from "./fixtures/helpers";
 import { setupChecks } from "./fixtures/ops";
+import { lazyMockDashboardApi } from "./harden-dashboard-lazy";
+import { mockProdPreviewApi } from "./harden-prod-preview";
+import { MOCK_SANDBOXED_SESSION, mockHardenSandboxesApi } from "./harden-sandboxes";
 import { mockInboxBulkApi } from "./inbox-bulk";
 import { type Script, scriptedTurn, uid } from "./live";
 import { mockOrchestration } from "./orchestration";
@@ -96,6 +101,24 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
 
   const client: CodeDenClient = {
     kind: "mock",
+    secureFoundation: mockSecureFoundationApi(),
+    hardenSandboxes: mockHardenSandboxesApi(world),
+    dashboard: lazyMockDashboardApi(),
+    prodPreview: mockProdPreviewApi(),
+    devPreview: mockDevPreviewApi({
+      projectOf: (sessionId) =>
+        world.snapshot.sessions.find((s) => s.id === sessionId)?.projectId ?? null,
+      // The local project stands for one the app can suggest nothing for.
+      hasDevScript: (projectId) =>
+        world.snapshot.projects.find((p) => p.id === projectId)?.kind !== "local",
+      projectName: (projectId) => world.snapshot.projects.find((p) => p.id === projectId)?.name,
+      sessionTitle: (sessionId) => {
+        const session = world.snapshot.sessions.find((s) => s.id === sessionId);
+        return session ? (session.title ?? session.purpose) : undefined;
+      },
+      sandboxOf: (sessionId) =>
+        sessionId === MOCK_SANDBOXED_SESSION ? { label: "Scripted sandboxes" } : null,
+    }),
     getSnapshot: () => delay(world.snapshot, 150),
     // The mock's sessions are short: it always answers with the whole session.
     getSessionSnapshot: (id) => delay(world.sessionSnapshot(id), 120),

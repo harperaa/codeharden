@@ -14,6 +14,7 @@ import type {
   SessionOptions,
   UserInput,
 } from "@codeden/contracts";
+import { hardenCapabilities } from "./harden/capabilities";
 import type { UtilityModel } from "./utility";
 
 /**
@@ -171,7 +172,7 @@ export function providerInfo(adapter: ProviderAdapter): ProviderInfo {
   return {
     id: adapter.id,
     displayName: adapter.displayName,
-    capabilities: adapter.capabilities(),
+    capabilities: { ...adapter.capabilities(), ...hardenCapabilities(adapter) },
     models: adapter.models(),
   };
 }

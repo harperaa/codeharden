@@ -1,3 +1,4 @@
+import { inFoldedForm } from "../harden/file-system-names";
 import { PRIVATE_MCP_CONFIG_NAME, PRIVATE_MCP_FOLDER_PREFIX } from "../util/private-mcp-config";
 import {
   agentPattern,
@@ -193,6 +194,8 @@ function reachesSecretFolder(dir: string, walk: Walk, ctx: PathContext): boolean
 
 /** The root of `walk` from which it reaches a credential file or a copy of one, if any. */
 function walkReaches(walk: Walk, ctx: PathContext): string | undefined {
+  const folded = inFoldedForm(ctx, (as) => walkReaches(walk, as));
+  if (folded) return folded;
   const files = codedenCredentialFiles(ctx);
   const copies = codedenCredentialCopies(ctx);
   const p = pathApi(ctx);
@@ -219,6 +222,8 @@ function walkReaches(walk: Walk, ctx: PathContext): string | undefined {
  * narrow it: other sessions' worktrees there hold every kind of file.
  */
 function walkReachesHome(walk: Walk, ctx: PathContext): string | undefined {
+  const folded = inFoldedForm(ctx, (as) => walkReachesHome(walk, as));
+  if (folded) return folded;
   const home = ctx.codedenHome;
   if (!home) return undefined;
   for (const root of walk.roots.length ? walk.roots : ["."]) {

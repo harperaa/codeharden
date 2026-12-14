@@ -20,14 +20,15 @@
     "desktop:build": "pnpm build && pnpm --filter @codeden/desktop package --dir",
     "desktop:dist": "pnpm build && pnpm --filter @codeden/desktop package",
     "e2e:desktop": "pnpm desktop:build && pnpm --filter @codeden/desktop e2e",
+    "harden:try-sandboxes": "node scripts/harden/try-sandboxes/run.mjs",
     "db:generate": "pnpm --filter @codeden/server run db:generate",
     "changelog:preview": "node scripts/release/bump-version.mjs patch --dry-run"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.6",
-    "@types/node": "^24.19.2",
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "^24.19.4",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }

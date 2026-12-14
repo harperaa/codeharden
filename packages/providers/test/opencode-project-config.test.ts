@@ -5,8 +5,13 @@ import type { AgentEvent, SessionOptions } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderSession } from "../src/adapter";
 import { OpenCodeAdapter } from "../src/opencode/adapter";
+import { useOpenCodeProjectConfigInTests } from "../src/opencode/harden-project-config";
 import { readProjectConfig } from "../src/opencode/project-config";
 import { openCodeServerEnv } from "../src/opencode/server";
+
+// CodeHarden doesn't use a project's OpenCode config (`harden-project-config.ts`); this file
+// keeps upstream's feature tested.
+useOpenCodeProjectConfigInTests(true);
 
 // #643: a project's own OpenCode config that git doesn't track reaches the model list and the
 // sessions. Everything runs against the scripted fake `opencode` and temp folders; nothing

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { DesktopUpdateCommand } from "@codeden/contracts";
 import type { LaunchArgs } from "./args";
 import { DEFAULT_PORT } from "./args";
+import { hardenServerStartupTimeoutMs } from "./harden-startup";
 import { homeFiles, planServer, readToken } from "./server-plan";
 import {
   type ServerExit,
@@ -57,6 +58,7 @@ export async function connect(opts: ConnectOptions): Promise<Connection> {
       logFile: join(homeFiles(args.home).logs, "desktop-server.log"),
       onUpdateCommand: opts.onUpdateCommand,
       onExit: opts.onExit,
+      startupTimeoutMs: hardenServerStartupTimeoutMs(),
       onUnexpectedExit: opts.onUnexpectedExit,
       log,
     });

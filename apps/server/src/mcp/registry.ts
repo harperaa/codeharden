@@ -1,5 +1,6 @@
 import type { McpTokenClaims } from "@codeden/contracts";
 import { z } from "zod";
+import { hardenMcpRefusal } from "../harden/sandboxes/hooks";
 import type { AppServices } from "../services/container";
 import { errorMessage, ServiceError } from "../services/errors";
 import {
@@ -95,6 +96,8 @@ export class ToolRegistry {
     if (tool.scope === "project" && !caller.projectId) {
       return { text: `${name} needs a project`, isError: true };
     }
+    const hardenRefused = hardenMcpRefusal(this.services.sandboxes, caller.sessionId);
+    if (hardenRefused) return { text: hardenRefused, isError: true };
     try {
       const output = await tool.handler(parsed.data, {
         role: caller.role,

@@ -275,8 +275,10 @@ describe("sessions in a docker project", () => {
   });
 
   it("refuse a provider that needs sign-in, removing the container they got", async () => {
-    // The home runner isn't there to say what "claude" needs: the container's runner decides.
-    const id = await startSession("needs credentials", "claude");
+    // The home runner isn't there to say what the provider needs: the container's runner
+    // decides. (CodeHarden: a provider with a sign-in for sandboxes, such as "claude", is decided
+    // before any container is made; `harden-sandbox-sign-in.test.ts`.)
+    const id = await startSession("needs credentials", "unlisted-cli");
     expect(server.services.sessionRepo.get(id).status).toBe("failed");
     expect(backend.removed).toHaveLength(1);
     expect(recordOf(id)?.state).toBe("deleted");

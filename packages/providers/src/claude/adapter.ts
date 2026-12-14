@@ -51,6 +51,8 @@ const capabilities: ProviderCapabilities = {
   hookRuns: true,
   // `--append-system-prompt` is sent on every start and resume and survives compaction.
   systemPrompt: true,
+  // `.claude/commands/*.md` in the project are its `/` commands.
+  projectCommands: true,
 };
 
 const EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];
@@ -90,6 +92,7 @@ export interface ClaudeAdapterOptions {
 export class ClaudeAdapter implements ProviderAdapter {
   readonly id = CLAUDE_PROVIDER_ID;
   readonly displayName = "Claude Code";
+  readonly hardenClassifiesEveryCall = true; // CodeHarden: its PreToolUse hook sees every call
   private readonly catalog = new ModelCatalog(FALLBACK_MODELS);
   private readonly freshness = new ModelFreshness();
   private refreshing: Promise<void> | undefined;
