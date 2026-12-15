@@ -32,8 +32,8 @@
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
     "electron-updater": "6.8.11",
-    "tsdown": "^0.23.7",
-    "ws": "^8.23.1",
+    "tsdown": "^0.23.10",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   }
 }
