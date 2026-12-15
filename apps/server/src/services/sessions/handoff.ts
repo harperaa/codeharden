@@ -6,6 +6,7 @@ import type {
   Session,
   UserInput,
 } from "@codeden/contracts";
+import { hardenPreviewAssertProvider } from "../../harden/prod-preview/instance";
 import { badRequest, conflict, type ServiceError } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { type RunnerPort, toServiceError } from "../runner-port";
@@ -271,6 +272,7 @@ function handoffProject(projects: ProjectService, source: Session): Project {
 function targetProvider(runner: RunnerPort, source: Session, id: string): ProviderInfo {
   const target = runner.providers().find((p) => p.id === id);
   if (!target) throw badRequest(`Provider ${id} is not available`, "unknown_provider");
+  hardenPreviewAssertProvider(target);
   const readOnly = readOnlyUnsupported("agent", source.autonomy, target);
   if (readOnly) {
     throw badRequest(

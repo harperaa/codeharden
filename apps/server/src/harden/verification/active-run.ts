@@ -1,0 +1,143 @@
+import type {
+  Project,
+  ReviewVerdict,
+  Session,
+  VerificationCause,
+  VerificationFinding,
+  VerificationOutsideSource,
+  VerificationProjectSettings,
+} from "@codeden/contracts";
+import type { VerifyPr } from "./ports";
+import type { PrRun } from "./record-db";
+import type { RunReview } from "./review-plan";
+
+/**
+ * A run in progress, in memory beside its records (`docs/codeharden-verification-design.md`
+ * §3.1, "What one run does"). Everything a restart needs is read again: the run from the
+ * record, its reviewer by work key, stage 0 and CI from GitHub.
+ */
+export interface ActiveRun {
+  run: PrRun;
+  project: Project;
+  settings: VerificationProjectSettings;
+  /** An outside pull request (it failed the ownership test): on request only, read-only review. */
+  outside: boolean;
+  /** The session that opened it, when it owns it. */
+  owner: Session | null;
+  /**
+   * Who asked for it (`verify_pull_request`): each gets one report when it ends. A PM session's
+   * id, or null for "the project's PM"; a request that joins the run adds itself once.
+   */
+  requesters: Array<string | null>;
+  /** The branch the pull request targets, as GitHub last said: both reviewer briefs name it. */
+  baseBranch: string;
+  pr: VerifyPr | null;
+  firstSeenMs: number;
+  stage0Done: boolean;
+  reviewer: {
+    sessionId: string;
+    /** The brief was sent (an outside reviewer's only once its place is a sandbox). */
+    briefSent: boolean;
+    idleSinceMs: number | null;
+    nudged: boolean;
+    /**
+     * The head is in a fork: the reviewer started on the base branch and is moved onto the head
+     * (`fetchPrHead`) in its sandbox before its brief; `fetched` once that was confirmed.
+     */
+    fork?: { fetched: boolean };
+    /** When an outside reviewer was started: it must be ready for its brief within a deadline. */
+    startedMs?: number;
+  } | null;
+  /** Fresh reviewers started after a stall. */
+  stalls: number;
+  /** Why no reviewer can start now (no provider available); the review waits. */
+  reviewerWait: string | null;
+  /**
+   * How this run is reviewed (phase 4): a stored verdict reused, a delta review or a whole one.
+   * Decided once before any reviewer starts; null until then, and again after a retarget.
+   */
+  review: RunReview | null;
+  /**
+   * After a restart, the diff key the stored verdict of this run was given for: it is kept only
+   * while the pull request's diff key is still that (a retarget, or an unknown key, drops it).
+   * Undefined when the verdict didn't come from the record.
+   */
+  storedVerdictDiffKey?: string | null;
+  verdict: ReviewVerdict | null;
+  findings: VerificationFinding[];
+  /** The review goes to a person without a verdict (`no_safe_place`, `reviewer_stalled`). */
+  reviewPerson: { cause: VerificationCause; detail: string } | null;
+  audit: { ok: boolean; detail: string } | null;
+  auditRunning: boolean;
+  auditSkipped: string | null;
+  /**
+   * Each check's last recorded state on this run, set only once its record was written: an
+   * unchanged result isn't recorded twice, a changed one is.
+   */
+  recorded: Map<string, string>;
+  /** When a failure was first seen while the review was still running. */
+  failSinceMs: number | null;
+  /** Port failures in a row; three end the run `error`. */
+  errors: number;
+  /** The outside review sources the last step couldn't read; recorded when the run ends. */
+  outsideUnread: VerificationOutsideSource[];
+  /**
+   * GitHub's open alerts of the confirmed tools at the last step, by link (`liveAlertUrls`): the
+   * set the security check judged, which the run's report names too.
+   */
+  liveAlerts: Set<string>;
+  /** A step is running (one at a time per run). */
+  busy: boolean;
+  /**
+   * The run ended (or its record was set aside): a step still in flight records nothing more,
+   * and a reviewer whose start was pending is stopped as soon as its start returns.
+   */
+  ended: boolean;
+}
+
+export function newActive(
+  run: PrRun,
+  project: Project,
+  settings: VerificationProjectSettings,
+  opts: Pick<ActiveRun, "outside" | "owner" | "requesters" | "baseBranch"> & { nowMs: number },
+): ActiveRun {
+  return {
+    run,
+    project,
+    settings,
+    outside: opts.outside,
+    owner: opts.owner,
+    requesters: opts.requesters,
+    baseBranch: opts.baseBranch,
+    pr: null,
+    firstSeenMs: opts.nowMs,
+    stage0Done: false,
+    reviewer: null,
+    stalls: 0,
+    reviewerWait: null,
+    review: null,
+    verdict: null,
+    findings: [],
+    reviewPerson: null,
+    audit: null,
+    auditRunning: false,
+    auditSkipped: null,
+    recorded: new Map(),
+    failSinceMs: null,
+    errors: 0,
+    outsideUnread: [],
+    liveAlerts: new Set(),
+    busy: false,
+    ended: false,
+  };
+}
+
+/** Add a requester once (the same PM asking twice still gets one report). */
+export function addRequester(a: ActiveRun, sessionId: string | null): void {
+  if (!a.requesters.includes(sessionId)) a.requesters.push(sessionId);
+}
+
+/** The work key of a run's reviewer; `verification_submit_review` is offered only to it. */
+export const REVIEW_WORK_KEY_PREFIX = "harden:verify:review:";
+/** The work key of a fixer session started because the owning session is gone. */
+export const FIX_WORK_KEY_PREFIX = "harden:verify:fix:";

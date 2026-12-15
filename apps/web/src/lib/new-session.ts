@@ -9,6 +9,7 @@ import {
   type StartWorkResult,
   type UserInputInit,
 } from "@codeden/contracts";
+import { hardenPlacementRequest } from "@/components/harden/sandboxes/placement-draft";
 
 /**
  * The New session draft (§13): a session view whose first send starts the session. These are
@@ -199,6 +200,7 @@ export function buildStartRequest(
     ...(key ? { workKey: key } : {}),
     // A git project leaves it to the server (a new worktree); a folder that isn't one says so.
     ...(resolved.workspace === "repo_root" ? { workspace: { mode: "repo_root" as const } } : {}),
+    ...hardenPlacementRequest(projectId),
   };
 }
 
