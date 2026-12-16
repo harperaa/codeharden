@@ -2,6 +2,7 @@ import type { Role } from "@codeden/contracts";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
+import { DecisionStyleSettingsSection } from "@/components/harden/decision-style";
 import { AUTONOMY } from "@/components/thread/autonomy";
 import { Switch } from "@/components/ui/switch";
 import { useSnapshotData } from "@/lib/queries";
@@ -105,6 +106,7 @@ export function GeneralSettings() {
           />
         </SettingRow>
       </SettingsSection>
+      <DecisionStyleSettingsSection />
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />
       <SettingsSection title="Background work">
