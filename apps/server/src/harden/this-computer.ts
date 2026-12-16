@@ -1,0 +1,72 @@
+import type { MiddlewareHandler } from "hono";
+import { isRemoteRequest } from "../security";
+import { forbidden } from "../services/errors";
+
+/**
+ * Settings and actions CodeHarden takes only from the computer running it, never from a paired
+ * device (phone, tablet, another computer through network access). Upstream asks the same for
+ * its private-runner settings; the fork adds the ones below. Mounted once at the top of the API
+ * (`routes/api.ts`). Before upstream 0.8 these routes and most of these settings don't exist:
+ * the guard is then a no-op for them.
+ */
+
+/** Worktree settings a paired device can't change (upstream 0.8+: where agents run, cleanup). */
+export const THIS_COMPUTER_WORKTREE_SETTINGS = [
+  "remoteOnly",
+  "factoryBoxBackups",
+  "cleanup",
+  "afterDays",
+  "retireBranches",
+] as const;
+
+/** Actions a paired device can't take: pause, wake, back up or delete workspaces; CLI installs. */
+export const THIS_COMPUTER_ACTIONS: readonly { method: string; path: string }[] = [
+  { method: "POST", path: "/execution/storage" },
+  { method: "POST", path: "/setup/cli-updates" },
+];
+
+export const THIS_COMPUTER_MESSAGE = "Change this on the computer running CodeHarden.";
+
+/** The API path without its `/api` mount, so the guard works mounted or not (tests). */
+function apiPath(path: string): string {
+  return path.startsWith("/api/") ? path.slice("/api".length) : path;
+}
+
+/** Whether a settings patch changes one of the guarded worktree settings. */
+export function changesThisComputerSettings(patch: unknown, current: unknown): boolean {
+  const wanted = objectAt(patch, "worktrees");
+  if (!wanted) return false;
+  const now = objectAt(current, "worktrees") ?? {};
+  return THIS_COMPUTER_WORKTREE_SETTINGS.some(
+    (key) => key in wanted && JSON.stringify(wanted[key]) !== JSON.stringify(now[key]),
+  );
+}
+
+function objectAt(value: unknown, key: string): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const inner = (value as Record<string, unknown>)[key];
+  return inner && typeof inner === "object" && !Array.isArray(inner)
+    ? (inner as Record<string, unknown>)
+    : undefined;
+}
+
+/**
+ * The guard. `settings` reads the current settings (compared with a patch, so a paired device
+ * may still save a form that leaves these values as they are). The JSON body is read through
+ * Hono's request, which keeps it for the route handler.
+ */
+export function hardenThisComputer(settings: () => unknown): MiddlewareHandler {
+  return async (c, next) => {
+    if (!isRemoteRequest(c)) return next();
+    const path = apiPath(c.req.path);
+    const method = c.req.method;
+    if (THIS_COMPUTER_ACTIONS.some((a) => a.method === method && a.path === path)) {
+      throw forbidden(THIS_COMPUTER_MESSAGE);
+    }
+    if (method === "PATCH" && path === "/settings") {
+      const patch: unknown = await c.req.json().catch(() => undefined);
+      if (changesThisComputerSettings(patch, settings())) throw forbidden(THIS_COMPUTER_MESSAGE);
+    }
+    return next();
+  };
+}

@@ -1,0 +1,97 @@
+import { Hono } from "hono";
+import { describe, expect, it } from "vitest";
+import {
+  changesThisComputerSettings,
+  hardenThisComputer,
+  THIS_COMPUTER_WORKTREE_SETTINGS,
+} from "../src/harden/this-computer";
+import { errorResponse } from "../src/routes/validate";
+
+/**
+ * Settings and actions CodeHarden takes only from the computer running it: a paired device is
+ * refused (403), this computer isn't, and a remote save that leaves the guarded values as they
+ * are still goes through. The route handler still reads the body the guard read.
+ */
+
+const HERE = "127.0.0.1";
+const PHONE = "192.168.1.20";
+
+const current = {
+  worktrees: {
+    cleanup: true,
+    afterDays: 7,
+    remoteOnly: "off",
+    factoryBoxBackups: false,
+    retireBranches: false,
+    poolSize: 2,
+  },
+};
+
+function app() {
+  return new Hono()
+    .onError((e, c) => errorResponse(e, c))
+    .use(
+      "*",
+      hardenThisComputer(() => current),
+    )
+    .patch("/api/settings", async (c) => c.json({ got: await c.req.json() }))
+    .post("/api/execution/storage", (c) => c.json({ ok: true }))
+    .post("/api/setup/cli-updates", (c) => c.json({ ok: true }))
+    .post("/api/setup/complete", (c) => c.json({ ok: true }));
+}
+
+async function call(method: string, path: string, body: unknown, peer: string) {
+  const res = await app().request(
+    path,
+    {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    { incoming: { socket: { remoteAddress: peer } } },
+  );
+  return { status: res.status, body: (await res.json()) as unknown };
+}
+
+describe("this-computer settings and actions", () => {
+  it.each(THIS_COMPUTER_WORKTREE_SETTINGS)(
+    "refuses a paired device changing worktrees.%s",
+    async (key) => {
+      const changed = { remoteOnly: "docker", afterDays: 1 } as Record<string, unknown>;
+      const value =
+        key in changed ? changed[key] : !(current.worktrees as Record<string, unknown>)[key];
+      const res = await call("PATCH", "/api/settings", { worktrees: { [key]: value } }, PHONE);
+      expect(res.status).toBe(403);
+    },
+  );
+
+  it("lets a paired device save the same values, and other settings", async () => {
+    const patch = { worktrees: { cleanup: true, afterDays: 7, poolSize: 3 }, theme: "dark" };
+    const res = await call("PATCH", "/api/settings", patch, PHONE);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ got: patch });
+  });
+
+  it("lets this computer change them, and the handler still reads the body", async () => {
+    const patch = { worktrees: { cleanup: false, afterDays: 30, remoteOnly: "docker" } };
+    const res = await call("PATCH", "/api/settings", patch, HERE);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ got: patch });
+  });
+
+  it("refuses the workspace and CLI install actions from a paired device only", async () => {
+    for (const path of ["/api/execution/storage", "/api/setup/cli-updates"]) {
+      expect((await call("POST", path, { action: "pause" }, PHONE)).status).toBe(403);
+      expect((await call("POST", path, { action: "pause" }, HERE)).status).toBe(200);
+    }
+    expect((await call("POST", "/api/setup/complete", {}, PHONE)).status).toBe(200);
+  });
+
+  it("reads patches and settings defensively", () => {
+    expect(changesThisComputerSettings(undefined, current)).toBe(false);
+    expect(changesThisComputerSettings([], current)).toBe(false);
+    expect(changesThisComputerSettings({ worktrees: null }, current)).toBe(false);
+    // Before the sync most keys don't exist: a value where there was none is a change.
+    expect(changesThisComputerSettings({ worktrees: { retireBranches: true } }, {})).toBe(true);
+  });
+});

@@ -19,6 +19,7 @@ import { hardenDashboardRoutes } from "../harden/dashboard/routes";
 import { hardenProdPreviewRoutes } from "../harden/prod-preview/routes";
 import { hardenSandboxRoutes } from "../harden/sandboxes/routes";
 import { hardenStoppedSandboxGuard } from "../harden/sandboxes/stopped-guard";
+import { hardenThisComputer } from "../harden/this-computer";
 import type { AppServices } from "../services/container";
 import { badRequest } from "../services/errors";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
@@ -69,6 +70,10 @@ export function createApi(ctx: ApiContext) {
   return (
     new Hono()
       .onError((error, c) => errorResponse(error, c, ctx.log))
+      .use(
+        "*",
+        hardenThisComputer(() => s.settings.get()),
+      )
       .get("/health", (c) => {
         const body: HealthResponse = {
           ok: true,
