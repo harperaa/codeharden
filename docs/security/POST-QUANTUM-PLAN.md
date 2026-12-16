@@ -213,11 +213,11 @@ Why the floor is a post-quantum control:
 
 | PR | What | Status |
 |---|---|---|
-| Plan (this) | This document | Draft |
-| a | **Runtime floor and guard.** `engines.node` `>=24.5.0` (root, `apps/cli`); the CLI refuses Node below 24.5.0 with a reason. A Vitest guard (`scripts/harden/pq-runtime-floor.test.mjs`, in `pnpm test`) checks four things: the floor in both `engines` fields and the CLI; `.nvmrc` and every workflow `node-version` (major 24, or an explicit version at or above the floor); Electron's major at or above the measured 45; and no `ecdhCurve`, `DEFAULT_ECDH_CURVE`, TLS `groups` option or `curl --curves` in tracked source and scripts. No workflow file changes | Open after this plan |
+| Plan (this) | This document | #179 |
+| a | **Runtime floor and guard.** `engines.node` `>=24.5.0` (root, `apps/cli`); the CLI refuses Node below 24.5.0 with a reason. A Vitest guard (`scripts/harden/pq-runtime-floor.test.mjs`, in `pnpm test`) checks four things: the floor in both `engines` fields, the CLI and the setup check; `.nvmrc`, every workflow `node-version` (major 24, or an explicit version at or above the floor) and the Dockerfile's `node:` image; Electron's major at or above the measured 45; and no `ecdhCurve`, `DEFAULT_ECDH_CURVE`, TLS `groups` option, `curl --curves`, `openssl -groups/-curves` or replacing SSH `KexAlgorithms` list in tracked source, scripts and workflows. No workflow file changes | #180 |
 | b | **Hybrid check script.** Real handshakes after start or deploy: the endpoints above, the remote-access origin, a live preview host, and a local client-offer probe for the provider CLIs. Each link is labelled measured, inferred or unknown, and the run exits non-zero only on a link we control. It reuses `scripts/pq-check.mjs` from the secure-vibe-coding-OS `feat/pq-secure-defaults` work, adapted minimally | **Deferred** until that work merges |
 | c | **Tracking file** (status, history, regressions per component), reusing that work's `pq-status` tracker | **Deferred** until that work merges |
-| d | **SSH git remotes.** Why GitHub over SSH is hybrid and HTTPS is not; the macOS `~/.ssh/config` `KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512` note with its verify command; Apple Git's classical client | Open after this plan |
+| d | **SSH git remotes.** Why GitHub over SSH is hybrid and HTTPS is not; the macOS `~/.ssh/config` `KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512` note with its verify command; Apple Git's classical client (`docs/security/SSH-GIT-REMOTES.md`) | #181 |
 | e | **What this does not protect** | In this document (above) |
 | Later | Fixes found by PR b: Docker base image, a remote-access note, re-measured vendor rows | After PR b |
 
