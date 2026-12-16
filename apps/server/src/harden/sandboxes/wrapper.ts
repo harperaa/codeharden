@@ -1,5 +1,6 @@
 import {
   type BackendStatus,
+  type CloudBackendId,
   hardenSignInSpec,
   isCloudBackendId,
   type Project,
@@ -14,7 +15,7 @@ import {
 import { eq } from "drizzle-orm";
 import { sessions } from "../../db/schema";
 import { findRunnerByRunnerId, listRunnerRecords } from "../../events/runner-projection";
-import type { ExecutionBackend } from "../../execution/backend";
+import { BackendError, type ExecutionBackend } from "../../execution/backend";
 import { deletedMessage, keptOutcome } from "../../execution/clone-check";
 import { installId } from "../../execution/docker/backend";
 import {
@@ -48,6 +49,7 @@ import { assertSignedIn, ProviderSignIn, signedIn } from "./sign-in/credentials"
 import type { CredentialDelivery } from "./sign-in/delivery";
 import { HardenSignInStore } from "./sign-in/store";
 import { SpendingCaps } from "./spend";
+import { routeCloudPower, upstreamHubView } from "./upstream-view";
 
 /** What `hardenSandboxes` takes: upstream's deps, the server's home and its keychain. */
 export interface HardenSandboxesDeps extends SandboxServiceDeps {
@@ -116,8 +118,23 @@ export class HardenSandboxService extends SandboxService {
   /** Upstream's deps, kept here: they are private to its class. */
   private readonly hardenDeps: SandboxServiceDeps;
 
+  /**
+   * Settles once the sandboxes from before a server restart are linked again: upstream's and the
+   * cloud backends' (`reattach`). The lifecycle's first sweep waits for it.
+   */
+  hardenReattached: Promise<void> = Promise.resolve();
+  /**
+   * How a cloud sandbox is woken and stopped when upstream's code asks (`power`): through the
+   * lifecycle's gates once it has started (set there), else directly.
+   */
+  cloudPower: {
+    wake(sessionId: string): Promise<void> | undefined;
+    stop(backend: CloudExecutionBackend, record: RunnerRecord, session: Session): Promise<void>;
+  } | null = null;
+
   constructor(deps: SandboxServiceDeps, parts: HardenParts) {
-    super(deps);
+    // Upstream sees a hub in which the cloud sandboxes' runners are the fork's (`upstream-view.ts`).
+    super({ ...deps, hub: upstreamHubView(deps.hub, deps.db) });
     this.hardenDeps = deps;
     this.home = parts.home;
     this.cloud = parts.cloud;
@@ -128,6 +145,27 @@ export class HardenSandboxService extends SandboxService {
     this.caps = parts.caps;
     this.capacity = parts.capacity;
     this.signIn = parts.signIn;
+    routeCloudPower(
+      this,
+      (session) => this.recordFor(session),
+      (session, record, wake) => this.powerCloud(session, record, wake),
+    );
+  }
+
+  /** Wake or stop a session's cloud sandbox (upstream's `power` for a cloud record). */
+  private async powerCloud(session: Session, record: RunnerRecord, wake: boolean): Promise<void> {
+    const backend = await this.cloud.backend(record.backend as CloudBackendId);
+    if (!backend || !record.sandboxRef || record.sessionId !== session.id) {
+      throw new BackendError("No owned runner available");
+    }
+    if (wake) {
+      if (this.hub.client(record.id)?.status.state === "connected") return;
+      if (this.cloudPower) await this.cloudPower.wake(session.id);
+      else await this.cloud.relink(backend, record);
+      return;
+    }
+    if (this.cloudPower) await this.cloudPower.stop(backend, record, session);
+    else await this.cloud.stopRecord(backend, record);
   }
 
   /** The server's database (the lifecycle's hooks find this service by it). */
@@ -294,8 +332,10 @@ export class HardenSandboxService extends SandboxService {
       .catch((error: unknown) =>
         this.hardenDeps.log?.(`sandboxes: cloud reattach failed: ${errorMessage(error)}`),
       );
-    this.reattached = Promise.all([upstream, cloud]).then(() => undefined);
-    return this.reattached;
+    // Kept apart from upstream's `reattached`, which is a field on some upstream versions and a
+    // getter on others: the fork's lifecycle waits for this one.
+    this.hardenReattached = Promise.all([upstream, cloud]).then(() => undefined);
+    return this.hardenReattached;
   }
 
   override release(
