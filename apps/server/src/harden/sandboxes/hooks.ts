@@ -186,7 +186,7 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
     stop: (backend, record, session) =>
       lifecycle.stop(backend, record.sandboxRef as string, record, session, "page_stop"),
   };
-  void sandboxes.hardenReattached.then(() => {
+  void sandboxes.reattached.then(() => {
     if (stopped) return;
     // Sandboxes reattach left stopped (the gate refused them) say why in their timeline.
     lifecycle.noteHeld();

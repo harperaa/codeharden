@@ -48,8 +48,9 @@ import { HardenSandboxesStore } from "./settings-store";
 import { assertSignedIn, ProviderSignIn, signedIn } from "./sign-in/credentials";
 import type { CredentialDelivery } from "./sign-in/delivery";
 import { HardenSignInStore } from "./sign-in/store";
+import { forkDeliversSignIn } from "./sign-in-delivered";
 import { SpendingCaps } from "./spend";
-import { routeCloudPower, upstreamHubView } from "./upstream-view";
+import { routeCloudPower, shareReattached, upstreamHubView, upstreamTarget } from "./upstream-view";
 
 /** What `hardenSandboxes` takes: upstream's deps, the server's home and its keychain. */
 export interface HardenSandboxesDeps extends SandboxServiceDeps {
@@ -120,9 +121,10 @@ export class HardenSandboxService extends SandboxService {
 
   /**
    * Settles once the sandboxes from before a server restart are linked again: upstream's and the
-   * cloud backends' (`reattach`). The lifecycle's first sweep waits for it.
+   * cloud backends' (`reattach`). `reattached` answers it (`shareReattached`), so the lifecycle's
+   * first sweep and every other caller wait for both.
    */
-  hardenReattached: Promise<void> = Promise.resolve();
+  private relinked: Promise<void> | undefined;
   /**
    * How a cloud sandbox is woken and stopped when upstream's code asks (`power`): through the
    * lifecycle's gates once it has started (set there), else directly.
@@ -145,11 +147,20 @@ export class HardenSandboxService extends SandboxService {
     this.caps = parts.caps;
     this.capacity = parts.capacity;
     this.signIn = parts.signIn;
+    shareReattached(this, () => this.relinked);
     routeCloudPower(
       this,
       (session) => this.recordFor(session),
       (session, record, wake) => this.powerCloud(session, record, wake),
     );
+  }
+
+  /**
+   * Whether the fork delivers this session's provider sign-in to its runner itself, so upstream's
+   * launcher needs no credential of its own for it (`sign-in-delivered.ts`).
+   */
+  hardenDeliversSignIn(session: Session): boolean {
+    return forkDeliversSignIn(this.recordFor(session), session.provider);
   }
 
   /** Wake or stop a session's cloud sandbox (upstream's `power` for a cloud record). */
@@ -302,14 +313,19 @@ export class HardenSandboxService extends SandboxService {
 
   override place(
     session: Session,
-    project: Project,
+    // A project, or (from upstream 0.10, for a session without one under "remote only") null.
+    project: Parameters<SandboxService["place"]>[1],
     home: Pick<ProviderInfo, "capabilities"> | undefined,
   ): Promise<string> {
-    const placed = this.effective(session, project);
-    const backend = placed.execution.backend;
-    if (isCloudBackendId(backend)) return this.cloud.place(session, placed, home, backend);
-    // A provider the sign-in table knows follows the fork's rule; any other, upstream's.
-    if (backend === "docker" && hardenSignInSpec(session.provider)) {
+    const placed = project ? this.effective(session, project) : project;
+    const backend = placed?.execution.backend;
+    if (placed && backend && isCloudBackendId(backend)) {
+      return this.cloud.place(session, placed, home, backend);
+    }
+    // A provider the sign-in table knows follows the fork's rule in Docker; any other, upstream's.
+    // Upstream decides where it goes ("remote only" can send a session to Docker whatever its
+    // project says).
+    if (upstreamTarget(this, placed) === "docker" && hardenSignInSpec(session.provider)) {
       assertSignedIn(this.signIn, session.provider);
       return super.place(session, placed, home && signedIn(home));
     }
@@ -326,16 +342,16 @@ export class HardenSandboxService extends SandboxService {
         .map((row) => row.id),
     );
     this.placements.prune((id) => known.has(id));
+    // `reattached` answers upstream's own promise until both are under way (`shareReattached`).
+    this.relinked = undefined;
     const upstream = super.reattach();
     const cloud = this.cloud
       .reattach()
       .catch((error: unknown) =>
         this.hardenDeps.log?.(`sandboxes: cloud reattach failed: ${errorMessage(error)}`),
       );
-    // Kept apart from upstream's `reattached`, which is a field on some upstream versions and a
-    // getter on others: the fork's lifecycle waits for this one.
-    this.hardenReattached = Promise.all([upstream, cloud]).then(() => undefined);
-    return this.hardenReattached;
+    this.relinked = Promise.all([upstream, cloud]).then(() => undefined);
+    return this.relinked;
   }
 
   override release(

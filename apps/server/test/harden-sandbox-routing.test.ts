@@ -1,14 +1,23 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RunnerRecord, SandboxRef, Session } from "@codeden/contracts";
+import type { Project, RunnerRecord, SandboxRef, Session } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { findRunnerRecord } from "../src/events/runner-projection";
 import { EventStore } from "../src/events/store";
 import type { ExecutionBackend } from "../src/execution/backend";
 import { type SandboxHub, SandboxService } from "../src/execution/sandboxes";
-import { routeCloudPower, upstreamHubView } from "../src/harden/sandboxes/upstream-view";
+import {
+  forkDeliversSignIn,
+  hardenSignInDelivered,
+} from "../src/harden/sandboxes/sign-in-delivered";
+import {
+  routeCloudPower,
+  shareReattached,
+  upstreamHubView,
+  upstreamTarget,
+} from "../src/harden/sandboxes/upstream-view";
 import { removeTree } from "./support/remove-tree";
 
 /**
@@ -163,5 +172,69 @@ describe("cloud sandboxes stay on their own backends", () => {
       async () => undefined,
     );
     expect(service.power).toBeUndefined();
+  });
+});
+
+describe("what callers wait for after a restart", () => {
+  const settled = (label: string) => Object.assign(Promise.resolve(), { label });
+
+  /** Upstream before 0.8: `reattached` is a field its `reattach` assigns and returns. */
+  class FieldUpstream {
+    reattached: Promise<void> = Promise.resolve();
+    reattach(): Promise<void> {
+      this.reattached = settled("upstream");
+      return this.reattached;
+    }
+  }
+  /** Upstream from 0.8: `reattached` is a getter over its links. */
+  class GetterUpstream {
+    private readonly links = { reattached: settled("links") as Promise<void> };
+    get reattached(): Promise<void> {
+      return this.links.reattached;
+    }
+    reattach(): Promise<void> {
+      this.links.reattached = settled("upstream");
+      return this.links.reattached;
+    }
+  }
+
+  for (const Upstream of [FieldUpstream, GetterUpstream]) {
+    it(`answers upstream's, then the combined promise (${Upstream.name})`, async () => {
+      const service = new Upstream();
+      let combined: Promise<void> | undefined;
+      shareReattached(service, () => combined);
+      const label = () => (service.reattached as unknown as { label?: string }).label;
+      expect(label()).toBe(Upstream === FieldUpstream ? undefined : "links");
+      // The wrapper's reattach: upstream's first, then both together.
+      const own = service.reattach();
+      expect((own as unknown as { label: string }).label).toBe("upstream");
+      expect(label()).toBe("upstream");
+      combined = settled("combined");
+      expect(label()).toBe("combined");
+    });
+  }
+
+  it("the fork delivers the sign-in in cloud sandboxes, and in Docker for providers it knows", () => {
+    expect(forkDeliversSignIn({ backend: "vercel-sandbox" }, "codex")).toBe(true);
+    expect(forkDeliversSignIn({ backend: "fake-sandbox" }, "fake")).toBe(true);
+    expect(forkDeliversSignIn({ backend: "docker" }, "fake-keyed")).toBe(true);
+    expect(forkDeliversSignIn({ backend: "docker" }, "no-such-provider")).toBe(false);
+    expect(forkDeliversSignIn({ backend: "upstash-box" }, "fake-keyed")).toBe(false);
+    expect(forkDeliversSignIn(undefined, "fake-keyed")).toBe(false);
+    // Upstream's launcher asks the fork's wrapper; anything else answers no.
+    const session = { id: "s1", provider: "fake-keyed" } as Session;
+    expect(hardenSignInDelivered({ hardenDeliversSignIn: () => true }, session)).toBe(true);
+    expect(hardenSignInDelivered({ hardenDeliversSignIn: () => false }, session)).toBe(false);
+    expect(hardenSignInDelivered({}, session)).toBe(false);
+    expect(hardenSignInDelivered(undefined, session)).toBe(false);
+  });
+
+  it("upstream's target decides where a session goes, else its project's backend", () => {
+    const project = { execution: { backend: "local" } } as Project;
+    expect(upstreamTarget({}, project)).toBe("local");
+    expect(upstreamTarget({}, null)).toBe("local");
+    const remoteOnly = { target: (_: Project | null) => "docker" };
+    expect(upstreamTarget(remoteOnly, project)).toBe("docker");
+    expect(upstreamTarget(remoteOnly, null)).toBe("docker");
   });
 });

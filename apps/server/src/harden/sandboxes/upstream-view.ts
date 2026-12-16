@@ -1,4 +1,9 @@
-import { isCloudBackendId, type RunnerRecord, type Session } from "@codeden/contracts";
+import {
+  isCloudBackendId,
+  type Project,
+  type RunnerRecord,
+  type Session,
+} from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import { findRunnerRecord } from "../../events/runner-projection";
 import type { SandboxHub } from "../../execution/sandboxes";
@@ -46,6 +51,47 @@ export function upstreamHubView(hub: SandboxHub, db: Db): SandboxHub {
     client: (id) => hub.client(id) ?? (cloud(id) ? LINKED_BY_THE_FORK : undefined),
     forRunnerId: (runnerId) => hub.forRunnerId(runnerId),
   };
+}
+
+/**
+ * Where upstream's service sends a session of `project` (`local`, `docker`, ...): its own
+ * `target`, which from upstream 0.10 also reads the "remote only" setting, or the project's
+ * backend on versions without it.
+ */
+export function upstreamTarget(service: object, project: Project | null): string {
+  const target = (service as { target?: unknown }).target;
+  if (typeof target === "function") return target.call(service, project) as string;
+  return project?.execution.backend ?? "local";
+}
+
+/** The getter a prototype in `start`'s chain has for `name`, if any. */
+function inheritedGetter(start: object | null, name: string): (() => unknown) | undefined {
+  for (let proto = start; proto; proto = Object.getPrototypeOf(proto)) {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, name);
+    if (descriptor) return descriptor.get;
+  }
+  return undefined;
+}
+
+/**
+ * Make the service's `reattached` (what callers await for the sandboxes from before a restart)
+ * answer `combined()` once the wrapper has relinked: upstream's sandboxes and the cloud ones.
+ * Until then, upstream's own value. Upstream's `reattached` is a field it assigns on some versions
+ * and a getter on others; the accessor set here takes the assignment and falls back to the getter,
+ * so it works with both.
+ */
+export function shareReattached(service: object, combined: () => Promise<void> | undefined): void {
+  const inherited = inheritedGetter(Object.getPrototypeOf(service), "reattached");
+  let assigned: Promise<void> | undefined;
+  Object.defineProperty(service, "reattached", {
+    configurable: true,
+    enumerable: true,
+    get: () =>
+      combined() ?? assigned ?? (inherited?.call(service) as Promise<void>) ?? Promise.resolve(),
+    set: (value: Promise<void>) => {
+      assigned = value;
+    },
+  });
 }
 
 type Power = (session: Session, wake: boolean) => Promise<void>;
