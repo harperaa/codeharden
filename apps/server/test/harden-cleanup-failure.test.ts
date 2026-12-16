@@ -9,6 +9,7 @@ import {
   WorktreeCleanup,
 } from "../src/services/sessions/worktree-cleanup";
 import { createGithubEnv, type GithubEnv } from "./support/github-env";
+import { cleanWorkspaceAnswer } from "./support/harden-workspace-answers";
 
 let env: GithubEnv;
 let cleanup: WorktreeCleanup;
@@ -41,7 +42,7 @@ beforeEach(() => {
     request: (async (command: RunnerCommandOf<RunnerCommandName>) => {
       const sessionId = "sessionId" in command ? ` ${command.sessionId}` : "";
       commands.push(`${command.name}${sessionId}`);
-      if (command.name !== "workspace.remove") return {};
+      if (command.name !== "workspace.remove") return cleanWorkspaceAnswer(command) ?? {};
       const next = failures.length > 0 ? failures.shift() : failWith;
       if (next) throw next;
       return { removed: true };
@@ -81,10 +82,12 @@ describe("a worktree removal that keeps failing", () => {
     });
     expect(item?.body).toContain("A file in the worktree is in use");
 
-    // The hourly retry fails the same way: nothing new.
-    const before = env.store.listAfter(0, 100_000).length;
+    // The sweep's retry fails the same way: nothing new in the inbox.
+    const inboxEvents = () =>
+      env.store.listAfter(0, 100_000).filter((e) => e.type.startsWith("inbox.")).length;
+    const before = inboxEvents();
     await cleanup.sweep();
-    expect(env.store.listAfter(0, 100_000).length).toBe(before);
+    expect(inboxEvents()).toBe(before);
 
     failWith = null;
     expect(await cleanup.sweep()).toEqual([session.id]);

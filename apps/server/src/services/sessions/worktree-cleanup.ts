@@ -9,6 +9,7 @@ import {
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
+import { hardenKeepsWorktree } from "../../harden/worktree-cleanup";
 import { badRequest, errorMessage } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
@@ -66,6 +67,7 @@ const outcome = (
  * without an open pull request. Archived sessions are retried even with cleanup off.
  */
 export function cleanupDue(session: Session, now: Date, settings: Settings["worktrees"]): boolean {
+  if (hardenKeepsWorktree(session)) return false;
   if (session.role !== "agent" || !session.projectId) return false;
   if (!session.worktreePath || session.worktreeRemovedAt) return false;
   if (IN_USE.has(session.status)) return false;

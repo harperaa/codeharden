@@ -10,6 +10,7 @@ import type { RunnerPort } from "../src/services/runner-port";
 import { WorktreeCleanup } from "../src/services/sessions/worktree-cleanup";
 import { sampleSession } from "./helpers";
 import { createGithubEnv, type GithubEnv } from "./support/github-env";
+import { cleanWorkspaceAnswer } from "./support/harden-workspace-answers";
 
 /**
  * The hourly sweep, a project's archive and the check for a live session in the same folder must
@@ -35,7 +36,9 @@ beforeEach(() => {
     request: (async (command: RunnerCommandOf<RunnerCommandName>) => {
       if (command.name === "workspace.remove") commands.push(`workspace.remove ${command.path}`);
       else if ("sessionId" in command) commands.push(`${command.name} ${command.sessionId}`);
-      return command.name === "workspace.remove" ? { removed: true } : {};
+      return command.name === "workspace.remove"
+        ? { removed: true }
+        : (cleanWorkspaceAnswer(command) ?? {});
     }) as RunnerPort["request"],
   } as unknown as RunnerPort;
   cleanup = new WorktreeCleanup({
