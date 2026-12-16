@@ -63,7 +63,7 @@ export async function hardenAgedRelease(
   now: () => number = Date.now,
 ): Promise<HardenCliRelease> {
   try {
-    const url = `${registry.replace(/\/+$/, "")}/${pkg.replace("/", "%2f")}`;
+    const url = `${registry.replace(/\/+$/, "")}/${pkg.replaceAll("/", "%2f")}`;
     const response = await fetcher(url, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
       redirect: "error",
