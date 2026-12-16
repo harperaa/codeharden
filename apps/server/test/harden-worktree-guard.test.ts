@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultSettings, type Session } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { hardenKeepsWorktree } from "../src/harden/worktree-cleanup";
+import { hardenKeepsWorktree, hardenKeepWorktreeSettings } from "../src/harden/worktree-cleanup";
 import { cleanupDue } from "../src/services/sessions/worktree-cleanup";
 import { SettingsStore } from "../src/settings-store";
 import { sampleSession } from "./helpers";
@@ -73,6 +73,16 @@ describe("an upgrade keeps the user's worktree cleanup settings", () => {
   it("leaves an unreadable file to the store's own reset", () => {
     writeFileSync(file, "{ not json");
     expect(new SettingsStore(file).reset).not.toBeNull();
+  });
+
+  it("leaves a file the schema refuses exactly as it is, for the store's copy of it", () => {
+    const original = JSON.stringify({
+      appearance: { theme: "purple" },
+      worktrees: { cleanup: false },
+    });
+    writeFileSync(file, original);
+    hardenKeepWorktreeSettings(file);
+    expect(readFileSync(file, "utf8")).toBe(original);
   });
 });
 

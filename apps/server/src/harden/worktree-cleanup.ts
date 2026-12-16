@@ -28,8 +28,9 @@ function currentPolicy(): unknown {
 /**
  * Run before the settings file is loaded. Marks a settings file from before the cleanup policy
  * with the current policy while keeping its `cleanup` and `afterDays`, so loading it keeps them.
- * Does nothing when the schema has no policy, the file is missing or unreadable, or it already
- * carries the current policy. Values that are present are never changed.
+ * Does nothing when the schema has no policy, the file is missing or unreadable, it fails the
+ * schema (the store keeps a copy of it as it was, then resets), or it already carries the current
+ * policy. Values that are present are never changed.
  */
 export function hardenKeepWorktreeSettings(file: string): void {
   const policy = currentPolicy();
@@ -45,7 +46,10 @@ export function hardenKeepWorktreeSettings(file: string): void {
     afterDays: stored?.afterDays ?? HARDEN_WORKTREE_SETTINGS_BEFORE_POLICY.afterDays,
     policy,
   };
-  writeJsonFile(file, { ...raw, worktrees });
+  const next = { ...raw, worktrees };
+  // A file the schema refuses is the store's to back up and reset: leave it exactly as it is.
+  if (!Settings.safeParse(next).success) return;
+  writeJsonFile(file, next);
 }
 
 /**
