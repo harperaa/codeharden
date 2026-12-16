@@ -7,6 +7,9 @@ import { startServer } from "../../src";
 import { sampleSession } from "../helpers";
 
 const [home, token, prompt] = process.argv.slice(2) as [string, string, string];
+// Stages on stderr: when the start stalls, the test's failure shows how far it got.
+const stage = (s: string) => process.stderr.write(`[server-child] ${s}\n`);
+stage("starting the server");
 const server = await startServer({
   port: 0,
   dataDir: home,
@@ -15,7 +18,11 @@ const server = await startServer({
   waitForRunner: true,
   // Tool detection spawns claude/codex/gh; not needed here and it slows a loaded machine.
   checkSetupOnStart: false,
+  // Never the machine's real keychain: on a Linux CI runner the keychain module crashed this
+  // process's first start with SIGSEGV before it was ready (#182).
+  secrets: "memory",
 });
+stage("server started, starting the session");
 server.store.append([
   { type: "session.created", sessionId: "s1", payload: { session: sampleSession } },
 ]);
