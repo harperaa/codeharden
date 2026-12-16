@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { Settings, type SettingsPatch } from "@codeden/contracts";
+import { hardenKeepWorktreeSettings } from "./harden/worktree-cleanup";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { type FileReset, loadUserJsonFile } from "./user-json-file";
 
@@ -13,6 +14,7 @@ export class SettingsStore {
   readonly reset: FileReset | null;
 
   constructor(private readonly file: string) {
+    hardenKeepWorktreeSettings(file);
     const existed = existsSync(file);
     const { value, reset } = loadUserJsonFile(file, Settings);
     if (!existed) writeJsonFile(file, value);

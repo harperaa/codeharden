@@ -657,6 +657,9 @@ const CALL_SITES = [
   ["apps/server/src/services/sessions/review.ts", "a prod preview reviews only on such a provider", holds("hardenPreviewAssertProvider(target);")],
   ["apps/server/src/services/orchestration/orchestration-service.ts", "in a prod preview message_pm to a held project needs a turn a person led", holds("hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(origin));")],
   ["apps/server/src/services/orchestration/orchestration-service.ts", "in a prod preview ask_pm to a held project needs a turn a person led", holds("hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(opts.origin));")],
+  // --- worktree cleanup kept stricter than upstream's (docs/harden/UPSTREAM-DEVIATIONS.md); apps/server/test/harden-worktree-guard.test.ts runs them
+  ["apps/server/src/settings-store.ts", "an upgrade keeps the user's worktree cleanup settings: the fork's step runs before the file is loaded", holds("hardenKeepWorktreeSettings(file);")],
+  ["apps/server/src/services/sessions/worktree-cleanup.ts", "the automatic sweep keeps the worktree of a session whose pull request is open", holds("if (hardenKeepsWorktree(session)) return false;")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];
