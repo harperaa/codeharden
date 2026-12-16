@@ -229,6 +229,33 @@ const ALLOWED = [
   ["apps/server/src/services/agent-config/agent-config-service.ts", /file: "CodeDen"/, WHY.brand],
 ].map(allowedEntry);
 
+const BOX_OFF =
+  "upstream's Upstash Box backend, which CodeHarden neither offers nor starts (`apps/server/src/harden/sandboxes/wrapper.ts`, pinned by `apps/server/test/harden-box-off.test.ts`): nothing reaches these names. If Box is ever offered, they must read the fork's identity first (the package it installs, its home, its Box names)";
+
+/**
+ * ALLOWED entries for code an open sync brings: `[arrives, files, text, reason]`, where `arrives`
+ * is a file that sync adds. They exempt text as ALLOWED does from the start, but count as stale
+ * only once `arrives` exists, so they can land before the sync. After the sync has merged, move
+ * each into ALLOWED.
+ */
+// biome-ignore format: one entry per line, read as a table
+const ALLOWED_ON_ARRIVAL = [
+  // upstream 0.13: the Upstash Box backend
+  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/box-backups.ts", /"-c", script, "codeden",/, `the name a Box's shell gives its script; ${BOX_OFF}`],
+  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/box-login.ts", /^\s*"codeden",$/, `the name a Box's shell gives its script; ${BOX_OFF}`],
+  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/box-login.ts", /clientInfo: \{ name: "codeden", title: "CodeDen",/, `${WHY.hello}; ${BOX_OFF}`],
+  ["apps/server/src/execution/upstash.ts", ["apps/server/src/execution/box-backups.ts", "apps/server/src/execution/box-git.ts"], /\/workspace\/home\/\.codeden\/ws/, `the runner's home inside a Box; ${BOX_OFF}`],
+  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/upstash.ts", /BOX_HOME = "\/workspace\/home\/\.codeden"/, `the runner's home inside a Box; ${BOX_OFF}`],
+  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/upstash.ts", /\/node_modules\/codeden\/dist\/|install --no-audit --no-fund codeden@\$\{CODEDEN_VERSION\}|image: `codeden@\$\{CODEDEN_VERSION\}`/, `the package a Box installs to run the runner; ${BOX_OFF}`],
+  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/upstash.ts", /name: `codeden-\$\{spec\.recordId\}`/, `a Box's name; ${BOX_OFF}`],
+  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/sandboxes.ts", /name: `codeden-\$\{r\.id\}`/, `the name of a Box's sign-in request; ${BOX_OFF}`],
+].map(([arrives, ...row]) => ({ arrives, ...allowedEntry(row) }));
+
+/** The ALLOWED_ON_ARRIVAL entries whose sync is in the tree (read with `readFile`). */
+function arrivedAllowances(readFile) {
+  return ALLOWED_ON_ARRIVAL.filter((entry) => readFile(entry.arrives) !== null);
+}
+
 /** An ALLOWED row as the scanner uses it; its pattern is applied to every match on a line. */
 function allowedEntry([file, pattern, reason]) {
   return { file, pattern: new RegExp(pattern.source, `${pattern.flags}g`), reason };
@@ -548,7 +575,7 @@ const CALL_SITES = [
   ["apps/server/src/mcp/tools/pm/github.ts", "the project manager's triage tool neither puts nor takes the hold label", holds("if (named.some((label) => label.trim().toLowerCase() === FACTORY_HOLD_LABEL)) {")],
   ["apps/server/src/services/updates/installer.ts", "the update install keeps a person's npm settings that only restrict versions and sources (and not `ignore_scripts`, which would leave native modules unbuilt)", holds('"min_release_age",'), holds('"before",'), holds('"allow_git",'), lacks('"ignore_scripts",')],
   // --- cloud sandboxes (docs/codeharden-cloud-sandboxes.md §2): the fork's backends beside upstream's, one line each; apps/server/test/harden-sandboxes.test.ts runs them
-  ["packages/contracts/src/execution.ts", "projects may run on the fork's cloud backends, and a sandbox's reference is Docker's or the fork's", holds('z.enum(["local", "docker", ...HARDEN_SANDBOX_BACKEND_IDS])'), holds('SandboxRef = z.discriminatedUnion("backend", [DockerSandboxRef, HardenSandboxRef])')],
+  ["packages/contracts/src/execution.ts", "projects may run on the fork's cloud backends, and a sandbox's reference is Docker's or the fork's", /z\.enum\(\[\s*"local",\s*"docker",[^\]]*\.\.\.HARDEN_SANDBOX_BACKEND_IDS,?\s*\]\)/, holds('SandboxRef = z.discriminatedUnion("backend", [DockerSandboxRef, HardenSandboxRef])')],
   ["packages/contracts/src/runners.ts", "runner records and the runner's `--backend` accept the fork's cloud backends", holds("...HARDEN_SANDBOX_BACKEND_IDS,")],
   ["packages/contracts/src/index.ts", "exports the cloud sandbox contracts", /export \* from "\.\/harden-sandboxes"/, /export \* from "\.\/harden-sandboxes-status"/, /export \* from "\.\/harden-sandboxes-settings"/, /export \* from "\.\/harden-sandboxes-api"/],
   ["apps/server/src/db/schema-core.ts", "a project's stored backend is typed as the widened enum (a type only: no migration)", holds(".$type<ProjectExecutionBackend>()")],
@@ -613,7 +640,7 @@ const CALL_SITES = [
   ["apps/server/src/services/sessions/clone-workspace.ts", "a sandbox clone's branch is the one the server assigned, not the runner's report (a different report refuses its pushes)", holds("branch: hardenClonedBranch(session.id, branch, result.branch),")],
   ["apps/runner/src/session-host.ts", "a provider session gets its own provider's credential in its environment, nobody else", holds("agentSessionOptions(hardenSessionOptions(this, cmd.providerId, cmd.options)),")],
   ["apps/runner/src/main.ts", "a sandbox's runner process names its user's home for the install-script settings", holds("...hardenMainOptions(backend.data),")],
-  ["apps/web/src/components/project/project-execution.tsx", "the project page says where a sandbox's sign-in comes from and shows the default branch's protection", holds("{HARDEN_DOCKER_SIGN_IN_NOTE}"),holds('{project.kind === "github" && <ProjectProtection projectId={project.id} />}')],
+  ["apps/web/src/components/project/project-execution.tsx", "the project page says where a sandbox's sign-in comes from and shows the default branch's protection", holds("HARDEN_DOCKER_SIGN_IN_NOTE}"), holds('{project.kind === "github" && <ProjectProtection projectId={project.id} />}')],
   ["apps/server/test/sandbox-placement.test.ts", "upstream's case of a provider the container's runner decides names one the sign-in table doesn't know (a known one is decided at start)", holds('const id = await startSession("needs credentials", "unlisted-cli");')],
   // --- Vercel Sandbox and the restricted network (design §5, §9.3, phase C7); apps/server/test/harden-vercel-*.test.ts, apps/runner/test/harden-sandbox.test.ts and apps/web/test/harden-vercel.test.tsx run them
   ["packages/contracts/src/index.ts", "exports the restricted network's and Vercel Sandbox's contracts", /export \* from "\.\/harden-sandboxes-network"/, /export \* from "\.\/harden-sandboxes-vercel"/],
@@ -663,6 +690,45 @@ const CALL_SITES = [
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];
+
+/**
+ * Call sites that an open sync brings: the fork's change goes into that sync's merge. Each row is
+ * `[arrives, file, what, ...needs]`, the same as a CALL_SITES row after `arrives`, a file the sync
+ * adds: the row is checked only once `arrives` exists, so it can land before the sync. For a call
+ * site in a file the sync adds, `arrives` is that file; for one in a file `harden` already has,
+ * it is another file the same sync adds. After the sync has merged, move each row into CALL_SITES
+ * (without `arrives`), where a file that is gone fails.
+ */
+// biome-ignore format: one entry per line, read as a table
+const CALL_SITES_ON_ARRIVAL = [
+  // upstream 0.13: the desktop window's loading page
+  ["apps/desktop/src/main/boot-page.ts", "apps/desktop/src/main/boot-page.ts", "the product's name in the desktop window's loading page (its title, its status label and its text)", productNameOnlyByConstant],
+  // upstream 0.13: local dictation's hints
+  ["apps/server/src/services/voice/hints/dictation-hints.ts", "apps/server/src/services/voice/hints/dictation-hints.ts", "the text scanned for dictation hints is capped per message (`capDictationHintText`, services/harden/dictation-hints-cap.ts)", holds('import { capDictationHintText } from "../../harden/dictation-hints-cap";'), holds(".map(capDictationHintText)")],
+  // upstream 0.13: a worktree's recovery check reads ignored files under known build folders as disposable
+  ["apps/runner/src/workspace/recovery.ts", "apps/runner/src/workspace/recovery.ts", "ignored files count as disposable only as a whole known build folder (`hardenIgnoredOutputHazard`, apps/runner/src/harden/ignored-output.ts)", holds('import { hardenIgnoredOutputHazard } from "../harden/ignored-output";'), holds("return hardenIgnoredOutputHazard(ignored);")],
+  // upstream 0.13: sandboxes' delegated credentials
+  ["apps/server/src/execution/sandbox-links.ts", "apps/server/src/services/sessions/launcher.ts", "a fork sandbox gets its sign-in the fork's way, not as a delegated credential (`hardenSignInDelivered`, harden/sandboxes/sign-in-delivered.ts)", holds('import { hardenSignInDelivered } from "../../harden/sandboxes/sign-in-delivered";'), holds("if (hardenSignInDelivered(this.deps.sandboxes, session)) return undefined;")],
+  // upstream 0.13: the factory's app preview
+  ["apps/server/src/services/preview/preview.ts", "apps/server/src/services/container.ts", "the factory's app preview stays off, and leaves the person's checkout alone, until turned on (harden/factory-preview.ts)", holds('import { hardenFactoryCheckout, hardenFactoryPreviews } from "../harden/factory-preview";'), holds("hardenFactoryPreviews("), holds("hardenFactoryCheckout(new Checkout(")],
+  // upstream 0.13: the factory's CI policy
+  ["apps/server/src/services/factory/ci-watch.ts", "apps/server/src/services/factory/ci-watch.ts", "with \"Require CI\" on, a pull request no CI applies to waits and is then stuck, never merged without checks (`hardenNoCiDecision`, harden/factory-ci.ts)", holds('import { hardenNoCiDecision } from "../../harden/factory-ci";'), holds("const harden = hardenNoCiDecision(expected, loop.tuning.requireCi, timeout);"), holds("if (harden) return harden;")],
+  ["apps/server/src/services/factory/legacy-ci.ts", "apps/server/src/services/factory/legacy-ci.ts", "an item stuck because CI could never run stays stuck until the person retries it (`hardenKeepsStuckCi`, harden/factory-ci.ts)", holds('import { hardenKeepsStuckCi } from "../../harden/factory-ci";'), holds("if (hardenKeepsStuckCi()) return false;")],
+  // upstream 0.13: updates of the agent CLIs
+  ["apps/server/src/services/updates/cli-updates.ts", "apps/server/src/services/updates/cli-updates.ts", "an agent CLI's release is offered once 48 hours public, installed without install scripts when it declares none, and only by a command that names it (harden/cli-update-wait.ts)", holds('import { hardenAgedRelease, hardenCliPlan } from "../../harden/cli-update-wait";'), holds("return hardenAgedRelease(DEFAULT_REGISTRY, pkg, latest, fetcher);"), holds("({ command, error } = hardenCliPlan(command, error, latest));")],
+  // upstream 0.13: Antigravity CLI
+  ["packages/providers/src/antigravity/adapter.ts", "packages/providers/src/antigravity/adapter.ts", "Antigravity doesn't start in a workspace with a repository's own agent config unless the person allowed it (`hardenCheckWorkspaceConfig`, harden/workspace-config.ts)", holds('import { hardenCheckWorkspaceConfig } from "../harden/workspace-config";'), holds("hardenCheckWorkspaceConfig(opts, this.displayName);")],
+];
+
+/** The CALL_SITES_ON_ARRIVAL problems in a tree, read with `readFile`; rows not yet arrived are skipped. */
+function arrivalProblems(rows, readFile) {
+  return rows
+    .map(([arrives, ...site]) => {
+      if (readFile(arrives) === null) return null;
+      return callSiteProblem(site, readFile(site[0]));
+    })
+    .filter(Boolean);
+}
 
 /**
  * The credit on top of README.md: the first line and the sentence that says where the text comes
@@ -874,10 +940,11 @@ describe("upstream's identity does not come back into product code", () => {
       files.length,
       "the scan found almost no files: the source folders moved",
     ).toBeGreaterThan(500);
-    const hits = files.flatMap((file) => scan(file, read(file) ?? "", used));
+    const allowed = [...ALLOWED, ...ALLOWED_ON_ARRIVAL];
+    const hits = files.flatMap((file) => scan(file, read(file) ?? "", used, allowed));
     expect(hits.length, hitReport(hits)).toBe(0);
 
-    const stale = staleEntries(ALLOWED, used);
+    const stale = staleEntries([...ALLOWED, ...arrivedAllowances(read)], used);
     expect(
       stale.length,
       `\n\nThese ALLOWED entries match nothing any more: upstream changed or removed the text. Remove each entry, or correct it if the same text only moved or changed shape.\n\n${stale.join("\n\n")}\n`,
@@ -1040,6 +1107,72 @@ describe("the fork's call sites are still there", () => {
       problems.length,
       `\n\nThe fork's change is missing in ${problems.length} place(s). Until it is back, that part of the product uses upstream's value.\n\n${problems.join("\n\n")}\n`,
     ).toBe(0);
+  });
+
+  it("every call site an arrived sync brings has the fork's change", () => {
+    const problems = arrivalProblems(CALL_SITES_ON_ARRIVAL, read);
+    expect(
+      problems.length,
+      `\n\nThe fork's change is missing in ${problems.length} place(s) that came with a sync. Put it into the sync's merge (and list it in the sync's pull request).\n\n${problems.join("\n\n")}\n`,
+    ).toBe(0);
+  });
+
+  it("checks a call site that comes with a sync only once that sync is there", () => {
+    const row = (file) =>
+      CALL_SITES_ON_ARRIVAL.find(([, path]) => path === file) ??
+      expect.unreachable(`no CALL_SITES_ON_ARRIVAL row for ${file}`);
+    const tree = (files) => (file) => files[file] ?? null;
+
+    // In a file the sync adds: nothing to check until it is there, then the fork's change.
+    const boot = row("apps/desktop/src/main/boot-page.ts");
+    const upstreams = [
+      "export function bootPage(dark: boolean): string {",
+      "  return `<title>CodeDen</title><p>Starting CodeDen…</p>`;",
+      "}",
+    ].join("\n");
+    expect(arrivalProblems([boot], tree({}))).toEqual([]);
+    expect(arrivalProblems([boot], tree({ [boot[0]]: upstreams }))[0]).toMatch(
+      /boot-page\.ts no longer has/,
+    );
+    const forks = [
+      'import { HARDEN_PRODUCT_NAME } from "@codeden/contracts";',
+      "export function bootPage(dark: boolean): string {",
+      `  return ${TICK}<title>${D}{HARDEN_PRODUCT_NAME}</title><p>Starting ${D}{HARDEN_PRODUCT_NAME}…</p>${TICK};`,
+      "}",
+    ].join("\n");
+    expect(arrivalProblems([boot], tree({ [boot[0]]: forks }))).toEqual([]);
+
+    // In a file `harden` already has: unchecked until another file of the sync arrives.
+    const container = row("apps/server/src/services/container.ts");
+    const today = "const previews = null;";
+    expect(arrivalProblems([container], tree({ [container[1]]: today }))).toEqual([]);
+    const unguarded = "const previews = new FactoryPreviews(projects, new Checkout(home, exec));";
+    const arrived = { [container[0]]: "export class FactoryPreviews {}" };
+    expect(
+      arrivalProblems([container], tree({ ...arrived, [container[1]]: unguarded }))[0],
+    ).toMatch(/container\.ts no longer has/);
+    const guarded = [
+      'import { hardenFactoryCheckout, hardenFactoryPreviews } from "../harden/factory-preview";',
+      "const previews = hardenFactoryPreviews(",
+      "  new FactoryPreviews(projects, hardenFactoryCheckout(new Checkout(home, exec), own)),",
+      "  own,",
+      ");",
+    ].join("\n");
+    expect(arrivalProblems([container], tree({ ...arrived, [container[1]]: guarded }))).toEqual([]);
+  });
+
+  it("counts an allowance for code a sync brings as stale only once that sync is there", () => {
+    const [box] = ALLOWED_ON_ARRIVAL;
+    const used = new Set();
+    // Before the sync its code isn't there: it isn't among the entries that can be stale.
+    expect(arrivedAllowances(() => null)).toEqual([]);
+    expect(arrivedAllowances(() => "")).toEqual(ALLOWED_ON_ARRIVAL);
+    // Once its code is there, it exempts its text, and an unused one is stale.
+    const line = '      argv: ["bash", "-c", script, "codeden", ...args],';
+    expect(scan(box.file, line, used, [box])).toEqual([]);
+    expect(staleEntries([box], used)).toEqual([]);
+    expect(staleEntries([box], new Set())).toHaveLength(1);
+    expect(rulesHit(box.file, line)).not.toEqual([]);
   });
 
   it("fails when a call site loses the fork's symbol or the file is gone", () => {
