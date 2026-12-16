@@ -24,8 +24,9 @@ describe("empty session transcript greeting (#32)", () => {
       withRouter: true,
     });
     await screen.findByTestId("new-session");
-    // Header and empty-state title both say "New session".
-    expect(screen.getAllByText("New session").length).toBeGreaterThanOrEqual(2);
+    // The draft is titled "New session" (in the header and the empty state, or, from upstream
+    // 0.7.21 on, once), never greeted with "Hi".
+    expect(screen.getAllByText("New session").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("Hi")).toBeNull();
   });
 });

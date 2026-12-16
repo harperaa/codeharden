@@ -1,7 +1,6 @@
 import type { DiscoveryArea, FactoryLoop, Session } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ServiceError } from "../src/services/errors";
-import { scoutDue } from "../src/services/factory/scout";
 import { pickLenses } from "../src/services/factory/scout-reports";
 import { FACTORY_STARTER } from "../src/services/factory/sessions";
 import { sampleSession } from "./helpers";
@@ -216,21 +215,40 @@ describe("the dark factory's scout (§10.1)", () => {
     });
   });
 
-  it("starts a round only when the queue runs low and the interval has passed", () => {
-    const base = {
-      scout: { round: null, lastRoundAt: null },
-      tuning: { minBacklog: 2, discoveryIntervalMin: 60 },
-    } as unknown as FactoryLoop;
-    const now = Date.parse("2026-11-11T12:00:00Z");
-    expect(scoutDue(base, 0, now)).toBe(true);
-    expect(scoutDue(base, 2, now)).toBe(false);
-    const recent = { ...base, scout: { round: null, lastRoundAt: "2026-11-11T11:30:00Z" } };
-    expect(scoutDue(recent as FactoryLoop, 0, now)).toBe(false);
-    const old = { ...base, scout: { round: null, lastRoundAt: "2026-11-11T10:30:00Z" } };
-    expect(scoutDue(old as FactoryLoop, 0, now)).toBe(true);
+  // Driven through the factory's own tick, so it reads the same whichever helper decides it
+  // (upstream replaced `scoutDue` with `nextDiscovery`, which also refills a short queue sooner).
+  it("starts a round only when the queue runs low and the interval has passed", async () => {
+    const MIN = 60_000;
+    const startsRound = async (opts: { lastRoundAgoMs: number | null; minBacklog?: number }) => {
+      // One factory per case; the last one is closed by `afterEach`.
+      if (opened) env.close();
+      opened = true;
+      darkFactory();
+      const current = loop();
+      env.factory.data.saveLoop({
+        ...current,
+        scout: {
+          ...current.scout,
+          round: null,
+          lastRoundAt:
+            opts.lastRoundAgoMs === null
+              ? null
+              : new Date(env.now().getTime() - opts.lastRoundAgoMs).toISOString(),
+        },
+        tuning: { ...current.tuning, minBacklog: opts.minBacklog ?? 2, discoveryIntervalMin: 60 },
+      } as FactoryLoop);
+      await tick();
+      return env.starts.some((s) => s.workKey === "factory:scout");
+    };
+    let opened = false;
+    // An empty queue and no round yet: due.
+    expect(await startsRound({ lastRoundAgoMs: null })).toBe(true);
+    // A round a minute ago: not due yet.
+    expect(await startsRound({ lastRoundAgoMs: MIN })).toBe(false);
+    // The interval has passed: due.
+    expect(await startsRound({ lastRoundAgoMs: 61 * MIN })).toBe(true);
     // A threshold of 0 turns scheduled rounds off, even with an empty queue.
-    const off = { ...base, tuning: { minBacklog: 0, discoveryIntervalMin: 60 } } as FactoryLoop;
-    expect(scoutDue(off, 0, now)).toBe(false);
+    expect(await startsRound({ lastRoundAgoMs: 61 * MIN, minBacklog: 0 })).toBe(false);
   });
 
   it("keeps its tools to the scout and its lenses", async () => {

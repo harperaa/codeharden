@@ -112,9 +112,11 @@ describe("cloud sandbox contracts", () => {
       "vercel-sandbox",
       "cloudflare-sandbox",
     ]);
+    // Upstream's own backends first (Box from upstream 0.8 on), then the fork's, in this order.
+    const upstream = ProjectExecutionBackend.options.filter((id) => !isCloudBackendId(id));
+    expect(["local,docker", "local,docker,upstash-box"]).toContain(upstream.join(","));
     expect(ProjectExecutionBackend.options).toEqual([
-      "local",
-      "docker",
+      ...upstream,
       "fake-sandbox",
       "vercel-sandbox",
       "cloudflare-sandbox",
@@ -147,8 +149,13 @@ describe("cloud sandbox contracts", () => {
       container: "sbx_1",
       volume: "sbx_1-disk",
     });
+    // Upstream's Box sandboxes are refs of its own once it has Box (upstream 0.8 on).
+    const box = (ProjectExecutionBackend.options as readonly string[]).includes("upstash-box");
     expect(
       SandboxRef.safeParse({ backend: "upstash-box", container: "a", volume: "b" }).success,
+    ).toBe(box);
+    expect(
+      SandboxRef.safeParse({ backend: "elsewhere", container: "a", volume: "b" }).success,
     ).toBe(false);
   });
 });
