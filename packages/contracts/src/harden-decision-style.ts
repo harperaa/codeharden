@@ -38,5 +38,17 @@ export const HardenSettings = z.object({
    * preview's own copy follows the merges.
    */
   factoryCheckoutFollows: z.boolean().default(false),
+  /**
+   * Antigravity CLI as a provider (upstream 0.13 on). Off in CodeHarden until a person turns it
+   * on: while off, no session starts on it. Before upstream had it, nothing reads this.
+   */
+  antigravity: z.boolean().default(false),
+  /**
+   * Whether an agent CLI may use a repository's own agent config: Antigravity's
+   * `.agents/settings.json`, `.agents/hooks.json` and `.agents/mcp_config.json`, which can change
+   * its permissions, run hooks and start MCP servers. Off: CodeHarden asks first, by not starting
+   * such a session in a workspace that has one, and says how to allow it.
+   */
+  antigravityWorkspaceConfig: z.boolean().default(false),
 });
 export type HardenSettings = z.infer<typeof HardenSettings>;

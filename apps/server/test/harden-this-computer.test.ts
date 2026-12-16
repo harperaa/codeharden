@@ -26,7 +26,13 @@ const current = {
     retireBranches: false,
     poolSize: 2,
   },
-  harden: { decisionStyle: "resolve", factoryAppPreview: false, factoryCheckoutFollows: false },
+  harden: {
+    decisionStyle: "resolve",
+    factoryAppPreview: false,
+    factoryCheckoutFollows: false,
+    antigravity: false,
+    antigravityWorkspaceConfig: false,
+  },
 };
 
 function app() {

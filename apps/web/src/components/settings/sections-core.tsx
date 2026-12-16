@@ -5,6 +5,7 @@ import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { providerAvailability } from "@/components/composer/model-picker/logic";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
+import { AgentClisSettingsSection } from "@/components/harden/agent-clis";
 import { DecisionStyleSettingsSection } from "@/components/harden/decision-style";
 import { FactoryAppPreviewSettingsSection } from "@/components/harden/factory-app-preview";
 import { AUTONOMY } from "@/components/thread/autonomy";
@@ -87,6 +88,7 @@ export function GeneralSettings() {
       </SettingsSection>
       <DecisionStyleSettingsSection />
       <FactoryAppPreviewSettingsSection />
+      <AgentClisSettingsSection />
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />
       <SettingsSection title="Background work">

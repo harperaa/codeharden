@@ -268,6 +268,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
     decisionStyle: () => opts.settings.get().harden.decisionStyle,
+    hardenSettings: () => opts.settings.get().harden,
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
