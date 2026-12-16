@@ -24,5 +24,19 @@ export const HardenSettings = z.object({
    * resumed ACP session (Cursor, Gemini CLI) keeps the instructions it was first given.
    */
   decisionStyle: HardenDecisionStyle.default(HARDEN_DECISION_STYLE_DEFAULT),
+  /**
+   * The factory's app preview (upstream 0.12 on): after a factory merge, the merged default
+   * branch is fetched and, once a person reviewed and started its launch commands, installed and
+   * run on this computer. Off in CodeHarden until a person turns it on: while off, a merge
+   * fetches nothing for it and the preview can't be started. Before upstream had the preview,
+   * nothing reads this.
+   */
+  factoryAppPreview: z.boolean().default(false),
+  /**
+   * Whether the app preview also fast-forwards the person's own checkout of the default branch
+   * to the merged commit (when it is clean and on that branch). Off in CodeHarden: only the
+   * preview's own copy follows the merges.
+   */
+  factoryCheckoutFollows: z.boolean().default(false),
 });
 export type HardenSettings = z.infer<typeof HardenSettings>;

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   changesThisComputerSettings,
   hardenThisComputer,
+  THIS_COMPUTER_HARDEN_SETTINGS,
   THIS_COMPUTER_WORKTREE_SETTINGS,
 } from "../src/harden/this-computer";
 import { errorResponse } from "../src/routes/validate";
@@ -25,6 +26,7 @@ const current = {
     retireBranches: false,
     poolSize: 2,
   },
+  harden: { decisionStyle: "resolve", factoryAppPreview: false, factoryCheckoutFollows: false },
 };
 
 function app() {
@@ -65,8 +67,23 @@ describe("this-computer settings and actions", () => {
     },
   );
 
+  it.each(THIS_COMPUTER_HARDEN_SETTINGS)(
+    "refuses a paired device changing harden.%s",
+    async (key) => {
+      const res = await call("PATCH", "/api/settings", { harden: { [key]: true } }, PHONE);
+      expect(res.status).toBe(403);
+      expect((await call("PATCH", "/api/settings", { harden: { [key]: true } }, HERE)).status).toBe(
+        200,
+      );
+    },
+  );
+
   it("lets a paired device save the same values, and other settings", async () => {
-    const patch = { worktrees: { cleanup: true, afterDays: 7, poolSize: 3 }, theme: "dark" };
+    const patch = {
+      worktrees: { cleanup: true, afterDays: 7, poolSize: 3 },
+      harden: { factoryAppPreview: false, decisionStyle: "report_all" },
+      theme: "dark",
+    };
     const res = await call("PATCH", "/api/settings", patch, PHONE);
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ got: patch });
