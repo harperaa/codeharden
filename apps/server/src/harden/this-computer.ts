@@ -32,12 +32,33 @@ function apiPath(path: string): string {
   return path.startsWith("/api/") ? path.slice("/api".length) : path;
 }
 
-/** Whether a settings patch changes one of the guarded worktree settings. */
+/**
+ * CodeHarden's own settings a paired device can't change (`settings.harden`): what the factory's
+ * app preview may run on this computer, and whether it moves the person's own checkout.
+ */
+export const THIS_COMPUTER_HARDEN_SETTINGS = [
+  "factoryAppPreview",
+  "factoryCheckoutFollows",
+] as const;
+
+/** Whether a settings patch changes one of the guarded settings. */
 export function changesThisComputerSettings(patch: unknown, current: unknown): boolean {
-  const wanted = objectAt(patch, "worktrees");
+  return (
+    changesIn(patch, current, "worktrees", THIS_COMPUTER_WORKTREE_SETTINGS) ||
+    changesIn(patch, current, "harden", THIS_COMPUTER_HARDEN_SETTINGS)
+  );
+}
+
+function changesIn(
+  patch: unknown,
+  current: unknown,
+  section: string,
+  keys: readonly string[],
+): boolean {
+  const wanted = objectAt(patch, section);
   if (!wanted) return false;
-  const now = objectAt(current, "worktrees") ?? {};
-  return THIS_COMPUTER_WORKTREE_SETTINGS.some(
+  const now = objectAt(current, section) ?? {};
+  return keys.some(
     (key) => key in wanted && JSON.stringify(wanted[key]) !== JSON.stringify(now[key]),
   );
 }

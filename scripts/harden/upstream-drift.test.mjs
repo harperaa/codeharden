@@ -377,6 +377,7 @@ const CALL_SITES = [
   ["apps/server/src/services/container.ts", "the launcher reads the decision style from the settings", /decisionStyle: \(\) => opts\.settings\.get\(\)\.harden\.decisionStyle,/],
   ["apps/server/src/services/harden/pm-guidance.ts", "the guidance itself, on unless Report everything is chosen", "PM_DECISION_GUIDANCE", "ORCHESTRATOR_DECISION_GUIDANCE", "withDecisionGuidance", /if \(style !== "resolve"\) return null;/],
   ["apps/web/src/components/settings/sections-core.tsx", "the Decision style section in Settings › General", /<DecisionStyleSettingsSection \/>/],
+  ["apps/web/src/components/settings/sections-core.tsx", "the switches for the factory's app preview and for moving the person's checkout, in Settings › General (docs/harden/UPSTREAM-DEVIATIONS.md)", holds("<FactoryAppPreviewSettingsSection />")],
   // --- the sandbox in Docker: one Docker is shared by every product on the machine
   ["apps/server/src/execution/docker/args.ts", "the sandbox image's name (a prod preview's with a tag of its own, so it never replaces the installed app's) and the labels on images, containers and volumes", /`\$\{HARDEN_APP_SLUG\}-runner:\$\{hardenRunnerImageTag\(version\)\}`/, /install: `\$\{HARDEN_APP_SLUG\}\.install`/, /build: `\$\{HARDEN_APP_SLUG\}\.build`/],
   ["apps/server/src/execution/docker/backend.ts", "the names of sandbox containers (and through them their volumes)", /`\$\{HARDEN_APP_SLUG\}-\$\{recordId\}`/],
