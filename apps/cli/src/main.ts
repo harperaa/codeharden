@@ -11,7 +11,13 @@
  * Loaded by `cli.ts` once the launcher has picked the version to run. Kept light: the server
  * code (`commands.ts`) loads only for the commands that need it, never for `runner-link`.
  */
-import { formatHardenVersion, HARDEN_COMMAND, RunnerLinkExit } from "@codeden/contracts";
+import {
+  formatHardenVersion,
+  HARDEN_COMMAND,
+  HARDEN_MIN_NODE_VERSION,
+  meetsHardenNodeFloor,
+  RunnerLinkExit,
+} from "@codeden/contracts";
 import { HELP, type ParsedCli, parseCli } from "./args";
 import { homeFromArgs } from "./launcher";
 
@@ -56,9 +62,11 @@ async function main(): Promise<number> {
     console.log(formatHardenVersion());
     return 0;
   }
-  const nodeMajor = Number(process.versions.node.split(".")[0]);
-  if (nodeMajor < 24) {
-    console.error(`CodeDen needs Node.js 24 or newer (found ${process.versions.node}).`);
+  // The floor is a post-quantum control: older Node.js has no hybrid TLS key exchange.
+  if (!meetsHardenNodeFloor(process.versions.node)) {
+    console.error(
+      `CodeDen needs Node.js ${HARDEN_MIN_NODE_VERSION} or newer (found ${process.versions.node}).`,
+    );
     return 1;
   }
   if (positionals[0] === "runner-link") {

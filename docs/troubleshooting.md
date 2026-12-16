@@ -60,9 +60,9 @@ If it's a stale CodeDen, `codeharden stop` then start again.
 
 The browser doesn't have the install token cookie, for example after clearing cookies, using another browser, or changing the port. Run `codeharden` again: it prints and opens an authenticated link, even when CodeDen is already running.
 
-### "CodeDen needs Node.js 24 or newer"
+### "CodeDen needs Node.js 24.5.0 or newer"
 
-Install Node.js 24 or later from <https://nodejs.org>, or with your version manager (`nvm install 24`, `fnm install 24`, `volta install node@24`). Check with `node --version` in the same terminal you run `npx codeharden` from.
+Install Node.js 24.5.0 or later from <https://nodejs.org>, or with your version manager (`nvm install 24`, `fnm install 24`, `volta install node@24` install the newest 24.x). Check with `node --version` in the same terminal you run `npx codeharden` from. Node.js 24.0 to 24.4 are refused because their TLS has no post-quantum (hybrid) key exchange.
 
 ### Claude Code, Codex or OpenCode is installed but broken
 

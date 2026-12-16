@@ -12,7 +12,7 @@ The package is `codeharden`. The repository's `apps/cli/package.json` keeps upst
 ## Before the first publish
 
 1. An npm account with two-factor authentication on (a security key or passkey if you can).
-2. Node 24+ and pnpm 10 (`corepack enable`), and a clone of this repository.
+2. Node 24.5+ and pnpm 10 (`corepack enable`), and a clone of this repository.
 
 ## Every publish
 

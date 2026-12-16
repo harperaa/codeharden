@@ -23,7 +23,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=24"
+    "node": ">=24.5.0"
   },
   "keywords": [
     "coding-agents",
