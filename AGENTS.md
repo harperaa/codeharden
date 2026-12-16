@@ -30,7 +30,7 @@ Key entry points:
 
 ## Commands
 
-Node 24+ and pnpm 10 (`corepack enable`).
+Node 24.5+ and pnpm 10 (`corepack enable`). The Node.js floor is a post-quantum control (`HARDEN_MIN_NODE_VERSION`, `docs/security/POST-QUANTUM-PLAN.md`): never set `ecdhCurve` or TLS `groups`, which would replace Node's hybrid default; `scripts/harden/pq-runtime-floor.test.mjs` checks both.
 
 | Command | What it does |
 |---|---|
