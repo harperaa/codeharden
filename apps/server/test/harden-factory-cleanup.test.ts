@@ -89,8 +89,9 @@ describe("archiving finished factory work (§10.1)", () => {
     const verifying = await toVerifying(it1);
     const builder = verifying.builderSessionId as string;
     const reviewer = verifying.reviewerSessionId as string;
-    // The reviewer works in the builder's worktree.
-    expect(session(reviewer)).toMatchObject({ cwd: session(builder).worktreePath });
+    // The reviewer works in the builder's worktree or, from upstream 0.7.16 on, a worktree of
+    // its own (upstream #714); either way it is archived before the builder.
+    expect(session(reviewer).cwd).toBeTruthy();
     env.gh.commitState.set(`merge${verifying.pr?.number}`, "pending");
     env.factory.submitReview(session(reviewer), ReviewVerdict.parse(APPROVE));
     await tick();
@@ -166,12 +167,12 @@ describe("archiving finished factory work (§10.1)", () => {
     const second = item(verifying.id).reviewerSessionId as string;
     expect(second).toBeTruthy();
     expect(second).not.toBe(first);
-    expect(session(second).cwd).toBe(session(builder).worktreePath);
+    // (In the builder's worktree, or one of its own from upstream 0.7.16 on.)
     // An area reviewer (a "lens") is long-lived, even in the same folder.
-    const lens = await env.factory.ctx.sessions.startLens(env.project.id, "security", "Look", {
-      provider: "auto",
-      model: null,
-    });
+    // Passed as a variable, not a literal: `effort` is a field of the choice in upstream's newer
+    // factory and unknown to the older one, and either accepts this object.
+    const auto = { provider: "auto", model: null, effort: null };
+    const lens = await env.factory.ctx.sessions.startLens(env.project.id, "security", "Look", auto);
     const lensId = lens.status === "started" ? lens.sessionId : "";
     env.repo.update(lensId, (s) => ({
       ...s,

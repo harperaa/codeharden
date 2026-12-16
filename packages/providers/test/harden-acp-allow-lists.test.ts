@@ -13,14 +13,38 @@ import { AGENT_ALLOW_LIST_NOTICE, type ItemOf } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import { readSmallFile } from "../src/acp/allow-lists";
 import { cursorAllowListNotice } from "../src/cursor/allow-list";
-import {
-  GEMINI_ADMIN_POLICY,
-  geminiAdminPolicyPath,
-  geminiSessionArgs,
-  writeGeminiAdminPolicies,
-} from "../src/gemini/admin-policy";
-import { geminiAllowListNotice, geminiAllowRules } from "../src/gemini/allow-list";
 import { chunk, completedOf, fakeAcp } from "./support/fake-acp";
+import { optionalModule } from "./support/optional-adapters";
+
+/**
+ * The Gemini CLI's helpers, while this tree has them: upstream replaced the Gemini CLI with the
+ * Antigravity CLI in 0.8, so they are loaded only when present and their tests skip after that.
+ */
+interface GeminiHelpers {
+  GEMINI_ADMIN_POLICY: string;
+  geminiAdminPolicyPath(home?: string): string;
+  geminiSessionArgs(args: string[], files: string[]): string[];
+  writeGeminiAdminPolicies(
+    home: string | undefined,
+    sources: { cwd: string; geminiHome: string },
+  ): string[];
+  geminiAllowListNotice(dir: string): string | undefined;
+  geminiAllowRules(settings: unknown): string[];
+}
+const geminiPolicy = await optionalModule("../../src/gemini/admin-policy.ts");
+const geminiAllow = await optionalModule("../../src/gemini/allow-list.ts");
+const gemini =
+  geminiPolicy && geminiAllow
+    ? ({ ...geminiPolicy, ...geminiAllow } as unknown as GeminiHelpers)
+    : undefined;
+const {
+  GEMINI_ADMIN_POLICY = "",
+  geminiAdminPolicyPath = () => "",
+  geminiSessionArgs = () => [],
+  writeGeminiAdminPolicies = () => [],
+  geminiAllowListNotice = () => undefined,
+  geminiAllowRules = () => [],
+} = gemini ?? {};
 
 /** Issue #232: allow-lists already in a worktree are named when a session starts. */
 
@@ -85,7 +109,7 @@ describe("readSmallFile", () => {
   });
 });
 
-describe("Gemini CLI's allow settings", () => {
+describe.runIf(gemini)("Gemini CLI's allow settings", () => {
   it("finds tools.allowed, autoAccept, allowed and trusted MCP servers, old names included", () => {
     expect(
       geminiAllowRules({
@@ -144,7 +168,7 @@ describe("Gemini CLI's allow settings", () => {
   });
 });
 
-describe("Gemini CLI's admin policy", () => {
+describe.runIf(gemini)("Gemini CLI's admin policy", () => {
   // No rules of the user's: an empty Gemini CLI folder and worktree.
   const noRules = () => ({ cwd: worktree({}), geminiHome: worktree({}) });
 

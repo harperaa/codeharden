@@ -115,12 +115,18 @@ describe("update texts name the product", () => {
     expect(dialog.textContent).not.toContain("CodeDen");
   });
 
+  // Upstream rewords this help from time to time (0.7.21 added the provider CLIs): what is
+  // pinned is that it names the product, never upstream's, and says when an update applies.
   it("names it in the help of the Updates setting", () => {
-    expect(updateModeHelp("auto", "packaged")).toBe(
-      "Also downloads new versions in the background; they start the next time you open CodeHarden.",
-    );
-    expect(updateModeHelp("auto", "desktop")).toBe(
-      "Also downloads new versions in the background; they install when you quit CodeHarden.",
-    );
+    const packaged = updateModeHelp("auto", "packaged");
+    const desktop = updateModeHelp("auto", "desktop");
+    for (const help of [packaged, desktop]) expect(help).toContain("CodeHarden");
+    for (const mode of ["off", "notify", "auto"] as const) {
+      for (const source of ["packaged", "desktop"] as const) {
+        expect(updateModeHelp(mode, source)).not.toContain("CodeDen");
+      }
+    }
+    expect(packaged).toMatch(/next (time you open|launch)/);
+    expect(desktop).toMatch(/when you quit/);
   });
 });

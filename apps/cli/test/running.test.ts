@@ -106,7 +106,8 @@ describe("findRunningServer", () => {
   it("gives the lock of a live process whose port answers the health check", async () => {
     const port = await answering(JSON.stringify(HEALTH));
     const lock = writeLock({ port });
-    expect(await findRunningServer(lockFile)).toEqual(lock);
+    // The lock's fields; from upstream 0.7.21 on, the answer also carries the health it read.
+    expect(await findRunningServer(lockFile)).toMatchObject(lock);
     expect(requests).toEqual(["/api/health"]);
   });
 
