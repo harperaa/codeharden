@@ -55,6 +55,15 @@ export interface HardenSandboxesDeps extends SandboxServiceDeps {
   hardenHome: string;
   /** The keychain, where the cloud backends' credentials are kept. */
   hardenSecrets: SecretStore;
+  /**
+   * Upstream's Box backend (upstream 0.8 and later). CodeHarden doesn't offer it: it is taken
+   * here and never passed on, so upstream's service runs as on a copy without Box (no Box
+   * status, placement, pools or transfers). Box runs agent sessions on a third-party service
+   * with credentials delegated to it; the fork's own cloud sandboxes cover that with their own
+   * gates (`docs/codeharden-cloud-sandboxes.md`). Upstream's Box code stays as it is, so later
+   * syncs merge cleanly.
+   */
+  box?: ExecutionBackend;
 }
 
 /** What the fork keeps beside upstream's service for the Sandboxes page and the picker. */
@@ -350,7 +359,8 @@ export class HardenSandboxService extends SandboxService {
  * call site in `server.ts`.
  */
 export function hardenSandboxes(deps: HardenSandboxesDeps): HardenSandboxService {
-  const { hardenHome, hardenSecrets: keychain, ...upstream } = deps;
+  // Upstream's Box backend is not passed on: CodeHarden doesn't offer it (`HardenSandboxesDeps.box`).
+  const { hardenHome, hardenSecrets: keychain, box: _notOffered, ...upstream } = deps;
   // A home other than the installed app's keeps the fork's credentials apart from its entries.
   const hardenSecrets = hardenKeychainFor(keychain, hardenHome);
   const config = new HardenSandboxesConfig(
