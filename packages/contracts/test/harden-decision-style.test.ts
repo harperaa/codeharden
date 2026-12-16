@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { defaultSettings, HardenDecisionStyle, HardenSettings, Settings } from "../src";
+import {
+  defaultSettings,
+  HardenDecisionStyle,
+  HardenSettings,
+  SessionOptions,
+  Settings,
+} from "../src";
 
 describe("Settings.harden.decisionStyle", () => {
   it("defaults to resolve, so settings files written before it existed get the rule", () => {
@@ -7,6 +13,8 @@ describe("Settings.harden.decisionStyle", () => {
       decisionStyle: "resolve",
       factoryAppPreview: false,
       factoryCheckoutFollows: false,
+      antigravity: false,
+      antigravityWorkspaceConfig: false,
     });
     expect(Settings.parse({ followups: { enabled: false } }).harden.decisionStyle).toBe("resolve");
     expect(Settings.parse({ harden: {} }).harden.decisionStyle).toBe("resolve");
@@ -31,6 +39,22 @@ describe("Settings.harden.decisionStyle", () => {
     expect(on.harden).toMatchObject({ factoryAppPreview: true, factoryCheckoutFollows: true });
     expect(Settings.parse(JSON.parse(JSON.stringify(on)))).toEqual(on);
     expect(HardenSettings.safeParse({ factoryAppPreview: "yes" }).success).toBe(false);
+  });
+
+  it("keeps Antigravity, and a repository's agent config, off until turned on", () => {
+    const on = Settings.parse({ harden: { antigravity: true, antigravityWorkspaceConfig: true } });
+    expect(on.harden).toMatchObject({ antigravity: true, antigravityWorkspaceConfig: true });
+    expect(Settings.parse(JSON.parse(JSON.stringify(on)))).toEqual(on);
+    expect(HardenSettings.safeParse({ antigravity: 1 }).success).toBe(false);
+  });
+
+  it("carries the person's allowance of a repository's agent config to the runner", () => {
+    const base = { sessionId: "s1", role: "agent", cwd: "/work", autonomy: "auto" } as const;
+    expect(SessionOptions.parse(base).hardenWorkspaceConfig).toBeUndefined();
+    const allowed = SessionOptions.parse({ ...base, hardenWorkspaceConfig: true });
+    expect(SessionOptions.parse(JSON.parse(JSON.stringify(allowed)))).toEqual(allowed);
+    expect(allowed.hardenWorkspaceConfig).toBe(true);
+    expect(SessionOptions.safeParse({ ...base, hardenWorkspaceConfig: "yes" }).success).toBe(false);
   });
 
   it("rejects an unknown style", () => {

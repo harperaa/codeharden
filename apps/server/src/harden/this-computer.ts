@@ -34,11 +34,14 @@ function apiPath(path: string): string {
 
 /**
  * CodeHarden's own settings a paired device can't change (`settings.harden`): what the factory's
- * app preview may run on this computer, and whether it moves the person's own checkout.
+ * app preview may run on this computer, whether it moves the person's own checkout, whether
+ * Antigravity CLI may run, and whether agent CLIs may use a repository's own agent config.
  */
 export const THIS_COMPUTER_HARDEN_SETTINGS = [
   "factoryAppPreview",
   "factoryCheckoutFollows",
+  "antigravity",
+  "antigravityWorkspaceConfig",
 ] as const;
 
 /** Whether a settings patch changes one of the guarded settings. */

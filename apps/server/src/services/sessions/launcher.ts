@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  type HardenSettings,
   type McpServerConfig,
   type Project,
   type Session,
@@ -11,6 +12,7 @@ import {
   type WorkspaceRequest,
 } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
+import { hardenProviderGate, hardenSessionOptions } from "../../harden/agent-clis";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { ArtifactService } from "../artifacts";
@@ -69,6 +71,8 @@ export interface LauncherDeps extends RunnerDeps {
   tokenSaver?: () => TokenSaverSettings;
   /** CodeHarden: `Settings.harden.decisionStyle` for the PM's and orchestrator's prompt. */
   decisionStyle?: () => HardenDecisionStyle;
+  /** CodeHarden: `Settings.harden`, for the agent CLIs a session may start on (`agent-clis.ts`). */
+  hardenSettings?: () => HardenSettings;
 }
 
 /**
@@ -361,6 +365,7 @@ export class SessionLauncher {
    * agents (`agentCiEnv`) sends `ciEnv: false`.
    */
   sessionOptions(session: Session, mcpToken: string | null = null): SessionOptions {
+    hardenProviderGate(session.provider, this.deps.hardenSettings?.());
     const project = this.projectOf(session);
     const runner = runnerForSession(this.deps, session.id);
     const proxyUrl = runner.mcpProxyUrl();
@@ -396,6 +401,7 @@ export class SessionLauncher {
       mcpServers,
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+      ...hardenSessionOptions(this.deps.hardenSettings?.()),
     });
   }
 

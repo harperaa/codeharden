@@ -378,6 +378,11 @@ const CALL_SITES = [
   ["apps/server/src/services/harden/pm-guidance.ts", "the guidance itself, on unless Report everything is chosen", "PM_DECISION_GUIDANCE", "ORCHESTRATOR_DECISION_GUIDANCE", "withDecisionGuidance", /if \(style !== "resolve"\) return null;/],
   ["apps/web/src/components/settings/sections-core.tsx", "the Decision style section in Settings › General", /<DecisionStyleSettingsSection \/>/],
   ["apps/web/src/components/settings/sections-core.tsx", "the switches for the factory's app preview and for moving the person's checkout, in Settings › General (docs/harden/UPSTREAM-DEVIATIONS.md)", holds("<FactoryAppPreviewSettingsSection />")],
+  // --- agent CLIs the fork keeps off until turned on (harden/agent-clis.ts; docs/harden/UPSTREAM-DEVIATIONS.md)
+  ["apps/web/src/components/settings/sections-core.tsx", "the switches for the Antigravity CLI and a repository's agent config, in Settings › General", holds("<AgentClisSettingsSection />")],
+  ["apps/server/src/services/sessions/launcher.ts", "a session doesn't start on an agent CLI the fork keeps off, and gets the person's yes for a repository's agent config", holds('import { hardenProviderGate, hardenSessionOptions } from "../../harden/agent-clis";'), holds("hardenProviderGate(session.provider, this.deps.hardenSettings?.());"), holds("...hardenSessionOptions(this.deps.hardenSettings?.()),")],
+  ["apps/server/src/services/container.ts", "the launcher reads the fork's settings for the agent CLIs", holds("hardenSettings: () => opts.settings.get().harden,")],
+  ["packages/contracts/src/provider.ts", "the session option that carries the person's yes for a repository's agent config", holds("hardenWorkspaceConfig: z.boolean().optional(),")],
   // --- the sandbox in Docker: one Docker is shared by every product on the machine
   ["apps/server/src/execution/docker/args.ts", "the sandbox image's name (a prod preview's with a tag of its own, so it never replaces the installed app's) and the labels on images, containers and volumes", /`\$\{HARDEN_APP_SLUG\}-runner:\$\{hardenRunnerImageTag\(version\)\}`/, /install: `\$\{HARDEN_APP_SLUG\}\.install`/, /build: `\$\{HARDEN_APP_SLUG\}\.build`/],
   ["apps/server/src/execution/docker/backend.ts", "the names of sandbox containers (and through them their volumes)", /`\$\{HARDEN_APP_SLUG\}-\$\{recordId\}`/],
