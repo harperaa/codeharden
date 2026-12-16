@@ -180,6 +180,12 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
   }, HOUR);
   tick.unref?.();
   sweep.unref?.();
+  // Upstream's pause and wake of a cloud sandbox go through the lifecycle's gates and notes.
+  sandboxes.cloudPower = {
+    wake: (sessionId) => lifecycle.wake(sessionId, "view"),
+    stop: (backend, record, session) =>
+      lifecycle.stop(backend, record.sandboxRef as string, record, session, "page_stop"),
+  };
   void sandboxes.reattached.then(() => {
     if (stopped) return;
     // Sandboxes reattach left stopped (the gate refused them) say why in their timeline.
@@ -194,6 +200,7 @@ export function startHardenSandboxLifecycle(opts: StartLifecycleOptions): { stop
   return {
     stop() {
       stopped = true;
+      sandboxes.cloudPower = null;
       clearInterval(tick);
       clearInterval(sweep);
     },
