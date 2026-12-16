@@ -1,4 +1,5 @@
 import type { FactoryItem } from "@codeden/contracts";
+import { hardenKeepsStuckCi } from "../../harden/factory-ci";
 import type { FactoryContext } from "./context";
 import { stuckDecisionId, stuckInboxId } from "./stuck";
 
@@ -7,6 +8,7 @@ const OLD_FAILURE = "CI can never run on this repository:";
 /** Older builds stopped an open PR solely because the repository had no workflows.
  * Only that specific failure is obsolete. Other stuck work still needs a decision. */
 export function legacyCiWait(item: FactoryItem): boolean {
+  if (hardenKeepsStuckCi()) return false;
   return (
     item.stage === "failed" &&
     item.failureKind === "stuck" &&

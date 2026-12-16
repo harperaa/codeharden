@@ -1,6 +1,10 @@
 import type { Project, ProjectExecutionBackend } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { ExperimentalBadge } from "@/components/factory/autonomy-dialog";
+import {
+  HARDEN_DOCKER_SIGN_IN_NOTE,
+  ProjectProtection,
+} from "@/components/harden/sandboxes/branch-protection";
 import { Segmented, SettingsSection } from "@/components/settings/settings-ui";
 import { useClient } from "@/lib/api";
 import { useProjectActions } from "@/lib/project-actions";
@@ -46,7 +50,8 @@ export function ProjectExecution({ project }: { project: Project }) {
             {current !== "local" ? (
               <>
                 Each task gets a private clone on {current === "docker" ? "Docker" : "Upstash Box"}.
-                Configure provider credentials on the server. Pausing retains the disk.
+                Configure provider credentials on the server. Pausing retains the disk.{" "}
+                {current === "docker" && HARDEN_DOCKER_SIGN_IN_NOTE}
               </>
             ) : (
               <>Each new agent session works in a worktree on this machine.</>
@@ -79,6 +84,7 @@ export function ProjectExecution({ project }: { project: Project }) {
             {reason}
           </p>
         )}
+        {project.kind === "github" && <ProjectProtection projectId={project.id} />}
       </div>
     </SettingsSection>
   );

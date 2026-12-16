@@ -1,0 +1,5 @@
+---
+section: added
+---
+
+- **"Continue on …": move a running session's work to another place.** The "Runs on" picker of a running session offers to continue it on this computer, Docker or a cloud sandbox. A dialog says what happens first: the work is committed (you're asked before uncommitted changes go into a `wip:` commit, or you cancel), the branch is pushed, a new session starts there from that branch with a brief of this one (what was asked, what is done, what is open), and this session becomes read-only with a link to the new one; its sandbox is released by the archive rule. It isn't a true move: the agent's own conversation doesn't come along, and the dialog and the brief both say so. Every check the new start makes (where it can run, the provider's sign-in for sandboxes, the spending and concurrency caps) runs before anything is committed or pushed; a failed push or start leaves the session as it was. The orchestrator and PM chats can't be handed over, a running turn is waited for, and a project not on GitHub can only stay on this computer.

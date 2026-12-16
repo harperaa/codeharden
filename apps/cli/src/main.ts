@@ -11,7 +11,13 @@
  * Loaded by `cli.ts` once the launcher has picked the version to run. Kept light: the server
  * code (`commands.ts`) loads only for the commands that need it, never for `runner-link`.
  */
-import { CODEDEN_VERSION, RunnerLinkExit } from "@codeden/contracts";
+import {
+  formatHardenVersion,
+  HARDEN_COMMAND,
+  HARDEN_MIN_NODE_VERSION,
+  meetsHardenNodeFloor,
+  RunnerLinkExit,
+} from "@codeden/contracts";
 import { HELP, type ParsedCli, parseCli } from "./args";
 import { homeFromArgs } from "./launcher";
 
@@ -22,7 +28,7 @@ import { homeFromArgs } from "./launcher";
  */
 async function runnerLinkCommand(home: string, extraArgs: boolean): Promise<number> {
   if (extraArgs) {
-    console.error("Usage: codeden runner-link [--home <dir>]");
+    console.error(`Usage: ${HARDEN_COMMAND} runner-link [--home <dir>]`);
     return RunnerLinkExit.usage;
   }
   const { runRunnerLink } = await import("@codeden/runner/link");
@@ -53,12 +59,14 @@ async function main(): Promise<number> {
     return 0;
   }
   if (values.version) {
-    console.log(CODEDEN_VERSION);
+    console.log(formatHardenVersion());
     return 0;
   }
-  const nodeMajor = Number(process.versions.node.split(".")[0]);
-  if (nodeMajor < 24) {
-    console.error(`CodeDen needs Node.js 24 or newer (found ${process.versions.node}).`);
+  // The floor is a post-quantum control: older Node.js has no hybrid TLS key exchange.
+  if (!meetsHardenNodeFloor(process.versions.node)) {
+    console.error(
+      `CodeDen needs Node.js ${HARDEN_MIN_NODE_VERSION} or newer (found ${process.versions.node}).`,
+    );
     return 1;
   }
   if (positionals[0] === "runner-link") {

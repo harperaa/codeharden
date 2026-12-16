@@ -3,7 +3,7 @@ name: CI
 # Typecheck and lint, the fast test suites (split over a few machines), and a build with the
 # published package installed and started the way a user would, as parallel Linux jobs. That
 # is the bar for every pull request and push to main: the code builds, the core logic holds,
-# and the app installs and runs. The whole run should take under two minutes.
+# and the app installs and runs.
 #
 # Deliberately not here: the real-browser and real-process suites (`pnpm test:slow`), the
 # Playwright e2e suite (`pnpm e2e`) and the desktop smoke test (`pnpm e2e:desktop`). They were
@@ -11,9 +11,15 @@ name: CI
 # The release workflow builds and checks the desktop installers on Windows, macOS and Linux.
 on:
   push:
-    branches: [main]
+    branches: [main, harden]
   pull_request:
+    # CodeHarden: also when a draft is marked ready for review, which is when its tests first run.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+
+# CodeHarden: the jobs only read the repository.
+permissions:
+  contents: read
 
 # A new push to a pull request cancels its older, superseded run. Every push to main gets its
 # own group (the run id), so merges in quick succession each get a full run.
@@ -47,15 +53,17 @@ jobs:
           # Documentation: docs/, Markdown files (except the automation templates the server
           # ships) and images outside apps/ and packages/ (app icons and assets are code).
           docs='^docs/|^LICENSE$|^[^/]+\.md$|^(apps|packages)/[^/]+/README\.md$|^apps/runner/src/browser/README\.md$|^[^/]+\.(png|jpe?g|gif|svg|webp)$'
-          if [ ! -s "$RUNNER_TEMP/changed.txt" ] || grep -qvE "$docs" "$RUNNER_TEMP/changed.txt"; then
+          # The root README is the exception: the drift guard, part of the tests, reads it.
+          tested='^README\.md$'
+          if [ ! -s "$RUNNER_TEMP/changed.txt" ] || grep -qvE "$docs" "$RUNNER_TEMP/changed.txt" || grep -qE "$tested" "$RUNNER_TEMP/changed.txt"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Documentation-only change: skipping the checks."
           fi
 
-  # The checks run as parallel jobs, so CI takes about as long as its slowest job (about a
-  # minute and a half) instead of the sum of every step.
+  # The checks run as parallel jobs, so CI takes about as long as its slowest job instead of
+  # the sum of every step.
   static:
     name: Typecheck and lint
     needs: changes
@@ -70,11 +78,16 @@ jobs:
 
   # `pnpm test` split by test file over a few machines (Vitest's `--shard`). A failed shard
   # cancels the others: the run has failed anyway, and they stop using runner time.
+  # CodeHarden: the tests run for pull requests into the working branch that are ready for
+  # review (a sync pull request is one of them). Not for drafts, other pull requests or
+  # pushes: what reaches the working branch was tested on its pull request. The sync reviews
+  # read these jobs by name (`TEST_JOB_PREFIX` and `TEST_STEP` in scripts/harden/sync-review.sh).
   test:
     name: Test (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
-    if: needs.changes.outputs.code == 'true'
-    timeout-minutes: 10
+    if: ${{ needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && github.base_ref == (vars.HARDEN_BRANCH || 'harden') && !github.event.pull_request.draft }}
+    # The fork's suites are larger than upstream's: room for a slow machine.
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -82,7 +95,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Run pnpm test
+        run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   package:
     name: Build and install
@@ -148,14 +162,17 @@ jobs:
           # curl's exit 23 when grep finds its match and closes the pipe before curl has written
           # everything (#539).
           curl -sf -H "cookie: codeden_token_4791=$TOKEN" http://127.0.0.1:4791/ > index.html
-          grep -q "<title>CodeDen" index.html
+          # The title is the build's product name, resolved as the build resolved it (same variables).
+          TITLE=$(node -e 'import(process.argv[1]).then((m) => console.log(m.readHardenChannel().productName))' "$GITHUB_WORKSPACE/scripts/harden/channel-define.mjs")
+          grep -q "<title>$TITLE</title>" index.html
           curl -sf -H "authorization: Bearer $TOKEN" http://127.0.0.1:4791/api/automations/templates > templates.json
           grep -q security-audit templates.json
           npx codeden stop --home "$CODEDEN_HOME" || true
           cat server.log
 
-  # The one check to require in branch protection: green when every check passed, or when they
-  # were skipped because the change only touches documentation.
+  # The one check to require in branch protection: green when every check passed (the tests
+  # only where they are expected), or when they were skipped because the change only touches
+  # documentation. Red when the tests should have run and didn't.
   result:
     name: CI result
     needs: [changes, static, test, package]
@@ -171,8 +188,9 @@ jobs:
           STATIC: ${{ needs.static.result }}
           TEST: ${{ needs.test.result }}
           PACKAGE: ${{ needs.package.result }}
+          TESTS_EXPECTED: ${{ github.event_name == 'pull_request' && github.base_ref == (vars.HARDEN_BRANCH || 'harden') && !github.event.pull_request.draft }}
         run: |
-          echo "changes: $CHANGES (code: $CODE), static: $STATIC, test: $TEST, package: $PACKAGE"
+          echo "changes: $CHANGES (code: $CODE), static: $STATIC, test: $TEST (expected: $TESTS_EXPECTED), package: $PACKAGE"
           if [ "$CHANGES" != "success" ]; then
             echo "::error::Change detection did not succeed"; exit 1
           fi
@@ -180,5 +198,11 @@ jobs:
             if [ "$STATIC$TEST$PACKAGE" = "skippedskippedskipped" ]; then exit 0; fi
             echo "::error::The checks ran for a documentation-only change"; exit 1
           fi
-          if [ "$STATIC$TEST$PACKAGE" = "successsuccesssuccess" ]; then exit 0; fi
-          echo "::error::A check did not pass"; exit 1
+          if [ "$TESTS_EXPECTED" = "true" ] && [ "$TEST" != "success" ]; then
+            echo "::error::The tests should have run and passed for this pull request ($TEST)"; exit 1
+          fi
+          if [ "$TESTS_EXPECTED" != "true" ] && [ "$TEST" != "skipped" ]; then
+            echo "::error::The tests ran where they were not expected ($TEST)"; exit 1
+          fi
+          if [ "$STATIC$PACKAGE" = "successsuccess" ]; then exit 0; fi
+          echo "::error::A check did not pass (static: $STATIC, package: $PACKAGE)"; exit 1

@@ -23,7 +23,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=24"
+    "node": ">=24.5.0"
   },
   "keywords": [
     "coding-agents",
@@ -60,6 +60,6 @@
     "@codeden/runner": "workspace:*",
     "@codeden/server": "workspace:*",
     "@codeden/web": "workspace:*",
-    "tsdown": "^0.23.7"
+    "tsdown": "^0.23.10"
   }
 }

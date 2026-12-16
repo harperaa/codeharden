@@ -188,7 +188,7 @@ describe("worktree cleanup (§9)", () => {
     await archive(borrower);
     await archive(owner);
   });
-  it("releases verified inactive worktrees even for open PRs", async () => {
+  it("sweeps worktrees inactive for the configured days, unless the PR is open", async () => {
     const idle = await h.startFakeSession();
     const reviewed = await h.startFakeSession();
     services().sessionRepo.update(reviewed, (s) => ({
@@ -204,9 +204,9 @@ describe("worktree cleanup (§9)", () => {
     clock = Date.now() + 8 * DAY;
     const removed = await services().worktreeCleanup.sweep();
     expect(removed).toContain(idle);
-    expect(removed).toContain(reviewed);
+    expect(removed).not.toContain(reviewed);
     expect(existsSync(idleTree)).toBe(false);
-    expect(existsSync(reviewedTree)).toBe(false);
+    expect(existsSync(reviewedTree)).toBe(true);
     expect((await h.detail(idle)).session.worktreeRemovedAt).toBeTruthy();
   });
 
@@ -245,7 +245,7 @@ describe("cleanupDue", () => {
     updatedAt: old,
   };
 
-  it("removes inactive worktrees and keeps busy or recent ones", () => {
+  it("removes inactive worktrees and keeps busy, recent or reviewed ones", () => {
     expect(cleanupDue(base, now, settings)).toBe(true);
     expect(cleanupDue({ ...base, updatedAt: "2026-11-19T12:00:00.000Z" }, now, settings)).toBe(
       false,
@@ -254,7 +254,7 @@ describe("cleanupDue", () => {
       expect(cleanupDue({ ...base, status }, now, settings)).toBe(false);
     }
     const pr = { number: 1, url: "https://github.com/acme/app/pull/1" };
-    expect(cleanupDue({ ...base, pr: { ...pr, state: "draft" } }, now, settings)).toBe(true);
+    expect(cleanupDue({ ...base, pr: { ...pr, state: "draft" } }, now, settings)).toBe(false);
     expect(cleanupDue({ ...base, pr: { ...pr, state: "merged" } }, now, settings)).toBe(true);
     expect(cleanupDue({ ...base, worktreeRemovedAt: old }, now, settings)).toBe(false);
     expect(cleanupDue({ ...base, worktreePath: null }, now, settings)).toBe(false);

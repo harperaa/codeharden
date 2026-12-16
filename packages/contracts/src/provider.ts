@@ -8,6 +8,7 @@ import {
   Role,
   Timestamp,
 } from "./common";
+import { HARDEN_PROVIDER_CAPABILITIES } from "./harden-provider-capabilities";
 import { ApprovalDecider, ApprovalDecision } from "./items";
 
 /**
@@ -104,6 +105,12 @@ export const ProviderCapabilities = z.object({
    * through `SessionOptions.projectDir`. False or absent: `ProviderInfo.models` holds everywhere.
    */
   projectModels: z.boolean().optional(),
+  /**
+   * The provider runs a project's own command files: `.claude/commands/<name>.md` is what
+   * `/<name>` runs. False or absent: the agent can only read such a file and follow it.
+   */
+  projectCommands: z.boolean().optional(),
+  ...HARDEN_PROVIDER_CAPABILITIES,
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
@@ -325,6 +332,12 @@ export const SessionOptions = z.object({
    * deleting, and anything else in the home still ask at every level (§11.2).
    */
   artifactsDir: z.string().min(1).optional(),
+  /**
+   * CodeHarden: the person let agent CLIs use a repository's own agent config
+   * (`Settings.harden.antigravityWorkspaceConfig`). Absent: a provider that would read such config
+   * from the workspace refuses to start in one that has it, and says how to allow it.
+   */
+  hardenWorkspaceConfig: z.boolean().optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptions>;
 export type SessionOptionsInit = z.input<typeof SessionOptions>;
