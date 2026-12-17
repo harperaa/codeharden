@@ -219,10 +219,16 @@ export function learningView(
           noEffect: factoryLessonNoEffect(l, inBriefsAt.getTime()),
         };
       }),
-    proposals: [...facts.proposals].sort(
-      (a, b) =>
-        PROPOSAL_ORDER[a.state] - PROPOSAL_ORDER[b.state] || b.createdAt.localeCompare(a.createdAt),
-    ),
+    // A shared check is shown in the "All projects" block and in the other projects' blocks: the
+    // source has nothing to file or dismiss for it.
+    proposals: facts.proposals
+      .filter((p) => p.kind !== "shared_check")
+      .sort(
+        (a, b) =>
+          PROPOSAL_ORDER[a.state] - PROPOSAL_ORDER[b.state] ||
+          b.createdAt.localeCompare(a.createdAt),
+      ),
     corrections: correctionCounts(facts.corrections, now),
+    sharedChecks: [],
   };
 }

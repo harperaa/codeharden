@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   AGENTS_MD_REDUCES_DAYS,
   type FactoryLesson,
+  type VerificationIncomingSharedCheck,
   type VerificationLearningView,
   type VerificationLesson,
   type VerificationLessonAction,
@@ -60,6 +61,8 @@ export interface LearningPorts {
    * completed with that pull request's merge (`resolvingPr`); null otherwise.
    */
   mergedPrClosing(projectId: string, issue: number): number | null;
+  /** Shared check proposals from other projects, for the project's view (phase 6). */
+  sharedChecks?(projectId: string): VerificationIncomingSharedCheck[];
   log(message: string): void;
 }
 
@@ -240,9 +243,9 @@ export class LearningService {
     }
   }
 
-  /** The page's view of one project. */
+  /** The page's view of one project, with the shared checks other projects offer it (phase 6). */
   view(projectId: string): VerificationLearningView {
-    return learningView(
+    const view = learningView(
       this.facts(projectId),
       this.ports.factoryLessons(projectId),
       {
@@ -251,6 +254,7 @@ export class LearningService {
       },
       this.ports.now().getTime(),
     );
+    return { ...view, sharedChecks: this.ports.sharedChecks?.(projectId) ?? [] };
   }
 
   /**
@@ -330,7 +334,8 @@ export class LearningService {
     reason: string | undefined,
   ): Promise<VerificationLearningView> {
     const p = this.facts(projectId).proposals.find((x) => x.id === proposalId);
-    if (!p) throw notFound("No such proposal", "proposal_not_found");
+    // A shared check isn't filed or dismissed by its source: other projects decide on it.
+    if (!p || p.kind === "shared_check") throw notFound("No such proposal", "proposal_not_found");
     if (p.state !== "open") throw conflict(`The proposal is ${p.state}`, "proposal_not_open");
     // Neither action while a File is in flight: a dismissal then would be overwritten as filed.
     if (this.filing.has(p.id)) throw conflict("The proposal is being filed", "proposal_filing");

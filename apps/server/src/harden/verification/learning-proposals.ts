@@ -26,7 +26,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * Causes no code check can prevent: a person's protected path, the infrastructure, and a cause
  * code couldn't name. They are never proposed as a check.
  */
-const NOT_A_CHECK: ReadonlySet<VerificationCause> = new Set([
+export const NOT_A_CHECK: ReadonlySet<VerificationCause> = new Set([
   "protected_path",
   "reviewer_stalled",
   "provider_unavailable",

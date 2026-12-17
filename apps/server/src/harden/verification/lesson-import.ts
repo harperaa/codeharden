@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  VerificationGlobalLesson,
   VerificationLesson,
   VerificationProposal,
   type VerificationStartNewResult,
@@ -28,6 +29,7 @@ export function readSetAsideLessons(
 ): {
   lessons: VerificationLesson[];
   proposals: VerificationProposal[];
+  globals: VerificationGlobalLesson[];
   problem: string | null;
 } {
   let db: DatabaseSync | undefined;
@@ -44,14 +46,15 @@ export function readSetAsideLessons(
       unreadable = `The set-aside file couldn't be read (${errorMessage(error)})`;
     }
     if (ownsRecord(oldMarker, identity, "set-aside") !== "own" || !db) {
-      return { lessons: [], proposals: [], problem: unreadable ?? NOT_CONFIRMED };
+      return { lessons: [], proposals: [], globals: [], problem: unreadable ?? NOT_CONFIRMED };
     }
     const byId = new Map<string, VerificationLesson>();
     const proposals = new Map<string, VerificationProposal>();
+    const globals = new Map<string, VerificationGlobalLesson>();
     let skipped = 0;
     const rows = db
       .prepare(
-        "SELECT kind, data FROM records WHERE kind IN ('lesson.recorded', 'lesson.changed', 'proposal.recorded', 'proposal.changed') ORDER BY seq",
+        "SELECT kind, data FROM records WHERE kind IN ('lesson.recorded', 'lesson.changed', 'proposal.recorded', 'proposal.changed', 'global_lesson.recorded', 'global_lesson.changed') ORDER BY seq",
       )
       .all();
     for (const row of rows) {
@@ -60,6 +63,10 @@ export function readSetAsideLessons(
         if (String(row.kind).startsWith("proposal.")) {
           const proposal = VerificationProposal.parse(data);
           proposals.set(proposal.id, proposal);
+        } else if (String(row.kind).startsWith("global_lesson.")) {
+          // A person confirmed it once; that confirmation is carried over with it.
+          const global = VerificationGlobalLesson.parse(data);
+          globals.set(global.id, global);
         } else {
           const lesson = VerificationLesson.parse(data);
           byId.set(lesson.id, lesson);
@@ -72,6 +79,8 @@ export function readSetAsideLessons(
       lessons: [...byId.values()],
       // Open and filed ones: a merged or dismissed proposal has nothing left to do.
       proposals: [...proposals.values()].filter((p) => p.state === "open" || p.state === "filed"),
+      // Withdrawn ones are out of every brief: nothing to carry.
+      globals: [...globals.values()].filter((g) => g.state === "active"),
       problem:
         skipped > 0
           ? `${skipped} lesson or proposal rows couldn't be read and were left out`
@@ -81,6 +90,7 @@ export function readSetAsideLessons(
     return {
       lessons: [],
       proposals: [],
+      globals: [],
       problem: `The set-aside file couldn't be read (${errorMessage(error)})`,
     };
   } finally {
@@ -100,7 +110,7 @@ export function startNewRecord(db: VerificationRecordDb, now: Date): Verificatio
   if (!movedTo) {
     return { movedTo: null, importedLessons: 0, importedProposals: 0, importProblem: null };
   }
-  const { lessons, proposals, problem } = readSetAsideLessons(movedTo, oldMarker);
+  const { lessons, proposals, globals, problem } = readSetAsideLessons(movedTo, oldMarker);
   const from = basename(movedTo);
   let imported = 0;
   let importedProposals = 0;
@@ -112,6 +122,19 @@ export function startNewRecord(db: VerificationRecordDb, now: Date): Verificatio
         at: now.toISOString(),
         kind: "lesson.recorded",
         payload: { ...lesson, importedFrom: from },
+      });
+      imported += 1;
+    } catch (error) {
+      failed ??= errorMessage(error);
+    }
+  }
+  for (const global of globals) {
+    try {
+      db.append({
+        projectId: global.source.projectId,
+        at: now.toISOString(),
+        kind: "global_lesson.recorded",
+        payload: { ...global, importedFrom: from },
       });
       imported += 1;
     } catch (error) {
