@@ -13,6 +13,8 @@ import { cn } from "@/lib/utils";
 import { PageHeader } from "@/routes/page-header";
 import { AllFigures3b } from "./project-3b";
 import { Figures, ProjectBlock, Trend } from "./project-block";
+import { ALL_PROJECTS_ID } from "./rules";
+import { RulesStrip } from "./rules-strip";
 import { useVerificationPage } from "./use-verification";
 import { useVerificationView } from "./view-state";
 
@@ -53,6 +55,8 @@ export function VerificationPage() {
   const expandAll = useVerificationView((s) => s.expandAll);
 
   let body: React.ReactNode;
+  // Whether the All projects section, the home of rule 1's measures, is on the page.
+  let recordsShown = false;
   if (isLoading) {
     body = (
       <div className="space-y-2 p-4" data-testid="verification-loading">
@@ -92,11 +96,13 @@ export function VerificationPage() {
       </>
     );
   } else {
+    recordsShown = true;
     body = (
       <>
         <section
+          id={ALL_PROJECTS_ID}
           aria-label="All projects"
-          className="space-y-2 border-b border-border px-3 py-3"
+          className="scroll-mt-2 space-y-2 border-b border-border px-3 py-3"
           data-testid="verification-all"
         >
           <h2 className="text-sm font-semibold">All projects</h2>
@@ -141,6 +147,7 @@ export function VerificationPage() {
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto bg-card" data-testid="verification-page">
+        <RulesStrip recordsShown={recordsShown} />
         <div className="flex items-center gap-1 border-b border-border px-3 py-1.5">
           {WINDOWS.map((d) => (
             <Button

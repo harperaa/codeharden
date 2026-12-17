@@ -8,7 +8,9 @@ It is part of [How CodeHarden verifies changes](codeharden-verification.md). [Ve
 
 In the sidebar, **Verification** is the row right after **Dashboard**, at the same level. Its badge, styled like Dashboard's, counts the pull requests in verification right now across all projects: each pull request whose latest run is still running (including one waiting on its reviewer or a fix round), counted once. Preflights aren't pull requests and don't count, and there's no badge at 0. It is asked every minute and a few seconds after a pull request or session event. The page loads with its own route (`/dashboard/verification`), never with the app's first load.
 
-At the top, **7d · 30d · 90d** picks the window. Every figure says in its tooltip what it counts and over which window.
+At the very top, **The six rules** shows a card for each rule of [How CodeHarden verifies changes](codeharden-verification.md): its number, an icon and its title, worded as the doc's headings (a test holds the cards to them). Rule 01, Done means proven, goes to **All projects** below when that section is shown. Every other card, and rule 01 while there's nothing to show yet, opens the rule's section of the doc. The cards wrap on a narrow screen.
+
+Below it, **7d · 30d · 90d** picks the window. Every figure says in its tooltip what it counts and over which window.
 
 ## What it shows
 
