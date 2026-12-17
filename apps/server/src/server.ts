@@ -478,6 +478,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       await searchBackfill.stop();
       await services.localStt.stop();
       await redetectorStopped;
+      // The cloud backends' drivers are imported lazily at start: never left loading after close.
+      await sandboxes.cloud.loaded();
       stopUpdateEvents();
       stopTerminalEvents();
       await runners.close({ stopHome: closeOpts.stopRunner });

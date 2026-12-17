@@ -156,6 +156,14 @@ export class CloudSandboxes {
     return (await this.deps.backends).get(id);
   }
 
+  /**
+   * Resolves once the backends' drivers are loaded (their modules are imported lazily), whether
+   * or not that worked: the server's close waits for it, so no import outlives the server.
+   */
+  async loaded(): Promise<void> {
+    await this.deps.backends.catch(() => undefined);
+  }
+
   /** Every backend this server can drive. */
   async all(): Promise<CloudExecutionBackend[]> {
     return [...(await this.deps.backends).values()];
