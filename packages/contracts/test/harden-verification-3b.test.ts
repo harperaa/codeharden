@@ -5,6 +5,7 @@ import {
   VerificationEscape,
   VerificationEscapeDecision,
   VerificationLesson,
+  VerificationMergeOrderEntry,
   VerificationProcessEvent,
   VerificationProjectView,
   VerificationRecord,
@@ -162,6 +163,28 @@ describe("phase 3b page views", () => {
       outside: emptyVerificationOutside(),
       factoryWithoutHead: 0,
     });
+  });
+
+  it("round-trips the merge order (phase 4b), empty for a view without one", () => {
+    const field = VerificationProjectView.shape.mergeOrder;
+    expect(field.parse(undefined)).toEqual([]);
+    const order = [
+      { prNumber: 4, headSha: sha, after: [], advice: null, filesUnknown: false },
+      {
+        prNumber: 6,
+        headSha: sha,
+        after: [{ prNumber: 4, files: ["pnpm-lock.yaml"], clashGroup: "dependencies" }],
+        advice: "merge #4 first; #6 will then need bringing up to date",
+        filesUnknown: false,
+      },
+    ];
+    expect(roundTrip(VerificationMergeOrderEntry.array(), order)).toEqual(order);
+    expect(
+      VerificationMergeOrderEntry.safeParse({
+        ...order[1],
+        after: [{ prNumber: 4, files: [], clashGroup: "docs" }],
+      }).success,
+    ).toBe(false);
   });
 
   it("reads the in-verification count, 0 for a view without one, never negative", () => {

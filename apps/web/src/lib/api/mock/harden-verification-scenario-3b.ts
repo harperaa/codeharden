@@ -136,6 +136,19 @@ export function storefront3b(now: Date, scale: number): Partial<VerificationProj
       ],
     },
     factoryWithoutHead: 1,
+    // Phase 4b: two pull requests that both change the lockfile, one that shares nothing.
+    mergeOrder: [
+      { prNumber: 134, headSha: "d4e5f60", after: [], advice: null, filesUnknown: false },
+      { prNumber: 133, headSha: "a1b2c3d", after: [], advice: null, filesUnknown: false },
+      {
+        prNumber: 135,
+        headSha: "b2c3d4e",
+        after: [{ prNumber: 133, files: ["pnpm-lock.yaml"], clashGroup: "dependencies" }],
+        advice:
+          "merge #133 first; #135 will then need bringing up to date (both change pnpm-lock.yaml)",
+        filesUnknown: false,
+      },
+    ],
   };
 }
 
