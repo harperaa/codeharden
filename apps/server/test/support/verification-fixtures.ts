@@ -194,6 +194,7 @@ export function vFix(over: Partial<VerificationFixRound> = {}): VerificationFixR
     turnedGreen: ["ci"],
     costUsd: null,
     sourceSeq: null,
+    update: null,
     ...over,
   };
 }

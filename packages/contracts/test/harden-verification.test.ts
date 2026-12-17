@@ -147,6 +147,7 @@ const fix: VerificationFixRound = {
   turnedGreen: [],
   costUsd: 0.3,
   sourceSeq: null,
+  update: null,
 };
 
 const override: VerificationOverride = {
@@ -282,6 +283,18 @@ describe("verification records", () => {
     expect(roundTrip(VerificationFixRound, fix)).toEqual(fix);
     const released = { ...fix, outcome: "not_sent" as const };
     expect(roundTrip(VerificationFixRound, released)).toEqual(released);
+    // An update (phase 4b): no round used, and the merge it answers.
+    const update = {
+      ...fix,
+      round: null,
+      kind: "update" as const,
+      failures: [],
+      update: { mergedPr: 11, mergeSha: "m".repeat(40), base: "main", fromHead: sha, attempt: 1 },
+    };
+    expect(roundTrip(VerificationFixRound, update)).toEqual(update);
+    expect(() => VerificationFixRound.parse({ ...update, update: null })).toThrow();
+    expect(() => VerificationFixRound.parse({ ...update, round: 1 })).toThrow();
+    expect(() => VerificationFixRound.parse({ ...fix, update: update.update })).toThrow();
     expect(roundTrip(VerificationOverride, override)).toEqual(override);
     expect(roundTrip(VerificationEscape, escapeRow)).toEqual(escapeRow);
     expect(roundTrip(VerificationLesson, lesson)).toEqual(lesson);
@@ -357,7 +370,7 @@ describe("verification records", () => {
       outside: false,
     });
     expect(
-      VerificationFixRound.parse(strip(fix, ["origin", "kind", "findings", "sourceSeq"])),
+      VerificationFixRound.parse(strip(fix, ["origin", "kind", "findings", "sourceSeq", "update"])),
     ).toEqual(fix);
     expect(
       VerificationCheckResult.parse(strip(check, ["durationApproximate", "sourceSeq"])),

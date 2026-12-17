@@ -265,6 +265,7 @@ export function onFactoryItem(c: IntakeCtx, item: FactoryItem): void {
             turnedGreen: [],
             costUsd: null,
             sourceSeq: event.seq,
+            update: null,
           },
         }),
       );

@@ -206,6 +206,44 @@ export class Recorder {
       turnedGreen: [],
       costUsd: null,
       sourceSeq: null,
+      update: null,
+    };
+    this.db.append({
+      projectId: run.projectId,
+      at: fix.startedAt,
+      kind: "fix.started",
+      payload: fix,
+    });
+    return fix;
+  }
+
+  /**
+   * An update ("bring up to date", phase 4b): no fix round, no failures; the merge it answers.
+   * `run` is the pull request's latest run, which the next run's end closes (`closeEarlierFix`).
+   */
+  updateStarted(
+    run: PrRun,
+    update: NonNullable<VerificationFixRound["update"]>,
+    fixer: VerificationFixRound["fixer"],
+  ): VerificationFixRound {
+    const fix: VerificationFixRound = {
+      id: randomUUID(),
+      runId: run.id,
+      origin: "verification",
+      prNumber: run.prNumber,
+      round: null,
+      kind: "update",
+      failures: [],
+      findings: [],
+      fixer,
+      startedAt: this.at(),
+      finishedAt: null,
+      outcome: null,
+      newHead: null,
+      turnedGreen: [],
+      costUsd: null,
+      sourceSeq: null,
+      update,
     };
     this.db.append({
       projectId: run.projectId,

@@ -202,6 +202,11 @@ export function createVerificationEnv() {
     failPm: false,
     /** The project has no PM session while true: the port sends nothing and says so. */
     noPm: false,
+    // Keeping verified pull requests mergeable (phase 4b).
+    /** What GitHub says of the pull request's mergeability now. */
+    mergeable: "mergeable" as "mergeable" | "conflicting" | "unknown",
+    /** Mergeability reads made so far. */
+    mergeabilityReads: 0,
     // The Verification page (phase 3).
     /** Merged pull requests as synced. */
     merges: [] as Array<{ number: number; mergedAt: string }>,
@@ -268,6 +273,18 @@ export function createVerificationEnv() {
       read: async () => {
         if (state.failRead) throw new Error("GitHub is down");
         return { ...state.pr };
+      },
+      mergeability: async () => {
+        state.mergeabilityReads += 1;
+        if (state.failRead) throw new Error("GitHub is down");
+        return {
+          state: state.pr.state,
+          headSha: state.pr.headSha ?? "",
+          headBranch: state.pr.headBranch,
+          headRepo: state.pr.headRepo,
+          baseBranch: state.pr.baseBranch,
+          mergeable: state.mergeable,
+        };
       },
       details: async () => {
         state.detailsCalls += 1;
