@@ -87,9 +87,10 @@ export function RulesStrip({ recordsShown }: { recordsShown: boolean }) {
       data-testid="verification-rules"
     >
       <h2 className="text-sm font-semibold">The six rules</h2>
-      <ol className="flex flex-wrap gap-2">
+      {/* Wraps evenly: two cards a row on a phone, three on a narrow window, all six when wide. */}
+      <ol className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
         {VERIFICATION_RULES.map((rule) => (
-          <li key={rule.n} className="min-w-[9rem] flex-1 basis-[10rem]">
+          <li key={rule.n} className="min-w-0">
             <RuleCard rule={rule} onPage={recordsShown ? (PAGE_SECTIONS[rule.n] ?? null) : null} />
           </li>
         ))}
