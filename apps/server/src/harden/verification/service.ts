@@ -4,6 +4,7 @@ import {
   truncateReviewSummary,
   type VerificationFinding,
   type VerificationModeView,
+  type VerificationReviewByClass,
   type VerificationReviewSubmission,
   type VerificationStartNewResult,
 } from "@codeden/contracts";
@@ -135,7 +136,8 @@ export class VerificationService {
   }
 
   modeView(projectId: string): VerificationModeView {
-    const mode = this.settings.project(projectId).mode;
+    const settings = this.settings.project(projectId);
+    const mode = settings.mode;
     const factory = this.isFactory(projectId);
     const status = this.db.status();
     return {
@@ -144,7 +146,18 @@ export class VerificationService {
       active: mode && factory && status.state === "ok",
       blocked: factory ? null : NOT_A_FACTORY,
       record: status.reason,
+      reviewByClass: settings.reviewByClass,
     };
+  }
+
+  /**
+   * A person's reviewer per change class (the settings route, this computer only; phase 4b),
+   * replaced whole; no MCP tool reaches it. A run already started keeps the reviewer it recorded.
+   */
+  setReviewByClass(projectId: string, byClass: VerificationReviewByClass): VerificationModeView {
+    const current = this.settings.project(projectId);
+    this.settings.setProject(projectId, { ...current, reviewByClass: byClass }, this.ports.now());
+    return this.modeView(projectId);
   }
 
   /**

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Id, Timestamp } from "./common";
+import { Id, ReasoningEffort, Timestamp } from "./common";
 import { ReviewVerdictSubmission } from "./factory-api";
 import {
   VERIFICATION_TEXT_MAX,
@@ -88,6 +88,33 @@ export const VerificationOutsideReviewers = z.object({
 });
 export type VerificationOutsideReviewers = z.infer<typeof VerificationOutsideReviewers>;
 
+/**
+ * The change classes whose reviewer a person may set (§3.1, "Review effort by change class").
+ * `sensitive` is not one: a sensitive change always gets the factory's reviewer as it is.
+ */
+export const VerificationReviewClass = z.enum(["docs_only", "small", "ordinary"]);
+export type VerificationReviewClass = z.infer<typeof VerificationReviewClass>;
+
+/**
+ * The reviewer for one change class: a model for the reviewer's provider and a reasoning effort,
+ * each null for the factory's own (the tuning's reviewer model, the provider's default effort).
+ */
+export const VerificationClassReviewer = z.strictObject({
+  model: z.string().trim().min(1).max(200).nullable(),
+  effort: ReasoningEffort.nullable(),
+});
+export type VerificationClassReviewer = z.infer<typeof VerificationClassReviewer>;
+
+/**
+ * The reviewer per change class (phase 4b): a class without an entry, and `sensitive` always,
+ * keep the factory's reviewer. The checks a run judges are the same in every class.
+ */
+export const VerificationReviewByClass = z.partialRecord(
+  VerificationReviewClass,
+  VerificationClassReviewer,
+);
+export type VerificationReviewByClass = z.infer<typeof VerificationReviewByClass>;
+
 /** One project's verification settings; every field has its default. */
 export const VerificationProjectSettings = z.object({
   /** Verification mode: verify every qualifying pull request. Off by default. */
@@ -112,23 +139,28 @@ export const VerificationProjectSettings = z.object({
    * on this computer; an unconfirmed tool's comment records nothing.
    */
   outsideReviewers: VerificationOutsideReviewers.default({ names: [], confirmedAt: null }),
+  /** The reviewer's model and effort per change class; empty: the factory's reviewer for all. */
+  reviewByClass: VerificationReviewByClass.default({}),
 });
 export type VerificationProjectSettings = z.infer<typeof VerificationProjectSettings>;
 
 /**
  * A change to a project's verification settings (`PATCH …/verification/projects/:id/settings`,
- * this computer only; no MCP tool can send it): the mode, and the confirmed outside review tools,
- * which are taken only with `confirm: true`.
+ * this computer only; no MCP tool can send it): the mode, the reviewer per change class (replaced
+ * whole), and the confirmed outside review tools, which are taken only with `confirm: true`.
  */
 export const VerificationSettingsPatch = z
   .strictObject({
     mode: z.boolean().optional(),
     outsideReviewers: z.array(OutsideToolName).max(50).optional(),
+    reviewByClass: VerificationReviewByClass.optional(),
     confirm: z.literal(true).optional(),
   })
-  .refine((p) => p.mode !== undefined || p.outsideReviewers !== undefined, {
-    message: "Nothing to change",
-  })
+  .refine(
+    (p) =>
+      p.mode !== undefined || p.outsideReviewers !== undefined || p.reviewByClass !== undefined,
+    { message: "Nothing to change" },
+  )
   .refine((p) => p.outsideReviewers === undefined || p.confirm === true, {
     message: "Outside review tools are confirmed with confirm: true",
     path: ["confirm"],
@@ -165,6 +197,8 @@ export const VerificationModeView = z.object({
   blocked: z.string().nullable(),
   /** Why the record can't be used now; null when it can. */
   record: z.string().nullable(),
+  /** The reviewer per change class as stored (phase 4b); empty: the factory's reviewer for all. */
+  reviewByClass: VerificationReviewByClass.default({}),
 });
 export type VerificationModeView = z.infer<typeof VerificationModeView>;
 

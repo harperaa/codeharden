@@ -19,6 +19,7 @@ import {
   VerificationPage,
   type VerificationPageDays,
   VerificationPrRuns,
+  type VerificationReviewByClass,
   VerificationVerifyResult,
 } from "@codeden/contracts";
 import { httpLearningApi, type LearningApi } from "./harden-learning-api";
@@ -39,6 +40,11 @@ export interface DashboardApi extends LearningApi {
   verificationMode(projectId: string): Promise<VerificationModeView>;
   /** Switch it (this computer only). */
   setVerificationMode(projectId: string, mode: boolean): Promise<VerificationModeView>;
+  /** Set the reviewer's model and effort per change class, replaced whole (this computer only). */
+  setVerificationReviewByClass(
+    projectId: string,
+    byClass: VerificationReviewByClass,
+  ): Promise<VerificationModeView>;
   /** The Verification page over 7, 30 or 90 days. */
   verificationPage(days: VerificationPageDays): Promise<VerificationPage>;
   /** The sidebar's Verification badge: pull requests in verification right now. */
@@ -85,6 +91,13 @@ export function httpDashboardApi(http: Fetcher): DashboardApi {
         "PATCH",
         `${base}/verification/projects/${encodeURIComponent(projectId)}/settings`,
         { mode },
+        (v) => VerificationModeView.parse(v),
+      ),
+    setVerificationReviewByClass: (projectId, reviewByClass) =>
+      http.call(
+        "PATCH",
+        `${base}/verification/projects/${encodeURIComponent(projectId)}/settings`,
+        { reviewByClass },
         (v) => VerificationModeView.parse(v),
       ),
     verificationPage: (days) =>
