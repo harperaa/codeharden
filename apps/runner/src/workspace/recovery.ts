@@ -7,6 +7,7 @@ import { CommandError } from "../errors";
 import { snapshotTree } from "../git/checkpoints";
 import { git, gitText } from "../git/exec";
 import { currentBranch } from "../git/ops";
+import { hardenIgnoredOutputHazard } from "../harden/ignored-output";
 import { worktreeState } from "./removal";
 import { isManagedWorktreePath } from "./trash";
 
@@ -82,7 +83,7 @@ async function hazard(cwd: string): Promise<string | null> {
     )
   )
     return "Ignored files outside known build directories";
-  return null;
+  return hardenIgnoredOutputHazard(ignored);
 }
 export async function inspectWorkspace(cmd: Inspect, home: string): Promise<Result> {
   const { repoPath: repo, path, branch, sessionId: id } = cmd;

@@ -1,5 +1,6 @@
 import { mostSevere, type RiskAssessment } from "./assessment";
 import { binName, CD, unwrap } from "./command-words";
+import { folderBudget } from "./harden-scan";
 import { moveTo } from "./locations";
 import { isUnknownDir, type PathContext, pathApi } from "./paths";
 import { programDenial } from "./read-only";
@@ -131,15 +132,18 @@ export function runFolders(cmd: SimpleCommand, ctx: PathContext): string[] {
   const at = (c: PathContext) => c.dir ?? c.cwd;
   const out: string[] = [];
   let moved = false;
+  const budget = folderBudget();
   for (const [k, token] of tokens.entries()) {
     const bin = binName(token);
     if (bin === "find") out.push(...findFolders(tokens.slice(k + 1), base));
     const options = FOLDER_OPTIONS.get(bin);
     if (!options) continue;
+    budget.words(tokens.length - k);
     let here = base;
     for (const { word, moves } of folderWords(bin, tokens.slice(k + 1), options)) {
       if (moves) here = moveTo(word, here);
       out.push(at(moves ? here : moveTo(word, here)));
+      budget.folders(out.length);
     }
     moved ||= here !== base && !options.keepsBase;
   }

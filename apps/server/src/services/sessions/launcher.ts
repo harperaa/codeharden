@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  type HardenSettings,
   type McpServerConfig,
   type Project,
   type Session,
@@ -12,11 +13,14 @@ import {
 } from "@codeden/contracts";
 import { remoteEnv } from "../../execution/limits";
 import type { SandboxService } from "../../execution/sandboxes";
+import { hardenProviderGate, hardenSessionOptions } from "../../harden/agent-clis";
+import { hardenSignInDelivered } from "../../harden/sandboxes/sign-in-delivered";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { ArtifactService } from "../artifacts";
 import { errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { GitBroker } from "../git-broker";
+import { type HardenDecisionStyle, withDecisionGuidance } from "../harden/pm-guidance";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import {
@@ -70,6 +74,10 @@ export interface LauncherDeps extends RunnerDeps {
     Partial<Pick<SandboxService, "deviceCredentials" | "power" | "recordFor">>;
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
+  /** CodeHarden: `Settings.harden.decisionStyle` for the PM's and orchestrator's prompt. */
+  decisionStyle?: () => HardenDecisionStyle;
+  /** CodeHarden: `Settings.harden`, for the agent CLIs a session may start on (`agent-clis.ts`). */
+  hardenSettings?: () => HardenSettings;
 }
 
 /**
@@ -448,6 +456,7 @@ export class SessionLauncher {
 
   private async credentials(runner: RunnerPort, session: Session) {
     if (!clonesWorkspaces(runner)) return undefined;
+    if (hardenSignInDelivered(this.deps.sandboxes, session)) return undefined;
     const remote = runner.providers().find((p) => p.id === session.provider)?.capabilities;
     if (remote?.credentialFree) return undefined;
     // A remote hello cannot expand the server's allowlist for a provider.
@@ -550,6 +559,7 @@ export class SessionLauncher {
    * agents (`agentCiEnv`) sends `ciEnv: false`.
    */
   sessionOptions(session: Session, mcpToken: string | null = null): SessionOptions {
+    hardenProviderGate(session.provider, this.deps.hardenSettings?.());
     const project = this.projectOf(session);
     const runner = runnerForSession(this.deps, session.id);
     const proxyUrl = runner.mcpProxyUrl();
@@ -590,6 +600,7 @@ export class SessionLauncher {
       mcpServers,
       ...(ownBranch(session) ? { ownBranch: ownBranch(session) } : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+      ...hardenSessionOptions(this.deps.hardenSettings?.()),
     });
   }
 
@@ -599,7 +610,12 @@ export class SessionLauncher {
    * compaction; the others get CodeDen's prompt unchanged.
    */
   private systemPrompt(session: Session, project: Project | null): string {
-    const base = codedenSystemPrompt(session, project);
+    const base = withDecisionGuidance(
+      codedenSystemPrompt(session, project),
+      session.role,
+      this.deps.decisionStyle?.(),
+      session,
+    );
     const settings = this.deps.tokenSaver?.();
     if (!settings) return base;
     const provider = runnerForSession(this.deps, session.id)

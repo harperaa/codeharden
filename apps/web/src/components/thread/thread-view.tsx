@@ -3,6 +3,8 @@ import { useMemo } from "react";
 import { BoxLoginControls } from "@/components/box-login-controls";
 import { EmptyState } from "@/components/common/bits";
 import { SessionComposer } from "@/components/composer/composer";
+import { DevPreviewBar } from "@/components/harden/dev-preview/bar";
+import { HardenComposerLock } from "@/components/harden/sandboxes/composer-lock";
 import { ArchivedRoleNotice, isArchivedRole } from "@/components/orchestration/start-fresh";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -101,6 +103,7 @@ export function ThreadView({
   return (
     <div key={session.id} className="workspace-enter flex min-h-0 flex-1 flex-col">
       <ThreadHeader session={session} running={running} />
+      <DevPreviewBar session={session} />
       {session.workspace?.waiting?.login && !session.workspace.paused && (
         <div className="border-b bg-muted/40 p-3">
           <BoxLoginControls
@@ -143,7 +146,9 @@ export function ThreadView({
             <FollowupChips session={session} followups={followups} />
           )}
           <QueuedMessages session={session} running={running} />
-          <SessionComposer session={session} running={running} checking={checking} />
+          <HardenComposerLock session={session}>
+            <SessionComposer session={session} running={running} checking={checking} />
+          </HardenComposerLock>
         </>
       )}
     </div>

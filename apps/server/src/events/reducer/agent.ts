@@ -7,6 +7,7 @@ import type {
   Session,
   SessionStatus,
 } from "@codeden/contracts";
+import { runFailedText } from "../../harden/sign-in-refused";
 import { Draft } from "./draft";
 import {
   applyDelta,
@@ -180,12 +181,14 @@ function onTurnEnded(
       const id = `inbox:${sessionId}:${event.turnId}:failed`;
       // One item per run: a session whose earlier failure is still open updates that item.
       const open = openRunFailed(d.openInboxForSession(sessionId));
+      // CodeHarden: a refused sign-in says so (`harden/sign-in-refused.ts`).
+      const message = runFailedText(event.error, event.error.message);
       if (d.getInbox(id)) {
         // Already raised for this turn.
       } else if (open) {
-        d.putInbox(runFailedAgain(open, event.error.message, ts));
+        d.putInbox(runFailedAgain(open, message, ts));
       } else {
-        d.putInbox(runFailedInbox(session, id, event.error.message, event.threadId, ts));
+        d.putInbox(runFailedInbox(session, id, message, event.threadId, ts));
       }
     }
   }
