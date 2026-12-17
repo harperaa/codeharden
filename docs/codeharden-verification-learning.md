@@ -15,7 +15,7 @@ A listed lesson **enters briefs** one day after it was recorded, when all of thi
 - it was recorded in this record (a lesson carried over by **Start a new record** stays listed: its run is in the set-aside file);
 - it is still `listed`.
 
-Entering briefs is a `lesson.changed` record; the first record still says `listed`. No person's confirmation is needed for a project's own lessons (the design asks one only for lessons shared across projects, phase 6).
+Entering briefs is a `lesson.changed` record; the first record still says `listed`. No person's confirmation is needed for a project's own lessons (only for lessons shared across projects, below).
 
 Lessons in briefs (`in_briefs` or `restored`) reach agents in two places, both through the factory's "notes, not instructions" block:
 
@@ -75,10 +75,35 @@ Under `/api/harden/dashboard/verification`, behind the app's sign-in. No MCP too
 | `GET /projects/:id/learning` | The project's lessons, factory lessons, proposals and corrections (`VerificationLearningView`) |
 | `POST /projects/:id/lessons/:lessonId/retire\|restore\|forget` | A person's action on a lesson (this computer only) |
 | `POST /projects/:id/proposals/:proposalId/file\|dismiss` | File as an issue, or dismiss with `{ "reason": "…" }` (this computer only) |
+| `GET /shared` | Lessons offered for all projects, global lessons with their state and effect per project, shared checks with their adoption (`VerificationSharedView`) |
+| `POST /shared/lessons` | Use a lesson in all projects: `{ "candidate": "<key>", "text": "…" }` (this computer only) |
+| `POST /shared/lessons/:id/retire\|restore\|withdraw` | Retire or restore it in one project (`{ "projectId": "…" }`), or withdraw it from all (this computer only) |
+| `POST /projects/:id/shared-checks/:proposalId/decision` | The project's decision on another project's shared check: `{ "decision": "adopt", "issue": 12, "changes": "…" }` or `{ "decision": "decline", "reason": "…" }` (this computer only) |
+
+## Across projects (phase 6)
+
+Lessons stay per project. Two things cross projects, and neither does so by itself.
+
+**Global lessons.** The "All projects" block on the Verification page offers **Use in all projects…** for:
+
+- a verification lesson whose verdict in its project is **reduces**; or
+- a cause seen on 3 runs in 30 days in each of 2 or more projects. The newest lesson in briefs with that cause in those projects, if there is one, gives the starting text; otherwise the person writes it.
+
+Causes no lesson can prevent (a protected path, the infrastructure, `other`) are never offered. A person on this computer reads the text, may edit it, and confirms; only a candidate the rule offers at that moment can be confirmed, and the text is cleaned like a reviewer's lesson. Nothing is ever shared by code: reviewer-written text from one repository reaches another project's prompts only through that click.
+
+A confirmed global lesson is stored with records of its own (`global_lesson.recorded`, `global_lesson.changed`, filed under its source project) and a projection table of its own, `global_lessons`. It is kept apart from `lessons`, whose `project_id` stays required, rather than given a sentinel project. It reaches the briefs and system prompts of every project that learns from reviews, through the same two places as a project's own lessons, after that project's own lessons and within the same 5 places. The project its source lesson came from keeps its own lesson and doesn't get the copy. A global lesson from a recurring cause with no source lesson reaches every project.
+
+It is measured in each project from its confirmation, with the same formula, over that project's whole repository (the source's folders name nothing elsewhere). Code retires it in a project where it has no effect while that project's briefs carry it. A person can retire or restore it per project on the page; a restore stands, as for a project's own lesson. Retiring it in one project leaves it in the others. **Withdraw** takes it out of every project.
+
+**Shared checks.** A code check proposal (above) that was filed and merged is measured like a lesson: failures of its cause in its area, the 30 days before the merge against the time since. With verdict **reduces**, code writes one **shared check proposal** in the source project from facts only: the cause, what the check tests (the source issue's text, itself written by code), the before and after figures, and the example (the project, the pull request number and link, and the paths of its files, as data in a fenced block). No model's or reviewer's words, and no code.
+
+- **Delivery.** Each other project with a PM thread gets one message a day at most, with that day's proposals, through the PM's normal message queue. The message is written by code, quotes each proposal inside a fenced block as data from another repository, and says how to adopt it. The source project gets none. A project without a PM session gets nothing (no session is started) and sees the proposal on its page. Each delivery is recorded, so a restart sends nothing twice.
+- **Decisions, without a PM tool.** The PM and the orchestrator get no new tool. To adopt, the PM adapts the check and files the project's own issue with `create_issue`, under the project's normal rules, with the line `Adopts shared check <proposal id>` on a line of its own. Code reads that line from issues by the project's trusted authors and records the adoption. To decline, the PM tells the person, who records the reason on the page. A person can also record an adoption there, with the issue's number and what changed from the example. A decline needs a reason, an adoption an issue.
+- **Measured where adopted.** When the merged pull request that resolves the adopting issue is seen, the check is measured in that project over its whole repository. The source shows "adopted by N projects, improved in M": M counts adoptions whose check reduces its cause there and whose decision says what changed.
 
 ## When it runs
 
-The loop runs 15 seconds after the server starts and then every 10 minutes: it enters lessons into briefs, measures and retires, proposes, and follows filed issues. A project whose pass fails is logged and the others go on.
+The loop runs 15 seconds after the server starts and then every 10 minutes: it enters lessons into briefs, measures and retires, proposes, and follows filed issues. A project whose pass fails is logged and the others go on. The across-projects pass follows it: it retires global lessons per project, makes shared check proposals, reads adopt lines, follows adopted issues and sends the day's messages; one step that fails is logged and the others go on, and a pass doesn't start while the last one is still running.
 
 ## Choices where the design left a detail open
 
@@ -98,4 +123,8 @@ The loop runs 15 seconds after the server starts and then every 10 minutes: it e
 - A merged pull request closes a filed issue only as GitHub reports it to the app's synced pull requests. The synced data doesn't say which pull request closed an issue, and a pull request's links include closing keywords in its body, so the times are the evidence: an issue closed as completed more than two minutes after the merge (a person closing it later, or a sync that recorded no merge time) stays filed, and a person closing it by hand within two minutes of such a merge would count.
 - Which lessons a brief carried in the past isn't recorded: a lesson carried now is judged over its whole time in briefs, including any time it was outside the five a brief carries.
 - An issue GitHub opened whose recording failed is remembered in memory only: a restart before File is pressed again forgets it, and File then opens a second issue.
-- Lessons and checks across projects (global lessons, shared checks) are phase 6.
+- A lesson offered for all projects that a person doesn't want stays offered: there is no dismissal for a candidate yet.
+- A global lesson **Start a new record** carries over goes back into briefs as it stood: a person confirmed it once, and that confirmation is carried with it.
+- A shared check's merge time is when the record saw its proposal merge (within a pass), not GitHub's merge time.
+- The source project's PM isn't told when another project's adoption improves on its check; the count shows on the page.
+- An adopt line counts only in an issue the app has synced, by an author the project trusts; one in a comment doesn't count.

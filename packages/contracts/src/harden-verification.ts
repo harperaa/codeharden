@@ -5,10 +5,12 @@ import { LESSON_MAX } from "./factory-lessons";
 import { VerificationCause } from "./harden-verification-cause";
 import { VerificationProcessEvent } from "./harden-verification-process";
 import { VerificationProposal } from "./harden-verification-proposal";
+import { VerificationGlobalLesson, VerificationSharedDelivery } from "./harden-verification-shared";
 
 export * from "./harden-verification-cause";
 export * from "./harden-verification-process";
 export * from "./harden-verification-proposal";
+export * from "./harden-verification-shared";
 
 /**
  * Verification records (`docs/codeharden-verification-design.md` §3.3, §4): append-only facts
@@ -609,6 +611,11 @@ export const VerificationRecord = z
     record("proposal.recorded", VerificationProposal),
     record("proposal.changed", VerificationProposal),
     record("review.recorded", VerificationReview),
+    // Phase 6: a global lesson is filed under its source project; a delivery under the project
+    // whose PM got it.
+    record("global_lesson.recorded", VerificationGlobalLesson),
+    record("global_lesson.changed", VerificationGlobalLesson),
+    record("shared_check.delivered", VerificationSharedDelivery),
   ])
   .superRefine((value, ctx) => {
     const payload = value.payload as { projectId?: unknown };
@@ -617,6 +624,16 @@ export const VerificationRecord = z
         code: "custom",
         path: ["payload", "projectId"],
         message: "The payload's project must be the record's project",
+      });
+    }
+    if (
+      (value.kind === "global_lesson.recorded" || value.kind === "global_lesson.changed") &&
+      value.payload.source.projectId !== value.projectId
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["payload", "source", "projectId"],
+        message: "A global lesson is filed under its source project",
       });
     }
   });

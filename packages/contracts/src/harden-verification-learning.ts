@@ -6,6 +6,7 @@ import {
   VerificationLesson,
   VerificationOrigin,
   VerificationProposal,
+  VerificationProposalDecision,
 } from "./harden-verification";
 
 /**
@@ -114,6 +115,21 @@ export const VerificationCorrectionCount = z.object({
 });
 export type VerificationCorrectionCount = z.infer<typeof VerificationCorrectionCount>;
 
+/**
+ * A shared check proposal from another project, as this project's block shows it under "Proposed
+ * checks" (phase 6): the source's proposal, this project's decision if one was recorded, and, once
+ * the adopting issue's pull request merged here, the check's effect in this project.
+ */
+export const VerificationIncomingSharedCheck = z.object({
+  proposal: VerificationProposal,
+  sourceName: z.string().min(1).max(200),
+  /** The source project is archived or gone; the proposal stays. */
+  sourceArchived: z.boolean(),
+  decision: VerificationProposalDecision.nullable(),
+  effect: VerificationLessonEffect.nullable(),
+});
+export type VerificationIncomingSharedCheck = z.infer<typeof VerificationIncomingSharedCheck>;
+
 /** `GET …/verification/projects/:id/learning`: one project's lessons and proposals. */
 export const VerificationLearningView = z.object({
   projectId: Id,
@@ -127,6 +143,8 @@ export const VerificationLearningView = z.object({
   proposals: z.array(VerificationProposal),
   /** Corrections by cause over the last 30 days, most first. */
   corrections: z.array(VerificationCorrectionCount),
+  /** Shared check proposals from other projects (phase 6), newest first. */
+  sharedChecks: z.array(VerificationIncomingSharedCheck).default([]),
 });
 export type VerificationLearningView = z.infer<typeof VerificationLearningView>;
 

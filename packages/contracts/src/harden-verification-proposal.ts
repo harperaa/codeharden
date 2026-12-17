@@ -50,13 +50,21 @@ export const VerificationProposalFigures = z.object({
 });
 export type VerificationProposalFigures = z.infer<typeof VerificationProposalFigures>;
 
-/** A shared check's decision by another project's PM (phase 6). */
+/**
+ * A shared check's decision in another project (phase 6). The PM gets no tool for it: an adoption
+ * is read from an issue by a trusted author carrying the adopt line (`by: issue_line`), or a person
+ * records adopt or decline on the page (`by: person`). `pr` and `mergedAt`: the merged pull request
+ * that resolved the adopting issue, from when the check is measured in that project.
+ */
 export const VerificationProposalDecision = z.object({
   projectId: Id,
   decision: z.enum(["adopt", "decline"]),
   reason: z.string().max(500),
   issue: z.int().positive().optional(),
   changes: z.string().max(500).optional(),
+  by: z.enum(["person", "issue_line"]).optional(),
+  pr: z.int().positive().optional(),
+  mergedAt: Timestamp.optional(),
   at: Timestamp,
 });
 export type VerificationProposalDecision = z.infer<typeof VerificationProposalDecision>;

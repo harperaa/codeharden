@@ -22,6 +22,13 @@ export function lazyMockDashboardApi(): DashboardApi {
       (await api()).verificationLessonAction(projectId, lessonId, action),
     verificationProposalAction: async (projectId, proposalId, action, reason) =>
       (await api()).verificationProposalAction(projectId, proposalId, action, reason),
+    verificationShared: async () => (await api()).verificationShared(),
+    verificationConfirmGlobal: async (candidate, text) =>
+      (await api()).verificationConfirmGlobal(candidate, text),
+    verificationGlobalAction: async (id, action, projectId) =>
+      (await api()).verificationGlobalAction(id, action, projectId),
+    verificationSharedDecision: async (projectId, proposalId, body) =>
+      (await api()).verificationSharedDecision(projectId, proposalId, body),
     rollup: async () => (await api()).rollup(),
     count: async () => (await api()).count(),
     history: async (days) => (await api()).history(days),

@@ -16,10 +16,13 @@ import { errorMessage } from "../../services/errors";
  * `review.recorded` rows, the stored verdicts a later run may reuse (an older build refuses the
  * file as newer rather than failing to read them). 6 (phase 5): `proposal.recorded` and
  * `proposal.changed` rows, read from `records` with no table of their own, and the run's `areas`
- * (for the same reason: an older build refuses the file instead of failing on them). An older
- * file keeps every row; its projections are filled again by replaying them (`openRecordFile`).
+ * (for the same reason: an older build refuses the file instead of failing on them). 7 (phase 6):
+ * the `global_lessons` projection (global lessons have no project of their own, so they are kept
+ * apart from `lessons`, whose `project_id` stays required) and `shared_check.delivered` rows. An
+ * older file keeps every row; its projections are filled again by replaying them
+ * (`openRecordFile`).
  */
-export const VERIFICATION_SCHEMA_VERSION = 6;
+export const VERIFICATION_SCHEMA_VERSION = 7;
 
 /** Run every time the file is opened; a later version adds to it, never rewrites rows. */
 export const VERIFICATION_SCHEMA = [
@@ -123,6 +126,12 @@ export const VERIFICATION_SCHEMA = [
     data TEXT NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS process_project ON process (project_id, ended_at)",
+  `CREATE TABLE IF NOT EXISTS global_lessons (
+    id TEXT PRIMARY KEY,
+    source_project_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    data TEXT NOT NULL
+  )`,
 ];
 
 /** The projection tables, in the order they are emptied and compared. */
@@ -135,6 +144,7 @@ export const PROJECTION_TABLES = [
   "preflight_runs",
   "preflight_checks",
   "process",
+  "global_lessons",
 ] as const;
 
 /** Thrown when a record contradicts the projections (an unknown run, a second active run). */
@@ -339,6 +349,21 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       if (!known) throw new ProjectionConflict(`no proposal ${p.id} in project ${p.projectId}`);
       return;
     }
+    case "global_lesson.recorded": {
+      const g = record.payload;
+      db.prepare(
+        "INSERT INTO global_lessons (id, source_project_id, state, data) VALUES (?, ?, ?, ?)",
+      ).run(g.id, g.source.projectId, g.state, JSON.stringify(g));
+      return;
+    }
+    case "global_lesson.changed": {
+      const g = record.payload;
+      const changed = db
+        .prepare("UPDATE global_lessons SET state = ?, data = ? WHERE id = ?")
+        .run(g.state, JSON.stringify(g), g.id);
+      if (Number(changed.changes) === 0) throw new ProjectionConflict(`no global lesson ${g.id}`);
+      return;
+    }
     default:
       return;
   }
@@ -449,6 +474,9 @@ export function recordKeys(record: VerificationRecord): {
     case "flaky.recorded":
       return { prNumber: null, runId: record.payload.runId };
     case "mode.changed":
+    case "global_lesson.recorded":
+    case "global_lesson.changed":
+    case "shared_check.delivered":
       return { prNumber: null, runId: null };
   }
 }

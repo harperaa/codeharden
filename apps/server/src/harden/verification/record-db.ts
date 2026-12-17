@@ -5,6 +5,7 @@ import {
   VerificationCheckResult,
   VerificationFinding,
   type VerificationFixRound,
+  VerificationGlobalLesson,
   VerificationLesson,
   VerificationProcessEvent,
   VerificationRecord,
@@ -391,6 +392,15 @@ export class VerificationRecordDb {
     );
   }
 
+  /** Global lessons (phase 6) as they now stand, oldest confirmation first. */
+  globalLessons(): VerificationGlobalLesson[] {
+    return this.use((db) =>
+      parseRows(db.prepare("SELECT data FROM global_lessons ORDER BY rowid").all(), (v) =>
+        VerificationGlobalLesson.parse(v),
+      ),
+    );
+  }
+
   /** Findings, oldest first; optionally of one project or one pull request. */
   findings(filter: { projectId?: string; prNumber?: number } = {}): VerificationFinding[] {
     const { sql, args } = whereOf([
@@ -460,6 +470,7 @@ export class VerificationRecordDb {
         preflight_runs: "id",
         preflight_checks: "id",
         process: "id",
+        global_lessons: "id",
       };
       const out = {} as Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>[]>;
       for (const table of PROJECTION_TABLES) {

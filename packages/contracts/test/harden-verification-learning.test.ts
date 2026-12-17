@@ -155,6 +155,7 @@ describe("lessons of the learning loop", () => {
       ],
       proposals: [proposal],
       corrections: [{ cause: "lint", count: 2, by: { owning_session: 1, outside_addressed: 1 } }],
+      sharedChecks: [],
     };
     expect(roundTrip(VerificationLearningView, view)).toEqual(view);
     expect(VerificationLessonAction.options).toEqual(["retire", "restore", "forget"]);

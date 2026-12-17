@@ -5,6 +5,7 @@ import type {
 } from "@codeden/contracts";
 import type { LearningApi } from "../harden-learning-api";
 import { ApiRequestError } from "../http";
+import { decideMock, incomingFor, mockSharedApi } from "./harden-verification-shared";
 
 /**
  * The mock client's lessons and proposals for the Verification page: one lesson in briefs that
@@ -119,6 +120,7 @@ function learningFor(projectId: string): VerificationLearningView {
     ],
     proposals: [proposal],
     corrections: [{ cause: "missing_tests", count: 4, by: { owning_session: 3, person: 1 } }],
+    sharedChecks: incomingFor(projectId),
   };
 }
 
@@ -168,6 +170,19 @@ export function mockLearningApi(): LearningApi {
               : { ...p, state: "dismissed", dismissedReason: reason ?? null },
         ),
       };
+      views.set(projectId, next);
+      return later(next);
+    },
+    ...mockSharedApi,
+    verificationSharedDecision: async (projectId, proposalId, body) => {
+      if (body.decision === "decline" && !body.reason.trim()) {
+        throw new ApiRequestError(400, "reason_required", "Say why it is declined.");
+      }
+      if (body.decision === "adopt" && body.issue === undefined) {
+        throw new ApiRequestError(400, "issue_required", "Name this project's own issue.");
+      }
+      decideMock(projectId, proposalId, body);
+      const next = { ...of(projectId), sharedChecks: incomingFor(projectId) };
       views.set(projectId, next);
       return later(next);
     },

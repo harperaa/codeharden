@@ -15,6 +15,7 @@ import { badRequest, errorMessage, forbidden } from "../../services/errors";
 import { activeCountOf } from "./active-count";
 import { decideEscape } from "./fix-forward";
 import { learningRoutes, startHardenLearning, stopHardenLearning } from "./learning-routes";
+import { sharedRoutes } from "./learning-shared-routes";
 import { acceptHead, pageOf, personEscape, prRunsOf } from "./page-actions";
 import { VerificationService } from "./service";
 import { servicesPorts } from "./services-ports";
@@ -93,6 +94,7 @@ export function verificationRoutes(s: AppServices) {
   };
   return new Hono()
     .route("/", learningRoutes(s))
+    .route("/", sharedRoutes(s))
     .get("/", (c) => {
       const days = VerificationPageDays.safeParse(Number(c.req.query("days") ?? 30));
       if (!days.success) throw badRequest("days is 7, 30 or 90", "bad_days");

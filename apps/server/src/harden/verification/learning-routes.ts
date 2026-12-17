@@ -1,6 +1,7 @@
 import {
   type GithubIssue,
   type GithubPr,
+  githubPrId,
   VerificationLessonAction,
   VerificationProposalAction,
   VerificationProposalActionBody,
@@ -11,14 +12,18 @@ import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { badRequest, errorMessage, forbidden } from "../../services/errors";
 import { forgetLesson } from "../../services/factory/lessons";
+import { isTrustedAuthor, trustedLogins } from "../../services/factory/trust";
 import { setVerificationLessonSource } from "./brief-lessons";
 import { LearningService } from "./learning";
+import { SharedLearningService } from "./learning-shared";
 import { verificationOf } from "./routes";
+import { pmRecipient } from "./services-ports";
 
 /** How often the learning pass runs: promotion, measures, retirement, proposals. */
 const LEARNING_PASS_MS = 10 * 60_000;
 
 const services = new WeakMap<AppServices, LearningService>();
+const shared = new WeakMap<AppServices, SharedLearningService>();
 const running = new WeakMap<AppServices, { stop(): void }>();
 
 /**
@@ -79,19 +84,81 @@ export function learningOf(s: AppServices): LearningService {
       },
       createIssue: async (projectId, issue) =>
         (await ctx.github.createIssue(projectId, { ...issue, labels: [] })).number,
-      mergedPrClosing: (projectId, issue) =>
-        resolvingPr(
-          {
-            issue: (p, n) => s.github.data.issue(p, n) ?? null,
-            closedPrs: (p) => s.github.data.prs(p, "closed", 200),
-          },
-          projectId,
-          issue,
-        ),
+      mergedPrClosing: (projectId, issue) => mergedPrClosing(s, projectId, issue),
+      sharedChecks: (projectId) => sharedOf(s).incoming(projectId),
       log: (message) => console.warn(`[codeharden] ${message}`),
     });
     services.set(s, service);
   }
+  return service;
+}
+
+/** The merged pull request that resolved an issue, from the synced GitHub data. */
+function mergedPrClosing(s: AppServices, projectId: string, issue: number): number | null {
+  return resolvingPr(
+    {
+      issue: (p, n) => s.github.data.issue(p, n) ?? null,
+      closedPrs: (p) => s.github.data.prs(p, "closed", 200),
+    },
+    projectId,
+    issue,
+  );
+}
+
+/** The app's service for lessons and checks across projects (phase 6), made on first use. */
+export function sharedOf(s: AppServices): SharedLearningService {
+  let service = shared.get(s);
+  if (service) return service;
+  const ctx = s.factory.ctx;
+  const verification = verificationOf(s);
+  service = new SharedLearningService(verification.db, {
+    now: () => ctx.now(),
+    projects: () =>
+      s.projects
+        .list({ includeArchived: true })
+        .map((p) => ({ id: p.id, name: p.name, archived: p.archivedAt !== null })),
+    learnFromReviews: (projectId) =>
+      ctx.store.loopOrNew(projectId, ctx.now()).tuning.learnFromReviews,
+    confirmedTools: (projectId) => verification.settings.project(projectId).outsideReviewers.names,
+    prExample: async (projectId, pr) => {
+      if (!ctx.github.isGithubProject(projectId)) return null;
+      const raw = await s.github.getPrDetails(githubPrId(projectId, pr));
+      const { owner, repo } = s.github.githubRepo(projectId);
+      return {
+        url: `https://github.com/${owner}/${repo}/pull/${pr}`,
+        paths: raw.files.map((f) => f.path),
+      };
+    },
+    tellPm: async (projectId, text) => {
+      // An existing PM thread only: no session is started to deliver a proposal.
+      const pm = pmRecipient(undefined, s.sessionRepo.list({ projectId, role: "pm" }));
+      if (!pm) return false;
+      await s.sessions.send(
+        pm.id,
+        { input: { text, attachments: [], from: "factory" }, whenBusy: "queue" },
+        "factory",
+      );
+      return true;
+    },
+    trustedIssues: async (projectId) => {
+      if (!ctx.github.isGithubProject(projectId)) return [];
+      const project = s.projects.get(projectId);
+      const trusted = trustedLogins(project.factoryLimits, await ctx.github.viewerLogin());
+      return [
+        ...s.github.data.issues(projectId, "open", 500),
+        ...s.github.data.issues(projectId, "closed", 500),
+      ]
+        .filter((i) => isTrustedAuthor(i.author, trusted))
+        .map((i) => ({ number: i.number, body: i.body ?? "" }));
+    },
+    resolved: (projectId, issue) => {
+      const pr = mergedPrClosing(s, projectId, issue);
+      const mergedAt = pr === null ? null : s.github.data.pr(projectId, pr)?.mergedAt;
+      return pr !== null && mergedAt ? { pr, mergedAt } : null;
+    },
+    log: (message) => console.warn(`[codeharden] ${message}`),
+  });
+  shared.set(s, service);
   return service;
 }
 
@@ -102,15 +169,32 @@ export function learningOf(s: AppServices): LearningService {
 export function startHardenLearning(s: AppServices): void {
   if (running.has(s)) return;
   setVerificationLessonSource({
-    lessons: (projectId) => learningOf(s).briefLessonTexts(projectId),
+    // The project's own lessons, then the global ones a person confirmed (phase 6), in one cap.
+    lessons: (projectId) =>
+      sharedOf(s).briefTexts(projectId, learningOf(s).briefLessonTexts(projectId)),
     modeActive: (projectId) => verificationOf(s).modeActive(projectId),
   });
-  const pass = () => {
+  // One pass at a time: the shared pass awaits GitHub and the PMs' messages.
+  let busy = false;
+  const run = async () => {
     try {
       learningOf(s).pass();
     } catch (error) {
       console.warn(`[codeharden] verification: learning pass: ${errorMessage(error)}`);
     }
+    try {
+      await sharedOf(s).pass();
+    } catch (error) {
+      console.warn(`[codeharden] verification: shared pass: ${errorMessage(error)}`);
+    }
+  };
+  const pass = () => {
+    if (busy) return;
+    busy = true;
+    // `run` catches its own failures; the timers never see a rejection.
+    void run().finally(() => {
+      busy = false;
+    });
   };
   const first = setTimeout(pass, 15_000);
   const tick = setInterval(pass, LEARNING_PASS_MS);
@@ -131,7 +215,7 @@ export function stopHardenLearning(s: AppServices): void {
 }
 
 /** A person's action changes what reaches prompts or files work: this computer only. */
-function thisComputer(c: Parameters<typeof isRemoteRequest>[0], what: string): void {
+export function thisComputer(c: Parameters<typeof isRemoteRequest>[0], what: string): void {
   if (isRemoteRequest(c)) {
     throw forbidden(`${what} on the computer running the app.`, "this_computer_only");
   }
