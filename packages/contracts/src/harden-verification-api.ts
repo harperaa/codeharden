@@ -29,6 +29,7 @@ const noCaught = () => ({ failed: 0, caught: 0, rate: null });
 const noDocsOnly = () => ({ headsWithCi: 0, docsOnlyWithCi: 0, rate: null, ciMs: 0 });
 
 export * from "./harden-verification-learning";
+export * from "./harden-verification-shared-view";
 
 /**
  * Verification settings, measures, the record file's state and the Verification page
