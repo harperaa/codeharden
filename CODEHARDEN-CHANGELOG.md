@@ -1,5 +1,108 @@
 # CodeHarden releases
 
+## 2026.1217.1755 — 2026-12-17 17:55
+
+### upstream (leonvanzyl/codeden)
+- chore(release): 0.13.2
+- fix(factory): speed up merges, coordinate overlapping work and show the timeline first (#751)
+- chore(release): 0.13.1
+- fix(factory): recover old CI waits and give the 3D crew action sounds (#750)
+- chore(release): 0.13.0
+- feat: keep factories moving, preview merged apps and choose model speed throughout (#748)
+- chore(release): 0.12.0
+- feat: bring live app previews and task handoffs to the factory (#747)
+- chore(release): 0.11.0
+- feat: add Antigravity CLI, model speed controls and live browser feedback (#746)
+- chore(release): 0.10.0
+- feat: add private runner pools, Box sign-in and capacity-aware factory scheduling (#745)
+- chore(release): 0.9.0
+- feat: harden Box recovery, Codex sign-in and software factory execution (#744)
+- chore(release): 0.8.0
+- feat: manage workspace recovery, retention and self-hosted runner placement (#743)
+- chore(release): 0.7.21
+- feat(web): refresh the CodeDen workspace, sessions and Factory board (#742)
+- feat(providers): check for CLI updates and install them from Settings (#741)
+- chore(release): 0.7.20
+- feat(web): slide the browser panel open when an agent starts using it (#736)
+- feat(voice): run local Whisper on the GPU and give it the project's words (#735)
+- chore(release): 0.7.19
+- fix: open CodeDen straight away, and select inbox items to dismiss (#734)
+- chore(release): 0.7.18
+- feat(web): make the factory pipeline diagram responsive (#726)
+- feat(web): pick the factory's agents with the session model picker (#725)
+- docs: describe CodeDen as provider-agnostic, without naming providers (#724)
+- docs: position CodeDen as an agentic coding tool that grows with you (#723)
+- chore(release): 0.7.17
+- feat: a calmer, clearer CodeDen (README, factory settings, UI, system usage, performance) (#722)
+- feat(web): keep follow-up suggestions until each is used or dismissed (#648) (#721)
+- chore(release): 0.7.16
+- feat(factory): choose the reasoning effort of overridden models (#693) (#719)
+- feat: let the user reset the factory's daily budget (#702) (#718)
+- fix(providers): set the Codex sandbox and approval policy on every turn (#717)
+- fix: end a Codex turn whose thread was lost, so the session can be steered again (#716)
+- fix: keep work stopped on purpose out of the factory's Needs you (#656) (#715)
+- fix(server): give each factory reviewer a branch of its own (#650) (#714)
+- fix(server): keep a builder's open PR when the spend cap stops its build (#686) (#713)
+- fix: report mistakes in .codeden/project.json instead of ignoring them (#684) (#712)
+- fix(web): say when other sessions run beside an empty factory board (#658) (#711)
+- fix(web): match astral Han characters in the dictation separator (#683) (#710)
+- fix(providers): show tool calls a model wrote as text as failed calls, not its reply (#705)
+- fix(usage): add GPT-6.2 prices and price OpenAI cache writes (#677)
+- fix(server): keep GitHub issue sync from dropping late-listed issues and comments (#698)
+- feat: let providers be turned off in Settings → Providers (#679)
+- fix(web): give Settings a way back (#694) (#709)
+
+### codeharden
+- feat: merge order across verified pull requests (phase 4b, part E) (#220)
+- feat(server): keep verified pull requests mergeable after a merge (phase 4b, part D) (#218)
+- test(scripts): move upstream 0.13's on-arrival drift-guard rows into CALL_SITES and ALLOWED (#219)
+- feat(server): verification audit reuse (phase 4b, part C) (#217)
+- feat(server): verification local test commands with harden.verify.* and flaky retries (#216)
+- feat(server): verification reviewer per change class (reviewByClass) (#215)
+- feat: verification phase 6 — lessons and code checks shared across projects (#213)
+- feat(web): show the six verification rules as a strip at the top of the Verification page (#210)
+- feat(server): verification phase 4b — local test runs, flaky re-run, reviewer per change class, keep verified PRs mergeable, merge order (#212)
+- docs: update the verification Roadmap's required-checks row and the sync-cooldown label wording (#211)
+- fix(server): harden the usage report's CSV export for spreadsheets (#209)
+- test(server): cover usage pricing, budget alerts, the usage report and memory references (#203)
+- test(server): cover isTestFile, compaction, the WIP limit, the CI kick and the PM's provider choice (#202)
+- test(web): wait on the server, not a loading page, before using a role chat in the queue spec (#199) (#200)
+- fix(server): leave a settings file the schema refuses as it is (#197)
+- test(scripts): check the call sites the upstream 0.13 sync brings, and list the fork's deviations (#195)
+- feat: keep Antigravity CLI off, and ask before a repository's agent config is used (#196)
+- feat(server): offer agent CLI updates only once a release is 48 hours public (#192)
+- feat(server): cap the text dictation hints scan per message (#194)
+- test(server): hold the runner image's agent CLIs to exact releases (#193)
+- feat(server): keep the factory's "Require CI" rule through upstream's CI policy (#191)
+- feat(server): keep the factory's app preview, and moving the user's checkout, off until turned on (#190)
+- fix(server): keep worktree cleanup settings and open PRs' worktrees through upstream's cleanup policy (#189)
+- fix(server): keep the fork's sandboxes working with upstream's sandbox service (#185)
+- test: keep the fork's tests valid across the upstream 0.13.2 sync (#188)
+- feat(server): take more settings and actions from this computer only (#187)
+- feat(server): don't offer upstream's Box backend in CodeHarden (#186)
+- docs(security): post-quantum plan for CodeHarden's own crypto (#179)
+- docs(security): post-quantum git to GitHub over SSH remotes (#181)
+- feat(cli): require Node.js 24.5.0 for hybrid post-quantum TLS, and guard the default (#180)
+- fix(providers): read-only: refuse more GitHub write forms; ask before login-file reads (#170)
+- fix(server): file APIs check the resolved path (#169)
+- test(server): keep the killed-server lifecycle test off the real keychain (#182) (#183)
+- chore(deps): weekly dependency updates (2026-12-15) (#177)
+- fix(server): keep the server up when the sandbox sweep can't read the keychain (#171) (#172)
+- test(server): give the killed-server lifecycle test room to start on a busy CI runner (#166) (#167)
+- feat: verification learning loop (phase 5) (#165)
+- fix(web): put Prod preview on Dev preview's line, and say what each is (#163)
+- fix(server): verification lists only CI checks every pull request gets (#164)
+- refactor(server): count the page's in-verification pull requests with activeCount
+- fix(web): review follow-ups on #162: per-figure tooltips, no zero runs
+- feat(web): fold the Verification page's projects, with a summary line and kept choices
+- feat(web): count pull requests in verification on the sidebar's Verification row
+- fix(verification): answer the review of #160: base, criteria, known diffs and full after restart
+- fix(web): put the sidebar's Verification row level with Dashboard
+- fix(server): verification 3b review findings
+- feat(verification): reuse the review across runs, delta reviews, full run on the final head (phase 4a)
+- refactor(server): split the factory intake's rows into their own module
+- feat(server): verification phase 3b: the factory's work, process records, fix-forward escapes and the page's remaining headings
+
 ## 2026.1210.2030 — 2026-12-10 20:30
 
 ### upstream (leonvanzyl/codeden)
