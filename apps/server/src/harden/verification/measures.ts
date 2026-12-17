@@ -126,16 +126,18 @@ export function finishedIn(
 export function computeMeasures(rows: MeasureRows, window: MeasureWindow): VerificationMeasures {
   const inWindow = windowTest(window);
   const limit = window.fixLimit ?? 2;
+  // Fix rounds only: an update after another merge (phase 4b) uses no round.
+  const roundRows = rows.fixes.filter((f) => f.kind === "fix");
   const fixesOf = (runs: PrRun[]) => {
     const ids = new Set(runs.map((r) => r.id));
-    return rows.fixes.filter((f) => ids.has(f.runId));
+    return roundRows.filter((f) => ids.has(f.runId));
   };
   const { finished, verified, mergedIn } = finishedIn(rows, window);
 
   // First pass: the first run passed and no fix round started from it.
   const firstPass = finished.filter((runs) => {
     const first = runs[0];
-    return first?.state === "passed" && !rows.fixes.some((f) => f.runId === first.id);
+    return first?.state === "passed" && !roundRows.some((f) => f.runId === first.id);
   }).length;
 
   const toVerified = verified.flatMap((runs) => {

@@ -282,39 +282,71 @@ export const VerificationFixer = z.object({
 });
 export type VerificationFixer = z.infer<typeof VerificationFixer>;
 
-/** One fix round: the failures it carried, who fixed them and what turned green. */
-export const VerificationFixRound = z.object({
-  id: Id,
-  runId: Id,
-  origin: VerificationOrigin.default("verification"),
-  prNumber: z.int().positive(),
-  /** 1-based, counted across the pull request's heads; null for an update (no round used). */
-  round: z.int().positive().nullable(),
-  /** `fix`: a fix round; `update`: bringing a verified pull request up to date (phase 4). */
-  kind: z.enum(["fix", "update"]).default("fix"),
-  failures: z.array(
-    z.object({ check: VerificationCheckName, cause: VerificationCause.nullable() }),
-  ),
-  /**
-   * Outside review tools' findings the round carried (phase 2b), by id: the fixer hears of them
-   * by tool, path, line, rule id and link, never by their text. Empty on rows stored before.
-   */
-  findings: z.array(Id).default([]),
-  fixer: VerificationFixer,
-  startedAt: Timestamp,
-  finishedAt: Timestamp.nullable(),
-  /**
-   * How the round ended. `not_sent`: the owning session refused its message, so the round was
-   * released and doesn't count against `maxFixAttempts` (a fixer that fails to start records no
-   * round at all).
-   */
-  outcome: z.enum(["pushed", "no_change", "gave_up", "stopped", "not_sent"]).nullable(),
-  newHead: z.string().min(1).nullable(),
-  turnedGreen: z.array(VerificationCheckName),
-  costUsd: z.number().nonnegative().nullable(),
-  /** `origin: factory` only: the upstream event log's `seq` that made the row. */
-  sourceSeq: z.int().positive().nullable().default(null),
+/**
+ * What an update ("bring up to date", phase 4b) answers: the merge into the base branch after
+ * which a verified pull request conflicted, the head it conflicted at, and which attempt this is
+ * for that merge (two sessions' attempts, then a person's).
+ */
+export const VerificationUpdate = z.object({
+  /** The pull request whose merge made this one conflict. */
+  mergedPr: z.int().positive(),
+  mergeSha: z.string().min(1),
+  /** The base branch it merged into (the default branch). */
+  base: z.string().min(1),
+  /** The head that conflicted when the update was asked for. */
+  fromHead: z.string().min(1),
+  attempt: z.int().positive(),
 });
+export type VerificationUpdate = z.infer<typeof VerificationUpdate>;
+
+/** One fix round: the failures it carried, who fixed them and what turned green. */
+export const VerificationFixRound = z
+  .object({
+    id: Id,
+    runId: Id,
+    origin: VerificationOrigin.default("verification"),
+    prNumber: z.int().positive(),
+    /** 1-based, counted across the pull request's heads; null for an update (no round used). */
+    round: z.int().positive().nullable(),
+    /** `fix`: a fix round; `update`: bringing a verified pull request up to date (phase 4). */
+    kind: z.enum(["fix", "update"]).default("fix"),
+    failures: z.array(
+      z.object({ check: VerificationCheckName, cause: VerificationCause.nullable() }),
+    ),
+    /**
+     * Outside review tools' findings the round carried (phase 2b), by id: the fixer hears of them
+     * by tool, path, line, rule id and link, never by their text. Empty on rows stored before.
+     */
+    findings: z.array(Id).default([]),
+    fixer: VerificationFixer,
+    startedAt: Timestamp,
+    finishedAt: Timestamp.nullable(),
+    /**
+     * How the round ended. `not_sent`: the owning session refused its message, so the round was
+     * released and doesn't count against `maxFixAttempts` (a fixer that fails to start records no
+     * round at all).
+     */
+    outcome: z.enum(["pushed", "no_change", "gave_up", "stopped", "not_sent"]).nullable(),
+    newHead: z.string().min(1).nullable(),
+    turnedGreen: z.array(VerificationCheckName),
+    costUsd: z.number().nonnegative().nullable(),
+    /** `origin: factory` only: the upstream event log's `seq` that made the row. */
+    sourceSeq: z.int().positive().nullable().default(null),
+    /** `kind: update` only: the merge it answers (phase 4b); null on a fix round. */
+    update: VerificationUpdate.nullable().default(null),
+  })
+  .superRefine((f, ctx) => {
+    if ((f.kind === "update") !== (f.update !== null)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["update"],
+        message: "An update, and only an update, names the merge it answers",
+      });
+    }
+    if (f.kind === "update" && f.round !== null) {
+      ctx.addIssue({ code: "custom", path: ["round"], message: "An update uses no fix round" });
+    }
+  });
 export type VerificationFixRound = z.infer<typeof VerificationFixRound>;
 
 /** A person's accept, a Dashboard merge's acknowledgement, or a merge that wasn't verified. */

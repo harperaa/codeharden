@@ -136,6 +136,33 @@ export function fixMessage(
 }
 
 /**
+ * An update's message (phase 4b): a verified pull request that conflicts since another merged.
+ * Merge the base in and resolve; never rebase or force-push. It uses no fix round.
+ */
+export function updateMessage(
+  pr: { number: number; headBranch: string },
+  merge: { mergedPr: number; base: string },
+  attempt: number,
+): string {
+  return [
+    `Pull request #${pr.number} was verified, but since #${merge.mergedPr} merged into \`${merge.base}\` it conflicts with \`${merge.base}\`. Bring it up to date (attempt ${attempt} of 2; this is not a fix round):`,
+    `- merge \`origin/${merge.base}\` into \`${pr.headBranch}\` and resolve the conflicts, keeping what both changes meant to do;`,
+    "- run the tests, then push to the same pull request (`create_pull_request` updates it);",
+    "- don't rebase or force-push, and change nothing else.",
+    "The new head is verified again in full.",
+  ].join("\n");
+}
+
+/** A person's report (the PM and the inbox) when updates didn't make it mergeable. */
+export function updatePersonText(
+  pr: { number: number },
+  merge: { mergedPr: number; base: string },
+  why: string,
+): string {
+  return `Verification of #${pr.number}: it conflicts with \`${merge.base}\` since #${merge.mergedPr} merged (cause: conflict), and ${why}. A person needs to bring it up to date; no fix round was used.`;
+}
+
+/**
  * An outside tool's finding as the fixer hears of it: by tool, place, rule id and link only. Its
  * text is never copied into a message (`docs/codeharden-verification-design.md` §3.1).
  */

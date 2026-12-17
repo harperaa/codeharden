@@ -233,6 +233,25 @@ describe("measures on the fixture", () => {
     });
   });
 
+  it("doesn't count an update after another merge as a fix round (phase 4b)", () => {
+    const rows = fixture();
+    rows.fixes.push(
+      vFix({
+        id: "u1",
+        runId: "a1",
+        prNumber: 1,
+        round: null,
+        kind: "update",
+        failures: [],
+        turnedGreen: [],
+        update: { mergedPr: 4, mergeSha: sha("m"), base: "main", fromHead: sha("a"), attempt: 1 },
+      }),
+    );
+    const out = computeMeasures(rows, W);
+    expect(out.firstPassRate).toBe(m.firstPassRate);
+    expect(out.fixRounds).toEqual(m.fixRounds);
+  });
+
   it("failures by check and by cause, one per check per head", () => {
     expect(m.failuresByCheck).toEqual({ ci: 2, review: 1, size: 1 });
     expect(m.failuresByCause).toEqual({

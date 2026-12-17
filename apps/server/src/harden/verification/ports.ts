@@ -54,6 +54,11 @@ export interface VerificationGithub {
   repo(projectId: string): { fullName: string; defaultBranch: string };
   viewerLogin(): Promise<string | null>;
   read(projectId: string, number: number): Promise<PrRead>;
+  /**
+   * The pull request's head and whether it merges cleanly into its base, read from GitHub now
+   * (phase 4b, after a merge): `unknown` while GitHub is still computing it.
+   */
+  mergeability(projectId: string, number: number): Promise<PrMergeability>;
   details(projectId: string, number: number): Promise<VerifyPr>;
   evidence(projectId: string, number: number): Promise<PrEvidence>;
   headChecks(projectId: string, sha: string): Promise<HeadChecks>;
@@ -165,6 +170,13 @@ export interface OutsideRead {
   alerts: OutsideAlert[];
   /** The sources that couldn't be read, with GitHub's error: never taken for "nothing there". */
   unread: Array<{ source: VerificationOutsideSource; error: string }>;
+}
+
+export interface PrMergeability {
+  state: "open" | "closed" | "merged";
+  headSha: string;
+  headBranch: string;
+  mergeable: "mergeable" | "conflicting" | "unknown";
 }
 
 export interface MergedPr {

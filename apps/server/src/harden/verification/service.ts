@@ -18,6 +18,7 @@ import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "
 import { fixForwardCandidates } from "./fix-forward";
 import { runIntake } from "./intake";
 import { startNewRecord } from "./lesson-import";
+import { MergeKeeper } from "./merge-keeper";
 import { OutsideReview } from "./outside-review";
 import { seenTools } from "./outside-tools";
 import { type PageCtx, regressionEscapes } from "./page-actions";
@@ -61,6 +62,8 @@ export class VerificationService {
   private readonly driver: RunDriver;
   private readonly admission: Admission;
   private readonly outside: OutsideReview;
+  /** Verified pull requests kept mergeable after each merge (phase 4b). */
+  readonly keeper: MergeKeeper;
   private readonly active = new Map<string, ActiveRun>();
   /** Pull requests looked at for the mode, by `<project>:<number>`: the head, and why not. */
   private readonly considered = new Map<
@@ -120,6 +123,12 @@ export class VerificationService {
       active: this.active,
       modeActive: (id) => this.modeActive(id),
     });
+    this.keeper = new MergeKeeper(() => ({
+      ports: this.ports,
+      db: this.db,
+      recorder: this.recorder,
+      modeActive: (id) => this.modeActive(id),
+    }));
   }
 
   private project(projectId: string): Project | null {
@@ -227,6 +236,7 @@ export class VerificationService {
       this.considered.clear();
       // The new record has no candidates: the merges are read again for it.
       this.fixForwardLooked.clear();
+      this.keeper.clear();
       for (const a of runs) {
         a.ended = true;
         if (a.reviewer) await this.ports.sessions.stop(a.reviewer.sessionId).catch(() => undefined);
@@ -256,6 +266,7 @@ export class VerificationService {
   async tick(): Promise<void> {
     await this.status.retry();
     await Promise.all([...this.active.values()].map((a) => this.driver.step(a)));
+    if (this.resetting === null) await this.keeper.tick();
     await this.regressions();
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
@@ -363,6 +374,9 @@ export class VerificationService {
       for (const a of running) void this.driver.step(a);
     }
     if (type === "pr.merged") {
+      // Phase 4b: the project's verified pull requests are read again; one that now conflicts is
+      // brought up to date.
+      if (this.resetting === null) void this.keeper.afterMerge(pr.projectId, pr.number);
       void revertEscape(this.ports, this.db, this.recorder, pr.projectId, pr.number);
       // A run that had already ended (a person needed, a failure) isn't active: its merge is
       // recorded from the record instead.

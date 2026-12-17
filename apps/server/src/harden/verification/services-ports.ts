@@ -192,6 +192,19 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           quarantine: syncRuleStatus(statuses).text,
         };
       },
+      mergeability: async (projectId, number) => {
+        const { owner, repo: name } = repo(projectId);
+        const pr = await run(
+          async (o) => (await o.rest.pulls.get({ owner, repo: name, pull_number: number })).data,
+        );
+        return {
+          state: pr.merged ? "merged" : pr.state === "open" ? "open" : "closed",
+          headSha: pr.head.sha,
+          headBranch: pr.head.ref,
+          // GitHub's null: still computing (it starts when asked).
+          mergeable: pr.mergeable === null ? "unknown" : pr.mergeable ? "mergeable" : "conflicting",
+        };
+      },
       details: async (projectId, number) => {
         const pr = await ctx.github.prDetails(projectId, number);
         const raw = await s.github.getPrDetails(githubPrId(projectId, number));

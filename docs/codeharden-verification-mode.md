@@ -2,7 +2,7 @@
 
 Verification mode gives pull requests opened outside the software factory the same checks a factory item gets: protected paths, size, CI, an independent review by another session, tests, test results, a security pass and UI evidence. Failures go back to the work as fix rounds, and the result is one commit status on the head. Verification never merges anything.
 
-It is part of [How CodeHarden verifies changes](codeharden-verification.md) (principle 3, "The builder does not grade its own work"). [The verification design](codeharden-verification-design.md) has the reasoning; this page says what it does today (phases 2a and 2b, the review reuse of phase 4a, and from phase 4b the one re-run of CI's failed jobs per head, the reviewer per change class and the local test commands with their flaky retry).
+It is part of [How CodeHarden verifies changes](codeharden-verification.md) (principle 3, "The builder does not grade its own work"). [The verification design](codeharden-verification-design.md) has the reasoning; this page says what it does today (phases 2a and 2b, the review reuse of phase 4a, and from phase 4b the one re-run of CI's failed jobs per head, the reviewer per change class, the local test commands with their flaky retry, audit reuse, and verified pull requests kept mergeable after a merge).
 
 ## Switching it on
 
@@ -100,6 +100,16 @@ Each verdict our own reviewer submits is stored with the head it was asked about
 
 **After a restart** a running run uses the verdict its reviewer had already stored, as long as the pull request's diff key is still the one it was given for; otherwise (a retarget meanwhile, or an unknown key) the review goes on as before the restart. A reviewer picked up after a restart has no recorded plan, so its verdict counts for that run only and is never stored for reuse; when an earlier review of another head is stored, its brief may have been a delta one, so the run ends with `full: false`, as a run whose stored review was a delta does.
 
+## After a merge: keeping verified pull requests mergeable
+
+Each merge into the project's default branch makes the mode read GitHub's mergeability of the project's open pull requests that are verified on their current head (their latest run passed, on exactly that head). A pull request pushed since its run passed isn't verified any more and is left to its own run.
+
+- **Only behind:** GitHub says it still merges cleanly. Nothing is done; a pull request is never updated just to be current.
+- **Conflicting:** it gets an update, "bring it up to date": the owning session is asked to merge `origin/<default branch>` into its branch, resolve the conflicts, run the tests and push, never to rebase or force-push. When that session can't take work, an earlier update's fixer or a new fixer session on the head branch is asked (and when the owner can't take work but still holds the branch's checkout, a person). An update uses no fix round; it is recorded as a `fix.started` with `kind: update`, the merge it answers and the head it started from.
+- **The new head is verified in full.** The update's push is a new head like any other: it gets its own run (the reuse rule may reuse the review when the pull request's own diff is unchanged; CI, the audit and the tests always run on it). The passed run never stands for it, and the update is closed when that run ends.
+- **Two updates for the same merge** that leave it conflicting (pushed and still conflicting, or the session went idle without a push) go to a person with cause `conflict`: an inbox item and one message to the project manager. Nothing more is asked for that merge.
+- GitHub's `unknown` (it is still computing) is read again on each pass, for up to 30 minutes from the merge or the last new head. A pull request that already has an update in flight keeps counting against the merge that started it when another merge comes.
+
 ## On request: `verify_pull_request`
 
 With the mode on or off, the project manager can verify a named pull request once:
@@ -116,7 +126,7 @@ Every run is recorded from the first one, in `<home>/harden-verification.db`:
 - the run, its trigger, its change class (`docs_only`, `small`, `ordinary` or `sensitive`) and the reviewer used;
 - each check's result, with a cause set by code, and for a reused review the run it came from;
 - each verdict our reviewer submitted, with its head, diff key, settings and whether it was a whole or a delta review ([Reruns](#reruns-what-a-new-run-reuses));
-- fix rounds, and on the next head which of their failures turned green;
+- fix rounds, and on the next head which of their failures turned green; updates after a merge (`kind: update`, no round used), and a person's when two didn't resolve it;
 - the reviewer's findings, and the confirmed outside review tools' findings with each change of their state (possibly addressed, addressed and by what, dismissed and why);
 - each preflight (above);
 - the reviewer's lessons, cleaned like the factory's and kept as `listed` only when every commenter on the pull request is trusted. A listed lesson reaches briefs only through [the learning loop](codeharden-verification-learning.md)'s promotion rule;
@@ -138,7 +148,9 @@ Every run is recorded from the first one, in `<home>/harden-verification.db`:
 - Preflight is answered from the change as the session's runner reads it; the run on the pull request, from GitHub's own file list, stays the authority.
 - Outside review tools are confirmed through the settings route only; the Verification page's list of tools seen on recent pull requests comes in a later phase.
 - The fix round waits for a confirmed tool that reports nothing on a head (no check run and no comment) for the whole 10 minutes.
-- A class's reviewer model is a name passed as it is to the provider the factory picks; it isn't checked against that provider's models, so a name the provider doesn't take behaves as any reviewer that can't start or stops without a verdict. Keeping verified pull requests mergeable after other merges is a later phase ([Roadmap](codeharden-verification.md#roadmap)). What the record holds is shown on [the Verification page](codeharden-verification-page.md).
+- A class's reviewer model is a name passed as it is to the provider the factory picks; it isn't checked against that provider's models, so a name the provider doesn't take behaves as any reviewer that can't start or stops without a verdict. The merge order across verified pull requests is a later part ([Roadmap](codeharden-verification.md#roadmap)). What the record holds is shown on [the Verification page](codeharden-verification-page.md).
 - The review and a failed audit are the only results reused between runs, and a reused audit failure can only make a run red sooner: the audit runs again on every head, even when the dependency files didn't change. Stored audits are looked up across the project's pull requests, since the key names only the dependency files and the command.
 - Local tests run in a fresh checkout of the head with nothing installed: the confirmed command has to work there (a package script that installs first, for example). The files that failed before are remembered in memory only, so after a restart the related-tests run covers only the changed files (the whole suite still decides). Failing files are named only for a Vitest command; any other runner's failure is retried whole. A project without confirmed local tests and with `requireCi` off still passes a head on which no CI check ran.
 - A push during a review supersedes the run and stops its reviewer, so that reviewer's work isn't kept: the new head's review is planned from the last verdict that was stored.
+- Which pull requests are watched after a merge is kept in memory. After a restart, updates still in flight are judged again and the project's newest merge is read once more; a pull request whose mergeability was still being read for an older merge isn't.
+- An update counts as failed when its session goes idle without a push (after at least two minutes) or pushes a head that still conflicts; a session that keeps working on it is waited for.

@@ -126,6 +126,16 @@ const REMOVED = [
       /\baudit reuse (?:is|comes) (?:a )?later\b/i,
     ],
   },
+  {
+    id: "verification-mergeable-later",
+    what: "keeping verified pull requests mergeable after other merges described as a later phase",
+    replacedBy:
+      'updates after a merge: a verified pull request that now conflicts is brought up to date with no fix round, two failed updates go to a person (docs/codeharden-verification-mode.md, "After a merge: keeping verified pull requests mergeable")',
+    phrases: [
+      /\bkeeping verified pull requests mergeable after other merges is a later phase\b/i,
+      /\bnothing reads mergeability again after a merge\b/i,
+    ],
+  },
 ];
 
 /**
