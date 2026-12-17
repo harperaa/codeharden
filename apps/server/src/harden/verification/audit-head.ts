@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Exec, ExecResult } from "../../services/exec";
+import { clashGroup } from "../../services/factory/fast-merge";
 
 const GIT_TIMEOUT_MS = 120_000;
 const FULL_SHA = /^[0-9a-f]{40}$/;
@@ -11,6 +12,78 @@ function why(step: string, res: ExecResult): string {
   if (res.code === null) return `${step} timed out or couldn't run`;
   const line = res.stderr.trim().split("\n")[0]?.slice(0, 200);
   return `${step} failed (${res.code})${line ? `: ${line}` : ""}`;
+}
+
+/** Most bytes of `git ls-tree` read for the dependency files; a longer listing is unknown. */
+const LS_TREE_MAX = 64 * 1024 * 1024;
+
+/** A dependency file at a head and its blob id (audit reuse's input, phase 4b). */
+export interface DependencyBlob {
+  path: string;
+  blob: string;
+}
+
+/**
+ * Install settings and lockfiles the audit's input key reads at any depth, beside the
+ * `dependencies` clash group (which reads some of them at the root only): a workspace package's
+ * own `.npmrc`, the other package managers' settings and hooks, and lockfiles not named `*.lock`.
+ */
+const AUDIT_INPUT_NAMES = new Set([
+  ".npmrc",
+  ".yarnrc",
+  ".yarnrc.yml",
+  ".pnpmfile.cjs",
+  ".pnpmfile.mjs",
+  "bunfig.toml",
+  "pnpm-workspace.yaml",
+  "go.sum",
+  "gradle.lockfile",
+  "packages.lock.json",
+]);
+
+/**
+ * Whether a file at the head is an input of the audit's key: the `dependencies` clash group
+ * (lockfiles, manifests with `packageManager`, install settings), the names above at any depth,
+ * and patched dependencies (`patches/`, `.yarn/patches/`), which change what is installed.
+ */
+export function isAuditInput(path: string): boolean {
+  if (clashGroup(path) === "dependencies") return true;
+  const parts = path.replace(/\\/g, "/").split("/");
+  const name = (parts.at(-1) ?? "").toLowerCase();
+  return AUDIT_INPUT_NAMES.has(name) || parts.slice(0, -1).includes("patches");
+}
+
+/**
+ * The head's audit inputs (`isAuditInput`) and their blob ids, read with `git ls-tree` from the
+ * repository on this computer. Null when the commit isn't here (nothing is fetched for this: the
+ * audit fetches it), the listing can't be read whole, or an input is a link (its blob is the
+ * link's target, not the file the install reads), so the key is unknown and nothing is reused.
+ */
+export async function dependencyBlobs(
+  exec: Exec,
+  repoPath: string,
+  sha: string,
+): Promise<DependencyBlob[] | null> {
+  if (!FULL_SHA.test(sha)) return null;
+  const res = await exec("git", ["ls-tree", "-r", "-z", "--full-tree", sha], {
+    cwd: repoPath,
+    timeoutMs: GIT_TIMEOUT_MS,
+    maxOutput: LS_TREE_MAX,
+  });
+  if (res.code !== 0 || res.stdout.length >= LS_TREE_MAX) return null;
+  const out: DependencyBlob[] = [];
+  for (const entry of res.stdout.split("\0")) {
+    // `<mode> <type> <object>\t<path>`; a submodule isn't a dependency file of this repository.
+    const tab = entry.indexOf("\t");
+    if (tab < 0) continue;
+    const [mode, type, blob] = entry.slice(0, tab).split(" ");
+    const path = entry.slice(tab + 1);
+    if (type !== "blob" || !blob || !isAuditInput(path)) continue;
+    // A linked input's blob is only where it points: the key would miss a change to the target.
+    if (mode === "120000") return null;
+    out.push({ path, blob });
+  }
+  return out.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
 }
 
 /**

@@ -6,6 +6,7 @@ import type {
   VerificationFinding,
   VerificationOutsideSource,
   VerificationProjectSettings,
+  VerificationReuse,
 } from "@codeden/contracts";
 import type { CiRerunAsked } from "./ci-rerun";
 import { type LocalTestsState, newLocalTestsState } from "./local-tests";
@@ -72,6 +73,13 @@ export interface ActiveRun {
   audit: { ok: boolean; detail: string } | null;
   auditRunning: boolean;
   auditSkipped: string | null;
+  /**
+   * Set while `audit` is a stored failure with the same input key (phase 4b, `audit-reuse.ts`),
+   * until this head's own audit is in; null otherwise.
+   */
+  auditReused: VerificationReuse | null;
+  /** The head's audit input key, recorded with `security`; null while unknown. */
+  auditKey: string | null;
   /** The run's local tests (phase 4b, `local-tests.ts`); untouched while none is confirmed. */
   local: LocalTestsState;
   /**
@@ -131,6 +139,8 @@ export function newActive(
     audit: null,
     auditRunning: false,
     auditSkipped: null,
+    auditReused: null,
+    auditKey: null,
     local: newLocalTestsState(),
     recorded: new Map(),
     ciRerun: null,

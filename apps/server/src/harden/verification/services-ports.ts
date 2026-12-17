@@ -10,7 +10,7 @@ import { sessionWorkdir } from "../../services/sessions/workdir";
 import { syncRuleStatus } from "../dashboard/services-deps";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
-import { auditHead } from "./audit-head";
+import { auditHead, dependencyBlobs } from "./audit-head";
 import { VERIFICATION_STATUS_CONTEXT } from "./ci";
 import { runInSandbox } from "./local-tests-sandbox";
 import { readOutside } from "./outside-read";
@@ -93,6 +93,8 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       auditHead(ctx.exec, s.projects.get(projectId).path, sha, (cwd) =>
         runAudit(ctx, command, cwd),
       ),
+    dependencyBlobs: (projectId, sha) =>
+      dependencyBlobs(ctx.exec, s.projects.get(projectId).path, sha),
     localTests: async (spec, signal) => {
       if (spec.sessionId === null) {
         // This computer: a detached checkout of the head in the project's repository.

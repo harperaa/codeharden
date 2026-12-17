@@ -2,6 +2,7 @@ import type { ChecksState, MergeCheck, VerificationCause } from "@codeden/contra
 import { errorMessage } from "../../services/errors";
 import { evaluateChecks } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
+import { AuditStep } from "./audit-reuse";
 import { computeCi } from "./ci";
 import { flakyNote } from "./ci-rerun";
 import { ciWithRerun } from "./ci-rerun-step";
@@ -22,9 +23,10 @@ import { failedAndFixed, type RunEnd } from "./run-end";
  * One step of a run on its head (`docs/codeharden-verification-design.md` §3.1, "What one run
  * does"): stage 0 before any model call, then CI, the audit and one reviewer side by side, the
  * factory's `evaluateChecks`, and the run's end (passed, failed with a fix round, a person).
- * Only the review may come from an earlier run (phase 4, `reuse.ts`): stage 0, CI, the audit and
- * the outside tools' alerts are judged on this head in every run, so a pass is always the full
- * run of everything else on the final head.
+ * Only the review may come from an earlier run (phase 4, `reuse.ts`), and a stored audit failure
+ * until the head's own audit is in (phase 4b, `audit-reuse.ts`): stage 0, CI, the audit and the
+ * outside tools' alerts are judged on this head in every run, so a pass is always the full run of
+ * everything else on the final head.
  */
 export class RunDriver {
   constructor(
@@ -39,6 +41,8 @@ export class RunDriver {
     private readonly outsideTools: (projectId: string) => readonly string[],
     /** The confirmed local test commands on the head (phase 4b). */
     private readonly localTests: LocalTests = new LocalTests(ports, db),
+    /** The audit on the head, with audit reuse (phase 4b). */
+    private readonly audit: AuditStep = new AuditStep(ports, db),
   ) {}
 
   async step(a: ActiveRun): Promise<void> {
@@ -131,7 +135,9 @@ export class RunDriver {
 
     await this.reviewer(a, read, nowMs);
     if (a.ended) return;
-    this.audit(a, tuning.auditCommand);
+    // On exactly the run's head, in a checkout made for it (never a session's working tree);
+    // a stored failure with the same dependency files may fail `security` sooner (phase 4b).
+    this.audit.kick(a, tuning.auditCommand);
     this.localTests.kick(a);
 
     const head = await gh.headChecks(run.projectId, run.headSha);
@@ -273,16 +279,22 @@ export class RunDriver {
     /** The local tests' flaky files when they passed only on their retry (phase 4b). */
     flakyLocal: readonly string[] = [],
   ): void {
+    // `security` failed on a stored audit's failure (phase 4b) until this head's audit is in: a
+    // failure of the head's own audit after it is recorded again, as this head's result.
+    const auditReused = c.name === "security" && c.state === "fail" ? a.auditReused : null;
+    const seen = auditReused ? `${c.state}:reused` : c.state;
     // The review is decided by a verdict or a person, never by a check that is still waiting.
-    if (a.ended || c.state === "pending" || a.recorded.get(c.name) === c.state) return;
+    if (a.ended || c.state === "pending" || a.recorded.get(c.name) === seen) return;
     const reviewer = a.run.reviewerUsed;
     const byModel = c.name === "review" || c.name === "tests";
     // A reused verdict decides `review` and `tests` (phase 4); every other check ran here.
     const plan = a.review?.plan;
     const reused =
-      plan?.kind === "reuse" && c.name !== "local_tests" && DECIDED_BY_VERDICT.has(c.name)
-        ? { fromRunId: plan.from.runId, inputKey: plan.from.inputKey }
-        : null;
+      c.name === "security"
+        ? auditReused
+        : plan?.kind === "reuse" && c.name !== "local_tests" && DECIDED_BY_VERDICT.has(c.name)
+          ? { fromRunId: plan.from.runId, inputKey: plan.from.inputKey }
+          : null;
     // No CI and no local test result: as when CI never started, nothing the author can fix.
     const cause: VerificationCause | null =
       c.name === "ci" && c.escalate && ciPersonCause
@@ -296,7 +308,12 @@ export class RunDriver {
       cause,
       startedAt: a.run.startedAt,
       auditSkipped: a.auditSkipped,
-      inputKey: c.name === "review" && a.review ? a.review.inputKey : "",
+      inputKey:
+        c.name === "review" && a.review
+          ? a.review.inputKey
+          : c.name === "security"
+            ? (a.auditKey ?? "")
+            : "",
       reused,
       flakyItems:
         c.state !== "pass"
@@ -321,7 +338,7 @@ export class RunDriver {
             }
           : { kind: c.name === "ci" ? "ci" : c.escalate && byModel ? "person" : "code" },
     });
-    a.recorded.set(c.name, c.state);
+    a.recorded.set(c.name, seen);
   }
 
   /**
@@ -404,31 +421,5 @@ export class RunDriver {
           this.ports.log(`verification: stop the reviewer: ${errorMessage(error)}`),
         );
     }
-  }
-
-  /**
-   * The audit, on exactly the run's head in a checkout made for it (never a session's working
-   * tree, whose uncommitted changes aren't the head's); skipped with the reason when that
-   * checkout can't be made, and always for an outside pull request (nothing of it runs here).
-   */
-  private audit(a: ActiveRun, command: string | null): void {
-    if (!command || a.audit || a.auditRunning || a.auditSkipped) return;
-    if (a.outside) {
-      a.auditSkipped = "an outside pull request: its dependencies aren't installed here";
-      return;
-    }
-    a.auditRunning = true;
-    void this.ports
-      .auditHead(command, a.run.projectId, a.run.headSha)
-      .then((result) => {
-        if ("skipped" in result) a.auditSkipped = result.skipped;
-        else a.audit = result;
-      })
-      .catch((error: unknown) => {
-        a.audit = { ok: false, detail: errorMessage(error) };
-      })
-      .finally(() => {
-        a.auditRunning = false;
-      });
   }
 }

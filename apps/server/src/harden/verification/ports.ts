@@ -11,6 +11,7 @@ import type {
   VerificationOutsideSource,
 } from "@codeden/contracts";
 import type { Commenter, FactoryPr, PrEvidence } from "../../services/factory/github-port";
+import type { DependencyBlob } from "./audit-head";
 import type { HeadChecks } from "./ci";
 import type { RequiredCheck } from "./ci-list";
 import type { HeadWorkflowRun } from "./ci-rerun";
@@ -287,6 +288,11 @@ export interface VerificationPorts {
     projectId: string,
     sha: string,
   ): Promise<{ ok: boolean; detail: string } | { skipped: string }>;
+  /**
+   * The head's dependency files and their blob ids (audit reuse's input key, phase 4b), read from
+   * the repository on this computer; null when that can't be read (nothing is reused then).
+   */
+  dependencyBlobs(projectId: string, sha: string): Promise<DependencyBlob[] | null>;
   /**
    * One local test job (phase 4b) on exactly `spec.headSha`, in a checkout of its own: on this
    * computer when `spec.sessionId` is null, otherwise through that session's own runner in its

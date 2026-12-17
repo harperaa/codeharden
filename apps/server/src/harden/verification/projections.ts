@@ -20,9 +20,10 @@ import { errorMessage } from "../../services/errors";
  * the `global_lessons` projection (global lessons have no project of their own, so they are kept
  * apart from `lessons`, whose `project_id` stays required) and `shared_check.delivered` rows. An
  * older file keeps every row; its projections are filled again by replaying them
- * (`openRecordFile`).
+ * (`openRecordFile`). 8 (phase 4b): `audit.recorded` rows, the audit results a later run may
+ * reuse, read from `records` with no table of their own.
  */
-export const VERIFICATION_SCHEMA_VERSION = 7;
+export const VERIFICATION_SCHEMA_VERSION = 8;
 
 /** Run every time the file is opened; a later version adds to it, never rewrites rows. */
 export const VERIFICATION_SCHEMA = [
@@ -311,8 +312,10 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       ).run(f.id, f.projectId, f.prNumber, f.runId, f.state, JSON.stringify(f));
       return;
     }
-    case "review.recorded": {
-      // No table of its own (read from `records`), but a verdict belongs to its run's head.
+    case "review.recorded":
+    case "audit.recorded": {
+      // No table of its own (read from `records`), but a verdict or an audit belongs to its
+      // run's head.
       const r = record.payload;
       sameRun(db, r.runId, { projectId: r.projectId, prNumber: r.prNumber, headSha: r.headSha });
       return;
@@ -462,6 +465,7 @@ export function recordKeys(record: VerificationRecord): {
     case "finding.recorded":
     case "finding.changed":
     case "review.recorded":
+    case "audit.recorded":
       return { prNumber: record.payload.prNumber, runId: record.payload.runId };
     case "override.recorded":
     case "escape.recorded":
