@@ -9,6 +9,7 @@ import {
   type VerificationReviewSubmission,
 } from "@codeden/contracts";
 import type { HeadChecks } from "../../src/harden/verification/ci";
+import type { HeadWorkflowRun } from "../../src/harden/verification/ci-rerun";
 import type {
   MergedPr,
   OutsideRead,
@@ -84,6 +85,12 @@ export function createVerificationEnv() {
       files: ["src/a.ts", "src/a.test.ts"],
     } as VPr,
     checks: new Map<string, HeadChecks>(),
+    /** GitHub Actions workflow runs by head (phase 4b's CI re-run); none listed by default. */
+    workflowRuns: new Map<string, HeadWorkflowRun[]>(),
+    /** Workflow runs whose failed jobs were re-run, in order. */
+    reruns: [] as number[],
+    /** GitHub refuses a re-run while true. */
+    failRerun: false,
     /** The project's protected topics (stage 0 reads the title and body for them). */
     topics: [] as string[],
     posted: [] as Array<{ sha: string; state: string; description: string }>,
@@ -262,6 +269,22 @@ export function createVerificationEnv() {
       },
       evidence: async () => ({ screenshots: false, testOutput: false }),
       headChecks: async (_p, sha) => state.checks.get(sha) ?? passing(),
+      workflowRuns: async (_p, sha) => [...(state.workflowRuns.get(sha) ?? [])],
+      // As GitHub does: the run's attempt goes up and it is queued again.
+      rerunFailedJobs: async (_p, id) => {
+        if (state.failRerun) throw new Error("Resource not accessible by integration");
+        state.reruns.push(id);
+        for (const [sha, list] of state.workflowRuns) {
+          state.workflowRuns.set(
+            sha,
+            list.map((w) =>
+              w.id === id
+                ? { ...w, attempt: w.attempt + 1, status: "queued", conclusion: null }
+                : w,
+            ),
+          );
+        }
+      },
       postStatus: async (_p, sha, s, description) => {
         if (state.failStatus) throw new Error("GitHub is down");
         state.posted.push({ sha, state: s, description });

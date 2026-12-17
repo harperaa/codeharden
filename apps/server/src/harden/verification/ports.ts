@@ -10,6 +10,7 @@ import type {
 import type { Commenter, FactoryPr, PrEvidence } from "../../services/factory/github-port";
 import type { HeadChecks } from "./ci";
 import type { RequiredCheck } from "./ci-list";
+import type { HeadWorkflowRun } from "./ci-rerun";
 import type { IntakeSource } from "./intake";
 import type { PrFacts } from "./rules";
 
@@ -40,6 +41,13 @@ export interface VerificationGithub {
   details(projectId: string, number: number): Promise<VerifyPr>;
   evidence(projectId: string, number: number): Promise<PrEvidence>;
   headChecks(projectId: string, sha: string): Promise<HeadChecks>;
+  /**
+   * GitHub Actions workflow runs on the head, with their attempt (phase 4b, `ci-rerun.ts`).
+   * Absent: CI's failures are never re-run.
+   */
+  workflowRuns?(projectId: string, sha: string): Promise<HeadWorkflowRun[]>;
+  /** GitHub's "re-run failed jobs" for one workflow run (never a change to the workflow). */
+  rerunFailedJobs?(projectId: string, workflowRunId: number): Promise<void>;
   /** Post the `CodeHarden verification` commit status on a head. */
   postStatus(
     projectId: string,

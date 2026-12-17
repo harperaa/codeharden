@@ -7,6 +7,7 @@ import type {
   VerificationOutsideSource,
   VerificationProjectSettings,
 } from "@codeden/contracts";
+import type { CiRerunAsked } from "./ci-rerun";
 import type { VerifyPr } from "./ports";
 import type { PrRun } from "./record-db";
 import type { RunReview } from "./review-plan";
@@ -75,6 +76,11 @@ export interface ActiveRun {
    * unchanged result isn't recorded twice, a changed one is.
    */
   recorded: Map<string, string>;
+  /**
+   * The re-run of CI's failed jobs this run asked for on its head (phase 4b, `ci-rerun.ts`); null
+   * until it asks. After a restart GitHub's attempt numbers say whether one happened.
+   */
+  ciRerun: CiRerunAsked | null;
   /** When a failure was first seen while the review was still running. */
   failSinceMs: number | null;
   /** Port failures in a row; three end the run `error`. */
@@ -123,6 +129,7 @@ export function newActive(
     auditRunning: false,
     auditSkipped: null,
     recorded: new Map(),
+    ciRerun: null,
     failSinceMs: null,
     errors: 0,
     outsideUnread: [],

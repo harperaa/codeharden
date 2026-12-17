@@ -2,7 +2,7 @@
 
 Verification mode gives pull requests opened outside the software factory the same checks a factory item gets: protected paths, size, CI, an independent review by another session, tests, test results, a security pass and UI evidence. Failures go back to the work as fix rounds, and the result is one commit status on the head. Verification never merges anything.
 
-It is part of [How CodeHarden verifies changes](codeharden-verification.md) (principle 3, "The builder does not grade its own work"). [The verification design](codeharden-verification-design.md) has the reasoning; this page says what it does today (phases 2a and 2b, and the review reuse of phase 4a).
+It is part of [How CodeHarden verifies changes](codeharden-verification.md) (principle 3, "The builder does not grade its own work"). [The verification design](codeharden-verification-design.md) has the reasoning; this page says what it does today (phases 2a and 2b, the review reuse of phase 4a, and phase 4b's one re-run of CI's failed jobs per head).
 
 ## Switching it on
 
@@ -74,6 +74,8 @@ Each verdict our own reviewer submits is stored with the head it was asked about
 
 **Only the review is reused.** Stage 0, CI's result on this head, the audit (run again on this head) and the outside tools' alerts are judged in every run, so a run turns green only after all of them pass on its own head: a reused review never makes a head green by itself, and a high or critical alert still fails `security` whatever was reused. A run that reused a review, or ran a delta, ends with `full: false`.
 
+**CI's failed jobs are re-run once per head.** When CI fails on a head of the project's own sessions and every failing report is a GitHub Actions check, the failed jobs of each failed workflow run are re-run once through GitHub's "re-run failed jobs" (the workflow itself is never changed). While the re-run is under way, `ci` reads as pending ("Re-running CI's failed jobs once on this head") and no fix round starts for it. A pass on the re-run is recorded as `ci` passed with `flaky: true`, the job names, and a `flaky.recorded` row, and the status says so ("Verified; 1 flaky CI job recorded"): a flaky pass is never a plain one, and it counts in the page's flaky rate. A second failure is a failure. "Once" is read from GitHub's attempt number on the head's workflow runs, so it holds across a restart, and a re-run a person started counts as the one. No re-run happens when a failing report is a commit status or another app's check (re-running Actions wouldn't change those), for an outside pull request (its code would run in the project's CI again), or after GitHub refused the request (the failure then stands at once). A re-run GitHub accepted but doesn't show within 10 minutes lets the failure stand.
+
 **After a restart** a running run uses the verdict its reviewer had already stored, as long as the pull request's diff key is still the one it was given for; otherwise (a retarget meanwhile, or an unknown key) the review goes on as before the restart. A reviewer picked up after a restart has no recorded plan, so its verdict counts for that run only and is never stored for reuse; when an earlier review of another head is stored, its brief may have been a delta one, so the run ends with `full: false`, as a run whose stored review was a delta does.
 
 ## On request: `verify_pull_request`
@@ -114,6 +116,6 @@ Every run is recorded from the first one, in `<home>/harden-verification.db`:
 - Preflight is answered from the change as the session's runner reads it; the run on the pull request, from GitHub's own file list, stays the authority.
 - Outside review tools are confirmed through the settings route only; the Verification page's list of tools seen on recent pull requests comes in a later phase.
 - The fix round waits for a confirmed tool that reports nothing on a head (no check run and no comment) for the whole 10 minutes.
-- Every change class gets today's reviewer; choosing a reviewer per class is a later phase, as are the optional local test commands, flaky-test retries and keeping verified pull requests mergeable after other merges ([Roadmap](codeharden-verification.md#roadmap)). What the record holds is shown on [the Verification page](codeharden-verification-page.md).
+- Every change class gets today's reviewer; choosing a reviewer per class is a later phase, as are the optional local test commands, flaky retries of local tests and keeping verified pull requests mergeable after other merges ([Roadmap](codeharden-verification.md#roadmap)). What the record holds is shown on [the Verification page](codeharden-verification-page.md).
 - Only the review is reused between runs; the audit runs again on every head, even when the dependency files didn't change.
 - A push during a review supersedes the run and stops its reviewer, so that reviewer's work isn't kept: the new head's review is planned from the last verdict that was stored.
