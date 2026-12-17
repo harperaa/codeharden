@@ -1,6 +1,6 @@
 import { FactoryTuning, type VerificationAudit } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { dependencyBlobs } from "../src/harden/verification/audit-head";
+import { dependencyBlobs, isAuditInput } from "../src/harden/verification/audit-head";
 import {
   auditInputKey,
   judgedDependencies,
@@ -112,12 +112,39 @@ describe("the head's dependency files", () => {
       path: "git",
     })) as Exec;
 
-  it("lists the dependency group's blobs at the head, links and submodules left out", async () => {
+  it("lists the dependency group's blobs at the head, submodules left out", async () => {
     expect(await dependencyBlobs(exec(0, `${listing}\0`), "/repo", SHA_A)).toEqual([
       { path: "apps/web/package.json", blob: "7".repeat(40) },
       { path: "package.json", blob: "1".repeat(40) },
       { path: "pnpm-lock.yaml", blob: "2".repeat(40) },
     ]);
+  });
+
+  it("keys every install input: nested settings, other managers' files, patches", async () => {
+    const paths = [
+      ".npmrc",
+      "apps/web/.npmrc",
+      ".yarnrc.yml",
+      ".pnpmfile.cjs",
+      "bunfig.toml",
+      "tools/pnpm-workspace.yaml",
+      "go.sum",
+      "patches/left-pad@1.3.0.patch",
+      ".yarn/patches/lodash.patch",
+    ];
+    const all = paths.map((p, i) => `100644 blob ${String(i).repeat(40)}\t${p}`).join("\0");
+    const listed = await dependencyBlobs(exec(0, `${all}\0`), "/repo", SHA_A);
+    expect(listed?.map((b) => b.path).sort()).toEqual([...paths].sort());
+    expect(isAuditInput("src/a.ts")).toBe(false);
+  });
+
+  it("is unknown when a dependency file is a link", async () => {
+    const link = (path: string) =>
+      [listing, `120000 blob ${"8".repeat(40)}\t${path}`, ""].join("\0");
+    expect(await dependencyBlobs(exec(0, link(".npmrc")), "/repo", SHA_A)).toBeNull();
+    // A link that isn't a dependency file changes nothing.
+    const other = link("docs/link.md");
+    expect(await dependencyBlobs(exec(0, other), "/repo", SHA_A)).toHaveLength(3);
   });
 
   it("is unknown when git can't list the head, or for anything but a full commit id", async () => {
