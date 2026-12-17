@@ -6,6 +6,7 @@ import type {
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { IncomingChecks } from "./incoming-checks";
 import { useLearning } from "./use-learning";
 import { dur, words } from "./use-verification";
 
@@ -60,7 +61,7 @@ const Muted = ({ children }: { children: React.ReactNode }) => (
 );
 
 export function LearningSection({ projectId }: { projectId: string }) {
-  const { query, lesson, proposal } = useLearning(projectId);
+  const { query, lesson, proposal, decision } = useLearning(projectId);
   const [dismissing, setDismissing] = useState<string | null>(null);
   const [why, setWhy] = useState("");
   if (query.isPending) return <Muted>Loading lessons…</Muted>;
@@ -202,6 +203,7 @@ export function LearningSection({ projectId }: { projectId: string }) {
           ))}
         </ul>
       )}
+      <IncomingChecks checks={v.sharedChecks} decide={decision} />
       {v.corrections.length > 0 && (
         <p>
           <Muted>Corrections, 30 days: </Muted>

@@ -15,6 +15,7 @@ import { AllFigures3b } from "./project-3b";
 import { Figures, ProjectBlock, Trend } from "./project-block";
 import { ALL_PROJECTS_ID } from "./rules";
 import { RulesStrip } from "./rules-strip";
+import { SharedSection } from "./shared-section";
 import { useVerificationPage } from "./use-verification";
 import { useVerificationView } from "./view-state";
 
@@ -109,6 +110,7 @@ export function VerificationPage() {
           <Figures m={data.all.measures} days={days} />
           <AllFigures3b all={data.all} days={days} />
           <Trend range={data.range} series={data.all.series} />
+          <SharedSection />
         </section>
         {data.projects.map((p) => (
           <ProjectBlock key={p.projectId} view={p} range={data.range} days={days} />
