@@ -6,7 +6,7 @@ From `npx codeden` to your first agent session in a couple of minutes, without t
 
 | Requirement | Check | Notes |
 |---|---|---|
-| Node.js 24 or newer | `node --version` | CodeDen refuses to start on older versions |
+| Node.js 24.5.0 or newer | `node --version` | CodeDen refuses to start on older versions (24.5.0 is the first 24.x with hybrid post-quantum TLS key exchange) |
 | git | `git --version` | Set `user.name` and `user.email`: `git config --global user.name "Your Name"` |
 | Claude Code, Codex CLI, OpenCode 2.2+, the Cursor CLI and/or Antigravity CLI 1.5.30+ | `claude --version`, `codex --version`, `opencode --version`, `agent --version`, `agy --version` | At least one, **signed in** (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, or `agy login`; OpenCode's own free models work without an account) |
 | GitHub CLI *(optional)* | `gh auth status` | Needed for issues, PRs, evidence, triage and the factory |

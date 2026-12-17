@@ -15,7 +15,7 @@ You choose how much to hand off. Work directly with one agent, have a second age
 The desktop and browser versions share your projects and sessions. Pick either one.
 
 - **Desktop** — [Download CodeDen](https://github.com/leonvanzyl/codeden/releases/latest) for Windows, macOS or Linux and follow the [installation steps](docs/desktop.md#install). The app includes Node.js.
-- **Browser** — Install [Node.js 24 or newer](https://nodejs.org/) and run this command in a terminal.
+- **Browser** — Install [Node.js 24.5.0 or newer](https://nodejs.org/) and run this command in a terminal.
 
 ```sh
 npx codeden
