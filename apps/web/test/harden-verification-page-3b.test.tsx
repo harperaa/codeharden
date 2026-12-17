@@ -81,6 +81,7 @@ describe("Verification page, phase 3b", () => {
       active: true,
       blocked: null,
       record: null,
+      reviewByClass: {},
     }));
     const tools = vi.fn(async () => ({
       confirmed: ["greptile-apps[bot]"],
@@ -98,6 +99,47 @@ describe("Verification page, phase 3b", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
     await waitFor(() =>
       expect(confirm).toHaveBeenCalledWith("p-storefront", ["greptile-apps[bot]", "CodeQL"]),
+    );
+  });
+
+  it("sets the reviewer per change class, sensitive always the factory's", async () => {
+    const stored = { ordinary: { model: "deep-model", effort: null } };
+    const mode = vi.fn(async (projectId: string) => ({
+      projectId,
+      mode: true,
+      active: true,
+      blocked: null,
+      record: null,
+      reviewByClass: stored,
+    }));
+    const save = vi.fn(async (projectId: string, reviewByClass: typeof stored) => ({
+      ...(await mode(projectId)),
+      reviewByClass,
+    }));
+    renderWithClient(
+      <VerificationPage />,
+      clientWith({ verificationMode: mode, setVerificationReviewByClass: save }),
+      { withRouter: true },
+    );
+    const row = (await screen.findAllByTestId("verification-reviewers"))[0] as HTMLElement;
+    await waitFor(() => expect(row.textContent).toContain("ordinary: deep-model"));
+    expect(row.textContent).toContain("sensitive: factory's");
+    fireEvent.click(within(row).getByRole("button", { name: "Set reviewers…" }));
+    const dialog = await screen.findByTestId("verification-reviewer-dialog");
+    fireEvent.change(within(dialog).getByLabelText("docs only model"), {
+      target: { value: "light-model" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("docs only effort"), {
+      target: { value: "low" },
+    });
+    // No sensitive row: that class always keeps the factory's reviewer.
+    expect(within(dialog).queryByLabelText("sensitive model")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith("p-storefront", {
+        docs_only: { model: "light-model", effort: "low" },
+        ordinary: { model: "deep-model", effort: null },
+      }),
     );
   });
 });

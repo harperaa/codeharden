@@ -94,6 +94,36 @@ describe("verification page routes", () => {
     expect(db.records({ kinds: ["override.recorded"] })).toEqual([]);
   });
 
+  it("set the reviewer per change class on this computer only, never for a sensitive change", async () => {
+    const project = await server.services.projects.create({
+      source: { type: "local", path: mkdtempSync(join(base, "project-")) },
+    });
+    const id = project.project.id;
+    const byClass = { docs_only: { model: "small-model", effort: "low" } };
+    const phone = await call(
+      "PATCH",
+      `/projects/${id}/settings`,
+      { reviewByClass: byClass },
+      PHONE,
+    );
+    expect(phone.status).toBe(403);
+    expect(phone.body).toMatchObject({ error: { code: "this_computer_only" } });
+    const settings = verificationOf(server.services).settings;
+    expect(settings.project(id).reviewByClass).toEqual({});
+    const sensitive = { sensitive: { model: "small-model", effort: "low" } };
+    expect(
+      (await call("PATCH", `/projects/${id}/settings`, { reviewByClass: sensitive })).status,
+    ).toBe(400);
+    const here = await call("PATCH", `/projects/${id}/settings`, { reviewByClass: byClass });
+    expect(here.status).toBe(200);
+    expect(here.body).toMatchObject({ projectId: id, mode: false, reviewByClass: byClass });
+    expect(settings.project(id).reviewByClass).toEqual(byClass);
+    expect((await call("GET", `/projects/${id}/settings`)).body.reviewByClass).toEqual(byClass);
+    // Replaced whole: an empty record clears every class.
+    await call("PATCH", `/projects/${id}/settings`, { reviewByClass: {} });
+    expect(settings.project(id).reviewByClass).toEqual({});
+  });
+
   it("decide a fix-forward candidate on this computer only, and once", async () => {
     const db = verificationOf(server.services).db;
     const at = new Date().toISOString();

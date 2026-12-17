@@ -3,6 +3,7 @@ import type { ActiveRun } from "./active-run";
 import { withReviewerLessons } from "./brief-lessons";
 import type { PrRead, VerificationPorts } from "./ports";
 import { deltaReviewerBrief, outsideReviewerBrief, reviewerBrief } from "./prompts";
+import { reviewerForClass, startEffort } from "./review-class";
 
 /**
  * A run's reviewer (`docs/codeharden-verification-design.md` §3.1): started on exactly the run's
@@ -35,7 +36,8 @@ export async function startReviewer(
       a.reviewerWait = choice.wait;
       return;
     }
-    used = { provider: choice.provider, model: choice.model, effort: null };
+    // With the person's model and effort for the run's class (phase 4b; never a sensitive one).
+    used = reviewerForClass(choice, a.settings.reviewByClass, a.run.changeClass);
     a.run = { ...a.run, reviewerUsed: used };
     a.reviewerWait = null;
   }
@@ -79,6 +81,7 @@ export async function startReviewer(
     baseRef: fork ? `origin/${a.baseBranch}` : a.run.headSha,
     provider: used.provider,
     model: used.model,
+    effort: startEffort(used),
     title: `Verify #${a.run.prNumber}: ${pr.title}`.slice(0, 200),
     // A project's own pull request's reviewer gets the project's lessons in briefs (phase 5); an
     // outside one's gets none.

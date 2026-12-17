@@ -4,6 +4,7 @@ import {
   type MergeCheck,
   type ReviewVerdict,
   VERIFICATION_MAX_DELTA_CHAIN,
+  type VerificationClassReviewer,
   type VerificationReview,
 } from "@codeden/contracts";
 import { CHECK_VERSION } from "./recorder";
@@ -29,7 +30,9 @@ const sha256 = (parts: unknown[]) =>
  * means a new review. An outside pull request's read-only review is never taken for an ordinary
  * one, or the other way round; the branch it targets is what the diff was read against; the
  * title and description carry the acceptance criteria the verdict was given for (unknown, null,
- * never matches a known one).
+ * never matches a known one). A person's reviewer for the run's change class (phase 4b) is part
+ * of it when set, so a verdict given under another model or effort is never reused; without one
+ * the key is what it was before that setting existed.
  */
 export function reviewSettingsKey(i: {
   outside: boolean;
@@ -37,6 +40,7 @@ export function reviewSettingsKey(i: {
   baseBranch: string;
   title: string | null;
   body: string | null;
+  classReviewer?: VerificationClassReviewer | null;
 }): string {
   return sha256([
     "review-settings",
@@ -47,6 +51,9 @@ export function reviewSettingsKey(i: {
     i.baseBranch,
     i.title,
     i.body,
+    ...(i.classReviewer
+      ? [{ classModel: i.classReviewer.model, classEffort: i.classReviewer.effort }]
+      : []),
   ]);
 }
 

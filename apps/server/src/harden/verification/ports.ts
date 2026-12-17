@@ -4,6 +4,7 @@ import type {
   MergeCheck,
   Project,
   ProtectedAreas,
+  ReasoningEffort,
   Session,
   VerificationOutsideSource,
 } from "@codeden/contracts";
@@ -175,6 +176,8 @@ export interface StartSpec {
   baseRef: string;
   provider: string;
   model: string | null;
+  /** A reviewer's reasoning effort for its change class (phase 4b); absent or null: the default. */
+  effort?: ReasoningEffort | null;
   title: string;
   /** The first message; null starts the session idle (an outside reviewer waits for its place). */
   brief: string | null;

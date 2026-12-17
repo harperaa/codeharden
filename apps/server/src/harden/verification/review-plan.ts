@@ -5,6 +5,7 @@ import type { ActiveRun } from "./active-run";
 import type { VerificationPorts } from "./ports";
 import type { PrRun, VerificationRecordDb } from "./record-db";
 import { planReview, type ReviewPlan, reviewInputKey, reviewSettingsKey } from "./reuse";
+import { classReviewer } from "./review-class";
 
 /**
  * How a run gets its review (`docs/codeharden-verification-design.md` §3.2, phase 4): a stored
@@ -47,6 +48,7 @@ export async function decideReview(
     baseBranch: a.baseBranch,
     title: a.pr?.title ?? null,
     body: a.pr?.body ?? null,
+    classReviewer: classReviewer(a.settings.reviewByClass, run.changeClass),
   });
   const inputKey = reviewInputKey({ diffKey, headSha: run.headSha, settingsKey });
   const previous = storedReviews(db, run.projectId, run.prNumber).at(-1) ?? null;

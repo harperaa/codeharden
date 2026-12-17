@@ -39,6 +39,8 @@ export function lazyMockDashboardApi(): DashboardApi {
     verificationMode: async (projectId) => (await api()).verificationMode(projectId),
     setVerificationMode: async (projectId, mode) =>
       (await api()).setVerificationMode(projectId, mode),
+    setVerificationReviewByClass: async (projectId, byClass) =>
+      (await api()).setVerificationReviewByClass(projectId, byClass),
     verificationPage: async (days) => (await api()).verificationPage(days),
     verificationActiveCount: async () => (await api()).verificationActiveCount(),
     verificationPrRuns: async (projectId, prNumber) =>

@@ -103,6 +103,17 @@ const REMOVED = [
       /\balert run runs every check again\b/i,
     ],
   },
+  {
+    id: "verification-one-reviewer-for-every-class",
+    what: "verification giving every change class the factory's reviewer, with a per-class reviewer only planned",
+    replacedBy:
+      'the reviewer per change class, set by a person for docs-only, small and ordinary changes (`reviewByClass`; docs/codeharden-verification-mode.md, "The reviewer per change class")',
+    phrases: [
+      /\bevery change class gets today's reviewer\b/i,
+      /\btoday's reviewer for every class\b/i,
+      /\bchoosing a reviewer per class is a later phase\b/i,
+    ],
+  },
 ];
 
 /**

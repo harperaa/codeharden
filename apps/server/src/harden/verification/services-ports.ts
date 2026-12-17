@@ -388,6 +388,8 @@ export function servicesPorts(s: AppServices): VerificationPorts {
             projectId: spec.projectId,
             ...(spec.provider !== "auto" ? { provider: spec.provider } : {}),
             ...(spec.model ? { model: spec.model } : {}),
+            // A reviewer's effort for its change class (phase 4b); otherwise the default.
+            ...(spec.effort ? { effort: spec.effort } : {}),
             purpose: `${spec.kind === "review" ? "Verification review" : "Verification fix"}: #${spec.prNumber}`,
             workKey: `${prefix}${spec.runId}`,
             title: spec.title,

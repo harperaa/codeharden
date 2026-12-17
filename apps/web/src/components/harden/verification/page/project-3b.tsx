@@ -10,6 +10,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { type CandidateDecision, CandidateDialog, ToolsDialog } from "./dialogs-3b";
 import { Figure, Row } from "./project-block";
+import { ReviewerRow } from "./reviewer-class";
 import { dur, pct, usd, useVerificationActions, words } from "./use-verification";
 
 /**
@@ -140,6 +141,7 @@ export function ProjectRows3b({ view, days }: { view: VerificationProjectView; d
           </table>
         </Row>
       )}
+      <ReviewerRow projectId={view.projectId} />
       {(view.origins.length > 0 || view.factoryWithoutHead > 0) && (
         <Row label="Factory vs verification">
           {view.origins.length > 0 && (

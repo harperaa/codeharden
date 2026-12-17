@@ -211,7 +211,14 @@ export function mockVerificationApi(
     },
     verificationConfirmTools: async (projectId, names) => {
       confirmedTools.set(projectId, names);
-      return later({ projectId, mode: true, active: true, blocked: null, record: null });
+      return later({
+        projectId,
+        mode: true,
+        active: true,
+        blocked: null,
+        record: null,
+        reviewByClass: {},
+      });
     },
     verificationConfirmFinding: async (id) => {
       const f = scenario

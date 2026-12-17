@@ -154,7 +154,7 @@ export function verificationRoutes(s: AppServices) {
     .patch("/projects/:id/settings", jsonBody(VerificationSettingsPatch), (c) => {
       if (isRemoteRequest(c)) {
         throw forbidden(
-          "Verification mode is changed on the computer running the app.",
+          "Verification settings are changed on the computer running the app.",
           "this_computer_only",
         );
       }
@@ -165,6 +165,8 @@ export function verificationRoutes(s: AppServices) {
       if (patch.outsideReviewers && patch.confirm) {
         verificationOf(s).setOutsideReviewers(id, patch.outsideReviewers);
       }
+      // The reviewer's model and effort per change class (phase 4b), replaced whole.
+      if (patch.reviewByClass) verificationOf(s).setReviewByClass(id, patch.reviewByClass);
       const view =
         patch.mode !== undefined
           ? verificationOf(s).setMode(id, patch.mode)

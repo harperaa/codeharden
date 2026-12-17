@@ -16,6 +16,7 @@ const view = (over: Partial<VerificationModeView> = {}): VerificationModeView =>
   active: false,
   blocked: null,
   record: null,
+  reviewByClass: {},
   ...over,
 });
 

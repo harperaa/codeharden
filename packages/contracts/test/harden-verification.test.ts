@@ -387,8 +387,42 @@ describe("verification records", () => {
     );
     expect(roundTrip(VerificationFindingConfirm, {})).toEqual({ note: "" });
     const view = { projectId: "p1", mode: true, active: false, blocked: "why", record: null };
-    expect(roundTrip(VerificationModeView, view)).toEqual(view);
+    expect(roundTrip(VerificationModeView, view)).toEqual({ ...view, reviewByClass: {} });
     expect(VerificationProjectSettings.parse({}).smallChangeLines).toBe(50);
+  });
+
+  it("takes the reviewer per change class, never for a sensitive change (phase 4b)", () => {
+    expect(VerificationProjectSettings.parse({}).reviewByClass).toEqual({});
+    const byClass = {
+      docs_only: { model: "haiku", effort: "low" },
+      ordinary: { model: null, effort: "high" },
+    };
+    expect(roundTrip(VerificationSettingsPatch, { reviewByClass: byClass })).toEqual({
+      reviewByClass: byClass,
+    });
+    expect(
+      roundTrip(VerificationProjectSettings, { reviewByClass: byClass }).reviewByClass,
+    ).toEqual(byClass);
+    // An empty record clears every class.
+    expect(roundTrip(VerificationSettingsPatch, { reviewByClass: {} })).toEqual({
+      reviewByClass: {},
+    });
+    const bad = (reviewByClass: unknown) =>
+      VerificationSettingsPatch.safeParse({ reviewByClass }).success;
+    // A sensitive change always keeps the factory's reviewer: no key for it.
+    expect(bad({ sensitive: { model: "haiku", effort: "low" } })).toBe(false);
+    expect(bad({ small: { model: "haiku", effort: "nope" } })).toBe(false);
+    expect(bad({ small: { model: "", effort: null } })).toBe(false);
+    expect(bad({ small: { model: null, effort: null, provider: "codex" } })).toBe(false);
+    const view = {
+      projectId: "p1",
+      mode: false,
+      active: false,
+      blocked: null,
+      record: null,
+      reviewByClass: byClass,
+    };
+    expect(roundTrip(VerificationModeView, view)).toEqual(view);
   });
 
   it("round-trips every record kind", () => {
@@ -519,6 +553,7 @@ describe("verification settings and measures", () => {
       stallMinutes: 30,
       ciPendingMinutes: 120,
       outsideReviewers: { names: [], confirmedAt: null },
+      reviewByClass: {},
     });
     // The defaults are a copy: changing one project's doesn't change another's.
     settings.ciCauseNames.lint?.push("biome");

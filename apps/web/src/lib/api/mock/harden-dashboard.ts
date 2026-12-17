@@ -1,4 +1,9 @@
-import { DashboardSettings, dashboardStatsOf, type VerificationModeView } from "@codeden/contracts";
+import {
+  DashboardSettings,
+  dashboardStatsOf,
+  type VerificationModeView,
+  type VerificationReviewByClass,
+} from "@codeden/contracts";
 import type { DashboardApi } from "../harden-dashboard-api";
 import { ApiRequestError } from "../http";
 import { type DashboardScenario, dashboardScenario } from "./harden-dashboard-scenario";
@@ -18,9 +23,11 @@ export function mockDashboardApi(scenario: DashboardScenario = dashboardScenario
   let settings = DashboardSettings.parse({});
   // Verification mode per project: every mock project counts as a factory.
   const verificationModes = new Map<string, boolean>();
+  const reviewers = new Map<string, VerificationReviewByClass>();
   const modeView = (projectId: string): VerificationModeView => {
     const mode = verificationModes.get(projectId) ?? false;
-    return { projectId, mode, active: mode, blocked: null, record: null };
+    const reviewByClass = reviewers.get(projectId) ?? {};
+    return { projectId, mode, active: mode, blocked: null, record: null, reviewByClass };
   };
   const recount = () => {
     rollup = {
@@ -111,6 +118,10 @@ export function mockDashboardApi(scenario: DashboardScenario = dashboardScenario
     verificationMode: async (projectId) => later(modeView(projectId)),
     setVerificationMode: async (projectId, mode) => {
       verificationModes.set(projectId, mode);
+      return later(modeView(projectId));
+    },
+    setVerificationReviewByClass: async (projectId, byClass) => {
+      reviewers.set(projectId, byClass);
       return later(modeView(projectId));
     },
     ...mockVerificationApi(),

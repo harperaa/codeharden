@@ -6,6 +6,7 @@ import { runAreas } from "./learning-rules";
 import type { PrRead, VerificationPorts } from "./ports";
 import type { PrRun, VerificationRecordDb } from "./record-db";
 import type { Recorder } from "./recorder";
+import { reviewerForClass } from "./review-class";
 import { changeClass, pushDocsOnly } from "./rules";
 import type { RunEnd } from "./run-end";
 import type { VerificationSettingsStore } from "./settings";
@@ -188,6 +189,10 @@ export class Admission {
         return { kind: "not_started", why: "no alert it was asked for still calls for a run" };
       }
     }
+    const cls = changeClass(pr, pr.addedFiles, {
+      protectedGlobs: project.factoryLimits.protectedPaths,
+      smallChangeLines: settings.smallChangeLines,
+    });
     const run = recorder.startRun({
       projectId: project.id,
       origin: "verification",
@@ -202,18 +207,14 @@ export class Admission {
       prSession: { sessionId: o.owner?.id ?? null, startedBy: o.owner?.startedBy.kind ?? null },
       full: true,
       previousRunId: o.previousRunId,
-      changeClass: changeClass(pr, pr.addedFiles, {
-        protectedGlobs: project.factoryLimits.protectedPaths,
-        smallChangeLines: settings.smallChangeLines,
-      }),
+      changeClass: cls,
       // Where the change is, for measuring lessons in their area (phase 5).
       areas: runAreas(pr.files),
       // Recorded at once, so a restart before the reviewer starts still knows it.
       outside: o.outside,
-      // Today's reviewer for every class (the per-class setting is phase 4); picked again while
-      // none is available.
-      reviewerUsed:
-        "wait" in choice ? null : { provider: choice.provider, model: choice.model, effort: null },
+      // The picked reviewer, with the person's model and effort for this class (phase 4b; never
+      // for a sensitive change); picked again while none is available.
+      reviewerUsed: "wait" in choice ? null : reviewerForClass(choice, settings.reviewByClass, cls),
     });
     const a = newActive(run, project, settings, {
       outside: o.outside,
