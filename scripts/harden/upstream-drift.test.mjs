@@ -150,6 +150,9 @@ const WHY = {
     "the prefix of the runner's own log and error lines: the process and its link, which the sandbox image starts as `codeden runner-link` (see `sandbox`). A label in a log, not a command a person is told to type",
 };
 
+const BOX_OFF =
+  "upstream's Upstash Box backend, which CodeHarden neither offers nor starts (`apps/server/src/harden/sandboxes/wrapper.ts`, pinned by `apps/server/test/harden-box-off.test.ts`): nothing reaches these names. If Box is ever offered, they must read the fork's identity first (the package it installs, its home, its Box names)";
+
 /**
  * The uses of upstream's values that stay: `[files, text, reason]`. An entry exempts only the
  * text its pattern matches, in the files it names; anything else on the same line or in the
@@ -227,10 +230,16 @@ const ALLOWED = [
   ["apps/web/src/components/automations/meta.ts", /database: "CodeDen"/, WHY.brand],
   [/^apps\/server\/src\/services\/sessions\/(?:handoff-brief|transcript-items)\.ts$/, /codeden: "CodeDen"/, WHY.brand],
   ["apps/server/src/services/agent-config/agent-config-service.ts", /file: "CodeDen"/, WHY.brand],
+  // --- upstream's Box backend, not offered (docs/harden/UPSTREAM-DEVIATIONS.md)
+  ["apps/server/src/execution/box-backups.ts", /"-c", script, "codeden",/, `the name a Box's shell gives its script; ${BOX_OFF}`],
+  ["apps/server/src/execution/box-login.ts", /^\s*"codeden",$/, `the name a Box's shell gives its script; ${BOX_OFF}`],
+  ["apps/server/src/execution/box-login.ts", /clientInfo: \{ name: "codeden", title: "CodeDen",/, `${WHY.hello}; ${BOX_OFF}`],
+  [["apps/server/src/execution/box-backups.ts", "apps/server/src/execution/box-git.ts"], /\/workspace\/home\/\.codeden\/ws/, `the runner's home inside a Box; ${BOX_OFF}`],
+  ["apps/server/src/execution/upstash.ts", /BOX_HOME = "\/workspace\/home\/\.codeden"/, `the runner's home inside a Box; ${BOX_OFF}`],
+  ["apps/server/src/execution/upstash.ts", /\/node_modules\/codeden\/dist\/|install --no-audit --no-fund codeden@\$\{CODEDEN_VERSION\}|image: `codeden@\$\{CODEDEN_VERSION\}`/, `the package a Box installs to run the runner; ${BOX_OFF}`],
+  ["apps/server/src/execution/upstash.ts", /name: `codeden-\$\{spec\.recordId\}`/, `a Box's name; ${BOX_OFF}`],
+  ["apps/server/src/execution/sandboxes.ts", /name: `codeden-\$\{r\.id\}`/, `the name of a Box's sign-in request; ${BOX_OFF}`],
 ].map(allowedEntry);
-
-const BOX_OFF =
-  "upstream's Upstash Box backend, which CodeHarden neither offers nor starts (`apps/server/src/harden/sandboxes/wrapper.ts`, pinned by `apps/server/test/harden-box-off.test.ts`): nothing reaches these names. If Box is ever offered, they must read the fork's identity first (the package it installs, its home, its Box names)";
 
 /**
  * ALLOWED entries for code an open sync brings: `[arrives, files, text, reason]`, where `arrives`
@@ -240,20 +249,12 @@ const BOX_OFF =
  */
 // biome-ignore format: one entry per line, read as a table
 const ALLOWED_ON_ARRIVAL = [
-  // upstream 0.13: the Upstash Box backend
-  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/box-backups.ts", /"-c", script, "codeden",/, `the name a Box's shell gives its script; ${BOX_OFF}`],
-  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/box-login.ts", /^\s*"codeden",$/, `the name a Box's shell gives its script; ${BOX_OFF}`],
-  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/box-login.ts", /clientInfo: \{ name: "codeden", title: "CodeDen",/, `${WHY.hello}; ${BOX_OFF}`],
-  ["apps/server/src/execution/upstash.ts", ["apps/server/src/execution/box-backups.ts", "apps/server/src/execution/box-git.ts"], /\/workspace\/home\/\.codeden\/ws/, `the runner's home inside a Box; ${BOX_OFF}`],
-  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/upstash.ts", /BOX_HOME = "\/workspace\/home\/\.codeden"/, `the runner's home inside a Box; ${BOX_OFF}`],
-  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/upstash.ts", /\/node_modules\/codeden\/dist\/|install --no-audit --no-fund codeden@\$\{CODEDEN_VERSION\}|image: `codeden@\$\{CODEDEN_VERSION\}`/, `the package a Box installs to run the runner; ${BOX_OFF}`],
-  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/upstash.ts", /name: `codeden-\$\{spec\.recordId\}`/, `a Box's name; ${BOX_OFF}`],
-  ["apps/server/src/execution/upstash.ts", "apps/server/src/execution/sandboxes.ts", /name: `codeden-\$\{r\.id\}`/, `the name of a Box's sign-in request; ${BOX_OFF}`],
+  // none: upstream 0.13's entries moved into ALLOWED when that sync merged (#204)
 ].map(([arrives, ...row]) => ({ arrives, ...allowedEntry(row) }));
 
-/** The ALLOWED_ON_ARRIVAL entries whose sync is in the tree (read with `readFile`). */
-function arrivedAllowances(readFile) {
-  return ALLOWED_ON_ARRIVAL.filter((entry) => readFile(entry.arrives) !== null);
+/** The ALLOWED_ON_ARRIVAL entries (or `entries`) whose sync is in the tree (read with `readFile`). */
+function arrivedAllowances(readFile, entries = ALLOWED_ON_ARRIVAL) {
+  return entries.filter((entry) => readFile(entry.arrives) !== null);
 }
 
 /** An ALLOWED row as the scanner uses it; its pattern is applied to every match on a line. */
@@ -698,6 +699,16 @@ const CALL_SITES = [
   ["apps/server/src/services/sessions/worktree-cleanup.ts", "the automatic sweep keeps the worktree of a session whose pull request is open", holds("if (hardenKeepsWorktree(session)) return false;")],
   // --- the usage report's CSV export (docs/harden/UPSTREAM-DEVIATIONS.md); apps/server/test/harden-csv-formula.test.ts runs it
   ["apps/server/src/services/usage/report.ts", "the usage CSV export writes a text cell that starts like a spreadsheet formula as text (`hardenCsvCell`, harden/csv-formula.ts)", holds('import { hardenCsvCell } from "../../harden/csv-formula";'), holds(".map((v) => csvCell(hardenCsvCell(v)))")],
+  // --- upstream 0.13's code, guarded in that sync's merge (#204; docs/harden/UPSTREAM-DEVIATIONS.md)
+  ["apps/desktop/src/main/boot-page.ts", "the product's name in the desktop window's loading page (its title, its status label and its text)", productNameOnlyByConstant],
+  ["apps/server/src/services/voice/hints/dictation-hints.ts", "the text scanned for dictation hints is capped per message (`capDictationHintText`, services/harden/dictation-hints-cap.ts)", holds('import { capDictationHintText } from "../../harden/dictation-hints-cap";'), holds(".map(capDictationHintText)")],
+  ["apps/runner/src/workspace/recovery.ts", "ignored files count as disposable only as a whole known build folder (`hardenIgnoredOutputHazard`, apps/runner/src/harden/ignored-output.ts)", holds('import { hardenIgnoredOutputHazard } from "../harden/ignored-output";'), holds("return hardenIgnoredOutputHazard(ignored);")],
+  ["apps/server/src/services/sessions/launcher.ts", "a fork sandbox gets its sign-in the fork's way, not as a delegated credential (`hardenSignInDelivered`, harden/sandboxes/sign-in-delivered.ts)", holds('import { hardenSignInDelivered } from "../../harden/sandboxes/sign-in-delivered";'), holds("if (hardenSignInDelivered(this.deps.sandboxes, session)) return undefined;")],
+  ["apps/server/src/services/container.ts", "the factory's app preview stays off, and leaves the person's checkout alone, until turned on (harden/factory-preview.ts)", holds('import { hardenFactoryCheckout, hardenFactoryPreviews } from "../harden/factory-preview";'), holds("hardenFactoryPreviews("), holds("hardenFactoryCheckout(new Checkout(")],
+  ["apps/server/src/services/factory/ci-watch.ts", "with \"Require CI\" on, a pull request no CI applies to waits and is then stuck, never merged without checks (`hardenNoCiDecision`, harden/factory-ci.ts)", holds('import { hardenNoCiDecision } from "../../harden/factory-ci";'), holds("const harden = hardenNoCiDecision(expected, loop.tuning.requireCi, timeout);"), holds("if (harden) return harden;")],
+  ["apps/server/src/services/factory/legacy-ci.ts", "an item stuck because CI could never run stays stuck until the person retries it (`hardenKeepsStuckCi`, harden/factory-ci.ts)", holds('import { hardenKeepsStuckCi } from "../../harden/factory-ci";'), holds("if (hardenKeepsStuckCi()) return false;")],
+  ["apps/server/src/services/updates/cli-updates.ts", "an agent CLI's release is offered once 48 hours public, installed without install scripts when it declares none, and only by a command that names it (harden/cli-update-wait.ts)", holds('import { hardenAgedRelease, hardenCliPlan } from "../../harden/cli-update-wait";'), holds("return hardenAgedRelease(DEFAULT_REGISTRY, pkg, latest, fetcher);"), holds("({ command, error } = hardenCliPlan(command, error, latest));")],
+  ["packages/providers/src/antigravity/adapter.ts", "Antigravity doesn't start in a workspace with a repository's own agent config unless the person allowed it (`hardenCheckWorkspaceConfig`, harden/workspace-config.ts)", holds('import { hardenCheckWorkspaceConfig } from "../harden/workspace-config";'), holds("hardenCheckWorkspaceConfig(opts, this.displayName);")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];
@@ -712,23 +723,7 @@ const CALL_SITES = [
  */
 // biome-ignore format: one entry per line, read as a table
 const CALL_SITES_ON_ARRIVAL = [
-  // upstream 0.13: the desktop window's loading page
-  ["apps/desktop/src/main/boot-page.ts", "apps/desktop/src/main/boot-page.ts", "the product's name in the desktop window's loading page (its title, its status label and its text)", productNameOnlyByConstant],
-  // upstream 0.13: local dictation's hints
-  ["apps/server/src/services/voice/hints/dictation-hints.ts", "apps/server/src/services/voice/hints/dictation-hints.ts", "the text scanned for dictation hints is capped per message (`capDictationHintText`, services/harden/dictation-hints-cap.ts)", holds('import { capDictationHintText } from "../../harden/dictation-hints-cap";'), holds(".map(capDictationHintText)")],
-  // upstream 0.13: a worktree's recovery check reads ignored files under known build folders as disposable
-  ["apps/runner/src/workspace/recovery.ts", "apps/runner/src/workspace/recovery.ts", "ignored files count as disposable only as a whole known build folder (`hardenIgnoredOutputHazard`, apps/runner/src/harden/ignored-output.ts)", holds('import { hardenIgnoredOutputHazard } from "../harden/ignored-output";'), holds("return hardenIgnoredOutputHazard(ignored);")],
-  // upstream 0.13: sandboxes' delegated credentials
-  ["apps/server/src/execution/sandbox-links.ts", "apps/server/src/services/sessions/launcher.ts", "a fork sandbox gets its sign-in the fork's way, not as a delegated credential (`hardenSignInDelivered`, harden/sandboxes/sign-in-delivered.ts)", holds('import { hardenSignInDelivered } from "../../harden/sandboxes/sign-in-delivered";'), holds("if (hardenSignInDelivered(this.deps.sandboxes, session)) return undefined;")],
-  // upstream 0.13: the factory's app preview
-  ["apps/server/src/services/preview/preview.ts", "apps/server/src/services/container.ts", "the factory's app preview stays off, and leaves the person's checkout alone, until turned on (harden/factory-preview.ts)", holds('import { hardenFactoryCheckout, hardenFactoryPreviews } from "../harden/factory-preview";'), holds("hardenFactoryPreviews("), holds("hardenFactoryCheckout(new Checkout(")],
-  // upstream 0.13: the factory's CI policy
-  ["apps/server/src/services/factory/ci-watch.ts", "apps/server/src/services/factory/ci-watch.ts", "with \"Require CI\" on, a pull request no CI applies to waits and is then stuck, never merged without checks (`hardenNoCiDecision`, harden/factory-ci.ts)", holds('import { hardenNoCiDecision } from "../../harden/factory-ci";'), holds("const harden = hardenNoCiDecision(expected, loop.tuning.requireCi, timeout);"), holds("if (harden) return harden;")],
-  ["apps/server/src/services/factory/legacy-ci.ts", "apps/server/src/services/factory/legacy-ci.ts", "an item stuck because CI could never run stays stuck until the person retries it (`hardenKeepsStuckCi`, harden/factory-ci.ts)", holds('import { hardenKeepsStuckCi } from "../../harden/factory-ci";'), holds("if (hardenKeepsStuckCi()) return false;")],
-  // upstream 0.13: updates of the agent CLIs
-  ["apps/server/src/services/updates/cli-updates.ts", "apps/server/src/services/updates/cli-updates.ts", "an agent CLI's release is offered once 48 hours public, installed without install scripts when it declares none, and only by a command that names it (harden/cli-update-wait.ts)", holds('import { hardenAgedRelease, hardenCliPlan } from "../../harden/cli-update-wait";'), holds("return hardenAgedRelease(DEFAULT_REGISTRY, pkg, latest, fetcher);"), holds("({ command, error } = hardenCliPlan(command, error, latest));")],
-  // upstream 0.13: Antigravity CLI
-  ["packages/providers/src/antigravity/adapter.ts", "packages/providers/src/antigravity/adapter.ts", "Antigravity doesn't start in a workspace with a repository's own agent config unless the person allowed it (`hardenCheckWorkspaceConfig`, harden/workspace-config.ts)", holds('import { hardenCheckWorkspaceConfig } from "../harden/workspace-config";'), holds("hardenCheckWorkspaceConfig(opts, this.displayName);")],
+  // none: upstream 0.13's rows moved into CALL_SITES when that sync merged (#204)
 ];
 
 /** The CALL_SITES_ON_ARRIVAL problems in a tree, read with `readFile`; rows not yet arrived are skipped. */
@@ -1129,13 +1124,16 @@ describe("the fork's call sites are still there", () => {
   });
 
   it("checks a call site that comes with a sync only once that sync is there", () => {
-    const row = (file) =>
-      CALL_SITES_ON_ARRIVAL.find(([, path]) => path === file) ??
-      expect.unreachable(`no CALL_SITES_ON_ARRIVAL row for ${file}`);
+    // Rows shaped like CALL_SITES_ON_ARRIVAL's (these two were upstream 0.13's, #204).
     const tree = (files) => (file) => files[file] ?? null;
 
     // In a file the sync adds: nothing to check until it is there, then the fork's change.
-    const boot = row("apps/desktop/src/main/boot-page.ts");
+    const boot = [
+      "apps/desktop/src/main/boot-page.ts",
+      "apps/desktop/src/main/boot-page.ts",
+      "the product's name in the desktop window's loading page",
+      productNameOnlyByConstant,
+    ];
     const upstreams = [
       "export function bootPage(dark: boolean): string {",
       "  return `<title>CodeDen</title><p>Starting CodeDen…</p>`;",
@@ -1154,7 +1152,16 @@ describe("the fork's call sites are still there", () => {
     expect(arrivalProblems([boot], tree({ [boot[0]]: forks }))).toEqual([]);
 
     // In a file `harden` already has: unchecked until another file of the sync arrives.
-    const container = row("apps/server/src/services/container.ts");
+    const container = [
+      "apps/server/src/services/preview/preview.ts",
+      "apps/server/src/services/container.ts",
+      "the factory's app preview stays off until turned on",
+      holds(
+        'import { hardenFactoryCheckout, hardenFactoryPreviews } from "../harden/factory-preview";',
+      ),
+      holds("hardenFactoryPreviews("),
+      holds("hardenFactoryCheckout(new Checkout("),
+    ];
     const today = "const previews = null;";
     expect(arrivalProblems([container], tree({ [container[1]]: today }))).toEqual([]);
     const unguarded = "const previews = new FactoryPreviews(projects, new Checkout(home, exec));";
@@ -1173,17 +1180,26 @@ describe("the fork's call sites are still there", () => {
   });
 
   it("counts an allowance for code a sync brings as stale only once that sync is there", () => {
-    const [box] = ALLOWED_ON_ARRIVAL;
+    // An entry shaped like ALLOWED_ON_ARRIVAL's (this one was upstream 0.13's, #204).
+    const box = {
+      arrives: "apps/server/src/execution/upstash.ts",
+      ...allowedEntry([
+        "apps/server/src/execution/box-backups.ts",
+        /"-c", script, "codeden",/,
+        `the name a Box's shell gives its script; ${BOX_OFF}`,
+      ]),
+    };
     const used = new Set();
     // Before the sync its code isn't there: it isn't among the entries that can be stale.
-    expect(arrivedAllowances(() => null)).toEqual([]);
-    expect(arrivedAllowances(() => "")).toEqual(ALLOWED_ON_ARRIVAL);
+    expect(arrivedAllowances(() => null, [box])).toEqual([]);
+    expect(arrivedAllowances(() => "", [box])).toEqual([box]);
     // Once its code is there, it exempts its text, and an unused one is stale.
     const line = '      argv: ["bash", "-c", script, "codeden", ...args],';
     expect(scan(box.file, line, used, [box])).toEqual([]);
     expect(staleEntries([box], used)).toEqual([]);
     expect(staleEntries([box], new Set())).toHaveLength(1);
-    expect(rulesHit(box.file, line)).not.toEqual([]);
+    // Without an allowance the line is a hit.
+    expect(scan(box.file, line, new Set(), [])).not.toEqual([]);
   });
 
   it("fails when a call site loses the fork's symbol or the file is gone", () => {
