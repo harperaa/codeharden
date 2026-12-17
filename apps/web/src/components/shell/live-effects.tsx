@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import { useClient } from "@/lib/api";
+import { badgeCount } from "@/lib/attention/badge-count";
 import { attentionTarget, isBlockingKind } from "@/lib/attention/blocking";
 import {
   createUpdateGrouper,
@@ -34,10 +35,12 @@ export function LiveEffects() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data } = useSnapshot();
-  const openCount = data?.inbox.filter((i) => i.status === "open").length ?? 0;
+  const openCount = badgeCount(data);
   const grouper = useMemo(() => createUpdateGrouper(), []);
 
-  useEffect(() => platform.setBadge(openCount), [openCount]);
+  useEffect(() => {
+    if (openCount !== null) platform.setBadge(openCount);
+  }, [openCount]);
   // After the badge, so a flashing title is redrawn on top of it.
   useAttention();
 
