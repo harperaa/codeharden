@@ -114,6 +114,18 @@ const REMOVED = [
       /\bchoosing a reviewer per class is a later phase\b/i,
     ],
   },
+  {
+    id: "verification-audit-never-reused",
+    what: "verification never reusing an audit result, so the review was the only result kept between runs",
+    replacedBy:
+      'audit reuse: a stored audit failure with the same dependency files and command, under 24 hours old, fails `security` sooner while the head\'s own audit runs (`audit.recorded`; docs/codeharden-verification-mode.md, "Reruns: what a new run reuses")',
+    phrases: [
+      /\bonly the review is reused\b/i,
+      /\bthe audit is never reused\b/i,
+      /\bonly result that crosses heads is the review\b/i,
+      /\baudit reuse (?:is|comes) (?:a )?later\b/i,
+    ],
+  },
 ];
 
 /**

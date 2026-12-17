@@ -9,6 +9,7 @@ import {
   type VerificationLocalJobResult,
   type VerificationReviewSubmission,
 } from "@codeden/contracts";
+import type { DependencyBlob } from "../../src/harden/verification/audit-head";
 import type { HeadChecks } from "../../src/harden/verification/ci";
 import type { HeadWorkflowRun } from "../../src/harden/verification/ci-rerun";
 import type {
@@ -115,6 +116,12 @@ export function createVerificationEnv() {
     /** Heads the audit ran on, and why it was skipped when set. */
     audits: [] as string[],
     auditSkip: null as string | null,
+    /** What the audit answers when it runs. */
+    auditResult: { ok: true, detail: "clean" } as { ok: boolean; detail: string },
+    /** While set, the audit waits for it before it answers. */
+    auditHold: null as Promise<void> | null,
+    /** The dependency files' blobs by head (audit reuse); a head not listed: unknown. */
+    dependencyBlobs: new Map<string, DependencyBlob[]>(),
     /** Local test jobs asked for (phase 4b), in order. */
     localJobs: [] as LocalJobSpec[],
     /** Answers the local test jobs give, one per job, in order; then a pass. */
@@ -227,8 +234,10 @@ export function createVerificationEnv() {
     areas: () => ({ globs: [], topics: state.topics }),
     auditHead: async (_command, _projectId, sha) => {
       state.audits.push(sha);
-      return state.auditSkip ? { skipped: state.auditSkip } : { ok: true, detail: "clean" };
+      if (state.auditHold) await state.auditHold;
+      return state.auditSkip ? { skipped: state.auditSkip } : { ...state.auditResult };
     },
+    dependencyBlobs: async (_projectId, sha) => state.dependencyBlobs.get(sha) ?? null,
     localTests: async (spec) => {
       state.localJobs.push(spec);
       const next = state.localAnswers.shift();

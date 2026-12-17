@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Exec, ExecResult } from "../../services/exec";
+import { clashGroup } from "../../services/factory/fast-merge";
 
 const GIT_TIMEOUT_MS = 120_000;
 const FULL_SHA = /^[0-9a-f]{40}$/;
@@ -11,6 +12,46 @@ function why(step: string, res: ExecResult): string {
   if (res.code === null) return `${step} timed out or couldn't run`;
   const line = res.stderr.trim().split("\n")[0]?.slice(0, 200);
   return `${step} failed (${res.code})${line ? `: ${line}` : ""}`;
+}
+
+/** Most bytes of `git ls-tree` read for the dependency files; a longer listing is unknown. */
+const LS_TREE_MAX = 64 * 1024 * 1024;
+
+/** A dependency file at a head and its blob id (audit reuse's input, phase 4b). */
+export interface DependencyBlob {
+  path: string;
+  blob: string;
+}
+
+/**
+ * The head's files of the `dependencies` clash group (lockfiles, manifests, install settings) and
+ * their blob ids, read with `git ls-tree` from the repository on this computer. Null when the
+ * commit isn't here (nothing is fetched for this: the audit fetches it) or the listing can't be
+ * read whole, so the key is unknown and nothing is reused.
+ */
+export async function dependencyBlobs(
+  exec: Exec,
+  repoPath: string,
+  sha: string,
+): Promise<DependencyBlob[] | null> {
+  if (!FULL_SHA.test(sha)) return null;
+  const res = await exec("git", ["ls-tree", "-r", "-z", "--full-tree", sha], {
+    cwd: repoPath,
+    timeoutMs: GIT_TIMEOUT_MS,
+    maxOutput: LS_TREE_MAX,
+  });
+  if (res.code !== 0 || res.stdout.length >= LS_TREE_MAX) return null;
+  const out: DependencyBlob[] = [];
+  for (const entry of res.stdout.split("\0")) {
+    // `<mode> <type> <object>\t<path>`; links and submodules aren't dependency files.
+    const tab = entry.indexOf("\t");
+    if (tab < 0) continue;
+    const [, type, blob] = entry.slice(0, tab).split(" ");
+    const path = entry.slice(tab + 1);
+    if (type !== "blob" || !blob || clashGroup(path) !== "dependencies") continue;
+    out.push({ path, blob });
+  }
+  return out.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
 }
 
 /**

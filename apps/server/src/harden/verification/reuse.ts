@@ -14,7 +14,8 @@ import { CHECK_VERSION } from "./recorder";
  * rule", and "Reuse can make a result red sooner; it never makes it green"). Pure: the driver
  * reads the stored reviews and asks GitHub whether one head descends from another, then asks here.
  *
- * Only our own reviewer's verdict is ever reused. Stage 0, CI, the audit and outside tools'
+ * Of the review, only our own reviewer's verdict is ever reused (a stored audit failure is the
+ * other result a run may start from: `audit-reuse.ts`). Stage 0, CI, the audit and outside tools'
  * alerts are judged on every head in every run, so the final head always gets the full run of
  * everything else, and a high or critical alert still fails `security` whatever was reused.
  */

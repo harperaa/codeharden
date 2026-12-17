@@ -3,7 +3,10 @@ import {
   DEFAULT_VERIFICATION_CI_CAUSE_NAMES,
   GetVerificationInput,
   MergeCheckName,
+  VERIFICATION_AUDIT_DETAIL_MAX,
+  VERIFICATION_AUDIT_REUSE_MS,
   VERIFICATION_MAX_DELTA_CHAIN,
+  VerificationAudit,
   VerificationCheckName,
   VerificationCheckResult,
   VerificationEscape,
@@ -84,6 +87,18 @@ const storedReview: VerificationReview = {
     lessons: [],
   },
   reviewer: { provider: "codex", model: null, effort: null },
+  at,
+};
+
+const storedAudit: VerificationAudit = {
+  id: "au-1",
+  projectId: "p1",
+  runId: "run-1",
+  prNumber: 12,
+  headSha: sha,
+  inputKey: "ak-1",
+  ok: false,
+  detail: "1 high severity vulnerability",
   at,
 };
 
@@ -454,11 +469,24 @@ describe("verification records", () => {
       ["run.finished", { ...preflight, state: "failed", finishedAt: at }],
       ["review.recorded", storedReview],
       ["review.recorded", { ...storedReview, scope: "delta", deltaFrom: "b".repeat(40), chain: 2 }],
+      ["audit.recorded", storedAudit],
+      ["audit.recorded", { ...storedAudit, ok: true, detail: "`pnpm audit` passed" }],
     ];
     payloads.forEach(([kind, payload], i) => {
       const record = { seq: i + 1, at, projectId: "p1", kind, payload };
       expect(roundTrip(VerificationRecord, record)).toEqual(record);
     });
+  });
+
+  it("refuses a stored audit without an input key or with an over-long detail", () => {
+    expect(() => VerificationAudit.parse({ ...storedAudit, inputKey: "" })).toThrow();
+    expect(() =>
+      VerificationAudit.parse({
+        ...storedAudit,
+        detail: "x".repeat(VERIFICATION_AUDIT_DETAIL_MAX + 1),
+      }),
+    ).toThrow();
+    expect(VERIFICATION_AUDIT_REUSE_MS).toBe(24 * 60 * 60 * 1000);
   });
 
   it("keeps a stored review's scope, the head it extends and its chain consistent", () => {

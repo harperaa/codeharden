@@ -2,11 +2,13 @@ import { z } from "zod";
 import { Id, ProviderId, Timestamp } from "./common";
 import { FactoryItemStage, MergeCheckName, MergeCheckState, ReviewVerdict } from "./factory-api";
 import { LESSON_MAX } from "./factory-lessons";
+import { VerificationAudit } from "./harden-verification-audit";
 import { VerificationCause } from "./harden-verification-cause";
 import { VerificationProcessEvent } from "./harden-verification-process";
 import { VerificationProposal } from "./harden-verification-proposal";
 import { VerificationGlobalLesson, VerificationSharedDelivery } from "./harden-verification-shared";
 
+export * from "./harden-verification-audit";
 export * from "./harden-verification-cause";
 export * from "./harden-verification-process";
 export * from "./harden-verification-proposal";
@@ -611,6 +613,8 @@ export const VerificationRecord = z
     record("proposal.recorded", VerificationProposal),
     record("proposal.changed", VerificationProposal),
     record("review.recorded", VerificationReview),
+    // Phase 4b: an audit's result on a head, with its input key, for audit reuse.
+    record("audit.recorded", VerificationAudit),
     // Phase 6: a global lesson is filed under its source project; a delivery under the project
     // whose PM got it.
     record("global_lesson.recorded", VerificationGlobalLesson),
