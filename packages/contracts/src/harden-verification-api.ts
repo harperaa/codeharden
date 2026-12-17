@@ -15,9 +15,11 @@ import { VerificationLocalTestsInput } from "./harden-verification-local";
 import {
   emptyVerificationOutside,
   emptyVerificationWaiting,
+  VERIFICATION_MERGE_ORDER_MAX,
   VerificationCaughtBefore,
   VerificationCiDocsOnly,
   VerificationClassRow,
+  VerificationMergeOrderEntry,
   VerificationOriginRow,
   VerificationOutsideView,
   VerificationProcessRow,
@@ -441,6 +443,11 @@ export const VerificationProjectView = z.object({
   outside: VerificationOutsideView.default(emptyVerificationOutside),
   /** Factory items whose pull request has no known head, so no run (§3.3). */
   factoryWithoutHead: z.int().nonnegative().default(0),
+  /**
+   * The project's open pull requests verified on their current head, in the order that avoids
+   * predicted clashes (phase 4b, §3.1 "Merge order"). Advice only: nothing merges by itself.
+   */
+  mergeOrder: z.array(VerificationMergeOrderEntry).max(VERIFICATION_MERGE_ORDER_MAX).default([]),
 });
 export type VerificationProjectView = z.infer<typeof VerificationProjectView>;
 

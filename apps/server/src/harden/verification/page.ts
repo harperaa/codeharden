@@ -30,6 +30,7 @@ import {
   processOf,
   waitingOf,
 } from "./measures-process";
+import { mergeOrder, type VerifiedPr } from "./merge-order";
 import type { PrRun, VerificationRecordDb } from "./record-db";
 
 /**
@@ -52,6 +53,8 @@ export interface PageProject {
   seenTools?: readonly string[];
   /** Factory items whose pull request has no known head (the intake's state). */
   factoryWithoutHead?: number;
+  /** Open pull requests verified on their current head, with their files (the merge order). */
+  verified?: readonly VerifiedPr[];
 }
 
 /** What the page reads beside the measure rows (phase 3b). */
@@ -255,6 +258,7 @@ export function buildPage(input: PageInput): VerificationPage {
       origins: originsOf(rows, w),
       outside: outsideOf(of(extra.findings, one), p.confirmedTools ?? [], p.seenTools ?? [], w),
       factoryWithoutHead: p.factoryWithoutHead ?? 0,
+      mergeOrder: mergeOrder(p.verified ?? []),
     };
   });
   const allProcess = of(extra.process, ids);

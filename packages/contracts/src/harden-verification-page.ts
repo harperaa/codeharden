@@ -144,6 +144,47 @@ export const emptyVerificationOutside = (): VerificationOutsideView => ({
   possiblyAddressed: [],
 });
 
+/**
+ * Kinds of files where two changes Git merges cleanly can still break each other (the factory's
+ * clash groups, `clashGroup` in `services/factory/fast-merge.ts`).
+ */
+export const VerificationClashGroup = z.enum(["dependencies", "migrations"]);
+export type VerificationClashGroup = z.infer<typeof VerificationClashGroup>;
+
+/** Most verified pull requests the merge order lists per project. */
+export const VERIFICATION_MERGE_ORDER_MAX = 100;
+
+/** Longest file path a merge order entry names; a longer shared path is shared but not named. */
+export const VERIFICATION_MERGE_ORDER_PATH_MAX = 1000;
+
+/**
+ * One verified pull request in the project's merge order (phase 4b, §3.1 "Merge order"): advice
+ * for the person merging, never a merge. Only a pull request whose latest run passed on its
+ * current head is listed. Those that share nothing with another come first; those that change
+ * the same file or share a clash group are listed one after the other, the older first.
+ */
+export const VerificationMergeOrderEntry = z.object({
+  prNumber: z.int().positive(),
+  /** The head its passing run verified. */
+  headSha: z.string().min(1),
+  /** The earlier pull requests in the order it shares something with (a file or a clash group). */
+  after: z
+    .array(
+      z.object({
+        prNumber: z.int().positive(),
+        /** Files both change, at most 5. */
+        files: z.array(z.string().min(1).max(VERIFICATION_MERGE_ORDER_PATH_MAX)).max(5),
+        clashGroup: VerificationClashGroup.nullable(),
+      }),
+    )
+    .max(20),
+  /** "merge #a first; #b will then need bringing up to date"; null when it shares nothing. */
+  advice: z.string().max(VERIFICATION_TEXT_MAX).nullable(),
+  /** Its files weren't read yet, so what it shares isn't known: listed last. */
+  filesUnknown: z.boolean(),
+});
+export type VerificationMergeOrderEntry = z.infer<typeof VerificationMergeOrderEntry>;
+
 /** A person's decision on a fix-forward candidate (`POST …/escapes/:id/decide`, this computer only). */
 export const VerificationEscapeDecision = z.strictObject({
   decision: z.enum(["confirm", "dismiss"]),

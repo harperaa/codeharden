@@ -1,6 +1,7 @@
 import type {
   VerificationCaughtBefore,
   VerificationCiDocsOnly,
+  VerificationMergeOrderEntry,
   VerificationOriginRow,
   VerificationPage,
   VerificationProjectView,
@@ -84,6 +85,45 @@ function DocsFigure({ c, w }: { c: VerificationCiDocsOnly; w: string }) {
       value={pct(c.rate)}
       hint={`Heads whose push changed documentation only, of the heads CI ran on, ${w} (${c.docsOnlyWithCi} of ${c.headsWithCi}; ${dur(c.ciMs || null)} of CI)`}
     />
+  );
+}
+
+/** How one entry of the merge order reads beside its number. */
+export function mergeOrderNote(
+  e: VerificationMergeOrderEntry,
+  order: readonly VerificationMergeOrderEntry[],
+): string {
+  if (e.filesUnknown) return "files not read yet";
+  if (e.advice) return e.advice;
+  const before = order.filter((x) => x.after.some((a) => a.prNumber === e.prNumber));
+  return before.length === 0
+    ? "any time"
+    : `before ${before.map((x) => `#${x.prNumber}`).join(", ")}`;
+}
+
+/**
+ * The verified pull requests in the order that avoids predicted clashes (phase 4b): advice for
+ * the person merging; nothing merges by itself.
+ */
+function MergeOrderRow({ order }: { order: VerificationMergeOrderEntry[] }) {
+  return (
+    <Row label="Merge order">
+      <ol className="list-decimal space-y-0.5 pl-5" data-testid="verification-merge-order">
+        {order.map((e) => (
+          <li key={e.prNumber}>
+            #{e.prNumber}
+            <span className="text-muted-foreground">
+              {" "}
+              at {e.headSha.slice(0, 7)}: {mergeOrderNote(e, order)}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <div className="text-muted-foreground">
+        Verified pull requests, those that share nothing first. Advice only: nothing merges by
+        itself.
+      </div>
+    </Row>
   );
 }
 
@@ -200,6 +240,7 @@ export function ProjectRows3b({ view, days }: { view: VerificationProjectView; d
           )}
         </div>
       </Row>
+      {view.mergeOrder.length > 0 && <MergeOrderRow order={view.mergeOrder} />}
       {view.escapeCandidates.length > 0 && (
         <Row label="Fix-forward">
           <ul className="space-y-1" data-testid="verification-candidates">

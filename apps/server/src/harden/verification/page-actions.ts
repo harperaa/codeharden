@@ -15,6 +15,7 @@ import { isTrustedAuthor, trustedLogins } from "../../services/factory/trust";
 import { intakeFigures } from "./intake";
 import { emptyIntakeState, withoutHead } from "./intake-state";
 import { latestEscapes, type MeasureRows } from "./measures";
+import type { VerifiedPr } from "./merge-order";
 import { seenToolsCached } from "./outside-tools";
 import { buildPage, emptyExtra, pageExtra, pageRows } from "./page";
 import type { VerificationPorts } from "./ports";
@@ -44,6 +45,8 @@ export interface PageCtx {
    * then lands in nothing, never in the replacement record.
    */
   live(): boolean;
+  /** Open pull requests verified on their current head, with their files (the merge order). */
+  verified?(projectId: string): VerifiedPr[];
 }
 
 /** Whether a `regression` issue's escape against this pull request is in the record already. */
@@ -118,6 +121,7 @@ export function pageOf(ctx: PageCtx, days: VerificationPageDays): VerificationPa
       confirmedTools: ctx.settings.project(p.id).outsideReviewers.names,
       seenTools: seenToolsCached(ports, p.id),
       factoryWithoutHead: withoutHead(intake.state, p.id),
+      verified: usable ? (ctx.verified?.(p.id) ?? []) : [],
     })),
   });
 }

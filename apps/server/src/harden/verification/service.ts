@@ -33,6 +33,7 @@ import { qualifies } from "./rules";
 import { RunEnd } from "./run-end";
 import { VerificationSettingsStore } from "./settings";
 import { StatusOutbox } from "./status-outbox";
+import { VerifiedFiles } from "./verified-files";
 
 const FACTORY_MODES = new Set(["software_factory", "dark_factory"]);
 /**
@@ -64,6 +65,8 @@ export class VerificationService {
   private readonly outside: OutsideReview;
   /** Verified pull requests kept mergeable after each merge (phase 4b). */
   readonly keeper: MergeKeeper;
+  /** Verified heads' files, for the merge order (phase 4b). */
+  private readonly verifiedFiles: VerifiedFiles;
   private readonly active = new Map<string, ActiveRun>();
   /** Pull requests looked at for the mode, by `<project>:<number>`: the head, and why not. */
   private readonly considered = new Map<
@@ -129,6 +132,7 @@ export class VerificationService {
       recorder: this.recorder,
       modeActive: (id) => this.modeActive(id),
     }));
+    this.verifiedFiles = new VerifiedFiles(ports, () => this.db);
   }
 
   private project(projectId: string): Project | null {
@@ -237,6 +241,7 @@ export class VerificationService {
       // The new record has no candidates: the merges are read again for it.
       this.fixForwardLooked.clear();
       this.keeper.clear();
+      this.verifiedFiles.clear();
       for (const a of runs) {
         a.ended = true;
         if (a.reviewer) await this.ports.sessions.stop(a.reviewer.sessionId).catch(() => undefined);
@@ -267,6 +272,8 @@ export class VerificationService {
     await this.status.retry();
     await Promise.all([...this.active.values()].map((a) => this.driver.step(a)));
     if (this.resetting === null) await this.keeper.tick();
+    // The merge order's files: each verified head's, read once (phase 4b).
+    if (this.resetting === null) await this.verifiedFiles.fill();
     await this.regressions();
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
@@ -460,6 +467,7 @@ export class VerificationService {
       settings: this.settings,
       modeActive: (id) => this.modeActive(id),
       live: () => this.generation === generation && this.resetting === null,
+      verified: (id) => this.verifiedFiles.verified(id),
     };
   }
 
