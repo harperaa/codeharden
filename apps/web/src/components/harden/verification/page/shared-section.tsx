@@ -41,7 +41,7 @@ function Candidate({ c }: { c: VerificationShareCandidate }) {
   const [text, setText] = useState(c.text ?? "");
   const why =
     c.basis === "reduces"
-      ? `reduces ${words(c.cause)} in `
+      ? `${words(c.cause)} in `
       : `${words(c.cause)} recurs in ${c.projects.length} projects, from `;
   return (
     <li className="space-y-1" data-testid="shared-candidate">
