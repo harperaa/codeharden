@@ -44,6 +44,7 @@ import {
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
+import { remoteEnv } from "../../execution/limits";
 import type { SettingsStore } from "../../settings-store";
 import { badRequest, conflict, errorMessage, notFound } from "../errors";
 import type { Exec } from "../exec";
@@ -55,6 +56,7 @@ import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { flagAllowList, isAllowListNotice } from "./allow-lists";
 import { ProviderAvailability, type ProviderRunnable } from "./availability";
+import { budgetPaused, resetBudget } from "./budget-reset";
 import { SessionArchiver } from "./cleanup";
 import type { FactoryContext } from "./context";
 import { assertCanEnter, haltProject } from "./controls";
@@ -67,6 +69,7 @@ import type { FactoryGithub } from "./github-port";
 import { holdIssue, releaseIssue } from "./hold";
 import { itemCosts } from "./item-cost";
 import { allowLargeChange } from "./large-change";
+import { pendingCiRecheck, settleLegacyCiNotices } from "./legacy-ci";
 import { forgetLesson, keepLessons } from "./lessons";
 import { runTick } from "./loop";
 import { MainCiReads } from "./main-ci";
@@ -123,12 +126,15 @@ export interface FactoryServiceDeps {
   notify: (draft: NoticeDraft, wake?: boolean) => void;
   settings: SettingsStore;
   exec: Exec;
+  placement?: import("./sessions").FactorySessionsDeps["placement"];
+  runnerAudit?: import("./runner-audit").RunnerAudit;
   github: FactoryGithub;
   /** The utility model, for the "Identify type" step (keywords decide without it). */
   complete?: (job: string, system: string, prompt: string) => Promise<string | null>;
   /** The session archive path (`WorktreeCleanup.archive`): hides it and removes its worktree. */
   archiveSession: (sessionId: string) => Promise<unknown>;
   options?: FactoryOptions;
+  onMerged?: (projectId: string) => void;
   log?: (message: string) => void;
 }
 
@@ -172,6 +178,19 @@ export class FactoryService {
       store: this.data,
       github: deps.github,
       sessions: new FactorySessions({
+        placement: deps.placement,
+        remoteReady: (id, projectId) => {
+          const required = deps.settings.get().worktrees.remoteOnly;
+          const backend =
+            required === "off"
+              ? projectId
+                ? deps.projects.get(projectId).execution?.backend
+                : "local"
+              : required;
+          if (!backend || backend === "local") return undefined;
+          const capabilities = deps.runner.providers().find((p) => p.id === id)?.capabilities;
+          return !!capabilities?.credentialFree || !!remoteEnv(id, capabilities);
+        },
         sessions: deps.sessions,
         repo: deps.repo,
         runner: deps.runner,
@@ -182,6 +201,7 @@ export class FactoryService {
           backoffs: new ProviderBackoffStore(deps.db),
           log: deps.log,
         }),
+        disabled: () => deps.settings.get().providers.disabled,
         log: deps.log,
       }),
       projects: deps.projects,
@@ -191,6 +211,7 @@ export class FactoryService {
       notify: deps.notify,
       settings: deps.settings,
       exec: deps.exec,
+      runnerAudit: deps.runnerAudit,
       complete: deps.complete ?? (async () => null),
       archiveSessions: (ids) => this.archiver.push(ids),
       slots: new SlotBoard(),
@@ -200,12 +221,18 @@ export class FactoryService {
       settle: () => wait(deps.options?.settleMs ?? 2_000),
       setKillSwitch: (projectId, on) => this.writeKillSwitch(projectId, on),
       now: deps.options?.now ?? (() => new Date()),
+      recheckSoon: (id) => this.soon(id),
+      onMerged: (id) => {
+        this.soon(id);
+        deps.onMerged?.(id);
+      },
       ciGraceMs: deps.options?.ciGraceMs ?? 10 * 60_000,
       log: deps.log,
     };
   }
 
   start(): void {
+    settleLegacyCiNotices(this.ctx);
     this.unsubscribe ??= this.deps.store.subscribe((events) => this.onEvents(events));
     if (this.deps.options?.autoTick === false) return;
     const every = this.deps.options?.tickMs ?? 30_000;
@@ -482,6 +509,27 @@ export class FactoryService {
     return next;
   }
 
+  /**
+   * **Reset budget**, the user's own (no agent tool): today's spend so far stops counting toward
+   * today's daily budget (`budget-reset.ts`); Usage and the digest still report the whole day. A
+   * loop paused for the daily budget runs again. Runs after the ticks already queued, like
+   * `resume`, so a tick in flight never undoes it.
+   */
+  async resetBudget(projectId: string): Promise<FactoryLoop> {
+    const { loop, lifted } = await this.serialize(projectId, "reset budget", () => {
+      const project = this.deps.projects.get(projectId);
+      const current = this.data.loopOrNew(projectId, this.ctx.now());
+      const next = this.data.saveLoop(resetBudget(this.ctx, project, current));
+      return { loop: next, lifted: budgetPaused(current) };
+    });
+    const paused = this.deps.inbox.find(`inbox:factory-paused:${projectId}`);
+    if (lifted && paused?.status === "open") {
+      this.deps.inbox.close(paused, "resolved", { note: "budget reset" });
+    }
+    this.soon(projectId);
+    return loop;
+  }
+
   /** The loop for the PM's status digest; null outside the factory modes. */
   loopSummary(
     projectId: string,
@@ -507,7 +555,7 @@ export class FactoryService {
   async itemResponse(projectId: string, item: FactoryItem): Promise<FactoryItemResponse> {
     const limits = this.deps.projects.get(projectId).factoryLimits;
     const costs = await itemCosts(this.ctx, projectId, limits, [item]);
-    return { item, cost: costs.get(item.id) ?? null };
+    return { item: pendingCiRecheck(item), cost: costs.get(item.id) ?? null };
   }
 
   /**
@@ -747,8 +795,8 @@ export class FactoryService {
   }
 
   /**
-   * Whether new work can start on `provider` now and, if not, why and what fixes it ("Gemini
-   * CLI is too old (0.36.0, needs 0.68.0+): run `npm install -g @google/gemini-cli@latest`"):
+   * Whether new work can start on `provider` now and, if not, why and what fixes it ("Antigravity
+   * CLI is too old (1.5.20, needs 1.5.30+): run `agy update`"):
    * not offered by the runner, not installed, too old to run, signed out, at its usage limit or
    * backed off after a provider failure (§10.1, Provider availability).
    */

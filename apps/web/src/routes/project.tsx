@@ -8,13 +8,14 @@ import {
   FolderGit2,
   GitBranch,
   MessageSquarePlus,
+  MonitorPlay,
 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { AutomationsPanel } from "@/components/automations/automations-panel";
 import { SectionLabel } from "@/components/common/bits";
-import { AutonomyModeButton } from "@/components/factory/autonomy-dialog";
-import { OpenFactoryViewButton } from "@/components/factory/factory-actions";
+import { IconAction } from "@/components/common/icon-action";
 import { FactoryPanel } from "@/components/factory/factory-panel";
+import { ProjectMode } from "@/components/factory/project-mode";
 import { ProjectGithub } from "@/components/github/project-github";
 import { DevPreviewProjectSettings } from "@/components/harden/dev-preview/project-settings";
 import { SecureFoundationStatus } from "@/components/harden/secure-foundation/status";
@@ -41,7 +42,7 @@ const TAB_LABELS: Record<ProjectTab, string> = {
 
 type ProjectSearch = { tab?: ProjectTab; archived?: boolean };
 
-/** Project home: Now / Next, factory panel, sessions and automations, and GitHub (§8.4, §9). */
+/** Project home: factory panel, Now / Next, sessions and automations, and GitHub (§8.4, §9). */
 export function ProjectPage({
   projectId,
   tab,
@@ -100,27 +101,36 @@ export function ProjectPage({
                 <FolderGit2 className="size-3" /> Local folder
               </span>
             )}
-            <AutonomyModeButton project={project} />
           </span>
         }
         actions={
           <>
-            {factory && <OpenFactoryViewButton projectId={projectId} />}
-            <Button size="sm" variant="ghost" asChild>
+            {factory && (
+              <IconAction label="Factory view" hint="Factory view: watch the factory live" asChild>
+                <Link to="/projects/$projectId/factory/view" params={{ projectId }}>
+                  <MonitorPlay />
+                </Link>
+              </IconAction>
+            )}
+            <IconAction
+              label="Memory"
+              hint="Memory: the instruction files agents read here"
+              asChild
+            >
               <Link to="/projects/$projectId/memory" params={{ projectId }}>
-                <Brain /> Memory
+                <Brain />
               </Link>
-            </Button>
-            <Button size="sm" variant="ghost" asChild>
+            </IconAction>
+            <IconAction label="Vision" hint="Vision: where this project is headed" asChild>
               <Link to="/projects/$projectId/vision" params={{ projectId }}>
-                <FileText /> Vision
+                <FileText />
               </Link>
-            </Button>
-            <Button size="sm" variant="outline" asChild>
+            </IconAction>
+            <IconAction label="Talk to the PM" asChild>
               <Link to="/projects/$projectId/pm" params={{ projectId }}>
-                <Bot /> Talk to the PM
+                <Bot />
               </Link>
-            </Button>
+            </IconAction>
             <Button size="sm" asChild>
               <Link to="/projects/$projectId/new" params={{ projectId }}>
                 <MessageSquarePlus /> New session
@@ -149,8 +159,9 @@ export function ProjectPage({
           </button>
         ))}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+      <div key={tab} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
         <div className="mx-auto w-full max-w-6xl space-y-8 px-6 py-6">
+          {tab !== "github" && <ProjectMode key={project.id} project={project} />}
           {tab === "github" ? (
             <ProjectGithub project={project} />
           ) : tab === "settings" ? (
@@ -162,8 +173,8 @@ export function ProjectPage({
           ) : (
             <>
               <SecureFoundationStatus projectId={projectId} />
-              <NowNext work={work} projectId={projectId} titleOf={titleOf} />
               {factory && <FactoryPanel project={project} />}
+              <NowNext work={work} projectId={projectId} titleOf={titleOf} />
               <ProjectSpendCard projectId={projectId} />
               <section ref={sessionsRef} className="scroll-mt-6" aria-label="Sessions">
                 <div className="mb-2 flex items-center gap-3">

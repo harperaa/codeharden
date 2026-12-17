@@ -1,6 +1,7 @@
 import type { AutomationAction, TriagePolicy } from "@codeden/contracts";
 import { Bot, Filter, MessageSquare } from "lucide-react";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
+import { useEnabledProviders } from "@/components/composer/model-picker/use-model-settings";
 import { Switch } from "@/components/ui/switch";
 import { useSnapshotData } from "@/lib/queries";
 import { Segmented } from "./form-bits";
@@ -9,7 +10,10 @@ type SessionAction = Extract<AutomationAction, { type: "start_session" }>;
 
 /** The provider a session action runs on: its own, else the agent default, else the first. */
 export function useSessionProvider(action: SessionAction) {
-  const providers = useSnapshotData((s) => s.runner.providers, []);
+  const providers = useEnabledProviders(
+    useSnapshotData((s) => s.runner.providers, []),
+    action.provider,
+  );
   const fallback = useSnapshotData((s) => s.settings.providers.agent.provider, null);
   const known = (id: string | null | undefined) =>
     id && providers.some((p) => p.id === id) ? id : null;
@@ -28,7 +32,11 @@ export function AgentPicker({
   disabled?: boolean;
 }) {
   const { providers, provider } = useSessionProvider(action);
-  const custom = Boolean(action.provider || action.model || action.effort);
+  const custom = Boolean(action.provider || action.model || action.effort || action.speed);
+  const turnedOff = useSnapshotData(
+    (s) => Boolean(action.provider && s.settings.providers.disabled.includes(action.provider)),
+    false,
+  );
   return (
     <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border px-1 py-0.5">
       {provider ? (
@@ -38,6 +46,7 @@ export function AgentPicker({
             provider: provider.id,
             model: action.model ?? null,
             effort: action.effort ?? null,
+            speed: action.speed ?? null,
           }}
           disabled={disabled}
           onChange={(next) =>
@@ -46,6 +55,7 @@ export function AgentPicker({
               provider: next.provider,
               model: next.model ?? undefined,
               effort: next.effort ?? undefined,
+              speed: next.speed ?? null,
             })
           }
         />
@@ -59,11 +69,23 @@ export function AgentPicker({
           type="button"
           className="ml-auto px-2 text-3xs text-muted-foreground hover:text-foreground"
           onClick={() =>
-            onChange({ ...action, provider: undefined, model: undefined, effort: undefined })
+            onChange({
+              ...action,
+              provider: undefined,
+              model: undefined,
+              effort: undefined,
+              speed: undefined,
+            })
           }
         >
           Use the default agent
         </button>
+      )}
+      {turnedOff && (
+        <p className="w-full px-2 pb-1 text-3xs text-status-waiting" role="alert">
+          {action.provider} is turned off in Settings → Providers, so this automation's runs fail
+          until you turn it on or pick another agent.
+        </p>
       )}
     </div>
   );

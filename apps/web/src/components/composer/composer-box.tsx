@@ -62,6 +62,7 @@ export function ComposerBox({
   options,
   actions,
   children,
+  dictationTarget,
   dictationEngine,
 }: {
   draftKey: string;
@@ -85,6 +86,8 @@ export function ComposerBox({
   actions?: ReactNode;
   /** The send control, after the dictation button. */
   children: ReactNode;
+  /** The session or project the box writes to, whose words dictation is told about. */
+  dictationTarget?: { sessionId?: string; projectId?: string };
   /** Overrides the dictation engine from Settings (tests). */
   dictationEngine?: SpeechToText;
 }) {
@@ -96,6 +99,7 @@ export function ComposerBox({
     baseText: draft.text,
     onText: (t) => setText(draftKey, t),
     language: dictationLanguage,
+    target: dictationTarget,
     engine: dictationEngine,
   });
   const ownRef = useRef<HTMLTextAreaElement>(null);
@@ -139,7 +143,7 @@ export function ComposerBox({
   };
 
   return (
-    <div className="mx-auto w-full max-w-[46rem] px-3 pb-3 sm:px-6 sm:pb-5">
+    <div className="mx-auto w-full max-w-[46rem] px-3 pb-3 sm:px-6 sm:pb-[var(--thread-space)]">
       <div className="relative">
         {menu}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: drop zone for files; the textarea and attach button stay keyboard accessible. */}
@@ -152,7 +156,7 @@ export function ComposerBox({
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
           className={cn(
-            "rounded-2xl border border-border bg-card shadow-[0_10px_30px_-18px] shadow-black/40 transition-[border-color,box-shadow] focus-within:border-primary/35 focus-within:shadow-[0_0_0_4px] focus-within:shadow-primary/[0.07]",
+            "rounded-2xl border border-input bg-card shadow-[0_10px_30px_-18px] shadow-black/40 transition-[border-color,box-shadow] focus-within:border-primary/60 focus-within:shadow-[0_0_0_4px] focus-within:shadow-primary/[0.07]",
             dragging && "border-dashed border-primary/60 bg-primary/[0.03]",
           )}
         >
@@ -179,10 +183,10 @@ export function ComposerBox({
             aria-expanded={combobox ? combobox.open : undefined}
             aria-controls={combobox?.open ? combobox.listId : undefined}
             aria-activedescendant={combobox?.open ? combobox.activeId : undefined}
-            className="block max-h-64 min-h-[56px] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[14px] leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground/70"
+            className="block max-h-64 min-h-[calc(2.5rem+var(--thread-space))] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[length:var(--reading-size)] leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground"
           />
           <DictationStrip dictation={dictation} />
-          <div className="flex flex-wrap items-center gap-0.5 gap-y-1 px-2 pb-2">
+          <div className="flex flex-wrap items-center gap-1 px-2.5 pb-2.5">
             <input
               ref={fileInput}
               type="file"

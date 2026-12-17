@@ -11,6 +11,7 @@ import {
   type FactoryWorkItem,
   type GitHubIssueRef,
   type Investigation,
+  isBudgetPause,
   isFactoryMode,
   lessonKey,
   parseVision,
@@ -172,6 +173,8 @@ function work(w: FixtureWorkItem, limits?: Pick<FactoryLimits, "itemBudget">): F
     ownedPr:
       OWNING.includes(w.stage) && (w.pr?.state === "open" || w.pr?.state === "draft") ? w.pr : null,
     recovering: w.stage === "failed" && w.failureKind === "infrastructure",
+    // No fixture was stopped on purpose (`stop_session` with a reason).
+    stoppedOnPurpose: false,
     checks: w.checks ?? null,
     stepSince: since,
     mergedAt: w.stage === "merged" || w.stage === "watching" ? since : null,
@@ -416,7 +419,47 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
 
   return {
     status: (id) => delay(status(id), 140),
+    preview: async (_id, action) => ({
+      phase: action ? "ready" : "idle",
+      branch: "main",
+      sha: action ? "2b0af3d" : null,
+      syncedAt: now(),
+      localNote: null,
+      plan: action
+        ? {
+            id: "mock",
+            command: "pnpm run dev",
+            cwd: ".",
+            port: 5173,
+            setup: ["pnpm install --frozen-lockfile"],
+          }
+        : null,
+      url: null,
+      error: action?.action === "start" ? "The demo does not run local commands." : null,
+      output: "",
+    }),
     item: (id, itemId) => delay({ item: item(id, itemId), cost: find(id, itemId).cost }),
+    screenshots: (id) =>
+      delay(
+        id === "p-storefront"
+          ? [
+              {
+                artifactId: "art-storefront",
+                sessionId: "s-checkout",
+                title: "Checkout and product search",
+                issueNumber: 142,
+                createdAt: now(),
+              },
+              {
+                artifactId: "art-contrast",
+                sessionId: "s-checkout",
+                title: "Review product contrast",
+                issueNumber: 142,
+                createdAt: new Date(Date.now() - 300000).toISOString(),
+              },
+            ]
+          : [],
+      ),
     scorecard: (id, days) =>
       delay(demoScorecard(id, days, isFactoryMode(project(id)?.autonomyMode ?? "assisted"))),
     stepTimes: (id, range) =>
@@ -494,6 +537,18 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       const s = status(id);
       if (s.drain) world.factory.set(id, { ...s, drain: null, loopState: "building" });
       return delay(loop(id));
+    },
+    async resetBudget(id) {
+      const s = status(id);
+      const lifted = s.loopState === "paused" && isBudgetPause(s.pausedReason);
+      const next: FactoryStatus = {
+        ...s,
+        spendToday: { usd: 0, tokens: 0 },
+        budgetResetAt: now(),
+        ...(lifted ? { loopState: "building" as const, pausedReason: null } : {}),
+      };
+      world.factory.set(id, next);
+      return delay(next);
     },
     tick: (id) => delay(status(id)),
     async runScout(projectId) {

@@ -2,6 +2,7 @@ import {
   type MessageSender,
   Settings,
   type SettingsPatch,
+  type StartSessionRequestInit,
   utf8ByteLength,
 } from "@codeden/contracts";
 import { providerAvailability } from "@/components/composer/model-picker/logic";
@@ -76,7 +77,13 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
     running.set(sessionId, script.start());
   };
 
-  const createSession = (projectId: string, prompt: string, workKey: string, planMode = false) => {
+  const createSession = (
+    projectId: string,
+    prompt: string,
+    workKey: string,
+    planMode = false,
+    input?: StartSessionRequestInit,
+  ) => {
     const id = uid("s");
     const project = world.snapshot.projects.find((p) => p.id === projectId);
     const session = makeSession({
@@ -84,8 +91,10 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       projectId,
       role: "agent",
       status: "starting",
-      provider: "claude",
-      model: "opus",
+      provider: input?.provider ?? "claude",
+      model: input?.model ?? "opus",
+      effort: input?.effort ?? null,
+      speed: input?.speed ?? null,
       purpose: prompt.split(/[.\n]/)[0]?.slice(0, 60) ?? "New session",
       workKey,
       planMode,
@@ -182,6 +191,8 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
         return;
       }
       runTurn(sessionId, input.text);
+      // A prompt about the browser has the mock agent use it, as a real one would (§12.2).
+      if (/\bbrowser\b/i.test(input.text)) setTimeout(() => world.agentBrowser(sessionId), 800);
     },
     async interrupt(sessionId) {
       queue.clear(sessionId);
@@ -256,7 +267,7 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
       }
       return {
         status: "started",
-        sessionId: createSession(projectId, prompt, workKey, input.planMode === true),
+        sessionId: createSession(projectId, prompt, workKey, input.planMode === true, input),
       };
     },
     async stopSession(sessionId) {

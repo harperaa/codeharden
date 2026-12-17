@@ -12,11 +12,13 @@ import {
   pipelineStep,
   type ScoutStatus,
 } from "@codeden/contracts";
+import { diagnoseStall, nextDiscovery } from "./backlog";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
 import { drainStatus } from "./drain";
 import { heldFollowUps } from "./follow-ups-held";
 import { heldIssues, itemHeld } from "./hold";
 import { itemCosts } from "./item-cost";
+import { pendingCiRecheck } from "./legacy-ci";
 import { lessonsInForce } from "./lessons";
 import { localDay, queueOrder } from "./policy";
 import { decidedPr } from "./pr-gone";
@@ -26,6 +28,7 @@ import { scoutNowBlocker, scoutNowFacts } from "./scout";
 import { isBusy } from "./sessions";
 import { spotCheckStatus } from "./spot-checks";
 import { factoryStats, viewRecentItems, viewWindow } from "./stats";
+import { endedByStop } from "./stops";
 import { ACTIVE_STAGES, DONE_STAGES, VIEW_ITEMS, WAITING_STAGES } from "./store";
 import { wipOf } from "./wip";
 
@@ -43,6 +46,7 @@ export function workItem(
     id: i.id,
     title: i.title,
     workKey: i.workKey,
+    dependsOn: i.dependsOn,
     issue: i.issue,
     pr: i.pr,
     score: i.score,
@@ -67,6 +71,7 @@ export function workItem(
     finishedAt: i.finishedAt,
     ownedPr: owned,
     recovering: recoverable(i),
+    stoppedOnPurpose: endedByStop(i),
     checks:
       i.checks.length === 0
         ? null
@@ -104,7 +109,7 @@ function mergeChecks(ctx: FactoryContext, i: FactoryItem): FactoryMergeChecks | 
 export async function buildStatus(ctx: FactoryContext, projectId: string): Promise<FactoryStatus> {
   const project = ctx.projects.get(projectId);
   const loop = ctx.store.loopOrNew(projectId, ctx.now());
-  const all = ctx.store.items(projectId, undefined, { limit: VIEW_ITEMS });
+  const all = ctx.store.items(projectId, undefined, { limit: VIEW_ITEMS }).map(pendingCiRecheck);
   // In the order free agents take them; parked ones are listed as held instead (`hold.ts`).
   const waiting = all
     .filter((i) => WAITING_STAGES.includes(i.stage) && !itemHeld(ctx, i))
@@ -120,13 +125,14 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
     ctx.store.viewCandidates(projectId, failedSince, mergedSince),
     ctx.now(),
     (i) => owned(i) !== null,
-  );
+  ).map(pendingCiRecheck);
   // What each listed item cost so far, from one read of the ledger (ignored issues never ran).
   const costs = await itemCosts(ctx, projectId, project.factoryLimits, [
     ...new Map([...waiting, ...active, ...done, ...viewRecent].map((i) => [i.id, i])).values(),
   ]);
   const toWork = (i: FactoryItem) => workItem(i, owned(i), costs.get(i.id) ?? null);
-  const spend = budgetSpend(ctx, projectId, localDay(ctx.now()), project.factoryLimits);
+  const today = localDay(ctx.now());
+  const spend = budgetSpend(ctx, projectId, today, project.factoryLimits, loop.budgetReset);
   const globalKill = ctx.settings.get().factory.killSwitch;
   const githubLogin = isFactoryMode(project.autonomyMode)
     ? await ctx.github.viewerLogin().catch(() => null)
@@ -134,6 +140,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
   return {
     projectId,
     mode: project.autonomyMode,
+    stallReason: diagnoseStall(ctx, project, loop)?.reason,
     experimental: isFactoryMode(project.autonomyMode),
     loopState: project.killSwitch || globalKill ? "stopped" : loop.state,
     pausedReason: loop.pausedReason,
@@ -143,7 +150,8 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
     limits: project.factoryLimits,
     tuning: loop.tuning,
     spendToday: { usd: Math.round(spend.usd * 10_000) / 10_000, tokens: spend.tokens },
-    mergesToday: loop.day === localDay(ctx.now()) ? loop.mergesToday : 0,
+    budgetResetAt: loop.budgetReset?.day === today ? loop.budgetReset.at : null,
+    mergesToday: loop.day === today ? loop.mergesToday : 0,
     stats: factoryStats(all, ctx.now()),
     consecutiveFailures: loop.consecutiveFailures,
     activeSessions: ctx.sessions.activeCount(projectId),
@@ -174,7 +182,8 @@ function scoutStatus(
   loop: FactoryLoop,
   spend: { usd: number; tokens: number },
 ): ScoutStatus {
-  const { scout, tuning } = loop;
+  const { scout } = loop;
+  const due = nextDiscovery(ctx, loop);
   const round = scout.round;
   const active = (id: string) => {
     const s = ctx.repo.find(id)?.session;
@@ -194,12 +203,7 @@ function scoutStatus(
     filed: round?.filed ?? 0,
     lastRoundAt: scout.lastRoundAt,
     lastRoundNote: scout.lastRoundNote,
-    nextRoundAt:
-      round || !scout.lastRoundAt || tuning.minBacklog === 0
-        ? null
-        : new Date(
-            Date.parse(scout.lastRoundAt) + tuning.discoveryIntervalMin * 60_000,
-          ).toISOString(),
+    nextRoundAt: due === null ? null : new Date(Math.max(ctx.now().getTime(), due)).toISOString(),
     rounds: scout.rounds,
     runNowBlockedBy: scoutNowBlocker(project, loop, scoutNowFacts(ctx, project, loop, spend)),
     heldFollowUps: heldFollowUps(ctx, project.id),

@@ -44,6 +44,7 @@ describe("execution backends", () => {
     expect(ProjectExecutionBackend.options).toEqual([
       "local",
       "docker",
+      "upstash-box",
       ...HARDEN_SANDBOX_BACKEND_IDS,
     ]);
   });

@@ -1,8 +1,5 @@
 import type { Role } from "@codeden/contracts";
-import { ProviderMark } from "@/components/common/bits";
-import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
-import { providerAvailability } from "@/components/composer/model-picker/logic";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
 import { AgentClisSettingsSection } from "@/components/harden/agent-clis";
@@ -10,10 +7,12 @@ import { DecisionStyleSettingsSection } from "@/components/harden/decision-style
 import { FactoryAppPreviewSettingsSection } from "@/components/harden/factory-app-preview";
 import { AUTONOMY } from "@/components/thread/autonomy";
 import { Switch } from "@/components/ui/switch";
-import { useSetupStatus, useSnapshotData } from "@/lib/queries";
+import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { useLayoutStore } from "@/stores/layout";
 import { type ThemePreference, useThemeStore } from "@/stores/theme";
 import { AgentEnvironmentSettings } from "./agent-environment";
+import { CliUpdates } from "./cli-updates";
 import { CustomModelSettings } from "./custom-models";
 import { ModelVisibilitySettings } from "./model-visibility";
 import { ProviderHistorySettings } from "./provider-history";
@@ -25,6 +24,10 @@ export function GeneralSettings() {
   const { settings, update } = useSettings();
   const preference = useThemeStore((s) => s.preference);
   const setPreference = useThemeStore((s) => s.setPreference);
+  const density = useLayoutStore((s) => s.density);
+  const setDensity = useLayoutStore((s) => s.setDensity);
+  const systemUsage = useLayoutStore((s) => s.systemUsageVisible);
+  const setSystemUsage = useLayoutStore((s) => s.setSystemUsageVisible);
   return (
     <>
       <SettingsSection title="Appearance">
@@ -40,6 +43,26 @@ export function GeneralSettings() {
               { value: "light", label: "Light" },
               { value: "system", label: "System" },
             ]}
+          />
+        </SettingRow>
+        <SettingRow label="Display density" help="Spacing and text size on this device.">
+          <Segmented<typeof density>
+            value={density}
+            onChange={setDensity}
+            options={[
+              { value: "comfortable", label: "Comfortable" },
+              { value: "compact", label: "Compact" },
+            ]}
+          />
+        </SettingRow>
+        <SettingRow
+          label="System usage"
+          help="CPU, memory and GPU load at the foot of a session's side panel."
+        >
+          <Switch
+            checked={systemUsage}
+            aria-label="Show system usage"
+            onCheckedChange={setSystemUsage}
           />
         </SettingRow>
       </SettingsSection>
@@ -63,13 +86,11 @@ export function GeneralSettings() {
           />
         </SettingRow>
       </SettingsSection>
-      <SettingsSection
-        title="Agent sessions"
-        description="What CodeDen does by itself to keep agent sessions going."
-      >
+      <SettingsSection title="Agent sessions" description="Keep agent sessions going on their own.">
         <SettingRow
           label="Pass on pull request feedback"
-          help="In sessions you start, tells the agent when its pull request's checks fail, a reviewer requests changes or it has merge conflicts. Once per commit, up to three times per pull request. The project manager follows up on work it started."
+          help="Tell the agent when its pull request fails checks, gets review comments or conflicts."
+          hint="In sessions you start, tells the agent when its pull request's checks fail, a reviewer requests changes or it has merge conflicts. Once per commit, up to three times per pull request. The project manager follows up on work it started."
         >
           <Switch
             checked={settings.sessions.prFeedback}
@@ -78,7 +99,8 @@ export function GeneralSettings() {
         </SettingRow>
         <SettingRow
           label="Retry after passing failures"
-          help="When a turn fails because the API was overloaded or the connection dropped, continue after 20 s, 90 s and 5 min; after a usage limit, continue once it resets. Applies to every agent session."
+          help="Carry on after an overloaded API, a dropped connection or a usage limit."
+          hint="When a turn fails because the API was overloaded or the connection dropped, continue after 20 s, 90 s and 5 min; after a usage limit, continue once it resets. Applies to every agent session."
         >
           <Switch
             checked={settings.sessions.autoRetry}
@@ -113,35 +135,6 @@ export function GeneralSettings() {
         </SettingRow>
         <UpdateModeSetting />
       </SettingsSection>
-      <SettingsSection
-        title="Worktrees"
-        description="Archiving a session removes its worktree unless it has uncommitted changes. Branches and checkpoints are kept, and a cleaned-up worktree is recreated when you message the session again."
-      >
-        <SettingRow
-          label="Clean up inactive worktrees"
-          help="Skips sessions with an open pull request and worktrees with uncommitted changes."
-        >
-          <Switch
-            checked={settings.worktrees.cleanup}
-            onCheckedChange={(v) => update({ worktrees: { cleanup: v } })}
-          />
-        </SettingRow>
-        <SettingRow label="Inactive for" help="Days without activity before cleanup.">
-          <div className="flex items-baseline gap-2 text-xs text-muted-foreground">
-            <NumberField
-              min={1}
-              max={365}
-              aria-label="Days before cleanup"
-              disabled={!settings.worktrees.cleanup}
-              value={settings.worktrees.afterDays}
-              onChange={(afterDays) => update({ worktrees: { afterDays } })}
-              wrapperClassName="w-20"
-              className="h-8 text-xs"
-            />
-            days
-          </div>
-        </SettingRow>
-      </SettingsSection>
     </>
   );
 }
@@ -155,43 +148,11 @@ const roles: { role: Role; label: string; help: string }[] = [
 export function ProviderSettings() {
   const { settings, update } = useSettings();
   const providers = useSnapshotData((s) => s.runner.providers, []);
-  // The same checks as the setup checklist, so the two screens never disagree.
-  const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
   return (
     <>
-      <SettingsSection
-        title="Installed providers"
-        description="Detected on this machine and reused with their own logins."
-      >
-        {providers.map((p) => {
-          const availability = providerAvailability(p.id, checks);
-          return (
-            <SettingRow
-              key={p.id}
-              label={p.displayName}
-              help={
-                availability.ready
-                  ? `${p.models.length} models · ${Object.entries(p.capabilities).filter(([, v]) => v).length} capabilities`
-                  : (availability.detail ?? undefined)
-              }
-            >
-              <div className="flex items-center gap-2">
-                <ProviderMark provider={p.id} className="size-5" />
-                <span
-                  className={cn(
-                    "rounded-full px-2 py-0.5 text-2xs",
-                    availability.ready
-                      ? "bg-status-done/12 text-status-done"
-                      : "bg-status-waiting/12 text-status-waiting",
-                  )}
-                >
-                  {availability.ready ? "Ready" : availability.reason}
-                </span>
-              </div>
-            </SettingRow>
-          );
-        })}
-      </SettingsSection>
+      <div id="cli-updates" className="scroll-mt-4">
+        <CliUpdates />
+      </div>
       <SettingsSection
         title="Defaults per role"
         description="Each role can run on any provider. Changing the provider of the orchestrator or of project managers starts a fresh conversation for them on their next message."
@@ -209,7 +170,12 @@ export function ProviderSettings() {
                   value={
                     auto
                       ? null
-                      : { provider: current.provider, model: current.model, effort: current.effort }
+                      : {
+                          provider: current.provider,
+                          model: current.model,
+                          effort: current.effort,
+                          speed: current.speed ?? null,
+                        }
                   }
                   onChange={(next) => update({ providers: { [role]: next } })}
                   footer={(close) => (
@@ -217,7 +183,9 @@ export function ProviderSettings() {
                       active={auto}
                       onClick={() => {
                         update({
-                          providers: { [role]: { provider: "auto", model: null, effort: null } },
+                          providers: {
+                            [role]: { provider: "auto", model: null, effort: null, speed: null },
+                          },
                         });
                         close();
                       }}
@@ -326,17 +294,24 @@ export function UtilitySettings() {
                 : {
                     provider: settings.utilityModel.provider,
                     model: settings.utilityModel.model,
+                    speed: settings.utilityModel.speed ?? null,
                     effort: null,
                   }
             }
             onChange={(next) =>
-              update({ utilityModel: { provider: next.provider, model: next.model } })
+              update({
+                utilityModel: {
+                  provider: next.provider,
+                  model: next.model,
+                  speed: next.speed ?? null,
+                },
+              })
             }
             footer={(close) => (
               <PickerFooterChoice
                 active={utilityAuto}
                 onClick={() => {
-                  update({ utilityModel: { provider: "auto", model: null } });
+                  update({ utilityModel: { provider: "auto", model: null, speed: null } });
                   close();
                 }}
               >

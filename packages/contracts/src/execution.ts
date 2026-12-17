@@ -15,7 +15,12 @@ import { HARDEN_SANDBOX_BACKEND_IDS, HardenSandboxRef } from "./harden-sandboxes
  *   repository there. Experimental: GitHub projects only, and only providers that need no
  *   credentials (`ProviderCapabilities.credentialFree`) until credentials reach containers.
  */
-export const ProjectExecutionBackend = z.enum(["local", "docker", ...HARDEN_SANDBOX_BACKEND_IDS]);
+export const ProjectExecutionBackend = z.enum([
+  "local",
+  "docker",
+  "upstash-box",
+  ...HARDEN_SANDBOX_BACKEND_IDS,
+]);
 export type ProjectExecutionBackend = z.infer<typeof ProjectExecutionBackend>;
 
 /** A project's execution settings. Defaults to `local`, so projects from before it still parse. */
@@ -84,7 +89,7 @@ export type SandboxSpec = z.infer<typeof SandboxSpec>;
  * again after a server restart (`sandboxRefFor`).
  */
 export const DockerSandboxRef = z.object({
-  backend: z.literal("docker"),
+  backend: z.enum(["docker", "upstash-box"]),
   /** The container's name. */
   container: z.string().min(1),
   /** The named volume holding the runner's home and its clones. */
@@ -99,7 +104,8 @@ export function sandboxVolumeName(container: string): string {
 }
 
 /** A Docker sandbox's reference from the container name kept on its runner record. */
-export function sandboxRefFor(container: string): SandboxRef {
+export function sandboxRefFor(container: string, backend: string = "docker"): SandboxRef {
+  if (backend === "upstash-box") return { backend, container, volume: container };
   return { backend: "docker", container, volume: sandboxVolumeName(container) };
 }
 
@@ -165,5 +171,8 @@ export const SandboxSummary = z.object({
   /** The CodeDen version it was made by. */
   version: z.string().nullable(),
   state: SandboxState,
+  /** Lifetime counters when provided by the backend. */
+  cpuSeconds: z.number().nonnegative().optional(),
+  computeUsd: z.number().nonnegative().optional(),
 });
 export type SandboxSummary = z.infer<typeof SandboxSummary>;

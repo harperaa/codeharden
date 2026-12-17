@@ -182,7 +182,15 @@ export class SessionHost {
     if (hosted.compactPending || hosted.compactTurnId) {
       throw new CommandError("compacting", COMPACTING);
     }
-    await session.steer(cmd.input);
+    try {
+      await session.steer(cmd.input);
+    } catch (error) {
+      // The turn is over (or the provider ended it): the server sends the message as the next one.
+      if (error instanceof ProviderSessionError && error.code === "no_turn") {
+        throw new CommandError("no_turn", error.message);
+      }
+      throw error;
+    }
   }
 
   async interrupt(sessionId: string): Promise<void> {
@@ -224,12 +232,14 @@ export class SessionHost {
    */
   async configure(cmd: RunnerCommandOf<"session.configure">): Promise<void> {
     const { session } = this.get(cmd.sessionId);
-    const change: { model?: string | null; effort?: typeof cmd.effort } = {};
+    const change: { model?: string | null; effort?: typeof cmd.effort; speed?: typeof cmd.speed } =
+      {};
     if (cmd.model !== undefined) change.model = cmd.model;
     if (cmd.effort !== undefined) change.effort = cmd.effort;
-    const modelOrEffort = Object.keys(change).length > 0;
-    if (modelOrEffort && !session.configure) {
-      throw new CommandError("unsupported", "This provider cannot change model or effort live");
+    if (cmd.speed !== undefined) change.speed = cmd.speed;
+    const turnSettings = Object.keys(change).length > 0;
+    if (turnSettings && !session.configure) {
+      throw new CommandError("unsupported", "This provider cannot change turn settings live");
     }
     if (cmd.autonomy !== undefined && !session.setAutonomy) {
       throw new CommandError("unsupported", "This provider cannot change autonomy live");
@@ -237,7 +247,7 @@ export class SessionHost {
     if (cmd.planMode !== undefined && !session.setPlanMode) {
       throw new CommandError("unsupported", "This provider has no plan mode");
     }
-    if (modelOrEffort) await session.configure?.(change);
+    if (turnSettings) await session.configure?.(change);
     if (cmd.autonomy !== undefined) await session.setAutonomy?.(cmd.autonomy);
     if (cmd.planMode !== undefined) await session.setPlanMode?.(cmd.planMode);
   }

@@ -1,5 +1,5 @@
-import { CircleSlash, OctagonX } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CircleCheck, CircleSlash, OctagonX } from "lucide-react";
+import { memo, useEffect, useState } from "react";
 import {
   TurnEndTime,
   TurnLine,
@@ -9,7 +9,7 @@ import {
 import { useTurnCostText } from "@/components/usage/session-cost";
 import { duration, plural } from "@/lib/format";
 import { checkRunOf } from "@/lib/transcript/checks";
-import type { TimelineRow as Row } from "@/lib/transcript/timeline";
+import { type TimelineRow as Row, sameRow } from "@/lib/transcript/timeline";
 import { ApprovalCard } from "./cards/approval-card";
 import { CheckRunCard } from "./cards/check-run-card";
 import { NoticeBatchCard, noticeBatchOf } from "./cards/notice-cards";
@@ -61,7 +61,7 @@ function TurnFooter({
   if (row.filesChanged > 0) parts.push(`${plural(row.filesChanged, "file")} changed`);
   if (cost) parts.push(cost);
   return (
-    <div className="group relative flex items-center gap-3 py-1 text-3xs text-muted-foreground/70">
+    <div className="group relative flex items-center gap-3 py-1 text-2xs text-muted-foreground">
       <TurnEndTime turn={turn} />
       <div className="h-px flex-1 bg-border/70" />
       {turn.status === "failed" ? (
@@ -75,7 +75,10 @@ function TurnFooter({
           <CircleSlash className="size-3" /> Interrupted
         </span>
       ) : (
-        <span>{parts.join(" · ") || "Done"}</span>
+        <span className="inline-flex items-center gap-1.5">
+          <CircleCheck className="size-3.5 text-status-done motion-safe:animate-check-pop" />
+          {parts.join(" · ") || "Done"}
+        </span>
       )}
       <div className="h-px flex-1 bg-border/70" />
       <TurnEndTime turn={turn} spacer />
@@ -84,8 +87,12 @@ function TurnFooter({
   );
 }
 
-/** Render one timeline row; `focusItemId` is the search hit it was opened for, if any. */
-export function TimelineRowView({
+/**
+ * Render one timeline row; `focusItemId` is the search hit it was opened for, if any. Memoised on
+ * the row's content (`sameRow`), so a streaming reply re-renders its own row, not every row on
+ * screen.
+ */
+export const TimelineRowView = memo(function TimelineRowView({
   row,
   sessionId,
   focusItemId,
@@ -151,4 +158,11 @@ export function TimelineRowView({
       }
     }
   }
+}, sameProps);
+
+function sameProps(
+  a: { row: Row; sessionId: string; focusItemId?: string },
+  b: { row: Row; sessionId: string; focusItemId?: string },
+): boolean {
+  return a.sessionId === b.sessionId && a.focusItemId === b.focusItemId && sameRow(a.row, b.row);
 }

@@ -9,6 +9,7 @@ import type {
 import { hardenPreviewAssertProvider } from "../../harden/prod-preview/instance";
 import { badRequest, conflict, type ServiceError } from "../errors";
 import type { ProjectService } from "../projects/project-service";
+import { supportedSpeed } from "../providers/model-speed";
 import { type RunnerPort, toServiceError } from "../runner-port";
 import { freezeChecks } from "./checks";
 import type { ForkStart } from "./fork";
@@ -178,6 +179,15 @@ export function reviewPlan(
     provider: target.id,
     model: req.model ?? (same ? source.model : null),
     effort: req.effort ?? (same ? source.effort : null),
+    speed: supportedSpeed(
+      target,
+      req.model ?? (same ? source.model : null),
+      req.speed !== undefined
+        ? req.speed
+        : same && (!req.model || req.model === source.model)
+          ? source.speed
+          : null,
+    ),
     // A reviewer reads and runs checks; it never edits, commits or pushes (§11.2).
     autonomy: "read_only",
     planMode: false,

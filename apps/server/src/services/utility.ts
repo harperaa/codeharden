@@ -7,6 +7,7 @@ import {
   type SpeechSummaryResponse,
   speechExcerpt,
 } from "@codeden/contracts";
+import { supportedSpeed } from "./providers/model-speed";
 import type { RunnerPort } from "./runner-port";
 
 /** Context handed to utility jobs about a finished turn. */
@@ -88,7 +89,13 @@ export function plainSpeech(text: string): string {
 export interface OneShotPort {
   oneShot(
     providerId: string,
-    req: { prompt: string; system?: string; model?: string; timeoutMs?: number },
+    req: {
+      prompt: string;
+      system?: string;
+      model?: string;
+      speed?: import("@codeden/contracts").ModelSpeed;
+      timeoutMs?: number;
+    },
   ): Promise<string>;
   /** Providers that can run one-shots, in preference order. */
   available(): string[];
@@ -99,7 +106,17 @@ export function runnerOneShot(runner: RunnerPort): OneShotPort {
     oneShot: async (providerId, req) =>
       (
         await runner.request(
-          { name: "provider.oneShot", providerId, ...req },
+          {
+            name: "provider.oneShot",
+            providerId,
+            ...req,
+            speed:
+              supportedSpeed(
+                runner.providers().find((p) => p.id === providerId),
+                req.model ?? null,
+                req.speed,
+              ) ?? undefined,
+          },
           (req.timeoutMs ?? 60_000) + 5_000,
         )
       ).text,
@@ -227,8 +244,10 @@ export class ProviderUtilityService implements UtilityService {
     prompt: string,
     opts: { timeoutMs?: number } = {},
   ): Promise<string | null> {
-    const { utilityModel } = this.deps.settings();
-    const available = this.deps.oneShot.available();
+    const { utilityModel, providers } = this.deps.settings();
+    const available = this.deps.oneShot
+      .available()
+      .filter((id) => !providers.disabled.includes(id));
     const chosen = utilityModel.provider === "auto" ? null : utilityModel.provider;
     const order = [chosen, ...PREFERENCE].filter(
       (id, i, all): id is string => !!id && available.includes(id) && all.indexOf(id) === i,
@@ -250,6 +269,7 @@ export class ProviderUtilityService implements UtilityService {
           prompt,
           system,
           model,
+          speed: providerId === chosen && model ? (utilityModel.speed ?? undefined) : undefined,
           timeoutMs: opts.timeoutMs ?? TIMEOUT_MS,
         });
         if (text.trim()) return text.trim();

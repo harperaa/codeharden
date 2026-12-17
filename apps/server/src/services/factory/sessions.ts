@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import {
   ACTIVE_SESSION_STATUSES,
   type DiscoveryArea,
   type FactoryItem,
   isActiveSession,
   type ModelInfo,
+  type ReasoningEffort,
   type Session,
   StartSessionRequest,
   type StartSessionRequestInit,
@@ -11,10 +13,11 @@ import {
   type UserInput,
 } from "@codeden/contracts";
 import { errorMessage, ServiceError } from "../errors";
+import { supportedSpeed } from "../providers/model-speed";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
-import type { AgentChoice } from "./agent-choice";
+import { type AgentChoice, supportedEffort } from "./agent-choice";
 import type {
   ProviderAvailability,
   ProviderCause,
@@ -30,7 +33,7 @@ export { FACTORY_STARTER, isFactorySession };
 /** A provider the runner offers, as a choice for new work (`FactorySessions.choices`). */
 export interface ProviderChoice extends ProviderRunnable {
   id: string;
-  /** Its name for people ("Gemini CLI"). */
+  /** Its name for people ("Antigravity CLI"). */
   name: string;
   /** False while providers haven't been detected yet, so `runnable` isn't known to be true. */
   checked: boolean;
@@ -44,10 +47,13 @@ function brief(text: string): UserInput {
   return { text, attachments: [], from: "factory" };
 }
 
-/** A start request's provider and model: a model only when one is chosen. */
-function on(agent: AgentChoice): Pick<StartSessionRequestInit, "provider" | "model"> {
-  return { provider: agent.provider, ...(agent.model ? { model: agent.model } : {}) };
-}
+/** Where a factory session starts: a provider, and a model and effort when one is chosen. */
+type StartOn = {
+  provider: string;
+  model: string | null;
+  effort?: ReasoningEffort | null;
+  speed?: AgentChoice["speed"];
+};
 
 /** Statuses of sessions the kill switch stops: working ones, and those between turns. */
 const LIVE_STATUSES = new Set([...ACTIVE_SESSION_STATUSES, "idle", "interrupted"]);
@@ -78,9 +84,20 @@ export interface FactorySessionsDeps {
   sessions: SessionService;
   repo: SessionRepo;
   runner: RunnerPort;
+  placement?: (
+    p: import("@codeden/contracts").Project,
+    provider: string,
+    trusted: boolean,
+  ) => { warm: boolean; reason?: string };
+  remoteReady?: (id: string, projectId?: string) => boolean | undefined;
   availability: ProviderAvailability;
+  /** Providers turned off in Settings (`settings.providers.disabled`): never chosen for new work. */
+  disabled: () => readonly string[];
   log?: (message: string) => void;
 }
+
+/** Why a provider turned off in Settings → Providers can't take new work. */
+const TURNED_OFF: Unavailable = { reason: "turned off in Settings", until: null };
 
 /** Starts and stops the factory's agent sessions through the normal session service (§8.2). */
 export class FactorySessions {
@@ -99,6 +116,9 @@ export class FactorySessions {
     return this.list(projectId).filter((s) => s.id !== except && isActiveSession(s)).length;
   }
 
+  placement(project: import("@codeden/contracts").Project, provider: string, trusted: boolean) {
+    return this.deps.placement?.(project, provider, trusted) ?? { warm: false };
+  }
   /** Providers the runner offers (the Fake provider only when nothing else is there). */
   registered(): string[] {
     const ids = this.deps.runner.providers().map((p) => p.id);
@@ -107,31 +127,44 @@ export class FactorySessions {
   }
 
   /**
-   * Providers new factory sessions may use: offered by the runner, installed, signed in and not
-   * at a usage limit (see `ProviderAvailability`).
+   * Providers new factory sessions may use: offered by the runner, not turned off in Settings,
+   * installed, signed in and not at a usage limit (see `ProviderAvailability`).
    */
-  providers(): string[] {
-    return this.registered().filter((id) => !this.deps.availability.unavailable(id));
+  providers(projectId?: string): string[] {
+    return this.registered().filter((id) => !this.blocked(id, projectId));
   }
 
   /** Registered providers that can't take new work, and why. */
-  unavailable(): Array<{ provider: string } & Unavailable> {
+  unavailable(projectId?: string): Array<{ provider: string } & Unavailable> {
     return this.registered().flatMap((provider) => {
-      const u = this.deps.availability.unavailable(provider);
+      const u = this.blocked(provider, projectId);
       return u ? [{ provider, ...u }] : [];
     });
   }
 
+  /** Why `provider` can't take new work: turned off in Settings, else what availability says. */
+  private blocked(provider: string, projectId?: string): Unavailable | null {
+    if (this.deps.disabled().includes(provider)) return TURNED_OFF;
+    const remote = this.deps.remoteReady?.(provider, projectId);
+    if (remote === false) return { reason: "missing a supported runner credential", until: null };
+    return this.deps.availability.unavailable(provider, remote);
+  }
+
   /**
    * Whether new work can start on `provider` now and, if not, why and the fix (see
-   * `ProviderAvailability.runnable`). A provider the runner doesn't offer can't run either.
+   * `ProviderAvailability.runnable`). A provider the runner doesn't offer, or one turned off in
+   * Settings, can't run either.
    * Starts a background detection when the last one is old; never waits for it.
    */
   runnable(provider: string, opts: { ignoreFailures?: boolean } = {}): ProviderRunnable {
     this.deps.availability.refresh();
     const name = this.displayName(provider);
-    if (!this.deps.runner.providers().some((p) => p.id === provider)) {
-      const reason = "not offered by the runner";
+    const reason = !this.deps.runner.providers().some((p) => p.id === provider)
+      ? "not offered by the runner"
+      : this.deps.disabled().includes(provider)
+        ? TURNED_OFF.reason
+        : null;
+    if (reason) {
       return {
         runnable: false,
         reason,
@@ -141,7 +174,17 @@ export class FactorySessions {
         message: `${name} is ${reason}`,
       };
     }
-    return this.deps.availability.runnable(provider, name, opts);
+    const remote = this.deps.remoteReady?.(provider);
+    if (remote === false)
+      return {
+        runnable: false,
+        reason: "missing a supported runner credential",
+        detail: null,
+        message: `${name} needs a runner credential`,
+        until: null,
+        fix: null,
+      };
+    return this.deps.availability.runnable(provider, name, { ...opts, remote });
   }
 
   /**
@@ -155,7 +198,7 @@ export class FactorySessions {
       id: p.id,
       name: p.displayName,
       checked,
-      ...this.deps.availability.runnable(p.id, p.displayName),
+      ...this.runnable(p.id),
     }));
   }
 
@@ -177,6 +220,27 @@ export class FactorySessions {
   /** The models a provider lists (aliases with the full ids they run), from the runner. */
   models(provider: string): ModelInfo[] {
     return this.deps.runner.providers().find((p) => p.id === provider)?.models ?? [];
+  }
+
+  /**
+   * A start request's provider, and its model and effort only when chosen. An effort the model
+   * doesn't offer is dropped (`supportedEffort`): the session runs at the model's default.
+   */
+  private on(
+    agent: StartOn,
+  ): Pick<StartSessionRequestInit, "provider" | "model" | "effort" | "speed"> {
+    const info = this.deps.runner.providers().find((p) => p.id === agent.provider);
+    const effort = supportedEffort(info, agent.model, agent.effort);
+    const speed = supportedSpeed(info, agent.model, agent.speed);
+    const model =
+      agent.model ??
+      (speed ? (info?.models.find((m) => m.isDefault) ?? info?.models[0])?.id : null);
+    return {
+      provider: agent.provider,
+      ...(agent.provider !== "auto" ? { speed } : {}),
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+    };
   }
 
   /** The provider's name for notes ("Codex"), from the runner's provider list. */
@@ -222,10 +286,26 @@ export class FactorySessions {
    * A long-lived session the scout uses round after round, if it can take another message:
    * it exists, isn't archived and didn't fail.
    */
-  reusable(sessionId: string | null | undefined): Session | undefined {
+  reusable(
+    sessionId: string | null | undefined,
+    projectId: string,
+    workKey: string,
+  ): Session | undefined {
     if (!sessionId) return undefined;
     const s = this.deps.repo.find(sessionId)?.session;
-    if (!s || s.status === "failed" || s.archivedAt) return undefined;
+    if (
+      !s ||
+      s.status === "failed" ||
+      s.archivedAt ||
+      !isFactorySession(s) ||
+      s.projectId !== projectId ||
+      s.workKey !== workKey ||
+      s.workspace?.releasing ||
+      s.worktreeRemovedAt ||
+      s.boxIdentity === "subscription" ||
+      this.deps.remoteReady?.(s.provider, projectId) === false
+    )
+      return undefined;
     return s;
   }
 
@@ -236,7 +316,7 @@ export class FactorySessions {
   startScout(projectId: string, text: string, agent: AgentChoice): Promise<StartSessionResponse> {
     return this.start({
       projectId,
-      ...on(agent),
+      ...this.on(agent),
       purpose: "Factory scout: review the app against the vision and file the work",
       workKey: SCOUT_WORK_KEY,
       scope: { area: "factory-scout" },
@@ -255,7 +335,7 @@ export class FactorySessions {
     const name = area.replace("_", " ");
     return this.start({
       projectId,
-      ...on(agent),
+      ...this.on(agent),
       purpose: `Factory area reviewer: review ${name}`,
       workKey: `${LENS_WORK_KEY_PREFIX}${area}`,
       scope: { area: `factory-lens-${area}` },
@@ -264,19 +344,18 @@ export class FactorySessions {
     });
   }
 
+  /** Start a builder on `agent`'s provider, model and effort (`agent-choice.ts`). */
   startBuilder(
     item: FactoryItem,
     vision: string,
-    provider: string,
-    model: string | null = null,
+    agent: AgentChoice,
     /** The project's lessons for its brief (`lessons.ts`). */
     lessons: BriefLessons = NO_LESSONS,
   ): Promise<StartSessionResponse> {
     const step = item.type ? ` (${item.type})` : "";
     return this.start({
       projectId: item.projectId,
-      provider,
-      ...(model ? { model } : {}),
+      ...this.on(agent),
       purpose: `Factory${step}: ${item.title}`.slice(0, 300),
       workKey: item.workKey,
       title: item.title.slice(0, 200),
@@ -294,10 +373,10 @@ export class FactorySessions {
   startReviewer(
     item: FactoryItem,
     vision: string,
-    reviewer: { provider: string; model: string | null },
+    reviewer: StartOn,
     note: string | null,
     /** The PR's head to review in a fresh worktree; null to use the builder's worktree. */
-    pr: { headBranch: string; baseBranch: string } | null,
+    pr: { headBranch: string; headSha?: string | null; baseBranch: string } | null,
     autoMerge: boolean,
     /** A brief of its own instead of the whole review (a conflict resolution's re-check). */
     text?: string,
@@ -312,10 +391,16 @@ export class FactorySessions {
     let workspace: StartSessionRequest["workspace"] = { mode: "worktree" };
     let localBase: string | null = null;
     if (pr) {
+      // A branch of its own each time (#650): an earlier reviewer's worktree may still have the
+      // last one checked out, and every review starts fresh from the PR's current head.
+      const label = item.pr?.number ?? item.id.slice(0, 8);
       workspace = {
         mode: "worktree",
-        branch: `codeden/review-${item.pr?.number ?? item.id.slice(0, 8)}-${item.id.slice(0, 4)}`,
-        baseRef: `origin/${pr.headBranch}`,
+        branch: `codeden/review-${label}-${item.id.slice(0, 4)}-${randomUUID().slice(0, 6)}`,
+        baseRef:
+          pr.headSha && /^[0-9a-f]{40,64}$/.test(pr.headSha)
+            ? pr.headSha
+            : `origin/${pr.headBranch}`,
         fetch: true,
       };
       localBase = `origin/${pr.baseBranch}`;
@@ -325,8 +410,7 @@ export class FactorySessions {
     }
     return this.start({
       projectId: item.projectId,
-      provider: reviewer.provider,
-      ...(reviewer.model ? { model: reviewer.model } : {}),
+      ...this.on(reviewer),
       purpose: `Factory review: ${item.title}`.slice(0, 300),
       workKey: `${REVIEW_WORK_KEY_PREFIX}${item.pr?.number ?? item.id}`,
       title: `Review: ${item.title}`.slice(0, 200),
@@ -350,7 +434,7 @@ export class FactorySessions {
   ): Promise<StartSessionResponse> {
     return this.start({
       projectId: item.projectId,
-      ...on(agent),
+      ...this.on(agent),
       purpose: `Factory integration: resolve the conflicts of #${pr.number}`,
       workKey: `factory:integrate:${pr.number}`,
       title: `Integrate #${pr.number}: ${item.title}`.slice(0, 200),
@@ -376,12 +460,28 @@ export class FactorySessions {
   ): Promise<StartSessionResponse> {
     return this.start({
       projectId,
-      ...on(agent),
+      ...this.on(agent),
       purpose: `Factory: revert #${merge.prNumber} after a CI regression`,
       workKey: `factory:revert:${merge.sha.slice(0, 7)}`,
       title: `Revert #${merge.prNumber}`,
       input: brief(revertPrompt(merge)),
     });
+  }
+
+  /** Live, best-effort guidance. SessionService.steer checks that the provider
+   * supports steering and the turn is still active. It never queues a follow-up. */
+  async steerMerge(sessionId: string, number: number): Promise<boolean> {
+    try {
+      await this.deps.sessions.steer(
+        sessionId,
+        brief(
+          `PR #${number} merged while you worked and may overlap your edits. At the next safe point before opening your PR, fetch the latest default branch and compare the overlapping changes. Preserve your work and theirs. Integrate only if necessary, then rerun affected tests. Never discard edits or force-push.`,
+        ),
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Send a follow-up to a session (queued behind a running turn). */

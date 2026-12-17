@@ -168,7 +168,7 @@ function ownsOpenPr(w: FactoryWorkItem, pr: FactoryPrEntry | null): boolean {
 }
 
 /**
- * Stuck: it already used its rebuild, or CI can never run, so it needs a person. The PR list's
+ * Stuck: it already used its rebuild or required checks remain blocked, so it needs a person. The PR list's
  * state says so when it lists the item; otherwise the item's failure kind does.
  */
 function isStuck(w: FactoryWorkItem, pr: FactoryPrEntry | null): boolean {
@@ -195,6 +195,7 @@ export function needOf(
     now,
     ownsOpenPr: ownsOpenPr(w, pr),
     recovering: w.recovering,
+    stoppedOnPurpose: w.stoppedOnPurpose,
     prWaitsForYou: pr?.state === "waiting_for_you",
     agentWaiting: session?.status === "waiting",
     specPending: w.specApproval === "pending",

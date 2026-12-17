@@ -4,7 +4,7 @@ import {
   type SetupCommand,
   type SetupToolId,
 } from "@codeden/contracts";
-import { cursorInstallCommand, GEMINI_INSTALL_COMMAND } from "@codeden/providers";
+import { antigravityInstallCommand, cursorInstallCommand } from "@codeden/providers";
 import type { Exec } from "../exec";
 import type { BrowserProbe } from "./browsers";
 import type { Locate } from "./tool-lookup";
@@ -14,7 +14,7 @@ const LABELS: Record<SetupToolId, string> = {
   codex: "Codex",
   opencode: "OpenCode",
   cursor: "Cursor",
-  gemini: "Gemini CLI",
+  antigravity: "Antigravity CLI",
   gh: "GitHub CLI",
   git: "git",
   browser: "Browser",
@@ -40,8 +40,12 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
         command: cursorInstallCommand(platform),
         url: "https://cursor.com/docs/cli/installation",
       };
-    case "gemini":
-      return { kind: "install", command: GEMINI_INSTALL_COMMAND, url: "https://geminicli.com" };
+    case "antigravity":
+      return {
+        kind: "install",
+        command: antigravityInstallCommand(platform),
+        url: "https://antigravity.google/docs/cli/getting-started/",
+      };
     case "gh":
       return {
         kind: "install",

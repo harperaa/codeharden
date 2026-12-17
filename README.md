@@ -118,7 +118,7 @@ CodeHarden runs the coding agents you already have, with the logins you already 
 | [Codex](https://developers.openai.com/codex/cli) | `codex`, signed in with ChatGPT or an API key |
 | [OpenCode](https://opencode.ai) | `opencode` 2.2+, which can reach many more model providers, including models running on your own machine |
 | [Cursor](https://cursor.com/docs/cli/overview) | The Cursor CLI (`agent`), signed in with your Cursor account |
-| [Gemini CLI](https://geminicli.com) | `gemini` 0.68+, signed in with your Google account |
+| [Antigravity CLI](https://antigravity.google) | `agy` 1.5.30+, signed in |
 
 Mix and match freely. Each session picks its own agent and model, and the factory can build with one provider and review with another. You need at least one of them. The setup screen tells you which are ready and how to fix the rest.
 
@@ -130,6 +130,7 @@ Mix and match freely. Each session picks its own agent and model, and the factor
 - **GitHub, built in.** Agents open pull requests that link the issue and include their evidence: screenshots and test output. Review and merge without leaving CodeHarden.
 - **Automations.** Switch on background jobs per project, like a security audit, dependency updates, a UI review or issue triage. They run on a schedule or when something happens. Write your own in a few lines of Markdown. Everything is off until you turn it on.
 - **Know what it costs.** A usage report shows tokens and cost across providers, models and projects, with daily charts, budgets and alerts. Subscription logins show what the same work would cost on the API.
+- **System usage.** Your computer's CPU, memory and GPU load beside your sessions.
 - **Your app, running where the agent works.** Switch on **Dev preview** at the top of a session and CodeHarden runs your project's dev server in that session's own copy, with its address right there; the page reloads as the agent edits. Nothing runs until you have confirmed the commands, and the **Dev Servers** page lists every preview and stops them. See [Dev preview](docs/dev-preview.md). Working on CodeHarden itself? **Prod preview** builds a session's branch as the real package and runs it beside the app you use, on its own port and home: see [Prod preview](docs/codeharden-prod-preview.md).
 - **A new project on a Secure Foundation.** One form in the add-project dialog creates a project from the Secure Vibe Coding OS template (Next.js, Clerk, Convex, optionally Doppler), runs its install for you and starts the app. See [Secure Foundation](docs/secure-foundation.md).
 - **Your agents' setup, in one editor.** Edit memory files (`CLAUDE.md`, `AGENTS.md`), skills, subagents, MCP servers and hooks for each provider. A project's **Memory** page shows every instruction file its agents read, as a tree from the broadest to the most specific. Changes go into the provider's own files, so they work in the terminal too.

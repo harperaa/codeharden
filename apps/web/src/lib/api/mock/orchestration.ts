@@ -160,6 +160,13 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         result = { status: "started", sessionId };
       }
       const now = new Date().toISOString();
+      const item = world.snapshot.inbox.find((i) => i.id === id);
+      if (item)
+        world.emitDomain({
+          type: "inbox.updated",
+          sessionId: null,
+          payload: { item: { ...item, status: "resolved", resolvedAt: now, updatedAt: now } },
+        });
       return {
         conflict: { ...record, status: "resolved", resolution: decision, resolvedAt: now },
         result,
@@ -232,6 +239,27 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
           issue: session?.issue ?? null,
           pr: pr ? (prsFor(pr.projectId).find((p) => p.id === pr.id) ?? null) : null,
         });
+      },
+      async createIssue(projectId, req) {
+        const number = Math.max(0, ...mockIssues.map((i) => i.number)) + 1;
+        const now = new Date().toISOString();
+        const issue = {
+          projectId,
+          number,
+          title: req.title,
+          state: "open" as const,
+          url: `https://github.com/acme/storefront/issues/${number}`,
+          labels: req.labels ?? [],
+          author: "you",
+          body: req.body ?? "",
+          comments: 0,
+          createdAt: now,
+          updatedAt: now,
+          closedAt: null,
+          sessionIds: [],
+        };
+        mockIssues.push(issue);
+        return delay(issue);
       },
       async triage(projectId, number, req) {
         const issue = mockIssues.find((i) => i.projectId === projectId && i.number === number);

@@ -1,5 +1,3 @@
-import type { Session } from "@codeden/contracts";
-import { Link } from "@tanstack/react-router";
 import {
   Bot,
   ChartColumnBig,
@@ -26,54 +24,14 @@ import { useUiStore } from "@/stores/ui";
 import { Logo } from "../logo";
 import { Wordmark } from "../wordmark";
 import { NavRow, rowBase } from "./nav-row";
+import { NewSessionAction } from "./new-session-action";
 import { SortableProjectGroup } from "./project-list";
 import { SidebarFooter } from "./sidebar-footer";
 
-/** Waiting sessions in a soft amber box; hidden when nothing waits (§11.1). */
-function WaitingOnYou({
-  sessions,
-  projectName,
-}: {
-  sessions: Session[];
-  projectName: (id: string | null) => string;
-}) {
-  if (sessions.length === 0) return null;
-  return (
-    <div className="mx-3 mt-2 rounded-lg border border-status-waiting/15 bg-status-waiting/[0.04] p-1">
-      <div className="flex items-center gap-2 px-2 pt-1 pb-0.5">
-        <span className="text-3xs font-semibold tracking-[0.08em] text-status-waiting/90 uppercase">
-          Waiting on you
-        </span>
-        <span className="ml-auto text-3xs font-semibold text-status-waiting tabular-nums">
-          {sessions.length}
-        </span>
-      </div>
-      {sessions.slice(0, 4).map((s) => (
-        <NavRow
-          key={s.id}
-          href={`/sessions/${s.id}`}
-          link={{ to: "/sessions/$sessionId", params: { sessionId: s.id } }}
-          className="h-auto py-1"
-        >
-          <StatusDot status={s.status} className="mt-0.5 self-start" />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate">{s.title ?? s.purpose}</span>
-            <span className="block truncate text-3xs text-muted-foreground">
-              {projectName(s.projectId)}
-            </span>
-          </span>
-        </NavRow>
-      ))}
-    </div>
-  );
-}
-
-/**
- * Left sidebar (§13): orchestrator, inbox, waiting work, projects, runner status. In the
- * phone/tablet drawer, `onClose` replaces the collapse button.
- */
+/** Sessions appear under their project. The Inbox collects decisions across projects. */
 export function Sidebar({ width, onClose }: { width: number | string; onClose?: () => void }) {
   const { data } = useSnapshot();
+  const density = useLayoutStore((s) => s.density);
   const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
   const openPalette = useUiStore((s) => s.setPaletteOpen);
   const openAddProject = useUiStore((s) => s.setAddProjectOpen);
@@ -81,18 +39,17 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
   const inbox = data?.inbox.filter((i) => i.status === "open") ?? [];
   const urgent = inbox.some((i) => i.kind === "approval" || i.kind === "question");
   const orchestrator = data?.sessions.findLast((s) => s.role === "orchestrator" && !s.archivedAt);
-  const waiting = data?.sessions.filter((s) => s.status === "waiting" && s.role === "agent") ?? [];
-  const projectName = (id: string | null) => data?.projects.find((p) => p.id === id)?.name ?? "";
   const { pinned, others } = splitPinned(data?.projects ?? []);
 
   return (
     <aside
       style={{ width }}
+      data-density={density}
       className="flex h-full shrink-0 flex-col bg-sidebar text-sidebar-foreground"
     >
-      <div className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-4">
+      <div className="flex h-[var(--page-bar)] shrink-0 items-center gap-2 pr-2 pl-4">
         <Logo className="size-[22px]" />
-        <Wordmark className="text-[15px] font-semibold tracking-tight" />
+        <Wordmark className="text-base font-semibold tracking-tight" />
         {onClose ? (
           <Button
             variant="ghost"
@@ -121,11 +78,12 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
         )}
       </div>
 
-      <div className="px-3 pb-2">
+      <div className="space-y-2 px-3 pb-2">
+        <NewSessionAction />
         <button
           type="button"
           onClick={() => openPalette(true)}
-          className="flex h-8 w-full items-center gap-2 rounded-md border border-sidebar-border bg-background/40 px-2.5 text-[13px] text-muted-foreground shadow-xs transition-colors hover:border-input hover:text-foreground pointer-coarse:h-10"
+          className="flex h-8 w-full items-center gap-2 rounded-md border border-sidebar-border bg-background/40 px-2.5 text-[13px] text-muted-foreground shadow-xs transition-colors hover:border-input hover:text-foreground pointer-coarse:h-11"
         >
           <Search className="size-3.5" />
           <span>Search or run…</span>
@@ -150,7 +108,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
               className={cn(
                 "flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-3xs font-semibold tabular-nums",
                 urgent
-                  ? "bg-status-waiting text-black/80"
+                  ? "bg-status-waiting/15 text-status-waiting"
                   : "bg-sidebar-accent text-sidebar-foreground",
               )}
             >
@@ -164,8 +122,6 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
         </NavRow>
         <DevServersNavRow />
       </nav>
-
-      <WaitingOnYou sessions={waiting} projectName={projectName} />
 
       {/*
         The scroll area wraps its content in a `display: table` box that grows to the widest
@@ -222,14 +178,6 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
             >
               <FolderPlus className="size-4" /> Add your first project
             </button>
-          )}
-          {data && (
-            <Link
-              to="/setup"
-              className="mt-2 px-2 text-3xs text-muted-foreground/60 hover:text-muted-foreground"
-            >
-              Run first-time setup again
-            </Link>
           )}
         </div>
       </ScrollArea>

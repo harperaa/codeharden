@@ -39,6 +39,7 @@ export interface RunnerSpec {
   lockFile: string;
   /** Loopback: how to start it when none is live; `null` only attaches to a running one. */
   launch: RunnerLaunchConfig | null;
+  pool?: RunnerRecord["pool"];
   sandboxRef?: string | null;
   projectId?: string | null;
   sessionId?: string | null;
@@ -119,6 +120,7 @@ export class RunnerHub implements RunnerRouter {
       backend: spec.backend,
       home: spec.home ?? false,
       runnerId: previous?.runnerId ?? null,
+      pool: spec.pool ?? previous?.pool,
       sandboxRef: spec.sandboxRef ?? null,
       projectId: spec.projectId ?? null,
       sessionId: spec.sessionId ?? null,
@@ -211,13 +213,17 @@ export class RunnerHub implements RunnerRouter {
       .from(sessions)
       .where(eq(sessions.id, sessionId))
       .get();
-    return row?.runnerId ? this.forRunnerId(row.runnerId) : this.homePort;
+    if (!row?.runnerId) return this.homePort;
+    const record = findRunnerByRunnerId(this.opts.db, row.runnerId);
+    if (record?.pool && record.sessionId !== sessionId) return unavailablePort(record);
+    return this.forRunnerId(row.runnerId);
   }
 
   /** The runner with this journal id; the home runner when no other record carries it. */
   forRunnerId(runnerId: string): RunnerPort {
     const record = findRunnerByRunnerId(this.opts.db, runnerId);
     if (!record || record.home) return this.homePort;
+    if (record.pool && record.pool.phase !== "leased") return unavailablePort(record);
     const entry = this.entries.get(record.id);
     if (entry && record.state !== "deleted") return entry.port;
     return unavailablePort(record);
@@ -286,6 +292,7 @@ function detailsChanged(a: RunnerRecord, b: RunnerRecord): boolean {
     a.sandboxRef !== b.sandboxRef ||
     a.projectId !== b.projectId ||
     a.sessionId !== b.sessionId ||
+    JSON.stringify(a.pool) !== JSON.stringify(b.pool) ||
     a.imageVersion !== b.imageVersion
   );
 }

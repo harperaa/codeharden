@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AutonomyLevel, ProviderId, QuietHours, ReasoningEffort } from "./common";
+import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort } from "./common";
 import { HardenSettings } from "./harden-decision-style";
 import { HARDEN_AUTO_SWITCH_ON_LIMIT_DEFAULT } from "./harden-defaults";
 import { TokenSaverSettings } from "./token-saver";
@@ -64,6 +64,8 @@ export const RoleDefaults = z.object({
   provider: ProviderChoice.default("auto"),
   model: z.string().nullable().default(null),
   effort: ReasoningEffort.nullable().default(null),
+  /** Optional speed on the selected provider and model. */
+  speed: ModelSpeed.nullable().optional(),
 });
 export type RoleDefaults = z.infer<typeof RoleDefaults>;
 
@@ -122,6 +124,12 @@ export const Settings = z.object({
        * other. Agent sessions aren't moved; they wait for the reset (`sessions.autoRetry`).
        */
       autoSwitchOnLimit: z.boolean().default(HARDEN_AUTO_SWITCH_ON_LIMIT_DEFAULT),
+      /**
+       * Providers the user turned off in Settings → Providers. CodeDen leaves them out of new
+       * work: the pickers, Auto, the factory, role fallbacks and the utility model never choose
+       * them, and starting a session on one is refused. Sessions already on one keep working.
+       */
+      disabled: z.array(ProviderId).default([]),
     })
     .prefault({}),
   /** Small, cheap model for side jobs (§7.4). */
@@ -129,6 +137,8 @@ export const Settings = z.object({
     .object({
       provider: ProviderChoice.default("auto"),
       model: z.string().nullable().default(null),
+      /** Optional tier for the specified utility model. */
+      speed: ModelSpeed.nullable().optional(),
       jobs: z
         .object({
           followups: z.boolean().default(true),
@@ -257,15 +267,33 @@ export const Settings = z.object({
       killSwitch: z.boolean().default(false),
     })
     .prefault({}),
-  /**
-   * Worktree cleanup (§9). Archiving a session removes its worktree (unless it has uncommitted changes and isn't forced); with `cleanup` on,
-   * worktrees of sessions inactive for `afterDays` are removed too, unless the session's pull
-   * request is still open or the worktree has uncommitted changes.
-   */
+  /** Policy v2 applies to existing installations as well as new work. */
   worktrees: z
     .object({
+      policy: z.literal(2).default(2),
       cleanup: z.boolean().default(true),
-      afterDays: z.int().min(1).max(365).default(7),
+      afterDays: z.int().min(1).max(365).default(1),
+      mergedMinutes: z.int().min(0).max(1440).default(30),
+      idleMinutes: z.int().min(1).max(1440).default(15),
+      budgetGiB: z.number().min(1).max(100000).default(20),
+      reserveGiB: z.number().min(0).max(100000).default(10),
+      maxRetained: z.int().min(1).max(1000).default(12),
+      maxRunners: z.int().min(1).max(100).default(4),
+      monthlyUsd: z.number().nonnegative().default(0),
+      hourlyUsd: z.number().nonnegative().default(0),
+      remoteOnly: z.enum(["off", "docker", "upstash-box"]).default("off"),
+      /** Explicit approval to back up and release clean, finished factory Boxes. */
+      factoryBoxBackups: z.boolean().default(false),
+      /** Only trusted projects explicitly selected here may reuse a Box. */
+      personalBoxProjects: z.array(z.string().min(1).max(200)).max(500).default([]),
+      /** Delegated factory Boxes are separate from personal subscriptions. */
+      factoryBoxProjects: z.array(z.string().min(1).max(200)).max(500).default([]),
+      /** Per project, provider and purpose. Global runner limits still apply. */
+      poolSize: z.int().min(1).max(20).default(2),
+      /** Allow interactive subscription approval on a private Box. */
+      boxDeviceLogin: z.boolean().default(false),
+      retireBranches: z.boolean().default(false),
+      branchDays: z.int().min(1).max(3650).default(30),
     })
     .prefault({}),
   /**

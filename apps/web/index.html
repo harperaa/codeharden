@@ -14,6 +14,7 @@
     <meta name="apple-mobile-web-app-title" content="CodeHarden" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <title>CodeHarden</title>
+    <script src="/boot.js"></script>
     <style>
       #startup-fallback {
         visibility: hidden;
@@ -22,6 +23,30 @@
       @keyframes show-startup-fallback {
         to { visibility: visible; }
       }
+      /*
+       * The loading screen, painted from this file alone before any script or stylesheet of the
+       * app has loaded; React replaces it with the app. The colours match the app's background
+       * and the CodeDen mark (components/shell/logo.tsx).
+       */
+      html { background: #f9fafb; color-scheme: light; }
+      html.dark { background: #0f1115; color-scheme: dark; }
+      #boot {
+        position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+        justify-content: center; gap: 14px;
+        font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #6b7280;
+      }
+      html.dark #boot { color: #8b909a; }
+      #boot svg { width: 44px; height: 44px; animation: boot-pulse 1.6s ease-in-out infinite; }
+      #boot rect { fill: rgba(15, 17, 21, 0.06); }
+      html.dark #boot rect { fill: rgba(255, 255, 255, 0.06); }
+      #boot p { margin: 0; opacity: 0; animation: boot-show 0.3s ease-out forwards; }
+      /* Only a load that takes a moment says so, and only a slow one offers a reload. */
+      #boot .boot-status { animation-delay: 0.4s; }
+      #boot .boot-slow { animation-delay: 10s; font-size: 12px; }
+      #boot a { color: inherit; }
+      @keyframes boot-pulse { 50% { opacity: 0.55; } }
+      @keyframes boot-show { to { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) { #boot svg { animation: none; } }
     </style>
   </head>
   <body>

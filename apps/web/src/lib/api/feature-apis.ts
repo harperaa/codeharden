@@ -18,8 +18,10 @@ import type {
   BrowserTabResponse,
   BrowserTabsResponse,
   BrowserViewportSize,
+  CreateGithubIssueRequest,
   DevServersResponse,
   GithubConnection,
+  GithubIssue,
   GithubIssueDetails,
   GithubIssuesResponse,
   GithubListQuery,
@@ -179,8 +181,11 @@ export interface VoiceApi {
   voices(): Promise<VoiceListResponse>;
   /** Spoken audio (`audio/mpeg`) from the server's ElevenLabs proxy. */
   tts(req: TtsRequest): Promise<Blob>;
-  /** Transcribe recorded audio with a cloud engine or local Whisper (WAV for local). */
-  stt(audio: Blob, query: SttQuery): Promise<SttResponse>;
+  /**
+   * Transcribe recorded audio with a cloud engine or local Whisper (WAV for local).
+   * `context`: the text written before this clip, which local Whisper reads as a hint.
+   */
+  stt(audio: Blob, query: SttQuery, opts?: { context?: string }): Promise<SttResponse>;
   /** Local Whisper: runtime and model download status on the server. */
   localStatus(): Promise<LocalSttStatus>;
   /** Start (or join) downloading the runtime and a model. */
@@ -240,6 +245,11 @@ export interface GithubApi {
   /** One issue, fresh from GitHub, with its latest comments. */
   issue(projectId: string, number: number): Promise<GithubIssueDetails>;
   sync(projectId: string): Promise<GithubSyncStatus>;
+  /** Open an issue in the project's repository, as the user (§9). */
+  createIssue(
+    projectId: string,
+    req: Pick<CreateGithubIssueRequest, "title"> & Partial<CreateGithubIssueRequest>,
+  ): Promise<GithubIssue>;
   /** `prId` is `<projectId>:<number>` (`githubPrId`). */
   pr(prId: string): Promise<GithubPrDetails>;
   /** Every changed file of a PR with its patch, at the PR's current head. */

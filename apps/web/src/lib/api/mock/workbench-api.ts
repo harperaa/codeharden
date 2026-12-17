@@ -1,17 +1,25 @@
 import {
   type ClaudeSdkStatus,
+  CliTool,
+  type CliUpdateStatus,
   CODEDEN_VERSION,
   type DiffResult,
   HARDEN_INSTALL_COMMAND,
   READ_ALOUD_SUMMARY_MAX_CHARS,
   type SetupStatus,
+  type SystemUsage,
   speechExcerpt,
 } from "@codeden/contracts";
 import type { CodeDenClient } from "../client";
 import { mockAuthApi, mockNetworkApi } from "../network-api";
 import { mockUpdatesApi } from "../updates-api";
 import { mockTerminal } from "./channels";
-import { ciFailureShot, contrastComparison, generatedIllustration } from "./fixtures/images";
+import {
+  ciFailureShot,
+  contrastComparison,
+  generatedIllustration,
+  storefrontFrame,
+} from "./fixtures/images";
 import { listDir, setupChecks } from "./fixtures/ops";
 import {
   allPaths,
@@ -37,6 +45,7 @@ const mockUpdate =
   typeof window !== "undefined" && /[?&]mock-update\b/.test(window.location.search);
 
 const artifacts: Record<string, () => string> = {
+  "art-storefront": () => storefrontFrame(1, "http://localhost:5173/products"),
   "art-ci-shot": ciFailureShot,
   "art-contrast": contrastComparison,
   "art-hero": () => generatedIllustration(1),
@@ -45,7 +54,10 @@ const artifacts: Record<string, () => string> = {
 type WorkbenchApi = Pick<
   CodeDenClient,
   | "getSetupStatus"
+  | "getCliUpdates"
+  | "installCliUpdate"
   | "getUpdates"
+  | "getSystemUsage"
   | "updates"
   | "network"
   | "auth"
@@ -79,6 +91,34 @@ type WorkbenchApi = Pick<
 /** Setup, workbench and agent-configuration parts of the mock client. */
 export function workbenchApi(world: MockWorld): WorkbenchApi {
   let codexFixed = false;
+  const upgraded = new Map<string, string>();
+  const cliUpdates = (): CliUpdateStatus => ({
+    enabled: true,
+    checkedAt: new Date().toISOString(),
+    tools: setupChecks.flatMap(({ id, label, version }) => {
+      const tool = CliTool.safeParse(id);
+      if (!tool.success || !version) return [];
+      const latest = id === "codex" ? "0.177.4" : id === "cursor" ? null : version;
+      const current = upgraded.get(id) ?? version;
+      const updateAvailable = latest !== null && latest !== current;
+      return [
+        {
+          id: tool.data,
+          label,
+          current,
+          latest,
+          updateAvailable,
+          error: null,
+          executablePath: `/usr/local/bin/${id}`,
+          command: updateAvailable
+            ? `npm install -g @openai/codex@${latest}`
+            : !latest
+              ? "agent update"
+              : null,
+        },
+      ];
+    }),
+  });
   // Claude Code support "installs" over ~2.5s so the setup screen shows its progress.
   let sdkInstallStarted: number | null = null;
   const sdkStatus = (): ClaudeSdkStatus => {
@@ -108,17 +148,20 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
   };
 
   const setupStatus = (): SetupStatus => {
-    const checks = setupChecks.map((check) =>
-      check.id === "codex" && codexFixed
+    const checks = setupChecks.map((check) => {
+      if (check.id !== "codex") return check;
+      const version = upgraded.get(check.id) ?? check.version;
+      return codexFixed
         ? {
             ...check,
+            version,
             state: "ok" as const,
             loggedIn: true,
-            message: "v0.58.0 · signed in with ChatGPT",
+            message: `v${version} · signed in with ChatGPT`,
             fix: null,
           }
-        : check,
-    );
+        : { ...check, version, message: `Installed (${version}) but not signed in` };
+    });
     const ready = checks.some(
       (c) => world.snapshot.runner.providers.some((p) => p.id === c.id) && c.state === "ok",
     );
@@ -133,6 +176,12 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
 
   return {
     getSetupStatus: (opts) => delay(setupStatus(), opts?.refresh ? 900 : 400),
+    getCliUpdates: () => delay(cliUpdates()),
+    installCliUpdate: ({ id, latest }) => {
+      if (latest) upgraded.set(id, latest);
+      return delay(cliUpdates(), 900);
+    },
+    getSystemUsage: () => delay(mockSystemUsage(), 120),
     getUpdates: () =>
       delay({
         current: mockUpdate ? HARDEN_MOCK_UPDATE.current : CODEDEN_VERSION,
@@ -202,7 +251,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         codex: "codex login",
         opencode: "opencode auth login",
         cursor: "agent login",
-        gemini: "gemini",
+        antigravity: "agy login",
         gh: "gh auth login",
       }[tool];
       const [bin = tool, ...args] = command.split(" ");
@@ -278,10 +327,35 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
     searchProjectMentions: (_projectId, query) => delay(mentionHits(query), 40),
     listProjectSlashCommands: () => delay(slashCommands, 20),
     listProjectChecks: () =>
-      delay([{ command: "pnpm typecheck" }, { command: "pnpm test", timeoutSec: 900 }], 20),
+      delay(
+        {
+          checks: [{ command: "pnpm typecheck" }, { command: "pnpm test", timeoutSec: 900 }],
+          problems: [],
+        },
+        20,
+      ),
     openTerminal: (opts) => mockTerminal(opts),
     artifactUrl: (id) => artifacts[id]?.() ?? generatedIllustration(id.length),
     // No server to fetch through in mock mode (dev only): the image loads directly.
     remoteImageUrl: (url) => delay(url),
+  };
+}
+
+/** A busy-looking machine whose load drifts a little between samples. */
+function mockSystemUsage(): SystemUsage {
+  const t = Date.now() / 7000;
+  const gib = 1024 ** 3;
+  return {
+    sampledAt: new Date().toISOString(),
+    cpu: { percent: Math.round(38 + 22 * Math.sin(t)), cores: 16 },
+    memory: { usedBytes: Math.round((19.4 + 1.2 * Math.sin(t / 3)) * gib), totalBytes: 32 * gib },
+    gpus: [
+      {
+        name: "NVIDIA GeForce RTX 4070",
+        percent: Math.round(12 + 9 * Math.cos(t * 1.7)),
+        memoryUsedBytes: Math.round(3.1 * gib),
+        memoryTotalBytes: 12 * gib,
+      },
+    ],
   };
 }

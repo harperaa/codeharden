@@ -38,7 +38,7 @@ One pass, in order:
 4. **Per-item cap.** With a per-item cap set, work that has spent it stops: its running sessions are stopped and it waits for you (see [Spend per item](#spend-per-item)).
 5. **Move every item one step:** CI watched on the default branch after a merge, builds, reviews and merge checks, then **the merge queue**: every pull request that is ready merges.
 6. **Clean up.** Pull requests replaced by newer ones are closed, and finished work's sessions are archived.
-7. **Budget.** If today's spend reached the daily budget, the loop pauses.
+7. **Budget.** If today's spend reached the daily budget (counted from your last **Reset budget** today, if any), the loop pauses.
 8. **Intake.** New issues become work items, and up to 3 per pass are sorted into a pipeline.
 9. **Free agents** get work (see [Agent slots and priority](#agent-slots-and-priority)).
 10. **The scout** (dark factory only) starts a round if one is due.
@@ -58,7 +58,7 @@ The chip in the factory panel and the Factory view shows the loop's state as **L
 
 The loop **pauses itself** for one of these reasons:
 
-- **The daily budget is spent** ("daily budget reached ($10.00 of $10.00)"). It resumes by itself the next day.
+- **The daily budget is spent** ("daily budget reached ($10.00 of $10.00)"). It resumes by itself the next day. **Resume** doesn't lift it (the next pass pauses again); **Reset budget** does (see [Resetting today's budget](#resetting-todays-budget)).
 - **Failures in a row**: 3 failed items or reverts in a row ("3 failed merge checks or reverts in a row").
 - **A regression**: CI on the default branch failed after an automatic merge, and a revert pull request is open. The loop resumes by itself once the revert merged and CI on the default branch is green again, or, when no revert is on its way any more (you closed it and fixed the branch yourself, or merged it on GitHub), once CI on the default branch is green again (see [Watching main after a merge](#watching-main-after-a-merge)).
 
@@ -143,7 +143,7 @@ Get the default branch green and **Resume** the loop: the reverted work goes bac
 With auto-merge on, a pull request whose checks all pass joins a queue, and on every pass the factory merges **every pull request that is ready**, seconds apart:
 
 - **Order:** a revert goes first, then the pull request whose checks passed first.
-- **Ready** means CI is green on its head commit, the review's approval covers that exact commit, and GitHub reports no merge conflict. The factory checks all three again right before each merge. If the head moved, nothing merges until the new commits are reviewed.
+- **Ready** means CI passed on its head commit or CodeDen confirmed no checks apply, any required approval covers that exact commit, and GitHub reports no merge conflict. The factory checks all three again right before each merge. If the head moved, nothing merges until the new commits are reviewed.
 - **Behind the default branch?** It merges anyway, on its own green CI, the way it would if you merged it on GitHub yourself. GitHub reports a conflict when the two changes can't be combined, and CI on the default branch is watched after every merge (see [Watching main after a merge](#watching-main-after-a-merge)).
 - **A pull request that waits doesn't hold up the others.** One whose CI is still running, or that waits for a re-review or a rebase, is passed over, and the ready ones behind it merge.
 - **Seconds apart.** Each merge is a squash merge pinned to the head commit. After one, GitHub needs a moment to work out the next pull request against the new default branch, so the factory waits a couple of seconds and reads it again.
@@ -157,7 +157,9 @@ With auto-merge on, a pull request whose checks all pass joins a queue, and on e
 
 To re-test, the factory asks GitHub to update the pull request (**Update branch**, pinned to its current head commit). No agent is needed, and no new review while the pull request's own changes stay the same; only when the default branch changed lines right next to them does the reviewer look at the new head first. CI runs on the new head and the pull request merges once it is green. Its note says why: "Re-testing against main (it and main both changed database migrations ...)". The other pull requests keep merging meanwhile. One that changes the same kind of files waits for it ("merges after #12") and is then tested on top of it.
 
-**How long a merge takes.** Seconds after the last check passes, plus up to 30 seconds for the next pass to see it. Five pull requests that are ready together merge within about a minute. A re-test adds one CI run of your repository, for that pull request only.
+**How long a merge takes.** Pull request updates, review decisions and session changes wake the loop. A periodic pass also checks for changes. The factory reads pull requests in batches and starts merging as soon as the first group is ready. Each merge waits for GitHub to confirm the current state. A repository with no applicable checks skips the CI wait immediately. If a pull request previously reported checks, CodeDen gives them a minute to appear on a new commit.
+
+**While other agents are working.** When a merge touches files another builder is working on, CodeDen can ask that builder to compare its changes with the latest default branch at a safe point. This requires a provider that can accept guidance mid-turn. Several merges produce at most one reminder per builder per minute. Every builder gets the same guidance before submitting. CodeDen also checks overlapping pull requests for conflicts, including those still waiting for review or CI. A confirmed conflict goes to the usual rebase and review process.
 
 **What if two changes pass alone but break together?** Then CI on the default branch fails after the merge. The factory reverts the merge that broke it, pauses until the default branch is green again, and sends the work back to its builder (see [Watching main after a merge](#watching-main-after-a-merge)). That is rare, and it costs far less than testing every pull request twice.
 **Merge conflicts** aren't a queue problem. The pull request's builder is asked to rebase and resolve them (this isn't a revise round), up to 3 times. If it still conflicts, the work is rebuilt once from the latest default branch.
@@ -184,7 +186,7 @@ Within each, what waited longest goes first. **Reviews, fixes and rebases come b
 
 ## Reviewers and providers
 
-**Who reviews.** With the reviewer provider on **Automatic** (the default), the review runs on a different provider from the builder's: Codex reviews Claude Code's work and Claude Code reviews Codex's, or any other available provider. With only one provider installed, the review runs on it and the item notes that. You can pick a provider and model in the factory **Settings**, under **Agents**.
+**Who reviews.** With the reviewer provider on **Automatic** (the default), the review runs on a different provider from the builder's: Codex reviews Claude Code's work and Claude Code reviews Codex's, or any other available provider. With only one provider installed, the review runs on it and the item notes that. You can pick a provider, model and effort in the factory **Settings**, under **Agents**.
 
 **Available** means a provider can take new work now. It isn't when:
 
@@ -232,7 +234,7 @@ Failures outside the work's code never count toward the pause. The factory puts 
 
 - the builder's or reviewer's session died, or its provider dropped out: it goes back once a provider can work again;
 - the builder's session is gone: a fresh builder picks the work up, or an integrator looks after its open pull request;
-- **CI never started** on the head commit within 10 minutes: the factory starts it again (updating the branch, or pushing an empty commit).
+- **Configured CI never started** on the head commit within 10 minutes. The factory tries to start it again by updating the branch or pushing an empty commit. When no CI checks apply, CodeDen skips this step automatically.
 
 ### Spend per item
 
@@ -247,6 +249,14 @@ The daily budget only stops new work: work in flight carries on even while the l
 
 **Retry** gives it a fresh allowance: the cap counts again from the retry, while its cost still shows everything it spent. The cap is checked each pass, so an item can go over it by what its sessions spend in one pass. The cards turn amber from 80% of the cap.
 
+### Resetting today's budget
+
+When the daily budget is spent and you want the factory to keep going today, click **Reset budget**: on the pause banner, in the Factory view's header, or **Reset** beside **Spend today** in the factory panel (shown once something was spent). After you confirm, what the factory spent so far today stops counting toward today's limit, so it can spend up to the daily budget again before the day ends, and a loop paused for the budget runs again (any other pause stays). The meter then counts from the reset and says "since 14:05".
+
+- **Usage and the daily digest still report the whole day**, the spend before the reset included.
+- **It lasts until midnight.** The next day counts from zero as usual. You can reset again later the same day; each reset counts from then.
+- **Only you can reset it.** No agent, the PM included, has a tool for it.
+
 ### What needs you
 
 The **Needs you** lane in the Factory view, and the header's **need you** count, list only what a person has to move:
@@ -257,7 +267,7 @@ The **Needs you** lane in the Factory view, and the header's **need you** count,
 - **Answer the agent's question**: an agent asked you something or wants an approval.
 - **Approve the spec**: with [Approve specs before building](software-factory.md#approve-specs-before-building) on, a feature's spec waits for you after Analyze. Approve it and the agent builds it, or ask for changes and it revises the spec. While it waits it holds no agent and no room under **PRs open at most**.
 
-Your **inbox** also gets: specs to approve, pull requests ready for you, escalations, a paused loop (except for the budget), a regression (and a revert that can't merge), and work that's **stuck**: still conflicting after its one rebuild, refused by GitHub three times, waiting on CI that can never run (GitHub Actions off, or no workflow), or at its **per-item spend cap**.
+Your **inbox** also gets: specs to approve, pull requests ready for you, escalations, a paused loop (except for the budget), a regression (and a revert that can't merge), and work that's **stuck**: still conflicting after its one rebuild, refused by GitHub three times, waiting on required or unavailable checks after retries, or at its **per-item spend cap**.
 
 **The factory handles by itself:** merge conflicts and rebases, pull requests behind the default branch, infrastructure failures, re-reviews after new commits, CI that never started, issues closed on GitHub, and changes that are too large (the PM's call).
 
@@ -303,6 +313,7 @@ A round that runs over 3 hours is closed. No round starts at the open pull reque
 | **Kill switch** (factory panel or Factory view) | Stops the project's loop and every factory session: builders, reviewers, the scout and its area reviewers. Builds without a pull request go back to the queue; work with one keeps its place. Nothing moves or merges until you turn it off. |
 | **Global factory kill switch** (Settings → General) | The same for every project. |
 | **Resume** | Shown while the loop is paused. Clears the pause and the failure count. There is no manual pause: use the kill switch. |
+| **Reset budget** | Today's spend so far stops counting toward the daily budget, and a pause for the budget ends. Usage and the digest still report the whole day (see [Resetting today's budget](#resetting-todays-budget)). |
 | **Check now** | Runs a pass right away instead of waiting up to 30 seconds. Providers skipped because they [weren't signed in](#reviewers-and-providers) are tried again, and checked again in the background. |
 | **Run scout now** | Dark factory: starts a scout round now, skipping the interval and the backlog threshold. Not while a round runs, the loop is paused or over budget, at the open pull request limit, without a free agent, or with a kill switch on. |
 | **Digest** | Today's digest, now, in your inbox. |
@@ -312,7 +323,7 @@ The limits that shape the loop:
 
 | Setting | Default |
 |---|---|
-| Daily budget (USD and/or tokens) | Required. The loop pauses until the next day when it's spent |
+| Daily budget (USD and/or tokens) | Required. The loop pauses until the next day, or until you reset it, when it's spent |
 | Per-item cap (USD and/or tokens) | Off. An item that spends it stops and waits for you |
 | Agents at once | 2 |
 | PRs open at most | Same as Agents at once |

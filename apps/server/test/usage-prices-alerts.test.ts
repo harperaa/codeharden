@@ -277,12 +277,12 @@ describe("rate-limit windows", () => {
     });
     // Claude often reports only the status: limited with no percentage still alerts.
     const [limited] = rateLimitAlerts(
-      [win({ provider: "gemini", status: "limited", usedPercent: null, resetsAt: null })],
+      [win({ provider: "antigravity", status: "limited", usedPercent: null, resetsAt: null })],
       85,
     );
     expect(limited).toMatchObject({
-      id: "inbox:usage:limit:gemini:5h:unknown:limited",
-      title: "Gemini CLI 5-hour window limit reached",
+      id: "inbox:usage:limit:antigravity:5h:unknown:limited",
+      title: "Antigravity CLI 5-hour window limit reached",
     });
     expect(limited?.body).not.toContain("It resets");
   });

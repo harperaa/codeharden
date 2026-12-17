@@ -9,9 +9,10 @@ import {
   ClipboardCopy,
   Copy,
   FileDown,
-  FolderTree,
   GitBranch,
   GitFork,
+  HardDrive,
+  Maximize2,
   MoreHorizontal,
   PanelRight,
   RotateCcw,
@@ -21,10 +22,11 @@ import {
   Workflow,
   X,
 } from "lucide-react";
+import { memo } from "react";
 import { toast } from "sonner";
 import { StatusDot } from "@/components/common/status-dot";
 import { SandboxChip } from "@/components/harden/sandboxes/sandbox-chip";
-import { ReadOnlyBadge, RoleBadge } from "@/components/orchestration/role-badge";
+import { ReadOnlyBadge } from "@/components/orchestration/role-badge";
 import { useStartFresh } from "@/components/orchestration/start-fresh";
 import { MobileNavButton } from "@/components/shell/mobile-nav";
 import { Button } from "@/components/ui/button";
@@ -40,12 +42,13 @@ import { SessionCostChip } from "@/components/usage/session-cost";
 import { useClient } from "@/lib/api";
 import { copyWithFeedback } from "@/lib/copy";
 import { forkOriginLabel, isHandoff, isReview } from "@/lib/fork-origin";
-import { statusLabel } from "@/lib/format";
+import { statusLabel, statusTone } from "@/lib/format";
 import { useProject, useSession } from "@/lib/queries";
 import { MARKDOWN_HINT, useSessionActions } from "@/lib/session-actions";
 import { hasRightPanel } from "@/lib/session-workspace";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
+import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { useLayoutStore } from "@/stores/layout";
 import { SessionGithubBadges } from "./session-github-badges";
 
@@ -98,16 +101,42 @@ function ForkedFromChip({ origin, className }: { origin: ForkOrigin; className?:
 }
 
 /**
- * Top bar of a thread: title, status, branch, worktree, cost and actions. The model and the
- * permission level live under the message box (the composer), not here, so they aren't shown
- * twice.
+ * Top bar of a thread: title, status, branch, cost and icon actions with tooltips. The status
+ * is spelled out only when it needs you (waiting, failed) or the session is archived; the dot
+ * says the rest, with the word in its tooltip. The worktree and the rest of the session's
+ * facts are in Session details. The model and the permission level live under the message box
+ * (the composer), not here, so they aren't shown twice.
  */
-export function ThreadHeader({ session, running }: { session: Session; running: boolean }) {
+export const ThreadHeader = memo(function ThreadHeader({
+  session,
+  running,
+}: {
+  session: Session;
+  running: boolean;
+}) {
   const client = useClient();
+  const workspace = useMutation({
+    mutationFn: (action: "finish" | "restore" | "wake" | "pin" | "unpin") =>
+      client.workspaceAction({ sessionId: session.workspace?.owner ?? session.id, action }),
+    onSuccess: (r) => (r.ok ? toast.success(r.message) : toast.error(r.message)),
+    onError: (e) => toast.error(e.message),
+  });
+  const hasWorkspace = !!(session.workspace || session.worktreePath);
+  const storageLabel = session.workspace?.dormant
+    ? "On demand"
+    : session.workspace?.paused
+      ? "Paused"
+      : session.worktreeRemovedAt
+        ? "Released"
+        : session.workspace?.pinned
+          ? "Pinned"
+          : session.status === "running"
+            ? "Running"
+            : "On disk";
   const project = useProject(session.projectId);
   const layout = useLayoutStore();
   const { sheetPanels, phone } = useViewport();
-  const panelOpen = sheetPanels ? layout.rightSheetOpen : layout.rightOpen;
+  const panelOpen = sheetPanels ? layout.rightSheetOpen : !layout.focusMode && layout.rightOpen;
   const stop = useMutation({
     mutationFn: () => client.interrupt(session.id),
     onSuccess: () => toast("Turn stopped"),
@@ -117,6 +146,8 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
   // The orchestrator and the PMs start over instead of being archived (§8.1).
   const fresh = useStartFresh(session, running);
 
+  const tone = statusTone[session.status];
+  const loud = tone === "waiting" || tone === "failed" || Boolean(session.archivedAt);
   const title =
     session.role === "orchestrator"
       ? "Orchestrator"
@@ -125,12 +156,14 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
         : (session.title ?? session.purpose);
 
   return (
-    <header className="@container flex h-12 shrink-0 items-center gap-2.5 border-b border-border px-4">
+    <header className="@container flex h-[var(--page-bar)] shrink-0 items-center gap-2 border-b border-border px-3 sm:px-5">
       <MobileNavButton />
       {session.role === "agent" ? (
-        <StatusDot status={session.status} />
+        <span title={statusLabel[session.status]} className="flex">
+          <StatusDot status={session.status} />
+        </span>
       ) : (
-        <RoleBadge role={session.role} short />
+        <Bot data-role={session.role} className="size-4 shrink-0 text-primary" aria-hidden />
       )}
       <div className="flex min-w-0 shrink items-baseline gap-2 overflow-hidden sm:min-w-[10rem]">
         {project && session.role !== "orchestrator" && (
@@ -142,19 +175,48 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
             {project.name} <span className="text-muted-foreground/50">/</span>
           </Link>
         )}
-        <h1 className="min-w-0 truncate text-[14px] font-medium">{title}</h1>
-        <span
-          className={cn(
-            "shrink-0 text-2xs",
-            session.status === "waiting" ? "text-status-waiting" : "text-muted-foreground",
-          )}
+        <h1
+          title={title}
+          className="min-w-0 truncate text-[15px] @[34rem]:text-base font-semibold tracking-tight"
         >
-          {statusLabel[session.status]}
-          {session.archivedAt && " · Archived"}
-        </span>
+          {title}
+        </h1>
+        {loud && (
+          <span
+            className={cn(
+              "shrink-0 text-2xs",
+              tone === "waiting"
+                ? "text-status-waiting"
+                : tone === "failed"
+                  ? "text-status-failed"
+                  : "text-muted-foreground",
+            )}
+          >
+            {session.archivedAt ? "Archived" : statusLabel[session.status]}
+          </span>
+        )}
       </div>
 
       <div className="ml-1 hidden min-w-0 shrink items-center gap-1.5 overflow-hidden @[36rem]:flex">
+        {session.workspace?.waiting && (
+          <Link
+            to="/settings/$section"
+            params={{ section: "storage" }}
+            className="truncate text-xs text-amber-600"
+            title={session.workspace.waiting.reason}
+          >
+            {session.workspace.waiting.reason}
+          </Link>
+        )}
+        {hasWorkspace && (
+          <Link
+            className="shrink-0 rounded-full border px-2 py-1 text-2xs text-muted-foreground hover:bg-accent"
+            to="/settings/$section"
+            params={{ section: "storage" }}
+          >
+            {session.workspace?.backend ?? "local"} · {storageLabel}
+          </Link>
+        )}
         {session.branch && (
           <Chip
             className="hidden @[54rem]:inline-flex"
@@ -162,22 +224,6 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
             title={`Base: ${session.baseBranch ?? "main"}`}
           >
             {session.branch}
-          </Chip>
-        )}
-        {session.worktreePath && (
-          <Chip
-            className={cn(
-              "hidden @[70rem]:inline-flex",
-              session.worktreeRemovedAt && "border-dashed opacity-60",
-            )}
-            icon={<FolderTree />}
-            title={
-              session.worktreeRemovedAt
-                ? `Worktree cleaned up. It's recreated from ${session.branch ?? "its branch"} when you send a message.`
-                : session.worktreePath
-            }
-          >
-            {session.worktreePath.split(/[\\/]/).at(-1)}
           </Chip>
         )}
         {session.forkedFrom && (
@@ -193,15 +239,21 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
 
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
         {running && (
-          <Button
-            size="xs"
-            variant="outline"
-            className="mr-1 gap-1.5"
-            onClick={() => stop.mutate()}
-            disabled={stop.isPending}
-          >
-            <Square className="size-2.5 fill-current" /> Stop
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="text-muted-foreground hover:text-status-failed"
+                onClick={() => stop.mutate()}
+                disabled={stop.isPending}
+                aria-label="Stop turn"
+              >
+                <Square className="size-3 fill-current" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Stop the turn · Ctrl .</TooltipContent>
+          </Tooltip>
         )}
         <Tooltip>
           <TooltipTrigger asChild>
@@ -210,7 +262,7 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
               size="icon-sm"
               className={cn(
                 "text-muted-foreground",
-                layout.drawerOpen && "bg-accent text-foreground",
+                !layout.focusMode && layout.drawerOpen && "bg-accent text-foreground",
                 // Phones use the panel's Terminal tab instead of the bottom drawer.
                 phone && "hidden",
               )}
@@ -250,12 +302,83 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60">
+            {!phone && (
+              <DropdownMenuItem onSelect={layout.toggleFocus}>
+                <Maximize2 />
+                {layout.focusMode ? "Exit focus mode" : "Focus mode"}
+                <span className="ml-auto text-xs text-muted-foreground">Alt Shift F</span>
+              </DropdownMenuItem>
+            )}
             {session.branch && (
               <DropdownMenuItem
                 onSelect={() => void copyWithFeedback(session.branch ?? "", "Branch copied")}
               >
                 <Copy /> Copy branch name
               </DropdownMenuItem>
+            )}
+            {session.projectId && session.pr?.state === "merged" && (
+              <DropdownMenuItem asChild>
+                <Link
+                  to="/projects/$projectId/new"
+                  params={{ projectId: session.projectId }}
+                  onClick={() => {
+                    if (!session.projectId) return;
+                    const key = newSessionDraftKey(session.projectId),
+                      store = useComposerStore.getState(),
+                      current = getDraft(store, key).text;
+                    store.setText(
+                      key,
+                      (current ? `${current}\n` : "") +
+                        "Follow up on " +
+                        (session.title ?? session.purpose) +
+                        " (" +
+                        session.pr?.url +
+                        ", session " +
+                        session.id +
+                        "). ",
+                    );
+                    store.focus();
+                  }}
+                >
+                  <GitFork />
+                  Continue from latest {project?.defaultBranch ?? "main"}
+                </Link>
+              </DropdownMenuItem>
+            )}
+            {hasWorkspace && (
+              <>
+                <DropdownMenuItem asChild>
+                  <Link to="/settings/$section" params={{ section: "storage" }}>
+                    <HardDrive />
+                    Storage & runners
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={workspace.isPending}
+                  onSelect={() => workspace.mutate(session.workspace?.pinned ? "unpin" : "pin")}
+                >
+                  {session.workspace?.pinned ? "Unpin" : "Pin"} workspace
+                </DropdownMenuItem>
+                {session.workspace?.paused ? (
+                  <DropdownMenuItem onSelect={() => workspace.mutate("wake")}>
+                    Resume runner
+                  </DropdownMenuItem>
+                ) : session.worktreeRemovedAt ? (
+                  <DropdownMenuItem onSelect={() => workspace.mutate("restore")}>
+                    Restore checkout
+                  </DropdownMenuItem>
+                ) : (
+                  session.worktreePath && (
+                    <DropdownMenuItem
+                      disabled={workspace.isPending || session.workspace?.pinned}
+                      onSelect={() => workspace.mutate("finish")}
+                    >
+                      Finish and release
+                    </DropdownMenuItem>
+                  )
+                )}
+                <DropdownMenuSeparator />
+              </>
             )}
             <DropdownMenuItem onSelect={actions.copyMarkdown}>
               <ClipboardCopy />
@@ -369,4 +492,4 @@ export function ThreadHeader({ session, running }: { session: Session; running: 
       </div>
     </header>
   );
-}
+});

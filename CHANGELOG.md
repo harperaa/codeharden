@@ -6,6 +6,183 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.13.2] - 2026-12-13
+
+### Changed
+
+- **The factory timeline comes first.** The project overview now shows the factory above the Now and Next activity cards.
+
+### Fixed
+
+- **Faster factory merges.** Projects without applicable CI checks can merge as soon as the other checks pass. Busy factories check pull requests in batches, keep independent work moving past conflicts and alert running builders when a merge touches their work.
+
+## [0.13.1] - 2026-12-13
+
+### Added
+
+- **The factory crew has a voice.** Turn on sound in the 3D room to hear quiet typing, footsteps and little reactions from the characters on screen. Select a character to hear its greeting.
+
+### Fixed
+
+- **Factories resume pull requests that stopped because the repository had no CI.** CodeDen rechecks them on the next active cycle, clears the outdated inbox alert and skips CI when no checks apply. All other merge requirements still apply.
+
+## [0.13.0] - 2026-12-13
+
+### Added
+
+- **Test the merged app locally.** Open Test app from the project, pipeline or 3D factory. CodeDen runs a separate checkout of the GitHub default branch, follows merges and restarts the app. It only fast-forwards your original checkout when the tracking branch is clean.
+
+### Changed
+
+- **The scout plans beyond open pull requests.** It can file dependent issues, refill a low backlog after a merge and start independent work in parallel. The factory shows what is holding up progress and flags repeated empty rounds in the inbox.
+- **Choose speed wherever you choose a model.** Use the lightning bolt for faster tiers on supported models, including project and provider defaults, factory agents, automations and reviews. A different model or fallback provider never inherits an unrelated paid tier.
+
+### Fixed
+
+- **Factories can merge on repositories without CI.** CodeDen checks branch rules and workflows when no checks appear, retries delayed checks and puts missing requirements or unavailable status in the inbox. Other merge requirements still apply.
+
+## [0.12.0] - 2026-12-13
+
+### Added
+
+- **App preview on the factory floor.** Watch an agent test your app on the Workshop screen. Click the screen to follow another session, inspect the full image or look back through the project's 24 latest factory browser screenshots.
+- **Optional factory sounds.** Turn on the speaker beside Fit for soft cues when a task changes hands, merges or needs you. Sound starts off and the floor remembers your choice on this device.
+
+### Changed
+
+- **More expressive factory crews.** Agents turn through corners, give each other room, glance at passing teammates and bounce gently when they land. At their desks they pause to read, nod or take a sip between tasks.
+- **More room for the factory.** Floor opens with a compact header and one bottom toolbar for Crew, App preview, PM chat, sounds and Fit. Open the three-dot menu for storeys, full screen and factory controls.
+- **A brighter workshop and lookout.** New windows, strip lights, floor markings and steel frames make each station easier to see. The big screen casts light onto nearby surfaces and agents as the app changes.
+- **Follow work through the factory.** The Board and the project diagram highlight active steps, show which work is waiting and animate issue numbers as tasks change stages. Reduced motion keeps the indicators still.
+
+## [0.11.0] - 2026-12-13
+
+### Added
+
+- Follow the agent in the Browser tab with a moving pointer, click feedback and live action labels. The panel follows the agent across tabs and keeps the pointer out of its screenshots.
+- Choose a speed beside reasoning effort in the session model picker when Codex or Claude Code offers faster responses for that model. Faster speeds may cost more.
+
+### Changed
+
+- **Antigravity CLI replaces Gemini CLI as a coding agent.** Install `agy` 1.5.30 or newer, run `agy login` and choose Antigravity CLI in CodeDen. Update any project defaults that still name `gemini` to `antigravity`. Gemini image generation is unchanged.
+- The project overview and settings now show all four project modes, highlight the current one and explain what it does. Choose a mode to review the change before switching.
+
+### Removed
+
+- **A quieter sidebar.** The green Ready indicator is gone from both sidebar sizes. Connection problems still appear in the footer.
+
+## [0.10.0] - 2026-12-13
+
+### Added
+
+- Reuse private Upstash Boxes for trusted projects. Personal tasks and trusted factory builds use separate pools with fresh checkouts, verified backups and limits.
+- Sign in to Codex on the Box from a task, choose subscription billing, and manage accounts, runner health and recent releases in Storage & runners.
+- Run CodeDen under a service manager with `codeden serve` and check it with `codeden status`.
+
+## [0.9.0] - 2026-12-13
+
+### Added
+
+- **Keep a task when you delete its Upstash Box.** In Settings → Storage & runners, back up an idle task to the server. CodeDen checks a trial restore before deleting the Box. Restore on a fresh Box from Settings or by sending a message.
+- **See cloud usage and capacity limits.** Storage shows server backup size and available provider counters for current Boxes alongside the monthly estimate. If the account is full, CodeDen explains that paused Boxes still count.
+- **Sign in to Codex on a private Upstash Box.** Enable device sign-in in Storage & runners, then follow the terminal instructions for the named Box. CodeDen waits for approval before starting your task. Unattended jobs use delegated provider credentials.
+
+### Changed
+
+- **Run factory audits on the assigned runner.** Remote builds must pass the configured audit on a clean checkout at the pull request revision. The factory accounts for runner credentials and capacity, pauses finished Boxes and can automatically back up and delete clean ones when enabled.
+- **Protect active runners.** CodeDen checks for a competing server using the same home and locks each remote Box connection. Storage keeps observed monthly compute usage across Box deletion and flags incomplete billing data.
+
+## [0.8.0] - 2026-12-13
+
+### Changed
+
+- CodeDen now releases verified clean worktrees after a day of inactivity or 30 minutes after merge, including on existing installations. Pin work, review storage, save changes and restore the exact revision in Settings → Storage & runners.
+- Finish a task without hiding its conversation, start a follow-up from the latest default branch, and run Factory reviews in isolated checkouts.
+- Set disk and runner limits, pause idle sandboxes, and optionally require Docker or experimental Upstash Box execution for every role.
+
+## [0.7.21] - 2026-12-13
+
+### Added
+
+- **Check for CLI updates in Settings → Providers.** CodeDen flags new releases of Claude Code, Codex, OpenCode and Gemini CLI. The model picker links to available updates. Review the installation path and command before updating, then CodeDen verifies the version and refreshes your models. Cursor has a separate **Check and update** action. Turning off updates in General also turns off CLI checks.
+
+### Changed
+
+- **A clearer workspace.** Start a session from the sidebar, pick a task suggestion, switch between comfortable and compact layouts, or focus on the conversation. The Orchestrator groups pending decisions, active work, recent completions and scheduled runs above the chat.
+- **Models and providers.** See recent models with favourites, preview effort levels and undo model visibility changes. Provider status, CLI versions and updates share one list, with newly detected models shown after an update.
+- **Review work at a glance.** Approvals show the exact command and separate one-time approval from session permissions. The Factory board has a collapsible decision queue, roomier cards and a focus view.
+
+## [0.7.20] - 2026-12-12
+
+### Added
+
+- **The browser panel opens when an agent starts using it.** The first time an agent drives a session's browser, for example to try the app it's building, the right panel slides open on the Browser tab so you can watch. It happens once per session: close the panel and it stays closed. The right panel now slides in whenever it opens.
+- **Local dictation on your graphics card.** Local (Whisper) now runs on the graphics card: Metal on Apple silicon, and on Windows and Linux any card with a Vulkan driver (NVIDIA, AMD, Intel). Phrases come back in a fraction of a second instead of seconds. CodeDen checks each model once in a separate process and falls back to the processor when there is no usable card or the card fails. Settings shows where the model runs and how long a phrase takes.
+- **Large v3 Turbo for local dictation.** A much more accurate Whisper model (547 MB, many languages) joins the picker. The model marked recommended is now the most accurate one that is fast enough on your machine, and first-run setup starts with it.
+
+### Changed
+
+- **Local dictation spells your project's words.** Before each phrase, local Whisper is told the project's name, its well-known packages (written as you'd write them, like "TanStack Query" or "Zod"), its scripts, common coding terms, identifiers and file names from the session's recent messages, and the text you've already written. Technical terms come out right far more often.
+
+## [0.7.19] - 2026-12-11
+
+### Added
+
+- **Select inbox items and dismiss them together.** **Select** in the inbox header puts a checkbox on each item, with **Select all** for the view and **Dismiss N** for the ones you picked, with Undo for a few seconds. Unlike **Dismiss N** for the whole view, picked items go even when they're high priority, such as stuck work, escalations or passed limits from a long-running dark factory. Questions, approvals and other items that need an answer can't be picked.
+
+### Fixed
+
+- **CodeDen opens straight away.** The desktop window used to stay hidden while the server started and then show a black screen until the app had loaded. It now opens at once on a loading screen with the CodeDen mark, in your light or dark theme, and the same screen stays until the app appears, in the browser too. The app's code is also cached between starts, so every start after the first loads noticeably faster.
+
+## [0.7.18] - 2026-12-09
+
+### Changed
+
+- **The factory's agents use the session model picker.** In the factory's **Advanced settings**, the builder, docs builder, reviewer and scout each pick their provider, model and effort with the same picker as a session's message box (favourites, search, effort beside the list), instead of three separate dropdowns. **Automatic** (or **Same as builder**) is a choice at the bottom of the picker.
+- **The factory's pipeline diagram fits any screen.** It used to be a fixed-width diagram that scrolled sideways and got squished on tablets and phones. It now follows the space it has: on a phone every step is a slim row in one column (its name on the left, its issues on the right), on a tablet the stages stack with each lane's steps across, and on a laptop or wider it runs left to right with the scout and the issue in a narrow column, so it's about a quarter shorter than before (317 px instead of 405 px on a 1440 px screen).
+
+## [0.7.17] - 2026-12-09
+
+### Added
+
+- **System usage beside your sessions.** A thin strip at the foot of a session's side panel shows your computer's CPU, memory and, with an NVIDIA graphics card, GPU load, live. Hover a meter for the details; it turns amber and red when the machine is close to full. Hide it from the strip, and bring it back in **Settings › General**.
+
+### Changed
+
+- **Follow-up suggestions stay until you use them.** Picking one of a turn's suggested next prompts no longer drops the others: each chip stays above the composer until you use or dismiss it, including while a turn runs, gathered from the last few turns (six at most). Each chip's menu can also **queue** the suggestion to run after the current turn, open it **as an issue** on a GitHub project so it waits in the backlog for the factory or the project manager, or **dismiss** it.
+- **A calmer, quieter app.** Toolbars use icons with tooltips instead of rows of text buttons: the session header (Stop is now an icon, and the status word only shows when a session needs you or failed), the project page header (Memory, Vision, Talk to the PM, Factory view) and the factory panel (Check now, Run scout now, Digest, Settings, Vision, How it works). The sidebar drops its duplicate **PM** pill and per-project **Memory** row (now in the project's menu), shows **Waiting on you** as plain rows, and **First-run setup** moved to Settings. The composer's **Plan**, **Queue** and **Steer** controls are icons with tooltips, the cost chip shows just the cost (tokens are in its tooltip), long explanations in Settings sit behind a **?**, and icons use a lighter stroke.
+- **Simpler factory settings.** The Autonomy dialog now groups the factory's settings into Basics (daily budget, agents at once, auto-merge, spec approval, trusted authors) and Safety (protected paths, deploys, pausing after failures, merge limits), with a few words on what each value does and a **?** for the details. Spending details, merging, quality checks, the agents and the scout sit behind **Advanced settings**, with their defaults unchanged.
+- **Faster to open, lighter while agents stream.** The markdown renderer and its code highlighter now load right after the app's first paint instead of before it, so CodeDen downloads about 30% less before it shows anything (486 kB instead of 696 kB, compressed) and paints in about half the time. While an agent streams a reply, only the rows that change re-render: on a busy session, about 78% fewer component renders.
+
+## [0.7.16] - 2026-12-08
+
+### Added
+
+- **Turn a provider off.** Settings → Providers → Installed providers has a switch for each detected provider. A provider you turn off is no longer offered in the model pickers or picked by Auto, the role defaults, the software factory (builders, reviewers, the scout), a role's usage-limit fallback or the utility model, so an installed CLI you don't use (or have no licence for) can't stall work. Sessions already on it keep working, and turning it back on takes effect at once.
+- **Reasoning effort for the factory's builders and reviewers.** The factory settings' **Agents** section has a **Builder effort**, **Docs builder effort** and **Reviewer effort** after each model, so a chosen model can think harder on features or lighter on docs. **Model default** keeps the model's own level; the list shows only the levels the chosen model offers, and it is off under **Automatic**. Changing the provider or model sets it back to the default, and work that falls back to another provider runs at that model's default. In the API they are `builderEffort`, `docsBuilderEffort` and `reviewerEffort` in the tuning.
+- **Reset the factory's daily budget.** When the daily budget is spent, the factory pauses until the next day, and **Resume** couldn't lift it because the next pass paused it again. **Reset budget**, on the pause banner, beside **Spend today** in the factory panel and in the Factory view's header, counts today's budget again from now: what the factory spent so far today stops counting toward the limit, and a loop paused for the budget runs again. Usage and the daily digest still report the whole day, and the meter shows "since 14:05" after a reset. The next day starts afresh. Only you can reset it; no agent can. The API is `POST /api/projects/:id/factory/reset-budget`.
+
+### Changed
+
+- **The Factory view says when other work runs in the project.** With nothing in Building, Reviewing or the merge queue, the board's empty lanes made the project look idle while the PM's or your own sessions were running. A line above the board now says so ("No factory work in progress · 2 other sessions running in this project") with a **View project** link to the project page, whose Now list shows them. Sessions the factory started are never counted.
+
+### Fixed
+
+- **A software factory review that starts again no longer fails on its branch.** Each reviewer that reviews a pull request's head in a fresh worktree now gets a branch of its own, so a retried or restarted review no longer fails because an earlier reviewer's worktree still has the branch checked out, and it always starts from the pull request's current head.
+- **A Codex session runs with the sandbox its permission shows from the first turn.** A Codex builder on Full could find its worktree read-only until its permission was changed, because the sandbox and approval policy only reached Codex when the thread opened, and Codex could open it with another sandbox. Every turn now sets them again, and when Codex reports a different sandbox for the thread, the next turn shows a warning saying so.
+- **Work the project manager stopped on purpose no longer shows under Needs you.** An item the PM (or you) stopped with a reason, such as work waiting on another issue or superseded by other work, used to appear in the Factory view's Needs you lane, the floor's repair bay and the digest's "Waiting on you" as "Retry or dismiss" while the Inbox was empty. It now stays out of them unless it still holds an open pull request, and Retry still runs it again.
+- **A Codex session no longer stays on Working after Codex loses its thread.** When a message steered into a running turn finds that Codex no longer has the conversation loaded, CodeDen ends that turn as failed (a passing error) instead of waiting on it forever, and sends the message as the next turn, which reopens the thread. The Project Manager and other Codex sessions can send and steer again without a restart.
+- **Dictation no longer adds a space after a rare Han character.** With some newer browser engines (and Node 26), a Han character outside the Basic Multilingual Plane, such as 𠀀, wasn't recognised as written without spaces, so live dictation put a stray space between it and the next piece of Chinese or Japanese text.
+- **A mistake in `.codeden/project.json` no longer fails silently.** A file that wasn't valid JSON or had a value of the wrong type was quietly ignored, so its setup commands and checks stopped running without a word, and a mistyped key (`check` for `checks`) was dropped just as quietly. The New session view now shows what's wrong above the message box, for example "`.codeden/project.json`: check: unknown key, ignored; did you mean `checks`?", and says when the whole file is ignored because of it. The project manager's instructions now describe the file's format, so the agents it briefs to write the file get it right. The getting-started guide also lists every provider `defaultProvider` accepts, Cursor and Gemini CLI included.
+- **The software factory keeps track of a pull request when the per-item spend cap stops its build.** A builder that opened its pull request and went over the cap before its turn ended used to leave the item stuck without the PR, so Retry rebuilt the work from scratch next to the PR that was still open. The stuck item now keeps that PR, and Retry sends it to a fresh review instead. Items already stuck this way find their builder's PR when you retry them.
+- **Settings has a way back.** A ← beside the Settings title returns to the page you opened Settings from, or to the start page when you opened it directly. Switching between sections no longer adds a step to the browser's history, so Back leaves Settings too.
+- **Changing a project's repository mid-sync no longer keeps the old sync position.** A poll that was running when the change landed is now dropped whole, so the next sync imports the new repository from scratch: pull requests come back right away and the new repository's issues are imported silently instead of being listed from the old repository's cursor.
+- **Comments on an issue CodeDen just wrote to are no longer dropped.** When CodeDen triages, labels or comments on an issue, the comments that landed since the last sync are read at that moment, so a person's comment posted just before still reaches `issue.commented` automations, and an `issue.commented` event never arrives with an empty comment list.
+- **The GitHub sync no longer misses an issue GitHub lists late.** Each poll now looks back two minutes before its cursor, so a change that GitHub's issue list returned after newer ones is still picked up, and an issue returned again unchanged makes no duplicate event.
+- **GPT-6.2 prices.** Usage reports now estimate the cost of GPT-6.2 Astra and GPT-6.2 Sol, which showed no cost before.
+- **OpenAI cache writes.** Cost estimates for Codex sessions on GPT-5.6 and later now include OpenAI's cache-write rate (1.25× input, for the default 30-minute cache), and cache-write tokens are no longer also counted as uncached input. Older OpenAI models, which have no cache-write rate, bill those tokens at their input rate, so their estimates stay as before. Past estimates for GPT-5.6 and later are recalculated and rise slightly to include the write rate.
+- **A tool call a model writes as text no longer reads as its answer.** When a model's server fails to parse a tool call, the model's `<tool_call>` markup arrived as the reply, so a session's final message could be raw markup. OpenCode sessions now show each such block as a failed tool call with its arguments ("written as text, not run") and keep only the prose as the reply. A `<tool_call>` quoted inside a Markdown code block or inline code is an example and stays in the reply as written.
+
 ## [0.7.15] - 2026-12-08
 
 ### Added

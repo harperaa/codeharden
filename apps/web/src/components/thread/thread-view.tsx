@@ -1,70 +1,29 @@
-import type { FollowupSuggestion } from "@codeden/contracts";
-import { useMutation } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
 import { useMemo } from "react";
+import { BoxLoginControls } from "@/components/box-login-controls";
 import { EmptyState } from "@/components/common/bits";
 import { SessionComposer } from "@/components/composer/composer";
 import { DevPreviewBar } from "@/components/harden/dev-preview/bar";
 import { HardenComposerLock } from "@/components/harden/sandboxes/composer-lock";
 import { ArchivedRoleNotice, isArchivedRole } from "@/components/orchestration/start-fresh";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useClient } from "@/lib/api";
 import {
   useEarlierTurns,
   useProjectArchived,
   useSessionLookup,
-  useSnapshotData,
   useTranscript,
 } from "@/lib/queries";
 import { checksRunning } from "@/lib/transcript/checks";
 import { activeTurn } from "@/lib/transcript/reducer";
-import { latestFollowups } from "@/lib/transcript/timeline";
-import { useComposerStore } from "@/stores/composer";
+import { openFollowups } from "@/lib/transcript/timeline";
+import { useFollowupsStore } from "@/stores/followups";
 import { useNewSessionStore } from "@/stores/new-session";
 import { FirstMessage } from "./first-message";
+import { FollowupChips } from "./followup-chips";
 import { McpNotice } from "./mcp-notice";
 import { QueuedMessages } from "./queued-messages";
 import { ThreadHeader } from "./thread-header";
 import { Transcript } from "./transcript";
-
-/** Follow-up chips above the composer after a turn completes (§7.5). */
-function FollowupChips({
-  sessionId,
-  suggestions,
-}: {
-  sessionId: string;
-  suggestions: FollowupSuggestion[];
-}) {
-  const client = useClient();
-  const sendOnClick = useSnapshotData((s) => s.settings.followups.sendOnClick, false);
-  const setText = useComposerStore((s) => s.setText);
-  const focus = useComposerStore((s) => s.focus);
-  const send = useMutation({
-    mutationFn: (prompt: string) => client.sendMessage(sessionId, { text: prompt }, "send"),
-  });
-  return (
-    <div className="mx-auto flex w-full max-w-[46rem] flex-wrap items-center gap-1.5 px-6 pb-2">
-      <Sparkles className="mr-0.5 size-3.5 text-primary/70" />
-      {suggestions.map((s) => (
-        <button
-          key={s.prompt}
-          type="button"
-          title={s.prompt}
-          onClick={() => {
-            if (sendOnClick) send.mutate(s.prompt);
-            else {
-              setText(sessionId, s.prompt);
-              focus();
-            }
-          }}
-          className="h-7 max-w-64 truncate rounded-full border border-border bg-card/70 px-3 text-xs text-muted-foreground shadow-xs transition-colors hover:border-primary/40 hover:bg-primary/[0.06] hover:text-foreground"
-        >
-          {s.label ?? s.prompt}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function TranscriptSkeleton() {
   return (
@@ -84,10 +43,12 @@ function TranscriptSkeleton() {
 export function ThreadView({
   sessionId,
   empty,
+  overview,
   focusItemId,
 }: {
   sessionId: string;
   empty?: React.ReactNode;
+  overview?: React.ReactNode;
   focusItemId?: string;
 }) {
   // An older archived session isn't in the snapshot: it is fetched by id.
@@ -98,9 +59,13 @@ export function ThreadView({
   const threadId = transcript?.rootThreadId ?? session?.rootThreadId ?? null;
   const running = Boolean(transcript && threadId && activeTurn(transcript, threadId));
   const checking = Boolean(transcript && threadId && checksRunning(transcript, threadId));
+  const doneFollowups = useFollowupsStore((s) => s.done[sessionId]);
   const followups = useMemo(
-    () => (transcript && threadId ? latestFollowups(transcript, threadId) : null),
-    [transcript, threadId],
+    () =>
+      transcript && threadId
+        ? openFollowups(transcript, threadId, new Set(doneFollowups ?? []))
+        : [],
+    [transcript, threadId, doneFollowups],
   );
   const hasItems = Boolean(
     transcript && threadId && (transcript.threads[threadId]?.itemIds.length ?? 0) > 0,
@@ -136,9 +101,18 @@ export function ThreadView({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div key={session.id} className="workspace-enter flex min-h-0 flex-1 flex-col">
       <ThreadHeader session={session} running={running} />
       <DevPreviewBar session={session} />
+      {session.workspace?.waiting?.login && !session.workspace.paused && (
+        <div className="border-b bg-muted/40 p-3">
+          <BoxLoginControls
+            recordId={session.workspace.waiting.login.name.replace(/^codeden-/, "")}
+            sessionId={session.id}
+          />
+        </div>
+      )}
+      {overview}
       <McpNotice session={session} />
       {error ? (
         <EmptyState icon={<Sparkles />} title="Couldn't load this session" className="flex-1">
@@ -146,6 +120,7 @@ export function ThreadView({
         </EmptyState>
       ) : hasItems && transcript && threadId ? (
         <Transcript
+          waiting={session.status === "waiting"}
           transcript={transcript}
           threadId={threadId}
           sessionId={sessionId}
@@ -166,8 +141,9 @@ export function ThreadView({
         <ArchivedRoleNotice session={session} />
       ) : (
         <>
-          {followups && !running && !archived && (
-            <FollowupChips sessionId={sessionId} suggestions={followups} />
+          {/* Shown while a turn runs too: a suggestion can be queued behind it (§7.5). */}
+          {!archived && session.status !== "waiting" && (
+            <FollowupChips session={session} followups={followups} />
           )}
           <QueuedMessages session={session} running={running} />
           <HardenComposerLock session={session}>

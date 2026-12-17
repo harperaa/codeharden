@@ -1,11 +1,12 @@
 import { formatHardenVersion } from "@codeden/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   AppWindow,
   Bell,
   Bot,
   Cpu,
   GitPullRequest,
+  HardDrive,
   ImageIcon,
   Info,
   Keyboard,
@@ -34,11 +35,13 @@ import { NotificationSettings } from "@/components/settings/sections-media";
 import { NetworkSettings } from "@/components/settings/sections-network";
 import { VoiceSettings } from "@/components/settings/sections-voice";
 import { SettingsSection } from "@/components/settings/settings-ui";
+import { StorageSettings } from "@/components/settings/storage";
 import { UpdateCheck } from "@/components/settings/update-check";
 import { Logo } from "@/components/shell/logo";
 import { ShortcutList } from "@/components/shell/shortcuts";
 import { WordmarkLine } from "@/components/shell/wordmark";
 import { isMockMode } from "@/lib/api";
+import { useCliUpdates } from "@/lib/cli-updates";
 import { platform } from "@/lib/platform";
 import { useSnapshot } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -76,6 +79,7 @@ function About() {
 
 const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => ReactNode }[] = [
   { id: "general", label: "General", icon: Settings2, render: () => <GeneralSettings /> },
+  { id: "storage", label: "Storage & runners", icon: HardDrive, render: () => <StorageSettings /> },
   { id: "providers", label: "Providers", icon: Bot, render: () => <ProviderSettings /> },
   { id: "autonomy", label: "Autonomy", icon: ShieldCheck, render: () => <AutonomySettings /> },
   { id: "github", label: "GitHub", icon: GitPullRequest, render: () => <GithubSettings /> },
@@ -103,13 +107,21 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => Rea
   { id: "about", label: "About", icon: Info, render: () => <About /> },
 ];
 
-/** Settings with a left section nav. */
+/**
+ * Settings with a left section nav. Switching sections replaces the history entry, so Settings
+ * stays one step in the history and ← (or the browser's Back) returns to the page it was opened
+ * from, or to the start page when it was opened directly (#694).
+ */
 export function SettingsPage({ section }: { section: string }) {
+  const { count } = useCliUpdates();
   const active = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
   const navigate = useNavigate();
+  const router = useRouter();
+  const canGoBack = useCanGoBack();
+  const back = () => (canGoBack ? router.history.back() : void navigate({ to: "/" }));
   return (
     <>
-      <PageHeader icon={<Settings2 />} title="Settings" meta={active?.label} />
+      <PageHeader icon={<Settings2 />} title="Settings" meta={active?.label} onBack={back} />
       {/* Phones: a section picker instead of the side nav. */}
       <div className="shrink-0 border-b border-border px-4 py-2 md:hidden">
         <select
@@ -117,13 +129,20 @@ export function SettingsPage({ section }: { section: string }) {
           className="h-10 w-full rounded-lg border border-border bg-background px-3 text-[13px]"
           value={active?.id}
           onChange={(e) =>
-            void navigate({ to: "/settings/$section", params: { section: e.target.value } })
+            void navigate({
+              to: "/settings/$section",
+              params: { section: e.target.value },
+              replace: true,
+            })
           }
           data-testid="settings-section-picker"
         >
           {SECTIONS.map((s) => (
             <option key={s.id} value={s.id}>
               {s.label}
+              {s.id === "providers" && count > 0
+                ? ` (${count} update${count === 1 ? "" : "s"})`
+                : ""}
             </option>
           ))}
         </select>
@@ -142,6 +161,7 @@ export function SettingsPage({ section }: { section: string }) {
               key={s.id}
               to="/settings/$section"
               params={{ section: s.id }}
+              replace
               className={cn(
                 "flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground pointer-coarse:h-10",
                 s.id === active?.id && "bg-accent text-foreground",
@@ -149,6 +169,11 @@ export function SettingsPage({ section }: { section: string }) {
             >
               <s.icon className={cn("size-4", s.id === active?.id && "text-primary")} />
               {s.label}
+              {s.id === "providers" && count > 0 && (
+                <span className="ml-auto rounded-full bg-primary/10 px-1.5 text-2xs font-medium text-primary">
+                  {count}
+                </span>
+              )}
             </Link>
           ))}
           <div className="my-2 h-px bg-border" />

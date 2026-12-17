@@ -32,7 +32,7 @@ async function projectId(page: Page): Promise<string> {
 
 const composer = (page: Page) => page.getByLabel("Message", { exact: true });
 const tray = (page: Page) => page.getByRole("region", { name: "Queued messages" });
-const approve = (page: Page) => page.getByRole("button", { name: "Approve", exact: true });
+const approve = (page: Page) => page.getByRole("button", { name: "Approve once", exact: true });
 
 async function type(page: Page, text: string) {
   await composer(page).fill(text);
@@ -52,12 +52,15 @@ const BUSY = new Set(["queued", "starting", "running", "waiting"]);
  * `[approval]` prompt, which makes the Fake provider ask (m2's PM turn does).
  */
 async function settle(page: Page, rolePath?: string) {
+  await expect(composer(page)).toBeVisible();
   await expect(async () => {
     if (await approve(page).isVisible()) await approve(page).click();
     if (rolePath) {
       const { session } = await api<{ session: { status: string } | null }>(page, "GET", rolePath);
       expect(session && BUSY.has(session.status), `role session ${session?.status}`).toBeFalsy();
     }
+    // A role may briefly have no Stop button between the status digest and a queued turn.
+    await expect(tray(page)).toHaveCount(0, { timeout: 1000 });
     await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0, { timeout: 1000 });
   }).toPass({ timeout: 30_000 });
 }
