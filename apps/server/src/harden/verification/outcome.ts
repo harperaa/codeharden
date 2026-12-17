@@ -2,6 +2,7 @@ import type {
   MergeCheck,
   ReviewVerdict,
   VerificationCause,
+  VerificationCheckName,
   VerificationProjectSettings,
 } from "@codeden/contracts";
 import { type ChecksOutcome, notAuthorFixable } from "../../services/factory/checks";
@@ -11,8 +12,11 @@ import { type ChecksOutcome, notAuthorFixable } from "../../services/factory/che
  * §3.1 step 4, §3.3 "Causes"). Pure.
  */
 
+/** A check of a run: the factory's merge checks, plus `local_tests` (phase 4b). */
+export type RunCheck = Omit<MergeCheck, "name"> & { name: VerificationCheckName };
+
 /** The factory's order: escalate, then fail, then pending, then pass. */
-export function outcomeOf(checks: readonly MergeCheck[]): ChecksOutcome {
+export function outcomeOf(checks: readonly RunCheck[]): ChecksOutcome {
   if (checks.some((c) => c.escalate)) return "escalate";
   if (checks.some((c) => c.state === "fail")) return "fail";
   if (checks.some((c) => c.state === "pending")) return "pending";
@@ -54,7 +58,7 @@ export function withSkippedAudit(
 
 /** The cause of a failed check, set by code (§3.3); null for a check that didn't fail. */
 export function causeOf(
-  check: MergeCheck,
+  check: RunCheck,
   ctx: {
     review: ReviewVerdict | null;
     failedCi: readonly string[];
@@ -71,8 +75,10 @@ export function causeOf(
       return "missing_test_results";
     case "ui_evidence":
       return "missing_ui_evidence";
+    case "local_tests":
+      return "test_failure";
     case "ci":
-      if (notAuthorFixable(check)) return "ci_not_started";
+      if (notAuthorFixable(check as MergeCheck)) return "ci_not_started";
       return ciCause(ctx.failedCi, ctx.ciCauseNames);
     case "tests":
       return "missing_tests";

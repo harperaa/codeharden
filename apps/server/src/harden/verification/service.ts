@@ -3,6 +3,7 @@ import {
   ReviewVerdict,
   truncateReviewSummary,
   type VerificationFinding,
+  type VerificationLocalTestsInput,
   type VerificationModeView,
   type VerificationReviewByClass,
   type VerificationReviewSubmission,
@@ -147,7 +148,22 @@ export class VerificationService {
       blocked: factory ? null : NOT_A_FACTORY,
       record: status.reason,
       reviewByClass: settings.reviewByClass,
+      localTests: settings.localTests,
     };
+  }
+
+  /**
+   * A person's local test commands (the settings route, this computer only, with `confirm: true`;
+   * phase 4b). Never read from the repository, never set by an agent: no MCP tool reaches it.
+   * Both null turns local tests off. A run already started keeps the commands it began with.
+   */
+  setLocalTests(projectId: string, tests: VerificationLocalTestsInput): VerificationModeView {
+    const current = this.settings.project(projectId);
+    const now = this.ports.now();
+    const off = tests.test === null && tests.testRelated === null;
+    const localTests = { ...tests, confirmedAt: off ? null : now.toISOString() };
+    this.settings.setProject(projectId, { ...current, localTests }, now);
+    return this.modeView(projectId);
   }
 
   /**

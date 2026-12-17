@@ -19,6 +19,7 @@ import { unpushed } from "./git/unpushed";
 import { executeHardenPreview } from "./harden/preview";
 import { executeHardenSandbox, hardenSetupHint } from "./harden/sandbox";
 import { readHardenStats } from "./harden/stats";
+import { executeHardenVerify } from "./harden/verify";
 import type { Journal } from "./journal";
 import type { McpLinkChannel } from "./mcp/link-upstream";
 import { listPorts } from "./ports";
@@ -307,6 +308,10 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
     case "harden.gate.close":
     case "harden.gate.origin":
       return executeHardenPreview(core, command);
+    case "harden.verify.start":
+    case "harden.verify.status":
+    case "harden.verify.stop":
+      return executeHardenVerify(core, command);
     case "harden.credentials":
     case "harden.installScripts":
     case "harden.signIn.check":

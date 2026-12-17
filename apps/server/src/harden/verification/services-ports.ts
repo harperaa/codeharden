@@ -1,15 +1,18 @@
 import { githubPrId, isCloudBackendId, StartSessionRequest } from "@codeden/contracts";
+import { systemTestJobDeps, TestJob } from "@codeden/providers";
 import type { AppServices } from "../../services/container";
 import { raiseInbox, visionOf } from "../../services/factory/context";
 import { runAudit } from "../../services/factory/outcomes";
 import { pickReviewer } from "../../services/factory/reviewer-choice";
 import { githubCloneUrl } from "../../services/git-broker";
+import type { RunnerPort } from "../../services/runner-port";
 import { sessionWorkdir } from "../../services/sessions/workdir";
 import { syncRuleStatus } from "../dashboard/services-deps";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { auditHead } from "./audit-head";
 import { VERIFICATION_STATUS_CONTEXT } from "./ci";
+import { runInSandbox } from "./local-tests-sandbox";
 import { readOutside } from "./outside-read";
 import { REGRESSION_LABEL } from "./page-actions";
 import type { VerificationPorts } from "./ports";
@@ -90,6 +93,42 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       auditHead(ctx.exec, s.projects.get(projectId).path, sha, (cwd) =>
         runAudit(ctx, command, cwd),
       ),
+    localTests: async (spec, signal) => {
+      if (spec.sessionId === null) {
+        // This computer: a detached checkout of the head in the project's repository.
+        const job = new TestJob(
+          { ...spec, repo: s.projects.get(spec.projectId).path },
+          systemTestJobDeps(),
+        );
+        const stop = () => void job.stop();
+        signal.addEventListener("abort", stop, { once: true });
+        if (signal.aborted) stop();
+        try {
+          return await job.done;
+        } finally {
+          signal.removeEventListener("abort", stop);
+        }
+      }
+      // The review session's sandbox, through its own runner (looked up at every call).
+      const session = s.sessionRepo.find(spec.sessionId)?.session;
+      const cwd = session ? (session.worktreePath ?? session.cwd) : null;
+      if (!cwd) return { gone: "the review session has no checkout in its sandbox" };
+      const sessionId = spec.sessionId;
+      return runInSandbox(
+        (command, timeoutMs) =>
+          s.runners
+            .forSession(sessionId)
+            .request(command as Parameters<RunnerPort["request"]>[0], timeoutMs),
+        { ...spec, sessionId },
+        signal,
+        {
+          cwd,
+          pollMs: 10_000,
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          now: () => Date.now(),
+        },
+      );
+    },
     log: (message) => console.warn(`[codeharden] ${message}`),
     factoryItem: (projectId, number) => {
       const item = ctx.store.items(projectId).find((i) => i.pr?.number === number);

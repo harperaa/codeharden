@@ -2,10 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   cleanLessons,
   lessonKey,
-  type MergeCheck,
   VERIFICATION_FLAKY_ITEMS_MAX,
   type VerificationActor,
   type VerificationCause,
+  type VerificationCheckName,
   type VerificationCheckResult,
   type VerificationEscape,
   type VerificationFixRound,
@@ -16,6 +16,7 @@ import {
   type VerificationRunFinished,
   type VerificationStage,
 } from "@codeden/contracts";
+import type { RunCheck } from "./outcome";
 import type { PrRun, VerificationRecordDb } from "./record-db";
 
 /**
@@ -25,13 +26,14 @@ import type { PrRun, VerificationRecordDb } from "./record-db";
  * briefs (`learning-rules.ts`, `promotable`).
  */
 
-const STAGE: Record<MergeCheck["name"], VerificationStage> = {
+const STAGE: Record<VerificationCheckName, VerificationStage> = {
   protected_paths: 0,
   size: 0,
   test_results: 0,
   ui_evidence: 0,
   ci: 1,
   security: 1,
+  local_tests: 1,
   review: 2,
   tests: 2,
 };
@@ -114,7 +116,7 @@ export class Recorder {
   /** One check's result; a preflight's has no pull request or head, as its run. */
   check<R extends VerificationRun>(
     run: R,
-    c: MergeCheck,
+    c: RunCheck,
     extra: {
       cause: VerificationCause | null;
       actor: VerificationActor;
@@ -127,8 +129,9 @@ export class Recorder {
       /** The earlier run whose result this is (phase 4: a reused review); null when it ran here. */
       reused?: VerificationReuse | null;
       /**
-       * What passed only on a retry (phase 4b: CI's re-run of failed jobs): the result is marked
-       * flaky and a `flaky.recorded` row names them. Empty or absent: a plain result.
+       * What passed only on a retry (phase 4b: CI's re-run of failed jobs, the local tests' retry
+       * of their failing files): the result is marked flaky and a `flaky.recorded` row names them.
+       * Empty or absent: a plain result.
        */
       flakyItems?: readonly string[];
     },

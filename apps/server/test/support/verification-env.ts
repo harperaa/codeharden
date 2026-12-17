@@ -6,11 +6,13 @@ import {
   FactoryTuning,
   type MergeCheck,
   type Session,
+  type VerificationLocalJobResult,
   type VerificationReviewSubmission,
 } from "@codeden/contracts";
 import type { HeadChecks } from "../../src/harden/verification/ci";
 import type { HeadWorkflowRun } from "../../src/harden/verification/ci-rerun";
 import type {
+  LocalJobSpec,
   MergedPr,
   OutsideRead,
   PrRead,
@@ -113,6 +115,10 @@ export function createVerificationEnv() {
     /** Heads the audit ran on, and why it was skipped when set. */
     audits: [] as string[],
     auditSkip: null as string | null,
+    /** Local test jobs asked for (phase 4b), in order. */
+    localJobs: [] as LocalJobSpec[],
+    /** Answers the local test jobs give, one per job, in order; then a pass. */
+    localAnswers: [] as Array<VerificationLocalJobResult | { gone: string }>,
     /** A session's branch tip by id; otherwise the pull request's head. */
     tips: new Map<string, string | null>(),
     /** Status writes GitHub refuses while true. */
@@ -181,6 +187,8 @@ export function createVerificationEnv() {
     diffKeys: new Map<string, string>(),
     /** `from...to` pairs GitHub says descend (`to` from `from`); others don't. */
     descends: new Set<string>(),
+    /** The files a compare between two heads lists (phase 4b's related tests); empty: unknown. */
+    pushPaths: [] as string[],
     /** Descent checks fail while true (GitHub can't say). */
     failDescends: false,
     /** Messages to the PM fail while true. */
@@ -220,6 +228,11 @@ export function createVerificationEnv() {
     auditHead: async (_command, _projectId, sha) => {
       state.audits.push(sha);
       return state.auditSkip ? { skipped: state.auditSkip } : { ok: true, detail: "clean" };
+    },
+    localTests: async (spec) => {
+      state.localJobs.push(spec);
+      const next = state.localAnswers.shift();
+      return next ?? { state: "passed", failedFiles: null, detail: "ok" };
     },
     log: () => undefined,
     factoryItem: () => state.factoryItem,
@@ -316,6 +329,8 @@ export function createVerificationEnv() {
             .map(([key, patch]) => [key.slice(prefix.length), patch]),
         );
       },
+      // What a push changed; empty: unknown (as GitHub's answer for too many files).
+      pushPaths: async () => state.pushPaths,
       descends: async (_p, from, to) => {
         if (state.failDescends) throw new Error("GitHub is down");
         return state.descends.has(`${from}...${to}`);

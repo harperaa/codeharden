@@ -31,6 +31,7 @@ import type { RunnerCore } from "../commands";
 import { CommandError } from "../errors";
 import { readLock } from "../lock";
 import { TokenGate } from "./gate";
+import { closeHardenVerifyJobs } from "./verify";
 
 /**
  * `harden.preview.start/status/stop` (CodeHarden, `docs/dev-preview.md` "In a sandbox"): a
@@ -380,8 +381,9 @@ export function executeHardenPreview(
   }
 }
 
-/** The runner closes: every preview it runs ends (`runner.ts`). */
+/** The runner closes: every preview it runs ends (`runner.ts`), and every local test job. */
 export async function closeHardenPreviews(core: RunnerCore): Promise<void> {
+  await closeHardenVerifyJobs(core);
   const host = HOSTS.get(core);
   if (!host) return;
   if (BY_HOME.get(core.home) === host) BY_HOME.delete(core.home);

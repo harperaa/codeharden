@@ -13,6 +13,7 @@ import {
   type VerificationEscapeDecision,
   type VerificationEscapeRequest,
   VerificationFinding,
+  type VerificationLocalTestsInput,
   VerificationModeView,
   VerificationOutsideTools,
   VerificationOverride,
@@ -44,6 +45,14 @@ export interface DashboardApi extends LearningApi {
   setVerificationReviewByClass(
     projectId: string,
     byClass: VerificationReviewByClass,
+  ): Promise<VerificationModeView>;
+  /**
+   * Confirm the local test commands (this computer only; sent with `confirm: true`, which only
+   * the page's confirmation dialog calls). Both null switches local tests off.
+   */
+  setVerificationLocalTests(
+    projectId: string,
+    localTests: VerificationLocalTestsInput,
   ): Promise<VerificationModeView>;
   /** The Verification page over 7, 30 or 90 days. */
   verificationPage(days: VerificationPageDays): Promise<VerificationPage>;
@@ -98,6 +107,13 @@ export function httpDashboardApi(http: Fetcher): DashboardApi {
         "PATCH",
         `${base}/verification/projects/${encodeURIComponent(projectId)}/settings`,
         { reviewByClass },
+        (v) => VerificationModeView.parse(v),
+      ),
+    setVerificationLocalTests: (projectId, localTests) =>
+      http.call(
+        "PATCH",
+        `${base}/verification/projects/${encodeURIComponent(projectId)}/settings`,
+        { localTests, confirm: true },
         (v) => VerificationModeView.parse(v),
       ),
     verificationPage: (days) =>

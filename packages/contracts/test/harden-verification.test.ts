@@ -387,7 +387,12 @@ describe("verification records", () => {
     );
     expect(roundTrip(VerificationFindingConfirm, {})).toEqual({ note: "" });
     const view = { projectId: "p1", mode: true, active: false, blocked: "why", record: null };
-    expect(roundTrip(VerificationModeView, view)).toEqual({ ...view, reviewByClass: {} });
+    const off = { test: null, testRelated: null, confirmedAt: null };
+    expect(roundTrip(VerificationModeView, view)).toEqual({
+      ...view,
+      reviewByClass: {},
+      localTests: off,
+    });
     expect(VerificationProjectSettings.parse({}).smallChangeLines).toBe(50);
   });
 
@@ -421,6 +426,7 @@ describe("verification records", () => {
       blocked: null,
       record: null,
       reviewByClass: byClass,
+      localTests: { test: "make test", testRelated: null, confirmedAt: "2026-12-17T10:00:00.000Z" },
     };
     expect(roundTrip(VerificationModeView, view)).toEqual(view);
   });

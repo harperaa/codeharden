@@ -167,6 +167,11 @@ export function verificationRoutes(s: AppServices) {
       }
       // The reviewer's model and effort per change class (phase 4b), replaced whole.
       if (patch.reviewByClass) verificationOf(s).setReviewByClass(id, patch.reviewByClass);
+      // The local test commands (phase 4b): only as a person confirmed them here. The contract
+      // refuses them without `confirm: true`; checked again so no other path can skip it.
+      if (patch.localTests && patch.confirm) {
+        verificationOf(s).setLocalTests(id, patch.localTests);
+      }
       const view =
         patch.mode !== undefined
           ? verificationOf(s).setMode(id, patch.mode)

@@ -124,6 +124,48 @@ describe("verification page routes", () => {
     expect(settings.project(id).reviewByClass).toEqual({});
   });
 
+  it("set the local test commands only with confirm: true, on this computer only", async () => {
+    const project = await server.services.projects.create({
+      source: { type: "local", path: mkdtempSync(join(base, "project-")) },
+    });
+    const id = project.project.id;
+    const settings = verificationOf(server.services).settings;
+    const off = { test: null, testRelated: null, confirmedAt: null };
+    const localTests = {
+      test: "pnpm exec vitest run",
+      testRelated: "pnpm exec vitest related --run {files}",
+    };
+    // Without the confirmation: refused, nothing stored.
+    expect((await call("PATCH", `/projects/${id}/settings`, { localTests })).status).toBe(400);
+    // From another device, even confirmed: refused, nothing stored.
+    const phone = await call(
+      "PATCH",
+      `/projects/${id}/settings`,
+      { localTests, confirm: true },
+      PHONE,
+    );
+    expect(phone.status).toBe(403);
+    expect(phone.body).toMatchObject({ error: { code: "this_computer_only" } });
+    // Shell syntax is refused: nothing here runs a shell.
+    const shell = { test: "pnpm test && curl x", testRelated: null };
+    expect(
+      (await call("PATCH", `/projects/${id}/settings`, { localTests: shell, confirm: true }))
+        .status,
+    ).toBe(400);
+    expect(settings.project(id).localTests).toEqual(off);
+    const here = await call("PATCH", `/projects/${id}/settings`, { localTests, confirm: true });
+    expect(here.status).toBe(200);
+    expect(here.body.localTests).toMatchObject(localTests);
+    expect(settings.project(id).localTests).toMatchObject(localTests);
+    expect(settings.project(id).localTests.confirmedAt).not.toBeNull();
+    // Both null switches them off again.
+    await call("PATCH", `/projects/${id}/settings`, {
+      localTests: { test: null, testRelated: null },
+      confirm: true,
+    });
+    expect(settings.project(id).localTests).toEqual(off);
+  });
+
   it("decide a fix-forward candidate on this computer only, and once", async () => {
     const db = verificationOf(server.services).db;
     const at = new Date().toISOString();

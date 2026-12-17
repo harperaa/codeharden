@@ -9,7 +9,7 @@ import {
 import { errorMessage } from "../../services/errors";
 import { notAuthorFixable } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
-import { causeOf } from "./outcome";
+import { causeOf, type RunCheck } from "./outcome";
 import {
   awaitingReport,
   carriedByRounds,
@@ -50,12 +50,14 @@ export class RunEnd {
     a: ActiveRun,
     state: VerificationRunFinished["state"],
     why: string | null,
-    checks: readonly MergeCheck[],
+    checks: readonly RunCheck[],
   ): Promise<void> {
     // Once: a second end (a step and an event at the same moment) does nothing.
     if (a.ended) return;
     const finished = this.recorder.finishRun(a.run, state, { outsideUnread: a.outsideUnread });
     a.ended = true;
+    // A local test job still running isn't wanted any more: its processes end with the run.
+    a.local.abort?.abort();
     this.remove(a, state);
     // No reviewer outlives its run: its work isn't wanted any more, and a late verdict is
     // refused (the run isn't active). One whose start is still pending is stopped by the driver
@@ -214,7 +216,7 @@ export class RunEnd {
    */
   private closeEarlierFix(
     a: ActiveRun,
-    checks: readonly MergeCheck[],
+    checks: readonly RunCheck[],
     outcome: "pushed" | "stopped",
   ): void {
     const runs = this.db.runs({ projectId: a.run.projectId, prNumber: a.run.prNumber });
@@ -226,9 +228,7 @@ export class RunEnd {
       this.recorder.fixFinished(a.run.projectId, started, {
         outcome,
         newHead: outcome === "pushed" ? a.run.headSha : null,
-        turnedGreen: started.failures
-          .map((f) => f.check)
-          .filter((c) => passed.has(c as MergeCheck["name"])),
+        turnedGreen: started.failures.map((f) => f.check).filter((c) => passed.has(c)),
         costUsd: started.fixer.sessionId
           ? this.ports.sessions.cost([started.fixer.sessionId])
           : null,
@@ -255,7 +255,7 @@ export function notPassedOn(db: VerificationRecordDb, runId: string): MergeCheck
 export async function failedAndFixed(
   end: RunEnd,
   a: ActiveRun,
-  checks: readonly MergeCheck[],
+  checks: readonly RunCheck[],
   failedCi: readonly string[],
   /** Confirmed outside tools' open findings on this head: carried by location, never by text. */
   outside: readonly VerificationFinding[] = [],
@@ -268,7 +268,9 @@ export async function failedAndFixed(
   if (run.trigger === "request" || !end.modeActive(run.projectId)) {
     return end.finish(a, "failed", `failed: ${summary}`, checks);
   }
-  const unfixable = failures.filter((c) => c.escalate || notAuthorFixable(c));
+  const unfixable = failures.filter(
+    (c) => c.escalate || (c.name !== "local_tests" && notAuthorFixable(c as MergeCheck)),
+  );
   if (unfixable.length > 0) {
     const why = unfixable.map((c) => `${c.name}: ${c.detail ?? ""}`).join("; ");
     return end.finish(a, "needs_person", why, checks);
