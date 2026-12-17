@@ -201,6 +201,8 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           state: pr.merged ? "merged" : pr.state === "open" ? "open" : "closed",
           headSha: pr.head.sha,
           headBranch: pr.head.ref,
+          headRepo: pr.head.repo?.full_name ?? null,
+          baseBranch: pr.base.ref,
           // GitHub's null: still computing (it starts when asked).
           mergeable: pr.mergeable === null ? "unknown" : pr.mergeable ? "mergeable" : "conflicting",
         };

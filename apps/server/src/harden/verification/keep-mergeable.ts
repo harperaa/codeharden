@@ -2,7 +2,7 @@ import type { VerificationFixRound, VerificationUpdate } from "@codeden/contract
 import { errorMessage } from "../../services/errors";
 import type { PrMergeability, VerificationPorts } from "./ports";
 import { updateMessage, updatePersonText } from "./prompts";
-import type { VerificationRecordDb } from "./record-db";
+import type { PrRun, VerificationRecordDb } from "./record-db";
 import type { Recorder } from "./recorder";
 
 /**
@@ -56,7 +56,35 @@ export function verifiedAt(
   headSha: string,
 ): boolean {
   const last = db.runs({ projectId, prNumber: number }).at(-1);
-  return last?.state === "passed" && last.headSha === headSha;
+  return last?.state === "passed" && last.headSha === headSha && updatable(last);
+}
+
+/**
+ * A run an update may follow, as a fix round would (`run-end.ts`): the mode's own work on a
+ * pull request of this repository by a trusted author. Never an outside pull request's run (a
+ * fork, an untrusted author), a request's (it never gets a fix round) or the factory's (the
+ * factory keeps its own pull requests).
+ */
+function updatable(run: Pick<PrRun, "origin" | "outside" | "trigger">): boolean {
+  return (
+    run.origin === "verification" &&
+    !run.outside &&
+    run.trigger !== "request" &&
+    run.trigger !== "factory"
+  );
+}
+
+/**
+ * GitHub's own reading now: the head is in this repository and it merges into the default
+ * branch the merge went into (never from it). Anything else gets no update.
+ */
+function sameRepoIntoBase(m: PrMergeability, repo: { fullName: string }, base: string): boolean {
+  return (
+    !!m.headRepo &&
+    m.headRepo.toLowerCase() === repo.fullName.toLowerCase() &&
+    m.baseBranch === base &&
+    m.headBranch !== base
+  );
 }
 
 /** The pull request's updates answering this merge, each as last recorded, oldest first. */
@@ -150,6 +178,11 @@ export async function stepWatch(ctx: KeepCtx, w: MergeWatch): Promise<WatchStep>
     return now - w.since > UNKNOWN_GIVE_UP_MS ? "drop" : "keep";
   }
   if (m.state !== "open") return "drop";
+  // Read on every look: a fork's head, or a pull request retargeted away from the default
+  // branch, is never updated (an update pushes to the head branch).
+  if (!sameRepoIntoBase(m, ports.github.repo(w.projectId), w.merge.base)) return "drop";
+  const latest = ctx.db.runs({ projectId: w.projectId, prNumber: w.number }).at(-1);
+  if (!latest || !updatable(latest)) return "drop";
   // A new head: GitHub computes its mergeability afresh, so `unknown` is timed from now.
   if (w.seen !== undefined && w.seen !== m.headSha) w.since = now;
   w.seen = m.headSha;

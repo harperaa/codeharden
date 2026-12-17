@@ -176,6 +176,10 @@ export interface PrMergeability {
   state: "open" | "closed" | "merged";
   headSha: string;
   headBranch: string;
+  /** `owner/repo` of the head's repository; null when GitHub didn't say (a deleted fork). */
+  headRepo: string | null;
+  /** The branch it merges into. */
+  baseBranch: string;
   mergeable: "mergeable" | "conflicting" | "unknown";
 }
 

@@ -281,6 +281,8 @@ export function createVerificationEnv() {
           state: state.pr.state,
           headSha: state.pr.headSha ?? "",
           headBranch: state.pr.headBranch,
+          headRepo: state.pr.headRepo,
+          baseBranch: state.pr.baseBranch,
           mergeable: state.mergeable,
         };
       },

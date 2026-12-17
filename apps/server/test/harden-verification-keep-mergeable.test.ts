@@ -116,6 +116,45 @@ describe("after a merge into the default branch", () => {
     expect(updateMessages()).toEqual([]);
   });
 
+  it("never updates a pull request whose head GitHub now says is in a fork", async () => {
+    await verify();
+    env.state.pr = { ...env.state.pr, headRepo: "someone/p1" };
+    env.state.linked = false;
+    env.state.mergeable = "conflicting";
+    await merge();
+    await env.settle(2);
+    expect(updates()).toEqual([]);
+    expect(updateMessages()).toEqual([]);
+    expect(env.state.started.filter((s) => s.kind === "fix")).toEqual([]);
+  });
+
+  it("never updates a pull request retargeted away from the default branch", async () => {
+    await verify();
+    env.state.pr = { ...env.state.pr, baseBranch: "release" };
+    env.state.mergeable = "conflicting";
+    await merge();
+    await env.settle(2);
+    expect(updates()).toEqual([]);
+    expect(updateMessages()).toEqual([]);
+  });
+
+  it("never follows a run made on request, which gets no fix round either", async () => {
+    env.service.setMode("p1", false);
+    await env.service.request("p1", 7, "pm-1");
+    await env.settle();
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(runs().at(-1)).toMatchObject({ trigger: "request", state: "passed" });
+    env.service.setMode("p1", true);
+    env.state.linked = false;
+    env.state.mergeable = "conflicting";
+    await merge();
+    await env.settle(2);
+    expect(env.state.mergeabilityReads).toBe(0);
+    expect(updates()).toEqual([]);
+    expect(env.state.started.filter((s) => s.kind === "fix")).toEqual([]);
+  });
+
   it("reads GitHub's unknown again, then updates once it says conflicting", async () => {
     await verify();
     env.state.mergeable = "unknown";
