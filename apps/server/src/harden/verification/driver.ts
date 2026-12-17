@@ -5,7 +5,9 @@ import type { ActiveRun } from "./active-run";
 import { computeCi } from "./ci";
 import { flakyNote } from "./ci-rerun";
 import { ciWithRerun } from "./ci-rerun-step";
-import { causeOf, outcomeOf, withSkippedAudit } from "./outcome";
+import { LocalTests } from "./local-tests";
+import { localFlakyNote } from "./local-tests-plan";
+import { causeOf, outcomeOf, type RunCheck, withSkippedAudit } from "./outcome";
 import { confirmedTool, liveAlertUrls, type OutsideReview, toolsReported } from "./outside-review";
 import type { PrRead, VerificationPorts } from "./ports";
 import { REVIEW_NUDGE } from "./prompts";
@@ -35,6 +37,8 @@ export class RunDriver {
     private readonly db: VerificationRecordDb,
     /** The project's confirmed outside review tools now (a person may change them mid-run). */
     private readonly outsideTools: (projectId: string) => readonly string[],
+    /** The confirmed local test commands on the head (phase 4b). */
+    private readonly localTests: LocalTests = new LocalTests(ports, db),
   ) {}
 
   async step(a: ActiveRun): Promise<void> {
@@ -128,6 +132,7 @@ export class RunDriver {
     await this.reviewer(a, read, nowMs);
     if (a.ended) return;
     this.audit(a, tuning.auditCommand);
+    this.localTests.kick(a);
 
     const head = await gh.headChecks(run.projectId, run.headSha);
     const computed = computeCi({
@@ -187,9 +192,10 @@ export class RunDriver {
     // Judged on GitHub's severity now: an alert raised to high or critical fails `security`.
     const severityNow = new Map(outside.alerts.map((x) => [x.url, x.severity]));
     const high = openOutside.filter((f) => this.outside.isHighNow(f));
-    let { checks } = evaluate(ci.state, ci.failed, evidence);
-    if (a.auditSkipped) ({ checks } = withSkippedAudit(checks, a.verdict, a.auditSkipped));
-    checks = checks.map((c): MergeCheck => {
+    const evaluated = evaluate(ci.state, ci.failed, evidence);
+    let merge = evaluated.checks;
+    if (a.auditSkipped) ({ checks: merge } = withSkippedAudit(merge, a.verdict, a.auditSkipped));
+    const checks: RunCheck[] = merge.map((c): MergeCheck => {
       if (c.name === "security" && high.length > 0) {
         const named = high.map((f) =>
           `${f.tool} ${f.ruleId ?? ""} (${(f.url && severityNow.get(f.url)) ?? f.severity})`.trim(),
@@ -208,7 +214,24 @@ export class RunDriver {
       }
       return c;
     });
-    for (const c of checks) this.record(a, c, ci.failed, ci.person?.cause, flaky);
+    // The confirmed local tests (phase 4b), beside CI. With no CI check run (`ci` skipped), a
+    // head whose local tests couldn't run either has no test result at all: a person decides.
+    const local = this.localTests.check(a);
+    if (local) {
+      const noCi = checks.some((c) => c.name === "ci" && c.state === "skipped");
+      checks.push(
+        noCi && local.state === "skipped"
+          ? {
+              ...local,
+              state: "fail",
+              escalate: true,
+              detail: `No CI check ran and the local tests couldn't run on this head (${local.detail})`,
+            }
+          : local,
+      );
+    }
+    const localFlaky = a.local.result?.state === "pass" ? a.local.result.flaky : [];
+    for (const c of checks) this.record(a, c, ci.failed, ci.person?.cause, flaky, localFlaky);
     const outcome = outcomeOf(checks);
     if (outcome === "escalate") {
       const why = checks.filter((c) => c.escalate).map((c) => `${c.name}: ${c.detail ?? ""}`);
@@ -218,7 +241,8 @@ export class RunDriver {
       // An outside finding on an otherwise passing run starts no round: it is listed for a person.
       this.outside.listForPerson(run);
       // A flaky pass is never a plain one: the status names it ("Verified; 1 flaky CI job recorded").
-      return this.end.finish(a, "passed", flakyNote(flaky), checks);
+      const notes = [flakyNote(flaky), localFlakyNote(localFlaky)].filter((n) => n !== null);
+      return this.end.finish(a, "passed", notes.length ? notes.join("; ") : null, checks);
     }
     if (outcome === "pending") return;
     // A failure while the review still runs, or before the confirmed outside tools reported on the
@@ -241,11 +265,13 @@ export class RunDriver {
    */
   private record(
     a: ActiveRun,
-    c: MergeCheck,
+    c: RunCheck,
     failedCi: readonly string[],
     ciPersonCause?: VerificationCause,
     /** CI's flaky job names when it passed only on its re-run (phase 4b). */
     flakyCi: readonly string[] = [],
+    /** The local tests' flaky files when they passed only on their retry (phase 4b). */
+    flakyLocal: readonly string[] = [],
   ): void {
     // The review is decided by a verdict or a person, never by a check that is still waiting.
     if (a.ended || c.state === "pending" || a.recorded.get(c.name) === c.state) return;
@@ -254,22 +280,32 @@ export class RunDriver {
     // A reused verdict decides `review` and `tests` (phase 4); every other check ran here.
     const plan = a.review?.plan;
     const reused =
-      plan?.kind === "reuse" && DECIDED_BY_VERDICT.has(c.name)
+      plan?.kind === "reuse" && c.name !== "local_tests" && DECIDED_BY_VERDICT.has(c.name)
         ? { fromRunId: plan.from.runId, inputKey: plan.from.inputKey }
         : null;
-    const cause =
+    // No CI and no local test result: as when CI never started, nothing the author can fix.
+    const cause: VerificationCause | null =
       c.name === "ci" && c.escalate && ciPersonCause
         ? ciPersonCause
-        : c.name === "review" && c.escalate && a.reviewPerson
-          ? a.reviewPerson.cause
-          : causeOf(c, { review: a.verdict, failedCi, ciCauseNames: a.settings.ciCauseNames });
+        : c.name === "local_tests" && c.escalate
+          ? "ci_not_started"
+          : c.name === "review" && c.escalate && a.reviewPerson
+            ? a.reviewPerson.cause
+            : causeOf(c, { review: a.verdict, failedCi, ciCauseNames: a.settings.ciCauseNames });
     this.recorder.check(a.run, c, {
       cause,
       startedAt: a.run.startedAt,
       auditSkipped: a.auditSkipped,
       inputKey: c.name === "review" && a.review ? a.review.inputKey : "",
       reused,
-      flakyItems: c.name === "ci" && c.state === "pass" ? flakyCi : [],
+      flakyItems:
+        c.state !== "pass"
+          ? []
+          : c.name === "ci"
+            ? flakyCi
+            : c.name === "local_tests"
+              ? flakyLocal
+              : [],
       costUsd:
         c.name === "review" && a.reviewer && !reused
           ? this.ports.sessions.cost([a.reviewer.sessionId])

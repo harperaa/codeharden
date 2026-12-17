@@ -1,6 +1,7 @@
 import {
   DashboardSettings,
   dashboardStatsOf,
+  type VerificationLocalTests,
   type VerificationModeView,
   type VerificationReviewByClass,
 } from "@codeden/contracts";
@@ -24,10 +25,20 @@ export function mockDashboardApi(scenario: DashboardScenario = dashboardScenario
   // Verification mode per project: every mock project counts as a factory.
   const verificationModes = new Map<string, boolean>();
   const reviewers = new Map<string, VerificationReviewByClass>();
+  const localTests = new Map<string, VerificationLocalTests>();
   const modeView = (projectId: string): VerificationModeView => {
     const mode = verificationModes.get(projectId) ?? false;
     const reviewByClass = reviewers.get(projectId) ?? {};
-    return { projectId, mode, active: mode, blocked: null, record: null, reviewByClass };
+    const local = localTests.get(projectId) ?? { test: null, testRelated: null, confirmedAt: null };
+    return {
+      projectId,
+      mode,
+      active: mode,
+      blocked: null,
+      record: null,
+      reviewByClass,
+      localTests: local,
+    };
   };
   const recount = () => {
     rollup = {
@@ -122,6 +133,14 @@ export function mockDashboardApi(scenario: DashboardScenario = dashboardScenario
     },
     setVerificationReviewByClass: async (projectId, byClass) => {
       reviewers.set(projectId, byClass);
+      return later(modeView(projectId));
+    },
+    setVerificationLocalTests: async (projectId, tests) => {
+      const off = tests.test === null && tests.testRelated === null;
+      localTests.set(projectId, {
+        ...tests,
+        confirmedAt: off ? null : new Date().toISOString(),
+      });
       return later(modeView(projectId));
     },
     ...mockVerificationApi(),

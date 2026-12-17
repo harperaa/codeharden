@@ -2,6 +2,7 @@ import type {
   MergeCheck,
   ReviewVerdict,
   VerificationCause,
+  VerificationCheckName,
   VerificationFinding,
   VerificationRunFinished,
 } from "@codeden/contracts";
@@ -104,7 +105,7 @@ export const REVIEW_NUDGE =
 
 /** One failure as the fixer hears of it. */
 export interface FixFailure {
-  check: MergeCheck["name"];
+  check: VerificationCheckName;
   cause: VerificationCause | null;
   detail: string;
 }
@@ -156,7 +157,7 @@ const STATE_TEXT: Record<VerificationRunFinished["state"], string> = {
 /** The one message the PM gets when a run it asked for ends, or one needs a person. */
 export function pmReport(
   run: { prNumber: number; headSha: string; state: VerificationRunFinished["state"] },
-  checks: ReadonlyArray<Pick<MergeCheck, "name" | "state" | "detail">>,
+  checks: ReadonlyArray<Pick<MergeCheck, "state" | "detail"> & { name: VerificationCheckName }>,
   why: string | null,
   listed: readonly VerificationFinding[] = [],
 ): string {

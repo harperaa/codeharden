@@ -6,6 +6,8 @@ import type {
   ProtectedAreas,
   ReasoningEffort,
   Session,
+  VerificationLocalJobResult,
+  VerificationLocalTestKind,
   VerificationOutsideSource,
 } from "@codeden/contracts";
 import type { Commenter, FactoryPr, PrEvidence } from "../../services/factory/github-port";
@@ -21,6 +23,18 @@ import type { PrFacts } from "./rules";
  * GitHub and scripted sessions (the factory test env's pattern). `services-ports.ts` implements
  * them over the app's services, reaching the factory through `s.factory.ctx` without changing it.
  */
+
+/** One local test job (phase 4b): the confirmed command of `kind`, on exactly `headSha`. */
+export interface LocalJobSpec {
+  projectId: string;
+  /** The review session whose sandbox runs it; null: this computer. */
+  sessionId: string | null;
+  headSha: string;
+  kind: VerificationLocalTestKind;
+  command: string;
+  files: string[];
+  timeoutMs: number;
+}
 
 /** A pull request's files and size, plus the files it adds (`changeClass`'s "no new file"). */
 export interface VerifyPr extends FactoryPr {
@@ -273,6 +287,17 @@ export interface VerificationPorts {
     projectId: string,
     sha: string,
   ): Promise<{ ok: boolean; detail: string } | { skipped: string }>;
+  /**
+   * One local test job (phase 4b) on exactly `spec.headSha`, in a checkout of its own: on this
+   * computer when `spec.sessionId` is null, otherwise through that session's own runner in its
+   * sandbox (`harden.verify.*`). The command is the stored, confirmed one. `gone` when the
+   * sandbox's runner no longer knows the job (it restarted, or the sandbox stopped). `signal`
+   * ends the job.
+   */
+  localTests(
+    spec: LocalJobSpec,
+    signal: AbortSignal,
+  ): Promise<VerificationLocalJobResult | { gone: string }>;
   /** Raise or refresh an inbox item for a person. */
   inbox(item: {
     id: string;

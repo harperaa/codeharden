@@ -79,6 +79,7 @@ export * from "./harden-unusual-paths";
 export * from "./harden-verification";
 export * from "./harden-verification-api";
 export * from "./harden-verification-fetch";
+export * from "./harden-verification-local";
 export * from "./harden-version";
 export * from "./hook-output";
 export * from "./images-api";

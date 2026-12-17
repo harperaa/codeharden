@@ -8,6 +8,7 @@ import type {
   VerificationProjectSettings,
 } from "@codeden/contracts";
 import type { CiRerunAsked } from "./ci-rerun";
+import { type LocalTestsState, newLocalTestsState } from "./local-tests";
 import type { VerifyPr } from "./ports";
 import type { PrRun } from "./record-db";
 import type { RunReview } from "./review-plan";
@@ -71,6 +72,8 @@ export interface ActiveRun {
   audit: { ok: boolean; detail: string } | null;
   auditRunning: boolean;
   auditSkipped: string | null;
+  /** The run's local tests (phase 4b, `local-tests.ts`); untouched while none is confirmed. */
+  local: LocalTestsState;
   /**
    * Each check's last recorded state on this run, set only once its record was written: an
    * unchanged result isn't recorded twice, a changed one is.
@@ -128,6 +131,7 @@ export function newActive(
     audit: null,
     auditRunning: false,
     auditSkipped: null,
+    local: newLocalTestsState(),
     recorded: new Map(),
     ciRerun: null,
     failSinceMs: null,

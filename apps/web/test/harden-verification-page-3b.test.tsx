@@ -82,6 +82,7 @@ describe("Verification page, phase 3b", () => {
       blocked: null,
       record: null,
       reviewByClass: {},
+      localTests: { test: null, testRelated: null, confirmedAt: null },
     }));
     const tools = vi.fn(async () => ({
       confirmed: ["greptile-apps[bot]"],
@@ -111,6 +112,7 @@ describe("Verification page, phase 3b", () => {
       blocked: null,
       record: null,
       reviewByClass: stored,
+      localTests: { test: null, testRelated: null, confirmedAt: null },
     }));
     const save = vi.fn(async (projectId: string, reviewByClass: typeof stored) => ({
       ...(await mode(projectId)),
@@ -139,6 +141,57 @@ describe("Verification page, phase 3b", () => {
       expect(save).toHaveBeenCalledWith("p-storefront", {
         docs_only: { model: "light-model", effort: "low" },
         ordinary: { model: "deep-model", effort: null },
+      }),
+    );
+  });
+
+  it("confirms the local test commands; the Vitest suggestion only fills the form", async () => {
+    const off = { test: null, testRelated: null, confirmedAt: null };
+    const mode = vi.fn(async (projectId: string) => ({
+      projectId,
+      mode: true,
+      active: true,
+      blocked: null,
+      record: null,
+      reviewByClass: {},
+      localTests: off,
+    }));
+    const save = vi.fn(
+      async (
+        projectId: string,
+        localTests: { test: string | null; testRelated: string | null },
+      ) => ({
+        ...(await mode(projectId)),
+        localTests: { ...localTests, confirmedAt: "2026-12-17T10:00:00.000Z" },
+      }),
+    );
+    renderWithClient(
+      <VerificationPage />,
+      clientWith({ verificationMode: mode, setVerificationLocalTests: save }),
+      { withRouter: true },
+    );
+    const row = (await screen.findAllByTestId("verification-local-tests"))[0] as HTMLElement;
+    await waitFor(() => expect(row.textContent).toContain("off"));
+    fireEvent.click(within(row).getByRole("button", { name: "Set commands…" }));
+    const dialog = await screen.findByTestId("verification-local-tests-dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Fill in the Vitest suggestion" }));
+    expect(save).not.toHaveBeenCalled();
+    // Shell syntax can't be confirmed: nothing runs a shell.
+    fireEvent.change(within(dialog).getByLabelText("Whole suite command"), {
+      target: { value: "pnpm test && rm -r x" },
+    });
+    expect(within(dialog).getByRole("button", { name: "Confirm" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.change(within(dialog).getByLabelText("Whole suite command"), {
+      target: { value: "pnpm exec vitest run" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith("p-storefront", {
+        test: "pnpm exec vitest run",
+        testRelated: "pnpm exec vitest related --run {files}",
       }),
     );
   });

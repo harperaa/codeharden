@@ -11,6 +11,7 @@ import {
   VerificationOverride,
   VerificationRun,
 } from "./harden-verification";
+import { VerificationLocalTestsInput } from "./harden-verification-local";
 import {
   emptyVerificationOutside,
   emptyVerificationWaiting,
@@ -34,7 +35,7 @@ export * from "./harden-verification-shared-view";
 /**
  * Verification settings, measures, the record file's state and the Verification page
  * (`docs/codeharden-verification-design.md` §3.3, §3.5, §4, §6). The runner's test-job protocol
- * comes in a later phase.
+ * is `harden-verification-local.ts`.
  */
 
 /** The local test commands a person confirmed for a project (§3.2); off until confirmed. */
@@ -147,22 +148,31 @@ export type VerificationProjectSettings = z.infer<typeof VerificationProjectSett
 /**
  * A change to a project's verification settings (`PATCH …/verification/projects/:id/settings`,
  * this computer only; no MCP tool can send it): the mode, the reviewer per change class (replaced
- * whole), and the confirmed outside review tools, which are taken only with `confirm: true`.
+ * whole), the confirmed outside review tools and the local test commands (phase 4b), the last two
+ * taken only with `confirm: true`. Nothing reads the commands from the repository.
  */
 export const VerificationSettingsPatch = z
   .strictObject({
     mode: z.boolean().optional(),
     outsideReviewers: z.array(OutsideToolName).max(50).optional(),
     reviewByClass: VerificationReviewByClass.optional(),
+    localTests: VerificationLocalTestsInput.optional(),
     confirm: z.literal(true).optional(),
   })
   .refine(
     (p) =>
-      p.mode !== undefined || p.outsideReviewers !== undefined || p.reviewByClass !== undefined,
+      p.mode !== undefined ||
+      p.outsideReviewers !== undefined ||
+      p.reviewByClass !== undefined ||
+      p.localTests !== undefined,
     { message: "Nothing to change" },
   )
   .refine((p) => p.outsideReviewers === undefined || p.confirm === true, {
     message: "Outside review tools are confirmed with confirm: true",
+    path: ["confirm"],
+  })
+  .refine((p) => p.localTests === undefined || p.confirm === true, {
+    message: "Local test commands are confirmed with confirm: true",
     path: ["confirm"],
   });
 export type VerificationSettingsPatch = z.infer<typeof VerificationSettingsPatch>;
@@ -199,6 +209,8 @@ export const VerificationModeView = z.object({
   record: z.string().nullable(),
   /** The reviewer per change class as stored (phase 4b); empty: the factory's reviewer for all. */
   reviewByClass: VerificationReviewByClass.default({}),
+  /** The confirmed local test commands (phase 4b); both null: local tests are off. */
+  localTests: VerificationLocalTests.default({ test: null, testRelated: null, confirmedAt: null }),
 });
 export type VerificationModeView = z.infer<typeof VerificationModeView>;
 
