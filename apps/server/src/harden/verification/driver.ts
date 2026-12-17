@@ -3,6 +3,8 @@ import { errorMessage } from "../../services/errors";
 import { evaluateChecks } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { computeCi } from "./ci";
+import { flakyNote } from "./ci-rerun";
+import { ciWithRerun } from "./ci-rerun-step";
 import { causeOf, outcomeOf, withSkippedAudit } from "./outcome";
 import { confirmedTool, liveAlertUrls, type OutsideReview, toolsReported } from "./outside-review";
 import type { PrRead, VerificationPorts } from "./ports";
@@ -128,7 +130,7 @@ export class RunDriver {
     this.audit(a, tuning.auditCommand);
 
     const head = await gh.headChecks(run.projectId, run.headSha);
-    const ci = computeCi({
+    const computed = computeCi({
       ...head,
       listed: a.settings.ciChecks?.names ?? null,
       listedSource: a.settings.ciChecks?.source ?? null,
@@ -138,6 +140,9 @@ export class RunDriver {
       graceMs: this.ports.ciGraceMs,
       pendingMinutes: a.settings.ciPendingMinutes,
     });
+    if (a.ended) return;
+    // One re-run of CI's failed jobs per head (phase 4b): pending while it runs, flaky if it passes.
+    const { ci, flaky } = await ciWithRerun(this.ports, a, computed, head, nowMs);
     const evidence = await gh.evidence(run.projectId, run.prNumber);
     // Superseded or let go while GitHub answered: nothing more of this run is recorded or sent.
     if (a.ended) return;
@@ -203,7 +208,7 @@ export class RunDriver {
       }
       return c;
     });
-    for (const c of checks) this.record(a, c, ci.failed, ci.person?.cause);
+    for (const c of checks) this.record(a, c, ci.failed, ci.person?.cause, flaky);
     const outcome = outcomeOf(checks);
     if (outcome === "escalate") {
       const why = checks.filter((c) => c.escalate).map((c) => `${c.name}: ${c.detail ?? ""}`);
@@ -212,7 +217,8 @@ export class RunDriver {
     if (outcome === "pass") {
       // An outside finding on an otherwise passing run starts no round: it is listed for a person.
       this.outside.listForPerson(run);
-      return this.end.finish(a, "passed", null, checks);
+      // A flaky pass is never a plain one: the status names it ("Verified; 1 flaky CI job recorded").
+      return this.end.finish(a, "passed", flakyNote(flaky), checks);
     }
     if (outcome === "pending") return;
     // A failure while the review still runs, or before the confirmed outside tools reported on the
@@ -238,6 +244,8 @@ export class RunDriver {
     c: MergeCheck,
     failedCi: readonly string[],
     ciPersonCause?: VerificationCause,
+    /** CI's flaky job names when it passed only on its re-run (phase 4b). */
+    flakyCi: readonly string[] = [],
   ): void {
     // The review is decided by a verdict or a person, never by a check that is still waiting.
     if (a.ended || c.state === "pending" || a.recorded.get(c.name) === c.state) return;
@@ -261,6 +269,7 @@ export class RunDriver {
       auditSkipped: a.auditSkipped,
       inputKey: c.name === "review" && a.review ? a.review.inputKey : "",
       reused,
+      flakyItems: c.name === "ci" && c.state === "pass" ? flakyCi : [],
       costUsd:
         c.name === "review" && a.reviewer && !reused
           ? this.ports.sessions.cost([a.reviewer.sessionId])

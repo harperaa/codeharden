@@ -3,6 +3,7 @@ import {
   cleanLessons,
   lessonKey,
   type MergeCheck,
+  VERIFICATION_FLAKY_ITEMS_MAX,
   type VerificationActor,
   type VerificationCause,
   type VerificationCheckResult,
@@ -125,9 +126,15 @@ export class Recorder {
       inputKey?: string;
       /** The earlier run whose result this is (phase 4: a reused review); null when it ran here. */
       reused?: VerificationReuse | null;
+      /**
+       * What passed only on a retry (phase 4b: CI's re-run of failed jobs): the result is marked
+       * flaky and a `flaky.recorded` row names them. Empty or absent: a plain result.
+       */
+      flakyItems?: readonly string[];
     },
   ): VerificationCheckResult & Pick<R, "prNumber" | "headSha"> {
     const finishedAt = this.at();
+    const flakyItems = [...new Set(extra.flakyItems ?? [])].slice(0, VERIFICATION_FLAKY_ITEMS_MAX);
     const result: VerificationCheckResult & Pick<R, "prNumber" | "headSha"> = {
       id: randomUUID(),
       runId: run.id,
@@ -150,8 +157,8 @@ export class Recorder {
       inputKey: extra.inputKey ?? "",
       checkVersion: CHECK_VERSION,
       reused: extra.reused ?? null,
-      flaky: false,
-      flakyItems: [],
+      flaky: flakyItems.length > 0,
+      flakyItems,
       auditSkipped: c.name === "security" ? (extra.auditSkipped ?? null) : null,
       actor: extra.actor,
     };
@@ -161,6 +168,14 @@ export class Recorder {
       kind: "check.finished",
       payload: result,
     });
+    if (result.flaky) {
+      this.db.append({
+        projectId: run.projectId,
+        at: finishedAt,
+        kind: "flaky.recorded",
+        payload: { check: c.name, items: flakyItems, runId: run.id },
+      });
+    }
     return result;
   }
 

@@ -161,6 +161,30 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       },
       evidence: (projectId, number) => ctx.github.evidence(projectId, number, null),
       headChecks,
+      workflowRuns: async (projectId, sha) => {
+        const { owner, repo: name } = repo(projectId);
+        const runs = await run((o) =>
+          o.paginate(o.rest.actions.listWorkflowRunsForRepo, {
+            owner,
+            repo: name,
+            head_sha: sha,
+            per_page: 100,
+          }),
+        );
+        return runs.map((w) => ({
+          id: w.id,
+          name: w.name ?? String(w.id),
+          attempt: w.run_attempt ?? 1,
+          status: w.status ?? "",
+          conclusion: w.conclusion ?? null,
+        }));
+      },
+      rerunFailedJobs: async (projectId, workflowRunId) => {
+        const { owner, repo: name } = repo(projectId);
+        await run((o) =>
+          o.rest.actions.reRunWorkflowFailedJobs({ owner, repo: name, run_id: workflowRunId }),
+        );
+      },
       postStatus: async (projectId, sha, state, description) => {
         const { owner, repo: name } = repo(projectId);
         await run((o) =>
