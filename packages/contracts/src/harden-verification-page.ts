@@ -154,6 +154,9 @@ export type VerificationClashGroup = z.infer<typeof VerificationClashGroup>;
 /** Most verified pull requests the merge order lists per project. */
 export const VERIFICATION_MERGE_ORDER_MAX = 100;
 
+/** Longest file path a merge order entry names; a longer shared path is shared but not named. */
+export const VERIFICATION_MERGE_ORDER_PATH_MAX = 1000;
+
 /**
  * One verified pull request in the project's merge order (phase 4b, §3.1 "Merge order"): advice
  * for the person merging, never a merge. Only a pull request whose latest run passed on its
@@ -170,7 +173,7 @@ export const VerificationMergeOrderEntry = z.object({
       z.object({
         prNumber: z.int().positive(),
         /** Files both change, at most 5. */
-        files: z.array(z.string().min(1).max(1000)).max(5),
+        files: z.array(z.string().min(1).max(VERIFICATION_MERGE_ORDER_PATH_MAX)).max(5),
         clashGroup: VerificationClashGroup.nullable(),
       }),
     )

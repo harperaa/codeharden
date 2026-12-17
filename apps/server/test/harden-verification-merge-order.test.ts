@@ -1,7 +1,14 @@
-import { VERIFICATION_TEXT_MAX, VerificationMergeOrderEntry } from "@codeden/contracts";
+import {
+  VERIFICATION_MERGE_ORDER_PATH_MAX,
+  VERIFICATION_TEXT_MAX,
+  VerificationMergeOrderEntry,
+} from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mergeOrder, type VerifiedPr } from "../src/harden/verification/merge-order";
 import { pageOf } from "../src/harden/verification/page-actions";
+import type { VerificationPorts } from "../src/harden/verification/ports";
+import type { VerificationRecordDb } from "../src/harden/verification/record-db";
+import { FILES_READS_PER_PASS, VerifiedFiles } from "../src/harden/verification/verified-files";
 import {
   APPROVE,
   createVerificationEnv,
@@ -66,6 +73,13 @@ describe("the merge order", () => {
     );
   });
 
+  it("still links two that share a path too long to name, and stays valid", () => {
+    const long = `src/${"x".repeat(VERIFICATION_MERGE_ORDER_PATH_MAX)}.ts`;
+    const [, second] = mergeOrder([pr(1, [long, "src/a.ts"]), pr(2, [long, "src/a.ts"])]);
+    expect(second?.after).toEqual([{ prNumber: 1, files: ["src/a.ts"], clashGroup: null }]);
+    expect(VerificationMergeOrderEntry.safeParse(second).success).toBe(true);
+  });
+
   it("keeps a chain of shares together, after the ones that share nothing", () => {
     // 1–5 share a.ts, 5–9 share a migration; 3 shares nothing.
     const order = mergeOrder([
@@ -120,5 +134,64 @@ describe("the merge order on the page", () => {
     // Pushed: the new head isn't verified until its own run passes.
     env.state.pr = { ...env.state.pr, headSha: SHA_B };
     expect(order()).toEqual([]);
+  });
+});
+
+describe("reading the verified heads' files", () => {
+  const head = (n: number) => `${n}`.padStart(40, "a");
+  /** `count` open pull requests, each verified on its head; reads of the `failing` ones throw. */
+  const setup = (count: number, failing: Set<number>) => {
+    const asked: number[] = [];
+    const ports = {
+      projects: () => [{ id: "p1" }],
+      log: () => undefined,
+      github: {
+        isGithubProject: () => true,
+        openPrs: () =>
+          Array.from({ length: count }, (_, i) => ({ number: i + 1, headSha: head(i + 1) })),
+        details: async (_: string, n: number) => {
+          asked.push(n);
+          if (failing.has(n)) throw new Error("unavailable");
+          return { headSha: head(n), files: [`src/${n}.ts`] };
+        },
+      },
+    } as unknown as VerificationPorts;
+    const db = {
+      status: () => ({ state: "ok" }),
+      runs: ({ prNumber }: { prNumber: number }) => [{ state: "passed", headSha: head(prNumber) }],
+    } as unknown as VerificationRecordDb;
+    return { files: new VerifiedFiles(ports, () => db), asked };
+  };
+
+  it("reads heads not tried yet before retrying ones whose read failed", async () => {
+    const failing = new Set(Array.from({ length: FILES_READS_PER_PASS }, (_, i) => i + 1));
+    const { files, asked } = setup(FILES_READS_PER_PASS + 2, failing);
+    await files.fill();
+    await files.fill();
+    const read = files.verified("p1").filter((p) => p.files !== null);
+    expect(read.map((p) => p.prNumber)).toEqual([
+      FILES_READS_PER_PASS + 1,
+      FILES_READS_PER_PASS + 2,
+    ]);
+    // Each pass stays within its reads.
+    expect(asked).toHaveLength(2 * FILES_READS_PER_PASS);
+  });
+
+  it("retries failed reads in turn, the longest since its last try first", async () => {
+    const count = FILES_READS_PER_PASS + 3;
+    const failing = new Set(Array.from({ length: count }, (_, i) => i + 1));
+    const { files, asked } = setup(count, failing);
+    await files.fill();
+    await files.fill();
+    // The second pass starts with the three the first pass didn't reach.
+    expect(asked.slice(FILES_READS_PER_PASS, FILES_READS_PER_PASS + 3)).toEqual([
+      FILES_READS_PER_PASS + 1,
+      FILES_READS_PER_PASS + 2,
+      FILES_READS_PER_PASS + 3,
+    ]);
+    failing.clear();
+    await files.fill();
+    await files.fill();
+    expect(files.verified("p1").every((p) => p.files !== null)).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import {
   VERIFICATION_MERGE_ORDER_MAX,
+  VERIFICATION_MERGE_ORDER_PATH_MAX,
   VERIFICATION_TEXT_MAX,
   type VerificationClashGroup,
   type VerificationMergeOrderEntry,
@@ -113,7 +114,10 @@ export function mergeOrder(prs: readonly VerifiedPr[]): VerificationMergeOrderEn
           ? [
               {
                 prNumber: earlier.prNumber,
-                files: shared.files.slice(0, FILES_NAMED),
+                // A path past the contract's limit is still shared, just not named.
+                files: shared.files
+                  .filter((f) => f.length <= VERIFICATION_MERGE_ORDER_PATH_MAX)
+                  .slice(0, FILES_NAMED),
                 clashGroup: shared.clashGroup,
               },
             ]
