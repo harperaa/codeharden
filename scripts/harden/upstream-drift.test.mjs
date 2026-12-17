@@ -693,6 +693,8 @@ const CALL_SITES = [
   // --- worktree cleanup kept stricter than upstream's (docs/harden/UPSTREAM-DEVIATIONS.md); apps/server/test/harden-worktree-guard.test.ts runs them
   ["apps/server/src/settings-store.ts", "an upgrade keeps the user's worktree cleanup settings: the fork's step runs before the file is loaded", holds("hardenKeepWorktreeSettings(file);")],
   ["apps/server/src/services/sessions/worktree-cleanup.ts", "the automatic sweep keeps the worktree of a session whose pull request is open", holds("if (hardenKeepsWorktree(session)) return false;")],
+  // --- the usage report's CSV export (docs/harden/UPSTREAM-DEVIATIONS.md); apps/server/test/harden-csv-formula.test.ts runs it
+  ["apps/server/src/services/usage/report.ts", "the usage CSV export writes a text cell that starts like a spreadsheet formula as text (`hardenCsvCell`, harden/csv-formula.ts)", holds('import { hardenCsvCell } from "../../harden/csv-formula";'), holds(".map((v) => csvCell(hardenCsvCell(v)))")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];
