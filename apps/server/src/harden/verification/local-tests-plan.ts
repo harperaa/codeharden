@@ -2,6 +2,7 @@ import {
   VERIFICATION_FLAKY_ITEMS_MAX,
   VERIFICATION_LOCAL_FILES_MAX,
   type VerificationLocalJobResult,
+  VerificationLocalPath,
   type VerificationLocalTestKind,
   type VerificationLocalTests,
 } from "@codeden/contracts";
@@ -85,6 +86,11 @@ export function planLocalTests(input: LocalPlanInput): LocalPlan {
   if (!input.changed || input.changed.length === 0) return full("the changed files are unknown");
   if (input.changed.some(isTestConfigPath)) {
     return full("a test or build configuration file changed");
+  }
+  // The file names come from the pull request: one that isn't a plain relative path (it starts
+  // with `-`, say) never becomes an argument, and the runner would refuse the whole job for it.
+  if (!input.changed.every((p) => VerificationLocalPath.safeParse(p).success)) {
+    return full("a changed file's name can't be passed to the related-tests command");
   }
   const files = [...new Set([...input.changed, ...input.failedBefore])];
   if (files.length > VERIFICATION_LOCAL_FILES_MAX) return full("too many changed files");

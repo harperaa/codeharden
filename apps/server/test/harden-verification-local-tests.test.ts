@@ -75,6 +75,9 @@ describe("which local test command a head gets", () => {
     expect(planLocalTests({ ...base, descends: false })).toMatchObject(full);
     expect(planLocalTests({ ...base, descends: null })).toMatchObject(full);
     expect(planLocalTests({ ...base, changed: null })).toMatchObject(full);
+    // A changed file's name that isn't a plain relative path never becomes an argument.
+    expect(planLocalTests({ ...base, changed: ["src/a.ts", "-x.test.ts"] })).toMatchObject(full);
+    expect(planLocalTests({ ...base, changed: ["src/a.ts", "--root=/"] })).toMatchObject(full);
     expect(
       planLocalTests({ ...base, localTests: { ...CONFIRMED, testRelated: null } }),
     ).toMatchObject(full);
