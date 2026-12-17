@@ -582,30 +582,31 @@ describe("label: the review's verdict, and only an allowed one", () => {
       );
     });
 
-    it("takes approved off again when the pull request can't be read after the write", () => {
-      const sync = syncPullRequest();
-      sync.gh.failRead(7, 4);
-      const result = sync.run([
-        "label",
-        "7",
-        "--head",
-        sync.head,
-        "--review",
-        "second",
-        "--verdict",
-        "approved",
-      ]);
-      expect(result.code).toBe(2);
-      expect(result.state).toBe("unknown");
-      expect(result.short).toContain(
-        "sync-approved was taken off again. Set it again once the pull request can be read.",
-      );
-      expect(sync.gh.edits()).toEqual([
-        "7 add=sync-approved remove=",
-        "7 add= remove=sync-approved",
-      ]);
-      expect(sync.gh.labelsOf(7)).toEqual(["sync-first-pass"]);
-    });
+    // Only the label the call added is taken off again; a label already on stays.
+    for (const [verdict, review, setup, before] of cases) {
+      it(`takes ${verdict} off again when the pull request can't be read after the write`, () => {
+        const sync = syncPullRequest(setup);
+        const label = `sync-${verdict}`;
+        sync.gh.failRead(7, 4);
+        const result = sync.run([
+          "label",
+          "7",
+          "--head",
+          sync.head,
+          "--review",
+          review,
+          "--verdict",
+          verdict,
+        ]);
+        expect(result.code).toBe(2);
+        expect(result.state).toBe("unknown");
+        expect(result.short).toContain(
+          `${label} was taken off again. Set it again once the pull request can be read.`,
+        );
+        expect(sync.gh.edits()).toEqual([`7 add=${label} remove=`, `7 add= remove=${label}`]);
+        expect(sync.gh.labelsOf(7)).toEqual(before);
+      });
+    }
 
     it("says to take the label off by hand when neither the read nor the removal works", () => {
       const sync = syncPullRequest();
