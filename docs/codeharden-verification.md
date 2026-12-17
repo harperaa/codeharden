@@ -53,7 +53,7 @@ This table is the single place for the status of planned work; the sections belo
 | Faster reruns, phase 4a: the review reused when what it judged didn't change, delta reviews of new commits, the late-alert run without a review, every other check on the final head ([Verification mode](codeharden-verification-mode.md#reruns-what-a-new-run-reuses)) | 6 | 6 | done | [the design, phase 4a](codeharden-verification-design.md#9-build-plan) |
 | Faster reruns, phase 4b: local test commands (`test`, `testRelated`) on this computer and in sandboxes, flaky retries, audit reuse, the reviewer per change class, verified pull requests kept mergeable after a merge, the merge order. Built so far: one re-run of CI's failed jobs per head, a pass on it recorded as flaky ([Verification mode](codeharden-verification-mode.md#reruns-what-a-new-run-reuses)) | 6 | 6 | proposed | #206 |
 | Learning loop: every correction recorded with its cause and measured (lessons into briefs after the promotion rule, the effect measure and retirement, code-check, process-fix and `AGENTS.md` proposals filed by a person; [The learning loop](codeharden-verification-learning.md)) | 5 | 7 | done | phase 5 |
-| Verification phase 6: lessons and code checks shared across projects | 5 | 8 | proposed | #207 |
+| Verification phase 6: lessons and code checks shared across projects (global lessons a person confirms with **Use in all projects**, measured and retired per project; a merged code check that reduced its cause offered to the other projects' PMs as a proposal written by code, adopted with each project's own issue or declined with a reason, and its adoption counted; no new PM tool; [The learning loop](codeharden-verification-learning.md#across-projects-phase-6)) | 5 | 8 | done | #207 |
 | Required status checks on the working branch (a GitHub setting, applied by the owner): branch protection on `harden` requires "CI result", with "Require branches to be up to date" (strict) off; "Sync quarantine" is not required | 1, 4 | 1 | done (CI result) | owner, 2026-12-10 |
 
 ## 1. Done means proven
@@ -285,7 +285,7 @@ Where a check can be decided by code, code decides it. A model's judgement is us
 
 ## Planned: how verification runs, is measured and improves
 
-**Phase 1 (records and contracts) and phase 2 (verification mode's core run and the on-request path, then preflight, outside review tools and the late-alert run, [Verification mode](codeharden-verification-mode.md)) are done; the later phases are proposed.** The [Roadmap](#roadmap) has their status, and [the verification design](codeharden-verification-design.md) has the details. Each subsection says what happens today, as the code does it, and then what is proposed.
+**Phases 1 to 3, 4a, 5 and 6 are done (records and contracts; verification mode's core run, preflight and outside review tools, [Verification mode](codeharden-verification-mode.md); the Verification page; the review's reuse; the learning loop; lessons and checks across projects); phase 4b is proposed.** The [Roadmap](#roadmap) has their status, and [the verification design](codeharden-verification-design.md) has the details. Each subsection says what happens today, as the code does it, and then what is proposed.
 
 The build order follows the design's phases: records and contracts first, then verification mode, the Verification page, faster reruns, the learning loop, and lessons and checks across projects.
 
@@ -358,9 +358,7 @@ The cheapest checks come first, everything inside a stage runs in parallel, and 
 - Outside the factory, a correction becomes a test when the person fixing it writes one ([principle 5](#5-every-correction-becomes-a-check)).
 - [The learning loop](codeharden-verification-learning.md) (phase 5): every verification failure and correction is recorded with a cause set by code. A verification reviewer's lesson from trusted work enters the factory's briefs (at most 5 of the 20 places), the system prompt of agent sessions in verification mode and the verification reviewer's brief a day after it was recorded, while **Learn from reviews** is on. Each is measured against its cause before and after (reduces, no effect, too early, not measurable) and retired by code when it has no effect; a person restores it. A factory lesson recorded again after it entered briefs is flagged "no effect", and only a person forgets it. A cause seen on 3 runs in 30 days in one area is proposed as a code check, a repeated process cause as a process fix, and a lesson that reduced its cause for 60 days as an `AGENTS.md` line; a person files or dismisses each, and when the filed issue's pull request merges, its lessons leave the briefs.
 
-**Proposed**
-
-- Lessons and checks across projects (phase 6): a lesson or check that works in one project offered to the others, never applied without a person or their PM.
+- [Across projects](codeharden-verification-learning.md#across-projects-phase-6) (phase 6, #207): a lesson that reduced its cause, or a cause that recurs in two or more projects, is offered on the Verification page's "All projects" block. It reaches other projects' briefs only after a person on this computer confirms its text, and only where **Learn from reviews** is on; it is measured and retired per project. A merged code check that reduced its cause becomes a proposal written by code from facts, sent to every other project's PM as one message a day at most. Each PM adopts it with its project's own issue (an adopt line code reads), or a person records a decline with its reason; no code is copied between repositories, and the source shows "adopted by N projects, improved in M".
 
 ### E. The Verification page
 

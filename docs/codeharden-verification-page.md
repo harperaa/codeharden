@@ -14,7 +14,7 @@ Below it, **7d · 30d · 90d** picks the window. Every figure says in its toolti
 
 ## What it shows
 
-**All projects** comes first: the headline figures over every project, and the trend.
+**All projects** comes first: the headline figures over every project, the trend, and **Shared** (phase 6, [The learning loop](codeharden-verification-learning.md#across-projects-phase-6)): lessons offered for all projects with **Use in all projects…** (you read and may edit the text, then **Confirm**), each global lesson with where it is in briefs, retired or not carried now and what it did there, with **Retire** / **Restore** per project and **Withdraw**, and each shared check with "adopted by N projects, improved in M". Shared shows only when there is something in it.
 
 - **First pass**: finished pull requests whose first run passed with no fix round.
 - **Time to verified**: the median and p90 from a pull request's first run to its passed run.
@@ -46,7 +46,7 @@ Then one block per GitHub project, which folds. Blocks start folded; the page re
 - **Factory vs verification**: first pass, cost per verified and mean fix rounds of the factory's pull requests and of verification's. When a factory item has a pull request whose head isn't known yet, the count is shown: it has no run until the head is known.
 - **Outside review**: the tools confirmed for the project and **Confirm tools…**, then per confirmed tool its findings (open, addressed, possibly addressed, dismissed), and the findings a later head possibly addressed, each with **Confirm addressed**.
 - **Fix-forward**: candidates (see below), each with **Confirm…** and **Dismiss…**.
-- **Lessons**: the project's lessons with their effect, the factory's lessons flagged "no effect", proposals with **File issue** and **Dismiss…**, and corrections by cause ([The learning loop](codeharden-verification-learning.md), which also lists its routes).
+- **Lessons**: the project's lessons with their effect, the factory's lessons flagged "no effect", proposals with **File issue** and **Dismiss…**, the **proposed checks from other projects** (each marked "from <project>", with the proposal to read as data, this project's decision once recorded, and **Adopt…** with this project's issue number or **Decline…** with a reason), and corrections by cause ([The learning loop](codeharden-verification-learning.md), which also lists its routes).
 - **Trend**: the project's own first pass, time to verified and cost per verified per day.
 
 A pull request's runs (opened from its number) also show the factory's runs with their stage (their check times are approximate, marked ≈: the factory records when a check was decided, not when it started), and **Before the pull request**: the preflights of the session that opened it, with what failed.
@@ -63,6 +63,7 @@ Empty, loading and error states are as on the Dashboard. While the record can't 
 - **Confirm…** on a fix-forward candidate records it as an escape against the pull request it names, with what went wrong and the check that should have caught it. **Dismiss…** keeps it with your reason, counted nowhere. Both work only on the computer running the app (403 `this_computer_only` from another device), and once: a decided candidate is refused (409). The candidate stays in the record as it was; the decision is a record of its own.
 - **Confirm tools…** lists the bots and code scanning tools seen on the project's five most recent pull requests the record knows (read when the list opens, kept ten minutes), ticked when already confirmed. Confirming sets the project's outside review tools; it works only on the computer running the app. A tool counts only once confirmed: until then its findings aren't read.
 - **Confirm addressed** on a possibly addressed finding records that it was addressed (this computer only).
+- **Use in all projects…**, **Retire** / **Restore** / **Withdraw** on a global lesson, and **Adopt…** / **Decline…** on another project's check work only on the computer running the app (403 `this_computer_only` from another device). Their routes are in [The learning loop](codeharden-verification-learning.md#routes).
 
 ## Facts recorded for the page
 
