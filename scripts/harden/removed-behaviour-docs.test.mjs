@@ -136,6 +136,17 @@ const REMOVED = [
       /\bnothing reads mergeability again after a merge\b/i,
     ],
   },
+  {
+    id: "verification-merge-order-later",
+    what: "the merge order across verified pull requests and phase 4b described as not built yet",
+    replacedBy:
+      'the merge order on the Verification page: verified pull requests that share nothing first, linked ones older first with advice (docs/codeharden-verification-page.md, "Merge order (phase 4b)")',
+    phrases: [
+      /\bthe merge order across verified pull requests is a later part\b/i,
+      /\bphase 4b is proposed\b/i,
+      /\bthe first parts of phase 4b\b/i,
+    ],
+  },
 ];
 
 /**

@@ -1,5 +1,6 @@
 import {
   VERIFICATION_MERGE_ORDER_MAX,
+  VERIFICATION_TEXT_MAX,
   type VerificationClashGroup,
   type VerificationMergeOrderEntry,
 } from "@codeden/contracts";
@@ -25,6 +26,8 @@ export interface VerifiedPr {
 
 /** Most shared files named per pair. */
 const FILES_NAMED = 5;
+/** Most earlier pull requests named per entry. */
+const AFTER_NAMED = 20;
 
 /**
  * Verified on exactly this head: the pull request's latest run passed, and on this head. A head
@@ -116,15 +119,21 @@ export function mergeOrder(prs: readonly VerifiedPr[]): VerificationMergeOrderEn
             ]
           : [];
       });
-      const first = after[0];
+      const named = after.slice(0, AFTER_NAMED);
+      const first = named[0];
       const reason = first ? because(shares.get(`${first.prNumber}:${p.prNumber}`) as Shared) : "";
+      const advice = first
+        ? `merge ${named.map((a) => `#${a.prNumber}`).join(", ")} first; #${p.prNumber} will then need bringing up to date (${reason})`
+        : null;
       out.push({
         prNumber: p.prNumber,
         headSha: p.headSha,
-        after: after.slice(0, 20),
-        advice: first
-          ? `merge ${after.map((a) => `#${a.prNumber}`).join(", ")} first; #${p.prNumber} will then need bringing up to date (${reason})`
-          : null,
+        after: named,
+        // A long path can't push it past the contract's limit.
+        advice:
+          advice && advice.length > VERIFICATION_TEXT_MAX
+            ? `${advice.slice(0, VERIFICATION_TEXT_MAX - 2)}…)`
+            : advice,
         filesUnknown: false,
       });
     }

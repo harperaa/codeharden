@@ -1,3 +1,4 @@
+import { VERIFICATION_TEXT_MAX, VerificationMergeOrderEntry } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mergeOrder, type VerifiedPr } from "../src/harden/verification/merge-order";
 import { pageOf } from "../src/harden/verification/page-actions";
@@ -55,6 +56,14 @@ describe("the merge order", () => {
       advice:
         "merge #10 first; #11 will then need bringing up to date (both change dependency files)",
     });
+  });
+
+  it("keeps its advice within the contract's limit for a long path", () => {
+    const long = `src/${"deep/".repeat(150)}file.ts`;
+    const [, second] = mergeOrder([pr(1, [long]), pr(2, [long])]);
+    expect(VerificationMergeOrderEntry.parse(second).advice?.length).toBeLessThanOrEqual(
+      VERIFICATION_TEXT_MAX,
+    );
   });
 
   it("keeps a chain of shares together, after the ones that share nothing", () => {

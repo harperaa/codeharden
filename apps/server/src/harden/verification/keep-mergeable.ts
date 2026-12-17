@@ -1,5 +1,6 @@
 import type { VerificationFixRound, VerificationUpdate } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
+import { verifiedAt as passedOnHead } from "./merge-order";
 import type { PrMergeability, VerificationPorts } from "./ports";
 import { updateMessage, updatePersonText } from "./prompts";
 import type { PrRun, VerificationRecordDb } from "./record-db";
@@ -46,8 +47,9 @@ export interface KeepCtx {
 export const watchKey = (projectId: string, number: number) => `${projectId}#${number}`;
 
 /**
- * Verified on exactly this head: the pull request's latest run passed, and on this head. A head
- * the run didn't verify (pushed since, or an update's merge commit) is never taken as verified.
+ * Verified on exactly this head (`merge-order.ts`'s `verifiedAt`: the latest run passed, on this
+ * head), by a run an update may follow. A head the run didn't verify (pushed since, or an
+ * update's merge commit) is never taken as verified.
  */
 export function verifiedAt(
   db: VerificationRecordDb,
@@ -55,8 +57,9 @@ export function verifiedAt(
   number: number,
   headSha: string,
 ): boolean {
+  if (!passedOnHead(db, projectId, number, headSha)) return false;
   const last = db.runs({ projectId, prNumber: number }).at(-1);
-  return last?.state === "passed" && last.headSha === headSha && updatable(last);
+  return !!last && updatable(last);
 }
 
 /**
