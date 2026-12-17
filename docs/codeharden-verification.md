@@ -24,10 +24,10 @@ The first half is organised by six principles. Each has three parts: **In place*
 
 | Principle | In place | Not in place | Planned |
 |---|---|---|---|
-| [1. Done means proven](#1-done-means-proven) | CI's "CI result" gate; the factory's test, test-result and screenshot checks; the sync merge needs every check passed; the release and tarball checks | Tests skip drafts, pushes and the release path; no evidence rule outside the factory | Require "CI result"; evidence for every code pull request; tests on the release commit |
+| [1. Done means proven](#1-done-means-proven) | CI's "CI result" gate, a required check on `harden`; the factory's test, test-result and screenshot checks; the sync merge needs every check passed; the release and tarball checks | Tests skip drafts, pushes and the release path; no evidence rule outside the factory | Evidence for every code pull request; tests on the release commit |
 | [2. Use it the way a person would](#2-use-it-the-way-a-person-would) | CI installs and starts the packed CLI; the desktop workflow starts the macOS, Linux and Windows apps and requires each to stop; the self-update test; factory screenshots; the published npm package installed and run after a publish; the nightly end-to-end run | End-to-end suites only nightly, after a merge; the `.deb` and the macOS `.zip` files not started | A feature map |
 | [3. The builder does not grade its own work](#3-the-builder-does-not-grade-its-own-work) | A factory reviewer on another provider; two separate sync reviews; code scanning; the Dashboard rebuilds what it shows before a merge | The review can fall back to the builder's provider; review outside the factory is a practice; labels don't record who set them | Wait for another provider on sensitive paths; an automatic review of sensitive changes as a check |
-| [4. Irreversible steps get a person or a hard block](#4-irreversible-steps-get-a-person-or-a-hard-block) | Refusals in front of every one-way step; the owner's yes, approvals and second factors; `setup-fork.sh` reports which checks are required | The owner's yes and who set a label aren't checked in code; the quarantine status blocks nothing unless required | Required checks on `harden`; a checkable record of the owner's yes |
+| [4. Irreversible steps get a person or a hard block](#4-irreversible-steps-get-a-person-or-a-hard-block) | Refusals in front of every one-way step; the owner's yes, approvals and second factors; `setup-fork.sh` reports which checks are required | The owner's yes and who set a label aren't checked in code; the quarantine status is not a required check, so it blocks nothing | "Sync quarantine" as a required check on `harden`; a checkable record of the owner's yes |
 | [5. Every correction becomes a check](#5-every-correction-becomes-a-check) | The drift guard; workflow-shape, prompt-pinning and migration tests; hook tests; regression tests; the classifier comparison in CI; the docs guard | Some standing rules are still only written instructions | More rules moved into tests |
 | [6. Code before model calls](#6-code-before-model-calls) | The quarantine, the merge and release rules, the classifier, most factory and Dashboard checks, and `sync-review.sh`'s mechanical review steps are code; model verdicts are fenced by code | The sync reviews still use model prompts to judge the change | Code first for new checks |
 
@@ -51,9 +51,10 @@ This table is the single place for the status of planned work; the sections belo
 | Verification phase 3a: the Verification page under Dashboard, by project (measures, trend, open items, accept, escapes from `regression` issues and by a person, the Dashboard's acknowledgements recorded; [The Verification page](codeharden-verification-page.md)) | 1 | 5 | done | #154 |
 | Verification phase 3b: the factory's work and process records on the page, fix-forward escapes, the waiting and per-class measures, and the page's remaining headings, with the outside tools confirmed from a list ([The Verification page](codeharden-verification-page.md)) | 1, 5 | 5 | done | #159 |
 | Faster reruns, phase 4a: the review reused when what it judged didn't change, delta reviews of new commits, the late-alert run without a review, every other check on the final head ([Verification mode](codeharden-verification-mode.md#reruns-what-a-new-run-reuses)) | 6 | 6 | done | [the design, phase 4a](codeharden-verification-design.md#9-build-plan) |
-| Faster reruns, phase 4b: local test commands (`test`, `testRelated`) on this computer and in sandboxes, flaky retries, audit reuse, the reviewer per change class, verified pull requests kept mergeable after a merge, the merge order | 6 | 6 | proposed | after 4a |
+| Faster reruns, phase 4b: local test commands (`test`, `testRelated`) on this computer and in sandboxes, flaky retries, audit reuse, the reviewer per change class, verified pull requests kept mergeable after a merge, the merge order | 6 | 6 | proposed | #206 |
 | Learning loop: every correction recorded with its cause and measured (lessons into briefs after the promotion rule, the effect measure and retirement, code-check, process-fix and `AGENTS.md` proposals filed by a person; [The learning loop](codeharden-verification-learning.md)) | 5 | 7 | done | phase 5 |
-| Required status checks on the working branch (a GitHub setting, applied by the owner) | 4 | 1 | proposed | owner |
+| Verification phase 6: lessons and code checks shared across projects | 5 | 8 | proposed | #207 |
+| Required status checks on the working branch (a GitHub setting, applied by the owner): branch protection on `harden` requires "CI result", with "Require branches to be up to date" (strict) off; "Sync quarantine" is not required | 1, 4 | 1 | done (CI result) | owner, 2026-12-10 |
 
 ## 1. Done means proven
 
@@ -69,6 +70,7 @@ Work is finished only when there is evidence that it works, and the evidence is 
 **Pull requests**
 
 - CI (`.github/workflows/ci.yml`) installs, typechecks, lints, runs `pnpm test` on pull requests into `harden` that are ready for review, builds, runs the self-update integration test and installs the packed CLI. The **CI result** job fails when the tests should have run and didn't. **Code.**
+- **CI result** is a required status check of `harden` (branch protection, set by the owner on 2026-12-10, with "Require branches to be up to date" off), so GitHub blocks a merge into `harden` until it is green, except for someone who may bypass branch protection. **GitHub setting.**
 - The software factory merges its own work only when its merge checks pass (`apps/server/src/services/factory/checks.ts`): `ci` (CI passed), `tests` (test files changed, or the reviewer says none are needed, and the reviewer finds them adequate), `test_results` (a `## Test results` section or attached test output) and `ui_evidence` (screenshots when UI files changed). **Code**, with the reviewer's verdict as input.
 - The Dashboard never offers Merge for a pull request with a failed check, checks still running or no passing check (`apps/server/src/harden/dashboard/merge-rule.ts`). **Code.**
 
@@ -90,7 +92,6 @@ Work is finished only when there is evidence that it works, and the evidence is 
 
 ### Planned
 
-- Make **CI result** a required status check of `harden`. *Proposed, not yet approved.*
 - An evidence check for every code pull request (a test-results section or attached output), not only for factory work. *Proposed, not yet approved.*
 - Run the fast test suites once on the release commit before a publish. *Proposed, not yet approved.*
 
@@ -204,14 +205,14 @@ A step that can't be taken back either waits for a person or is refused by code.
 ### Not in place
 
 - The owner's yes is given in CodeHarden and carried out with the owner's GitHub sign-in; GitHub can't tell that merge from one an agent made alone, and nothing checks who applied `sync-approved` ([What is enforced, and what is an instruction](codeharden-sync-cooldown.md#what-is-enforced-and-what-is-an-instruction)).
-- The "Sync quarantine" status blocks a merge only when it is a required status check of `harden`, and not for someone who may bypass it ([Requiring the status](codeharden-sync-cooldown.md#requiring-the-status-on-the-working-branch)).
+- The "Sync quarantine" status blocks a merge only when it is a required status check of `harden`, and not for someone who may bypass it; today only "CI result" is required ([Requiring the status](codeharden-sync-cooldown.md#requiring-the-status-on-the-working-branch)).
 - The release script runs on the owner's machine: a release commit and tag made by hand go around it, and `publish.sh` and the desktop workflow can't tell such a tag from one `release.sh` made ([Where it is enforced](codeharden-sync-cooldown.md#where-it-is-enforced)).
 - Someone with write access can create a GitHub release by hand and attach files to it; what they can't do without the owner's approval is sign with the Developer ID ([What it does not do](codeharden-desktop-release.md#what-it-does-not-do)).
 - An approval is as strong as the approver's sign-in; the release code adds a second factor for the installers, and an administrator can still change the environment ([What the release code does not do](codeharden-desktop-release.md#what-the-release-code-does-not-do)).
 
 ### Planned
 
-- Required status checks ("CI result", "Sync quarantine") through a ruleset on `harden`. *Proposed, not yet approved.*
+- Make "Sync quarantine" a required status check of `harden` too ("CI result" already is). *Proposed, not yet approved.*
 - Record the owner's yes for a sync in a form a script can check, as the waiver already is. *Proposed, not yet approved.*
 
 ## 5. Every correction becomes a check

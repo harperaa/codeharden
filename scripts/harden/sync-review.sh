@@ -31,10 +31,11 @@
 #       approved when `facts` is not clear. Those two read the pull request again after `facts`
 #       and refuse if the head or its labels changed meanwhile. That read can't rule out a push
 #       between it and the write (GitHub's label call has no head condition), so the pull
-#       request is read once more after the write: if the head moved, first-pass and approved
-#       are taken off again and refused (`unknown` when that fails: take the label off by hand),
-#       while needs-review and hold stay on the new head, said in a `moved` line. When that read
-#       fails, first-pass and approved are taken off again too and the answer is `unknown`
+#       request is read once more after the write: if the head moved, the label the call added
+#       (first-pass or approved) is taken off again and refused (`unknown` when that fails: take
+#       the label off by hand), while needs-review and hold stay on the new head, said in a
+#       `moved` line. When that read fails, the label the call added (first-pass or approved) is
+#       taken off again too and the answer is `unknown`
 #       (needs-review and hold stay on). Labels only go up:
 #       hold and needs-review take sync-approved off; sync-needs-review and sync-hold are never
 #       taken off, and sync-approved is never put next to them.
