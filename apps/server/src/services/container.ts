@@ -5,6 +5,7 @@ import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/pr
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
 import { noSandboxes, type SandboxService } from "../execution/sandboxes";
+import { hardenAllocateGate } from "../harden/allocate-gate";
 import { hardenFactoryCheckout, hardenFactoryPreviews } from "../harden/factory-preview";
 import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
@@ -17,7 +18,6 @@ import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BrowserService } from "./browser/browser-service";
 import { createDevPreview, type DevPreviewService } from "./dev-preview";
-import { ServiceError } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
@@ -266,19 +266,13 @@ export function createServices(opts: ServicesOptions): AppServices {
   const meter = new StorageMeter(opts.paths.home);
   const launcher = new SessionLauncher({
     allocated: (path) => meter.invalidate(path),
-    beforeAllocate: async () => {
-      const policy = opts.settings.get().worktrees;
-      if (!(await meter.blocked(policy))) return;
-      await worktreeCleanup.sweep();
-      await meter.refresh();
-      const reason = await meter.blocked(policy);
-      if (reason)
-        throw new ServiceError(
-          503,
-          "workspace_limit",
-          `${reason}. Open Settings → Storage & runners to free space.`,
-        );
-    },
+    // CodeHarden (#224): a start waits for the cleanup a bounded time (`harden/allocate-gate.ts`).
+    beforeAllocate: hardenAllocateGate({
+      meter,
+      sweep: () => worktreeCleanup.sweep(),
+      policy: () => opts.settings.get().worktrees,
+      log: opts.log,
+    }),
     repo: sessionRepo,
     projects,
     runner: opts.runner,

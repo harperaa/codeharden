@@ -699,6 +699,8 @@ const CALL_SITES = [
   ["apps/server/src/services/sessions/worktree-cleanup.ts", "the automatic sweep keeps the worktree of a session whose pull request is open", holds("if (hardenKeepsWorktree(session)) return false;")],
   // --- the usage report's CSV export (docs/harden/UPSTREAM-DEVIATIONS.md); apps/server/test/harden-csv-formula.test.ts runs it
   ["apps/server/src/services/usage/report.ts", "the usage CSV export writes a text cell that starts like a spreadsheet formula as text (`hardenCsvCell`, harden/csv-formula.ts)", holds('import { hardenCsvCell } from "../../harden/csv-formula";'), holds(".map((v) => csvCell(hardenCsvCell(v)))")],
+  // --- a new worktree's storage check (#224; docs/harden/UPSTREAM-DEVIATIONS.md); apps/server/test/harden-start-waits-on-cleanup.test.ts runs it
+  ["apps/server/src/services/container.ts", "a session's start waits for the storage check and the worktree cleanup at most `ALLOCATE_WAIT_MS`, then is queued with the reason (`hardenAllocateGate`, harden/allocate-gate.ts)", holds('import { hardenAllocateGate } from "../harden/allocate-gate";'), holds("beforeAllocate: hardenAllocateGate({")],
   // --- upstream 0.13's code, guarded in that sync's merge (#204; docs/harden/UPSTREAM-DEVIATIONS.md)
   ["apps/desktop/src/main/boot-page.ts", "the product's name in the desktop window's loading page (its title, its status label and its text)", productNameOnlyByConstant],
   ["apps/server/src/services/voice/hints/dictation-hints.ts", "the text scanned for dictation hints is capped per message (`capDictationHintText`, services/harden/dictation-hints-cap.ts)", holds('import { capDictationHintText } from "../../harden/dictation-hints-cap";'), holds(".map(capDictationHintText)")],
