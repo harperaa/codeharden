@@ -314,6 +314,11 @@ async function startOwnedServer(
   services.automations.start();
   services.factory.start();
   services.worktreeCleanup.start();
+  // CodeHarden (#224): sessions a restart left in `starting` are launched again, once.
+  services.storageAdmission.start();
+  void services.storageAdmission
+    .relaunchOrphans()
+    .catch((error: unknown) => log(`storage: relaunch at start failed: ${String(error)}`));
   services.unwatchedApprovals.start();
   // Also shows the images of tool calls stored while the server stopped mid-copy.
   void services.generatedImages.start();
@@ -496,6 +501,7 @@ async function startOwnedServer(
       services.factory.stop();
       await services.previews.close();
       services.worktreeCleanup.stop();
+      services.storageAdmission.stop();
       services.unwatchedApprovals.stop();
       services.generatedImages.stop();
       services.prFeedback.stop();

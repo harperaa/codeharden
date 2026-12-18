@@ -50,5 +50,12 @@ export const HardenSettings = z.object({
    * such a session in a workspace that has one, and says how to allow it.
    */
   antigravityWorkspaceConfig: z.boolean().default(false),
+  /**
+   * Whether a person set the workspace storage budget (`worktrees.budgetGiB`) in Settings (#224).
+   * Set by the server when a settings change carries the budget. Until then the budget only warns:
+   * an install that grew past the default is told, not stopped. Free disk space below the reserve
+   * still stops new worktrees either way.
+   */
+  storageBudgetSet: z.boolean().default(false),
 });
 export type HardenSettings = z.infer<typeof HardenSettings>;

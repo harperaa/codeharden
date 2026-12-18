@@ -27,6 +27,7 @@ import type {
 } from "@codeden/contracts";
 import { isActiveSession } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
+import { hardenKeepsWaiting } from "../../harden/allocate-gate";
 import { hardenPreviewAssertProvider } from "../../harden/prod-preview/instance";
 import { hardenAnswerWake, hardenTurnHeld, hardenWake } from "../../harden/sandboxes/hooks";
 import { hardenStartPlacement } from "../../harden/sandboxes/start";
@@ -347,7 +348,11 @@ export class SessionService {
         ? {
             ...s,
             status: "starting",
-            workspace: s.workspace?.waiting ? { ...s.workspace, waiting: undefined } : s.workspace,
+            // CodeHarden (#224): a storage refusal stays shown until the start is past it.
+            workspace:
+              s.workspace?.waiting && !hardenKeepsWaiting(s.workspace.waiting)
+                ? { ...s.workspace, waiting: undefined }
+                : s.workspace,
           }
         : s,
     );

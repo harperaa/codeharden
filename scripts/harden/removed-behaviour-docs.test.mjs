@@ -33,6 +33,13 @@ const REMOVED = [
     ],
   },
   {
+    id: "default-budget-refuses-starts",
+    what: "workspaces at the default 20 GiB budget queue new starts, and sizes count every hard link in full",
+    replacedBy:
+      "only a budget a person set refuses starts (the default only warns), and a hard-linked file counts once (#224; docs/workspace-lifecycle.md, `apps/server/src/harden/storage-admission.ts`)",
+    phrases: [/\bworkspaces at 20 GiB logical\b/i, /\blogical sizes include hard-linked files\b/i],
+  },
+  {
     id: "wait-after-approval",
     what: "a second 48-hour wait after `sync-approved` before the merge",
     replacedBy:

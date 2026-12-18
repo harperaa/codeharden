@@ -106,6 +106,8 @@ export const StorageRow = z.object({
   login: BoxLogin.optional(),
   bytes: z.number().nonnegative(),
   singleLinkBytes: z.number().nonnegative(),
+  /** CodeHarden (#224): false while its size is still being measured (`bytes` is then 0). */
+  sized: z.boolean().optional(),
   recovery: RecoveryPoint.optional(),
   dueAt: z.string().nullable(),
   retired: z.boolean(),
@@ -124,6 +126,12 @@ export const StorageReport = z.object({
     )
     .optional(),
   freeBytes: z.number(),
+  /**
+   * CodeHarden (#224): the workspaces' last measured total (each hard-linked file once) and when
+   * it was measured; absent before the first measurement. The report never waits for one.
+   */
+  totalBytes: z.number().nonnegative().optional(),
+  measuredAt: z.iso.datetime().optional(),
   /** Server disk used by portable Box backups. */
   backupBytes: z.number().nonnegative().optional(),
   /** Lifetime counters for currently listed Boxes belonging to this installation. */

@@ -240,6 +240,16 @@ function inbox(i: Partial<InboxItem> & Pick<InboxItem, "id" | "kind" | "title">)
 }
 
 export const inboxItems: InboxItem[] = [
+  // CodeHarden (#224): starts refused for workspace storage, as the server raises it.
+  inbox({
+    id: "inbox:harden:storage-admission",
+    kind: "storage_blocked",
+    priority: "high",
+    title: "New sessions are waiting for workspace storage",
+    body: 'Workspace storage budget reached. Raise the budget or free space in Settings → Storage & runners.\n\nWorkspaces use 68.0 GiB of a 20 GiB budget; 212.4 GiB free (reserve 10 GiB). 3 sessions are waiting and start by themselves once there is room, or at once with "Retry waiting sessions" there.',
+    createdAt: ago(2),
+    updatedAt: ago(2),
+  }),
   inbox({
     id: "cf-audit",
     kind: "conflict",
