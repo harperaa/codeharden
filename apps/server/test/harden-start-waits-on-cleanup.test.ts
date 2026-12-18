@@ -269,4 +269,39 @@ describe("a new session's start and an unrelated worktree removal (#224)", () =>
     await settle();
     expect(logged).toEqual([]);
   });
+
+  it("lists the storage page's rows without waiting for a size", async () => {
+    // A walk that never ends (millions of files): the report still comes back, sizes pending.
+    let walks = 0;
+    const meter = new StorageMeter(env.dir, () => {
+      walks++;
+      return new Promise(() => {});
+    });
+    const cleanup = new WorktreeCleanup({
+      repo: env.repo,
+      projects: { get: () => env.githubProject, list: () => [] } as never,
+      runner: runner(false),
+      store: env.store,
+      settings: () => defaultSettings(),
+      stopSession: async () => undefined,
+      inbox: env.inbox,
+      sleep: async () => undefined,
+      home: env.dir,
+      meter,
+    });
+    add({
+      id: "listed",
+      status: "stopped",
+      cwd: OLD_WORKTREE(),
+      worktreePath: OLD_WORKTREE(),
+      branch: "codeden/old",
+    });
+    const report = await cleanup.storage.report();
+    expect(report.rows.find((r) => r.sessionId === "listed")).toMatchObject({ sized: false });
+    expect(report.totalBytes).toBeUndefined();
+    // A second report (the page's refresh) queues no second walk of the same folder.
+    await cleanup.storage.report();
+    await settle();
+    expect(walks).toBe(1);
+  });
 });

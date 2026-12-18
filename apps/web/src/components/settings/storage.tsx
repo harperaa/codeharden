@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { Copy, HardDrive, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { StorageAdmissionBanner } from "@/components/harden/storage-banner";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { copyWithFeedback } from "@/lib/copy";
@@ -17,6 +18,12 @@ function bytes(n: number) {
   return n >= units ? `${(n / units).toFixed(2)} GiB` : `${Math.ceil(n / 1024 ** 2)} MiB`;
 }
 const control = "rounded-lg border bg-background text-xs px-2 h-8";
+/** "just now", "4 min ago", "2 h ago". */
+function measuredAgo(at: string) {
+  const minutes = Math.floor((Date.now() - Date.parse(at)) / 60000);
+  if (minutes < 1) return "just now";
+  return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`;
+}
 const titles = {
   pin: "Pin",
   unpin: "Unpin",
@@ -61,6 +68,11 @@ export function StorageSettings() {
   const query = useQuery({
     queryKey: ["storage"],
     queryFn: () => client.storage(),
+    // CodeHarden (#224): sizes fill in as background measurements finish.
+    refetchInterval: (q) =>
+      q.state.data && (q.state.data.rows.some((r) => r.sized === false) || !q.state.data.measuredAt)
+        ? 15_000
+        : false,
     retry: false,
     refetchOnWindowFocus: false,
   });
@@ -73,7 +85,9 @@ export function StorageSettings() {
   const [result, setResult] = useState("");
   const { data } = query;
   const all = data?.rows ?? [];
-  const total = all.reduce((n, s) => n + s.bytes, 0);
+  // CodeHarden (#224): the server's last measured total when it has one, with its age.
+  const total = data?.totalBytes ?? all.reduce((n, s) => n + s.bytes, 0);
+  const age = data?.measuredAt ? measuredAgo(data.measuredAt) : null;
   const pct = Math.round((total / (policy.budgetGiB * units)) * 100);
   const name = (s: StorageRow) => projects.find((p) => p.id === s.projectId)?.name ?? "Other";
   const group = (s: StorageRow) => `${name(s)} · ${s.backend}`;
@@ -126,13 +140,15 @@ export function StorageSettings() {
         title="Storage & runners"
         description="Releasing a workspace keeps the conversation. Resume it to restore the saved revision."
       >
+        <StorageAdmissionBanner />
         <div className="space-y-3 p-4">
           <div className="flex items-center gap-2 text-sm">
             <HardDrive size={16} />
             <strong>
-              {data ? `${bytes(total)} of ${policy.budgetGiB} GiB` : "Measuring storage…"}
+              {data ? `${bytes(total)} of ${policy.budgetGiB} GiB` : "Loading workspaces…"}
             </strong>
             <span className="ml-auto text-xs text-muted-foreground">
+              {data && (age ? `measured ${age} · ` : "measuring in the background · ")}
               {data && `${bytes(data.freeBytes)} free`}
             </span>
             <Button
@@ -158,7 +174,10 @@ export function StorageSettings() {
                   Storage is running low. Release verified folders before starting more tasks.
                 </p>
               )}
-              <p>Logical size includes shared files. Actual disk recovery can be smaller.</p>
+              <p>
+                A file shared between workspaces counts once, split between them. Releasing one
+                workspace can free less than its size.
+              </p>
               <p>
                 History {bytes(data.databaseBytes)} · Artifacts {bytes(data.artifactBytes)} · Trash{" "}
                 {bytes(data.trashBytes)} · Box backups {bytes(data.backupBytes ?? 0)}
@@ -352,7 +371,13 @@ function Workspace({
           {r.title}
         </Link>
         <span className="shrink-0 font-mono">
-          {r.state === "saved" ? "Saved" : r.backend === "local" ? bytes(r.bytes) : r.backend}
+          {r.state === "saved"
+            ? "Saved"
+            : r.backend !== "local"
+              ? r.backend
+              : r.sized === false
+                ? "Measuring…"
+                : bytes(r.bytes)}
         </span>
       </div>
       <div className="break-all text-muted-foreground">

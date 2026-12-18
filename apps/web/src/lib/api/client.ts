@@ -41,6 +41,7 @@ import type {
   RestoreFilesRequest,
   RestoreFilesResponse,
   RestoreInboxResponse,
+  RetryWaitingResult,
   ReviewSessionRequest,
   ReviewSessionResponse,
   Role,
@@ -60,6 +61,7 @@ import type {
   SpeechSummaryResponse,
   StartSessionRequestInit,
   StartSessionResponse,
+  StorageAdmission,
   StorageReport,
   SystemUsage,
   ToolOutputResponse,
@@ -250,6 +252,10 @@ export interface CodeDenClient {
    * can't be used; with `projectId`, also whether that project may use it.
    */
   storage(): Promise<StorageReport>;
+  /** CodeHarden (#224): whether new worktrees may be made, for the storage banner. */
+  storageAdmission(): Promise<StorageAdmission>;
+  /** CodeHarden (#224): start waiting queued sessions now and relaunch orphaned starts. */
+  retryWaitingSessions(): Promise<RetryWaitingResult>;
   boxAccount(input: BoxAccountRequest): Promise<BoxAccountResult>;
   workspaceAction(input: WorkspaceAction): Promise<WorkspaceResult>;
   executionBackends(query?: {

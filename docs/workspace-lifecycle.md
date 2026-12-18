@@ -10,10 +10,10 @@ CodeDen applies retention policy 2 to existing homes, including homes that previ
 | 15 idle minutes | Pause unused sandbox compute and keep its disk |
 | 30 minutes after merge or 24 hours of inactivity | Release an eligible local checkout |
 | Archive or Finish and release | Attempt immediate release. Finish keeps the conversation visible |
-| Disk below 10 GiB free or workspaces at 20 GiB logical | Sweep eligible work, queue blocked starts and recheck admission |
+| Disk below 10 GiB free, or workspaces at the storage budget you set | Sweep eligible work, queue blocked starts, raise one inbox item and recheck admission. Over the default 20 GiB budget that you never set, starts go ahead with a warning |
 | 30 days after a release | Optional retirement of a verified, generated, merged local branch |
 
-Logical sizes include hard-linked files. Deleting them may free fewer bytes. The dashboard shows disk free space, database, artifacts, trash, local task branches, checkpoint counts and a preview. Scans can lag file changes by five minutes. Pinned tasks, offline runners, open terminals or browsers, supervised processes, outstanding work, unrecognised folders, changed branches, hidden Git state and local changes require attention. An open terminal can block cleanup even if its conversation looks idle. Close it before retrying. Ignored build and dependency directories are disposable. Keep personal files outside them.
+A hard-linked file counts once across the workspaces that share it, split between them. Deleting one workspace may free fewer bytes than its size. The dashboard shows disk free space, database, artifacts, trash, local task branches, checkpoint counts and a preview. Rows show at once; sizes fill in as they are measured in the background, and the total shows when it was measured. A start never waits for a measurement: it uses the last total. Scans can lag file changes by five minutes. **Retry waiting sessions** starts sessions waiting on storage now, and launches again sessions a server restart left in "starting". Pinned tasks, offline runners, open terminals or browsers, supervised processes, outstanding work, unrecognised folders, changed branches, hidden Git state and local changes require attention. An open terminal can block cleanup even if its conversation looks idle. Close it before retrying. Ignored build and dependency directories are disposable. Keep personal files outside them.
 
 ## Recovery
 

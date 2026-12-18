@@ -19,6 +19,7 @@ import { hardenDashboardRoutes } from "../harden/dashboard/routes";
 import { hardenProdPreviewRoutes } from "../harden/prod-preview/routes";
 import { hardenSandboxRoutes } from "../harden/sandboxes/routes";
 import { hardenStoppedSandboxGuard } from "../harden/sandboxes/stopped-guard";
+import { hardenNoteBudgetSet } from "../harden/storage-admission";
 import { hardenThisComputer } from "../harden/this-computer";
 import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
@@ -166,7 +167,7 @@ export function createApi(ctx: ApiContext) {
         const before = s.settings.get().providers;
         let settings: ReturnType<typeof s.settings.update>;
         try {
-          settings = s.settings.update(patch);
+          settings = s.settings.update(hardenNoteBudgetSet(patch));
         } catch (error) {
           return c.json({ error: { code: "invalid_settings", message: String(error) } }, 400);
         }

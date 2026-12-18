@@ -2,6 +2,8 @@ import {
   BoxAccountRequest,
   BoxAccountResult,
   type ExecutionBackendsResponse,
+  RetryWaitingResult,
+  StorageAdmission,
   StorageReport,
   WorkspaceAction,
   WorkspaceResult,
@@ -17,7 +19,8 @@ import { jsonBody, queryOf } from "./validate";
  * `/api/execution`: where agent sessions can run (`docs/remote-runners.md` §5). `backends` says
  * whether each backend can be used now, with the reason and the fix when it can't; given a
  * project, also whether that project may use it. `refresh=true` checks again instead of using
- * the last result (kept 30 s).
+ * the last result (kept 30 s). CodeHarden (#224): `storage/admission` and
+ * `storage/retry-waiting` are the storage banner and its "Retry waiting sessions".
  */
 export function executionRoutes(s: AppServices) {
   return new Hono()
@@ -31,6 +34,12 @@ export function executionRoutes(s: AppServices) {
     })
     .get("/storage", async (c) =>
       c.json(StorageReport.parse(await s.worktreeCleanup.storage.report())),
+    )
+    .get("/storage/admission", async (c) =>
+      c.json(StorageAdmission.parse(await s.storageAdmission.status())),
+    )
+    .post("/storage/retry-waiting", (c) =>
+      c.json(RetryWaitingResult.parse(s.storageAdmission.retryWaiting())),
     )
     .post("/storage", jsonBody(WorkspaceAction), async (c) =>
       c.json(WorkspaceResult.parse(await s.worktreeCleanup.storage.act(c.req.valid("json")))),

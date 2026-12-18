@@ -29,6 +29,7 @@ import {
   RestoreFilesResponse,
   RestoreInboxResponse,
   RetryInboxResponse,
+  RetryWaitingResult,
   ReviewSessionResponse,
   remoteImagePath,
   type SendMessageRequestInit,
@@ -44,6 +45,7 @@ import {
   Snapshot,
   SpeechSummaryResponse,
   StartSessionResponse,
+  StorageAdmission,
   StorageReport,
   SystemUsage,
   ToolOutputResponse,
@@ -193,6 +195,9 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     updateProject: (id, patch) =>
       call("PATCH", `/projects/${enc(id)}`, patch, (v) => Project.parse(v)),
     storage: () => get("/execution/storage", (v) => StorageReport.parse(v)),
+    storageAdmission: () => get("/execution/storage/admission", (v) => StorageAdmission.parse(v)),
+    retryWaitingSessions: () =>
+      post("/execution/storage/retry-waiting", undefined, (v) => RetryWaitingResult.parse(v)),
     boxAccount: (input) => post("/execution/account", input, (v) => BoxAccountResult.parse(v)),
     workspaceAction: (input) => post("/execution/storage", input, (v) => WorkspaceResult.parse(v)),
     executionBackends: ({ projectId, refresh } = {}) => {

@@ -75,6 +75,7 @@ export * from "./harden-sandboxes-vercel";
 export * from "./harden-sandboxes-vercel-setup";
 export * from "./harden-security-hold";
 export * from "./harden-sign-in-token";
+export * from "./harden-storage-admission";
 export * from "./harden-sync-automations";
 export * from "./harden-unusual-paths";
 export * from "./harden-verification";

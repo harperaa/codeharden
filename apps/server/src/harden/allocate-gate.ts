@@ -1,41 +1,63 @@
 /**
  * The storage check before a new worktree (#224; the fork's call site is `beforeAllocate` in
- * `services/container.ts`).
+ * `services/container.ts`, through `storage-admission.ts`).
  *
  * Upstream's check ran the whole worktree cleanup inside the start when the home was short of
- * space: every due worktree removed one after another, then every worktree folder measured
- * again, with no limit on how long that takes. A new session's start waited on the removal of
- * other sessions' worktrees, so one removal that hung (a git lock, a process that would not
- * end) left every new session in `starting` with no worktree, no message and no error.
+ * space, and measured every worktree folder again, with no limit on how long that takes. A start
+ * then waited on the removal of other sessions' worktrees, and an install whose workspaces had
+ * grown past the default budget (20 GiB) refused every new worktree, retrying each minute while
+ * the session showed only "starting".
  *
- * Here the steps are upstream's (check; when short of space, clean up and check again), but a
- * start waits for them at most `ALLOCATE_WAIT_MS`. A cleanup that frees the space in time lets
- * the start go ahead, as before. Past the wait, the measuring or the cleanup carries on in the
- * background and the start ends with `workspace_limit` and the reason: a new session is then
- * queued with it and retried by the queue (`launcher.ts`, `lifecycle.ts`) once there is room,
- * instead of sitting in `starting`. Starts that arrive together share one check and one
- * cleanup. Background work catches its own failures, which go to the log.
+ * Here the steps are upstream's (check; when short, clean up and check again), with three
+ * changes:
+ * - A start waits for them at most `ALLOCATE_WAIT_MS`. Past that, the measuring or the cleanup
+ *   carries on in the background and the start ends with `workspace_limit` and the reason; a new
+ *   session is queued with it and retried by the queue (`launcher.ts`, `lifecycle.ts`).
+ * - The budget is enforced only once a person set it (`budgetEnforced`). Until then a total at
+ *   the budget is a warning (`onAdmitted(reason)`), and the start goes ahead. The free-space
+ *   reserve always applies.
+ * - Every refusal is reported (`onRefused`), and every start let through too (`onAdmitted`), so
+ *   the inbox can say what is happening and clear itself (`storage-admission.ts`).
+ * Starts that arrive together share one check and one cleanup. Background work catches its own
+ * failures, which go to the log.
  */
 import type { Settings } from "@codeden/contracts";
 import { errorMessage, ServiceError } from "../services/errors";
-import type { StorageMeter } from "../services/sessions/storage-meter";
+import { BUDGET_REACHED, type StorageMeter } from "../services/sessions/storage-meter";
 
 /** How long a start waits for the storage check before it is queued instead. */
 export const ALLOCATE_WAIT_MS = 20_000;
+
+/** The end of every refusal's message: what the person can do. */
+export const STORAGE_FIX = "Raise the budget or free space in Settings → Storage & runners.";
+
+/** Whether a session's waiting reason is a refusal of this gate. */
+export function isStorageWaiting(reason: string | undefined): boolean {
+  return !!reason?.endsWith(STORAGE_FIX);
+}
+
+/**
+ * `SessionService.startQueued`: whether a queued session's waiting reason stays on it while it
+ * starts again (a storage refusal: the session keeps saying why until it is past it, and
+ * `storage-admission.ts` clears it then).
+ */
+export function hardenKeepsWaiting(waiting: { reason: string } | undefined): boolean {
+  return isStorageWaiting(waiting?.reason);
+}
 
 export interface AllocateGateDeps {
   meter: Pick<StorageMeter, "blocked" | "refresh">;
   /** The worktree cleanup's sweep (`WorktreeCleanup.sweep`). */
   sweep: () => Promise<unknown>;
   policy: () => Settings["worktrees"];
+  /** Whether a total at the budget refuses starts (a person set the budget). Default: yes. */
+  budgetEnforced?: () => boolean;
+  /** A start was refused, with the message it ends with. */
+  onRefused?: (message: string) => void;
+  /** A start may go ahead; `warning` when the total is at a budget that isn't enforced. */
+  onAdmitted?: (warning: string | null) => void;
   waitMs?: number;
   log?: (message: string) => void;
-}
-
-const FREE_SPACE = "Open Settings → Storage & runners to free space.";
-
-function limit(message: string): ServiceError {
-  return new ServiceError(503, "workspace_limit", message);
 }
 
 /** `beforeAllocate`: resolves when a new worktree may be made, else throws `workspace_limit`. */
@@ -43,6 +65,8 @@ export function hardenAllocateGate(deps: AllocateGateDeps): () => Promise<void> 
   const waitMs = deps.waitMs ?? ALLOCATE_WAIT_MS;
   const log = (what: string, error: unknown) =>
     deps.log?.(`workspace storage ${what}: ${errorMessage(error)}`);
+  const waived = (reason: string) =>
+    reason === BUDGET_REACHED && !(deps.budgetEnforced?.() ?? true);
   let checking: Promise<string | null> | null = null;
   let freeing: Promise<void> | null = null;
 
@@ -73,10 +97,18 @@ export function hardenAllocateGate(deps: AllocateGateDeps): () => Promise<void> 
   };
 
   /** Upstream's steps: check, and when short of space clean up and check again. */
-  const admit = async (): Promise<string | null> => {
-    if (!(await check())) return null;
+  const admit = async (): Promise<{ refused: string | null; warning: string | null }> => {
+    const reason = await check();
+    if (!reason || waived(reason)) return { refused: null, warning: reason };
     await free();
-    return check();
+    const again = await check();
+    if (!again || waived(again)) return { refused: null, warning: again };
+    return { refused: again, warning: null };
+  };
+
+  const refuse = (message: string): never => {
+    deps.onRefused?.(message);
+    throw new ServiceError(503, "workspace_limit", message);
   };
 
   return async () => {
@@ -95,11 +127,12 @@ export function hardenAllocateGate(deps: AllocateGateDeps): () => Promise<void> 
       clearTimeout(timer);
     }
     if (outcome === "late")
-      throw limit(
+      return refuse(
         freeing
-          ? `Removing finished sessions' worktrees to make room is taking longer than usual; this session starts once there is room. ${FREE_SPACE}`
-          : "Checking workspace storage is taking longer than usual; this session starts once it is done.",
+          ? `Removing finished sessions' worktrees to make room is taking longer than usual; this session starts once there is room. ${STORAGE_FIX}`
+          : `Measuring workspace storage is taking longer than usual; this session starts once it is done. ${STORAGE_FIX}`,
       );
-    if (outcome) throw limit(`${outcome}. ${FREE_SPACE}`);
+    if (outcome.refused) return refuse(`${outcome.refused}. ${STORAGE_FIX}`);
+    deps.onAdmitted?.(outcome.warning);
   };
 }

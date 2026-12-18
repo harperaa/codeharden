@@ -5,8 +5,8 @@ import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/pr
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
 import { noSandboxes, type SandboxService } from "../execution/sandboxes";
-import { hardenAllocateGate } from "../harden/allocate-gate";
 import { hardenFactoryCheckout, hardenFactoryPreviews } from "../harden/factory-preview";
+import { HardenStorageAdmission } from "../harden/storage-admission";
 import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
 import { allTools } from "../mcp/tools";
@@ -210,6 +210,8 @@ export interface AppServices {
   previews: FactoryPreviews;
   /** Session archive and worktree cleanup (§9). */
   worktreeCleanup: WorktreeCleanup;
+  /** CodeHarden (#224): starts refused for storage: the inbox item, the banner, the retry. */
+  storageAdmission: HardenStorageAdmission;
   /** Denies approvals nobody is there to answer, so unattended work never waits forever. */
   unwatchedApprovals: UnwatchedApprovals;
   /** Images made with a provider's own tools: stored as artifacts and shown inline. */
@@ -266,13 +268,8 @@ export function createServices(opts: ServicesOptions): AppServices {
   const meter = new StorageMeter(opts.paths.home);
   const launcher = new SessionLauncher({
     allocated: (path) => meter.invalidate(path),
-    // CodeHarden (#224): a start waits for the cleanup a bounded time (`harden/allocate-gate.ts`).
-    beforeAllocate: hardenAllocateGate({
-      meter,
-      sweep: () => worktreeCleanup.sweep(),
-      policy: () => opts.settings.get().worktrees,
-      log: opts.log,
-    }),
+    // CodeHarden (#224): never waits on a walk, bounded cleanup (`harden/storage-admission.ts`).
+    beforeAllocate: () => storageAdmission.gate(),
     repo: sessionRepo,
     projects,
     runner: opts.runner,
@@ -448,6 +445,19 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.worktreeCleanup,
     log: opts.log,
   });
+  // CodeHarden (#224): starts refused for storage are told, bounded and recovered.
+  const storageAdmission = new HardenStorageAdmission({
+    meter,
+    sweep: () => worktreeCleanup.sweep(),
+    settings: () => opts.settings.get(),
+    repo: sessionRepo,
+    store: opts.store,
+    inbox,
+    sessions: () => sessions as SessionService,
+    launcher,
+    runner: opts.runner,
+    log: opts.log,
+  });
   const hardenPreviewSettings = () => opts.settings.get().harden;
   const previews = hardenFactoryPreviews(
     new FactoryPreviews(
@@ -592,6 +602,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     factory,
     previews,
     worktreeCleanup,
+    storageAdmission,
     unwatchedApprovals,
     generatedImages: new GeneratedImages({
       db: opts.db,
