@@ -15,6 +15,7 @@ describe("Settings.harden.decisionStyle", () => {
       factoryCheckoutFollows: false,
       antigravity: false,
       antigravityWorkspaceConfig: false,
+      storageBudgetSet: false,
     });
     expect(Settings.parse({ followups: { enabled: false } }).harden.decisionStyle).toBe("resolve");
     expect(Settings.parse({ harden: {} }).harden.decisionStyle).toBe("resolve");
