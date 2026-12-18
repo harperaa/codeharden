@@ -89,7 +89,7 @@ The **Runs on** picker at the bottom of the chat, beside the model and permissio
 
 Your personal agent settings (user memory, skills, MCP servers in your home folder) don't come along to a sandbox; the repository's own (`AGENTS.md`, `.claude/`) do.
 
-![The Runs on picker in a new session's chat: This computer, Docker and a cloud sandbox backend (here the scripted one used for testing) with its size, hourly estimate and network access, and the note that personal agent settings don't come along](images/readme/sandbox-runs-on.png)
+![The Runs on picker in a new session's chat: This computer, Docker and a cloud sandbox backend (here the scripted one used for testing), each with its size and what it still needs set up, and the note that personal agent settings don't come along](images/readme/sandbox-runs-on.png)
 
 ## Stops, wakes and cost
 

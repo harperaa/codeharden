@@ -267,7 +267,7 @@ Other guards:
 
 A dark factory adds a **scout**: a long-lived agent that finds the work itself, so you can step back.
 
-![A sample project's dark factory panel: the scout's Find improvements node, with its review areas and round, feeds issues into the same bug, feature and docs pipelines, and Run scout now sits beside Check now](images/harden/factory-dark.png)
+![A sample project's dark factory panel: the scout's Find improvements node, with its review areas and round, feeds issues into the same bug, feature and docs pipelines, with the panel's buttons and the kill switch on top](images/harden/factory-dark.png)
 
 The scout keeps a backlog of work that can start. **Review when fewer than** (`minBacklog`, default 2) counts queued work without unresolved prerequisites. A productive round can refill a low queue after two minutes, or sooner after a merge. Empty rounds back off to the **Review interval** (`discoveryIntervalMin`, default 6 hours). Existing budget, slot and open PR limits still apply.
 

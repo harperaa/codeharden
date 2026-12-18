@@ -15,6 +15,10 @@ CodeDen applies retention policy 2 to existing homes, including homes that previ
 
 A hard-linked file counts once across the workspaces that share it, split between them. Deleting one workspace may free fewer bytes than its size. The dashboard shows disk free space, database, artifacts, trash, local task branches, checkpoint counts and a preview. Rows show at once; sizes fill in as they are measured in the background, and the total shows when it was measured. A start never waits for a measurement: it uses the last total. Scans can lag file changes by five minutes. **Retry waiting sessions** starts sessions waiting on storage now, and launches again sessions a server restart left in "starting". Pinned tasks, offline runners, open terminals or browsers, supervised processes, outstanding work, unrecognised folders, changed branches, hidden Git state and local changes require attention. An open terminal can block cleanup even if its conversation looks idle. Close it before retrying. Ignored build and dependency directories are disposable. Keep personal files outside them.
 
+When starts wait for storage, a banner at the top of **Settings → Storage & runners** says why and how many sessions wait, beside **Retry waiting sessions**, and one inbox item says the same.
+
+![Settings, Storage & runners with sample figures: a banner says new sessions are waiting because the workspace storage budget is reached, with Retry waiting sessions and Set the budget, above the storage meter and its warning that storage is running low](images/harden/storage-banner.png)
+
 ## Recovery
 
 The session event log records the owning task, dependent conversations, checkout and release intent. Stopped conversations no longer hold a directory indefinitely. The server serializes transitions, checks users before removal and updates affected sessions together. The runner checks the repository, registration, branch, exact HEAD, index, files and local users before removing an owned checkout. Worktrees move to the existing Windows-safe trash where supported. CodeDen revisits pending releases after restart. A new Factory review uses a separate checkout at the candidate revision.

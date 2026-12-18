@@ -4,7 +4,7 @@ CodeDen keeps a ledger of every turn's usage across every provider, project and 
 
 Open **Usage** in the sidebar.
 
-![The usage report over 30 days, with sample figures: totals for spend, tokens, cache hit rate and cost per session, daily spend by model, and each model's share](images/readme/usage.png)
+![The usage report over 30 days, with sample figures: totals for API-equivalent cost, tokens, cache hit rate, cost per session and per merged PR, compute in sandboxes, and daily spend by model](images/readme/usage.png)
 
 ## The ledger
 

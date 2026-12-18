@@ -121,7 +121,7 @@ What happens next:
 
 Expand **Needs you**, **In progress**, **Completed** or **Coming up** above the Orchestrator chat to see pending decisions, live sessions, recent completions or scheduled runs. Select an item to open it.
 
-![The orchestrator's start screen with sample projects: suggested questions about all your projects, and the projects listed underneath](images/readme/orchestrator.png)
+![The orchestrator's start screen with sample projects: the Needs you, In progress, Completed and Coming up counts on top, suggested questions about all your projects, and the projects listed underneath](images/readme/orchestrator.png)
 
 See [Orchestration](orchestration.md).
 
