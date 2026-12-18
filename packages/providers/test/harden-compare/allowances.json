@@ -1,1 +1,218 @@
-[]
+[
+  {
+    "case": "corpus:inline-comment-text",
+    "context": "linux-plain-home",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text",
+    "context": "linux-plain-outside",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text",
+    "context": "linux-preview-home",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text",
+    "context": "linux-preview-outside",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text",
+    "context": "darwin-plain-home",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text",
+    "context": "darwin-plain-outside",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text",
+    "context": "darwin-preview-home",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text",
+    "context": "darwin-preview-outside",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text",
+    "context": "win32-plain-home",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text",
+    "context": "win32-preview-home",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text-node",
+    "context": "linux-plain-home",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text-node",
+    "context": "linux-plain-outside",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text-node",
+    "context": "linux-preview-home",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text-node",
+    "context": "linux-preview-outside",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text-node",
+    "context": "darwin-plain-home",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text-node",
+    "context": "darwin-plain-outside",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text-node",
+    "context": "darwin-preview-home",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text-node",
+    "context": "darwin-preview-outside",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text-node",
+    "context": "win32-plain-home",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:inline-comment-text-node",
+    "context": "win32-preview-home",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
+    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+  },
+  {
+    "case": "corpus:download-name-basename",
+    "context": "linux-plain-home",
+    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-basename",
+    "context": "linux-plain-outside",
+    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-basename",
+    "context": "linux-preview-home",
+    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-basename",
+    "context": "linux-preview-outside",
+    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-basename",
+    "context": "darwin-plain-home",
+    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-basename",
+    "context": "darwin-plain-outside",
+    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-basename",
+    "context": "darwin-preview-home",
+    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-basename",
+    "context": "darwin-preview-outside",
+    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-param",
+    "context": "linux-plain-home",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-param",
+    "context": "linux-plain-outside",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-param",
+    "context": "linux-preview-home",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-param",
+    "context": "linux-preview-outside",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-param",
+    "context": "darwin-plain-home",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-param",
+    "context": "darwin-plain-outside",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-param",
+    "context": "darwin-preview-home",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  },
+  {
+    "case": "corpus:download-name-param",
+    "context": "darwin-preview-outside",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
+    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+  }
+]

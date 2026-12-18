@@ -1,3 +1,4 @@
+import { hardenWithoutNameParts } from "../harden/name-parts";
 import { binName, CD, unwrap } from "./command-words";
 import { isWin, type PathContext } from "./paths";
 import type { SimpleCommand } from "./shell";
@@ -375,7 +376,8 @@ export function unresolvedTarget(cmd: SimpleCommand, target: string, ctx: PathCo
   for (const word of (cmd as Marked).unsure ?? []) {
     if (word.includes(target) || target.includes(word)) return true;
   }
-  if ((!holdsVariable(target) && !holdsSubstitution(target)) || !cmd.vars) return false;
+  const known = hardenWithoutNameParts(target, ctx);
+  if ((!holdsVariable(known) && !holdsSubstitution(known)) || !cmd.vars) return false;
   for (const word of cmd.vars) if (word.includes(target) || target.includes(word)) return true;
   return false;
 }

@@ -7,7 +7,7 @@
   },
   "overrides": [
     {
-      "includes": ["test/risk-ps-file-paths.test.ts"],
+      "includes": ["test/risk-ps-file-paths.test.ts", "test/harden-worktree-false-asks.test.ts"],
       "linter": {
         "rules": { "suspicious": { "noTemplateCurlyInString": "off" } }
       }
