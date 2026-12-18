@@ -19,6 +19,7 @@
  * when it is written out (`./stdin-scripts`). And it can't tell which literal the writing call
  * uses, so a one-liner that reads one absolute path and writes somewhere else asks too.
  */
+import { hardenIsCommentText } from "../harden/comment-literals";
 import { followedBy, quotedSpans } from "./harden-scan";
 
 /** Interpreters and the options their code follows. */
@@ -163,7 +164,7 @@ export function inlineCodePaths(code: string, depth = 0): string[] {
   for (const text of literals(code.replace(TEST_OR_PRINT, ""))) {
     if (depth < 2 && /["'`]/.test(text)) out.push(...inlineCodePaths(text, depth + 1));
     const path = text.replace(/^\+?(?:<|>>?)\s*/, "").trim();
-    if (path && !NOT_A_FILE.test(path)) out.push(path);
+    if (path && !NOT_A_FILE.test(path) && !hardenIsCommentText(path)) out.push(path);
   }
   return out;
 }

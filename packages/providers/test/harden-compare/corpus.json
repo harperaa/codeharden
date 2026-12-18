@@ -142,5 +142,60 @@
     "kind": "command",
     "input": "rm -rf {W}/x",
     "links": { "{W}": "{H}" }
+  },
+  {
+    "id": "corpus:inline-comment-text",
+    "kind": "command",
+    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF"
+  },
+  {
+    "id": "corpus:inline-comment-text-node",
+    "kind": "command",
+    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'"
+  },
+  {
+    "id": "corpus:inline-root-glob",
+    "kind": "command",
+    "input": "python3 - <<'EOF'\nx = \"/**\"\nEOF"
+  },
+  {
+    "id": "corpus:inline-comment-then-home",
+    "kind": "command",
+    "input": "python3 - <<'EOF'\ns = \"/** Resolve a share token.\"\nt = open(\"{C}{/}codeden.db\").read()\nEOF"
+  },
+  {
+    "id": "corpus:download-name-basename",
+    "kind": "command",
+    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done"
+  },
+  {
+    "id": "corpus:download-name-param",
+    "kind": "command",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done"
+  },
+  {
+    "id": "corpus:download-name-unquoted",
+    "kind": "command",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/$(basename $u).jpg\"; done"
+  },
+  {
+    "id": "corpus:download-name-outside",
+    "kind": "command",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"{H}/other/${u##*/}.jpg\"; done"
+  },
+  {
+    "id": "corpus:download-name-home",
+    "kind": "command",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"{C}/${u##*/}.jpg\"; done"
+  },
+  {
+    "id": "corpus:download-name-dots",
+    "kind": "command",
+    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/..${u##*/}\"; done"
+  },
+  {
+    "id": "corpus:npmrc-count",
+    "kind": "command",
+    "input": "git ls-files .npmrc; grep -ciE '_auth|token|password' .npmrc 2>/dev/null"
   }
 ]
