@@ -5,7 +5,8 @@ import type { VerificationRecordDb } from "./record-db";
 /** How many times one status is tried again before it is given up (a tick each). */
 export const STATUS_RETRIES = 30;
 
-type StatusState = "pending" | "success" | "failure";
+/** `error`: the head was never verified (its pull request merged or closed first). */
+type StatusState = "pending" | "success" | "failure" | "error";
 
 interface Undelivered {
   projectId: string;

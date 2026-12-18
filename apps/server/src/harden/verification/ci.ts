@@ -49,6 +49,12 @@ export interface CiInput extends HeadChecks {
   listedSource?: VerificationCiChecksSource | null;
   /** `branch_protection` only: the app id each name must come from (`VerificationCiChecks.appIds`). */
   listedAppIds?: Readonly<Record<string, number>> | null;
+  /**
+   * Listed names whose workflow is filtered by path or branch and doesn't run for this pull
+   * request (`ci-filters.ts`): one that didn't report doesn't apply, and isn't waited for. One
+   * that did report still counts like any other.
+   */
+  notApplicable?: readonly string[] | null;
   /** When the run first saw this head (ms). */
   firstSeenMs: number;
   nowMs: number;
@@ -150,12 +156,16 @@ function startedListed(i: CiInput, name: string): boolean {
 }
 
 /**
- * Listed checks with no report and no run under way on the head. A missing one decides CI's
+ * Listed checks with no report and no run under way on the head, except those whose workflow's
+ * filters keep it from running for this pull request (`notApplicable`). A missing one decides CI's
  * pending reason and its escalation (`ci_not_started` after the grace); anything else still
  * running, listed or not, may only add to the detail, never replace it.
  */
 function missingListed(i: CiInput, listed: readonly string[], failed: string[]): CiResult | null {
-  const missing = listed.filter((n) => reportOf(i, n) === "missing" && !startedListed(i, n));
+  const filtered = new Set(i.notApplicable ?? []);
+  const missing = listed.filter(
+    (n) => reportOf(i, n) === "missing" && !startedListed(i, n) && !filtered.has(n),
+  );
   if (missing.length === 0) return null;
   const also = [
     ...(failed.length > 0 ? [`failing: ${failed.join(", ")}`] : []),
@@ -208,7 +218,8 @@ export function computeCi(i: CiInput): CiResult {
         : null,
     };
   }
-  // Nothing runs and no listed check is missing (`missingListed` above): every one reported.
+  // Nothing runs and no listed check is missing (`missingListed` above): every one reported, or
+  // doesn't apply to this pull request.
   const passed = listed.filter((name) => reportOf(i, name) === "passed");
   // Every listed check reported, and every one was skipped: no CI ran (the factory's `none`).
   if (passed.length === 0) return { state: "none", failed, person: null, pendingWhy: null };

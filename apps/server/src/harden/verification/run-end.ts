@@ -9,6 +9,7 @@ import {
 import { errorMessage } from "../../services/errors";
 import { notAuthorFixable } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
+import { settleClosedPr, verifyInboxId } from "./closed-pr";
 import { causeOf, type RunCheck } from "./outcome";
 import {
   awaitingReport,
@@ -88,7 +89,7 @@ export class RunEnd {
     const { projectId, prNumber } = a.run;
     if (state === "needs_person") {
       this.ports.inbox({
-        id: `inbox:harden-verify:${projectId}:${prNumber}`,
+        id: verifyInboxId(projectId, prNumber),
         projectId,
         prNumber,
         title: `Verification of #${prNumber} needs you`,
@@ -178,6 +179,13 @@ export class RunEnd {
     if (a.ended) return;
     this.closeEarlierFix(a, [], "stopped");
     await this.finish(a, "abandoned", merged ? "merged before it was verified" : "closed", []);
+    // Its status (left pending) gets a final state, and an item an earlier run raised is resolved.
+    await settleClosedPr(
+      { ports: this.ports, db: this.db, status: this.status },
+      a.run.projectId,
+      a.run.prNumber,
+      merged,
+    );
     if (merged) await this.merged(a.run.projectId, a.run.prNumber);
   }
 

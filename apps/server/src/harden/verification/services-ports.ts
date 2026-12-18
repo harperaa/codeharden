@@ -24,6 +24,10 @@ const VERIFY_STARTER = { kind: "pm", id: "harden-verification" } as const;
 /** Commit statuses read per head at most: 100 a page (GitHub keeps 1,000 per commit and context). */
 const COMBINED_STATUS_PAGES = 10;
 
+/** Where GitHub Actions reads workflows, and how many files are read from it at most. */
+const WORKFLOWS_DIR = ".github/workflows";
+const MAX_WORKFLOW_FILES = 50;
+
 const input = (text: string) => ({ text, attachments: [], from: "factory" as const });
 
 /**
@@ -146,6 +150,11 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         body: item.body,
         pr: ctx.github.prRef(item.projectId, item.prNumber),
       }),
+    closeInbox: (id, note) => {
+      const open = ctx.inbox.find(id);
+      if (open?.status === "open") ctx.inbox.close(open, "resolved", { note });
+    },
+    inboxOpen: (id) => ctx.inbox.find(id)?.status === "open",
     tellPm: async (projectId, text, sessionId) => {
       const pm = pmRecipient(
         sessionId ? s.sessionRepo.find(sessionId)?.session : undefined,
@@ -217,6 +226,37 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       },
       evidence: (projectId, number) => ctx.github.evidence(projectId, number, null),
       headChecks,
+      workflowFiles: async (projectId, ref) => {
+        const { owner, repo: name } = repo(projectId);
+        return run(async (o) => {
+          const { data: listing } = await o.rest.repos.getContent({
+            owner,
+            repo: name,
+            path: WORKFLOWS_DIR,
+            ref,
+          });
+          if (!Array.isArray(listing)) throw new Error(`${WORKFLOWS_DIR} isn't a folder`);
+          const files = listing.filter((f) => /\.ya?ml$/.test(f.name));
+          // Never a partial set: a file not read might be the one that reports a listed check.
+          if (files.some((f) => f.type !== "file") || files.length > MAX_WORKFLOW_FILES) {
+            throw new Error(`${WORKFLOWS_DIR} can't be read whole`);
+          }
+          return Promise.all(
+            files.map(async (f) => {
+              const { data } = await o.rest.repos.getContent({
+                owner,
+                repo: name,
+                path: f.path,
+                ref,
+              });
+              if (Array.isArray(data) || !("content" in data) || data.encoding !== "base64") {
+                throw new Error(`${f.path} can't be read`);
+              }
+              return { path: f.path, text: Buffer.from(data.content, "base64").toString("utf8") };
+            }),
+          );
+        });
+      },
       workflowRuns: async (projectId, sha) => {
         const { owner, repo: name } = repo(projectId);
         const runs = await run((o) =>

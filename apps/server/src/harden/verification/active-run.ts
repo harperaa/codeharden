@@ -8,6 +8,7 @@ import type {
   VerificationProjectSettings,
   VerificationReuse,
 } from "@codeden/contracts";
+import type { WorkflowFile } from "./ci-filters";
 import type { CiRerunAsked } from "./ci-rerun";
 import { type LocalTestsState, newLocalTestsState } from "./local-tests";
 import type { VerifyPr } from "./ports";
@@ -92,6 +93,11 @@ export interface ActiveRun {
    * until it asks. After a restart GitHub's attempt numbers say whether one happened.
    */
   ciRerun: CiRerunAsked | null;
+  /**
+   * The workflow files at the head and at the base branch, read for the CI checks' path and
+   * branch filters (`ci-applicable.ts`) against `base`; null until read.
+   */
+  ciWorkflows: { base: string; refs: WorkflowFile[][] } | null;
   /** When a failure was first seen while the review was still running. */
   failSinceMs: number | null;
   /** Port failures in a row; three end the run `error`. */
@@ -144,6 +150,7 @@ export function newActive(
     local: newLocalTestsState(),
     recorded: new Map(),
     ciRerun: null,
+    ciWorkflows: null,
     failSinceMs: null,
     errors: 0,
     outsideUnread: [],

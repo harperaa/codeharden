@@ -13,6 +13,7 @@ import type {
 import type { Commenter, FactoryPr, PrEvidence } from "../../services/factory/github-port";
 import type { DependencyBlob } from "./audit-head";
 import type { HeadChecks } from "./ci";
+import type { WorkflowFile } from "./ci-filters";
 import type { RequiredCheck } from "./ci-list";
 import type { HeadWorkflowRun } from "./ci-rerun";
 import type { IntakeSource } from "./intake";
@@ -63,6 +64,12 @@ export interface VerificationGithub {
   evidence(projectId: string, number: number): Promise<PrEvidence>;
   headChecks(projectId: string, sha: string): Promise<HeadChecks>;
   /**
+   * Every workflow file (`.github/workflows/*.yml`, `*.yaml`) at a ref, as text, for the CI
+   * checks' path and branch filters (`ci-filters.ts`). Throws when GitHub couldn't list or read
+   * them all. Absent: no filter is read, and every listed check stays required.
+   */
+  workflowFiles?(projectId: string, ref: string): Promise<WorkflowFile[]>;
+  /**
    * GitHub Actions workflow runs on the head, with their attempt (phase 4b, `ci-rerun.ts`).
    * Absent: CI's failures are never re-run.
    */
@@ -73,7 +80,7 @@ export interface VerificationGithub {
   postStatus(
     projectId: string,
     sha: string,
-    state: "pending" | "success" | "failure",
+    state: "pending" | "success" | "failure" | "error",
     description: string,
   ): Promise<void>;
   /** Check runs on the heads of the most recently merged pull requests (`ciChecks`' fill). */
@@ -328,6 +335,10 @@ export interface VerificationPorts {
     body: string;
     prNumber: number;
   }): void;
+  /** Resolve an open inbox item (nothing when it isn't open or doesn't exist). */
+  closeInbox(id: string, note: string): void;
+  /** Whether an inbox item is open now. Absent: the sweep of closed pull requests doesn't run. */
+  inboxOpen?(id: string): boolean;
   /**
    * One message to the project's PM session (queued while it is in a turn). Resolves `true` once
    * it was handed to a session, `false` when there is none to tell (nothing was sent): a caller
