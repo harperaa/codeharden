@@ -147,6 +147,13 @@ const REMOVED = [
       /\bthe first parts of phase 4b\b/i,
     ],
   },
+  {
+    id: "verification-path-filtered-always-required",
+    what: "a listed CI check its workflow's path filter kept from starting always counting as not started",
+    replacedBy:
+      "a listed check whose workflow's path or branch filter doesn't match the pull request doesn't apply; one whose filter matches, or can't be read, still counts as not started (docs/codeharden-verification-mode.md, \"What one run does\"; issue #227)",
+    phrases: [/\bnever as not required\b/i, /\bpath filter kept from starting\b/i],
+  },
 ];
 
 /**

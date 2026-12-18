@@ -4,6 +4,7 @@ import { evaluateChecks } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { AuditStep } from "./audit-reuse";
 import { computeCi } from "./ci";
+import { ciNotApplicable } from "./ci-applicable";
 import { flakyNote } from "./ci-rerun";
 import { ciWithRerun } from "./ci-rerun-step";
 import { LocalTests } from "./local-tests";
@@ -141,11 +142,15 @@ export class RunDriver {
     this.localTests.kick(a);
 
     const head = await gh.headChecks(run.projectId, run.headSha);
+    // A listed check whose workflow's path or branch filter keeps it off this pull request.
+    const notApplicable = await ciNotApplicable(this.ports, a, head);
+    if (a.ended) return;
     const computed = computeCi({
       ...head,
       listed: a.settings.ciChecks?.names ?? null,
       listedSource: a.settings.ciChecks?.source ?? null,
       listedAppIds: a.settings.ciChecks?.appIds ?? null,
+      notApplicable,
       firstSeenMs: a.firstSeenMs,
       nowMs,
       graceMs: this.ports.ciGraceMs,

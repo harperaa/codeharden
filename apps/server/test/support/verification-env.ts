@@ -102,6 +102,12 @@ export function createVerificationEnv() {
     messages: [] as Array<{ sessionId: string; text: string }>,
     stopped: [] as string[],
     inbox: [] as Array<{ id: string; title: string; body: string }>,
+    /** Inbox items resolved, in order, with the note. */
+    closedInbox: [] as Array<{ id: string; note: string }>,
+    /** Workflow files by ref (a head sha or a branch); a ref not listed: GitHub can't read it. */
+    workflows: new Map<string, Array<{ path: string; text: string }>>(),
+    /** GitHub's count of the pull request's changed files; null: the list's length. */
+    changedFiles: null as number | null,
     pm: [] as Array<{ text: string; sessionId?: string }>,
     busy: new Set<string>(),
     place: new Map<string, "sandbox" | "local" | "unknown">(),
@@ -253,6 +259,14 @@ export function createVerificationEnv() {
     inbox: (item) => {
       state.inbox.push(item);
     },
+    closeInbox: (id, note) => {
+      if (ports.inboxOpen?.(id)) state.closedInbox.push({ id, note });
+    },
+    // Open: raised after it was last resolved.
+    inboxOpen: (id) => {
+      const raised = state.inbox.filter((i) => i.id === id).length;
+      return raised > state.closedInbox.filter((i) => i.id === id).length;
+    },
     tellPm: async (_projectId, text, sessionId) => {
       state.pmCalls += 1;
       if (state.pmHold) await state.pmHold;
@@ -303,11 +317,17 @@ export function createVerificationEnv() {
           additions: 10,
           deletions: 2,
           files: state.pr.files,
+          changedFiles: state.changedFiles ?? state.pr.files.length,
           addedFiles: [],
         };
       },
       evidence: async () => ({ screenshots: false, testOutput: false }),
       headChecks: async (_p, sha) => state.checks.get(sha) ?? passing(),
+      workflowFiles: async (_p, ref) => {
+        const files = state.workflows.get(ref);
+        if (!files) throw new Error(`no workflows at ${ref}`);
+        return structuredClone(files);
+      },
       workflowRuns: async (_p, sha) => [...(state.workflowRuns.get(sha) ?? [])],
       // As GitHub does: the run's attempt goes up and it is queued again.
       rerunFailedJobs: async (_p, id) => {

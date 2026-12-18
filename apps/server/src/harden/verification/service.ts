@@ -13,6 +13,7 @@ import { conflict, errorMessage, notFound } from "../../services/errors";
 import { type ActiveRun, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { Admission } from "./admission";
 import { afterRunPass, owedListing, reportLate } from "./alert-run";
+import { settleClosedPr, sweepClosedPrs } from "./closed-pr";
 import { RunDriver } from "./driver";
 import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
 import { fixForwardCandidates } from "./fix-forward";
@@ -80,6 +81,8 @@ export class VerificationService {
   private regressing = false;
   /** Merges read for fix-forward candidates (`projectId#number`). */
   private readonly fixForwardLooked = new Set<string>();
+  /** Projects whose merged and closed pull requests were settled since the start (`sweepClosed`). */
+  private readonly swept = new Set<string>();
   /** The reset in flight (`startNew`), shared by every request made while it runs. */
   private resetting: Promise<VerificationStartNewResult> | null = null;
   /** Bumped by each new record: a write begun before it is dropped. */
@@ -270,6 +273,7 @@ export class VerificationService {
    */
   async tick(): Promise<void> {
     await this.status.retry();
+    await this.sweepClosed();
     await Promise.all([...this.active.values()].map((a) => this.driver.step(a)));
     if (this.resetting === null) await this.keeper.tick();
     // The merge order's files: each verified head's, read once (phase 4b).
@@ -298,6 +302,23 @@ export class VerificationService {
         );
       }
       await this.reportClosed(project.id, new Set(open.map((p) => p.number)));
+    }
+  }
+
+  private closedCtx() {
+    return { ports: this.ports, db: this.db, status: this.status };
+  }
+
+  /**
+   * Once per project after a start: the items of pull requests that merged or closed while no
+   * run was going (before this version, or while the app was stopped) are resolved, and their
+   * statuses finished (`closed-pr.ts`). A project whose reads didn't all answer is tried again.
+   */
+  private async sweepClosed(): Promise<void> {
+    if (this.db.status().state !== "ok") return;
+    for (const project of this.ports.projects()) {
+      if (this.swept.has(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
+      if (await sweepClosedPrs(this.closedCtx(), project.id)) this.swept.add(project.id);
     }
   }
 
@@ -379,6 +400,14 @@ export class VerificationService {
     );
     if (type === "pr.merged" || type === "pr.closed") {
       for (const a of running) void this.driver.step(a);
+      // No run going: its item is resolved and the status its last run left pending is finished
+      // here (a running one does it as it ends, `RunEnd.closed`).
+      if (running.length === 0 && this.db.status().state === "ok") {
+        void settleClosedPr(this.closedCtx(), pr.projectId, pr.number, type === "pr.merged").catch(
+          (error: unknown) =>
+            this.ports.log(`verification: #${pr.number}: settle: ${errorMessage(error)}`),
+        );
+      }
     }
     if (type === "pr.merged") {
       // Phase 4b: the project's verified pull requests are read again; one that now conflicts is
