@@ -45,6 +45,7 @@ import {
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
 import { remoteEnv } from "../../execution/limits";
+import { resolveReviewBase } from "../../harden/review-base";
 import type { SettingsStore } from "../../settings-store";
 import { badRequest, conflict, errorMessage, notFound } from "../errors";
 import type { Exec } from "../exec";
@@ -202,6 +203,13 @@ export class FactoryService {
           log: deps.log,
         }),
         disabled: () => deps.settings.get().providers.disabled,
+        // CodeHarden (#230): fetched into the repository the reviewer's worktree uses.
+        reviewBase: (projectId, { cwd, ...req }) =>
+          resolveReviewBase(
+            deps.exec,
+            { ...req, cwd: cwd ?? deps.projects.get(projectId).path },
+            (message) => deps.log?.(`factory: ${message}`),
+          ),
         log: deps.log,
       }),
       projects: deps.projects,

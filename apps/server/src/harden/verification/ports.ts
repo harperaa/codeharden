@@ -317,6 +317,16 @@ export interface VerificationPorts {
    */
   dependencyBlobs(projectId: string, sha: string): Promise<DependencyBlob[] | null>;
   /**
+   * Before a reviewer's brief (#230): fetch the base branch and the head into the project's
+   * repository on this computer and name the exact commits to diff (`harden/review-base.ts`).
+   * Null when they can't be had (the brief then names the branch); a failed fetch is logged and
+   * never blocks the review. Absent: briefs name the branch.
+   */
+  reviewBase?(
+    projectId: string,
+    pr: { baseBranch: string; headBranch: string | null; headSha: string },
+  ): Promise<import("../review-base").ReviewBase | null>;
+  /**
    * One local test job (phase 4b) on exactly `spec.headSha`, in a checkout of its own: on this
    * computer when `spec.sessionId` is null, otherwise through that session's own runner in its
    * sandbox (`harden.verify.*`). The command is the stored, confirmed one. `gone` when the

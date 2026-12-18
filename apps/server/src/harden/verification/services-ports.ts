@@ -8,6 +8,7 @@ import { githubCloneUrl } from "../../services/git-broker";
 import type { RunnerPort } from "../../services/runner-port";
 import { sessionWorkdir } from "../../services/sessions/workdir";
 import { syncRuleStatus } from "../dashboard/services-deps";
+import { resolveReviewBase } from "../review-base";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { auditHead, dependencyBlobs } from "./audit-head";
@@ -99,6 +100,18 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       ),
     dependencyBlobs: (projectId, sha) =>
       dependencyBlobs(ctx.exec, s.projects.get(projectId).path, sha),
+    // Fetched into the project's own repository, which the reviewer's worktree shares (#230).
+    reviewBase: (projectId, pr) =>
+      resolveReviewBase(
+        ctx.exec,
+        {
+          cwd: s.projects.get(projectId).path,
+          baseBranch: pr.baseBranch,
+          headBranch: pr.headBranch,
+          head: pr.headSha,
+        },
+        (message) => console.warn(`[codeharden] verification: ${message}`),
+      ),
     localTests: async (spec, signal) => {
       if (spec.sessionId === null) {
         // This computer: a detached checkout of the head in the project's repository.
