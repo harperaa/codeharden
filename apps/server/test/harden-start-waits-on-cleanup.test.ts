@@ -7,6 +7,7 @@ import {
 } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ALLOCATE_WAIT_MS, hardenAllocateGate } from "../src/harden/allocate-gate";
+import { hardenRelaunchInput } from "../src/harden/first-input";
 import { McpTokenStore } from "../src/mcp/tokens";
 import type { RunnerPort } from "../src/services/runner-port";
 import { type LauncherDeps, SessionLauncher } from "../src/services/sessions/launcher";
@@ -183,6 +184,8 @@ describe("a new session's start and an unrelated worktree removal (#224)", () =>
     // The cleanup reached the unrelated removal, which hangs.
     expect(removalAsked()).toBe(true);
     expect(env.repo.get(id).status).toBe("starting");
+    // A server that restarted now would launch it again with its first message.
+    expect(hardenRelaunchInput(env.repo, id)).toEqual({ text: "hello", attachments: [] });
     await vi.advanceTimersByTimeAsync(ALLOCATE_WAIT_MS);
     await launched;
     // The start is not left in `starting` with nothing to show: it is queued and says why.
@@ -215,9 +218,13 @@ describe("a new session's start and an unrelated worktree removal (#224)", () =>
   });
 
   it("prepares the worktree at once when the home has room, without any cleanup", async () => {
-    const { id } = await startBesideRemoval({ short: false });
+    const { id, launched } = await startBesideRemoval({ short: false });
+    await launched;
     expect(prepared(id)).toBe(true);
     expect(removalAsked()).toBe(false);
+    // The runner took the first message: it is never handed over again.
+    expect(commands).toContain(`session.start ${id}`);
+    expect(hardenRelaunchInput(env.repo, id)).toBeUndefined();
   });
 
   it("runs one cleanup for starts that arrive together, and logs one that fails", async () => {

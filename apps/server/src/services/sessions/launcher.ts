@@ -14,6 +14,7 @@ import {
 import { remoteEnv } from "../../execution/limits";
 import type { SandboxService } from "../../execution/sandboxes";
 import { hardenProviderGate, hardenSessionOptions } from "../../harden/agent-clis";
+import { hardenFirstInputDelivered, hardenKeepFirstInput } from "../../harden/first-input";
 import { hardenSignInDelivered } from "../../harden/sandboxes/sign-in-delivered";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
@@ -187,6 +188,7 @@ export class SessionLauncher {
    */
   private async start(sessionId: string, opts: LaunchOptions): Promise<void> {
     this.keepWorkspaceStart(sessionId, opts);
+    hardenKeepFirstInput(this.deps.repo, sessionId, opts.input);
     const session = this.deps.repo.get(sessionId);
     const project = session.projectId ? this.deps.projects.get(session.projectId) : null;
     const sandboxes = this.deps.sandboxes;
@@ -299,6 +301,7 @@ export class SessionLauncher {
       runnerEnv,
     );
     if (brief) this.briefDelivered(sessionId);
+    hardenFirstInputDelivered(repo, sessionId);
     repo.update(sessionId, (s) => ({
       ...s,
       resumeToken: s.resumeToken ?? result.resumeToken,

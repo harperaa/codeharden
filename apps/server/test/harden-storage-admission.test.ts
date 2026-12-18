@@ -6,8 +6,9 @@ import {
   type Session,
   type Settings,
 } from "@codeden/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STORAGE_FIX } from "../src/harden/allocate-gate";
+import { hardenKeepFirstInput, hardenRelaunchInput } from "../src/harden/first-input";
 import { HardenStorageAdmission, hardenNoteBudgetSet } from "../src/harden/storage-admission";
 import { GiB, StorageMeter } from "../src/services/sessions/storage-meter";
 import { createGithubEnv, type GithubEnv } from "./support/github-env";
@@ -70,6 +71,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await env.close();
 });
 
@@ -154,5 +156,26 @@ describe("Retry waiting sessions (#224)", () => {
     expect(started).toEqual([orphan.id]);
     // Now in `starting` with a start recorded by the queue: not relaunched twice.
     await expect(admission.relaunchOrphans()).resolves.toBe(0);
+  });
+
+  it("gives an orphan its first message, unless a turn already had it", async () => {
+    settings = withBudget(false);
+    const { admission } = make();
+    const brief = { text: "Fix the flaky checkout test", attachments: [] };
+    // Both restarted in the middle of a first start that was never refused: only the start kept
+    // the message (`first-input.ts`), no `pending`.
+    const fresh = env.addSession({ status: "starting" });
+    const answered = env.addSession({ status: "starting" });
+    for (const s of [fresh, answered]) hardenKeepFirstInput(env.repo, s.id, brief);
+    // The runner took the second one's message, and its turn began, before the restart.
+    vi.spyOn(env.repo, "turnCount").mockImplementation((id) => (id === answered.id ? 1 : 0));
+
+    await expect(admission.relaunchOrphans()).resolves.toBe(2);
+    const pending = (id: string) => env.repo.find(id)?.startMeta?.pending;
+    expect(pending(fresh.id)?.input).toEqual(brief);
+    expect(pending(answered.id)).toMatchObject({ workspace: { mode: "worktree" } });
+    expect(pending(answered.id)?.input).toBeUndefined();
+    // Dropped for good: a later relaunch doesn't bring it back.
+    expect(hardenRelaunchInput(env.repo, answered.id)).toBeUndefined();
   });
 });

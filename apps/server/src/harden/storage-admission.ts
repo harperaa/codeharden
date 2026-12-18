@@ -32,6 +32,7 @@ import type { SessionRepo } from "../services/sessions/repo";
 import type { SessionService } from "../services/sessions/session-service";
 import { free, GiB, type StorageMeter } from "../services/sessions/storage-meter";
 import { hardenAllocateGate, isStorageWaiting } from "./allocate-gate";
+import { hardenRelaunchInput } from "./first-input";
 
 export interface StorageAdmissionDeps {
   meter: StorageMeter;
@@ -192,10 +193,12 @@ export class HardenStorageAdmission {
     if (sessions.launching.has(session.id) || repo.get(session.id).status !== "starting")
       return false;
     const meta = repo.find(session.id)?.startMeta;
+    // Its first message, unless a turn already had it (`first-input.ts`).
+    const input = hardenRelaunchInput(repo, session.id);
     const fork = !session.worktreePath ? meta?.forkStart : null;
     if (fork) {
       const run = launcher
-        .launch(session.id, { workspace: fork.workspace, fork: fork.fork })
+        .launch(session.id, { workspace: fork.workspace, fork: fork.fork, input })
         .finally(() => sessions.launching.delete(session.id));
       sessions.launching.set(session.id, run);
       return true;
@@ -215,7 +218,7 @@ export class HardenStorageAdmission {
         forced: null,
         queuedBehind: [],
       }),
-      pending: { workspace, ...(meta?.pending?.input ? { input: meta.pending.input } : {}) },
+      pending: { workspace, ...(input ? { input } : {}) },
     }));
     // Through the queue's own start, which records it as in flight.
     repo.update(session.id, (s) => (s.status === "starting" ? { ...s, status: "queued" } : s));
