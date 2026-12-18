@@ -1,4 +1,5 @@
 import { errorMessage } from "../../services/errors";
+import type { ReviewBase } from "../review-base";
 import type { ActiveRun } from "./active-run";
 import { withReviewerLessons } from "./brief-lessons";
 import type { PrRead, VerificationPorts } from "./ports";
@@ -13,6 +14,29 @@ import { reviewerForClass, startEffort } from "./review-class";
 
 /** How long an outside reviewer may take to be ready in its sandbox before a person reviews. */
 export const OUTSIDE_READY_MINUTES = 30;
+
+/**
+ * The run's base and head, fetched into the project's repository, as exact commits (#230). Never
+ * throws and never blocks the review: anything that fails is logged, and null keeps the brief's
+ * branch wording.
+ */
+async function reviewBaseFor(
+  ports: VerificationPorts,
+  a: ActiveRun,
+  headBranch: string | null,
+): Promise<ReviewBase | null> {
+  if (!ports.reviewBase) return null;
+  return ports
+    .reviewBase(a.run.projectId, {
+      baseBranch: a.baseBranch,
+      headBranch,
+      headSha: a.run.headSha,
+    })
+    .catch((error: unknown) => {
+      ports.log(`verification: review base of #${a.run.prNumber}: ${errorMessage(error)}`);
+      return null;
+    });
+}
 
 /** Session statuses that never become ready again. */
 const ENDED = new Set(["completed", "failed", "stopped"]);
@@ -59,17 +83,26 @@ export async function startReviewer(
   }
   const pr = a.pr as NonNullable<ActiveRun["pr"]>;
   const facts = { ...pr, number: a.run.prNumber, headSha: a.run.headSha, baseBranch: a.baseBranch };
+  // The exact commits to diff, fetched fresh before the start (#230); an outside reviewer's are
+  // resolved when its brief is sent.
+  const base = outside ? null : await reviewBaseFor(ports, a, pr.headBranch);
+  // The run ended while the fetch ran: nothing to start.
+  if (a.ended) return;
   // A delta review (phase 4) only for a project's own pull request: an outside one is always whole.
   const plan = a.review?.plan;
   const brief = outside
     ? null
     : plan?.kind === "delta"
-      ? deltaReviewerBrief(facts, {
-          headSha: plan.from.headSha,
-          verdict: plan.from.verdict,
-          findings: a.review?.earlier ?? [],
-        })
-      : reviewerBrief(facts);
+      ? deltaReviewerBrief(
+          facts,
+          {
+            headSha: plan.from.headSha,
+            verdict: plan.from.verdict,
+            findings: a.review?.earlier ?? [],
+          },
+          base,
+        )
+      : reviewerBrief(facts, base);
   const id = await sessions.start({
     projectId: a.run.projectId,
     kind: "review",
@@ -175,13 +208,19 @@ export async function briefOutsideReviewer(
       `The reviewer's checkout is at ${tip.slice(0, 7)}, not the head ${a.run.headSha.slice(0, 7)}, so it was stopped: a person reviews it`,
     );
   }
+  // A fork's head branch isn't one of the base repository's: its head is fetched by its id.
+  const base = await reviewBaseFor(ports, a, r.fork ? null : (a.pr?.headBranch ?? null));
+  if (a.ended || a.reviewer !== r) return;
   await sessions.message(
     r.sessionId,
-    outsideReviewerBrief({
-      number: a.run.prNumber,
-      title: a.pr?.title ?? "",
-      baseBranch: a.baseBranch,
-    }),
+    outsideReviewerBrief(
+      {
+        number: a.run.prNumber,
+        title: a.pr?.title ?? "",
+        baseBranch: a.baseBranch,
+      },
+      base,
+    ),
   );
   r.briefSent = true;
 }
