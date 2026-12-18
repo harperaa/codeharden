@@ -12,6 +12,8 @@ At the very top, **The six rules** shows a card for each rule of [How CodeHarden
 
 Below it, **7d · 30d · 90d** picks the window. Every figure says in its tooltip what it counts and over which window.
 
+![The Verification page with sample projects: the six rules as cards on top, the 7, 30 and 90 day windows, All projects with its figures and trends, Shared with a lesson offered for all projects and a global lesson per project, and a line per project with its mode and runs](images/harden/verification-page.png)
+
 ## What it shows
 
 **All projects** comes first: the headline figures over every project, the trend, and **Shared** (phase 6, [The learning loop](codeharden-verification-learning.md#across-projects-phase-6)): lessons offered for all projects with **Use in all projects…** (you read and may edit the text, then **Confirm**), each global lesson with where it is in briefs, retired or not carried now and what it did there, with **Retire** / **Restore** per project and **Withdraw**, and each shared check with "adopted by N projects, improved in M". Shared shows only when there is something in it.

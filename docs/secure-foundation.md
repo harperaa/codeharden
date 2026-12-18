@@ -10,7 +10,7 @@ The new project starts with **automatic work off**: apart from the setup session
 
 There is one form. With the defaults it takes two clicks: the option in the add-project dialog, then **Go** once you have typed a name.
 
-![The Secure Foundation form: project name, the admin email suggested from a sample git identity, Secrets with Doppler chosen, App shell with All modules chosen, Advanced folded with Deploy off, the template's commit, what pressing Go does, and Cancel, Verify Settings and Go](images/harden/secure-foundation.png)
+![The Secure Foundation form: project name, the admin email suggested from a sample git identity, Secrets with Doppler chosen, App shell with All modules chosen, Advanced folded with Deploy off, what pressing Go does, and Cancel, Verify Settings and Go](images/harden/secure-foundation.png)
 
 | Field | What it is |
 |---|---|
