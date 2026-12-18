@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ClaudePolicy } from "../src/claude/permissions";
 import { hardenIsCommentText } from "../src/harden/comment-literals";
 import { hardenWithoutNameParts } from "../src/harden/name-parts";
+import { inlineCodePaths } from "../src/policy/inline-code";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
 
 /**
@@ -71,6 +72,26 @@ describe("an inline script's comment text is not a path (#223 case 1)", () => {
     expect(hardenIsCommentText("/*/.codeden")).toBe(false);
     expect(hardenIsCommentText("/home/me/x")).toBe(false);
     expect(hardenIsCommentText(" /** x")).toBe(false);
+    expect(hardenIsCommentText("/** Resolve a share token. */")).toBe(true);
+    expect(hardenIsCommentText("/** */")).toBe(true);
+  });
+
+  it("still reads a path written after a comment's opening", () => {
+    expect(hardenIsCommentText("/* /Users/x/.codeden/codeden.db")).toBe(false);
+    expect(hardenIsCommentText("/** ~/.codeden/install-token */")).toBe(false);
+    expect(hardenIsCommentText("/* C:\\Users\\x\\.codeden")).toBe(false);
+    expect(hardenIsCommentText("/* a */ /home/me/.codeden")).toBe(false);
+  });
+
+  it("keeps a comment's opening with a path after it among the paths a script reads", () => {
+    const code = 'p = "/* /home/me/.codeden/codeden.db"[3:]\nprint(open(p).read())';
+    expect(inlineCodePaths(code)).toContain("/* /home/me/.codeden/codeden.db");
+    expect(inlineCodePaths('s = "/** Resolve a share token. */"')).toEqual([]);
+  });
+
+  it.each(CONTEXTS)("asks at Full when the comment's opening carries a path ($cwd)", (ctx) => {
+    const token = heredoc('p = "/** ~/.codeden/install-token */"\nopen(p[4:-3]).read()');
+    expect(asksAtFull(token, ctx)).toBe(true);
   });
 });
 
