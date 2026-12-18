@@ -1,5 +1,15 @@
 # CodeHarden releases
 
+## 2026.1218.0858 — 2026-12-18 08:58
+
+### codeharden
+- fix(server): reviewers compare exact commits, fetched before they start (#231)
+- fix(providers): stop asking about comment text and one-name file targets in the worktree (#228)
+- fix(server): verification skips CI checks a path filter keeps off the PR, and settles merged PRs (#229)
+- fix(server): never make a start wait for a storage walk, and tell when starts wait (#224) (#226)
+- fix(web): don't clear the desktop badge before the snapshot has loaded (#222)
+- fix(deps): override ws and semver to patched versions (#221)
+
 ## 2026.1217.1755 — 2026-12-17 17:55
 
 ### upstream (leonvanzyl/codeden)
