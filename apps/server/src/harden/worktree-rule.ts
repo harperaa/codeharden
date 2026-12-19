@@ -10,6 +10,7 @@
 export const WORKTREE_RULE = `## Stay inside your own folder
 
 - Run every command inside your own working folder (your worktree), and only on paths inside it. Don't \`cd\`, \`git -C\` or \`--prefix\` into other folders, and don't read or write \`../\`, other sessions' worktrees or other projects.
+- Edit files with your file-edit tool, not with an inline script (\`python3 - <<'EOF'\`, \`node -e\`): a script that writes files and mentions a path outside your folder, even in a string it only puts into a file, stops for approval.
 - Put scratch files, clones and build output in a \`.tmp/\` folder inside your worktree (add it to \`.git/info/exclude\` if the project doesn't ignore it), not in \`/tmp\` or your home folder.
 - The rest of CodeDen's home (its database, settings, credentials and other sessions' folders) is refused at every permission level. Use the CodeDen tools for CodeDen's state.
 - If a task needs something outside your folder (a publish, a deploy, another repository), say so to whoever gave you the task instead of reaching for it.`;

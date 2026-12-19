@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ClaudePolicy } from "../src/claude/permissions";
-import type { RiskContext } from "../src/policy/risk";
+import { classifyCommand, type RiskContext } from "../src/policy/risk";
 
 /**
  * #235: what a session may do outside its own worktree, at Auto and at Full. Only CodeDen's home
@@ -110,4 +110,73 @@ describe("outside the worktree, only CodeDen's home is refused (#235)", () => {
       expect(verdict("full", command)).toBe(full);
     });
   }
+});
+
+/**
+ * Inline interpreter scripts that edit files in the worktree but name an outside path in a string
+ * literal. The script can't be read for where it writes, so the literal keeps asking on purpose,
+ * at Auto and at Full; the reason says it is a path the script mentions. Edits belong in the
+ * file-edit tool, which the session instructions say (`apps/server/src/harden/worktree-rule.ts`).
+ */
+describe("inline scripts that mention an outside path keep asking (#235)", () => {
+  const deployEdit = [
+    "python3 -I - <<'EOF'",
+    "from pathlib import Path",
+    'p = Path("deploy/restart.sh")',
+    'old = "/opt/app/dashboard/trigger/restart"',
+    'new = "/opt/app/dashboard/trigger/reload"',
+    "p.write_text(p.read_text().replace(old, new))",
+    "EOF",
+  ].join("\n");
+  const goTestEdit = [
+    "python3 - <<'EOF'",
+    'p = "internal/api/client_test.go"',
+    "src = open(p).read()",
+    'route = "/v1/chat/completions"',
+    'src = src.replace("OLD_ROUTE", route)',
+    'open(p, "w").write(src)',
+    "EOF",
+  ].join("\n");
+
+  it.each([
+    [deployEdit, "/opt/app/dashboard/trigger/restart"],
+    [goTestEdit, "/v1/chat/completions"],
+  ])("%s", (command, mentioned) => {
+    expect(verdict("auto", command)).toBe("ask");
+    expect(verdict("full", command)).toBe("ask");
+    expect(classifyCommand(command, ctx)).toEqual({
+      risky: true,
+      action: "outside_worktree",
+      reason: `Runs an inline script that writes files and mentions ${mentioned}, outside the worktree`,
+    });
+  });
+
+  it("the same edits through the file-edit tool run without asking", () => {
+    const policy = new ClaudePolicy("auto", ctx);
+    for (const file_path of [
+      `${ctx.cwd}/deploy/restart.sh`,
+      `${ctx.cwd}/internal/api/client_test.go`,
+    ]) {
+      const input = { file_path, old_string: "a", new_string: "b" };
+      expect(policy.denial("Edit", input)).toBeUndefined();
+      expect(policy.gate("Edit", input).ask).toBe(false);
+    }
+  });
+
+  it("a literal handed to a text call, not kept for later, is not read as a path", () => {
+    const inline = [
+      "python3 - <<'EOF'",
+      'p = "deploy/restart.sh"',
+      's = open(p).read().replace("/opt/app/a", "/opt/app/b")',
+      'open(p, "w").write(s)',
+      "EOF",
+    ].join("\n");
+    expect(verdict("full", inline)).toBe("allow");
+  });
+
+  it("a script that only reads keeps upstream's read reason", () => {
+    const read = classifyCommand(`python3 -c "print(open('/Users/me/.ssh/id_rsa').read())"`, ctx);
+    expect(read.risky).toBe(true);
+    expect(JSON.stringify(read)).not.toMatch(/inline script/);
+  });
 });

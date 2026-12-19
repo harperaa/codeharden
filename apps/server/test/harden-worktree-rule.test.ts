@@ -47,6 +47,9 @@ describe("the worktree rule in every session's prompt (#235)", () => {
     expect(WORKTREE_RULE).toContain("`.tmp/` folder inside your worktree");
     expect(WORKTREE_RULE).toContain("not in `/tmp`");
     expect(WORKTREE_RULE).toContain("refused at every permission level");
-    expect(WORKTREE_RULE.split(/\s+/).length).toBeLessThan(160);
+    expect(WORKTREE_RULE).toContain(
+      "Edit files with your file-edit tool, not with an inline script",
+    );
+    expect(WORKTREE_RULE.split(/\s+/).length).toBeLessThan(200);
   });
 });
