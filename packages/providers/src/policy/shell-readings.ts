@@ -1,3 +1,4 @@
+import { hereReadings } from "../harden/here-readings";
 import { spend } from "./harden-scan";
 import { isWin, type PathContext } from "./paths";
 import { parseShell, type ShellDialect, type SimpleCommand } from "./shell";
@@ -29,9 +30,11 @@ export function shellReadings(
 ): SimpleCommand[][] {
   const modes = escapeModes(src, dialect, isWin(ctx));
   spend(src.length * modes.length);
-  return modes.flatMap((mode) =>
-    variableReadings(() => groupInputs(parseShell(src, dialect, mode)), scope),
-  );
+  return modes.flatMap((mode) => [
+    ...variableReadings(() => groupInputs(parseShell(src, dialect, mode)), scope),
+    // CodeHarden: where the shell is, written as a path (`../harden/here-readings`).
+    ...hereReadings(() => groupInputs(parseShell(src, dialect, mode)), ctx, scope),
+  ]);
 }
 
 function escapeModes(src: string, dialect: ShellDialect, win: boolean): EscapeMode[] {
