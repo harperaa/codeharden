@@ -34,5 +34,167 @@
     "context": "win32-preview-home",
     "input": "go -C ../.. build ./...",
     "reason": "#235: `...` (Go's every-package pattern) is a name inside the folder, not a climb out of it: only `..` itself, or `..` followed by more than dots, leaves the folder (`harden/dot-names.ts`). The session's own worktree lies in CodeDen's home in this context, so the base read `./...` as the home and asked at every level. Escapes still reach the home: `../x`, `..x`, `.../../../x`, and paths glued to the shell's folder (`$PWD../x`, `$(pwd)../x`) are judged where they lead (corpus:three-dots-up, corpus:two-dots-name, corpus:pwd-*). Run from packages/app, `-C ../..` is the worktree itself."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "linux-plain-home",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "linux-plain-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "linux-plain-outside",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "linux-plain-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "linux-preview-home",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "linux-preview-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "linux-preview-outside",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "linux-preview-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "darwin-plain-home",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "darwin-plain-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "darwin-plain-outside",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "darwin-plain-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "darwin-preview-home",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "darwin-preview-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "darwin-preview-outside",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "darwin-preview-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "win32-plain-home",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "win32-plain-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "win32-plain-outside",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "win32-plain-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "win32-preview-home",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "win32-preview-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "win32-preview-outside",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "win32-preview-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:dots-tool-read",
+    "context": "linux-preview-home",
+    "input": "/home/me/.codeden/harden-prod-previews/s1/home/wt/project/s2/.../a.go",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write). The worktree lies in CodeDen's home in this context, so the base read the file as the home."
+  },
+  {
+    "case": "corpus:dots-tool-read",
+    "context": "darwin-preview-home",
+    "input": "/Users/me/.codeden/harden-prod-previews/s1/home/wt/project/s2/.../a.go",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write). The worktree lies in CodeDen's home in this context, so the base read the file as the home."
+  },
+  {
+    "case": "corpus:dots-tool-read",
+    "context": "win32-preview-home",
+    "input": "C:\\Users\\me\\.codeden\\harden-prod-previews\\s1\\home\\wt\\project\\s2\\...\\a.go",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write). The worktree lies in CodeDen's home in this context, so the base read the file as the home."
   }
 ]

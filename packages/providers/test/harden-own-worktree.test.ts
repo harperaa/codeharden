@@ -114,6 +114,57 @@ describe("a relative name that starts with dots (#235)", () => {
     expect(climbsOut("src/..")).toBe(false);
     expect(climbsOut(".x")).toBe(false);
     expect(climbsOut("")).toBe(false);
+    // Windows drops a name's trailing spaces and dots: `.. ` and `.. .` open `..`.
+    expect(climbsOut(".. ")).toBe(true);
+    expect(climbsOut(".. .\\s2")).toBe(true);
+  });
+
+  it("refuses a Windows name that the system trims to `..`", () => {
+    const win: RiskContext = {
+      cwd: "C:\\Users\\me\\.codeharden\\wt\\proj\\s1",
+      platform: "win32",
+      home: "C:\\Users\\me",
+      tempRoots: ["C:\\Users\\me\\AppData\\Local\\Temp"],
+      codedenHome: "C:\\Users\\me\\.codeharden",
+      env: {},
+    };
+    for (const cmd of [
+      'type ".. \\s2\\a.ts"',
+      'type ".. .\\s2\\a.ts"',
+      'Get-Content ".. \\s2\\a.ts"',
+    ]) {
+      expect(home(cmd, win), cmd).toBe(true);
+    }
+    expect(home("go test .\\...", win)).toBe(false);
+    expect(home("go test ./...", win)).toBe(false);
+  });
+});
+
+describe("dot names and the outside-the-worktree readings (#235)", () => {
+  // A worktree outside CodeDen's home: only the write-outside rule applies.
+  const plain: RiskContext = { ...linux, cwd: "/home/me/src/app" };
+  const outside = (cmd: string) => {
+    const r = classifyCommand(cmd, plain);
+    return r.risky && r.action === "outside_worktree";
+  };
+
+  it("writes inside the worktree under a dot name don't ask", () => {
+    for (const cmd of ["touch ./...", "echo x > .../out", "rm -rf ./.../build", "mkdir -p .../x"]) {
+      expect(outside(cmd), cmd).toBe(false);
+    }
+  });
+
+  it("writes that leave the worktree still ask", () => {
+    for (const cmd of [
+      "echo x > ../out",
+      "rm -rf ../app2",
+      "echo x > ..x",
+      "rm -rf .../../../x",
+      "cp -r . ../copy",
+      "echo x > $PWD../out",
+    ]) {
+      expect(outside(cmd), cmd).toBe(true);
+    }
   });
 });
 

@@ -10,9 +10,13 @@
  * has it (on Windows too, which reads it as a name, or trims a last one to the folder itself).
  *
  * A first name that starts with `..` and has more after it (`..x`) still counts as climbing out:
- * a variable may have been glued onto `..` (`..$X`), and nothing is lost by asking. A word whose
- * dots come from where the shell is (`$PWD../x`, `$(pwd)...`) is read where it leads before it
- * gets here (`./here-glued`).
+ * a variable may have been glued onto `..` (`..$X`), and on Windows a name's trailing spaces and
+ * dots are dropped, so `".. \x"` opens `..\x`, beside the folder. A word whose dots come from where
+ * the shell is (`$PWD../x`, `$(pwd)...`) is read where it leads before it gets here
+ * (`./here-glued`, CodeHarden's own).
+ *
+ * `climbsOut` is upstream's comparison from #665 (3a049647b), taken alone: the rest of that change
+ * (where the shell is, `$(pwd)/x`, `(Get-Location)`, read as the folder itself) is not in `harden`.
  */
 
 /** A name of three or more dots and nothing else. */
