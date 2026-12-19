@@ -1,6 +1,8 @@
 import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { climbsOut } from "../harden/dot-names";
+import { gluedHere } from "../harden/here-glued";
 import { comparedName } from "../harden/name-fold";
 
 export { isSecretPath } from "./secret-paths";
@@ -137,7 +139,7 @@ function fromGitBash(value: string, temp: string | undefined): string {
  * start expanded; on Windows, a Git Bash path (`/c/x`, `/tmp/x`) as a Windows path.
  */
 function expand(target: string, ctx: PathContext): string {
-  let value = target.trim().replace(/^["']|["']$/g, "");
+  let value = gluedHere(target.trim().replace(/^["']|["']$/g, ""), ctx);
   const home = homeOf(ctx);
   if (value === "~" || value.startsWith("~/") || value.startsWith("~\\")) {
     value = home + value.slice(1);
@@ -207,7 +209,7 @@ export function resolveAgainst(target: string, ctx: PathContext): string {
 /** True when `target` resolves inside `root` (or equals it). Case-insensitive on Windows. */
 export function isInside(target: string, root: string, ctx: PathContext): boolean {
   const rel = relative(root, target, ctx);
-  return rel === "" || (!rel.startsWith("..") && !pathApi(ctx).isAbsolute(rel));
+  return rel === "" || (!climbsOut(rel) && !pathApi(ctx).isAbsolute(rel));
 }
 
 function relative(root: string, target: string, ctx: PathContext): string {

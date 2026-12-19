@@ -67,7 +67,8 @@ Node 24.5+ and pnpm 10 (`corepack enable`). The Node.js floor is a post-quantum 
 - **Commands that don't stop for approval.** Sessions here often run with nobody watching, and a command that waits on an approval nobody sees wastes the run. So:
   - run one plain command per call, from the worktree as it is: no `cd`, `;`, `&&`, pipes, `$()`, heredocs, inline interpreter code (`node -e`, `python3 -c`, `python3 -`), `sed -i` or `rm -rf`;
   - create and edit files with the file tools, never with shell redirection; search with the search tools or a single `grep -n` / `git grep -n`;
-  - put anything longer in a script file (in the repository, or a temp folder) and run that file with one command, then delete it.
+  - put anything longer in a script file (in the repository, or the worktree's `.tmp/`) and run that file with one command, then delete it;
+  - stay inside your own worktree: no `cd`, `git -C` or paths into other folders (sibling worktrees, `../`, `/tmp`); scratch files, clones and logs go in the worktree's ignored `.tmp/`. CodeHarden refuses CodeDen's home (its database, settings, credentials and other sessions' worktrees) at every permission level (#235), and every session's prompt says so (`apps/server/src/harden/worktree-rule.ts`).
 
   Sessions here have stopped on each of those forms. CodeDen's own classifier asks about writes and deletes outside the worktree and the temp folders, and about commands only known when they run (`eval`). This is guidance only: it changes no check.
 - **Never mention other harnesses or products as inspiration** anywhere: code, comments, docs, commits. Describe CodeDen on its own terms.

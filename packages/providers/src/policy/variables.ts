@@ -1,3 +1,4 @@
+import { gluedSubstitution, hereFor } from "../harden/here-glued";
 import { hardenWithoutNameParts } from "../harden/name-parts";
 import { binName, CD, unwrap } from "./command-words";
 import { isWin, type PathContext } from "./paths";
@@ -154,14 +155,23 @@ function substitute(
   const fill = (word: string): string => {
     if (!cmd.vars?.has(word)) return word;
     let maybe = false;
-    const text = word.replace(TEMP_DEFAULT, "$TMPDIR").replace(REFERENCE, (ref, braced, bare) => {
+    const glued = gluedSubstitution(word);
+    const text = glued.replace(TEMP_DEFAULT, "$TMPDIR").replace(REFERENCE, (ref, ...args) => {
+      const [braced, bare, at, whole] = args as [
+        string | undefined,
+        string | undefined,
+        number,
+        string,
+      ];
       const written = (braced ?? bare) as string;
       const name = keyOf(written, table);
+      // CodeHarden: where the shell is, glued to more of a name, is not `.` (`./here-glued`).
+      const rest = whole.slice(at + ref.length);
       // `$PWD` is where the shell is, unless the command line set it.
-      if (name === undefined) return written === "PWD" ? "." : ref;
+      if (name === undefined) return written === "PWD" ? hereFor(rest) : ref;
       const known = value(name);
       if (known !== undefined || !how.every || !ambient(name) || table.get(name) !== null) {
-        return known ?? ref;
+        return known === "." ? hereFor(rest) : (known ?? ref);
       }
       // Set in a way that isn't a plain value: a folder to move to is not known, and a path
       // through it is marked (`unresolvedTarget`), while a read keeps the usual reading.
@@ -239,9 +249,13 @@ function assigned(
   given: string[],
 ): string[] | null {
   if (isPlain(cmd, word)) return [value];
-  // `d=$(pwd)/dist`: a path from where the shell is.
-  const here = value.replace(/\$\(pwd\)|`pwd`/g, ".");
-  if (here !== value && !holdsVariable(here) && !holdsSubstitution(here)) return [here];
+  // `d=$(pwd)/dist`: a path from where the shell is (CodeHarden: glued, `./here-glued`).
+  const here = value.replace(/\$\(pwd\)|`pwd`/g, (form: string, at: number, all: string) =>
+    hereFor(all.slice(at + form.length)),
+  );
+  if (/\$\(pwd\)|`pwd`/.test(value) && !holdsVariable(here) && !holdsSubstitution(here)) {
+    return [here];
+  }
   // `tmp=$(mktemp -d)`: a new folder in temp. `here=$(pwd)`: where the shell is.
   const [inner] = cmd.nested;
   const ran = inner?.length === 1 ? unwrap((inner[0] as SimpleCommand).words).tokens : [];

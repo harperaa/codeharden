@@ -5,6 +5,7 @@ import {
   type TokenSaverSettings as TokenSaverSettingsType,
 } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
+import { WORKTREE_RULE } from "../src/harden/worktree-rule";
 import { agentPrompt } from "../src/mcp/prompt";
 import {
   decisionGuidance,
@@ -41,24 +42,28 @@ const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 describe("decision style in the PM's and orchestrator's prompt", () => {
   it("appends the guidance after upstream's unchanged role prompt by default", () => {
     for (const l of [launcher(), launcher("resolve")]) {
-      expect(prompt(l, "pm")).toBe(`${rolePrompt("pm")}\n\n${PM_DECISION_GUIDANCE}`);
+      expect(prompt(l, "pm")).toBe(
+        `${rolePrompt("pm")}\n\n${PM_DECISION_GUIDANCE}\n\n${WORKTREE_RULE}`,
+      );
       expect(prompt(l, "orchestrator")).toBe(
-        `${rolePrompt("orchestrator")}\n\n${ORCHESTRATOR_DECISION_GUIDANCE}`,
+        `${rolePrompt("orchestrator")}\n\n${ORCHESTRATOR_DECISION_GUIDANCE}\n\n${WORKTREE_RULE}`,
       );
     }
   });
 
   it("leaves the prompts as upstream's when Report everything is chosen", () => {
     const l = launcher("report_all");
-    expect(prompt(l, "pm")).toBe(rolePrompt("pm"));
-    expect(prompt(l, "orchestrator")).toBe(rolePrompt("orchestrator"));
+    expect(prompt(l, "pm")).toBe(`${rolePrompt("pm")}\n\n${WORKTREE_RULE}`);
+    expect(prompt(l, "orchestrator")).toBe(`${rolePrompt("orchestrator")}\n\n${WORKTREE_RULE}`);
     expect(prompt(l, "pm")).not.toContain("## Decision style");
   });
 
   it("never touches an agent session's prompt", () => {
     const agent = { ...sampleSession, provider: "claude" as const };
     for (const style of ["resolve", "report_all"] as const) {
-      expect(launcher(style).sessionOptions(agent).systemPrompt).toBe(agentPrompt(agent, null));
+      expect(launcher(style).sessionOptions(agent).systemPrompt).toBe(
+        `${agentPrompt(agent, null)}\n\n${WORKTREE_RULE}`,
+      );
     }
     expect(decisionGuidance("agent", "resolve")).toBeNull();
   });
@@ -66,7 +71,9 @@ describe("decision style in the PM's and orchestrator's prompt", () => {
   it("keeps the token saver note last, after the guidance", () => {
     const l = launcher("resolve", TokenSaverSettings.parse({ default: "lite" }));
     const text = prompt(l, "pm");
-    expect(text.startsWith(`${rolePrompt("pm")}\n\n${PM_DECISION_GUIDANCE}\n\n`)).toBe(true);
+    expect(
+      text.startsWith(`${rolePrompt("pm")}\n\n${PM_DECISION_GUIDANCE}\n\n${WORKTREE_RULE}\n\n`),
+    ).toBe(true);
     expect(text).toContain("Token saver is on for this session");
   });
 

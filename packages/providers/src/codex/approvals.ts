@@ -1,4 +1,5 @@
 import type { UserQuestion } from "@codeden/contracts";
+import { codexHomeRefused } from "../harden/home-refusal-codex";
 import type { RiskAssessment } from "../policy/risk";
 import { shorten } from "../util/text";
 import {
@@ -57,6 +58,7 @@ export async function handleServerRequest(
         toolCallItemId: p.itemId,
         options: ["allow_once", "allow_session", "deny"],
       };
+      if (codexHomeRefused(ac, p, item, risk)) return { decision: "decline" };
       if (approvedByPolicy(ac, p, item, risk)) return { decision: "accept" };
       const response = await ac.broker.request(ac.ctx(p.threadId, p.turnId), withRisk(item, risk));
       const map: Record<string, CommandExecutionApprovalDecision> = {
@@ -89,6 +91,7 @@ export async function handleServerRequest(
         options: ["allow_once", "allow_session", "deny"],
       };
       const risk = patchRisk(paths, p.grantRoot, ac.risk);
+      if (codexHomeRefused(ac, p, item, risk)) return { decision: "decline" };
       if (approvedByPolicy(ac, p, item, risk)) return { decision: "accept" };
       const response = await ac.broker.request(ac.ctx(p.threadId, p.turnId), item);
       const map: Record<string, FileChangeApprovalDecision> = {
@@ -119,6 +122,7 @@ export async function handleServerRequest(
       };
       // Granted for this turn only, so the next request is judged again.
       const risk = permissionsRisk(p.permissions, ac.risk);
+      if (codexHomeRefused(ac, p, item, risk)) return { permissions: {}, scope: "turn" };
       if (approvedByPolicy(ac, p, item, risk)) return { permissions: granted, scope: "turn" };
       const response = await ac.broker.request(ac.ctx(p.threadId, p.turnId), withRisk(item, risk));
       const decision = decisionOf(response);
