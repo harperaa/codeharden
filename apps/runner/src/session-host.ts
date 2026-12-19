@@ -14,6 +14,7 @@ import { CommandError } from "./errors";
 import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
 import { hardenSessionOptions } from "./harden/sandbox";
+import { hardenSessionTemp, releaseSessionTemp } from "./harden/session-temp";
 import { agentSessionOptions } from "./session-env";
 
 export { CommandError };
@@ -45,6 +46,8 @@ const COMPACTING =
 
 export interface SessionHostOptions {
   log?: (message: string) => void;
+  /** CodeHarden: where a session's own temp folder is made when its worktree's is too long. */
+  hardenTempRoot?: string;
 }
 
 /**
@@ -112,10 +115,15 @@ export class SessionHost {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
       let opened: ProviderSession;
       try {
+        // CodeHarden: the session's own temp folder (`./harden/session-temp`).
+        const own = hardenSessionTemp(this, cmd.options, {
+          fallbackRoot: this.opts.hardenTempRoot,
+        });
         opened = await adapter.openSession(
-          agentSessionOptions(hardenSessionOptions(this, cmd.providerId, cmd.options)),
+          agentSessionOptions(hardenSessionOptions(this, cmd.providerId, own)),
         );
       } catch (error) {
+        releaseSessionTemp(this, cmd.sessionId);
         const message = error instanceof Error ? error.message : String(error);
         // How the provider classified it (a CLI too old, not signed in): the server keeps new
         // work off the provider instead of trying it again.
@@ -378,6 +386,7 @@ export class SessionHost {
       });
     } finally {
       this.sessions.delete(sessionId);
+      releaseSessionTemp(this, sessionId);
     }
   }
 

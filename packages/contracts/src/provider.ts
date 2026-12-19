@@ -338,6 +338,16 @@ export const SessionOptions = z.object({
    * from the workspace refuses to start in one that has it, and says how to allow it.
    */
   hardenWorkspaceConfig: z.boolean().optional(),
+  /**
+   * CodeHarden: the session's own temp folder. The runner makes it as the session opens and points
+   * the agent's `TMPDIR`, `TMP` and `TEMP` at it (`apps/runner/src/harden/session-temp.ts`): the
+   * worktree's `.tmp/` when that path is short enough for Unix sockets, otherwise a folder of the
+   * session's own in the system temp folder, removed when the session closes. The permission rules
+   * count it as the session's own folder and the system temp folders as outside
+   * (`packages/providers/src/harden/session-temp.ts`). Only the runner sets it: a value in the
+   * options it is sent is replaced. Absent: the system temp folders, as upstream has them.
+   */
+  hardenTempDir: z.string().min(1).optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptions>;
 export type SessionOptionsInit = z.input<typeof SessionOptions>;

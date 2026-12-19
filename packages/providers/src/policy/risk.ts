@@ -1,3 +1,4 @@
+import { dockerSocketRisk } from "../harden/docker-socket";
 import { ghDestructiveCommand } from "../harden/gh-destructive";
 import { inlineScriptWrite } from "../harden/inline-script-reason";
 import { unknownStartRisk } from "../harden/unknown-start";
@@ -310,6 +311,8 @@ function classifyActions(
       args.map((a) => a.toLowerCase()),
     ),
   );
+  // CodeHarden: a container given the Docker socket asks at Auto (`../harden/docker-socket`).
+  found.push(dockerSocketRisk(tokens[0] ?? "", args, here) ?? SAFE);
   found.push(classifyDelete(cmd, ctx, at.source));
   const registry = registryChange(bin, args, tokens);
   if (registry) found.push(registry);
