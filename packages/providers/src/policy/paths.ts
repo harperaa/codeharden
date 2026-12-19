@@ -4,6 +4,7 @@ import path from "node:path";
 import { climbsOut } from "../harden/dot-names";
 import { gluedHere } from "../harden/here-glued";
 import { comparedName } from "../harden/name-fold";
+import { ownTempRoots } from "../harden/session-temp";
 
 export { isSecretPath } from "./secret-paths";
 
@@ -41,6 +42,11 @@ export interface PathContext {
   extraRoots?: readonly string[];
   /** The OS temp directories. Defaults to `osTempRoots()` for the running platform. */
   tempRoots?: readonly string[];
+  /**
+   * CodeHarden: the session's own temp folder, by each of its names (`../harden/session-temp`).
+   * When set, it replaces `tempRoots`: the system temp folders are outside like any other folder.
+   */
+  sessionTemp?: readonly string[];
   /**
    * Folders outside the worktree where the agent keeps its own notes (Claude's plans and
    * auto-memory). Writable like temp, and like temp a secrets file there still asks.
@@ -94,8 +100,9 @@ export function homeOf(ctx: PathContext): string {
   return ctx.home ?? process.env.HOME ?? process.env.USERPROFILE ?? "";
 }
 
-function tempRootsOf(ctx: PathContext): readonly string[] {
-  return ctx.tempRoots ?? osTempRoots(ctx.platform);
+/** The temp folders the rules use: the session's own when it has one (CodeHarden), else the OS's. */
+export function tempRootsOf(ctx: PathContext): readonly string[] {
+  return ownTempRoots(ctx) ?? ctx.tempRoots ?? osTempRoots(ctx.platform);
 }
 
 /**
