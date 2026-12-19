@@ -225,7 +225,18 @@ async function requestRecheck(
   const why = recheckWhy(cause, oldHead, pr.headSha);
   const commits = cause === "commits";
   const job = commits ? "re-review them" : "re-check the resolution";
-  const prompt = (fresh: boolean) => recheckPrompt(item, oldHead, newHead, base, fresh, cause);
+  // CodeHarden (#230): fetched only when a message goes out, so its fallback names a commit.
+  const prompt = async (fresh: boolean) => {
+    const at = pr.headSha
+      ? await ctx.sessions.reviewBase(item.projectId, {
+          cwd: null,
+          baseBranch: base,
+          headBranch: pr.headBranch,
+          head: pr.headSha,
+        })
+      : null;
+    return recheckPrompt(item, oldHead, newHead, base, fresh, cause, at?.mergeBase ?? null);
+  };
   const reviewer = item.reviewerSessionId
     ? ctx.repo.find(item.reviewerSessionId)?.session
     : undefined;
@@ -234,7 +245,7 @@ async function requestRecheck(
       const note = `${why}: waiting for a free agent to ${job}`;
       return ctx.store.updateItem(item.id, (i) => ({ ...i, note }), { touch: false });
     }
-    await ctx.sessions.message(reviewer.id, prompt(false));
+    await ctx.sessions.message(reviewer.id, await prompt(false));
     return ctx.store.updateItem(item.id, (i) => {
       const { reviewer: _nudged, ...nudges } = i.nudges;
       return {
@@ -250,7 +261,7 @@ async function requestRecheck(
       note: `${why}: waiting for a free agent to ${job}`,
     }));
   }
-  const res = await startReviewer(ctx, project, loop, item, vision, pr, prompt(true));
+  const res = await startReviewer(ctx, project, loop, item, vision, pr, await prompt(true));
   if ("waiting" in res) {
     return ctx.store.updateItem(item.id, (i) => ({
       ...i,

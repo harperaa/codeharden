@@ -18,6 +18,10 @@ import {
 } from "./git/checkpoints";
 import * as gitOps from "./git/ops";
 import { unpushed } from "./git/unpushed";
+import { executeHardenPreview } from "./harden/preview";
+import { executeHardenSandbox, hardenSetupHint } from "./harden/sandbox";
+import { readHardenStats } from "./harden/stats";
+import { executeHardenVerify } from "./harden/verify";
 import type { Journal } from "./journal";
 import type { McpLinkChannel } from "./mcp/link-upstream";
 import { listPorts } from "./ports";
@@ -178,11 +182,14 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
 
     case "workspace.prepare":
       if (core.isDraining()) throw new CommandError("draining", "Runner is draining");
-      return prepareWorkspace(command, {
-        home: core.home,
-        supervisor: core.supervisor,
-        emit: core.emit,
-      });
+      return hardenSetupHint(
+        core,
+        prepareWorkspace(command, {
+          home: core.home,
+          supervisor: core.supervisor,
+          emit: core.emit,
+        }),
+      );
     case "workspace.role": {
       const cwd = join(core.home, "orchestrator");
       await mkdir(cwd, { recursive: true });
@@ -324,6 +331,31 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
     case "transfer.write":
     case "transfer.close":
       return core.files.execute(command);
+
+    case "harden.stats":
+      return readHardenStats(core.home);
+    case "harden.preview.start":
+    case "harden.preview.status":
+    case "harden.preview.stop":
+    case "harden.gate.open":
+    case "harden.gate.close":
+    case "harden.gate.origin":
+      return executeHardenPreview(core, command);
+    case "harden.verify.start":
+    case "harden.verify.status":
+    case "harden.verify.stop":
+      return executeHardenVerify(core, command);
+    case "harden.credentials":
+    case "harden.installScripts":
+    case "harden.signIn.check":
+    case "harden.git.inspect":
+    case "harden.git.push":
+    case "harden.network":
+    case "harden.git.changes":
+    case "harden.git.wip":
+    case "harden.git.handoffPush":
+    case "harden.git.fetchPr":
+      return executeHardenSandbox(core, command);
 
     default: {
       // Only `browser.*` commands reach here (checked by the type below).

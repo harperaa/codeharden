@@ -4,6 +4,8 @@
  * search's name filter reaches CodeDen's own home or its credential files (§11.2).
  */
 
+import { orOutsideBmp, outsideBmp, wildcardClassBody } from "../harden/wildcard-classes";
+
 /** True when a path holds a wildcard. */
 export const WILDCARD = /[*?[]/;
 
@@ -39,7 +41,7 @@ function tokens(pattern: string, literal = 0): Token[] {
         .slice(i + 1, end)
         .replace(/^!/, "^")
         .replace(/\\/g, "\\\\");
-      out.push({ kind: "class", body });
+      out.push({ kind: "class", body: wildcardClassBody(body) });
       i = end;
     } else {
       out.push({ kind: "char", char: c });
@@ -56,9 +58,9 @@ function source(t: Token): string {
     case "char":
       return literalChar(t.char);
     case "one":
-      return "[^/]";
+      return orOutsideBmp("[^/]");
     case "class":
-      return `[${t.body}]`;
+      return orOutsideBmp(`[${t.body}]`);
     case "star":
       return "[^/]*";
     case "any":
@@ -234,7 +236,7 @@ function automaton(pattern: string, ignoreCase: boolean, literal: number): Autom
           if (ch !== "/") next.add(s + 2);
           break;
         case "class":
-          if (classes.get(s / 2)?.test(ch)) next.add(s + 2);
+          if (outsideBmp(ch) || classes.get(s / 2)?.test(ch)) next.add(s + 2);
           break;
         case "star":
           if (ch !== "/") next.add(s);

@@ -41,7 +41,11 @@ for (const name of [
  * a time per package.
  */
 const RUNNER_PROCESS_TESTS = ["test/sessions.test.ts"];
-const SERVER_PROCESS_TESTS = ["test/runner-lifecycle.test.ts", "test/restart-recovery.test.ts"];
+const SERVER_PROCESS_TESTS = [
+  "test/runner-lifecycle.test.ts",
+  "test/restart-recovery.test.ts",
+  "test/dev-preview-process.test.ts",
+];
 
 /**
  * Server suites that start a real runner process with the Fake provider: they call
@@ -57,7 +61,9 @@ const SERVER_RUNNER_TESTS = readdirSync(join(SERVER_ROOT, "test"))
     const source = readFileSync(join(SERVER_ROOT, file), "utf8");
     return (
       source.includes("startHarness(") ||
-      (source.includes("startServer(") && !source.includes("runner: false"))
+      (source.includes("startServer(") && !source.includes("runner: false")) ||
+      // CodeHarden: suites that build git repositories and worktrees per test get the same room.
+      source.includes("createRepos(")
     );
   });
 /** The server's in-process suites that need fresh modules (see `needsFreshModules`). */
@@ -104,6 +110,10 @@ const CLOCK_SAMPLE = [
   "test/factory-loop.test.ts",
   "test/factory-policy.test.ts",
   "test/factory-unattended.test.ts",
+  // CodeHarden: the compute ledger books sandbox runs to the local day they ran on.
+  "test/harden-sandboxes-ledger.test.ts",
+  // CodeHarden: the scout's daily cadence, restored from the suite upstream deleted.
+  "test/harden-factory-scout.test.ts",
 ];
 const AROUND_MIDNIGHT = ["23:50", "00:05"].map((at) => ({
   extends: "./apps/server/vitest.config.ts",

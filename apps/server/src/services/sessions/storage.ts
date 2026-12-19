@@ -12,7 +12,7 @@ import type {
 import { BackendError } from "../../execution/backend";
 import { BOX_BACKUP_LIMIT } from "../../execution/box-backups";
 import { runnerForSession } from "../runner-port";
-import { free, inventory, type StorageMeter } from "./storage-meter";
+import { free, hardenLastTotal, inventory, type StorageMeter } from "./storage-meter";
 import type { WorktreeCleanup } from "./worktree-cleanup";
 
 const git = promisify(execFile);
@@ -87,7 +87,12 @@ export class StorageService {
     if (!s.projectId || !s.worktreePath) return state("blocked", "External checkout");
     try {
       if (!inventoryPath(this.meter.home, path)) return state("blocked", "Outside CodeDen storage");
-      if (measure) Object.assign(row, await this.meter.size(path));
+      // CodeHarden (#224): the last known size; never waits for a measurement.
+      if (measure) {
+        const size = this.meter.known(path);
+        if (size) Object.assign(row, size);
+        else row.sized = false;
+      }
       if (held) return state("active", held);
       const users = repo.inFolder(path).map((a) => a.id);
       const runner = runnerForSession(this.deps, s.id);
@@ -196,9 +201,11 @@ export class StorageService {
         (s) => s.size,
         () => 0,
       ),
-      trashBytes: (await this.meter.size(join(home, "wt", ".trash"))).bytes,
-      artifactBytes: (await this.meter.size(join(home, "artifacts"))).bytes,
-      backupBytes: (await this.meter.size(join(home, "box-backups"))).bytes,
+      // CodeHarden (#224): sizes as last measured, never waited for.
+      trashBytes: this.meter.known(join(home, "wt", ".trash"))?.bytes ?? 0,
+      artifactBytes: this.meter.known(join(home, "artifacts"))?.bytes ?? 0,
+      backupBytes: this.meter.known(join(home, "box-backups"))?.bytes ?? 0,
+      ...hardenLastTotal(this.meter),
       boxes: extra?.boxes,
       accounts: this.deps.sandboxes?.accounts?.list(this.deps.repo, extra?.live),
       usage: extra?.usage ?? [],

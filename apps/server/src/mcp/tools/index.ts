@@ -1,3 +1,4 @@
+import { hardenVerificationTools } from "../../harden/verification/tools";
 import type { AnyServerTool } from "../define";
 import { askUser } from "./ask-user";
 import {
@@ -54,4 +55,5 @@ export const allTools: AnyServerTool[] = [
   ...wakeupTools,
   ...githubTools,
   ...factoryTools,
+  ...hardenVerificationTools,
 ];

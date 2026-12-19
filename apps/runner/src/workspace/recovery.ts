@@ -7,7 +7,7 @@ import { CommandError } from "../errors";
 import { snapshotTree } from "../git/checkpoints";
 import { git, gitText } from "../git/exec";
 import { currentBranch } from "../git/ops";
-import { irreplaceableIgnored } from "./ignored";
+import { hardenIgnoredOutputHazard } from "../harden/ignored-output";
 import { worktreeState } from "./removal";
 import { isManagedWorktreePath } from "./trash";
 
@@ -40,12 +40,7 @@ async function files(cwd: string) {
   ]);
   return changes.stdout.length > 0;
 }
-/** Name a few paths in a blocker; the rest are counted. */
-function some(paths: string[]): string {
-  const shown = paths.slice(0, 3).join(", ");
-  return paths.length > 3 ? `${shown} and ${paths.length - 3} more` : shown;
-}
-/** Git state a release could lose, and ignored files that may be the only copy. */
+/** Unknown ignored files may be the only copy. Allow only regenerable output directories. */
 async function hazard(cwd: string): Promise<string | null> {
   const meta = await gitText(cwd, ["rev-parse", "--absolute-git-dir"]);
   for (const f of [
@@ -65,9 +60,30 @@ async function hazard(cwd: string): Promise<string | null> {
     return "Submodules or unresolved files need inspection";
   const flags = (await git(cwd, ["ls-files", "-v", "-z"])).stdout.toString().split("\0");
   if (flags.some((f) => /^[a-zS] /.test(f))) return "Index flags may hide local changes";
-  const kept = await irreplaceableIgnored(cwd);
-  if (kept.length) return `Ignored files that may exist only here: ${some(kept)}`;
-  return null;
+  const ignored = (
+    await git(cwd, [
+      "ls-files",
+      "-z",
+      "--others",
+      "--ignored",
+      "--exclude-standard",
+      "--directory",
+      "--no-empty-directory",
+    ])
+  ).stdout
+    .toString()
+    .split("\0");
+  if (
+    ignored.some(
+      (f) =>
+        f &&
+        !/(^|\/)(node_modules|dist|\.cache|coverage|build|\.turbo|\.next|\.vite|target|\.pnpm|\.output)\//.test(
+          f,
+        ),
+    )
+  )
+    return "Ignored files outside known build directories";
+  return hardenIgnoredOutputHazard(ignored);
 }
 /**
  * The checkout's folder is already gone, so nothing in it can be lost and the release only

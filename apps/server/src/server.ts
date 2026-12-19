@@ -15,8 +15,13 @@ import { type Database, openDatabase } from "./db/client";
 import { EventStore } from "./events/store";
 import type { ExecutionBackend } from "./execution/backend";
 import { DockerBackend } from "./execution/docker/backend";
-import { SandboxService } from "./execution/sandboxes";
 import { UpstashBackend } from "./execution/upstash";
+import { stopHardenDashboard } from "./harden/dashboard/routes";
+import { stopHardenProdPreviews } from "./harden/prod-preview/routes";
+import { hardenPreviewSecrets } from "./harden/prod-preview/secrets";
+import { hardenPreviewWatchdog } from "./harden/prod-preview/watchdog";
+import { startHardenSandboxLifecycle } from "./harden/sandboxes/hooks";
+import { hardenSandboxes } from "./harden/sandboxes/wrapper";
 import { writeJsonFile } from "./json-file";
 import { createMcpHandler } from "./mcp/endpoint";
 import { NetworkAccess } from "./network/access";
@@ -108,7 +113,7 @@ export interface StartServerOptions {
   refreshPath?: () => Promise<unknown>;
   /** User home for provider config files and the default clone folder. */
   userHome?: string;
-  /** Where clones go by default (`~/codeden-projects`). */
+  /** Where clones go by default (`~/codeharden-projects`). */
   projectsDir?: string;
   /** How long `ask_user` waits for an answer before returning "pending" (default 4 min). */
   askUserWaitMs?: number;
@@ -244,13 +249,16 @@ async function startOwnedServer(
     updateStatus: () => services.updates.snapshot(),
     artifacts: { artifactForPath: (path) => services.artifacts.artifactForPath(path) },
   });
-  const secrets =
+  const secrets = hardenPreviewSecrets(
     opts.secrets === "memory"
       ? new MemorySecretStore()
-      : (opts.secrets ?? (await createSecretStore(log)));
+      : (opts.secrets ?? (await createSecretStore(log))),
+  );
   const builtin = opts.builtinProviders ?? process.env.CODEDEN_BUILTIN_PROVIDERS !== "0";
   const exec = opts.exec ?? runTool;
-  const sandboxes = new SandboxService({
+  const sandboxes = hardenSandboxes({
+    hardenHome: paths.home,
+    hardenSecrets: secrets,
     store,
     providers: () => runners.home().providers(),
     db: database.db,
@@ -306,6 +314,11 @@ async function startOwnedServer(
   services.automations.start();
   services.factory.start();
   services.worktreeCleanup.start();
+  // CodeHarden (#224): sessions a restart left in `starting` are launched again, once.
+  services.storageAdmission.start();
+  void services.storageAdmission
+    .relaunchOrphans()
+    .catch((error: unknown) => log(`storage: relaunch at start failed: ${String(error)}`));
   services.unwatchedApprovals.start();
   // Also shows the images of tool calls stored while the server stopped mid-copy.
   void services.generatedImages.start();
@@ -407,6 +420,14 @@ async function startOwnedServer(
     return upgradeWebSocket(() => terminals.handlers(query.data))(c, next);
   });
   const browserBridge = mountBrowserSockets(app, services, log);
+  const hardenLifecycle = startHardenSandboxLifecycle({
+    sandboxes,
+    services,
+    store,
+    viewers: (sessionId) => browserBridge.viewerCount(sessionId),
+    cloneUrl: opts.gitBroker?.cloneUrl,
+    log,
+  });
   mountWeb(app, findWebDir(opts.webDir));
 
   if (network.store.enabled && !network.store.passwordSet) {
@@ -423,6 +444,8 @@ async function startOwnedServer(
   };
   writeJsonFile(paths.serverLock, lock);
   log(`server listening on ${url}`);
+  services.devPreview.start({ port });
+  hardenPreviewWatchdog(() => close({ stopRunner: true }));
   // Index transcript items the search index hasn't seen yet, a batch at a time (§6).
   const searchBackfill = new SearchBackfill(database.db, { log });
   searchBackfill.start();
@@ -478,6 +501,7 @@ async function startOwnedServer(
       services.factory.stop();
       await services.previews.close();
       services.worktreeCleanup.stop();
+      services.storageAdmission.stop();
       services.unwatchedApprovals.stop();
       services.generatedImages.stop();
       services.prFeedback.stop();
@@ -485,9 +509,15 @@ async function startOwnedServer(
       services.checksLoop.stop();
       services.inboxSettler.stop();
       services.updates.stop();
+      hardenLifecycle.stop();
+      stopHardenDashboard(services);
+      await stopHardenProdPreviews(services);
+      await services.devPreview.stop();
       await searchBackfill.stop();
       await services.localStt.stop();
       await redetectorStopped;
+      // The cloud backends' drivers are imported lazily at start: never left loading after close.
+      await sandboxes.cloud.loaded();
       stopUpdateEvents();
       stopBrowserEvents();
       stopTerminalEvents();

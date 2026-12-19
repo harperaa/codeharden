@@ -4,8 +4,6 @@ CodeDen has first-class editors for each provider's **own** configuration: memor
 
 **Memory** belongs to a project: open it from **Memory** in the project's menu in the sidebar, the **Memory** button on the project's home, or **Memory** in the command palette. Skills, subagents, MCP servers and hooks are on the **Agents** page (sidebar footer or command palette), with tabs **Skills**, **Subagents**, **MCP servers** and **Hooks**; pick a project at the top to see its files next to your user-level ones.
 
-![Reviewing a CLAUDE.md change before saving](images/agent-memory.png)
-
 ## Memory
 
 A project's **Memory** page shows every instruction file its agents read, as a tree from the broadest to the most specific:
@@ -13,6 +11,8 @@ A project's **Memory** page shows every instruction file its agents read, as a t
 - **Global:** the files in your home folder that apply to every project: `~/.claude/CLAUDE.md`, `~/.claude/rules/` and `~/.codex/AGENTS.md`.
 - **The project:** its `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules/`, then each subfolder with its own `AGENTS.md` or `CLAUDE.md`.
 - **Auto memory:** the notes Claude Code keeps for the repository, with the topic files `MEMORY.md` links to under it.
+
+![A sample project's Memory page: global files, the project's AGENTS.md and CLAUDE.md with an imported and a linked file under it, .claude/rules and a subfolder's AGENTS.md, each marked with who reads it, and the selected file open in the editor](images/harden/memory-page.png)
 
 Each file says who reads it. `AGENTS.md` is marked **All agents**: it's the instructions file coding agents share, and Claude Code reads it too wherever no `CLAUDE.md` applies, or through an `@AGENTS.md` import. `CLAUDE.md` files are **Claude Code**'s, and `CLAUDE.local.md` is **personal** (not shared through the repository).
 
@@ -49,6 +49,8 @@ New files start from a sensible template (a skill folder with `SKILL.md`, a suba
 ## Skills
 
 The **Skills** tab lists your user skills and, when a project is picked, the project's, for Claude Code and Codex. Create, edit and delete them like any other file.
+
+![The Agents page's Skills tab for a sample project: Claude Code and Codex skills marked user or project, each with its switch, and the selected skill's SKILL.md in the editor](images/harden/agent-skills.png)
 
 ### Switch skills on and off
 

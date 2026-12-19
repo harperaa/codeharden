@@ -3,6 +3,7 @@ import {
   CODEDEN_VERSION,
   defaultSettings,
   EventEnvelope,
+  HARDEN_SANDBOX_BACKEND_IDS,
   HOME_RUNNER_ID,
   RunnerBackendId,
   RunnerRecord,
@@ -57,7 +58,12 @@ describe("runner records", () => {
   });
 
   it("knows the three backends and refuses others", () => {
-    expect(RunnerBackendId.options).toEqual(["local", "docker", "upstash-box"]);
+    expect(RunnerBackendId.options).toEqual([
+      "local",
+      "docker",
+      "upstash-box",
+      ...HARDEN_SANDBOX_BACKEND_IDS,
+    ]);
     expect(RunnerRecord.safeParse({ ...sandbox, backend: "ssh" }).success).toBe(false);
     expect(RunnerRecord.safeParse({ ...sandbox, state: "sleeping" }).success).toBe(false);
   });

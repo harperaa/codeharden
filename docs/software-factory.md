@@ -81,7 +81,7 @@ Every factory PR still open when another one merges may need a rebase and a fres
 
 The project page shows the factory panel with the pipelines drawn as a live diagram. Every work item sits on the node of its current step, and **clicking it opens the agent session working on it** (or the item, before an agent has it). A dashed chip is waiting for a free agent; a circular arrow marks work in a revise round; a shield marks work let in from an untrusted author.
 
-![The factory panel with the live pipeline diagram](images/factory-panel.png)
+![A sample project's software factory panel: issues from a human are identified as a bug, feature or docs change and move through their own pipeline (reproduce, create fix and review fix; analyze, implement and review; implement docs change and checks) to Merge, with spend, agents working, PRs in progress, PRs ready for you and the failure streak underneath](images/harden/factory-software.png)
 
 Under the diagram: spend against the daily budget (with **Reset** to [count today's budget again from now](factory-loop.md#resetting-todays-budget)), agents working out of the limit, pull requests ready for you (or merges today with auto-merge), the failure streak, merge checks per PR, recent results, and the issues ignored because of their author.
 
@@ -267,6 +267,8 @@ Other guards:
 
 A dark factory adds a **scout**: a long-lived agent that finds the work itself, so you can step back.
 
+![A sample project's dark factory panel: the scout's Find improvements node, with its review areas and round, feeds issues into the same bug, feature and docs pipelines, and Run scout now sits beside Check now](images/harden/factory-dark.png)
+
 The scout keeps a backlog of work that can start. **Review when fewer than** (`minBacklog`, default 2) counts queued work without unresolved prerequisites. A productive round can refill a low queue after two minutes, or sooner after a merge. Empty rounds back off to the **Review interval** (`discoveryIntervalMin`, default 6 hours). Existing budget, slot and open PR limits still apply.
 
 The scout can file several steps of the roadmap together. It lists prerequisite issue numbers in `dependsOn` and in the issue body. Independent work can start immediately. Dependent work waits for the prerequisite PRs to merge, even if someone closes an issue without merging. The pipeline shows why work is waiting. Repeated empty rounds with no active work raise an inbox message.
@@ -363,7 +365,7 @@ A tiny, dependable arithmetic library for scripts.
 
 Recognised sections: **Goals**, **Target users** (or Users, Audience), **Principles** (or Values), **Out of scope** (or Non-goals), **Quality bar** and **Protected areas**. If the file is missing, the editor starts from a template like the one above.
 
-![The vision editor with the parsed sections and protected areas](images/vision-editor.png)
+![A sample project's vision editor: the file on the left, and on the right the sections it found and the protected areas, paths and a topic](images/harden/vision-editor.png)
 
 ### Protected areas
 

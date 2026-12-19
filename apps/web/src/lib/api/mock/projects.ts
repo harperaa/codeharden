@@ -10,6 +10,8 @@ type MockProjectApi = Pick<
   | "createProject"
   | "updateProject"
   | "storage"
+  | "storageAdmission"
+  | "retryWaitingSessions"
   | "workspaceAction"
   | "boxAccount"
   | "executionBackends"
@@ -116,7 +118,10 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
     async storage() {
       return {
         rows: [],
-        freeBytes: 0,
+        freeBytes: 120 * 1024 ** 3,
+        // CodeHarden (#224): the last measured total, as the banner's.
+        totalBytes: 68 * 1024 ** 3,
+        measuredAt: new Date(Date.now() - 4 * 60_000).toISOString(),
         databaseBytes: 0,
         branches: 0,
         checkpoints: 0,
@@ -125,6 +130,24 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
         artifactBytes: 0,
         usage: [],
       };
+    },
+    // A home past the budget a person set, with sessions waiting (#224's banner).
+    async storageAdmission() {
+      return {
+        state: "blocked" as const,
+        reason: "Workspace storage budget reached",
+        totalBytes: 68 * 1024 ** 3,
+        measuredAt: new Date().toISOString(),
+        budgetGiB: 20,
+        budgetSet: true,
+        freeBytes: 120 * 1024 ** 3,
+        reserveGiB: 10,
+        waiting: 3,
+        orphaned: 1,
+      };
+    },
+    async retryWaitingSessions() {
+      return { retried: 3, relaunched: 1 };
     },
     async boxAccount() {
       throw new Error("Connect to your CodeDen server to manage accounts.");

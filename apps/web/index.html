@@ -11,11 +11,18 @@
     <meta name="theme-color" content="#0d0e12" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="CodeDen" />
+    <meta name="apple-mobile-web-app-title" content="CodeHarden" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
-    <title>CodeDen</title>
+    <title>CodeHarden</title>
     <script src="/boot.js"></script>
     <style>
+      #startup-fallback {
+        visibility: hidden;
+        animation: show-startup-fallback 0s 1.5s forwards;
+      }
+      @keyframes show-startup-fallback {
+        to { visibility: visible; }
+      }
       /*
        * The loading screen, painted from this file alone before any script or stylesheet of the
        * app has loaded; React replaces it with the app. The colours match the app's background
@@ -44,14 +51,10 @@
   </head>
   <body>
     <div id="root">
-      <div id="boot" role="status" aria-label="Starting CodeDen">
-        <svg viewBox="0 0 32 32" aria-hidden="true">
-          <rect width="32" height="32" rx="8" />
-          <path fill="#f59e0b" fill-rule="evenodd" d="M15.04 5.78L10.7 5.78A1.04 1.04 0 0 0 9.8 6.3L4.5 15.48A1.04 1.04 0 0 0 4.5 16.52L9.8 25.7A1.04 1.04 0 0 0 10.7 26.22L15.04 26.22L15.04 21.54L13.1 21.54A0.52 0.52 0 0 1 12.65 21.28L9.75 16.26A0.52 0.52 0 0 1 9.75 15.74L12.65 10.72A0.52 0.52 0 0 1 13.1 10.46L15.04 10.46ZM16.96 5.78L21.3 5.78A1.04 1.04 0 0 1 22.2 6.3L27.5 15.48A1.04 1.04 0 0 1 27.5 16.52L22.2 25.7A1.04 1.04 0 0 1 21.3 26.22L16.96 26.22ZM19.32 12.22A0.42 0.42 0 0 1 20.1 12.01L22.25 15.74A0.52 0.52 0 0 1 22.25 16.26L20.1 19.99A0.42 0.42 0 0 1 19.32 19.78Z" />
-        </svg>
-        <p class="boot-status">Starting CodeDen…</p>
-        <p class="boot-slow">Taking longer than usual? <a href="/">Reload</a></p>
-      </div>
+      <main id="startup-fallback">
+        <h1>CodeHarden is loading</h1>
+        <p>If this page stays here, <a href="/">open CodeHarden again</a>.</p>
+      </main>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
