@@ -197,5 +197,78 @@
     "id": "corpus:npmrc-count",
     "kind": "command",
     "input": "git ls-files .npmrc; grep -ciE '_auth|token|password' .npmrc 2>/dev/null"
+  },
+  { "id": "corpus:gh-repo-delete", "kind": "command", "input": "gh repo delete owner/name --yes" },
+  { "id": "corpus:gh-repo-delete-bare", "kind": "command", "input": "gh repo delete" },
+  { "id": "corpus:gh-repo-archive", "kind": "command", "input": "gh repo archive owner/name -y" },
+  {
+    "id": "corpus:gh-repo-delete-option-first",
+    "kind": "command",
+    "input": "gh -R owner/name repo delete --yes"
+  },
+  { "id": "corpus:gh-release-delete", "kind": "command", "input": "gh release delete v1 -y" },
+  {
+    "id": "corpus:gh-release-delete-asset",
+    "kind": "command",
+    "input": "gh release delete-asset v1 app.zip -y"
+  },
+  {
+    "id": "corpus:gh-delete-wrapped",
+    "kind": "command",
+    "input": "GH_REPO=owner/name command gh repo delete --yes"
+  },
+  {
+    "id": "corpus:gh-delete-in-list",
+    "kind": "command",
+    "input": "git status && (echo $(gh release delete v1 -y))"
+  },
+  {
+    "id": "corpus:gh-delete-inline-script",
+    "kind": "command",
+    "input": "bash -c 'gh repo delete owner/name --yes'"
+  },
+  { "id": "corpus:gh-api-delete", "kind": "command", "input": "gh api -X DELETE repos/o/r" },
+  { "id": "corpus:gh-api-delete-glued", "kind": "command", "input": "gh api -XDELETE repos/o/r" },
+  {
+    "id": "corpus:gh-api-delete-method",
+    "kind": "command",
+    "input": "gh api --method=delete repos/o/r/git/refs/heads/main"
+  },
+  {
+    "id": "corpus:gh-api-delete-cluster",
+    "kind": "command",
+    "input": "gh api -iXDELETE repos/o/r/releases/1"
+  },
+  {
+    "id": "corpus:gh-api-patch-repo",
+    "kind": "command",
+    "input": "gh api -X PATCH repos/o/r -f visibility=public"
+  },
+  {
+    "id": "corpus:gh-api-put-repo",
+    "kind": "command",
+    "input": "gh api --method PUT /repos/{owner}/{repo}"
+  },
+  { "id": "corpus:gh-pr-create", "kind": "command", "input": "gh pr create --title t --body b" },
+  {
+    "id": "corpus:gh-repo-create",
+    "kind": "command",
+    "input": "gh repo create owner/new --private"
+  },
+  {
+    "id": "corpus:gh-release-create",
+    "kind": "command",
+    "input": "gh release create v1 --notes x"
+  },
+  { "id": "corpus:gh-api-get", "kind": "command", "input": "gh api repos/o/r/pulls" },
+  {
+    "id": "corpus:gh-api-post",
+    "kind": "command",
+    "input": "gh api repos/o/r/issues -f title=x -f body=y"
+  },
+  {
+    "id": "corpus:gh-api-patch-issue",
+    "kind": "command",
+    "input": "gh api -X PATCH repos/o/r/issues/1 -f state=closed"
   }
 ]
