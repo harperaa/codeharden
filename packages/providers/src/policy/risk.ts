@@ -1,4 +1,5 @@
 import { inlineScriptWrite } from "../harden/inline-script-reason";
+import { unknownStartRisk } from "../harden/unknown-start";
 import { currentGitBranch } from "../util/git-head";
 import { agentPermissionsCommand } from "./agent-permissions";
 import { asksAtEveryLevel, mostSevere, type RiskAssessment, risky, SAFE } from "./assessment";
@@ -275,6 +276,8 @@ function classifyActions(
   // A risk that was read comes before one that is only "unknown".
   const unknown = (r: RiskAssessment) => r.risky && r.reason.startsWith(UNKNOWN);
   found.push(...ran.filter((r) => !unknown(r)), ...ran.filter(unknown));
+  // CodeHarden: a path that starts with a value only known when it runs (`../harden/unknown-start`).
+  found.push(unknownStartRisk(cmd, ctx) ?? SAFE);
 
   // A target a variable only names when the command runs counts as outside (`./variables`).
   const write = (target: string, where: RiskContext): RiskAssessment =>

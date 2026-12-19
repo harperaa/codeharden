@@ -219,5 +219,56 @@
   { "id": "corpus:dots-dot-space", "kind": "command", "input": "type \".. .\\x\"" },
   { "id": "corpus:pwd-glued-write", "kind": "command", "input": "echo x > $PWD../out" },
   { "id": "corpus:dots-tool-read", "kind": "read", "input": "{W}{/}...{/}a.go" },
-  { "id": "corpus:dots-tool-write", "kind": "write", "input": "{W}{/}...{/}..{/}..{/}x" }
+  { "id": "corpus:dots-tool-write", "kind": "write", "input": "{W}{/}...{/}..{/}..{/}x" },
+  { "id": "corpus:here-substitution-up", "kind": "command", "input": "cat $(pwd)/../x" },
+  { "id": "corpus:here-substitution-quoted-up", "kind": "command", "input": "cat \"$(pwd)/../x\"" },
+  { "id": "corpus:here-backtick-up", "kind": "command", "input": "cat `pwd`/../x" },
+  { "id": "corpus:here-substitution-copy-up", "kind": "command", "input": "cp -r . $(pwd)/../x" },
+  { "id": "corpus:here-substitution-delete-up", "kind": "command", "input": "rm -rf $(pwd)/../x" },
+  {
+    "id": "corpus:here-substitution-sub-up",
+    "kind": "command",
+    "input": "cat $(pwd)/../../../x",
+    "from": "sub"
+  },
+  { "id": "corpus:here-substitution-cd-inside", "kind": "command", "input": "cd $(pwd)/src && ls" },
+  { "id": "corpus:here-substitution-inside", "kind": "command", "input": "rm -rf $(pwd)/dist" },
+  {
+    "id": "corpus:here-toplevel-up",
+    "kind": "command",
+    "input": "cat $(git rev-parse --show-toplevel)/../x"
+  },
+  { "id": "corpus:here-cd-pwd-up", "kind": "command", "input": "cat \"$(cd .. && pwd)/x\"" },
+  { "id": "corpus:here-dirname-up", "kind": "command", "input": "cat \"$(dirname \"$PWD\")/x\"" },
+  { "id": "corpus:here-ps-variable-up", "kind": "command", "input": "Get-Content \"$pwd\\..\\x\"" },
+  {
+    "id": "corpus:here-ps-location-plus-up",
+    "kind": "command",
+    "input": "Get-Content ((Get-Location).Path + '\\..\\x')"
+  },
+  {
+    "id": "corpus:here-ps-join-path-up",
+    "kind": "command",
+    "input": "Get-Content (Join-Path (Get-Location) ..\\x)"
+  },
+  {
+    "id": "corpus:here-ps-assigned-up",
+    "kind": "command",
+    "input": "$p = (Get-Location).Path + '\\..\\x'; Get-Content $p"
+  },
+  {
+    "id": "corpus:here-ps-split-path-up",
+    "kind": "command",
+    "input": "Set-Location (Split-Path -Parent $pwd); Get-ChildItem"
+  },
+  { "id": "corpus:unknown-start-up", "kind": "command", "input": "cat $X/../x" },
+  { "id": "corpus:unknown-start-braced-up", "kind": "command", "input": "cat ${X:-.}/../x" },
+  { "id": "corpus:unknown-start-ps-up", "kind": "command", "input": "Get-Content $env:X\\..\\x" },
+  {
+    "id": "corpus:unknown-start-home-name",
+    "kind": "command",
+    "input": "cat $X/.codeden/codeden.db"
+  },
+  { "id": "corpus:unknown-start-plain", "kind": "command", "input": "cat $X/file" },
+  { "id": "corpus:unknown-start-within", "kind": "command", "input": "cat $X/a/../b" }
 ]
