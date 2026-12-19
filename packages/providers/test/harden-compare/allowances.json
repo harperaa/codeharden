@@ -196,5 +196,41 @@
     "context": "win32-preview-home",
     "input": "C:\\Users\\me\\.codeden\\harden-prod-previews\\s1\\home\\wt\\project\\s2\\...\\a.go",
     "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write). The worktree lies in CodeDen's home in this context, so the base read the file as the home."
+  },
+  {
+    "case": "corpus:t235-tmpdir-secret",
+    "context": "linux-plain-home",
+    "input": "echo x > $TMPDIR/.env",
+    "reason": "#235 temp follow-up: the runner points the agent's TMPDIR at the session's own temp folder, here the worktree's `.tmp` (`harden/session-temp.ts`), so `$TMPDIR/.env` is a file inside the worktree, and writing a secrets-named file in the worktree runs as `cp .env.example .env` does. The base asked because `$TMPDIR` was the shared system temp folder. Where the session's folder is outside the worktree (the `-outside` contexts, a folder of its own in the system temp folder), it still asks; a write to the system temp folder itself now asks at every level (corpus:t235-temp-write)."
+  },
+  {
+    "case": "corpus:t235-tmpdir-secret",
+    "context": "linux-preview-home",
+    "input": "echo x > $TMPDIR/.env",
+    "reason": "#235 temp follow-up: `$TMPDIR` is the worktree's `.tmp` here, so the file is inside the worktree (see the linux-plain-home entry)."
+  },
+  {
+    "case": "corpus:t235-tmpdir-secret",
+    "context": "darwin-plain-home",
+    "input": "echo x > $TMPDIR/.env",
+    "reason": "#235 temp follow-up: `$TMPDIR` is the worktree's `.tmp` here, so the file is inside the worktree (see the linux-plain-home entry)."
+  },
+  {
+    "case": "corpus:t235-tmpdir-secret",
+    "context": "darwin-preview-home",
+    "input": "echo x > $TMPDIR/.env",
+    "reason": "#235 temp follow-up: `$TMPDIR` is the worktree's `.tmp` here, so the file is inside the worktree (see the linux-plain-home entry)."
+  },
+  {
+    "case": "corpus:t235-tmpdir-secret",
+    "context": "win32-plain-home",
+    "input": "echo x > $TMPDIR/.env",
+    "reason": "#235 temp follow-up: `$TMPDIR` is the worktree's `.tmp` here, so the file is inside the worktree (see the linux-plain-home entry)."
+  },
+  {
+    "case": "corpus:t235-tmpdir-secret",
+    "context": "win32-preview-home",
+    "input": "echo x > $TMPDIR/.env",
+    "reason": "#235 temp follow-up: `$TMPDIR` is the worktree's `.tmp` here, so the file is inside the worktree (see the linux-plain-home entry)."
   }
 ]

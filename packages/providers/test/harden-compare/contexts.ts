@@ -48,6 +48,10 @@ function context(
       ? join(codedenHome, "wt", "project", "s2")
       : join(home, "code", "repo")
     : outside;
+  // The session's own temp folder (#235, `src/harden/session-temp.ts`), as the runner gives it: the
+  // worktree's `.tmp` in the contexts inside the home, a folder of its own in the system temp folder
+  // in the others. A base branch without it ignores the field and keeps the system temp folder.
+  const sessionTemp = inHome ? join(worktree, ".tmp") : join(temp, "harden-tmp-s2abcd");
   const ctx: RiskContext = {
     cwd: worktree,
     platform,
@@ -55,6 +59,7 @@ function context(
     codedenHome,
     artifactsDir: join(codedenHome, "artifacts", "s2"),
     tempRoots: [temp],
+    sessionTemp: [sessionTemp],
     env: {},
   };
   return {
@@ -63,7 +68,7 @@ function context(
     previewAppHome: preview ? app : undefined,
     ctx,
     sub: join(worktree, "packages", "app"),
-    tokens: { H: home, W: worktree, C: codedenHome, A: app, T: temp, "/": sep },
+    tokens: { H: home, W: worktree, C: codedenHome, A: app, T: temp, S: sessionTemp, "/": sep },
   };
 }
 
@@ -77,7 +82,7 @@ export const CONTEXTS: readonly CompareContext[] = (["linux", "darwin", "win32"]
 
 /** `text` with the context's placeholders filled in. */
 export function fill(text: string, context: CompareContext): string {
-  return text.replace(/\{(H|W|C|A|T|\/)\}/g, (_, name: string) => context.tokens[name] ?? "");
+  return text.replace(/\{(H|W|C|A|T|S|\/)\}/g, (_, name: string) => context.tokens[name] ?? "");
 }
 
 /** The classifier's context for `kase` in `context`: standing where the case says. */

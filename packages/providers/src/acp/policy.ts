@@ -1,6 +1,7 @@
 import type { ApprovalAction, AutonomyLevel, SessionOptions } from "@codeden/contracts";
 import { homeRefusal } from "../harden/home-refusal";
 import { hardenReadOnlyShellAsk } from "../harden/read-only-ask";
+import { sessionTempContext } from "../harden/session-temp";
 import { asksAtEveryLevel, mostSevere, touchesCodeden } from "../policy/assessment";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import {
@@ -33,6 +34,7 @@ export function policyFor(opts: SessionOptions): AcpPolicy {
       ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
       ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
       ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+      ...sessionTempContext(opts),
     },
     opts.readOnly ?? false,
     trustedServers(opts),

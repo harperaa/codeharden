@@ -219,5 +219,54 @@
   { "id": "corpus:dots-dot-space", "kind": "command", "input": "type \".. .\\x\"" },
   { "id": "corpus:pwd-glued-write", "kind": "command", "input": "echo x > $PWD../out" },
   { "id": "corpus:dots-tool-read", "kind": "read", "input": "{W}{/}...{/}a.go" },
-  { "id": "corpus:dots-tool-write", "kind": "write", "input": "{W}{/}...{/}..{/}..{/}x" }
+  { "id": "corpus:dots-tool-write", "kind": "write", "input": "{W}{/}...{/}..{/}..{/}x" },
+  { "id": "corpus:t235-temp-write", "kind": "command", "input": "echo x > {T}{/}r235.txt" },
+  { "id": "corpus:t235-temp-copy-into", "kind": "command", "input": "cp dist{/}app.tgz {T}" },
+  { "id": "corpus:t235-temp-mkdir", "kind": "command", "input": "mkdir {T}{/}r235" },
+  {
+    "id": "corpus:t235-temp-worktree",
+    "kind": "command",
+    "input": "git worktree add --detach {T}{/}publish-1 v2026.1218.0858"
+  },
+  {
+    "id": "corpus:t235-temp-download",
+    "kind": "command",
+    "input": "curl -fsSL -o {T}{/}i.sh https://example.com/i.sh"
+  },
+  { "id": "corpus:t235-temp-tool-write", "kind": "write", "input": "{T}{/}notes.md" },
+  { "id": "corpus:t235-temp-read", "kind": "command", "input": "cat {T}{/}x.log" },
+  { "id": "corpus:t235-temp-tool-read", "kind": "read", "input": "{T}{/}x.log" },
+  { "id": "corpus:t235-mktemp", "kind": "command", "input": "mktemp -d" },
+  { "id": "corpus:t235-tmpdir-write", "kind": "command", "input": "echo x > $TMPDIR/a.log" },
+  { "id": "corpus:t235-tmpdir-secret", "kind": "command", "input": "echo x > $TMPDIR/.env" },
+  { "id": "corpus:t235-own-write", "kind": "command", "input": "echo x > {S}{/}a.log" },
+  { "id": "corpus:t235-own-tool-write", "kind": "write", "input": "{S}{/}notes.md" },
+  {
+    "id": "corpus:t235-other-session-temp",
+    "kind": "command",
+    "input": "echo x > {T}{/}harden-tmp-zz9999{/}a.log"
+  },
+  {
+    "id": "corpus:t235-docker-socket",
+    "kind": "command",
+    "input": "docker run --rm -v /var/run/docker.sock:/var/run/docker.sock docker:cli ps"
+  },
+  { "id": "corpus:t235-docker-root", "kind": "command", "input": "docker run -v /:/host alpine" },
+  {
+    "id": "corpus:t235-docker-host-env",
+    "kind": "command",
+    "input": "docker run -e DOCKER_HOST=unix:///var/run/docker.sock alpine"
+  },
+  {
+    "id": "corpus:t235-docker-mount-flag",
+    "kind": "command",
+    "input": "docker run --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock img"
+  },
+  {
+    "id": "corpus:t235-docker-pwd",
+    "kind": "command",
+    "input": "docker run --rm -v \"$PWD\":/app -w /app node:24 pnpm test"
+  },
+  { "id": "corpus:t235-docker-build", "kind": "command", "input": "docker build -t app ." },
+  { "id": "corpus:t235-compose-up", "kind": "command", "input": "docker compose up -d" }
 ]

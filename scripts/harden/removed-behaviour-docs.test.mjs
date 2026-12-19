@@ -168,6 +168,15 @@ const REMOVED = [
       "refused at every level, Full included, with a message to stay in the worktree (#235; `packages/providers/src/harden/home-refusal.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 17)",
     phrases: [/\bCodeDen's (?:own )?home\b[^.\n]{0,80}\basks? at every level\b/i],
   },
+  {
+    id: "os-temp-writable-without-asking",
+    what: "writes and deletes in the OS temp directory (`/tmp`, `$TMPDIR`, `%TEMP%`) counting as inside the worktree under Auto and Full",
+    replacedBy:
+      "each session's own temp folder, which `TMPDIR`, `TMP` and `TEMP` point at, counts as its own; an explicit write to the system temp folders asks at Auto and Full (#235; `packages/providers/src/harden/session-temp.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 21)",
+    phrases: [
+      /\bOS temp directory\b[^\n]{0,160}?\bcounts as (?:inside the worktree|part of the workspace)\b/i,
+    ],
+  },
 ];
 
 /**
@@ -216,6 +225,20 @@ const ALLOWED = [
     file: "docs/harden/UPSTREAM-DEVIATIONS.md",
     pattern: /^\| 16 \| Approval check: names that start with dots \| A relative name/,
     reason: "the row's Upstream column describes upstream's behaviour, which the fork replaced",
+  },
+  {
+    id: "os-temp-writable-without-asking",
+    file: "docs/DESIGN.md",
+    pattern: /^- \*\*The OS temp directory\*\* \(`os\.tmpdir\(\)`/,
+    reason:
+      "upstream's design doc (§11.2) describes upstream's temp rule; CodeHarden gives each session its own temp folder instead, listed in docs/harden/UPSTREAM-DEVIATIONS.md row 21",
+  },
+  {
+    id: "os-temp-writable-without-asking",
+    file: "docs/security.md",
+    pattern: /^\*\*The OS temp directory counts as part of the workspace\*\*/,
+    reason:
+      "upstream's security doc describes upstream's temp rule; CodeHarden gives each session its own temp folder instead, listed in docs/harden/UPSTREAM-DEVIATIONS.md row 21",
   },
 ];
 

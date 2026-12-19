@@ -14,6 +14,7 @@ import {
   type PathContext,
   pathApi,
   resolveAgainst,
+  tempRootsOf,
 } from "../policy/paths";
 import {
   type DiskReading,
@@ -253,8 +254,10 @@ function mapped(ctx: PathContext, map: (value: string) => string, ...marks: symb
     ...ctx,
     cwd: map(ctx.cwd),
     home: map(homeOf(ctx)),
-    tempRoots: (ctx.tempRoots ?? osTempRoots(ctx.platform)).map(map),
+    tempRoots: systemTemp(ctx).map(map),
   };
+  // The session's own temp folder (`./session-temp`), mapped the same way.
+  if (ctx.sessionTemp) out.sessionTemp = each(ctx.sessionTemp);
   if (ctx.dir !== undefined && !isUnknownDir(ctx.dir)) out.dir = map(ctx.dir);
   if (ctx.codedenHome !== undefined) out.codedenHome = map(ctx.codedenHome);
   if (ctx.artifactsDir !== undefined) out.artifactsDir = map(ctx.artifactsDir);
@@ -280,12 +283,20 @@ function realTarget(target: string, ctx: PathContext, walker: Walker): string | 
   return walkTo(`${start}${sep}${parts.slice(up).join(sep)}`, walker);
 }
 
+/** The system temp folders, whether or not the session has its own (`./session-temp`). */
+function systemTemp(ctx: PathContext): readonly string[] {
+  return ctx.tempRoots ?? osTempRoots(ctx.platform);
+}
+
 /** The followed folders as given (see the module's comment). */
 function givenRoots(ctx: PathContext): string[] {
   return [
     ctx.cwd,
     ...(ctx.extraRoots ?? []),
-    ...(ctx.tempRoots ?? osTempRoots(ctx.platform)),
+    // Links are followed in the session's own temp folder and in the system's: a link left in
+    // `/tmp` still leads where it points, though writing there is no longer the session's own.
+    ...tempRootsOf(ctx),
+    ...systemTemp(ctx),
     ...(ctx.notesRoots ?? []),
     ...(isWin(ctx) ? [] : [homeOf(ctx)]),
   ].filter(Boolean);
