@@ -1,5 +1,10 @@
 import { existsSync } from "node:fs";
 import { Settings, type SettingsPatch } from "@codeden/contracts";
+import {
+  hardenRawSettingsLevel,
+  hardenRefuseLevel,
+  hardenSettingsFileLevel,
+} from "./harden/unrestricted";
 import { hardenKeepWorktreeSettings } from "./harden/worktree-cleanup";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { type FileReset, loadUserJsonFile } from "./user-json-file";
@@ -14,6 +19,7 @@ export class SettingsStore {
   readonly reset: FileReset | null;
 
   constructor(private readonly file: string) {
+    hardenSettingsFileLevel(file);
     hardenKeepWorktreeSettings(file);
     const existed = existsSync(file);
     const { value, reset } = loadUserJsonFile(file, Settings);
@@ -31,7 +37,7 @@ export class SettingsStore {
 
   /** The settings in `file`, or defaults when it is missing or broken. Never writes anything. */
   static read(file: string): Settings {
-    const parsed = Settings.safeParse(readJsonFile(file) ?? {});
+    const parsed = Settings.safeParse(hardenRawSettingsLevel(readJsonFile(file) ?? {}));
     return parsed.success ? parsed.data : Settings.parse({});
   }
 
@@ -41,6 +47,7 @@ export class SettingsStore {
 
   /** Deep-merge a patch, validate, persist and return the new settings. Throws on invalid input. */
   update(patch: SettingsPatch): Settings {
+    hardenRefuseLevel(patch.autonomy?.default);
     const merged = deepMerge(this.current, patch);
     const next = Settings.parse(merged);
     writeJsonFile(this.file, next);

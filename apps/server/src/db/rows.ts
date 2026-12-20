@@ -11,6 +11,7 @@ import {
   type Turn,
 } from "@codeden/contracts";
 import type { TurnRecord } from "../events/reducer/types";
+import { hardenAtMostFull } from "../harden/unrestricted";
 import type {
   artifacts,
   automationRuns,
@@ -65,7 +66,7 @@ export function projectToRow(p: Project): ProjectRow {
 }
 
 export function rowToProject(r: ProjectRow): Project {
-  const { github, factoryLimits, remoteWarning, executionBackend, ...rest } = r;
+  const { github, factoryLimits, remoteWarning, executionBackend, ...rest } = hardenAtMostFull(r);
   return Project.parse({
     ...rest,
     execution: { backend: executionBackend },
@@ -94,7 +95,7 @@ export function sessionToRow(s: Session): Omit<SessionRow, "usage" | "startMeta"
 }
 
 export function rowToSession(r: SessionRow): Session {
-  return Session.parse({ ...r, boxIdentity: r.boxIdentity ?? undefined });
+  return Session.parse({ ...hardenAtMostFull(r), boxIdentity: r.boxIdentity ?? undefined });
 }
 
 export function inboxToRow(i: InboxItem): InboxRow {

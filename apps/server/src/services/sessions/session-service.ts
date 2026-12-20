@@ -31,6 +31,7 @@ import { hardenKeepsWaiting } from "../../harden/allocate-gate";
 import { hardenPreviewAssertProvider } from "../../harden/prod-preview/instance";
 import { hardenAnswerWake, hardenTurnHeld, hardenWake } from "../../harden/sandboxes/hooks";
 import { hardenStartPlacement } from "../../harden/sandboxes/start";
+import { hardenAtMostFull, hardenLevelMeta, hardenRefuseLevel } from "../../harden/unrestricted";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
@@ -152,6 +153,7 @@ export class SessionService {
    * or title.
    */
   update(id: string, req: UpdateSessionRequest): Promise<Session> {
+    hardenRefuseLevel(req.autonomy);
     if (req.untilChecksPass !== undefined || req.checkRounds !== undefined) {
       const session = this.deps.repo.get(id);
       if (session.role !== "agent" || !session.checks?.commands.length) {
@@ -213,6 +215,8 @@ export class SessionService {
   }
 
   async start(req: StartSessionRequest): Promise<StartSessionResponse> {
+    const levelNote = hardenLevelMeta(req.autonomy);
+    req = hardenAtMostFull(req);
     const { repo, projects } = this.deps;
     // The workspace follows `isGitRepo`: read it once the folder has been checked since start.
     if (req.projectId) await this.deps.projectChecks?.current(req.projectId);
@@ -275,6 +279,7 @@ export class SessionService {
       ...(req.role !== "agent" && {
         roleProvider: this.deps.settings.get().providers[req.role].provider,
       }),
+      ...levelNote,
     };
     repo.create(session, meta);
     placed.keep(session.id);

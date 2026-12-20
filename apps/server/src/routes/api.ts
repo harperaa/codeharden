@@ -21,6 +21,7 @@ import { hardenSandboxRoutes } from "../harden/sandboxes/routes";
 import { hardenStoppedSandboxGuard } from "../harden/sandboxes/stopped-guard";
 import { hardenNoteBudgetSet } from "../harden/storage-admission";
 import { hardenThisComputer } from "../harden/this-computer";
+import { hardenRefuseLevel } from "../harden/unrestricted";
 import { isRemoteRequest } from "../security";
 import type { AppServices } from "../services/container";
 import { badRequest, forbidden } from "../services/errors";
@@ -164,6 +165,7 @@ export function createApi(ctx: ApiContext) {
               throw forbidden("Manage private runners on the computer running CodeDen.");
           }
         }
+        hardenRefuseLevel(patch.autonomy?.default);
         const before = s.settings.get().providers;
         let settings: ReturnType<typeof s.settings.update>;
         try {

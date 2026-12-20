@@ -20,6 +20,7 @@ import type { Db } from "../../db/client";
 import { rowToProject } from "../../db/rows";
 import { projects, sessions } from "../../db/schema";
 import type { EventStore } from "../../events/store";
+import { hardenRefuseLevel } from "../../harden/unrestricted";
 import { badRequest, conflict, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import { cloneDestination } from "./clone-destination";
@@ -115,6 +116,7 @@ export class ProjectService {
   }
 
   async create(req: CreateProjectRequest): Promise<CreateProjectResponse> {
+    hardenRefuseLevel(req.autonomy);
     const folder =
       req.source.type === "local" ? resolve(req.source.path) : await this.clone(req.source);
     let stat: ReturnType<typeof statSync>;
@@ -145,6 +147,7 @@ export class ProjectService {
   }
 
   update(id: string, patch: UpdateProjectRequest): Project {
+    hardenRefuseLevel(patch.autonomy);
     const current = this.get(id);
     const next = { ...current, updatedAt: new Date().toISOString() } as Project;
     if (patch.name !== undefined) next.name = patch.name;

@@ -1,5 +1,6 @@
 import type { AutonomyLevel, ProviderInfo } from "@codeden/contracts";
 import { Eye, type LucideIcon, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
+import { hardenOfferedLevels } from "@/components/harden/permission-levels";
 import { cn } from "@/lib/utils";
 
 /**
@@ -41,7 +42,12 @@ export const AUTONOMY: Record<
 };
 
 /** The ladder in order, least to most permissive. */
-export const AUTONOMY_LEVELS: AutonomyLevel[] = ["read_only", "supervised", "auto", "full"];
+export const AUTONOMY_LEVELS: AutonomyLevel[] = hardenOfferedLevels<AutonomyLevel>([
+  "read_only",
+  "supervised",
+  "auto",
+  "full",
+]);
 
 /**
  * Whether a provider can run the `read_only` level (`capabilities.readOnly`). Unknown

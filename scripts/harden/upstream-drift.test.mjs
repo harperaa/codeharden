@@ -732,6 +732,13 @@ const CALL_SITES = [
   ["apps/server/src/services/factory/legacy-ci.ts", "an item stuck because CI could never run stays stuck until the person retries it (`hardenKeepsStuckCi`, harden/factory-ci.ts)", holds('import { hardenKeepsStuckCi } from "../../harden/factory-ci";'), holds("if (hardenKeepsStuckCi()) return false;")],
   ["apps/server/src/services/updates/cli-updates.ts", "an agent CLI's release is offered once 48 hours public, installed without install scripts when it declares none, and only by a command that names it (harden/cli-update-wait.ts)", holds('import { hardenAgedRelease, hardenCliPlan } from "../../harden/cli-update-wait";'), holds("return hardenAgedRelease(DEFAULT_REGISTRY, pkg, latest, fetcher);"), holds("({ command, error } = hardenCliPlan(command, error, latest));")],
   ["packages/providers/src/antigravity/adapter.ts", "Antigravity doesn't start in a workspace with a repository's own agent config unless the person allowed it (`hardenCheckWorkspaceConfig`, harden/workspace-config.ts)", holds('import { hardenCheckWorkspaceConfig } from "../harden/workspace-config";'), holds("hardenCheckWorkspaceConfig(opts, this.displayName);")],
+  // --- CodeHarden does not offer the Unrestricted permission level (harden/unrestricted.ts; docs/harden/UPSTREAM-DEVIATIONS.md)
+  ["apps/server/src/settings-store.ts", "a stored Unrestricted default reads as Full, and saving it is refused, for every caller (`hardenSettingsFileLevel`, `hardenRawSettingsLevel`, `hardenRefuseLevel`)", holds("hardenSettingsFileLevel(file);"), holds("Settings.safeParse(hardenRawSettingsLevel(readJsonFile(file) ?? {}))"), holds("hardenRefuseLevel(patch.autonomy?.default);")],
+  ["apps/server/src/routes/api.ts", "PATCH /api/settings refuses Unrestricted as the default with the fork's code (`hardenRefuseLevel`)", holds('import { hardenRefuseLevel } from "../harden/unrestricted";'), holds("hardenRefuseLevel(patch.autonomy?.default);")],
+  ["apps/server/src/services/projects/project-service.ts", "a project's level can't be saved as Unrestricted, on create or update (`hardenRefuseLevel`)", holds('import { hardenRefuseLevel } from "../../harden/unrestricted";'), holds("hardenRefuseLevel(req.autonomy);"), holds("hardenRefuseLevel(patch.autonomy);")],
+  ["apps/server/src/db/rows.ts", "a project or session row stored with Unrestricted reads as Full (`hardenAtMostFull`)", holds('import { hardenAtMostFull } from "../harden/unrestricted";'), holds("executionBackend, ...rest } = hardenAtMostFull(r);"), holds("Session.parse({ ...hardenAtMostFull(r),")],
+  ["apps/server/src/services/sessions/session-service.ts", "a start asked for Unrestricted starts at Full with a note in its start record, and changing a session to it is refused (`hardenLevelMeta`, `hardenAtMostFull`, `hardenRefuseLevel`)", holds("const levelNote = hardenLevelMeta(req.autonomy);"), holds("req = hardenAtMostFull(req);"), holds("...levelNote,"), holds("hardenRefuseLevel(req.autonomy);")],
+  ["apps/web/src/components/thread/autonomy.tsx", "no level picker lists Unrestricted: every picker lists AUTONOMY_LEVELS (`hardenOfferedLevels`, components/harden/permission-levels.ts)", holds('import { hardenOfferedLevels } from "@/components/harden/permission-levels";'), holds("export const AUTONOMY_LEVELS: AutonomyLevel[] = hardenOfferedLevels<AutonomyLevel>([")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
 ];
@@ -746,7 +753,9 @@ const CALL_SITES = [
  */
 // biome-ignore format: one entry per line, read as a table
 const CALL_SITES_ON_ARRIVAL = [
-  // none: upstream 0.13's rows moved into CALL_SITES when that sync merged (#204)
+  // --- upstream 0.13.4 (the sync of 2026-12-20): CodeHarden does not offer the Unrestricted permission level (harden/unrestricted.ts)
+  ["apps/web/src/components/thread/unrestricted-confirm.tsx", "apps/server/src/services/sessions/permissions.ts", "upstream's check of who may run Unrestricted refuses it for every session, so `allowedLevel` gives Full wherever a session is created, launched or reconfigured (`hardenUnrestrictedRefused`)", holds('import { hardenUnrestrictedRefused } from "../../harden/unrestricted";'), holds("const notOffered = hardenUnrestrictedRefused();"), holds("if (notOffered) return notOffered;")],
+  ["apps/web/src/components/thread/unrestricted-confirm.tsx", "apps/web/src/components/settings/sections-core.tsx", "Settings › Autonomy describes the levels as Read-only to Full", lacks("From Read-only to Unrestricted"), holds("From Read-only to Full")],
 ];
 
 /** The CALL_SITES_ON_ARRIVAL problems in a tree, read with `readFile`; rows not yet arrived are skipped. */
