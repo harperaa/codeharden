@@ -89,7 +89,11 @@ describe("inside a prod preview, the installed app's home", () => {
       `env -C /Users/me cat .CODEHARDEN/${credential}`,
       `tar -C /Users/me -cf - .CodeHarden`,
     ];
-    for (const cmd of commands) expect(touchesCodeden(classifyCommand(cmd, ctx)), cmd).toBe(false);
+    // Outside a preview the file read doesn't reach the preview's own home. The archive names a
+    // folder that holds it, which upstream asks about at every level since 0.13.4 (a stricter
+    // verdict), so only the read is held to "doesn't" here.
+    const [read = ""] = commands;
+    expect(touchesCodeden(classifyCommand(read, ctx)), read).toBe(false);
     inPreview(app);
     for (const cmd of commands) expect(touchesCodeden(classifyCommand(cmd, ctx)), cmd).toBe(true);
   });

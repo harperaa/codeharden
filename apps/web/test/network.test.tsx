@@ -171,7 +171,13 @@ describe("sign-in page", () => {
 describe("responsive layout modes", () => {
   it("uses a drawer below 1024 px and a rail on touch tablets in landscape", () => {
     const phone = viewportFrom({ phone: true, narrow: true, medium: true, coarse: true });
-    expect(phone).toEqual({ phone: true, drawerNav: true, railNav: false, sheetPanels: true });
+    // A match, not equality: upstream 0.13.4 adds `coarse` to the result (#740).
+    expect(phone).toMatchObject({
+      phone: true,
+      drawerNav: true,
+      railNav: false,
+      sheetPanels: true,
+    });
     const portrait = viewportFrom({ phone: false, narrow: true, medium: true, coarse: true });
     expect(portrait).toMatchObject({ drawerNav: true, sheetPanels: true });
     const landscape = viewportFrom({ phone: false, narrow: false, medium: true, coarse: true });
