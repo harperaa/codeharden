@@ -214,6 +214,14 @@ describe("the lines above the buttons", () => {
       expect(consentSummary(early, "full")[0]).toBe(secureFoundationCreatesLine(held));
     },
   );
+
+  it("names the level, and Full for one CodeHarden doesn't offer", () => {
+    const answers = { ...blank, name: "My Site", secrets: "doppler" as const };
+    expect(consentSummary(answers, "auto")[1]).toContain("(Auto permission level)");
+    // Upstream 0.13.4's Unrestricted: CodeHarden runs it as Full (docs/harden/UPSTREAM-DEVIATIONS.md).
+    const unrestricted = "unrestricted" as Parameters<typeof consentSummary>[1];
+    expect(consentSummary(answers, unrestricted)[1]).toContain("(Full permission level)");
+  });
 });
 
 describe("what the verification view says will happen", () => {

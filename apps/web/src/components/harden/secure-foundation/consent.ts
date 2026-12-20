@@ -27,12 +27,21 @@ export interface ConsentInput {
   autonomy: AutonomyLevel;
 }
 
-const LEVEL: Record<AutonomyLevel, string> = {
+/**
+ * The levels' names, keyed by the levels CodeHarden offers rather than by `AutonomyLevel`, so a
+ * level upstream adds (0.13.4's Unrestricted, which CodeHarden runs as Full) reads as Full
+ * instead of failing the build.
+ */
+const LEVEL: Record<"read_only" | "supervised" | "auto" | "full", string> = {
   read_only: "Read-only",
   supervised: "Supervised",
   auto: "Auto",
   full: "Full",
 };
+
+/** The name of `level`; Full for a level CodeHarden doesn't offer. */
+const levelName = (level: AutonomyLevel): string =>
+  LEVEL[level as keyof typeof LEVEL] ?? LEVEL.full;
 
 /** The folder the project is created in, as the server will build it. */
 export function projectPath(input: Pick<ConsentInput, "name" | "projectsDir" | "pathSeparator">) {
@@ -88,7 +97,7 @@ export function consentStatements(input: ConsentInput): string[] {
           "With the deploy on, the setup session pushes code and creates the repository and the Vercel project without asking for each command. It is given exactly the names listed below and told to stop and ask if anything differs: another owner, a public repository, a repository or project that already exists, a production deploy.",
         ]
       : []),
-    `A setup session runs on ${provider.displayName} at the ${LEVEL[input.autonomy]} permission level: it ${UNATTENDED}. ${provider.runsCommandFiles ? "It runs the template's /install command." : "It reads the template's install instructions and follows them."} ${product}'s protected areas and always-ask rules still apply, and it is told to refuse anything outside the project folder.`,
+    `A setup session runs on ${provider.displayName} at the ${levelName(input.autonomy)} permission level: it ${UNATTENDED}. ${provider.runsCommandFiles ? "It runs the template's /install command." : "It reads the template's install instructions and follows them."} ${product}'s protected areas and always-ask rules still apply, and it is told to refuse anything outside the project folder.`,
     "The setup first checks this computer again (Node, npm, git, the sign-ins). Only that part can ask you something, and it lands in the inbox. After it the setup runs without you.",
     `At the end you get the app's local URL${deploy ? " and the deployed URL. The deployed one stays up; the local one" : ". It"} ${URL_WHILE}: stopping or archiving that session, or quitting ${product}, stops the app.`,
     `The new project starts in Manual mode with automatic work off: apart from this setup session, ${product} starts nothing in it by itself. ${QUIET_MEANS}. ${QUIET_TURN_ON}.`,
@@ -145,7 +154,7 @@ export function consentSummary(
 ): [string, string, string, string] {
   return [
     secureFoundationCreatesLine(createsOf(answers)),
-    `The setup session ${UNATTENDED} (${LEVEL[autonomy]} permission level).`,
+    `The setup session ${UNATTENDED} (${levelName(autonomy)} permission level).`,
     answers.deploy
       ? `The app's local URL ${URL_WHILE}; the deployed one stays up.`
       : `The app's URL ${URL_WHILE}.`,
