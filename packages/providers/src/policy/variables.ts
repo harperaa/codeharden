@@ -1,4 +1,5 @@
 import { hardenWithoutNameParts } from "../harden/name-parts";
+import type { RiskAssessment } from "./assessment";
 import { binName, CD, unwrap } from "./command-words";
 import { isWin, type PathContext } from "./paths";
 import type { SimpleCommand } from "./shell";
@@ -384,3 +385,11 @@ export function unresolvedTarget(cmd: SimpleCommand, target: string, ctx: PathCo
 
 /** Why an unresolved target asks. */
 export const UNRESOLVED = "a path only known when the command runs";
+
+/**
+ * A change to a place only known when the command runs. It could be CodeDen's home or an agent
+ * CLI's login, so every level asks (#695).
+ */
+export function unresolvedRisk(reason: string): RiskAssessment {
+  return { risky: true, action: "outside_worktree", reason, always: true };
+}

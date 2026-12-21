@@ -89,7 +89,10 @@ describe("inside a prod preview, the installed app's home", () => {
       `env -C /Users/me cat .CODEHARDEN/${credential}`,
       `tar -C /Users/me -cf - .CodeHarden`,
     ];
-    for (const cmd of commands) expect(touchesCodeden(classifyCommand(cmd, ctx)), cmd).toBe(false);
+    // Outside a preview the read reaches nothing of CodeDen's. The archive does already: `tar`
+    // writes in /Users/me, which holds the preview's own home (`outsideGuards`, #695).
+    expect(touchesCodeden(classifyCommand(commands[0] ?? "", ctx))).toBe(false);
+    expect(touchesCodeden(classifyCommand(commands[1] ?? "", ctx))).toBe(true);
     inPreview(app);
     for (const cmd of commands) expect(touchesCodeden(classifyCommand(cmd, ctx)), cmd).toBe(true);
   });
