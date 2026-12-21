@@ -89,6 +89,12 @@ export const WorkspaceInspection = z.object({
   head: Sha.nullable(),
   branch: z.string().nullable(),
   singleLinkBytes: z.number().nonnegative(),
+  /**
+   * The checkout's folder is already gone, so nothing in it can be lost: the release only drops
+   * Git's record of it. `head` and `branch` are the branch tip, when the branch still exists.
+   * Absent from older runners.
+   */
+  missing: z.boolean().optional(),
 });
 export type WorkspaceInspection = z.infer<typeof WorkspaceInspection>;
 /** One retained or recoverable workspace in the storage dashboard. */

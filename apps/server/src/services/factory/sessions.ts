@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  ACTIVE_SESSION_STATUSES,
   type DiscoveryArea,
   type FactoryItem,
   isActiveSession,
@@ -56,8 +55,12 @@ type StartOn = {
   speed?: AgentChoice["speed"];
 };
 
-/** Statuses of sessions the kill switch stops: working ones, and those between turns. */
-const LIVE_STATUSES = new Set([...ACTIVE_SESSION_STATUSES, "idle", "interrupted"]);
+/**
+ * Statuses of sessions the kill switch stops: any that may still have an agent process. A
+ * failed turn leaves its process running with its MCP token (#760), so only a session that
+ * ended is skipped.
+ */
+const ENDED_STATUSES: ReadonlySet<string> = new Set(["stopped", "completed"]);
 
 /** Work key of the dark factory's scout (one long-lived session per project). */
 export const SCOUT_WORK_KEY = "factory:scout";
@@ -607,7 +610,7 @@ export class FactorySessions {
   private async stopWhere(projectId: string, which: (s: Session) => boolean): Promise<string[]> {
     const stopped: string[] = [];
     for (const s of this.list(projectId)) {
-      if (!LIVE_STATUSES.has(s.status) || !which(s)) continue;
+      if (ENDED_STATUSES.has(s.status) || !which(s)) continue;
       try {
         await this.deps.sessions.stop(s.id);
         stopped.push(s.id);

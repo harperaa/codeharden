@@ -40,7 +40,7 @@ async function files(cwd: string) {
   ]);
   return changes.stdout.length > 0;
 }
-/** Unknown ignored files may be the only copy. Allow only regenerable output directories. */
+/** Git state a release could lose, and ignored files that may be the only copy. */
 async function hazard(cwd: string): Promise<string | null> {
   const meta = await gitText(cwd, ["rev-parse", "--absolute-git-dir"]);
   for (const f of [
@@ -85,6 +85,27 @@ async function hazard(cwd: string): Promise<string | null> {
     return "Ignored files outside known build directories";
   return hardenIgnoredOutputHazard(ignored);
 }
+/**
+ * The checkout's folder is already gone, so nothing in it can be lost and the release only
+ * drops Git's record of it. The branch tip is pinned as for a clean release, so the task can
+ * still be restored from it.
+ */
+async function missingCheckout(cmd: Inspect, empty: Result): Promise<Result> {
+  const { repoPath: repo, branch, sessionId: id } = cmd;
+  const result: Result = { ...empty, missing: true };
+  if (!branch) return result;
+  const tip = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
+    okCodes: [0, 1],
+  });
+  const head = tip.code === 0 ? tip.stdout.toString().trim() : "";
+  if (!head) return result;
+  Object.assign(result, { head, branch });
+  if (!cmd.reserve) return result;
+  const recovery: RecoveryPoint = { head, branch };
+  await pin(repo, id, head);
+  await verify(repo, id, recovery);
+  return { ...result, recovery };
+}
 export async function inspectWorkspace(cmd: Inspect, home: string): Promise<Result> {
   const { repoPath: repo, path, branch, sessionId: id } = cmd;
   const result: Result = {
@@ -111,7 +132,12 @@ export async function inspectWorkspace(cmd: Inspect, home: string): Promise<Resu
     return result;
   }
   const info = await worktreeState(repo, path);
-  if (info.state === "missing") return blocked("Checkout is missing");
+  if (info.state === "missing") {
+    if (info.locked) return blocked("Unverified, nested or locked checkout");
+    // An unmounted or moved CodeDen home also looks like a missing checkout: never release then.
+    if (!existsSync(join(home, "wt"))) return blocked("CodeDen storage is unavailable");
+    return missingCheckout(cmd, result);
+  }
   if (info.state !== "registered" || info.containsOther || info.locked)
     return blocked("Unverified, nested or locked checkout");
   if (

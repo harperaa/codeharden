@@ -175,8 +175,8 @@ export function StorageSettings() {
                 </p>
               )}
               <p>
-                A file shared between workspaces counts once, split between them. Releasing one
-                workspace can free less than its size.
+                Files shared between workspaces count once. Releasing one frees only the files it
+                alone holds.
               </p>
               <p>
                 History {bytes(data.databaseBytes)} · Artifacts {bytes(data.artifactBytes)} · Trash{" "}
