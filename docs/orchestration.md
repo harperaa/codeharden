@@ -40,7 +40,7 @@ Both chats show the role badge, the model, the running cost and a **Read-only** 
 
 <p>
   <img src="images/harden/orchestrator-summary.png" width="49%" alt="The orchestrator answering &quot;What's going on across my projects?&quot; with sample projects: what each project is doing, what waits on you, and follow-up suggestions under its reply">
-  <img src="images/harden/pm-chat.png" width="49%" alt="A sample project's PM thread: a brief from the orchestrator, the PM's reply, an updates-since-your-last-turn summary and the PM's triage report, with Read-only in the header">
+  <img src="images/harden/pm-chat.png" width="49%" alt="A sample project's PM thread: a brief from the orchestrator, the PM's reply, an updates-since-your-last-turn summary and the PM's triage report, with Read-only in the header and the Dev preview and Verification mode switches under it">
 </p>
 
 ## Status digests
@@ -104,7 +104,7 @@ A PM chooses for itself (join when the request adds to the running work, wait wh
 
 Each project page shows a **Now / Next** strip: what's running and the upcoming scheduled automation runs. From there you can skip the next run of a schedule. PMs can do the same with `skip_next_run`, for example when an audit you started by hand will still be going at the scheduled time.
 
-![A sample project's page: the Now / Next strip with nothing running and no scheduled runs, the project's spend with sample figures, its active session, and three automations switched off](images/harden/project.png)
+![A sample project's page: its project mode set to Assisted, the Now / Next strip with one session waiting on you and the next scheduled security audit, the project's spend with sample figures, its active session, and two automations, one switched on](images/harden/project.png)
 
 ## Tools by role
 
@@ -152,7 +152,7 @@ The inbox collects everything waiting on you:
 
 Each item links to its session, issue and PR, and can be answered in place. The sidebar shows the count, and the **Waiting on you** box lists the top items. Toasts are on by default; browser notifications are opt-in in **Settings → Notifications**.
 
-![The inbox with sample projects: an approval to run a command, with Approve, Always allow this session and Deny, and a failed run with Retry and Dismiss](images/readme/inbox.png)
+![The inbox with sample projects: a conflict with work already running, with Wait, Join, Skip and Force, an approval to force-push with Approve once, Deny and Always allow this session, and an agent's questions](images/readme/inbox.png)
 
 ### Failed runs
 

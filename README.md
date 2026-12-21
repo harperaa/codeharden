@@ -40,6 +40,7 @@ Prefer an app? **[Download the desktop app](https://github.com/harperaa/codehard
 - [Works with the agents you already use](#works-with-the-agents-you-already-use)
 - [Everything you need in one place](#everything-you-need-in-one-place)
 - [The Dashboard: everything that needs you](#the-dashboard-everything-that-needs-you)
+- [Verification and storage](#verification-and-storage)
 - [Cloud sandboxes](#cloud-sandboxes)
 - [Safe by default](#safe-by-default)
 - [Get started](#get-started)
@@ -82,7 +83,7 @@ Run as many sessions as you like, side by side, with different agents on differe
 
 | The orchestrator | The inbox |
 |---|---|
-| ![The orchestrator answering "What's going on across my projects?" with sample projects: what each one is doing and what waits on you](docs/images/harden/orchestrator-summary.png) | ![The inbox with two items waiting: an approval to run a command, with Approve, Always allow this session and Deny, and a failed run with Retry and Dismiss](docs/images/readme/inbox.png) |
+| ![The orchestrator answering "What's going on across my projects?" with sample projects: what each one is doing and what waits on you](docs/images/harden/orchestrator-summary.png) | ![The inbox with sample projects: a conflict with work already running, with Wait, Join, Skip and Force, an approval to force-push with Approve once, Deny and Always allow this session, and an agent's questions](docs/images/readme/inbox.png) |
 
 ### 3. A software factory
 
@@ -104,7 +105,7 @@ A dark factory doesn't wait for you to file issues. You write down your vision f
 - **Stay in control.** Set how many agents run at once and a daily budget. Mark the areas agents must never touch. The factory pauses itself after repeated failures, and one click stops everything.
 - **It learns.** Reviewers note the rules of your codebase, so later agents get them right the first time.
 
-![A sample project's dark factory: the scout finds improvements by review area and files issues, which run through the same bug, feature and docs pipelines to Merge, with Run scout now and the kill switch on top](docs/images/harden/factory-dark.png)
+![A sample project's dark factory: the scout finds improvements by review area and files issues, which run through the same bug, feature and docs pipelines to Merge, with the kill switch on top and the budget and agents working underneath](docs/images/harden/factory-dark.png)
 
 Both factory levels are **experimental**. Try them on a test repository first. Read [The software factory and the dark factory](docs/software-factory.md) before you start.
 
@@ -122,7 +123,7 @@ CodeHarden runs the coding agents you already have, with the logins you already 
 
 Mix and match freely. Each session picks its own agent and model, and the factory can build with one provider and review with another. You need at least one of them. The setup screen tells you which are ready and how to fix the rest.
 
-![The model picker in a new session with sample data: the agents down the side, the chosen agent's models, and the effort levels](docs/images/harden/model-picker.png)
+![The model picker in a new session with sample data: the agents down the side, the chosen agent's models, the effort levels and the Fast speed switch](docs/images/harden/model-picker.png)
 
 ## Everything you need in one place
 
@@ -141,7 +142,7 @@ Mix and match freely. Each session picks its own agent and model, and the factor
 
 | Automations | Usage and cost |
 |---|---|
-| ![A sample project's automations: each with its schedule or trigger, Run and its switch, some on and some off, and the next runs with Skip](docs/images/harden/automations.png) | ![The usage report over 30 days, with sample figures: totals for spend, tokens, cache hit rate and cost per session, daily spend by model, and each model's share](docs/images/readme/usage.png) |
+| ![A sample project's automations: each with its schedule or trigger, Run and its switch, some on and some off, and the next runs with Skip](docs/images/harden/automations.png) | ![The usage report over 30 days, with sample figures: totals for API-equivalent cost, tokens, cache hit rate, cost per session and per merged PR, compute in sandboxes, and daily spend by model](docs/images/readme/usage.png) |
 
 ## The Dashboard: everything that needs you
 
@@ -157,9 +158,19 @@ One page, above the Inbox in the sidebar, for everything across all your project
 
 | A brief, with the scores' reasons | Merge, with each risk ticked off |
 |---|---|
-| ![An unfolded pull request row: the brief with its objective, impact, risk, confidence and concerns, and the reasons behind the merge confidence and risk scores](docs/images/readme/dashboard-brief.png) | ![The Merge confirmation for a sample pull request: checks, review and both scores, and one tick box each for a sensitive file and an untrusted author before Merge is enabled](docs/images/readme/dashboard-merge.png) |
+| ![An unfolded pull request row: the brief with its objective, impact, risk, confidence and concerns, and the reasons behind the merge confidence and risk scores](docs/images/readme/dashboard-brief.png) | ![The Merge confirmation for a sample pull request: checks, review and both scores, and a tick box for the protected and sensitive files it changes before Merge is enabled](docs/images/readme/dashboard-merge.png) |
 
 How it decides, item by item: [The Dashboard](docs/codeharden-dashboard.md).
+
+## Verification and storage
+
+A change doesn't count as done because an agent says so. Its tests and CI have to pass, in the factory a reviewer on another provider reads it, and steps that can't be undone wait for you or are blocked outright. Six rules say what counts; [How CodeHarden verifies changes](docs/codeharden-verification.md) lists every check and who enforces it. The **Verification** page, right after the Dashboard in the sidebar, shows the six rules on top and, for each project, how often pull requests pass on their first run, how long and how much verifying one takes, and what went wrong after a merge ([The Verification page](docs/codeharden-verification-page.md)).
+
+**When starts wait for storage.** If the disk runs low or the workspaces reach the storage budget you set, new sessions wait instead of failing. A banner in **Settings › Storage & runners** and one inbox item say why. They start by themselves once there is room, and **Retry waiting sessions** restarts them at once. See [Workspace lifecycle](docs/workspace-lifecycle.md).
+
+| The Verification page | The storage notice |
+|---|---|
+| ![The Verification page with sample projects: the six rules as cards on top, the 7, 30 and 90 day windows, the figures and trends for all projects, shared lessons, and a line per project with its mode and runs](docs/images/harden/verification-page.png) | ![Settings, Storage & runners with sample figures: a banner says new sessions are waiting because the workspace storage budget is reached, with Retry waiting sessions and Set the budget, above the storage meter](docs/images/harden/storage-banner.png) |
 
 ## Cloud sandboxes
 
@@ -172,7 +183,7 @@ A session can run its work in a cloud sandbox instead of on your computer. Choos
 
 | Runs on | Settings › Sandboxes |
 |---|---|
-| ![The Runs on picker in a new session's chat: This computer, Docker and a cloud sandbox backend (here the scripted one used for testing) with its size, hourly estimate and network access](docs/images/readme/sandbox-runs-on.png) | ![Settings, Sandboxes, Live sandboxes with sample sessions: each sandbox's state, age, run left, usage and estimated cost, with Open, Stop and Delete](docs/images/readme/sandbox-live.png) |
+| ![The Runs on picker in a new session's chat: This computer, Docker and a cloud sandbox backend (here the scripted one used for testing), each with its size and what it still needs set up](docs/images/readme/sandbox-runs-on.png) | ![Settings, Sandboxes, Live sandboxes with sample sessions: each sandbox's state, age, run left, usage and estimated cost, with Open, Stop and Delete](docs/images/readme/sandbox-live.png) |
 
 Set it up with [Sandboxes](docs/sandboxes.md): the backend, the agents' sign-ins for sandboxes, and protecting your repository on GitHub first.
 
@@ -183,7 +194,7 @@ Set it up with [Sandboxes](docs/sandboxes.md): the backend, the agents' sign-ins
 - **Risky actions ask first.** By default agents can edit and run ordinary commands in their own copy of the code. Anything risky comes to your inbox for approval first: changing files outside the project, force-pushing, deleting branches, installing software globally, or touching secrets.
 - **No stored logins.** CodeHarden uses your agents' and GitHub's own sign-ins and never stores them. Optional API keys go in your operating system's keychain.
 
-![A session waiting on you: an Approval needed card in the conversation asks before running a command, with Approve, Always allow this session and Deny, and the sidebar lists the session under Waiting on you](docs/images/readme/approval.png)
+![A session waiting on you: an Approval needed card in the conversation asks before a force push, with Approve once, Deny and Always allow this session, and the Diff panel shows the session's changes](docs/images/readme/approval.png)
 
 Full details: [Security](docs/security.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
