@@ -44,6 +44,15 @@ Take them from the repository, never from memory: source `scripts/harden/fork-co
 - **Don't run the whole test suite on this machine.** CI runs it on the sync pull request; you verify CI's result on the exact head commit (step 3) and run only the fast checks and the fork's own tests yourself.
 - The "Sync quarantine" status on a sync pull request is not a CI check. A sync pull request has none before it is approved; after the approval it shows where the sync stands (ready to merge, on hold, pushed after the approval, or an upstream commit still in quarantine). Never count it as a failed or unfinished check, never wait for it, and never try to turn it green; every other check on the head commit must still have finished and passed.
 
+## Upstream changes not taken
+
+The owner has decided that this fork does not take some upstream changes. `docs/harden/UPSTREAM-DEVIATIONS.md` lists them (rows marked "not taken", and its section "Upstream changes not taken"); read it every run. Today that is upstream #696, the Unrestricted permission level (owner decision 2026-12-21). For each of them:
+
+- In step 2, find the upstream commits in the sync that change its code or build on it (that name it, its files or its functions, or depend on it to work), and check that the merge commit leaves all of them out: contracts, server checks, provider policy branches, classifier changes, UI, settings text, docs and tests. Any part of it in the head is a finding; so is anything left out that is not part of it, and any adaptation beyond what upstream code needs to compile without it.
+- In step 2's comparison with a plain merge, a difference is explained either by a real conflict or by a change not taken, and the pull request lists each of the latter under "Upstream changes left out". One it doesn't list is a finding.
+- The drift guard (`scripts/harden/upstream-drift.test.mjs`, `NOT_TAKEN` and its `CALL_SITES` rows) must pass on the head. A change to those entries in a sync is a finding.
+- In step 6, name to the owner each upstream commit in the sync that touches or builds on such a change, with your recommendation "leave out, as decided", and ask, as one specific question, whether it stays out when the commit changes what the owner decided on.
+
 ## Step 1: what is there to review?
 
 Update WORKING from `origin` (step 2 says how), then run `scripts/harden/sync-review.sh pending`, WORKING's own copy. It lists the open sync pull requests into WORKING, one `pr:` line each with its number, its head, what it needs and why, from GitHub's labels, their times and the branch's pushes. Go by those lines; don't work it out yourself:
