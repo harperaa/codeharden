@@ -25,9 +25,9 @@ The steps for a person are in `docs/codeharden-npm-release.md`; read it first. T
 
 1. `node scripts/harden/npm-release.mjs status`: the version in `VERSION`, its npm form and tag, who is signed in, what is published. Stop if this version is already published.
 2. If the changes to ship aren't in a release yet, cut one on a clean, up-to-date `harden`: `scripts/harden/release.sh --dry-run`, show the owner the version and changelog entry it prints, then `scripts/harden/release.sh --push`. The dry run also prints the sync rule's verdict for each sync in the release and exits with an error when the real run would refuse: then stop there (the rule above).
-3. Get a clean checkout of the tag: `git fetch origin --tags`, then `git checkout v<VERSION>`, or a scratch worktree (`git worktree add --detach <dir> v<VERSION>`).
+3. Get a clean checkout of the tag: `git fetch origin --tags`, then `git checkout v<VERSION>`, or a scratch worktree inside your own worktree's ignored `.tmp/` (`git worktree add --detach .tmp/publish-<VERSION> v<VERSION>`), never a sibling folder or `/tmp`.
 4. `scripts/harden/publish.sh --dry-run` there. Report the name, version, `bin`, file count and what npm says it would publish, or the problems it lists.
-5. **If npm is signed out and the owner asked you for this publish, sign in** (the rule above; otherwise skip this step). npm only waits for the browser when it has a terminal, so run the command under a pseudo-terminal, in the background, with its output in a log file outside the repository:
+5. **If npm is signed out and the owner asked you for this publish, sign in** (the rule above; otherwise skip this step). npm only waits for the browser when it has a terminal, so run the command under a pseudo-terminal, in the background, with its output in a log file in your worktree's ignored `.tmp/` (`.tmp/npm-login.log`):
 
    ```sh
    script -q <log> node scripts/harden/npm-release.mjs login
@@ -43,7 +43,7 @@ The steps for a person are in `docs/codeharden-npm-release.md`; read it first. T
    Wait for `https://www.npmjs.com/auth/cli/...` in the log, pass it to the owner, open it for them and tell them npm is waiting for their approval. Then wait for the command to exit and delete the log. Without a terminal npm stops with `EOTP` and publishes nothing.
 
    **Otherwise** hand them the command to run in their own terminal on that tag: `scripts/harden/publish.sh`.
-7. **Verify from the registry, not from npm's output:** `npm view codeharden versions dist-tags`, and `npx codeharden@<npm version> --version` in an empty scratch folder. If the registry shows only a `0.0.0-stage` placeholder, the version is staged: the owner approves it on npmjs.com under account settings > Staged Packages. Don't report the release as published until the registry lists the version.
+7. **Verify from the registry, not from npm's output:** `npm view codeharden versions dist-tags`, and `npx codeharden@<npm version> --version` in an empty scratch folder under `.tmp/`. If the registry shows only a `0.0.0-stage` placeholder, the version is staged: the owner approves it on npmjs.com under account settings > Staged Packages. Don't report the release as published until the registry lists the version.
 8. Remove the scratch worktree, or `git checkout harden`. Check that no log file is left. If you signed in, say so in your report: npm is signed in on this computer as `<account>`, and `npm logout` signs it out.
 
 ## If the publish fails with E404

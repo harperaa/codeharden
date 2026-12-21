@@ -1,5 +1,6 @@
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalAction, AutonomyLevel } from "@codeden/contracts";
+import { homeRefusal } from "../harden/home-refusal";
 import { asksAtEveryLevel, touchesCodeden } from "../policy/assessment";
 import { isInNotes } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
@@ -87,11 +88,15 @@ export class ClaudePolicy {
    * shell's current directory, as for `gate`.
    */
   denial(toolName: string, input: Record<string, unknown>, dir?: string): string | undefined {
-    if (this.isReadOnly && touchesCodeden(this.assess(toolName, input, dir))) {
+    const risk = this.assess(toolName, input, dir);
+    if (this.isReadOnly && touchesCodeden(risk)) {
       return this.readOnly
         ? "This session is read-only: CodeDen's own home and credential files are off limits. Act through CodeDen tools instead."
         : "This session has read-only permissions: CodeDen's own home and credential files are off limits. Report what you found instead.";
     }
+    // CodeHarden: CodeDen's own home is refused at every level (`../harden/home-refusal`).
+    const refused = homeRefusal(risk);
+    if (refused) return refused;
     // A planning agent writes its plan into Claude's notes folders, at every level (the
     // `read_only` level included). Read-only roles (orchestrator, PMs) never plan.
     if (this.planning && !this.readOnly && this.isNotesEdit(toolName, input)) return undefined;

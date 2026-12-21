@@ -5,6 +5,9 @@ import { commandRisk, levelAllows } from "../src/codex/policy";
 import { OpenCodePolicy, type PermissionCall } from "../src/opencode/policy";
 import { classifyCommand, classifyRead, classifyWrite, type RiskContext } from "../src/policy/risk";
 import { wildcardMatchesNumbered } from "../src/policy/wildcard";
+import { askAboutCodedenHomeInThisFile } from "./support/harden-home-asks";
+
+askAboutCodedenHomeInThisFile();
 
 /**
  * Before CodeDen resets a damaged `remote-access.json` it keeps a copy next to it,

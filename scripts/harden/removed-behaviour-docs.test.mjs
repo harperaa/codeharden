@@ -161,6 +161,13 @@ const REMOVED = [
       "a listed check whose workflow's path or branch filter doesn't match the pull request doesn't apply; one whose filter matches, or can't be read, still counts as not started (docs/codeharden-verification-mode.md, \"What one run does\"; issue #227)",
     phrases: [/\bnever as not required\b/i, /\bpath filter kept from starting\b/i],
   },
+  {
+    id: "home-asks-at-every-level",
+    what: "an agent's access to CodeDen's own home outside its own folders asking for approval at every level",
+    replacedBy:
+      "refused at every level, Full included, with a message to stay in the worktree (#235; `packages/providers/src/harden/home-refusal.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 17)",
+    phrases: [/\bCodeDen's (?:own )?home\b[^.\n]{0,80}\basks? at every level\b/i],
+  },
 ];
 
 /**
@@ -181,6 +188,34 @@ const ALLOWED = [
     pattern: /"CI on main is red \(Build, test and install on abc1234\)/,
     reason:
       "upstream's design doc: an example of the factory's status text naming a check, about any project's CI, not a description of CodeHarden's ci.yml",
+  },
+  {
+    id: "home-asks-at-every-level",
+    file: "docs/DESIGN.md",
+    pattern:
+      /In CodeDen's home, outside the session's own folders, anything but moving through it asks at every level/,
+    reason:
+      "upstream's design doc (§11.2, where a command runs) describes upstream's ask; CodeHarden refuses instead, listed in docs/harden/UPSTREAM-DEVIATIONS.md row 17",
+  },
+  {
+    id: "home-asks-at-every-level",
+    file: "docs/DESIGN.md",
+    pattern: /A folder in CodeDen's own home outside the session's own folders asks at every level/,
+    reason:
+      "upstream's design doc (§11.2, the folder a provider names) describes upstream's ask; CodeHarden refuses instead, listed in docs/harden/UPSTREAM-DEVIATIONS.md row 17",
+  },
+  {
+    id: "home-asks-at-every-level",
+    file: "docs/security.md",
+    pattern: /in CodeDen's own home it asks at every level/,
+    reason:
+      "upstream's security doc describes upstream's ask; CodeHarden refuses instead, listed in docs/harden/UPSTREAM-DEVIATIONS.md row 17",
+  },
+  {
+    id: "home-asks-at-every-level",
+    file: "docs/harden/UPSTREAM-DEVIATIONS.md",
+    pattern: /^\| 16 \| Approval check: names that start with dots \| A relative name/,
+    reason: "the row's Upstream column describes upstream's behaviour, which the fork replaced",
   },
 ];
 

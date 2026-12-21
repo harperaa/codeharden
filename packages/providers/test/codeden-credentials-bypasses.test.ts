@@ -5,6 +5,9 @@ import { assessClaudeTool } from "../src/claude/tools";
 import { commandRisk, levelAllows } from "../src/codex/policy";
 import { OpenCodePolicy, type PermissionCall } from "../src/opencode/policy";
 import { classifyCommand, classifyRead, classifyWrite, type RiskContext } from "../src/policy/risk";
+import { askAboutCodedenHomeInThisFile } from "./support/harden-home-asks";
+
+askAboutCodedenHomeInThisFile();
 
 /**
  * Ordinary command syntax that names CodeDen's own credential files (§11.2, §15) must not slip

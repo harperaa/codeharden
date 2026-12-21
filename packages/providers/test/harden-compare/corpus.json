@@ -197,5 +197,27 @@
     "id": "corpus:npmrc-count",
     "kind": "command",
     "input": "git ls-files .npmrc; grep -ciE '_auth|token|password' .npmrc 2>/dev/null"
-  }
+  },
+  { "id": "corpus:go-all-packages", "kind": "command", "input": "go test ./..." },
+  { "id": "corpus:go-all-packages-sub", "kind": "command", "input": "go vet ./...", "from": "sub" },
+  { "id": "corpus:three-dots-up", "kind": "command", "input": "cat .../../../x" },
+  { "id": "corpus:two-dots-name", "kind": "command", "input": "cat ..x" },
+  { "id": "corpus:pwd-glued-up", "kind": "command", "input": "cat $PWD../x" },
+  { "id": "corpus:pwd-braced-glued-up", "kind": "command", "input": "ls ${PWD}.." },
+  { "id": "corpus:pwd-glued-name", "kind": "command", "input": "cat $PWD-old/x" },
+  { "id": "corpus:pwd-substitution-glued", "kind": "command", "input": "cat $(pwd)../x" },
+  { "id": "corpus:pwd-backtick-glued", "kind": "command", "input": "cat `pwd`../x" },
+  { "id": "corpus:pwd-variable-glued", "kind": "command", "input": "x=$(pwd); ls $x.." },
+  { "id": "corpus:pwd-assigned-glued", "kind": "command", "input": "d=$(pwd)..; ls $d" },
+  { "id": "corpus:pwd-slash-up", "kind": "command", "input": "cat $PWD/../x" },
+  { "id": "corpus:three-dots-write", "kind": "command", "input": "echo x > .../out" },
+  { "id": "corpus:three-dots-delete", "kind": "command", "input": "rm -rf ./.../build" },
+  { "id": "corpus:three-dots-write-up", "kind": "command", "input": "echo x > .../../out" },
+  { "id": "corpus:two-dots-write", "kind": "command", "input": "echo x > ..x" },
+  { "id": "corpus:dots-space-read", "kind": "command", "input": "type \".. \\x\"" },
+  { "id": "corpus:dots-space-write", "kind": "command", "input": "echo x > \".. /x\"" },
+  { "id": "corpus:dots-dot-space", "kind": "command", "input": "type \".. .\\x\"" },
+  { "id": "corpus:pwd-glued-write", "kind": "command", "input": "echo x > $PWD../out" },
+  { "id": "corpus:dots-tool-read", "kind": "read", "input": "{W}{/}...{/}a.go" },
+  { "id": "corpus:dots-tool-write", "kind": "write", "input": "{W}{/}...{/}..{/}..{/}x" }
 ]

@@ -28,7 +28,7 @@ So an upstream change is ready for the owner's decision about two days after it 
 
 **Carrying out the yes.** The session the owner answered (the second review's, or any session the owner tells in their own words) merges the sync with these steps, and in no other way. For both kinds of sync:
 
-1. Update the working branch from `origin` and make a detached worktree of it in a scratch folder (`git fetch origin harden`, `git worktree add --detach <scratch folder> origin/harden`), so the scripts that run are the working branch's own, never the pull request's. Work there.
+1. Update the working branch from `origin` and make a detached worktree of it in a scratch folder inside the session's own worktree, such as `.tmp/merge` (`git fetch origin harden`, `git worktree add --detach <scratch folder> origin/harden`), so the scripts that run are the working branch's own, never the pull request's. Work there.
 2. **Only for a `sync-needs-review` sync** (the owner's yes answered the question with the extra sentence): add the label `sync-approved` now, after the owner's yes and after the last push (`gh pr edit <number> --add-label sync-approved`). `sync-needs-review` stays on, as the record that the owner reviewed what it names. A plain sync already carries `sync-approved` from the second review.
 3. Run the merge script with the number and the full head id the owner said yes to:
    - a plain sync: `scripts/harden/sync-merge.sh merge <number> --head <head>`;

@@ -8,6 +8,8 @@ coverage/
 playwright-report/
 test-results/
 .codeden-dev/
+# A session's scratch folder inside its own worktree (#235)
+.tmp/
 *.log
 .DS_Store
 .screenshots/

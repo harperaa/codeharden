@@ -16,6 +16,7 @@ import type { SandboxService } from "../../execution/sandboxes";
 import { hardenProviderGate, hardenSessionOptions } from "../../harden/agent-clis";
 import { hardenFirstInputDelivered, hardenKeepFirstInput } from "../../harden/first-input";
 import { hardenSignInDelivered } from "../../harden/sandboxes/sign-in-delivered";
+import { withWorktreeRule } from "../../harden/worktree-rule";
 import { codedenSystemPrompt, MCP_SERVER_NAME } from "../../mcp/prompt";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { ArtifactService } from "../artifacts";
@@ -613,11 +614,13 @@ export class SessionLauncher {
    * compaction; the others get CodeDen's prompt unchanged.
    */
   private systemPrompt(session: Session, project: Project | null): string {
-    const base = withDecisionGuidance(
-      codedenSystemPrompt(session, project),
-      session.role,
-      this.deps.decisionStyle?.(),
-      session,
+    const base = withWorktreeRule(
+      withDecisionGuidance(
+        codedenSystemPrompt(session, project),
+        session.role,
+        this.deps.decisionStyle?.(),
+        session,
+      ),
     );
     const settings = this.deps.tokenSaver?.();
     if (!settings) return base;

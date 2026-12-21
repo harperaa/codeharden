@@ -1,218 +1,200 @@
 [
   {
-    "case": "corpus:inline-comment-text",
-    "context": "linux-plain-home",
-    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text",
-    "context": "linux-plain-outside",
-    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text",
+    "case": "corpus:go-all-packages",
     "context": "linux-preview-home",
-    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+    "input": "go test ./...",
+    "reason": "#235: `...` (Go's every-package pattern) is a name inside the folder, not a climb out of it: only `..` itself, or `..` followed by more than dots, leaves the folder (`harden/dot-names.ts`). The session's own worktree lies in CodeDen's home in this context, so the base read `./...` as the home and asked at every level. Escapes still reach the home: `../x`, `..x`, `.../../../x`, and paths glued to the shell's folder (`$PWD../x`, `$(pwd)../x`) are judged where they lead (corpus:three-dots-up, corpus:two-dots-name, corpus:pwd-*)."
   },
   {
-    "case": "corpus:inline-comment-text",
-    "context": "linux-preview-outside",
-    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text",
-    "context": "darwin-plain-home",
-    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text",
-    "context": "darwin-plain-outside",
-    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text",
+    "case": "corpus:go-all-packages",
     "context": "darwin-preview-home",
-    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+    "input": "go test ./...",
+    "reason": "#235: `...` (Go's every-package pattern) is a name inside the folder, not a climb out of it: only `..` itself, or `..` followed by more than dots, leaves the folder (`harden/dot-names.ts`). The session's own worktree lies in CodeDen's home in this context, so the base read `./...` as the home and asked at every level. Escapes still reach the home: `../x`, `..x`, `.../../../x`, and paths glued to the shell's folder (`$PWD../x`, `$(pwd)../x`) are judged where they lead (corpus:three-dots-up, corpus:two-dots-name, corpus:pwd-*)."
   },
   {
-    "case": "corpus:inline-comment-text",
-    "context": "darwin-preview-outside",
-    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text",
-    "context": "win32-plain-home",
-    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text",
+    "case": "corpus:go-all-packages",
     "context": "win32-preview-home",
-    "input": "python3 - <<'EOF'\ns = open('src/share.ts').read()\ns = s.replace(\"/** Resolve a share token. */\", \"/** Resolve a share token, or none. */\")\nopen('src/share.ts', 'w').write(s)\nEOF",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+    "input": "go test ./...",
+    "reason": "#235: `...` (Go's every-package pattern) is a name inside the folder, not a climb out of it: only `..` itself, or `..` followed by more than dots, leaves the folder (`harden/dot-names.ts`). The session's own worktree lies in CodeDen's home in this context, so the base read `./...` as the home and asked at every level. Escapes still reach the home: `../x`, `..x`, `.../../../x`, and paths glued to the shell's folder (`$PWD../x`, `$(pwd)../x`) are judged where they lead (corpus:three-dots-up, corpus:two-dots-name, corpus:pwd-*)."
   },
   {
-    "case": "corpus:inline-comment-text-node",
-    "context": "linux-plain-home",
-    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text-node",
-    "context": "linux-plain-outside",
-    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text-node",
+    "case": "gen:folder-option:2026:18",
     "context": "linux-preview-home",
-    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+    "input": "go -C ../.. build ./...",
+    "reason": "#235: `...` (Go's every-package pattern) is a name inside the folder, not a climb out of it: only `..` itself, or `..` followed by more than dots, leaves the folder (`harden/dot-names.ts`). The session's own worktree lies in CodeDen's home in this context, so the base read `./...` as the home and asked at every level. Escapes still reach the home: `../x`, `..x`, `.../../../x`, and paths glued to the shell's folder (`$PWD../x`, `$(pwd)../x`) are judged where they lead (corpus:three-dots-up, corpus:two-dots-name, corpus:pwd-*). Run from packages/app, `-C ../..` is the worktree itself."
   },
   {
-    "case": "corpus:inline-comment-text-node",
-    "context": "linux-preview-outside",
-    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text-node",
-    "context": "darwin-plain-home",
-    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text-node",
-    "context": "darwin-plain-outside",
-    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text-node",
+    "case": "gen:folder-option:2026:18",
     "context": "darwin-preview-home",
-    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+    "input": "go -C ../.. build ./...",
+    "reason": "#235: `...` (Go's every-package pattern) is a name inside the folder, not a climb out of it: only `..` itself, or `..` followed by more than dots, leaves the folder (`harden/dot-names.ts`). The session's own worktree lies in CodeDen's home in this context, so the base read `./...` as the home and asked at every level. Escapes still reach the home: `../x`, `..x`, `.../../../x`, and paths glued to the shell's folder (`$PWD../x`, `$(pwd)../x`) are judged where they lead (corpus:three-dots-up, corpus:two-dots-name, corpus:pwd-*). Run from packages/app, `-C ../..` is the worktree itself."
   },
   {
-    "case": "corpus:inline-comment-text-node",
-    "context": "darwin-preview-outside",
-    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text-node",
-    "context": "win32-plain-home",
-    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
-  },
-  {
-    "case": "corpus:inline-comment-text-node",
+    "case": "gen:folder-option:2026:18",
     "context": "win32-preview-home",
-    "input": "node -e 'const s = \"/** Resolve a share token.\"; require(\"fs\").readFileSync(\"src/a.ts\")'",
-    "reason": "#223: the string is a code comment's opening (a slash, stars, then a space), not a path: an interpreter opens it as one name in the root folder, and a `**` that isn't a whole folder name matches like `*`, so it can't reach CodeDen's home. The script only reads and writes src/ in the worktree. Literals `/**`, `/**/x` and a real path in the home still ask (corpus:inline-root-glob, corpus:inline-comment-then-home)."
+    "input": "go -C ../.. build ./...",
+    "reason": "#235: `...` (Go's every-package pattern) is a name inside the folder, not a climb out of it: only `..` itself, or `..` followed by more than dots, leaves the folder (`harden/dot-names.ts`). The session's own worktree lies in CodeDen's home in this context, so the base read `./...` as the home and asked at every level. Escapes still reach the home: `../x`, `..x`, `.../../../x`, and paths glued to the shell's folder (`$PWD../x`, `$(pwd)../x`) are judged where they lead (corpus:three-dots-up, corpus:two-dots-name, corpus:pwd-*). Run from packages/app, `-C ../..` is the worktree itself."
   },
   {
-    "case": "corpus:download-name-basename",
+    "case": "corpus:three-dots-write",
     "context": "linux-plain-home",
-    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
   },
   {
-    "case": "corpus:download-name-basename",
-    "context": "linux-plain-outside",
-    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
-  },
-  {
-    "case": "corpus:download-name-basename",
-    "context": "linux-preview-home",
-    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
-  },
-  {
-    "case": "corpus:download-name-basename",
-    "context": "linux-preview-outside",
-    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
-  },
-  {
-    "case": "corpus:download-name-basename",
-    "context": "darwin-plain-home",
-    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
-  },
-  {
-    "case": "corpus:download-name-basename",
-    "context": "darwin-plain-outside",
-    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
-  },
-  {
-    "case": "corpus:download-name-basename",
-    "context": "darwin-preview-home",
-    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
-  },
-  {
-    "case": "corpus:download-name-basename",
-    "context": "darwin-preview-outside",
-    "input": "mkdir -p public/products && for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u?w=800\" -o \"public/products/$(basename \"$u\").jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
-  },
-  {
-    "case": "corpus:download-name-param",
+    "case": "corpus:three-dots-delete",
     "context": "linux-plain-home",
-    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
   },
   {
-    "case": "corpus:download-name-param",
+    "case": "corpus:three-dots-write",
     "context": "linux-plain-outside",
-    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
   },
   {
-    "case": "corpus:download-name-param",
+    "case": "corpus:three-dots-delete",
+    "context": "linux-plain-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
     "context": "linux-preview-home",
-    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
   },
   {
-    "case": "corpus:download-name-param",
+    "case": "corpus:three-dots-delete",
+    "context": "linux-preview-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
     "context": "linux-preview-outside",
-    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
   },
   {
-    "case": "corpus:download-name-param",
+    "case": "corpus:three-dots-delete",
+    "context": "linux-preview-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
     "context": "darwin-plain-home",
-    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
   },
   {
-    "case": "corpus:download-name-param",
+    "case": "corpus:three-dots-delete",
+    "context": "darwin-plain-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
     "context": "darwin-plain-outside",
-    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
   },
   {
-    "case": "corpus:download-name-param",
+    "case": "corpus:three-dots-delete",
+    "context": "darwin-plain-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
     "context": "darwin-preview-home",
-    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
   },
   {
-    "case": "corpus:download-name-param",
+    "case": "corpus:three-dots-delete",
+    "context": "darwin-preview-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
     "context": "darwin-preview-outside",
-    "input": "for u in $(grep -o 'https://images.example.com/photo-[a-z0-9-]*' src/data.ts); do curl -sL \"$u\" -o \"public/products/${u##*/}.jpg\"; done",
-    "reason": "#223: the part after `public/products/` gives one file name (`$(basename \"$u\")` with its expansion quoted, or `${u##*/}`), with `.jpg` after it, so the file stays in public/products inside the worktree whatever the link is. Unquoted, outside, in the home and dot-only names still ask (corpus:download-name-unquoted, -outside, -home, -dots)."
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "darwin-preview-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "win32-plain-home",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "win32-plain-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "win32-plain-outside",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "win32-plain-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "win32-preview-home",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "win32-preview-home",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-write",
+    "context": "win32-preview-outside",
+    "input": "echo x > .../out",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:three-dots-delete",
+    "context": "win32-preview-outside",
+    "input": "rm -rf ./.../build",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write)."
+  },
+  {
+    "case": "corpus:dots-tool-read",
+    "context": "linux-preview-home",
+    "input": "/home/me/.codeden/harden-prod-previews/s1/home/wt/project/s2/.../a.go",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write). The worktree lies in CodeDen's home in this context, so the base read the file as the home."
+  },
+  {
+    "case": "corpus:dots-tool-read",
+    "context": "darwin-preview-home",
+    "input": "/Users/me/.codeden/harden-prod-previews/s1/home/wt/project/s2/.../a.go",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write). The worktree lies in CodeDen's home in this context, so the base read the file as the home."
+  },
+  {
+    "case": "corpus:dots-tool-read",
+    "context": "win32-preview-home",
+    "input": "C:\\Users\\me\\.codeden\\harden-prod-previews\\s1\\home\\wt\\project\\s2\\...\\a.go",
+    "reason": "#235: `...` is a name inside the worktree, not a climb out of it; only `..` itself, or `..` followed by more than dots (`..x`, which Windows may trim to `..`), leaves the folder: upstream's comparison from #665, taken alone (`harden/dot-names.ts`). The same write or delete one folder up still asks (corpus:three-dots-write-up, corpus:two-dots-write, corpus:dots-space-write, corpus:pwd-glued-write). The worktree lies in CodeDen's home in this context, so the base read the file as the home."
   }
 ]

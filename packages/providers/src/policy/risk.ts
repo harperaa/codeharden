@@ -1,3 +1,4 @@
+import { inlineScriptWrite } from "../harden/inline-script-reason";
 import { currentGitBranch } from "../util/git-head";
 import { agentPermissionsCommand } from "./agent-permissions";
 import { asksAtEveryLevel, mostSevere, type RiskAssessment, risky, SAFE } from "./assessment";
@@ -332,7 +333,7 @@ function classifyActions(
   // every path it names, read as `cat` would read it.
   for (const text of code.code) {
     for (const target of inlineCodeWrites(text)) {
-      const write = classifyWrite(target, here);
+      const write = inlineScriptWrite(target, classifyWrite(target, here));
       if (write.risky && write.action !== "file_change") found.push(write);
     }
     for (const item of inlineCodePaths(text)) found.push(classifyRead(item, here));
