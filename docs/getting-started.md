@@ -1,12 +1,12 @@
 # Getting started
 
-From `npx codeden` to your first agent session in a couple of minutes, without typing a credential if your machine is already set up.
+From `npx codeharden` to your first agent session in a couple of minutes, without typing a credential if your machine is already set up.
 
 ## 1. Check the requirements
 
 | Requirement | Check | Notes |
 |---|---|---|
-| Node.js 24.5.0 or newer | `node --version` | CodeDen refuses to start on older versions (24.5.0 is the first 24.x with hybrid post-quantum TLS key exchange) |
+| Node.js 24.5.0 or newer | `node --version` | CodeDen refuses to start on older versions (24.5.0 is the first 24.x with post-quantum TLS key exchange) |
 | git | `git --version` | Set `user.name` and `user.email`: `git config --global user.name "Your Name"` |
 | Claude Code, Codex CLI, OpenCode 2.2+, the Cursor CLI and/or Antigravity CLI 1.5.30+ | `claude --version`, `codex --version`, `opencode --version`, `agent --version`, `agy --version` | At least one, **signed in** (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, or `agy login`; OpenCode's own free models work without an account) |
 | GitHub CLI *(optional)* | `gh auth status` | Needed for issues, PRs, evidence, triage and the factory |
@@ -21,7 +21,7 @@ CodeDen uses your installed CLIs and their logins, including claude.ai, ChatGPT,
 ## 2. Start CodeDen
 
 ```sh
-npx codeden
+npx codeharden
 ```
 
 CodeDen creates its data directory (`~/.codeden/`), generates a per-install token, starts the server on `http://127.0.0.1:4317` (and the runner in the background), and opens your browser on an authenticated link. The terminal shows the URL in case the browser didn't open.
@@ -29,8 +29,8 @@ CodeDen creates its data directory (`~/.codeden/`), generates a per-install toke
 Prefer a global install?
 
 ```sh
-npm i -g codeden
-codeden
+npm i -g codeharden
+codeharden
 ```
 
 Useful flags: `--port <n>`, `--home <dir>`, `--no-open`. See the [CLI reference](reference.md#cli-reference).
@@ -53,12 +53,12 @@ Anything that passes is never asked about. Anything missing gets one fix: the in
 
 CodeDen looks for Claude Code, Codex, OpenCode, the Cursor CLI, Antigravity CLI and the GitHub CLI on your PATH, then in their installers' own folders, such as `~/.local/bin`, where the native Claude Code installer puts `claude` even when that folder isn't on your PATH. A copy that doesn't run (for example an npm shim left behind after its package was removed) is skipped and shown as **installed but broken**, with its path; see [Troubleshooting](troubleshooting.md#claude-code-codex-or-opencode-is-installed-but-broken). **Re-check** also picks up PATH changes you made after starting CodeDen.
 
-![The first-run setup checklist](images/setup.png)
+![The first-run setup checklist with sample results: each agent, the GitHub CLI, git and the browser with its status, one agent not signed in with its login command and a Sign in button, and an optional install for Claude Code support](images/harden/setup.png)
 
 You can re-open the checklist any time from **Settings › First-run setup**, or check from the terminal:
 
 ```sh
-npx codeden doctor
+npx codeharden doctor
 ```
 
 CodeDen also re-checks silently on every launch and warns when something changes, such as an expiring Claude login or a CLI version that's too old.
@@ -112,7 +112,7 @@ What happens next:
 4. When the turn ends you'll see the summary, the cost, and **follow-up chips** with suggested next prompts.
 5. Open the right panel (**Ctrl/Cmd+\\**) to review the **Diff**, browse **Files**, use the **Terminal** or watch the **Browser**. Commit and push from the git bar. In a GitHub project, **Open PR** in the git bar (or in the **Issue / PR** tab) asks the agent to open a pull request: it commits what's left, pushes and writes the description, and the PR then shows in the Issue / PR tab.
 
-![A finished turn: summary, follow-up chips and the diff](images/session.png)
+![A finished turn in a sample project: the reply and its to-do list, follow-up chips above the message box, and the Diff panel with the changed files](images/readme/session.png)
 
 ## 6. Talk to the orchestrator and your PM
 
@@ -120,6 +120,8 @@ What happens next:
 - **Project manager** (under each project): it can triage issues, start sessions for you, follow them and report back.
 
 Expand **Needs you**, **In progress**, **Completed** or **Coming up** above the Orchestrator chat to see pending decisions, live sessions, recent completions or scheduled runs. Select an item to open it.
+
+![The orchestrator's start screen with sample projects: suggested questions about all your projects, and the projects listed underneath](images/readme/orchestrator.png)
 
 See [Orchestration](orchestration.md).
 
@@ -143,8 +145,8 @@ A project can override these for its own new sessions: open the project and its 
 
 ## Stopping CodeDen
 
-- **Ctrl+C** in the terminal stops the server. Agents mid-turn keep running in the runner and are picked up again by the next `codeden`.
-- `codeden stop` stops both the server and the runner.
+- **Ctrl+C** in the terminal stops the server. Agents mid-turn keep running in the runner and are picked up again by the next `codeharden`.
+- `codeharden stop` stops both the server and the runner.
 
 ## Next steps
 

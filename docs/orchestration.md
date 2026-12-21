@@ -18,9 +18,9 @@ Only a change of that role setting moves them. Changing a project's **Default ag
 
 **Starting a conversation over.** The orchestrator's and each PM's chat is one long conversation. When it has grown hard to read or carries stale context, choose **Start fresh…** in the chat's ⋯ menu. After you confirm, the current conversation is archived and a new, empty one starts on the provider and model set in **Settings → Providers → Defaults per role** (so it is also a way out of a provider that keeps failing). Project notes, scheduled wake-ups, updates not yet delivered, open inbox items and the work the PM started carry over; the old history doesn't, and nothing is deleted. Start fresh waits while a turn is running or a question or approval is open: the menu says which. The earlier conversation stays readable but can't be continued; open it from the toast, from search, or, for a PM, from the project's **Archived** sessions. The same holds for a conversation retired by a provider change.
 
-**When a provider runs out.** If the orchestrator's or a PM's provider reaches its usage limit in the middle of a turn, CodeDen moves them to another provider that is installed and signed in, sends your message again there and tells you: "Switched from A to B: A hit its usage limit (until 14:30)" appears in the chat and in the inbox. The conversation starts over on the new provider, as with Start fresh; notes, wake-ups, inbox items and queued messages carry over. Once the limit has reset, their next turn moves back to the provider you chose, with the same notice. If the provider didn't say when it resets, they stay where they are until you pick a provider in **Settings → Providers → Defaults per role**. If no other provider is ready, nothing is switched and the chat says so. Turn this off with **Switch provider automatically when a limit is hit** in the same place.
+**When a provider runs out.** CodeHarden ships this switched off: a turn that fails at its provider's usage limit fails like any other and waits for you. Turn it on with **Settings → Providers → Defaults per role → Switch provider automatically when a limit is hit**. With it on, if the orchestrator's or a PM's provider reaches its usage limit in the middle of a turn, CodeDen moves them to another provider that is installed and signed in, sends your message again there and tells you: "Switched from A to B: A hit its usage limit (until 14:30)" appears in the chat and in the inbox. The conversation starts over on the new provider, as with Start fresh; notes, wake-ups, inbox items and queued messages carry over. Once the limit has reset, their next turn moves back to the provider you chose, with the same notice. If the provider didn't say when it resets, they stay where they are until you pick a provider in **Settings → Providers → Defaults per role**. If no other provider is ready, nothing is switched and the chat says so. Turn it off again in the same place.
 
-![A PM reporting on its project](images/pm-chat.png)
+**What they bring to you (decision style).** CodeHarden tells the orchestrator and every PM to settle small things themselves and bring you only what needs you. They decide and carry out wording, naming, defaults, minor review findings, follow-up fixes, extra verification, docs-only changes and which review to run, and mention each in one line at most. You get large issues with security or performance impact, and steps only you can take (an approval or click they have no tool for, a credential, spending money, a release, a message to people outside the project, a destructive or irreversible step). Each comes with one recommendation, the exact next step and what happens if you do nothing. Summaries lead with the outcome and hold at most one or two decisions; the rest goes in the pull request or the project notes. They don't report work as done on an agent's report or a green badge alone: they read the change and see the tests run first. None of this widens what they may do: merges, releases, protected areas, untrusted authors and approvals follow the same rules as before. Switch it in **Settings → General → Decision style**: **Resolve small things, bring me only large issues with a recommendation** (the default) or **Report everything**, which leaves their instructions as CodeDen's own. A change applies to conversations started after it, and to resumed ones on Claude Code, Codex and OpenCode (Cursor and Gemini CLI keep a resumed conversation's first instructions); **Start fresh…** applies it at once on every provider.
 
 ## How work flows
 
@@ -38,7 +38,10 @@ Only a change of that role setting moves them. Changing a project's **Default ag
 
 Both chats show the role badge, the model, the running cost and a **Read-only** marker in the header.
 
-![The orchestrator summarising running work, items waiting on you and recent finishes](images/orchestrator.png)
+<p>
+  <img src="images/harden/orchestrator-summary.png" width="49%" alt="The orchestrator answering &quot;What's going on across my projects?&quot; with sample projects: what each project is doing, what waits on you, and follow-up suggestions under its reply">
+  <img src="images/harden/pm-chat.png" width="49%" alt="A sample project's PM thread: a brief from the orchestrator, the PM's reply, an updates-since-your-last-turn summary and the PM's triage report, with Read-only in the header">
+</p>
 
 ## Status digests
 
@@ -101,6 +104,8 @@ A PM chooses for itself (join when the request adds to the running work, wait wh
 
 Each project page shows a **Now / Next** strip: what's running and the upcoming scheduled automation runs. From there you can skip the next run of a schedule. PMs can do the same with `skip_next_run`, for example when an audit you started by hand will still be going at the scheduled time.
 
+![A sample project's page: the Now / Next strip with nothing running and no scheduled runs, the project's spend with sample figures, its active session, and three automations switched off](images/harden/project.png)
+
 ## Tools by role
 
 Agents see only the tools for their role; everything else isn't listed at all. The core and situational-awareness tools are always loaded; the rest sit behind tool search so they don't fill the context window.
@@ -147,6 +152,8 @@ The inbox collects everything waiting on you:
 
 Each item links to its session, issue and PR, and can be answered in place. The sidebar shows the count, and the **Waiting on you** box lists the top items. Toasts are on by default; browser notifications are opt-in in **Settings → Notifications**.
 
+![The inbox with sample projects: an approval to run a command, with Approve, Always allow this session and Deny, and a failed run with Retry and Dismiss](images/readme/inbox.png)
+
 ### Failed runs
 
 - **One item per run.** A session has one **Failed run** item. If it fails again (another crash, a Retry that fails), the same item is updated with the latest error and counts the attempts ("Failed 3 times"). A second item is never added, but each failure still wakes the PM, reaches the orchestrator for work it passed on, and fires `session.failed` automations.
@@ -167,5 +174,3 @@ Not everything that lands in the inbox needs you, so CodeDen tags each item and 
 Switched-off categories still land in the inbox (and the factory's in the daily digest). Several updates within a few seconds become one toast ("4 updates from the factory"), and at most three toasts are on screen at once. A toast says what happened in one line, and **Open** goes to the thing itself: a failed run opens its session, anything else opens the inbox scrolled to that item (or conflict). Browser and system notifications follow the same rules: a burst is one notification that updates in place.
 
 Approvals and questions block an agent until you answer, so they also play a short chime (turn it off with **Sound when an agent needs you**), keep a toast on screen until you open or resolve them, put an amber dot on the tab icon, and make a background tab's title alternate with "⏳ Waiting on you".
-
-![The inbox](images/inbox.png)

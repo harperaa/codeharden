@@ -5,13 +5,21 @@ import { listOnlyReads, locationsThrough, ranLists, withFunctions } from "./bloc
 import { codedenCommand, pathsOf } from "./codeden-command";
 import { binName, DISCARD, unwrap } from "./command-words";
 import { copyWrites } from "./copies";
-import { redefinesFolderCommands } from "./current-folder";
 import { classifyDelete, listedPaths } from "./deletes";
 import { downloadWrites } from "./downloads";
 import { dumpsEnvironment } from "./env-dumps";
 import { type ListOutput, namesOnly } from "./env-names";
 import { feedOf, firstInList, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
 import { classifyGit } from "./git";
+import { withPreviewGuard } from "./harden-preview-guard";
+import {
+  bounded,
+  followedBy,
+  freshPass,
+  MAX_COMMAND_CHARS,
+  TOO_INVOLVED,
+  TOO_LONG,
+} from "./harden-scan";
 import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
 import { inlineScripts } from "./inline-scripts";
 import { classifyInstall } from "./installs";
@@ -40,10 +48,11 @@ import type { SimpleCommand } from "./shell";
 import { shellReadings } from "./shell-readings";
 import { type Feed, within } from "./stdin-scripts";
 import { classifyRead, classifyWrite, type RiskContext } from "./targets";
-import { UNRESOLVED, unresolvedRisk, unresolvedTarget } from "./variables";
+import { UNRESOLVED, unresolvedTarget } from "./variables";
 import { gitWrites, toolWrites } from "./write-tools";
 
-export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./targets";
+export { classifyGlob, classifyRead, classifyWrite } from "../harden/file-judgements";
+export { classifyFetch } from "./harden-preview-guard";
 /**
  * Risky-action classifier for the `auto` and `full` autonomy levels (§11.2). Provider-neutral:
  * adapters translate their tool calls into `classifyCommand` / `classifyWrite` /
@@ -66,24 +75,41 @@ const UNKNOWN = "Runs a command that is only known when it runs";
  * earlier ordinary risk (`cat .env; …`) can't hide them.
  */
 export function classifyCommand(command: string, given: RiskContext): RiskAssessment {
-  // `CDPATH` sends a `cd` to a relative folder anywhere it lists, and `GIT_DIR`, `GIT_WORK_TREE`
-  // or another `PATH` a `cd` to the repository's top folder elsewhere (#614). A function or an
-  // alias may make `pwd`, `Get-Location` or `git` print any folder (#663).
+  if (command.length > MAX_COMMAND_CHARS) return TOO_LONG;
+  return bounded(() => previewGuarded(command, given), TOO_INVOLVED, command);
+}
+
+/**
+ * Both readings of a prod preview (`./harden-preview-guard`), as one judgement's: one limit for
+ * the extra readings, and each reading its own work limit.
+ */
+function previewGuarded(command: string, given: RiskContext): RiskAssessment {
+  return withPreviewGuard(given, (ctx) => classifyBounded(command, ctx));
+}
+
+/** `classifyWithin` within a work limit of its own (`./harden-scan`). */
+function classifyBounded(command: string, given: RiskContext): RiskAssessment {
+  return freshPass(() => classifyWithin(command, given), TOO_INVOLVED);
+}
+
+/** `classifyCommand` for a command short enough to read, within the work limit (`./harden-scan`). */
+function classifyWithin(command: string, given: RiskContext): RiskAssessment {
+  // `CDPATH` sends a `cd` to a relative folder anywhere it lists, and `GIT_DIR` or
+  // `GIT_WORK_TREE` a `cd` to the repository's top folder elsewhere (#614).
   const ctx = {
     ...given,
     cdPath: given.cdPath || /\bCDPATH\b/.test(command),
-    gitEnv:
-      given.gitEnv ||
-      /\bGIT_(?:DIR|WORK_TREE)\b|\bPATH\b/.test(command) ||
-      /\benv:path\b|SetEnvironmentVariable/i.test(command),
-    redefines: given.redefines || redefinesFolderCommands(command),
+    gitEnv: given.gitEnv || /\bGIT_(?:DIR|WORK_TREE)\b/.test(command),
   };
   // Every part is weighed, and the most severe verdict returned (#627): a risk Full allows (a
   // downloaded script, a force push) must not hide a later write outside the worktree.
   const found: RiskAssessment[] = [];
   if (
-    /\b(iex|invoke-expression)\b[^|]*\b(irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b/i.test(
+    followedBy(
       command,
+      /\b(iex|invoke-expression)\b/gi,
+      /\b(irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b/gi,
+      "|",
     )
   ) {
     found.push(risky("network", "Executes a downloaded script"));
@@ -252,7 +278,7 @@ function classifyActions(
   // A target a variable only names when the command runs counts as outside (`./variables`).
   const write = (target: string, where: RiskContext): RiskAssessment =>
     unresolvedTarget(cmd, target, where)
-      ? unresolvedRisk(`Writes ${target}, ${UNRESOLVED}`)
+      ? risky("outside_worktree", `Writes ${target}, ${UNRESOLVED}`)
       : classifyWrite(target, where);
   for (const target of cmd.writes) {
     if (!DISCARD.test(target)) found.push(write(target, ctx));
@@ -292,7 +318,7 @@ function classifyActions(
   // A copy's destination is judged as written: into temp, its targets are named after the
   // files copied, which stay in that folder whatever they are called.
   const dest = copies.words.find((word) => unresolvedTarget(cmd, word, ctx));
-  if (dest !== undefined) found.push(unresolvedRisk(`Writes ${dest}, ${UNRESOLVED}`));
+  if (dest !== undefined) found.push(risky("outside_worktree", `Writes ${dest}, ${UNRESOLVED}`));
   else for (const target of copies.targets) found.push(classifyWrite(target, ctx));
   for (const target of targets) found.push(write(target, ctx));
   for (const target of toolWrites(bin, args)) found.push(write(target, here));
@@ -300,7 +326,7 @@ function classifyActions(
   const dotnet = dotnetWrites(cmd);
   const handed = dotnet.piped && at.source ? listedPaths(at.source, ctx) : [];
   for (const target of [...dotnet.targets, ...handed]) found.push(classifyWrite(target, ctx));
-  if (dotnet.unknown) found.push(unresolvedRisk(`Writes ${UNRESOLVED}`));
+  if (dotnet.unknown) found.push(risky("outside_worktree", `Writes ${UNRESOLVED}`));
   for (const item of dotnet.reads) found.push(classifyRead(item, ctx));
   // A one-liner's code (`./inline-code`): the rooted paths it names, when it writes or deletes, and
   // every path it names, read as `cat` would read it.

@@ -1,4 +1,5 @@
 import type { ApprovalAction, AutonomyLevel, SessionOptions } from "@codeden/contracts";
+import { hardenReadOnlyShellAsk } from "../harden/read-only-ask";
 import { asksAtEveryLevel, mostSevere, touchesCodeden } from "../policy/assessment";
 import { pathApi } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
@@ -55,9 +56,6 @@ export const WRITE_KINDS = new Set(["edit", "delete", "move"]);
  * - supervised -> every edit and command goes to the user, plus anything risky
  * - auto       -> only risky calls go to the user
  * - full       -> only writes outside the worktree go to the user
- * - unrestricted -> only what every level asks about (CodeDen's credentials, CLI logins,
- *                   allow-lists), an edit that names no file and the plan approval go to the
- *                   user; refusals remain
  * While planning, edits and writing commands are refused at every level. Tools of CodeDen's
  * own (trusted) MCP servers never ask; other MCP and unknown tools ask under supervised and
  * are refused for read-only sessions.
@@ -144,9 +142,9 @@ export class AcpPolicy {
     if (this.isReadOnly || this.planning) {
       if (touchesCodeden(risk) && this.isReadOnly) return this.credentialsDenial();
       // Agent sessions (read-only level, or planning) may run the project's checks; roles may not.
-      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly });
+      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" });
       if (reason) return { kind: "deny", message: `${this.readOnlyPrefix()}: ${reason}.` };
-      if (this.isReadOnly) return ALLOW;
+      if (this.isReadOnly) return hardenReadOnlyShellAsk(risk) ?? ALLOW;
     }
     return this.gate(risk, "command");
   }
@@ -219,8 +217,6 @@ export class AcpPolicy {
       return ALLOW;
     }
     if (!risk.risky) return ALLOW;
-    // Unrestricted skips every approval but what every level asks about.
-    if (this.autonomy === "unrestricted" && !asksAtEveryLevel(risk)) return ALLOW;
     const always = alwaysRisky || asksAtEveryLevel(risk);
     if (this.autonomy === "full" && risk.action !== "outside_worktree" && !always) return ALLOW;
     return { kind: "ask", action: risk.action, reason: risk.reason };

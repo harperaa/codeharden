@@ -3,18 +3,11 @@ import {
   CODEDEN_MCP_CONFIG_DIR,
   INVALID_COPY_SUFFIX,
 } from "@codeden/contracts";
+import { asTheFileSystemNames, readOnDiskOnly } from "../harden/file-system-names";
+import { comparedName } from "../harden/name-fold";
 import { PRIVATE_MCP_CONFIG_NAME, PRIVATE_MCP_FOLDER_PREFIX } from "../util/private-mcp-config";
 import type { RiskAssessment } from "./assessment";
-import {
-  homeOf,
-  isInside,
-  isWin,
-  type PathContext,
-  pathApi,
-  resolveAgainst,
-  samePath,
-} from "./paths";
-import { providerLoginFolders, touchesProviderLogin } from "./provider-logins";
+import { isInside, isWin, type PathContext, pathApi, resolveAgainst, samePath } from "./paths";
 import {
   WILDCARD,
   wildcardMatchesNumbered,
@@ -131,7 +124,7 @@ function literalPrefix(abs: string, ctx: PathContext): number {
 
 /** `target` as an absolute path, the unknown variables it adds as wildcards. */
 export function resolvePattern(target: string, ctx: PathContext): string {
-  const abs = resolveAgainst(target, ctx);
+  const abs = comparedName(resolveAgainst(target, ctx), ctx);
   const literal = literalPrefix(abs, ctx);
   return abs.slice(0, literal) + abs.slice(literal).replace(PATH_VARIABLE, "*");
 }
@@ -156,6 +149,8 @@ export function agentPattern(abs: string, ctx: PathContext): RegExp | undefined 
  * relative paths resolve as in the shell. The home itself is always compared literally.
  */
 export function touchesCodedenCredentials(target: string, ctx: PathContext): boolean {
+  if (asTheFileSystemNames(target, ctx, touchesCodedenCredentials)) return true;
+  if (readOnDiskOnly(ctx)) return false;
   if (!ctx.codedenHome || !target.trim()) return false;
   const abs = resolvePattern(target, ctx);
   const guarded = guardedPaths(ctx);
@@ -228,6 +223,8 @@ function fixedFolder(abs: string, ctx: PathContext): string | undefined {
  * another session's worktree does. Resolved like `touchesCodedenCredentials`.
  */
 export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
+  if (asTheFileSystemNames(target, ctx, touchesCodedenHome)) return true;
+  if (readOnDiskOnly(ctx)) return false;
   const home = ctx.codedenHome;
   if (!home || !target.trim()) return false;
   const abs = resolvePattern(target, ctx);
@@ -239,30 +236,6 @@ export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
   const glob = slashes(abs, ctx);
   const homeGlob = slashes(pathApi(ctx).resolve(home), ctx);
   return wildcardReaches(glob, homeGlob, isWin(ctx), literalPrefix(abs, ctx)) !== false;
-}
-
-/**
- * What every level guards that a change to `target`, outside the worktree, reaches (#695):
- * CodeDen's home, when `target` is it or holds it (`codeden`); an agent CLI's login, its folder,
- * anything in that folder (logins, Codex's rules) or a folder holding it, or the user's home,
- * which holds them all (`always`); and a path only known when the command runs (below
- * `UNKNOWN_DIR`), which could be any of these. `cp -r x/. ~`, `rm -rf ~/.codex`, `tar -C ~ …`
- * or `echo x > ~/.codex/auth.json` change them, so the verdict asks at every level,
- * Unrestricted included, which a plain write outside the worktree doesn't.
- */
-export function outsideGuards(target: string, ctx: PathContext): { codeden?: true; always?: true } {
-  if (!target.trim()) return {};
-  const abs = resolvePattern(target, ctx);
-  if (abs.includes("\0")) return { always: true };
-  const fixed = fixedFolder(abs, ctx) ?? abs;
-  if (ctx.codedenHome && isInside(ctx.codedenHome, fixed, ctx)) return { codeden: true };
-  const home = homeOf(ctx);
-  const logins = providerLoginFolders(ctx);
-  const guarded =
-    (home !== "" && isInside(home, fixed, ctx)) ||
-    logins.some((dir) => isInside(dir, fixed, ctx) || isInside(fixed, dir, ctx)) ||
-    touchesProviderLogin(target, ctx);
-  return guarded ? { always: true } : {};
 }
 
 /**

@@ -1,7 +1,6 @@
 import {
   type Automation,
   AutomationGuards,
-  type AutomationLevel,
   type AutomationTemplate,
   type AutonomyLevel,
   type ItemRecord,
@@ -25,10 +24,6 @@ export interface AutomationDraft {
   workKey?: string;
 }
 
-/** Automations run at Full at most (#695): an Unrestricted default or session becomes Full. */
-export const automationLevel = (level: AutonomyLevel): AutomationLevel =>
-  level === "unrestricted" ? "full" : level;
-
 /** A new automation: weekdays at 09:00, an agent session with the default permissions. */
 export function blankDraft(autonomy: AutonomyLevel): AutomationDraft {
   return {
@@ -36,7 +31,7 @@ export function blankDraft(autonomy: AutonomyLevel): AutomationDraft {
     description: null,
     target: "project",
     trigger: { type: "cron", expression: "0 9 * * 1-5" },
-    action: { type: "start_session", prompt: "", autonomy: automationLevel(autonomy) },
+    action: { type: "start_session", prompt: "", autonomy },
     guards: AutomationGuards.parse({}),
   };
 }
@@ -44,9 +39,7 @@ export function blankDraft(autonomy: AutonomyLevel): AutomationDraft {
 /** A template, ready to tweak before saving. */
 export function draftFromTemplate(t: AutomationTemplate, autonomy: AutonomyLevel): AutomationDraft {
   const action =
-    t.action.type === "start_session" && !t.action.autonomy
-      ? { ...t.action, autonomy: automationLevel(autonomy) }
-      : t.action;
+    t.action.type === "start_session" && !t.action.autonomy ? { ...t.action, autonomy } : t.action;
   return {
     name: t.name,
     description: t.description,
@@ -91,7 +84,7 @@ export function draftFromSession(session: Session, items: readonly ItemRecord[])
       ...(session.model ? { model: session.model } : {}),
       ...(session.speed ? { speed: session.speed } : {}),
       ...(session.effort ? { effort: session.effort } : {}),
-      autonomy: automationLevel(session.autonomy),
+      autonomy: session.autonomy,
     },
     guards: AutomationGuards.parse({}),
   };

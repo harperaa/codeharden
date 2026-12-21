@@ -1,10 +1,12 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { messageFrom, type Session } from "@codeden/contracts";
+import { HARDEN_PROJECTS_DIRNAME, messageFrom, type Session } from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
 import { noSandboxes, type SandboxService } from "../execution/sandboxes";
+import { hardenFactoryCheckout, hardenFactoryPreviews } from "../harden/factory-preview";
+import { HardenStorageAdmission } from "../harden/storage-admission";
 import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
 import { allTools } from "../mcp/tools";
@@ -15,7 +17,7 @@ import { reportedCommands } from "./agent-config/slash-commands";
 import { ArtifactService } from "./artifacts";
 import { AutomationService, type AutomationServiceDeps } from "./automations/automation-service";
 import { BrowserService } from "./browser/browser-service";
-import { ServiceError } from "./errors";
+import { createDevPreview, type DevPreviewService } from "./dev-preview";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
@@ -47,6 +49,7 @@ import {
   singleRunner,
 } from "./runner-port";
 import type { SecretStore } from "./secrets";
+import { createSecureFoundation, type SecureFoundationService } from "./secure-foundation";
 import { AutoRetry, type AutoRetryDeps } from "./sessions/auto-retry";
 import { ChecksLoop } from "./sessions/checks-loop";
 import { GeneratedImages } from "./sessions/generated-images";
@@ -88,6 +91,8 @@ export interface ServicesOptions {
   runner: RunnerPort;
   /** Routes each session to its own runner (`docs/remote-runners.md` §8); default: `runner`. */
   runners?: RunnerRouter;
+  /** Test seams of the dev preview (`services/dev-preview`). */
+  devPreview?: Parameters<typeof createDevPreview>[0]["overrides"];
   /** Clone URLs and brokered git credentials for sandbox runners (§9); tests inject one. */
   gitBroker?: GitBroker;
   /**
@@ -102,7 +107,7 @@ export interface ServicesOptions {
   /** Picks up PATH changes before a setup re-check (tests that pin PATH pass a no-op). */
   refreshPath?: () => Promise<unknown>;
   utility?: UtilityService;
-  /** Default clone location (`~/codeden-projects`). */
+  /** Default clone location (`~/codeharden-projects`, from `HARDEN_PROJECTS_DIRNAME`). */
   projectsDir?: string;
   /** User home for provider config roots (`~/.claude`, `~/.codex`). */
   userHome?: string;
@@ -187,6 +192,9 @@ export interface AppServices {
   updates: Updates;
   cliUpdates: CliUpdateService;
   setup: SetupService;
+  /** The "Secure Foundation" add-project option (`docs/secure-foundation.md`). */
+  secureFoundation: SecureFoundationService;
+  devPreview: DevPreviewService;
   /** Claude Code support: the Claude Agent SDK, installed on demand (§14). */
   claudeSdk: ClaudeSdkService;
   configFiles: ConfigFiles;
@@ -205,6 +213,8 @@ export interface AppServices {
   previews: FactoryPreviews;
   /** Session archive and worktree cleanup (§9). */
   worktreeCleanup: WorktreeCleanup;
+  /** CodeHarden (#224): starts refused for storage: the inbox item, the banner, the retry. */
+  storageAdmission: HardenStorageAdmission;
   /** Denies approvals nobody is there to answer, so unattended work never waits forever. */
   unwatchedApprovals: UnwatchedApprovals;
   /** Images made with a provider's own tools: stored as artifacts and shown inline. */
@@ -233,12 +243,8 @@ export function createServices(opts: ServicesOptions): AppServices {
       settings: () => opts.settings.get(),
       oneShot: runnerOneShot(opts.runner),
     });
-  const projects = new ProjectService({
-    db: opts.db,
-    store: opts.store,
-    exec,
-    projectsDir: opts.projectsDir ?? join(userHome, "codeden-projects"),
-  });
+  const projectsDir = opts.projectsDir ?? join(userHome, HARDEN_PROJECTS_DIRNAME);
+  const projects = new ProjectService({ db: opts.db, store: opts.store, exec, projectsDir });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const uploads = new UploadStore(opts.paths.uploads);
   const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts, uploads);
@@ -266,19 +272,8 @@ export function createServices(opts: ServicesOptions): AppServices {
   const meter = new StorageMeter(opts.paths.home);
   const launcher = new SessionLauncher({
     allocated: (path) => meter.invalidate(path),
-    beforeAllocate: async () => {
-      const policy = opts.settings.get().worktrees;
-      if (!(await meter.blocked(policy))) return;
-      await worktreeCleanup.sweep();
-      await meter.refresh();
-      const reason = await meter.blocked(policy);
-      if (reason)
-        throw new ServiceError(
-          503,
-          "workspace_limit",
-          `${reason}. Open Settings → Storage & runners to free space.`,
-        );
-    },
+    // CodeHarden (#224): never waits on a walk, bounded cleanup (`harden/storage-admission.ts`).
+    beforeAllocate: () => storageAdmission.gate(),
     repo: sessionRepo,
     projects,
     runner: opts.runner,
@@ -292,6 +287,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    decisionStyle: () => opts.settings.get().harden.decisionStyle,
+    hardenSettings: () => opts.settings.get().harden,
     log: opts.log,
   });
   // Before the session service: a start in a project the start-up check hasn't reached checks it.
@@ -453,7 +450,27 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.worktreeCleanup,
     log: opts.log,
   });
-  const previews = new FactoryPreviews(projects, new Checkout(opts.paths.home, exec));
+  // CodeHarden (#224): starts refused for storage are told, bounded and recovered.
+  const storageAdmission = new HardenStorageAdmission({
+    meter,
+    sweep: () => worktreeCleanup.sweep(),
+    settings: () => opts.settings.get(),
+    repo: sessionRepo,
+    store: opts.store,
+    inbox,
+    sessions: () => sessions as SessionService,
+    launcher,
+    runner: opts.runner,
+    log: opts.log,
+  });
+  const hardenPreviewSettings = () => opts.settings.get().harden;
+  const previews = hardenFactoryPreviews(
+    new FactoryPreviews(
+      projects,
+      hardenFactoryCheckout(new Checkout(opts.paths.home, exec), hardenPreviewSettings),
+    ),
+    hardenPreviewSettings,
+  );
   const factory = new FactoryService({
     onMerged: (id) => previews.merged(id),
     placement: (project, id, trusted) =>
@@ -567,11 +584,31 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     localStt,
     setup,
+    devPreview: createDevPreview({
+      paths: opts.paths,
+      exec,
+      projects,
+      sessions: sessionRepo,
+      runners,
+      log: opts.log,
+      overrides: opts.devPreview,
+    }),
+    secureFoundation: createSecureFoundation({
+      exec,
+      home: opts.paths.home,
+      projectsDir,
+      projects,
+      sessions: () => sessions as SessionService,
+      factory: () => factory,
+      runner: opts.runner,
+      setup,
+    }),
     claudeSdk,
     usage,
     factory,
     previews,
     worktreeCleanup,
+    storageAdmission,
     unwatchedApprovals,
     generatedImages: new GeneratedImages({
       db: opts.db,

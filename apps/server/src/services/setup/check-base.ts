@@ -1,5 +1,5 @@
 import {
-  MIN_NODE_VERSION,
+  HARDEN_MIN_NODE_VERSION,
   type SetupCheck,
   type SetupCommand,
   type SetupToolId,
@@ -77,7 +77,7 @@ export function installFix(id: SetupToolId, platform: NodeJS.Platform): SetupCom
     case "node":
       return {
         kind: "upgrade",
-        command: `Install Node.js ${MIN_NODE_VERSION} or newer`,
+        command: `Install Node.js ${HARDEN_MIN_NODE_VERSION} or newer`,
         url: "https://nodejs.org",
       };
   }

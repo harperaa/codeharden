@@ -1,12 +1,12 @@
 import { type RiskAssessment, risky, SAFE } from "./assessment";
 import { CODEDEN_WHAT } from "./codeden-command";
-import { codedenAccess, credentialsRisk, forReading, outsideGuards } from "./codeden-home";
+import { codedenAccess, credentialsRisk, forReading } from "./codeden-home";
 import { binName, DISCARD } from "./command-words";
+import { bounded, MAX_COMMAND_CHARS } from "./harden-scan";
 import { inlineScripts, scriptFlag } from "./inline-scripts";
 import { isTempRoot, isUnknownDir, isWritable, type PathContext, resolveAgainst } from "./paths";
 import { readOnlyCommandDenial } from "./read-only";
 import { parseShell, type ShellDialect } from "./shell";
-import { unresolvedRisk } from "./variables";
 
 /**
  * The folder a shell command runs in (§11.2, #613, #614). A command that names no path acts on
@@ -34,7 +34,8 @@ export function runsInRisk(
 ): RiskAssessment | undefined {
   if (isUnknownDir(dir)) {
     if (reads) return undefined;
-    return unresolvedRisk(
+    return risky(
+      "outside_worktree",
       "Runs in a folder only known when it runs, which may be outside the worktree",
     );
   }
@@ -44,10 +45,7 @@ export function runsInRisk(
   }
   if (access) return credentialsRisk(`Runs in ${CODEDEN_WHAT.home}: ${dir}`);
   if (reads || isWritable(dir, ctx) || isTempRoot(dir, ctx)) return undefined;
-  return {
-    ...risky("outside_worktree", `Runs in ${dir}, outside the worktree`),
-    ...outsideGuards(dir, ctx),
-  };
+  return risky("outside_worktree", `Runs in ${dir}, outside the worktree`);
 }
 
 /** A context the folder checks can read: paths, plus the shell the command runs in. */
@@ -122,13 +120,21 @@ export function unknownWorkdirRisk(
   ctx: WorkdirContext,
 ): RiskAssessment {
   if (onlyReads(commands, ctx)) return SAFE;
-  return unresolvedRisk("Types into a running command, in a folder CodeDen can't tell");
+  return risky("outside_worktree", "Types into a running command, in a folder CodeDen can't tell");
 }
 
 /** True when every command line given only reads (`./read-only`), and at least one is given. */
 function onlyReads(commands: readonly string[], ctx: WorkdirContext): boolean {
   const lines = commands.filter((c) => c.trim());
-  return lines.length > 0 && lines.every((line) => readsOnly(line, ctx.shell ?? "auto", 0));
+  // A line too long or too involved to read (`./harden-scan`) is not known to only read.
+  return bounded(
+    () =>
+      lines.length > 0 &&
+      lines.every(
+        (line) => line.length <= MAX_COMMAND_CHARS && readsOnly(line, ctx.shell ?? "auto", 0),
+      ),
+    false,
+  );
 }
 
 /**

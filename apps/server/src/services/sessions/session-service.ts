@@ -27,6 +27,10 @@ import type {
 } from "@codeden/contracts";
 import { isActiveSession } from "@codeden/contracts";
 import type { SandboxService } from "../../execution/sandboxes";
+import { hardenKeepsWaiting } from "../../harden/allocate-gate";
+import { hardenPreviewAssertProvider } from "../../harden/prod-preview/instance";
+import { hardenAnswerWake, hardenTurnHeld, hardenWake } from "../../harden/sandboxes/hooks";
+import { hardenStartPlacement } from "../../harden/sandboxes/start";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
@@ -55,12 +59,7 @@ import { type InputDecorator, mayHaveStarted } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
 import type { Outbox } from "./outbox";
 import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
-import {
-  allowedLevel,
-  planModeUnsupported,
-  readOnlyUnsupported,
-  unrestrictedRefused,
-} from "./permissions";
+import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
 import { AUTO_ORDER, autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
 import { applyPendingConfig, updateSession } from "./reconfigure";
@@ -162,17 +161,11 @@ export class SessionService {
         );
       }
     }
-    if (
-      req.autonomy === "read_only" ||
-      req.autonomy === "unrestricted" ||
-      req.planMode !== undefined
-    ) {
+    if (req.autonomy === "read_only" || req.planMode !== undefined) {
       const session = this.deps.repo.get(id);
       if (req.autonomy === "read_only") {
         this.assertReadOnlySupported(session.role, session.provider, req.autonomy, id);
       }
-      const refused = req.autonomy === "unrestricted" && unrestrictedRefused(session);
-      if (refused) throw badRequest(refused, "unrestricted_refused");
       if (req.planMode !== undefined) {
         this.assertPlanModeSupported(session.role, session.provider, id);
       }
@@ -228,6 +221,7 @@ export class SessionService {
     if (!project && req.role !== "orchestrator") {
       throw badRequest("projectId is required for this role", "project_required");
     }
+    const placed = await hardenStartPlacement(this.deps.sandboxes, req, project);
     // Refused before the conflict check: a worktree that can't be made is never queued either.
     const workspace = startWorkspace(req.workspace, project);
     const purpose = derivePurpose(req.purpose, req.input?.text);
@@ -266,8 +260,8 @@ export class SessionService {
       }
     }
 
-    const queued = queuedBehind.length > 0;
-    const session = this.buildSession(req, project, { purpose, workKey, scope, queued });
+    const queued = queuedBehind.length > 0 || placed.queued;
+    const session = this.buildSession(req, placed.project, { purpose, workKey, scope, queued });
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
       workspaceFallback: null,
@@ -283,6 +277,7 @@ export class SessionService {
       }),
     };
     repo.create(session, meta);
+    placed.keep(session.id);
     if (queued) {
       return { status: "queued", sessionId: session.id, behind: queuedBehind };
     }
@@ -353,7 +348,11 @@ export class SessionService {
         ? {
             ...s,
             status: "starting",
-            workspace: s.workspace?.waiting ? { ...s.workspace, waiting: undefined } : s.workspace,
+            // CodeHarden (#224): a storage refusal stays shown until the start is past it.
+            workspace:
+              s.workspace?.waiting && !hardenKeepsWaiting(s.workspace.waiting)
+                ? { ...s.workspace, waiting: undefined }
+                : s.workspace,
           }
         : s,
     );
@@ -372,6 +371,8 @@ export class SessionService {
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);
     if (NOT_STARTED.has(session.status) || session.workspace?.waiting?.login)
       return this.enqueue(id, req.input, from);
+    const waking = hardenWake(this.deps.sandboxes, id, "turn");
+    if (waking) await waking;
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
     // So does a session being retired: the message moves on with its queue (`stopKeepingQueue`).
     const delivering = this.delivering.has(id) || this.retiring.has(id);
@@ -485,6 +486,7 @@ export class SessionService {
   /** Answer a question or approval; `by` is who answered a question (the user or the PM). */
   async respond(id: string, req: RespondRequest, by: Answerer = "user"): Promise<void> {
     this.deps.repo.get(id);
+    if (await hardenAnswerWake(this.deps.sandboxes, id, req, by)) return;
     // Questions asked through CodeDen's ask_user tool are answered here, not by the provider.
     if (await this.deps.questions.respond(id, req.requestId, req.response, by)) return;
     await this.runnerOf(id)
@@ -585,6 +587,7 @@ export class SessionService {
     if (!FLUSHABLE.has(session.status) || isArchivedRoleSession(session)) return;
     // Its project was archived while the message waited: it stays queued, undelivered.
     if (inArchivedProject(this.deps.projects, session)) return;
+    if (hardenTurnHeld(this.deps.sandboxes, id)) return;
     this.deps.outbox.remove(next, "sent");
     try {
       await this.sendNow(session, next.input, next.from);
@@ -941,15 +944,13 @@ export class SessionService {
           }
         : settings.providers[req.role];
     const defaults = roleModelDefaults(preset, provider, this.provider(provider));
-    const autonomy = allowedLevel(
-      req.autonomy ?? project?.autonomy ?? settings.autonomy.default,
-      req,
-    );
+    const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
     const boxIdentity = this.deps.sandboxes?.identityFor?.(req, project, this.provider(provider));
     this.assertReadOnlySupported(req.role, provider, autonomy);
     if (req.speed) assertSpeed(this.provider(provider), req.model ?? defaults.model, req.speed);
+    hardenPreviewAssertProvider(this.provider(provider));
     // Either value is refused where plan mode doesn't exist, as for PATCH.
     if (req.planMode !== undefined) this.assertPlanModeSupported(req.role, provider);
     return {

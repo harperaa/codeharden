@@ -13,8 +13,7 @@ import { WILDCARD, wildcardPattern } from "./wildcard";
  * Cursor CLI's and the GitHub CLI's OAuth tokens and keys, kept as plain files in the user's
  * home. An agent that reads or copies one can take over the account, so reading, copying,
  * moving, archiving or searching one (or the folder that holds it) asks at every level, Full
- * included. Writing or deleting one, or anything in their folders, asks at every level too
- * (`outsideGuards`, Unrestricted included). Their settings (Codex's
+ * included. Writing one already asks as a write outside the worktree. Their settings (Codex's
  * `config.toml`, Claude's `settings.json`, ...) stay readable.
  *
  * Names alone are in `./login-names` (what `isSecretPath` knows). Here the session's home and
@@ -161,7 +160,7 @@ function wildcardReaches(abs: string, folders: string[], ctx: PathContext): bool
 
 /**
  * Commands that move into, create or delete a folder or file: none reads what is in it. Deleting
- * a login asks at every level as a delete outside the worktree (`outsideGuards`).
+ * a login asks as a delete outside the worktree, at every level.
  */
 const NO_READ = new Set([
   "cd",

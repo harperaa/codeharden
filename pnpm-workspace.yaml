@@ -11,3 +11,10 @@ ignoredBuiltDependencies:
 # install), reinstall it without asking "Proceed? (Y/n)": nothing answers that in an agent's
 # shell, so the install would wait forever. pnpm 10 reads this here, not from .npmrc.
 confirmModulesPurge: false
+# Patched versions for transitive dependencies whose parents still pin an affected range.
+# ws: @upstash/box (server, inlined into the CLI) pins 8.22.1.
+# semver: electron-updater (bundled into the desktop app) allows only ~7.7.
+# Remove an entry once its parent ships the patched version itself.
+overrides:
+  ws@>=8.0.0 <8.23.0: 8.23.2
+  semver@>=7.0.0 <7.8.6: 7.8.6

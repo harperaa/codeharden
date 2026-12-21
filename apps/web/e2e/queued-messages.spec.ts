@@ -39,11 +39,26 @@ async function type(page: Page, text: string) {
   await composer(page).press("Enter");
 }
 
-/** Wait until no turn runs, approving anything the Fake provider asks along the way. */
-async function settle(page: Page) {
+/** Session states in which a turn is still on its way or running (an approval included). */
+const BUSY = new Set(["queued", "starting", "running", "waiting"]);
+
+/**
+ * Wait until no turn runs, approving anything the Fake provider asks along the way.
+ *
+ * With `rolePath` (the role session's `/orchestration/...` path) the server says whether a turn
+ * still runs: a page that hasn't loaded its snapshot yet shows the start composer with no Stop
+ * button, so the page alone can't tell an idle chat from one still loading. A role session's
+ * earlier turn can still be waiting there: its status digest can quote another session's
+ * `[approval]` prompt, which makes the Fake provider ask (m2's PM turn does).
+ */
+async function settle(page: Page, rolePath?: string) {
   await expect(composer(page)).toBeVisible();
   await expect(async () => {
     if (await approve(page).isVisible()) await approve(page).click();
+    if (rolePath) {
+      const { session } = await api<{ session: { status: string } | null }>(page, "GET", rolePath);
+      expect(session && BUSY.has(session.status), `role session ${session?.status}`).toBeFalsy();
+    }
     // A role may briefly have no Stop button between the status digest and a queued turn.
     await expect(tray(page)).toHaveCount(0, { timeout: 1000 });
     await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0, { timeout: 1000 });
@@ -51,15 +66,26 @@ async function settle(page: Page) {
 }
 
 /** A role chat: a held turn, then a message that waits in the tray, then cleanup. */
-async function trayInRoleChat(page: Page, url: string, label: string) {
+async function trayInRoleChat(page: Page, url: string, rolePath: string, label: string) {
+  // Load the chat slowly, as a busy machine does: the snapshot arrives after the first look.
+  await page.route("**/api/snapshot", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
   await page.goto(url);
-  await settle(page);
+  await settle(page, rolePath);
   await type(page, `${label}: hold on [approval]`);
   await expect(approve(page).first()).toBeVisible({ timeout: 30_000 });
+  // The held turn is this message's own, not an earlier one it queued behind.
+  await expect(tray(page)).toHaveCount(0);
   await type(page, `${label}: and after that`);
   await expect(tray(page)).toContainText(`${label}: and after that`);
   await expect(tray(page).getByText("Next")).toBeVisible();
-  await settle(page);
+  await settle(page, rolePath);
+  await expect(tray(page)).toHaveCount(0, { timeout: 30_000 });
+  // The queued message's own turn may ask too (its digest quotes `[approval]` prompts).
+  await settle(page, rolePath);
+  await page.unroute("**/api/snapshot");
 }
 
 test.beforeEach(async ({ page }) => {
@@ -123,6 +149,16 @@ test("messages sent during a turn wait in the tray, can be edited or deleted, th
 
 test("the orchestrator and PM chats show the tray too", async ({ page }) => {
   const project = await projectId(page);
-  await trayInRoleChat(page, `${env("CODEDEN_E2E_URL")}/projects/${project}/pm`, "PM");
-  await trayInRoleChat(page, `${env("CODEDEN_E2E_URL")}/`, "Orchestrator");
+  await trayInRoleChat(
+    page,
+    `${env("CODEDEN_E2E_URL")}/projects/${project}/pm`,
+    `/orchestration/projects/${project}/pm`,
+    "PM",
+  );
+  await trayInRoleChat(
+    page,
+    `${env("CODEDEN_E2E_URL")}/`,
+    "/orchestration/orchestrator",
+    "Orchestrator",
+  );
 });

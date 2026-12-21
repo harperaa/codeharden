@@ -1,4 +1,8 @@
-import { MIN_NODE_VERSION, meetsMinNodeVersion, type SetupToolId } from "@codeden/contracts";
+import {
+  HARDEN_MIN_NODE_VERSION,
+  meetsHardenNodeFloor,
+  type SetupToolId,
+} from "@codeden/contracts";
 import { CLAUDE_MIN_VERSION, CODEX_MIN_VERSION, isElectronRuntime } from "@codeden/providers";
 import { detectBrowser } from "./browsers";
 import { checkAntigravity } from "./check-antigravity";
@@ -343,11 +347,12 @@ export async function checkNode({ nodeVersion, platform }: CheckEnv): Promise<Ch
     version: nodeVersion.replace(/^v/, ""),
     executablePath: process.execPath,
   };
-  if (!meetsMinNodeVersion(nodeVersion)) {
+  // The floor is a post-quantum control: older Node.js has no hybrid TLS key exchange.
+  if (!meetsHardenNodeFloor(nodeVersion)) {
     return {
       ...check,
       state: "missing",
-      message: `Node.js ${MIN_NODE_VERSION}+ is required`,
+      message: `Node.js ${HARDEN_MIN_NODE_VERSION}+ is required`,
       fix: installFix("node", platform),
     };
   }

@@ -29,7 +29,7 @@ Fixtures replace the recording cwd with `<CWD>`, the session id with `<SESSION>`
 
 ## Loading the Claude Agent SDK (`src/claude/sdk/`)
 
-The SDK is not redistributed in the published `codeden` package. `loadClaudeSdk()` picks the source with `claudeSdkSource()`:
+The SDK is not redistributed in the published `codeharden` package. `loadClaudeSdk()` picks the source with `claudeSdkSource()`:
 
 - **workspace** (dev, unit tests, e2e): a plain `import("@anthropic-ai/claude-agent-sdk")` from `node_modules`.
 - **deps** (the published bundle, where tsdown defines `__CODEDEN_CLAUDE_SDK_ON_DEMAND__`): `installClaudeSdk()` runs `npm install @anthropic-ai/claude-agent-sdk@<CLAUDE_SDK_VERSION> --omit=optional --omit=peer --prefix <home>/deps` once, then the entry is imported by absolute file URL (`createRequire(...).resolve` + `pathToFileURL`, so Windows paths work). The runner calls `configureClaudeSdk({ depsDir })` at start.
@@ -42,10 +42,7 @@ The SDK is not redistributed in the published `codeden` package. `loadClaudeSdk(
 |---|---|---|---|
 | supervised | `default` + PreToolUse hook forces every edit/command to ask | `untrusted`, workspace-write sandbox | every edit and command goes to the user |
 | auto | `acceptEdits` + hook asks only when the classifier flags a call | `on-request`, workspace-write, network off | only calls the classifier flags go to the user |
-| full | `bypassPermissions` + hook asks only for writes outside the worktree (and CodeDen's home, CLI logins, allow-lists) | `on-request`, workspace-write, network on | only writes outside the worktree (and the same exceptions) go to the user |
-| unrestricted | `bypassPermissions` + hook asks only for `asksAtEveryLevel` verdicts (CodeDen's home, CLI logins, allow-lists); `denial` still refuses for read-only roles and plan mode | the same as full; policy approves every request but `asksAtEveryLevel` verdicts and patches to files Codex didn't name | every ask is approved (`once`) but `asksAtEveryLevel` verdicts; ACP's plan approval and an edit naming no file still go to the user |
-
-Under `unrestricted`, what every level asks about is checked before anything is approved, so CodeDen's credentials and the CLIs' logins never pass without the user. Subagents follow the session's level: Claude's Task subagents run in the same CLI behind the same PreToolUse hook and `canUseTool`, Codex's spawned threads take the thread's approval and sandbox policy and their requests reach the same `ApprovalContext`, and OpenCode's child sessions' `permission.asked` events reach the same `OpenCodePolicy` (`test/unrestricted-level.test.ts`).
+| full | `bypassPermissions` + hook asks only for writes outside the worktree | `never`, workspace-write, network on | only writes outside the worktree go to the user |
 
 OpenCode has no OS sandbox. Its sessions get permission rules that make every `edit`, `shell`, `external_directory` and `webfetch` call ask (`SESSION_PERMISSIONS`), and `OpenCodePolicy` decides each ask with the same classifier as Claude: approved on the spot, refused with a reason, or shown to the user. Because the rules never change, an autonomy change applies from the next tool call (`liveAutonomy`). Read-only roles and the `read_only` level refuse edits and run only read-only commands (`readOnlyCommandDenial`).
 

@@ -89,7 +89,7 @@ export function Segmented<T extends string>({
 }: {
   value: T;
   /** `disabled` options can't be picked; `title` says why on hover. */
-  options: { value: T; label: string; disabled?: boolean; title?: string; className?: string }[];
+  options: { value: T; label: string; disabled?: boolean; title?: string }[];
   onChange: (v: T) => void;
 }) {
   return (
@@ -105,7 +105,6 @@ export function Segmented<T extends string>({
           className={cn(
             "h-full rounded-md px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-muted-foreground",
             value === o.value && "bg-accent text-foreground shadow-xs",
-            o.className,
           )}
         >
           {o.label}

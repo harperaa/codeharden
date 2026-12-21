@@ -1,7 +1,9 @@
 import { writeFileSync } from "node:fs";
+import { HARDEN_PRODUCT_NAME } from "@codeden/contracts";
 import { BrowserWindow, type Rectangle, screen, shell } from "electron";
 import { BOOT_BACKGROUND, bootPage } from "./boot-page";
 import { applyContentSecurityPolicy } from "./content-security";
+import { hardenWindowTitle } from "./harden-display";
 import { allowPermission, externalUrl, isServerUrl, redactToken } from "./security";
 import { readWindowState, restoreBounds, type WindowState } from "./window-state";
 import { WindowZoom, type ZoomCommand } from "./zoom";
@@ -48,7 +50,7 @@ export class MainWindow {
       minWidth: 900,
       minHeight: 600,
       show: false,
-      title: "CodeDen",
+      title: hardenWindowTitle(""),
       icon: opts.icon,
       // The UI's own background in its last theme, so nothing flashes before a page paints.
       backgroundColor: this.dark ? BOOT_BACKGROUND.dark : BOOT_BACKGROUND.light,
@@ -77,6 +79,11 @@ export class MainWindow {
       const retry = now - this.lastRendererExit >= 30_000;
       this.lastRendererExit = now;
       if (!this.quitting) opts.onRendererGone(details, retry);
+    });
+    // The title bar shows the version line; the page's title only adds its waiting count.
+    this.window.on("page-title-updated", (event, title) => {
+      event.preventDefault();
+      this.window.setTitle(hardenWindowTitle(title));
     });
     this.guard();
     this.trackBounds();
@@ -121,9 +128,9 @@ export class MainWindow {
   async showRecovery(): Promise<void> {
     if (this.quitting || this.window.isDestroyed()) return;
     const menuHint = process.platform === "darwin" ? "" : "Press Alt to show the menu bar. ";
-    const page = `<!doctype html><meta charset="utf-8"><title>CodeDen</title>
-      <h1>CodeDen could not load</h1>
-      <p>${menuHint}In the Help menu, choose Retry Loading CodeDen or Export Diagnostics.</p>`;
+    const page = `<!doctype html><meta charset="utf-8"><title>${HARDEN_PRODUCT_NAME}</title>
+      <h1>${HARDEN_PRODUCT_NAME} could not load</h1>
+      <p>${menuHint}In the Help menu, choose Retry Loading ${HARDEN_PRODUCT_NAME} or Export Diagnostics.</p>`;
     try {
       await this.window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
     } catch {

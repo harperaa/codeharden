@@ -3,8 +3,10 @@ import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
-import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
-import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
+import { AgentClisSettingsSection } from "@/components/harden/agent-clis";
+import { DecisionStyleSettingsSection } from "@/components/harden/decision-style";
+import { FactoryAppPreviewSettingsSection } from "@/components/harden/factory-app-preview";
+import { AUTONOMY } from "@/components/thread/autonomy";
 import { Switch } from "@/components/ui/switch";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -124,6 +126,9 @@ export function GeneralSettings() {
           />
         </SettingRow>
       </SettingsSection>
+      <DecisionStyleSettingsSection />
+      <FactoryAppPreviewSettingsSection />
+      <AgentClisSettingsSection />
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />
       <SettingsSection title="Background work">
@@ -230,35 +235,28 @@ export function ProviderSettings() {
 
 export function AutonomySettings() {
   const { settings, update } = useSettings();
-  const { choose, dialog } = useUnrestrictedConfirm(settings.autonomy.default, (level) =>
-    update({ autonomy: { default: level } }),
-  );
   return (
     <SettingsSection
       title="Default permissions"
-      description="From Read-only to Unrestricted, mapped onto each provider's native enforcement. Override per project, per session and per automation."
+      description="From Read-only to Full, mapped onto each provider's native enforcement. Override per project, per session and per automation."
     >
       <div className="grid gap-2 p-3">
-        {AUTONOMY_LEVELS.map((level) => {
+        {(Object.keys(AUTONOMY) as (keyof typeof AUTONOMY)[]).map((level) => {
           const a = AUTONOMY[level];
           const active = settings.autonomy.default === level;
-          const danger = level === "unrestricted";
           return (
             <button
               key={level}
               type="button"
-              onClick={() => choose(level)}
+              onClick={() => update({ autonomy: { default: level } })}
               className={cn(
                 "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors",
                 active ? "border-primary/50 bg-primary/[0.06]" : "border-border hover:bg-accent/40",
-                active && danger && "border-destructive/60 bg-destructive/[0.06]",
               )}
             >
               <a.icon className={cn("mt-0.5 size-4", a.tone)} />
               <span>
-                <span
-                  className={cn("block text-[13.5px] font-medium", danger && "text-destructive")}
-                >
+                <span className="block text-[13.5px] font-medium">
                   {a.label}
                   {level === "auto" && (
                     <span className="ml-2 text-2xs font-normal text-muted-foreground">
@@ -272,7 +270,6 @@ export function AutonomySettings() {
           );
         })}
       </div>
-      {dialog}
       <SettingRow
         label="Risky actions"
         help="Writes outside the worktree, force pushes, deleting branches, global installs, unlisted network hosts and secrets access always go to your inbox in Auto."

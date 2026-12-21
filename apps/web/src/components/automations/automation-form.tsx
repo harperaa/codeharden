@@ -12,7 +12,7 @@ import {
   useSessionProvider,
   withActionText,
 } from "./action-editor";
-import { type AutomationDraft, automationLevel } from "./draft";
+import type { AutomationDraft } from "./draft";
 import { EditorSection, Field, Segmented } from "./form-bits";
 import { GuardsEditor } from "./guards-editor";
 import { PermissionsField } from "./permissions-field";
@@ -47,7 +47,7 @@ function AgentSection({
         description="What the agent may do on its own while nobody is watching."
       >
         <PermissionsField
-          value={action.autonomy ?? automationLevel(defaultAutonomy)}
+          value={action.autonomy ?? defaultAutonomy}
           onChange={(autonomy) => onChange({ ...action, autonomy })}
           disabled={disabled}
           readOnlySupported={supportsReadOnly(provider)}

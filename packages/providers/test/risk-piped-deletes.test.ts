@@ -51,8 +51,6 @@ describe("deletes fed by a pipeline (#449)", () => {
       risky: true,
       action: "outside_worktree",
       reason: "Deletes what a pipe lists from C:\\Users, outside the worktree",
-      // C:\Users holds the user's home, with the agent CLIs' logins (#695).
-      always: true,
     });
   });
 

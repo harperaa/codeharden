@@ -178,6 +178,21 @@ export function InboxActions({ item }: { item: InboxItem }) {
           {dismissButton}
         </>
       );
+    case "storage_blocked":
+      // CodeHarden (#224): the storage banner has the totals, the budget and the retry.
+      return (
+        <>
+          <Button
+            size="sm"
+            onClick={() =>
+              void navigate({ to: "/settings/$section", params: { section: "storage" } })
+            }
+          >
+            Open Storage & runners
+          </Button>
+          {dismissButton}
+        </>
+      );
     case "spot_check":
       // The factory's merges set aside for a person's look: the factory panel lists them, and
       // the page opens scrolled to that list.

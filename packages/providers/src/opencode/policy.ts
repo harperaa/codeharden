@@ -1,4 +1,5 @@
 import type { ApprovalAction, AutonomyLevel } from "@codeden/contracts";
+import { hardenReadOnlyShellAsk } from "../harden/read-only-ask";
 import { asksAtEveryLevel, mostSevere, touchesCodeden } from "../policy/assessment";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
@@ -40,11 +41,8 @@ const ALLOW: PolicyDecision = { kind: "allow" };
  * - supervised -> every edit and command goes to the user, plus anything risky
  * - auto       -> only risky calls go to the user
  * - full       -> only writes outside the worktree go to the user
- * - unrestricted -> only what every level asks about goes to the user (CodeDen's credentials,
- *                   CLI logins, allow-lists); read-only refusals remain
  * Asks that come from the user's own OpenCode rules (subagents, skills, MCP tools, `.env`
- * reads) go to the user unless the classifier clears them. Child sessions (subagents) share
- * the parent's policy: their asks arrive on the same event stream and are decided here.
+ * reads) go to the user unless the classifier clears them.
  */
 export class OpenCodePolicy {
   private readonly sessionAllow = new Set<string>();
@@ -90,9 +88,6 @@ export class OpenCodePolicy {
       case "read":
         return this.gate(this.firstRisk(request.resources, classifyRead), undefined, true);
       default:
-        // Subagents, skills and MCP tools name no path to judge: Unrestricted lets them run, as
-        // Claude's and ACP agents' policies let unknown MCP tools run at Full.
-        if (this.autonomy === "unrestricted" && !this.isReadOnly) return ALLOW;
         return {
           kind: "ask",
           action: "tool",
@@ -117,8 +112,9 @@ export class OpenCodePolicy {
     if (this.isReadOnly) {
       if (touchesCodeden(risk)) return this.credentialsDenial();
       // Agent sessions at `read_only` may run the project's checks; read-only roles may not.
-      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly });
-      return reason ? { kind: "deny", message: `This session is read-only: ${reason}.` } : ALLOW;
+      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" });
+      if (reason) return { kind: "deny", message: `This session is read-only: ${reason}.` };
+      return hardenReadOnlyShellAsk(risk) ?? ALLOW;
     }
     return this.gate(risk, "command");
   }
@@ -178,8 +174,6 @@ export class OpenCodePolicy {
       return ALLOW;
     }
     if (!risk.risky) return ALLOW;
-    // Unrestricted skips every approval but what every level asks about.
-    if (this.autonomy === "unrestricted" && !asksAtEveryLevel(risk)) return ALLOW;
     const always = alwaysRisky || asksAtEveryLevel(risk);
     if (this.autonomy === "full" && risk.action !== "outside_worktree" && !always) return ALLOW;
     return { kind: "ask", action: risk.action, reason: risk.reason };

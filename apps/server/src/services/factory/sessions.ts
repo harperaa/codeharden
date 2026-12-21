@@ -11,6 +11,7 @@ import {
   type StartSessionResponse,
   type UserInput,
 } from "@codeden/contracts";
+import type { ReviewBase } from "../../harden/review-base";
 import { errorMessage, ServiceError } from "../errors";
 import { supportedSpeed } from "../providers/model-speed";
 import type { RunnerPort } from "../runner-port";
@@ -96,6 +97,15 @@ export interface FactorySessionsDeps {
   availability: ProviderAvailability;
   /** Providers turned off in Settings (`settings.providers.disabled`): never chosen for new work. */
   disabled: () => readonly string[];
+  /**
+   * CodeHarden (#230): fetch a review's base and head into the repository the reviewer's worktree
+   * uses and name the exact commits (`harden/review-base.ts`); `cwd` null is the project's own
+   * repository. Null when they can't be had. Absent: prompts name the branch.
+   */
+  reviewBase?: (
+    projectId: string,
+    req: { cwd: string | null; baseBranch: string; headBranch: string | null; head: string },
+  ) => Promise<ReviewBase | null>;
   log?: (message: string) => void;
 }
 
@@ -373,7 +383,7 @@ export class FactorySessions {
    * earlier reviewer's environment in the builder's worktree couldn't verify the change);
    * otherwise offline in the builder's worktree when there is one.
    */
-  startReviewer(
+  async startReviewer(
     item: FactoryItem,
     vision: string,
     reviewer: StartOn,
@@ -393,6 +403,23 @@ export class FactorySessions {
     const worktree = builder && !builder.worktreeRemovedAt ? builder.worktreePath : null;
     let workspace: StartSessionRequest["workspace"] = { mode: "worktree" };
     let localBase: string | null = null;
+    // CodeHarden (#230): the whole review names exact commits, fetched fresh before it starts.
+    let base: ReviewBase | null = null;
+    if (pr && text === undefined) {
+      base = await this.reviewBase(item.projectId, {
+        cwd: null,
+        baseBranch: pr.baseBranch,
+        headBranch: pr.headBranch,
+        head: pr.headSha ?? `refs/remotes/origin/${pr.headBranch}`,
+      });
+    } else if (worktree && text === undefined) {
+      base = await this.reviewBase(item.projectId, {
+        cwd: worktree,
+        baseBranch: builder?.baseBranch ?? "main",
+        headBranch: null,
+        head: "HEAD",
+      });
+    }
     if (pr) {
       // A branch of its own each time (#650): an earlier reviewer's worktree may still have the
       // last one checked out, and every review starts fresh from the PR's current head.
@@ -419,8 +446,25 @@ export class FactorySessions {
       title: `Review: ${item.title}`.slice(0, 200),
       issue: item.issue ?? undefined,
       workspace,
-      input: brief(text ?? reviewerPrompt(item, vision, note, localBase, autoMerge, lessons)),
+      input: brief(text ?? reviewerPrompt(item, vision, note, localBase, autoMerge, lessons, base)),
     });
+  }
+
+  /**
+   * CodeHarden (#230): a review's base and head fetched and named as exact commits; null when
+   * they can't be had. Never throws: a failure is logged and the prompt names the branch.
+   */
+  async reviewBase(
+    projectId: string,
+    req: { cwd: string | null; baseBranch: string; headBranch: string | null; head: string },
+  ): Promise<ReviewBase | null> {
+    if (!this.deps.reviewBase) return null;
+    try {
+      return await this.deps.reviewBase(projectId, req);
+    } catch (error) {
+      this.deps.log?.(`factory: review base: ${errorMessage(error)}`);
+      return null;
+    }
   }
 
   /**
