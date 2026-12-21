@@ -11,6 +11,8 @@
 //      mention of upstream's name outside README_ALLOWED (upstream edits its README often, so
 //      this file conflicts on syncs: a conflict is resolved to the fork's wording, and upstream's
 //      content changes are carried over by hand).
+//   4. Upstream changes the owner decided not to take (NOT_TAKEN below, and their CALL_SITES
+//      rows) stay out: no product code has theirs, and their own files are not there.
 //
 // Upstream's values are fixed text here and are never compared with this fork's own names, so
 // the test reads the same in CodeHarden and in a fork configured with its own variables.
@@ -747,6 +749,9 @@ const CALL_SITES = [
   ["packages/providers/src/antigravity/adapter.ts", "Antigravity doesn't start in a workspace with a repository's own agent config unless the person allowed it (`hardenCheckWorkspaceConfig`, harden/workspace-config.ts)", holds('import { hardenCheckWorkspaceConfig } from "../harden/workspace-config";'), holds("hardenCheckWorkspaceConfig(opts, this.displayName);")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
+  // --- upstream changes not taken (docs/harden/UPSTREAM-DEVIATIONS.md, "Upstream changes not taken"); NOT_TAKEN below holds the rest
+  ["packages/contracts/src/common.ts", "the permission levels end at Full: upstream #696's Unrestricted level is not taken (owner decision 2026-12-21; leave it out in the sync's merge resolution)", holds('export const AutonomyLevel = z.enum(["read_only", "supervised", "auto", "full"]);')],
+  ["apps/web/src/components/thread/autonomy.tsx", "the level picker's ladder ends at Full: upstream #696's Unrestricted level is not taken (owner decision 2026-12-21; leave it out in the sync's merge resolution)", holds('export const AUTONOMY_LEVELS: AutonomyLevel[] = ["read_only", "supervised", "auto", "full"];'), lacksWord("unrestricted")],
 ];
 
 /**
@@ -761,6 +766,39 @@ const CALL_SITES = [
 const CALL_SITES_ON_ARRIVAL = [
   // none: upstream 0.13's rows moved into CALL_SITES when that sync merged (#204)
 ];
+
+/**
+ * Upstream changes the owner decided CodeHarden does not take (docs/harden/UPSTREAM-DEVIATIONS.md,
+ * "Upstream changes not taken"). A sync leaves each out in its merge resolution, with anything
+ * upstream builds on it later. Each entry: `change` names it, `files` are its own files, which
+ * must not exist, and `code` is what its code says, which no product file in scope may say
+ * (comments don't count). A hit means a sync brought it back.
+ */
+const NOT_TAKEN = [
+  {
+    change: "upstream #696, the Unrestricted permission level (owner decision 2026-12-21)",
+    files: ["apps/web/src/components/thread/unrestricted-confirm.tsx"],
+    code: /(["'`])unrestricted\1|\bunrestrictedRefused\b|\bUnrestrictedConfirm\b|\buseUnrestrictedConfirm\b/,
+  },
+];
+
+/** What of NOT_TAKEN a tree holds, as messages: `files` are the paths in scope, read with `readFile`. */
+function notTakenProblems(files, readFile, entries = NOT_TAKEN) {
+  const problems = [];
+  for (const { change, files: own, code } of entries) {
+    for (const file of own) {
+      if (readFile(file) !== null) problems.push(`${file} exists: it is ${change}'s own file.`);
+    }
+    for (const file of files) {
+      const text = readFile(file);
+      if (text === null) continue;
+      const lines = codeLines(file, text);
+      const at = lines.findIndex((line) => code.test(line));
+      if (at >= 0) problems.push(`${file} has ${change}'s code: ${lines[at].trim().slice(0, 160)}`);
+    }
+  }
+  return problems;
+}
 
 /** The CALL_SITES_ON_ARRIVAL problems in a tree, read with `readFile`; rows not yet arrived are skipped. */
 function arrivalProblems(rows, readFile) {
@@ -874,6 +912,13 @@ function holds(text) {
 function lacks(text) {
   const check = (code) => !code.includes(text);
   check.say = `the fork's form in place of \`${text}\``;
+  return check;
+}
+
+/** A check that the file's code nowhere has `word`, in any case (comments don't count). */
+function lacksWord(word) {
+  const check = (code) => !new RegExp(word, "i").test(code);
+  check.say = `no \`${word}\` (in any case)`;
   return check;
 }
 
@@ -1600,6 +1645,45 @@ describe("the fork's call sites are still there", () => {
     expect(callSiteProblem(vision, `# Vision\n${upstream}\n${sentence}`)).not.toBeNull();
     expect(callSiteProblem(vision, `# Vision\n\n## Goals\n${sentence}`)).not.toBeNull();
     expect(callSiteProblem(vision, null)).toMatch(/VISION\.md is gone/);
+  });
+});
+
+describe("upstream changes the owner decided not to take stay out", () => {
+  it("no product file has their code, and their own files are not there", () => {
+    const problems = notTakenProblems(trackedFiles().filter(inScope), read);
+    expect(
+      problems.length,
+      `\n\nA sync brought back an upstream change the owner decided CodeHarden does not take (docs/harden/UPSTREAM-DEVIATIONS.md, "Upstream changes not taken"). Leave it out in the sync's merge resolution, with anything that builds on it, and name it to the owner.\n\n${problems.join("\n")}\n`,
+    ).toBe(0);
+  });
+
+  it("fails when the Unrestricted level comes back in the levels, the picker or a policy", () => {
+    const tree = (files) => (file) => files[file] ?? null;
+    const common = CALL_SITES.find(([file]) => file === "packages/contracts/src/common.ts");
+    const withLevel = (read(common[0]) ?? "").replace(
+      '"auto", "full"]);',
+      '"auto", "full", "unrestricted"]);',
+    );
+    expect(callSiteProblem(common, withLevel)).toMatch(/common\.ts no longer has/);
+    const picker = CALL_SITES.find(
+      ([file]) => file === "apps/web/src/components/thread/autonomy.tsx",
+    );
+    expect(callSiteProblem(picker, read(picker[0]))).toBeNull();
+    const withEntry = `${read(picker[0]) ?? ""}\nconst extra = { label: "Unrestricted" };\n`;
+    expect(callSiteProblem(picker, withEntry)).toMatch(/no `unrestricted`/);
+
+    const policy = "packages/providers/src/claude/permissions.ts";
+    const branch = '    if (this.autonomy === "unrestricted") return { ask: false };';
+    expect(notTakenProblems([policy], tree({ [policy]: branch }))).toEqual([
+      expect.stringMatching(/permissions\.ts has upstream #696/),
+    ]);
+    // Prose about it is not its code, and the word in a comment doesn't count.
+    const prose = "// Omitted or empty lists leave originators unrestricted.\nconst a = 1;";
+    expect(notTakenProblems([policy], tree({ [policy]: prose }))).toEqual([]);
+    const dialog = "apps/web/src/components/thread/unrestricted-confirm.tsx";
+    expect(notTakenProblems([], tree({ [dialog]: "export {};" }))).toEqual([
+      expect.stringMatching(/unrestricted-confirm\.tsx exists/),
+    ]);
   });
 });
 

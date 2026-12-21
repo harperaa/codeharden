@@ -44,6 +44,15 @@ Take them from the repository, never from memory: source `scripts/harden/fork-co
 - **Don't run the whole test suite on this machine.** CI runs it on the sync pull request; you run the fast checks and the fork's own tests (step 4) and read CI's result (step 6).
 - The "Sync quarantine" status on a sync pull request is not a CI check. A sync pull request has none before it is approved; after the approval it shows where the sync stands (ready to merge, on hold, pushed after the approval, or an upstream commit still in quarantine). Never count it as a failed or unfinished check, never wait for it, and never try to turn it green; every other check on the head commit must still have finished and passed.
 
+## Upstream changes not taken
+
+The owner has decided that this fork does not take some upstream changes. `docs/harden/UPSTREAM-DEVIATIONS.md` lists them (rows marked "not taken", and its section "Upstream changes not taken"); read it every run. Today that is upstream #696, the Unrestricted permission level (owner decision 2026-12-21). For each of them:
+
+- In step 2, look for upstream commits that change its code or build on it (that name it, its files or its functions, or depend on it to work), and treat each as part of it.
+- In step 3, leave it out in the merge resolution, with everything that is part of it: contracts, server checks, provider policy branches, classifier changes, UI, settings text, docs and tests. A sync that brings any of it is a merge commit even when nothing conflicts, so that the resolution can leave it out. Adapt upstream code that only needs it to compile, as little as you can. This is the one exception to "nothing that is in neither parent": add nothing else.
+- In step 5, list in the pull request, under "Upstream changes left out", every file and hunk you left out and every adaptation, and say in neutral words that this fork does not take the change (owner decision). In your private record (step 7), name each upstream commit that touches or builds on it, as a question for the owner: does it stay out?
+- The drift guard (`scripts/harden/upstream-drift.test.mjs`, `NOT_TAKEN` and its `CALL_SITES` rows) fails when its code comes back. Fix such a failure in the merge resolution, never by changing the guard.
+
 ## Step 1: is any upstream commit out of quarantine?
 
 Before anything else, and before anything is fetched from upstream:
