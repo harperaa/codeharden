@@ -11,6 +11,7 @@ export { FakeProvider, type FakeProviderOptions } from "./fake/adapter";
 export { FakeSession } from "./fake/session";
 export * from "./harden/dev-preview";
 export * from "./harden/fake-keyed";
+export { foldName } from "./harden/name-fold";
 export * from "./harden/verify-tests";
 export * from "./image";
 export { ModelCatalog } from "./models";
