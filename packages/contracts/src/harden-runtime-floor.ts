@@ -13,8 +13,11 @@
  */
 export const HARDEN_MIN_NODE_VERSION = "24.5.0";
 
-/** `major.minor.patch` of a Node.js version string (`v24.5.0`, `24.5.0-pre`), or undefined. */
-export function parseNodeVersion(version: string): [number, number, number] | undefined {
+/**
+ * `major.minor.patch` of a Node.js version string (`v24.5.0`, `24.5.0-pre`), or undefined. Named
+ * apart from upstream's `parseNodeVersion` (`node-runtime.ts`), which the same barrel exports.
+ */
+export function hardenParseNodeVersion(version: string): [number, number, number] | undefined {
   const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
   if (!match) return undefined;
   return [Number(match[1]), Number(match[2]), Number(match[3])];
@@ -22,8 +25,8 @@ export function parseNodeVersion(version: string): [number, number, number] | un
 
 /** Whether `version` is at or above `HARDEN_MIN_NODE_VERSION`. An unreadable version is not. */
 export function meetsHardenNodeFloor(version: string): boolean {
-  const found = parseNodeVersion(version);
-  const floor = parseNodeVersion(HARDEN_MIN_NODE_VERSION);
+  const found = hardenParseNodeVersion(version);
+  const floor = hardenParseNodeVersion(HARDEN_MIN_NODE_VERSION);
   if (!found || !floor) return false;
   for (let i = 0; i < 3; i += 1) {
     if (found[i] !== floor[i]) return (found[i] ?? 0) > (floor[i] ?? 0);

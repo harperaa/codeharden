@@ -1,5 +1,6 @@
 import {
   ArchivedSessionsPage,
+  AttachmentUpload,
   BoxAccountResult,
   ClaudeSdkStatus,
   CliUpdateStatus,
@@ -10,6 +11,7 @@ import {
   DismissInboxResponse,
   ExecutionBackendsResponse,
   ForkSessionResponse,
+  FsCreateDirectoryResponse,
   FsListResponse,
   GitCommitResponse,
   GitPushResponse,
@@ -148,6 +150,15 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const body: SendMessageRequestInit = { input, whenBusy: whenBusy[mode] };
       await post(`/sessions/${enc(id)}/messages`, body);
     },
+    async uploadAttachment(file) {
+      const query = new URLSearchParams({ name: file.name || "attachment" });
+      if (file.type) query.set("mediaType", file.type);
+      const res = await http.raw("POST", `/artifacts/uploads?${query}`, {
+        body: file,
+        contentType: "application/octet-stream",
+      });
+      return AttachmentUpload.parse(await res.json());
+    },
     async interrupt(id) {
       await post(`/sessions/${enc(id)}/interrupt`);
     },
@@ -273,6 +284,8 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       const qs = params.size ? `?${params}` : "";
       return get(`/fs/list${qs}`, (v) => FsListResponse.parse(v));
     },
+
+    createDirectory: (input) => post("/fs/mkdir", input, (v) => FsCreateDirectoryResponse.parse(v)),
 
     getDiff: (id, scope) => post(`/sessions/${enc(id)}/diff`, scope, (v) => DiffResult.parse(v)),
     restoreFiles: (id, req) =>

@@ -6,6 +6,42 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.13.4] - 2026-12-18
+
+### Added
+
+- **An Unrestricted permission level, after Full.** It skips every approval, writes and commands outside the worktree included, for the session and the subagents it runs, with every provider. What every level asks about still asks, as under Full: CodeDen's own home, tokens and credential files, the agent CLIs' logins and the agents' own allow-lists, also through a folder above them such as `~`, and a write, delete or command whose place is only known when it runs. Read-only roles stay read-only, plan mode still plans and questions still reach you. It is only for sessions you start: choosing it in Settings → Autonomy, a project's Permissions or the composer's Permissions picker asks for one confirmation and it shows as a warning wherever it appears; sessions the factory, a PM, the orchestrator or an automation starts run at Full even on an Unrestricted default and can't be raised to it, automations can't ask for it, and no agent can set it. Use it only on a machine or sandbox you can afford to lose.
+
+### Changed
+
+- **Attachments can be up to 100 MB each by default, and up to 500 MB.** The limit was a fixed 20 MB. Set it under Settings, Agent sessions, **Attachment size limit** (`attachments.maxFileMb`). Files and images attached in the composer, by the picker, a paste or a drop, now upload on their own and stream to disk instead of travelling inside the message as base64, so a large file no longer sits in the browser's or the server's memory; a file over the limit is named in an error before anything is sent. The agent still gets the stored file's path and opens it with its own tools: a larger limit lets bigger logs, captures and documents reach those tools, it doesn't give the model a bigger context. JSON requests to the API are now capped at 64 MB.
+- **OpenCode sessions get large attachments by path.** OpenCode puts a file part's whole contents into the model's context and refuses parts over 20 MB, so a file over 64 KB (or an image over 20 MB) is no longer handed over whole: the message names its stored path and size, and the agent opens it with its tools.
+
+### Fixed
+
+- **Failed sessions no longer keep running after they are archived.** A failed turn leaves its agent running, so that the next message reaches it, but archiving a failed or interrupted session left that agent and its CodeDen tool access in place. A factory archives its failed builders and reviewers as it moves on, so agents and their tokens piled up and memory kept growing. Archiving now stops any session that hasn't ended, the factory's **Stop now** stops failed sessions too, and a runner restart no longer resumes an archived session. Archived sessions that earlier versions left running are stopped by the next cleanup sweep (#760).
+
+### Security
+
+- **Node.js 24.5.0 or newer.** CodeDen now needs Node.js 24.5.0 or newer: `codeden` refuses to start on 24.0 to 24.4, and the Node.js row in setup and `codeden doctor` says so. 24.5.0 is the first 24.x whose TLS offers hybrid post-quantum key exchange (`X25519MLKEM768`) by default, so connections to the agents' providers, npm and other services are protected against traffic recorded now and decrypted later. The desktop app is unaffected: it uses the Node.js built into it.
+
+## [0.13.3] - 2026-12-17
+
+### Added
+
+- **Attach photos from a phone's gallery.** On touch screens the composer's attach button, in sessions and in the project manager's and orchestrator's chats, opens a small menu: **Photos** opens the phone's photo picker and **Files** the file chooser as before. With a mouse the button still opens the file dialog straight away.
+- **Create a project folder in CodeDen.** The folder browser can create and select a new folder without opening a terminal or file manager.
+
+### Fixed
+
+- **CodeDen stays responsive while several agents stream long replies.** The server now stores the runner's events that arrive together in one go, joining streamed text for the same message, instead of rewriting a growing message once per streamed chunk. Long replies across several sessions no longer stall the app for seconds.
+- **An event the server fails to store is no longer skipped.** The server used to acknowledge the runner's later events anyway, so the runner dropped the failed one. It now acknowledges nothing after it and reconnects, and the runner sends it again.
+- **The orchestrator and PMs on Cursor can use CodeDen's tools.** They ran in Cursor's read-only `ask` mode, whose instructions tell the model not to call tools that change anything, so it refused `ask_pm`, `message_pm`, `create_project` and the rest and asked you to switch to Agent mode, which these roles can't. They now stay in Cursor's `agent` mode, also when an earlier conversation is resumed. They are still read-only: CodeDen's policy refuses their edits and writing commands as before. Agent sessions at the Read-only level still run in `ask` mode.
+- **Add a project from a phone.** The Add project dialog now fits a phone's screen: the two sources sit side by side as compact choices, the folder browser shows Home and the drives as a row above the list, the path keeps the open folder in view, and the Add project button stays visible above the browser's toolbar. The hint under the list says how to select and open folders by touch.
+- **Archived and finished sessions release their worktrees again.** Since 0.8.0 a release refused any worktree holding a git-ignored file outside a short list of build folders, so a Next.js or TypeScript project's `next-env.d.ts` or `*.tsbuildinfo` kept every worktree forever, retried every five minutes. Build output, dependency folders, tool caches and those generated files no longer count, nor does an ignored file identical to the same file in the project's own checkout, such as an `.env` a setup command copied in. Any other ignored file still keeps the worktree, and the message now names it.
+- **A worktree whose folder is already gone is released.** It used to report "Checkout is missing" on every sweep. CodeDen now drops Git's record of it and saves the branch tip, so the task can still be restored.
+- **Workspace storage counts shared files once.** Files pnpm hard-links into every worktree's `node_modules` were counted again for each worktree, so the total in Storage & runners could be several times the real disk use and hit the storage budget, which refuses new work. Each such file now counts once across the workspaces.
+
 ## [0.13.2] - 2026-12-13
 
 ### Changed

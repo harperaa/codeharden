@@ -70,6 +70,7 @@ type WorkbenchApi = Pick<
   | "installClaudeSdk"
   | "completeSetup"
   | "listDirectory"
+  | "createDirectory"
   | "getDiff"
   | "restoreFiles"
   | "gitStatus"
@@ -90,6 +91,7 @@ type WorkbenchApi = Pick<
 
 /** Setup, workbench and agent-configuration parts of the mock client. */
 export function workbenchApi(world: MockWorld): WorkbenchApi {
+  const createdFolders = new Map<string, string[]>();
   let codexFixed = false;
   const upgraded = new Map<string, string>();
   const cliUpdates = (): CliUpdateStatus => ({
@@ -263,7 +265,30 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
       return delay(sdkStatus(), 120);
     },
     completeSetup: () => delay(undefined),
-    listDirectory: (path, opts) => delay(listDir(path, opts?.showHidden), 90),
+    listDirectory: (path, opts) => {
+      const result = listDir(path, opts?.showHidden);
+      for (const name of createdFolders.get(result.path ?? "") ?? []) {
+        if (!opts?.showHidden && name.startsWith(".")) continue;
+        result.entries.push({
+          name,
+          path: `${result.path?.replace(/\\$/, "")}\\${name}`,
+          hidden: name.startsWith("."),
+          isGitRepo: false,
+        });
+      }
+      return delay(result, 90);
+    },
+    async createDirectory({ parent, name }) {
+      const names = createdFolders.get(parent) ?? [];
+      if (
+        names.some((n) => n.toLowerCase() === name.toLowerCase()) ||
+        listDir(parent, true).entries.some((e) => e.name.toLowerCase() === name.toLowerCase())
+      ) {
+        throw new Error("That name is already in use");
+      }
+      createdFolders.set(parent, [...names, name]);
+      return delay({ path: `${parent.replace(/\\$/, "")}\\${name}` });
+    },
 
     getDiff: (sessionId, scope) => {
       const files = sessionDiffs[sessionId] ?? [];

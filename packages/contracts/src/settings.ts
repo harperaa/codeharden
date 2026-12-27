@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort } from "./common";
 import { HardenSettings } from "./harden-decision-style";
 import { HARDEN_AUTO_SWITCH_ON_LIMIT_DEFAULT } from "./harden-defaults";
+import { DEFAULT_ATTACHMENT_LIMIT_MB, MAX_ATTACHMENT_LIMIT_MB } from "./input";
 import { TokenSaverSettings } from "./token-saver";
 import { UpdateMode } from "./updates";
 import { DictationEngine, WhisperModelId } from "./voice-api";
@@ -313,6 +314,18 @@ export const Settings = z.object({
        * a usage limit (a minute after it resets). Off: such a turn fails the session as before.
        */
       autoRetry: z.boolean().default(true),
+    })
+    .prefault({}),
+  /**
+   * Files and images attached to a message in the app. Each is uploaded on its own and
+   * streamed to disk, so the limit bounds disk use, not memory. The agent gets the stored
+   * file's path: a larger limit lets bigger files reach its tools, it doesn't widen the
+   * model's context.
+   */
+  attachments: z
+    .object({
+      /** Largest file, in MB (1024 × 1024 bytes), that one attachment may be. */
+      maxFileMb: z.int().min(1).max(MAX_ATTACHMENT_LIMIT_MB).default(DEFAULT_ATTACHMENT_LIMIT_MB),
     })
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */

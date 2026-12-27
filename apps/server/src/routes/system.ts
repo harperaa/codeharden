@@ -1,9 +1,11 @@
 import { createReadStream, statSync } from "node:fs";
 import { Readable } from "node:stream";
 import {
+  attachmentLimitBytes,
   CliUpdateRequest,
   FileReadQuery,
   FileWriteRequest,
+  FsCreateDirectoryRequest,
   HideProviderHistoryRequest,
   type HideProviderHistoryResponse,
   isHardenSandboxSecretKey,
@@ -20,7 +22,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppServices } from "../services/container";
 import { badRequest } from "../services/errors";
-import { listDirectories } from "../services/files/fs-browser";
+import { createDirectory, listDirectories } from "../services/files/fs-browser";
 import { projectProviderModels } from "../services/providers/project-models";
 import { refreshProviderModels } from "../services/runner-port";
 import { contentDisposition } from "./content-disposition";
@@ -106,15 +108,51 @@ export function fileRoutes(s: AppServices) {
         );
       },
     )
+    .post("/fs/mkdir", jsonBody(FsCreateDirectoryRequest), (c) =>
+      c.json(createDirectory(c.req.valid("json"), s.paths.home)),
+    )
     .get("/files", queryOf(FileReadQuery), (c) => c.json(s.configFiles.read(c.req.valid("query"))))
     .put("/files", jsonBody(FileWriteRequest), (c) =>
       c.json(s.configFiles.write(c.req.valid("json"))),
     );
 }
 
-/** `/api/artifacts`: list and serve stored files safely. */
+/**
+ * What `POST /api/artifacts/uploads` takes in its query: the file's name, and the media type the
+ * browser knows for it (its `content-type` header otherwise).
+ */
+const UploadQuery = z.object({
+  name: z.string().trim().min(1).max(1024),
+  mediaType: z.string().trim().min(1).max(255).optional(),
+});
+
+/**
+ * `/api/artifacts`: list and serve stored files safely, and receive the files attached in the
+ * app (`POST /uploads`: the raw bytes as the body, streamed to disk up to the
+ * `attachments.maxFileMb` limit, answered with the id a message names them by).
+ */
 export function artifactRoutes(s: AppServices) {
   return new Hono()
+    .post("/uploads", queryOf(UploadQuery), async (c) => {
+      const { name, mediaType } = c.req.valid("query");
+      const body = c.req.raw.body;
+      if (!body) throw badRequest("The upload has no body", "upload_failed");
+      const length = Number(c.req.header("content-length"));
+      const mb = s.settings.get().attachments.maxFileMb;
+      const upload = await s.uploads.receive(
+        Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0]),
+        {
+          name,
+          mediaType:
+            mediaType ??
+            c.req.header("content-type")?.split(";")[0]?.trim() ??
+            "application/octet-stream",
+          ...(Number.isFinite(length) && length >= 0 ? { declaredBytes: length } : {}),
+        },
+        { bytes: attachmentLimitBytes(mb), mb },
+      );
+      return c.json(upload);
+    })
     .get(
       "/",
       queryOf(z.object({ sessionId: z.string().optional(), projectId: z.string().optional() })),

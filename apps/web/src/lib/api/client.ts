@@ -2,6 +2,7 @@ import type {
   ArchivedSessionsPage,
   ArchivedSessionsQueryInit,
   ArchiveSessionResponse,
+  AttachmentUpload,
   BoxAccountRequest,
   BoxAccountResult,
   ClaudeSdkStatus,
@@ -18,6 +19,8 @@ import type {
   ExecutionBackendsResponse,
   ForkSessionRequest,
   ForkSessionResponse,
+  FsCreateDirectoryRequest,
+  FsCreateDirectoryResponse,
   FsListResponse,
   GitCommitRequest,
   GitCommitResponse,
@@ -176,6 +179,12 @@ export interface CodeDenClient {
    */
   getToolOutput(sessionId: string, itemId: string): Promise<ToolOutputResponse>;
   sendMessage(sessionId: string, input: UserInputInit, mode: SendMode): Promise<void>;
+  /**
+   * Upload a file attached in the composer, streamed from disk as it is (no base64), before the
+   * message that sends it names it by `uploadId`. Rejects with the server's message past the
+   * `attachments.maxFileMb` limit.
+   */
+  uploadAttachment(file: File): Promise<AttachmentUpload>;
   interrupt(sessionId: string): Promise<void>;
   /**
    * "Compact now": the provider compacts the conversation as a turn of its own
@@ -340,6 +349,7 @@ export interface CodeDenClient {
   installClaudeSdk(): Promise<ClaudeSdkStatus>;
   completeSetup(): Promise<void>;
   listDirectory(path: string | null, opts?: { showHidden?: boolean }): Promise<FsListResponse>;
+  createDirectory(input: FsCreateDirectoryRequest): Promise<FsCreateDirectoryResponse>;
 
   // Workbench (§12).
   getDiff(sessionId: string, scope: DiffScope): Promise<DiffResult>;

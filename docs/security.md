@@ -83,7 +83,7 @@ Agent and PM replies, the orchestrator, plan approvals, factory inbox items, Git
 
 ## The orchestrator and PMs can't write code
 
-They always run read-only, whatever their level: Claude gets no edit tools and a policy that denies writing commands (checks included), Codex runs in a read-only sandbox, and OpenCode's, Cursor's and Antigravity CLI's edits and writing commands are refused by CodeDen's policy (Cursor also runs in its read-only `ask` mode). They act only through CodeDen's tools.
+They always run read-only, whatever their level: Claude gets no edit tools and a policy that denies writing commands (checks included), Codex runs in a read-only sandbox, and OpenCode's, Cursor's and Antigravity CLI's edits and writing commands are refused by CodeDen's policy (Cursor stays in its `agent` mode, since its read-only `ask` mode tells the model not to call CodeDen's tools). They act only through CodeDen's tools.
 
 ## Permissions
 

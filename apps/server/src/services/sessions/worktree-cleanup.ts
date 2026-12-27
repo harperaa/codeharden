@@ -29,8 +29,13 @@ export interface WorktreeCleanupDeps extends RunnerDeps {
   home?: string;
   hasLease?: (id: string) => boolean;
   restore?: (id: string) => Promise<void>;
-  /** Stops a session (provider turn, queued messages, open approvals) before it is archived. */
+  /**
+   * Stops a session before it is archived: ends its provider process, drops its queued messages
+   * and open approvals, and revokes its MCP tokens.
+   */
   stopSession: (id: string) => Promise<unknown>;
+  /** Sessions that still hold a live MCP token (`McpTokenStore.liveSessionIds`). */
+  liveTokenSessions?: () => ReadonlySet<string>;
   /** Removes the container of a session that ran in one (`docs/remote-runners.md` §16). */
   sandboxes?: Pick<SandboxService, "release"> &
     Partial<Pick<SandboxService, "inventory" | "power" | "transfer" | "accounts" | "recordFor">>;
@@ -64,6 +69,11 @@ export const RETRY_DELAYS_MS: readonly number[] = [2_000, 6_000];
 const TRANSIENT = new Set(["worktree_in_use", "remove_failed"]);
 /** Sessions that may be using their worktree right now; never cleaned up. */
 const IN_USE: ReadonlySet<SessionStatus> = new Set(ACTIVE_SESSION_STATUSES);
+/**
+ * Sessions whose provider process has been ended. Any other session may still have one: a
+ * failed turn leaves the process running with its MCP token, so archiving stops it (#760).
+ */
+const ENDED: ReadonlySet<SessionStatus> = new Set(["stopped", "completed"]);
 
 const outcome = (
   status: WorktreeCleanupOutcome["status"],
@@ -186,9 +196,7 @@ export class WorktreeCleanup {
     if (current.role !== "agent") {
       throw badRequest("Only agent sessions can be archived", "not_archivable");
     }
-    if (IN_USE.has(current.status) || current.status === "idle") {
-      await this.deps.stopSession(id);
-    }
+    if (!ENDED.has(current.status)) await this.deps.stopSession(id);
     this.deps.repo.update(id, (s) =>
       s.archivedAt ? s : { ...s, archivedAt: this.now().toISOString() },
     );
@@ -338,7 +346,7 @@ export class WorktreeCleanup {
         REMOVE_TIMEOUT_MS,
       );
       if (check.blocker) return done(outcome("failed", check.blocker));
-      if (!opts.force && !check.recovery)
+      if (!opts.force && !check.recovery && !check.missing)
         return done(
           outcome("kept_changes", "The worktree has uncommitted changes, so it was kept"),
         );
@@ -412,6 +420,23 @@ export class WorktreeCleanup {
         workspace: { ...o.workspace, releasing: false },
       }));
   }
+  /**
+   * Stop archived sessions that still hold a live MCP token. Archiving stops a session, and
+   * messaging one brings it back first, so such a session was archived without being stopped
+   * (versions before the fix for #760 left failed ones running): its agent may still run.
+   */
+  private async stopArchivedLeftovers(): Promise<void> {
+    for (const id of this.deps.liveTokenSessions?.() ?? []) {
+      const s = this.deps.repo.find(id)?.session;
+      if (!s?.archivedAt || IN_USE.has(s.status)) continue;
+      try {
+        await this.deps.stopSession(id);
+      } catch (error) {
+        this.deps.log?.(`Stopping archived session ${id}: ${errorMessage(error)}`);
+      }
+    }
+  }
+
   async sweep(): Promise<string[]> {
     if (this.sweeping) return [];
     this.sweeping = true;
@@ -452,6 +477,7 @@ export class WorktreeCleanup {
         }
       }
       if (!this.deps.runner.isConnected()) return removed;
+      await this.stopArchivedLeftovers();
       for (const session of this.deps.repo.withWorktrees()) {
         if (!cleanupDue(session, now, settings)) continue;
         const force = Boolean(session.archivedAt) && this.forced.has(session.id);

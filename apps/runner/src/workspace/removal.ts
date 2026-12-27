@@ -92,7 +92,12 @@ export async function assertRemovable(
   const info = await worktreeState(cmd.repoPath, path);
   const leftAlone = (why: string) =>
     new CommandError("not_a_worktree", `${path} ${why}, so it was left alone`);
-  if (cmd.expected && (!isManagedWorktreePath(home, path) || info.state !== "registered"))
+  // A folder gone since inspection holds nothing to protect; only its record is dropped.
+  if (
+    cmd.expected &&
+    (!isManagedWorktreePath(home, path) ||
+      (info.state !== "registered" && info.state !== "missing"))
+  )
     throw leftAlone("changed since inspection");
   if (info.state === "missing") return info;
   if (info.containsOther) throw leftAlone("contains the repository or another worktree");

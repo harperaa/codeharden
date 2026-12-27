@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import * as contracts from "../src";
 import {
   HARDEN_MIN_NODE_VERSION,
+  hardenParseNodeVersion,
   meetsHardenNodeFloor,
-  parseNodeVersion,
 } from "../src/harden-runtime-floor";
 
 describe("the Node.js floor (post-quantum TLS)", () => {
@@ -11,10 +12,10 @@ describe("the Node.js floor (post-quantum TLS)", () => {
   });
 
   it("reads versions with or without the v and with a suffix", () => {
-    expect(parseNodeVersion("v24.22.1")).toEqual([24, 22, 1]);
-    expect(parseNodeVersion("24.5.0-pre")).toEqual([24, 5, 0]);
-    expect(parseNodeVersion("24")).toBeUndefined();
-    expect(parseNodeVersion("")).toBeUndefined();
+    expect(hardenParseNodeVersion("v24.22.1")).toEqual([24, 22, 1]);
+    expect(hardenParseNodeVersion("24.5.0-pre")).toEqual([24, 5, 0]);
+    expect(hardenParseNodeVersion("24")).toBeUndefined();
+    expect(hardenParseNodeVersion("")).toBeUndefined();
   });
 
   it("accepts the floor and anything newer", () => {
@@ -27,5 +28,11 @@ describe("the Node.js floor (post-quantum TLS)", () => {
     for (const v of ["24.4.9", "v24.0.0", "23.11.0", "22.20.0", "18.20.4", "24", "", "lts"]) {
       expect(meetsHardenNodeFloor(v), v).toBe(false);
     }
+  });
+
+  it("is exported from the barrel under the fork's own names", () => {
+    // Upstream's `node-runtime.ts` exports `parseNodeVersion` from the same barrel (0.13.4).
+    expect(contracts.hardenParseNodeVersion).toBe(hardenParseNodeVersion);
+    expect(contracts.meetsHardenNodeFloor).toBe(meetsHardenNodeFloor);
   });
 });
