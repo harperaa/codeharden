@@ -45,7 +45,10 @@ function app() {
     .patch("/api/settings", async (c) => c.json({ got: await c.req.json() }))
     .post("/api/execution/storage", (c) => c.json({ ok: true }))
     .post("/api/setup/cli-updates", (c) => c.json({ ok: true }))
-    .post("/api/setup/complete", (c) => c.json({ ok: true }));
+    .post("/api/setup/complete", (c) => c.json({ ok: true }))
+    .get("/api/tutorial", (c) => c.json({ ok: true }))
+    .post("/api/tutorial/open", (c) => c.json({ ok: true }))
+    .post("/api/tutorial/answer", (c) => c.json({ ok: true }));
 }
 
 async function call(method: string, path: string, body: unknown, peer: string) {
@@ -108,6 +111,21 @@ describe("this-computer settings and actions", () => {
       expect((await call("POST", path, { action: "pause" }, HERE)).status).toBe(200);
     }
     expect((await call("POST", "/api/setup/complete", {}, PHONE)).status).toBe(200);
+  });
+
+  it("keeps the factory tutorial on this computer, reading it included", async () => {
+    const ask = async (method: string, path: string, peer: string) =>
+      (await app().request(path, { method }, { incoming: { socket: { remoteAddress: peer } } }))
+        .status;
+    for (const [method, path] of [
+      ["GET", "/api/tutorial"],
+      ["HEAD", "/api/tutorial"],
+      ["POST", "/api/tutorial/open"],
+      ["POST", "/api/tutorial/answer"],
+    ] as const) {
+      expect(await ask(method, path, PHONE), `${method} ${path}`).toBe(403);
+      expect(await ask(method, path, HERE), `${method} ${path}`).toBe(200);
+    }
   });
 
   it("reads patches and settings defensively", () => {

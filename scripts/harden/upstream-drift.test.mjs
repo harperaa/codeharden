@@ -751,6 +751,8 @@ const CALL_SITES = [
   ["apps/server/src/services/voice/hints/dictation-hints.ts", "the text scanned for dictation hints is capped per message (`capDictationHintText`, services/harden/dictation-hints-cap.ts)", holds('import { capDictationHintText } from "../../harden/dictation-hints-cap";'), holds(".map(capDictationHintText)")],
   ["apps/runner/src/workspace/recovery.ts", "ignored files count as disposable only as a whole known build folder (`hardenIgnoredOutputHazard`, apps/runner/src/harden/ignored-output.ts)", holds('import { hardenIgnoredOutputHazard } from "../harden/ignored-output";'), holds("return hardenIgnoredOutputHazard(ignored);")],
   ["apps/server/src/services/sessions/launcher.ts", "a fork sandbox gets its sign-in the fork's way, not as a delegated credential (`hardenSignInDelivered`, harden/sandboxes/sign-in-delivered.ts)", holds('import { hardenSignInDelivered } from "../../harden/sandboxes/sign-in-delivered";'), holds("if (hardenSignInDelivered(this.deps.sandboxes, session)) return undefined;")],
+  ["apps/server/src/harden/this-computer.ts", "the factory tutorial is for this computer only, reading it included (docs/harden/UPSTREAM-DEVIATIONS.md, row 27)", holds('{ method: "GET", path: "/tutorial" },'), holds('{ method: "POST", path: "/tutorial/open" },'), holds('{ method: "POST", path: "/tutorial/answer" },')],
+  ["packages/contracts/src/index.ts", "exports what Automatic means for a factory's reviewer", /export \* from "\.\/harden-reviewer"/],
   ["apps/server/src/services/container.ts", "the factory's app preview stays off, and leaves the person's checkout alone, until turned on (harden/factory-preview.ts)", holds('import { hardenFactoryCheckout, hardenFactoryPreviews } from "../harden/factory-preview";'), holds("hardenFactoryPreviews("), holds("hardenFactoryCheckout(new Checkout(")],
   ["apps/server/src/services/factory/ci-watch.ts", "with \"Require CI\" on, a pull request no CI applies to waits and is then stuck, never merged without checks (`hardenNoCiDecision`, harden/factory-ci.ts)", holds('import { hardenNoCiDecision } from "../../harden/factory-ci";'), holds("const harden = hardenNoCiDecision(expected, loop.tuning.requireCi, timeout);"), holds("if (harden) return harden;")],
   ["apps/server/src/services/factory/legacy-ci.ts", "an item stuck because CI could never run stays stuck until the person retries it (`hardenKeepsStuckCi`, harden/factory-ci.ts)", holds('import { hardenKeepsStuckCi } from "../../harden/factory-ci";'), holds("if (hardenKeepsStuckCi()) return false;")],
@@ -775,6 +777,21 @@ const CALL_SITES = [
 const CALL_SITES_ON_ARRIVAL = [
   // --- upstream 0.15's code (#247)
   ["apps/web/src/components/den/use-den-attention.ts", "apps/web/src/components/shell/sidebar/sidebar-footer.tsx", "the Dev Servers entry, directly under Usage in the sidebar's footer", /<span className="flex-1 truncate">Usage<\/span>\n\s+<\/NavRow>\n\s+<DevServersNavRow \/>/],
+];
+
+/**
+ * More rows of CALL_SITES_ON_ARRIVAL, checked with it: the call sites of the fork's tutorial guard
+ * and of its automatic reviewer (#247; docs/harden/UPSTREAM-DEVIATIONS.md, rows 27 and 28). A table
+ * of their own only so that the two pull requests that prepare that sync don't conflict.
+ */
+// biome-ignore format: one entry per line, read as a table
+const GUARD_CALL_SITES_ON_ARRIVAL = [
+  ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/server/src/services/container.ts", "the tutorial sees that app previews are off (harden/tutorial-guard.ts)", holds("previews: hardenTutorialPreviews(previews, hardenPreviewSettings),")],
+  ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/server/src/services/factory/tutorial/tutorial-service.ts", "while app previews are off, the tutorial stops before an answer is carried out and before a step does anything (harden/tutorial-guard.ts)", /const held = hardenTutorialHeld\(this\.current\(\) \?\? t, this\.deps\.previews, answer\.do\);\n\s+if \(held\) return this\.save\(held\);[\s\S]*this\.steps\.answer\(/, /const held = hardenTutorialHeld\(t, this\.deps\.previews\);\n\s+if \(held\) return this\.save\(held\);\n\s+t = await this\.steps\.carryOut\(/],
+  ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/server/src/services/factory/reviewer-choice.ts", "Automatic reviews on another provider than the builder's while one is available (harden/automatic-reviewer.ts)", holds("const other = hardenAutomaticReviewer(input, REVIEW_ORDER, isAbsent);"), /if \(other && "on" in other\)\n?\s*return \{ wait: false, provider: other\.on,/, holds("if (other) return fallback(input, other.instead_of);")],
+  ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/server/src/services/orchestration/factory-guide.ts", "the orchestrator's guide says who reviews on Automatic", "HARDEN_AUTOMATIC_REVIEWER"],
+  ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/web/src/components/factory/agents-tuning.tsx", "a factory's settings say who reviews on Automatic", /hint=\{`Automatic: [^`]*\$\{HARDEN_AUTOMATIC_REVIEWER\}/, /autoDescription=\{`Automatic: [^`]*\$\{HARDEN_AUTOMATIC_REVIEWER\}/],
+  ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/web/src/components/settings/agent-defaults.tsx", "the app's settings say who reviews on Automatic", /auto: `Automatic: \$\{HARDEN_AUTOMATIC_REVIEWER\}`,/],
 ];
 
 /**
@@ -1207,7 +1224,10 @@ describe("the fork's call sites are still there", () => {
   });
 
   it("every call site an arrived sync brings has the fork's change", () => {
-    const problems = arrivalProblems(CALL_SITES_ON_ARRIVAL, read);
+    const problems = arrivalProblems(
+      [...CALL_SITES_ON_ARRIVAL, ...GUARD_CALL_SITES_ON_ARRIVAL],
+      read,
+    );
     expect(
       problems.length,
       `\n\nThe fork's change is missing in ${problems.length} place(s) that came with a sync. Put it into the sync's merge (and list it in the sync's pull request).\n\n${problems.join("\n\n")}\n`,
