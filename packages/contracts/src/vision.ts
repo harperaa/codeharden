@@ -1,4 +1,5 @@
 import type { ParsedVision, ProtectedAreas } from "./factory-api";
+import { hardenHeadingText } from "./harden-vision-lines";
 
 /**
  * Parsing of a project vision file (§10.1): `##` sections whose bullets are the entries.
@@ -32,7 +33,7 @@ const TOPIC_GLOBS: Record<string, string[]> = {
 };
 
 function cleanBullet(line: string): string | null {
-  const m = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
+  const m = /^\s*(?:[-*+]|\d+[.)])\s+(?!\s)(.*)$/.exec(line);
   if (!m?.[1]) return null;
   const text = m[1].trim();
   if (!text || /^\[ \]$/.test(text)) return null;
@@ -52,9 +53,9 @@ export function parseVision(markdown: string): ParsedVision {
   const protectedLines: string[] = [];
   let section: SectionKey | null = null;
   for (const raw of markdown.split(/\r?\n/)) {
-    const heading = /^#{2,3}\s+(.+?)\s*#*\s*$/.exec(raw);
-    if (heading?.[1]) {
-      section = SECTIONS.find(([re]) => re.test(heading[1] ?? ""))?.[1] ?? null;
+    const heading = hardenHeadingText(raw);
+    if (heading) {
+      section = SECTIONS.find(([re]) => re.test(heading))?.[1] ?? null;
       continue;
     }
     if (!section) continue;
@@ -77,12 +78,12 @@ export function parseProtectedAreas(lines: string[]): ProtectedAreas {
       for (const t of ticks) globs.add(t);
       continue;
     }
-    const first = line.split(/\s+[-:(]|\s+—\s+|,/)[0]?.trim() ?? "";
+    const first = line.split(/(?<!\s)\s+(?:[-:(]|—\s+)|,/)[0]?.trim() ?? "";
     if (/[/*]/.test(first) || /^[\w.-]+\.\w{1,6}$/.test(first) || /^[A-Z]+$/.test(first)) {
       globs.add(first);
       continue;
     }
-    const topic = first.toLowerCase().replace(/[.:;]+$/, "");
+    const topic = first.toLowerCase().replace(/(?<![.:;])[.:;]+$/, "");
     if (!topic) continue;
     topics.add(topic);
     for (const g of TOPIC_GLOBS[topic] ?? []) globs.add(g);
