@@ -51,15 +51,14 @@ function checkout() {
   }
   const scratch = join(root, "scratch");
   mkdirSync(scratch);
+  // The script is a file of its own, so the checkout's path is only ever an argument to it.
+  const script = join(root, "export.sh");
+  writeFileSync(script, exportGit);
   const save = () =>
-    spawnSync(
-      "bash",
-      ["-c", exportGit, "box", cwd, "codeden/task", String(BOX_BACKUP_LIMIT), "explicit"],
-      {
-        env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, TMPDIR: scratch },
-        maxBuffer: 1 << 27,
-      },
-    );
+    spawnSync("bash", [script, cwd, "codeden/task", String(BOX_BACKUP_LIMIT), "explicit"], {
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, TMPDIR: scratch },
+      maxBuffer: 1 << 27,
+    });
   return { root, cwd, save };
 }
 
