@@ -823,7 +823,7 @@ const CALL_SITES_ON_ARRIVAL = [
 
 /**
  * More rows of CALL_SITES_ON_ARRIVAL, checked with it: the call sites of the fork's tutorial guard
- * and of its automatic reviewer (#247; docs/harden/UPSTREAM-DEVIATIONS.md, rows 27 and 28). A table
+ * and of its automatic reviewer (#247; docs/harden/UPSTREAM-DEVIATIONS.md, rows 27, 28 and 34). A table
  * of their own only so that the two pull requests that prepare that sync don't conflict.
  */
 // biome-ignore format: one entry per line, read as a table
@@ -834,6 +834,7 @@ const GUARD_CALL_SITES_ON_ARRIVAL = [
   ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/server/src/services/orchestration/factory-guide.ts", "the orchestrator's guide says who reviews on Automatic", "HARDEN_AUTOMATIC_REVIEWER"],
   ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/web/src/components/factory/agents-tuning.tsx", "a factory's settings say who reviews on Automatic", /hint=\{`Automatic: [^`]*\$\{HARDEN_AUTOMATIC_REVIEWER\}/, /autoDescription=\{`Automatic: [^`]*\$\{HARDEN_AUTOMATIC_REVIEWER\}/],
   ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/web/src/components/settings/agent-defaults.tsx", "the app's settings say who reviews on Automatic", /auto: `Automatic: \$\{HARDEN_AUTOMATIC_REVIEWER\}`,/],
+  ["apps/web/src/components/settings/suggested-agent.ts", "apps/web/src/routes/setup.tsx", "first-run setup leaves the reviewer on Automatic (components/harden/setup-reviewer.ts; row 34)", holds("hardenSetupSuggestion(forAll(suggested.choice))"), holds("hardenSetupIntro(suggested.name)")],
 ];
 
 /**
