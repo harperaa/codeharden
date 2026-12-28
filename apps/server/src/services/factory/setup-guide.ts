@@ -10,6 +10,7 @@ import {
   type RepositoryVisibility,
   type SwitchModeResult,
 } from "@codeden/contracts";
+import { HardenSetupCi } from "../../harden/factory-setup-ci";
 import { conflict } from "../errors";
 import { GithubNotConnectedError } from "../github/client";
 import type { GithubService } from "../github/github-service";
@@ -68,6 +69,8 @@ export class FactorySetupService {
   private readonly repository: SetupRepository;
   private readonly mode: SetupMode;
   private readonly vision: SetupVision;
+  /** CodeHarden: a factory that requires CI in a project that has none. */
+  readonly ci: HardenSetupCi;
 
   constructor(private readonly deps: FactorySetupDeps) {
     this.repository = new SetupRepository({
@@ -84,6 +87,7 @@ export class FactorySetupService {
     removeLeftovers(deps.home);
     this.mode = new SetupMode(deps);
     this.vision = new SetupVision(deps);
+    this.ci = new HardenSetupCi(deps);
   }
 
   /** Where the project stands and what is missing next, read fresh from its folder and GitHub. */

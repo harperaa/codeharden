@@ -63,6 +63,7 @@ export const setAutonomyMode = defineTool({
         ...(stopped
           ? { note: "The kill switch is on, so nothing runs until the user releases it." }
           : {}),
+        ...(await services.factorySetup.ci.notice(id)),
       };
     }),
 });

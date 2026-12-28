@@ -26,7 +26,7 @@ Tell the orchestrator what you want: "Set up a software factory for the storefro
 3. **The first commit,** if the project has none yet. It holds the vision too.
 4. **GitHub.** If you aren't signed in, it tells you where to do that. You sign in yourself, in your browser. Never paste a password or token into the chat.
 5. **The repository.** You get a card with the exact name, who can see it (private unless you choose otherwise) and what is pushed. Nothing is created until you say yes to that card. To change something, type it instead.
-6. **The factory.** It suggests the software factory, with a daily budget and you merging every pull request. You get a card with exactly what will be on, and it's switched on when you say yes to that.
+6. **The factory.** It suggests the software factory, with a daily budget and you merging every pull request. You get a card with exactly what will be on, and it's switched on when you say yes to that. If the project has no CI yet, as a new app doesn't, it says so and shows a card with two ways on: add a CI workflow as the factory's first issue, or turn **Require CI** off for this project. It never adds a workflow by itself.
 7. **The first change.** Ask for something small. It becomes an issue, and the factory takes it from there.
 
 Stop whenever you like: next time it picks up where you were.
@@ -352,7 +352,7 @@ CodeDen refuses to switch until all three are in place. The orchestrator can [se
 
 Strongly recommended as well:
 
-- **CI on pull requests.** CodeDen detects repositories without CI automatically. Add checks when you have a test suite to run on each pull request.
+- **CI on pull requests.** With **Require CI** on (the default), the factory never merges a pull request without CI. In a project that has none, every pull request stops and comes to you, so add a workflow first, or turn **Require CI** off for the project under **Advanced settings**.
 - **Branch protection** on your default branch that requires those checks.
 - **An audit command** (for example `pnpm audit --prod`) for the security check.
 - **Protected areas** for anything you never want changed without you.
@@ -428,7 +428,7 @@ Every check must pass before a pull request is ready to merge. Results are recor
 |---|---|
 | **Protected areas** | No changed path is under `.codeden/`, is a license file, or matches a protected glob, the vision file or a deploy file, and no protected topic is mentioned. Paths match whatever their case (`.CODEDEN/` counts as `.codeden/`), and a renamed or copied file counts under its old path as well as its new one. A failure escalates the PR to you |
 | **Size** | The change is within **Largest change** (`maxChangedLines`, default 5,000 added + deleted lines) and **Most files changed** (`maxChangedFiles`, no limit by default). Lockfiles and generated or vendored files (such as drizzle-kit's migration snapshots) don't count. The PM can allow a bigger change that can't be split |
-| **CI** | The PR's checks are green. While the PR has merge conflicts it waits for them to be rebased away (GitHub runs no CI on a conflicting PR). When no checks appear, CodeDen checks branch rules and active workflows immediately. If the PR reported checks before, it gives them a minute to start on a new commit. It skips CI only when no check is expected. Required checks and unreadable status go to the inbox after ten minutes. Running checks get the watch timeout (at least an hour). Changing the head restarts the clock |
+| **CI** | The PR's checks are green. While the PR has merge conflicts it waits for them to be rebased away (GitHub runs no CI on a conflicting PR). When no checks appear, CodeDen checks branch rules and active workflows immediately. If the PR reported checks before, it gives them a minute to start on a new commit. When no CI applies to the PR, it never passes while **Require CI** is on: the check says so with what you can do, and after ten minutes the item stops and comes to you. With **Require CI** off, CI is skipped then. A PR that adds or changes a workflow counts as having CI. Required checks and unreadable status go to the inbox after ten minutes. Running checks get the watch timeout (at least an hour). Changing the head restarts the clock |
 | **Review** | The independent reviewer approves against the issue, the spec and the vision. Skipped for docs-only changes in the docs pipeline, and for work that reached review while [reviews were off](#turning-reviews-off) ("Review disabled in settings") |
 | **Tests** | Test files changed (or the change is only docs or config), and the reviewer agrees the tests the change needs exist. Without a review, a code change must come with test changes |
 | **Test results** | The PR description has a `## Test results` section, or test output was attached with `attach_evidence`. Skipped when no code changed |
@@ -510,7 +510,7 @@ An item that failed for a reason outside its code goes back by itself on the nex
 
 What the item still owes comes back with it. If the reviewer hadn't re-checked a conflict resolution yet, a fresh reviewer does, and the earlier approval doesn't count until that re-check approves.
 
-If an older version stopped a pull request because the repository had no CI, the factory rechecks it automatically on its next active cycle. Leave **Wait for configured CI** on. CodeDen skips CI when no checks apply and still enforces the other merge requirements.
+A pull request that stopped because the project has no CI is not one of these: it stays with you, since the factory doesn't merge without CI while **Require CI** is on. Add a CI workflow that runs on pull requests, or turn **Require CI** off for the project, then **Retry** the item. With it off, CodeDen skips CI when no checks apply and still enforces the other merge requirements.
 
 ### Closed issues settle their work
 
@@ -522,9 +522,10 @@ This also covers a builder that finished without a pull request because there wa
 
 ### Only what is truly stuck reaches you
 
-Three things go to your inbox and to the project manager, because the factory can't settle them by itself:
+Four things go to your inbox and to the project manager, because the factory can't settle them by itself:
 - an item whose PR still conflicts after its one rebuild;
 - a protected area;
+- a PR no CI applies to, while **Require CI** is on. The message names the two ways out: add a CI workflow, or turn **Require CI** off for the project;
 - Missing required checks or a CI status CodeDen cannot verify. Check GitHub access, branch rules and workflow triggers, then retry the item.
 
 In a dark factory each one arrives as a [recorded decision](#nobody-waits-on-you-in-a-dark-factory) flagged for you, so the daily digest lists it. Nothing waits silently on a PR.
@@ -558,7 +559,7 @@ Settings are **enforced by the server**, never left to agent judgement. Open the
 | `maxReviewRounds` | Merge checks: Review rounds (how many times the reviewer may review a pull request before a request for changes fails the item; `0` turns reviews off). Settings saved before review rounds existed read as their old revise rounds plus one, which reviews exactly as before | `3` |
 | `maxFixAttempts` | Merge checks: Fix rounds (revise rounds before a failed CI run or merge check fails the item; revisions a review asked for count too) | `2` |
 | `watchTimeoutMin` | Merge checks: Watch main CI (minutes) (after an automatic merge; a failure while watched reverts it) | `120` |
-| `requireCi` | Merging: Wait for configured CI | `true` |
+| `requireCi` | Merging: Require CI (a pull request without CI stops and waits for you; off: CI is skipped when a project has none) | `true` |
 | `learnFromReviews` | Merge checks: Learn from reviews (reviewers record [lessons](#lessons-the-factory-learns-from-its-reviews), and new builders and reviewers get them) | `true` |
 | `auditCommand` | Merge checks: Audit command | none |
 | `minBacklog` | The scout: Review when fewer than (issues waiting; `0` turns scheduled rounds off) | `2` |

@@ -1,3 +1,5 @@
+import { HARDEN_REQUIRE_CI_LABEL } from "@codeden/contracts";
+
 /**
  * The factory's CI rule, kept as CodeHarden has it.
  *
@@ -19,14 +21,23 @@
 /** Fits upstream's verification decision about CI (`services/factory/ci-watch.ts`, `Decision`). */
 export type HardenCiDecision = { wait: string } | { wait: string; stuck: string; action: string };
 
-export const HARDEN_NO_CI_WAIT = "No CI applies to this pull request, and the factory requires CI.";
+/** The two ways out, the same ones the guided setup offers (`factory-setup-ci.ts`). */
+const WAYS_OUT = `Add a CI workflow that runs on pull requests, or turn off "${HARDEN_REQUIRE_CI_LABEL}" for this project in its factory settings`;
+
+/** On the item's CI check, while it waits and after it stopped. */
+export const HARDEN_NO_CI_WAIT = `No CI applies to this pull request, and the factory requires CI. ${WAYS_OUT}.`;
 
 /** Starts with the reason the factory has always given, so the person sees the same words. */
 export const HARDEN_NO_CI_STUCK =
   "CI can never run on this repository: GitHub Actions are turned off, or no workflow applies to this pull request";
 
-export const HARDEN_NO_CI_ACTION =
-  'Turn GitHub Actions (or a workflow for this branch) on and retry the item, or turn off "Require CI" in the factory settings.';
+/** In the inbox and to the project manager, after the reason. */
+export const HARDEN_NO_CI_ACTION = `${WAYS_OUT}. Then retry the item. If the project has a workflow, check that GitHub Actions are on.`;
+
+/** In the orchestrator's guide (`factory-guide.ts`): the CI check, and the setup's step about it. */
+export const HARDEN_GUIDE_CI_CHECK = `the project's CI (one without CI stops there, unless "${HARDEN_REQUIRE_CI_LABEL}" is off for the project)`;
+export const HARDEN_SETUP_CI_STEP =
+  "When the answer has a `ci` note, the project has no CI and its pull requests would stop: say so, and let them choose with `choose_missing_ci`. If they add CI, that is the first change, and the one below comes after it has merged.";
 
 /**
  * What the factory does with a pull request no CI applies to, or null for upstream's own

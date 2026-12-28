@@ -52,6 +52,7 @@ export * from "./harden-dashboard";
 export * from "./harden-dashboard-scores";
 export * from "./harden-decision-style";
 export * from "./harden-defaults";
+export * from "./harden-factory-ci";
 export * from "./harden-handoff";
 export * from "./harden-mark";
 export * from "./harden-preview";

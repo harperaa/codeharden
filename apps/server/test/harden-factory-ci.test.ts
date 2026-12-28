@@ -29,6 +29,15 @@ describe("the factory's CI rule", () => {
     expect(HARDEN_NO_CI_STUCK).toMatch(/^CI can never run on this repository:/);
   });
 
+  it("names the same two ways out on the held item and in its notice", () => {
+    for (const said of [HARDEN_NO_CI_WAIT, HARDEN_NO_CI_ACTION]) {
+      expect(said).toContain("Add a CI workflow");
+      expect(said).toContain('turn off "Require CI" for this project');
+    }
+    expect(HARDEN_NO_CI_WAIT).toContain("No CI applies");
+    expect(HARDEN_NO_CI_ACTION).toContain("retry the item");
+  });
+
   it("leaves every other case to upstream", () => {
     expect(hardenNoCiDecision("absent", false, true)).toBeNull();
     for (const other of ["required", "configured", "unknown", undefined])
