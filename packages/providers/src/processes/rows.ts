@@ -1,3 +1,5 @@
+import { TRAILING_SLASHES } from "../harden/one-pass-patterns";
+
 /** One row of the system process table, with what each platform can tell about it. */
 export interface ProcessRow {
   pid: number;
@@ -19,7 +21,7 @@ export interface ProcessRow {
 
 /** Path form for comparing: forward slashes, no trailing slash, lowercase on Windows. */
 function norm(path: string, windows: boolean): string {
-  const slashed = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const slashed = path.replace(/\\/g, "/").replace(TRAILING_SLASHES, "");
   return windows ? slashed.toLowerCase() : slashed;
 }
 

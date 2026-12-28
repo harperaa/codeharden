@@ -1,6 +1,7 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { AgentConfigFile, AgentConfigReference, AgentConfigScope } from "@codeden/contracts";
+import { staysInsideOutsideGit } from "../../harden/real-path-guard";
 import { isInside } from "../files/path-guard";
 import { type ConfigRoot, fileEntry } from "./discovery";
 
@@ -145,6 +146,13 @@ function rootOf(abs: string, roots: ReferenceRoots, from: AgentConfigFile): Conf
   return null;
 }
 
+/** CodeHarden: the folder a listed file's root stands for, or null when it isn't known. */
+function rootDirOf(file: AgentConfigFile, roots: ReferenceRoots): string | null {
+  if (file.root === "home") return roots.home;
+  if (file.root === "project") return roots.project?.path ?? null;
+  return roots.project?.autoMemoryDir ?? null;
+}
+
 const scopeOf: Record<AgentConfigFile["root"], AgentConfigScope> = {
   home: "user",
   project: "project",
@@ -177,6 +185,9 @@ export function withReferences(
     const key = fold(file.absolutePath);
     if (scanned.has(key)) continue;
     scanned.add(key);
+    // CodeHarden: never scan a file whose real path leaves its root or enters `.git`.
+    const dir = rootDirOf(file, roots);
+    if (!dir || !staysInsideOutsideGit(dir, file.absolutePath)) continue;
     const refs: AgentConfigReference[] = [];
     const seen = new Set<string>([key]);
     for (const ref of parseReferences(readStart(file.absolutePath))) {
@@ -188,13 +199,13 @@ export function withReferences(
       let target = byPath.get(k);
       if (!target) {
         const root = extra.length < MAX_REFERENCED_FILES ? rootOf(abs, roots, file) : null;
-        if (!root) continue;
+        // CodeHarden: nor list one whose real path leaves its root or enters `.git`.
+        if (!root || !staysInsideOutsideGit(root.dir, abs)) continue;
         target = fileEntry(root, abs, {
           provider: file.provider,
           kind: "reference",
           scope: scopeOf[root.root],
         });
-        if (target.path.split("/").includes(".git")) continue;
         byPath.set(k, target);
         extra.push(target);
       }

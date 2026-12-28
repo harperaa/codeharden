@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hardenPreflight } from "../../../harden/verification/preflight-hook";
 import type { AppServices } from "../../../services/container";
 import { defineTool, type ToolAvailabilityContext } from "../../define";
 import { inGithubProject } from "./available";
@@ -47,9 +48,12 @@ export const createPullRequestTool = defineTool({
   handler: async (input, { services, sessionId }) => {
     // A factory builder whose spec waits for a person's approval builds nothing yet.
     services.factory.assertMayOpenPr(sessionId);
+    const preflight = await hardenPreflight(services, sessionId, input);
+    if ("answer" in preflight) return preflight.answer;
     const result = await services.github.createPullRequest(sessionId, input);
     const verb = result.created ? "Opened" : "Updated";
     const commit = result.commit ? ` Committed ${result.commit.slice(0, 7)} first.` : "";
-    return `${verb} pull request #${result.number} (${result.state}) from ${result.branch} into ${result.base}: ${result.url}.${commit} Attach evidence with attach_evidence.`;
+    const line = preflight.line ? `\n${preflight.line}` : "";
+    return `${verb} pull request #${result.number} (${result.state}) from ${result.branch} into ${result.base}: ${result.url}.${commit} Attach evidence with attach_evidence.${line}`;
   },
 });

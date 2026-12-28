@@ -31,7 +31,14 @@ function fixture() {
   };
   const setup = { status: vi.fn(async () => status), checkTool: vi.fn(async () => check) };
   const enabled = vi.fn(() => true);
-  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ latest: request.latest }));
+  // CodeHarden also reads when the release was published (`harden/cli-update-wait.ts`).
+  const fetcher = vi.fn<typeof fetch>(async (url) =>
+    Response.json(
+      String(url).includes("/-/package/")
+        ? { latest: request.latest }
+        : { time: { [`${request.latest}`]: "2026-01-01T00:00:00Z" } },
+    ),
+  );
   const exec = vi.fn<Exec>(async () => ({
     stdout: "",
     stderr: "",
@@ -91,22 +98,24 @@ describe("updates to installed provider CLIs", () => {
     enabled.mockReturnValue(true);
     const [result] = await Promise.all([service.status(), service.status()]);
     expect(result.tools).toMatchObject([{ ...request, updateAvailable: true }]);
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
     expect(fetcher.mock.calls[0]?.[0]).toBe(
       "https://registry.npmjs.org/-/package/@opencode%2fcli/dist-tags",
     );
     await service.status(true);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(4);
     expect(exec).not.toHaveBeenCalled();
   });
 
-  it("runs agy's own updater without looking it up on npm", async () => {
+  it("leaves agy's own updater to the person, without looking it up on npm", async () => {
     const { check, fetcher, service } = fixture();
     check.id = "antigravity";
     check.executablePath = "/bin/agy";
+    // CodeHarden runs only a command that names a release 48 hours public.
     expect((await service.status()).tools[0]).toMatchObject({
       latest: null,
-      command: expect.stringMatching(/agy.*update/),
+      command: null,
+      error: expect.stringMatching(/own updater/),
     });
     expect(fetcher).not.toHaveBeenCalled();
   });

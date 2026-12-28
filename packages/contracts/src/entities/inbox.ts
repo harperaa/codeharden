@@ -35,6 +35,13 @@ export const InboxItemKind = z.enum([
    * Dismissed: still held, and not asked again.
    */
   "setup_change",
+  /**
+   * CodeHarden (#224): new worktrees are refused for storage (free space below the reserve, or a
+   * budget the person set), or the workspaces are past the default budget nobody set. One item
+   * (`HARDEN_STORAGE_INBOX_ID`), updated while it lasts and resolved by CodeHarden once starts work
+   * again.
+   */
+  "storage_blocked",
 ]);
 export type InboxItemKind = z.infer<typeof InboxItemKind>;
 

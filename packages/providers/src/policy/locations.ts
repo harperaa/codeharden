@@ -1,6 +1,5 @@
 import { gitTopLevel } from "../util/git-head";
 import { binName, CD, namedArg, unwrap } from "./command-words";
-import { namesCurrentFolder } from "./current-folder";
 import {
   isKnownFolder,
   isUnknownDir,
@@ -65,7 +64,11 @@ function afterCd<T extends PathContext>(cmd: SimpleCommand, ctx: T): T[] {
   }
   if (!CD.has(bin)) return [ctx];
   const { stack, args } = withoutStackName(tokens.slice(1));
-  const target = cdTarget(args);
+  // cmd's `/d` is a switch only where cmd may be the shell: on Windows, unless the shell is known
+  // to be a POSIX one (Git Bash) or PowerShell, whose `cd` takes `/d` for a folder like any other.
+  const shell = (ctx as { shell?: string }).shell;
+  const cmdSwitch = isWin(ctx) && shell !== "posix" && shell !== "powershell";
+  const target = cdTarget(args, cmdSwitch);
   if (PUSH.has(bin)) {
     const saved: SavedLocation = { dir: ctx.dir, psDrive: ctx.psDrive, stack };
     // With no location, `Push-Location` saves the current one and stays.
@@ -73,7 +76,10 @@ function afterCd<T extends PathContext>(cmd: SimpleCommand, ctx: T): T[] {
     return [{ ...moved, pushed: [...(ctx.pushed ?? []), saved] }];
   }
   if (stack !== undefined) return [{ ...ctx, pushed: undefined }];
-  return [moveTo(target ?? "~", ctx)];
+  const moved = moveTo(target ?? "~", ctx);
+  // The shell isn't known: one that isn't cmd refuses `cd /d dir` and stays where it is.
+  const refused = cmdSwitch && args.length > 1 && /^\/d$/i.test(args[0] ?? "");
+  return refused ? [moved, ctx] : [moved];
 }
 
 /**
@@ -100,12 +106,9 @@ function afterPop<T extends PathContext>(bin: string, words: string[], ctx: T): 
 
 /**
  * The context with its location moved to `target`: a folder, an item on a PowerShell drive, or a
- * folder only known when the command runs (`cd $X`, `cd -`: `UNKNOWN_DIR`, #614). Where the shell
- * is (`cd "$(pwd)/apps/web"`, `./current-folder`) is a folder like any other; on a PowerShell
- * drive that isn't the filesystem (`Set-Location (Get-Location)` in `HKCU:`), the shell stays on it.
+ * folder only known when the command runs (`cd $X`, `cd -`: `UNKNOWN_DIR`, #614).
  */
 export function moveTo<T extends PathContext>(given: string, ctx: T): T {
-  if (ctx.psDrive && namesCurrentFolder(given.trim().replace(/^["']/, ""))) return ctx;
   const target = withTopLevel(given, ctx);
   const provider = providerPath(target, ctx);
   if (provider && provider.path === undefined) return { ...ctx, psDrive: provider.drive };
@@ -123,13 +126,12 @@ const TOP_LEVEL =
  * `target` with the repository's top folder in place of a `git rev-parse --show-toplevel` it
  * starts with (`cd "$(git rev-parse --show-toplevel)/apps/web"`), found on disk from where the
  * shell is (`gitTopLevel`). Left as it is (a folder only known when it runs) when the shell is
- * somewhere unknown, the command sets `GIT_DIR`, `GIT_WORK_TREE` or `PATH` (`gitEnv`) or may
- * redefine `git` (`redefines`: `git() { echo /other; }`), the paths are another platform's, or no
- * repository holds the folder.
+ * somewhere unknown, the command sets `GIT_DIR` or `GIT_WORK_TREE` (`gitEnv`), the paths are
+ * another platform's, or no repository holds the folder.
  */
 function withTopLevel(target: string, ctx: PathContext): string {
   const match = TOP_LEVEL.exec(target.trim());
-  if (!match || ctx.gitEnv || ctx.redefines || isUnknownDir(ctx.dir) || ctx.psDrive) return target;
+  if (!match || ctx.gitEnv || isUnknownDir(ctx.dir) || ctx.psDrive) return target;
   if ((ctx.platform ?? process.platform) !== process.platform) return target;
   const top = gitTopLevel(resolveAgainst(".", ctx));
   return top === undefined ? target : `${match[1]}${top}${target.trim().slice(match[0].length)}`;
@@ -199,7 +201,7 @@ const CD_SWITCHES = ["passthru", "verbose", "debug", "whatif", "confirm"];
  * (#614). A word after a parameter that isn't a switch (`-ErrorAction Stop`) is its value. None
  * for no folder.
  */
-function cdTarget(args: string[]): string | undefined {
+function cdTarget(args: string[], cmdSwitch: boolean): string | undefined {
   // `pushd +1` and `pushd -1` rotate the stack, which may hold folders from earlier commands.
   if (args.some((a) => /^[+-]\d*$/.test(a))) return "-";
   const named = namedArg(args, ["-path", "-literalpath"]);
@@ -211,7 +213,8 @@ function cdTarget(args: string[]): string | undefined {
       operands.push(...args.slice(i + 1));
       break;
     }
-    if (i === 0 && args.length > 1 && /^\/d$/i.test(arg)) continue;
+    // Only cmd has `/d`. Elsewhere it is one more operand, and two are a folder not known here.
+    if (cmdSwitch && i === 0 && args.length > 1 && /^\/d$/i.test(arg)) continue;
     if (!arg.startsWith("-")) operands.push(arg);
     else if (!CD_FLAGS.test(arg) && !arg.includes(":")) {
       const name = arg.slice(1).toLowerCase();

@@ -21,12 +21,10 @@ import type { RequestPermissionProfile } from "./protocol/v2";
 
 /**
  * True when the permission level allows an action the classifier assessed as `risk`. CodeDen's
- * own credential files, the agent CLIs' logins and agents' own allow-lists are never allowed by
- * policy, Unrestricted included. Commands Codex runs inside its sandbox without asking (reads
- * included) never reach this policy.
+ * own credential files and agents' own allow-lists are never allowed by policy. Commands Codex
+ * runs inside its sandbox without asking (reads included) never reach this policy.
  */
 export function levelAllows(autonomy: AutonomyLevel, risk: RiskAssessment): boolean {
-  if (autonomy === "unrestricted") return !asksAtEveryLevel(risk);
   if (autonomy === "auto") return !risk.risky;
   if (autonomy === "full") {
     return !risk.risky || (risk.action !== "outside_worktree" && !asksAtEveryLevel(risk));
@@ -73,13 +71,7 @@ export function patchRisk(
 ): RiskAssessment {
   const targets = [...paths, ...(grantRoot ? [grantRoot] : [])];
   if (targets.length === 0) {
-    // `always`: unnamed files could be CodeDen's credentials, so Unrestricted asks too.
-    return {
-      risky: true,
-      action: "outside_worktree",
-      reason: "Changes files Codex did not name",
-      always: true,
-    };
+    return { risky: true, action: "outside_worktree", reason: "Changes files Codex did not name" };
   }
   return mostSevere(targets.map((target) => classifyWrite(target, ctx)));
 }
@@ -95,12 +87,10 @@ export function permissionsRisk(
 ): RiskAssessment {
   const fs = permissions.fileSystem;
   if (!fs) return { risky: false };
-  // `always`: a pattern could cover CodeDen's credentials, so Unrestricted asks too.
   const unknown: RiskAssessment = {
     risky: true,
     action: "outside_worktree",
     reason: "Asks for access to folders by pattern",
-    always: true,
   };
   const checks: RiskAssessment[] = [
     ...(fs.write ?? []).map((p) => classifyWrite(p, ctx)),

@@ -56,6 +56,8 @@ export class TutorialEnv {
     const env = new TutorialEnv();
     writeFileSync(join(env.home, "gitconfig"), "[user]\n\tname = Ada\n\temail = ada@example.com\n");
     await env.start();
+    // CodeHarden: the app preview is off until a person turns it on, and the tutorial needs it.
+    env.server.services.settings.update({ harden: { factoryAppPreview: true } });
     return env;
   }
 

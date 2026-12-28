@@ -1,5 +1,5 @@
 import { AgentEvent } from "@codeden/contracts";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetInMessage } from "../src/codex/errors";
 import { mapThreadItem } from "../src/codex/items";
 import { CodexEventMapper } from "../src/codex/mapper";
@@ -30,6 +30,10 @@ const turn = (status: string, error: object | null = null) => ({
 });
 
 describe("CodexEventMapper", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("keeps the sender of an input on its echoed user message", () => {
     const { mapper, events, feed } = setup();
     const userMessage = (id: string, clientId: string | null) =>
@@ -334,6 +338,8 @@ describe("CodexEventMapper", () => {
   });
 
   it("tells a usage limit, and when it lifts by Codex's own words", () => {
+    // Codex's date has to be ahead of the clock: one that has passed reads as "now".
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 25, 15, 0) });
     const { events, feed } = setup();
     feed("turn/started", { turn: turn("inProgress") });
     feed("turn/completed", {

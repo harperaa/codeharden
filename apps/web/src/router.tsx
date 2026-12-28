@@ -35,6 +35,15 @@ const AgentsPage = lazyPage(() => import("@/routes/agents"), "AgentsPage");
 const AutomationPage = lazyPage(() => import("@/routes/automation"), "AutomationPage");
 const NewAutomationPage = lazyPage(() => import("@/routes/automation-new"), "NewAutomationPage");
 const AutomationsPage = lazyPage(() => import("@/routes/automations"), "AutomationsPage");
+const DashboardPage = lazyPage(() => import("@/components/harden/dashboard/page"), "DashboardPage");
+const VerificationPage = lazyPage(
+  () => import("@/components/harden/verification/page/page"),
+  "VerificationPage",
+);
+const DevServersPage = lazyPage(
+  () => import("@/components/harden/dev-servers/page"),
+  "DevServersPage",
+);
 const FactoryItemPage = lazyPage(() => import("@/routes/factory-item"), "FactoryItemPage");
 const FactoryViewPage = lazyPage(() => import("@/routes/factory-view"), "FactoryViewPage");
 const DenPage = lazyPage(() => import("@/routes/den"), "DenPage");
@@ -50,6 +59,10 @@ const SearchPage = lazyPage(() => import("@/routes/search"), "SearchPage");
 const SessionPage = lazyPage(() => import("@/routes/session"), "SessionPage");
 const SettingsPage = lazyPage(() => import("@/routes/settings"), "SettingsPage");
 const SetupPage = lazyPage(() => import("@/routes/setup"), "SetupPage");
+const SecureFoundationSetupPage = lazyPage(
+  () => import("@/routes/secure-foundation-setup"),
+  "SecureFoundationSetupPage",
+);
 const VisionPage = lazyPage(() => import("@/routes/vision"), "VisionPage");
 /** Where the Den's worlds are built, against a scripted factory. Not in production builds. */
 const DenDevPage = import.meta.env.DEV
@@ -410,6 +423,13 @@ const routeTree = rootRoute.addChildren([
     }),
     inboxRoute,
     reportsRoute,
+    createRoute({ getParentRoute: () => shell, path: "/dashboard", component: DashboardPage }),
+    createRoute({
+      getParentRoute: () => shell,
+      path: "/dashboard/verification",
+      component: VerificationPage,
+    }),
+    createRoute({ getParentRoute: () => shell, path: "/dev-servers", component: DevServersPage }),
     searchRoute,
     sessionRoute,
     projectRoute,
@@ -433,6 +453,11 @@ const routeTree = rootRoute.addChildren([
     agentsRoute,
   ]),
   createRoute({ getParentRoute: () => rootRoute, path: "/setup", component: SetupPage }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/secure-foundation-setup",
+    component: SecureFoundationSetupPage,
+  }),
   factoryViewRoute,
   denRoute,
   denDevRoute,

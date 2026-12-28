@@ -10,6 +10,7 @@ import type { AcpAgentSpec } from "../acp/extensions";
 import type { AcpInitializeResult, AcpSessionSetup } from "../acp/protocol";
 import { AcpSession } from "../acp/session";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
+import { hardenCheckWorkspaceConfig } from "../harden/workspace-config";
 import { ModelCatalog } from "../models";
 import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
@@ -141,6 +142,7 @@ export class AntigravityAdapter implements ProviderAdapter {
       );
     }
     checkAntigravityPermissions(opts.env);
+    hardenCheckWorkspaceConfig(opts, this.displayName);
     const session = new AcpSession(opts, {
       executable: command,
       spec: ANTIGRAVITY_AGENT,

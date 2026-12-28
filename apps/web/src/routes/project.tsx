@@ -7,6 +7,8 @@ import { Segmented } from "@/components/common/segmented";
 import { FactoryPanel, type FactoryPanelView } from "@/components/factory/factory-panel";
 import { ProjectMode } from "@/components/factory/project-mode";
 import { ProjectGithub } from "@/components/github/project-github";
+import { DevPreviewProjectSettings } from "@/components/harden/dev-preview/project-settings";
+import { SecureFoundationStatus } from "@/components/harden/secure-foundation/status";
 import { ArchivedSessionsList } from "@/components/project/lists";
 import { NextRuns } from "@/components/project/next-runs";
 import { ProjectExecution } from "@/components/project/project-execution";
@@ -131,6 +133,11 @@ export function ProjectPage({
   return (
     <>
       <ProjectHeader project={project} section={section} />
+      {(section === "factory" || section === "sessions") && (
+        <div className="w-full max-w-7xl shrink-0 px-4 pt-4 empty:hidden sm:px-6">
+          <SecureFoundationStatus projectId={projectId} />
+        </div>
+      )}
       {section === "factory" ? (
         <FactoryPanel project={project} view={factoryView} />
       ) : section === "github" ? (
@@ -142,6 +149,7 @@ export function ProjectPage({
           <ProjectMode key={project.id} project={project} />
           <ProjectSettings project={project} />
           <ProjectExecution project={project} />
+          <DevPreviewProjectSettings project={project} />
         </Body>
       ) : (
         <Sessions project={project} view={sessionView} />

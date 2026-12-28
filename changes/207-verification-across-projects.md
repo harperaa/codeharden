@@ -1,0 +1,6 @@
+---
+section: added
+---
+
+- **Lessons across projects**: the Verification page's "All projects" block offers **Use in all projects…** for a lesson that reduced its cause in its project, or for a cause that keeps failing in two or more projects. Nothing is shared until you read the text (and edit it if you like) and confirm it on the computer running the app. A confirmed lesson then reaches the briefs of every project that learns from reviews. It is measured in each project and retired there when it has no effect, and you can retire, restore or withdraw it per project.
+- **Code checks shared across projects**: a code check filed from a proposal that merged and reduced its cause is offered to every other project's PM. The proposal is written by code from facts (the cause, what the check tests, the figures before and after, and the example's project, pull request and files), and each PM gets at most one message a day. A PM adopts a check by filing its own project's issue with the proposal's adopt line, and you record a decline (or an adoption) under that project's **Proposed checks**. No code is copied between repositories, and the source shows "adopted by N projects, improved in M". The PM gets no new tool.

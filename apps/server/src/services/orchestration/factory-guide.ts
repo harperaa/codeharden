@@ -1,4 +1,4 @@
-import { FactoryLimits, FactoryTuning } from "@codeden/contracts";
+import { FactoryLimits, FactoryTuning, HARDEN_AUTOMATIC_REVIEWER } from "@codeden/contracts";
 
 /**
  * What the orchestrator and the PMs know about software and dark factories (§10.1), read by topic
@@ -53,7 +53,7 @@ const WORK = `# How work goes through a factory
 2. **Is the author trusted?** Anyone can open an issue on a public repository, so the factory works only for the GitHub account CodeDen uses and the logins under Trusted authors. Other issues are listed as ignored until the user lets one in, and that work is never merged automatically.
 3. **What kind of work is it?** A bug is reproduced, fixed and reviewed. A feature is analyzed (a short spec is posted on the issue), built and reviewed. A documentation change is just made.
 4. **An agent builds it**, on its own branch and copy of the code, and opens a pull request with test results, and screenshots when the interface changed.
-5. **Another agent reviews it**, in a session of its own: the same coding agent as the builder unless the user chose another one for reviews (a second provider gives a more independent opinion). If a chosen one is out of action, at its usage limit say, the builder's agent reviews. If it asks for changes, the first agent makes them and it is reviewed again, up to ${tuning.maxReviewRounds} reviews.
+5. **Another agent reviews it**, in a session of its own: ${HARDEN_AUTOMATIC_REVIEWER}, unless the user chose one for reviews (a second provider gives a more independent opinion). If a chosen one is out of action, at its usage limit say, the builder's agent reviews. If it asks for changes, the first agent makes them and it is reviewed again, up to ${tuning.maxReviewRounds} reviews.
 6. **The merge checks.** All must pass: the project's CI when it has any, the review, tests and their results, security, screenshots, the size of the change, and no protected area touched.
 7. **The merge.** With auto-merge off, the pull request is ready for the user, who merges it on GitHub. With auto-merge on, CodeDen merges trusted work itself, at most ${limits.maxMergesPerDay} a day by default, watches the main branch afterwards, and opens a pull request that undoes a merge which broke it. This needs CI on the main branch.
 

@@ -113,24 +113,54 @@ describe("factory policy (§10.1)", () => {
     ]);
   });
 
-  it("reviews on the agent that built the change until another is chosen", () => {
-    const pick = (provider: string | null, available: string[], gone = "not installed") =>
+  // CodeHarden: upstream's Automatic is the builder's own agent (`harden/automatic-reviewer.ts`).
+  it("reviews on another provider than the builder's, else on the agent that built the change", () => {
+    const pick = (
+      provider: string | null,
+      available: string[],
+      out: Record<string, string> = {},
+      tuning: object = {},
+    ) =>
       pickReviewer({
         author: { provider, model: "big" },
-        tuning: FactoryTuning.parse({}),
+        tuning: FactoryTuning.parse(tuning),
         available,
-        unavailable: [{ provider: "claude", reason: gone, until: null }],
+        unavailable: Object.entries(out).map(([id, reason]) => ({
+          provider: id,
+          reason,
+          until: null,
+        })),
       });
-    const itself = { wait: false, provider: "claude", model: "big", effort: null, note: null };
-    expect(pick("claude", ["claude", "codex"])).toEqual(itself);
-    expect(pick(null, ["codex"])).toMatchObject({ provider: "codex", model: null });
-    // At its limit it is waited for. One that is gone for good isn't.
-    expect(pick("claude", ["codex"], "at its usage limit")).toEqual({
-      wait: true,
-      note: "Waiting: claude is at its usage limit",
-      provider: "claude",
+    const on = (id: string, model: string | null = null) => ({
+      wait: false,
+      provider: id,
+      model,
+      effort: null,
+      note: null,
     });
-    expect(pick("claude", ["codex"])).toMatchObject({ provider: "codex", model: null });
+    expect(pick("claude", ["claude", "codex"])).toEqual(on("codex"));
+    expect(pick("codex", ["claude", "codex"])).toEqual(on("claude"));
+    expect(pick(null, ["codex"])).toEqual(on("codex"));
+    // With the builder's own at its limit there is nothing to wait for.
+    expect(pick("claude", ["codex"], { claude: "at its usage limit" })).toEqual(on("codex"));
+    // One provider is enough, and nothing waits for one that isn't installed.
+    expect(pick("claude", ["claude"])).toEqual(on("claude", "big"));
+    const wait = { reviewerFallback: "wait" };
+    expect(pick("claude", ["claude"], { codex: "not installed" }, wait)).toEqual(
+      on("claude", "big"),
+    );
+    // Another one that is only out for now: the fallback decides, and says why.
+    const limited = { codex: "at its usage limit" };
+    expect(pick("claude", ["claude"], limited)).toMatchObject({
+      provider: "claude",
+      model: "big",
+      note: expect.stringMatching(/codex is at its usage limit; .*builder's provider/),
+    });
+    expect(pick("claude", ["claude"], limited, wait)).toEqual({
+      wait: true,
+      note: "Waiting: codex is at its usage limit",
+      provider: "codex",
+    });
   });
 
   it("falls back from an unavailable reviewer as the settings say", () => {

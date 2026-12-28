@@ -117,7 +117,8 @@ describe("a reviewer that can't work", () => {
   });
 
   it("isn't started for hours when its start fails and no other agent may review", async () => {
-    const { id, reviewer } = await inReview();
+    // CodeHarden: on Automatic another provider may, so the builder's own is chosen by name.
+    const { id, reviewer } = await inReview({ reviewerProvider: "claude" });
     const startError: ErrorInfo = { ...EMPTY, code: "worktree", message: "disk full" };
     let tries = 0;
     for (; item(id).stage === "verifying" && tries < 10; tries++) {

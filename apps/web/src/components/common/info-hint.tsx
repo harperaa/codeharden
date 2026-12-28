@@ -17,9 +17,12 @@ export function InfoHint({
   children,
   side = "top",
   className,
+  ariaLabel,
 }: {
   /** The term it explains, read out as "About <label>". */
   label: string;
+  /** The icon's own accessible name, where "About <label>" doesn't read well. */
+  ariaLabel?: string;
   /** Show this (the term) as the trigger, underlined, instead of the "?" icon. */
   term?: ReactNode;
   children: ReactNode;
@@ -32,7 +35,7 @@ export function InfoHint({
       <TooltipTrigger asChild>
         <button
           type="button"
-          aria-label={term ? undefined : `About ${label}`}
+          aria-label={term ? undefined : (ariaLabel ?? `About ${label}`)}
           data-testid="info-hint"
           {...tip.trigger}
           className={cn(

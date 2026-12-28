@@ -1,4 +1,5 @@
 import type { FactoryItem, FactoryLoop } from "@codeden/contracts";
+import { hardenNoCiDecision } from "../../harden/factory-ci";
 import type { CiExpectation, PolicyReads } from "./ci-policy";
 import type { FactoryContext } from "./context";
 import type { FactoryPr } from "./github-port";
@@ -75,6 +76,8 @@ export function inspectCi(
       : { wait };
   }
   if (!missing) return {};
+  const harden = hardenNoCiDecision(expected, loop.tuning.requireCi, timeout);
+  if (harden) return harden;
   if (expected === "absent" && pr.mergeState !== "blocked" && pr.mergeState !== "unstable")
     return { absent: true };
   if (expected !== "configured") {

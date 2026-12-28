@@ -10,6 +10,7 @@ import type {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
+import { sessionTempContext } from "../harden/session-temp";
 import { type AgentProcesses, CLOSE_KILL_MS } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
@@ -17,6 +18,7 @@ import { seg } from "./client";
 import { OpenCodeCommands, type OpenCodeRoute, runCommand, withSkill } from "./commands";
 import { mcpName, openCodeConfig, toPromptBody } from "./config";
 import type { TurnOutcome } from "./errors";
+import { hardenProjectDir } from "./harden-project-config";
 import { noticeEvent, type SessionNotice, userMessageEvent } from "./items";
 import { OpenCodeEventMapper } from "./mapper";
 import { OpenCodePolicy } from "./policy";
@@ -107,6 +109,7 @@ export class OpenCodeSession implements ProviderSession {
         ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
         ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+        ...sessionTempContext(opts),
       },
       opts.readOnly ?? false,
     );
@@ -278,8 +281,10 @@ export class OpenCodeSession implements ProviderSession {
 
   private async boot(): Promise<OpenCodeServer> {
     // The project's own config that the worktree lacks (git doesn't track it there), #643.
-    const project = this.opts.projectDir
-      ? readProjectConfig(this.opts.projectDir, { skipIn: this.opts.cwd })
+    // CodeHarden: no project folder for now (`./harden-project-config`).
+    const projectDir = hardenProjectDir(this.opts.projectDir);
+    const project = projectDir
+      ? readProjectConfig(projectDir, { skipIn: this.opts.cwd })
       : undefined;
     for (const message of project?.warnings ?? []) this.notice("project_config_skipped", message);
     const server = await OpenCodeServer.start(this.config.executable, {

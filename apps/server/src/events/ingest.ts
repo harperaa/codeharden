@@ -8,6 +8,7 @@ import {
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { runnerState } from "../db/schema";
+import { hardenFinishedHistoryRefusal } from "../harden/ingest-guard";
 import { derivedEvents } from "./projection-db";
 import { reduceProcessEvent } from "./reducer/process";
 import type { ProjectionReader } from "./reducer/types";
@@ -120,7 +121,7 @@ export function untrustedEventRefusal(
   const session = reader.getSession(sessionId)?.session;
   if (!session) return `session ${sessionId} does not exist`;
   if (session.runnerId !== runnerId) return `session ${sessionId} is not routed to this runner`;
-  return null;
+  return hardenFinishedHistoryRefusal(reader, sessionId, event);
 }
 
 /** Who sent a runner event, beyond its journal id. */

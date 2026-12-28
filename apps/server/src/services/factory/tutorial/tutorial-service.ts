@@ -11,6 +11,7 @@ import {
   type TutorialAnswerRequest,
 } from "@codeden/contracts";
 import type { EventStore } from "../../../events/store";
+import { hardenTutorialHeld } from "../../../harden/tutorial-guard";
 import { conflict, errorMessage } from "../../errors";
 import {
   APP_FOLDER,
@@ -157,6 +158,9 @@ export class TutorialService {
         return this.save({ ...t, status: "declined" });
       if (answer.do === "agree" && t.step === "offer") return this.agree(t);
       if (answer.do === "start_over") return this.startOver(t);
+      // CodeHarden: nothing is made or switched on while it can't go on (app previews off).
+      const held = hardenTutorialHeld(this.current() ?? t, this.deps.previews, answer.do);
+      if (held) return this.save(held);
       if (answer.do === "start_app") this.keepApp(t, false);
       const fresh = answer.do === "check" || answer.do === "start_app";
       return this.settle(await this.steps.answer(this.current() ?? t, answer), fresh);
@@ -286,6 +290,9 @@ export class TutorialService {
       if (t.status !== "active" || !this.running) return t;
       const before = t;
       t = this.save(advance(t, await this.facts(t, fresh), this.now()));
+      // CodeHarden: the same before a step does anything by itself.
+      const held = hardenTutorialHeld(t, this.deps.previews);
+      if (held) return this.save(held);
       t = await this.steps.carryOut(t, fresh);
       if (t.step === before.step) return t;
     }

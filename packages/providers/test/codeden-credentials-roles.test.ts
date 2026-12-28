@@ -3,6 +3,9 @@ import { ClaudePolicy } from "../src/claude/permissions";
 import { commandRisk, levelAllows } from "../src/codex/policy";
 import { OpenCodePolicy, type PermissionCall } from "../src/opencode/policy";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
+import { askAboutCodedenHomeInThisFile } from "./support/harden-home-asks";
+
+askAboutCodedenHomeInThisFile();
 
 /**
  * A search command's words keep the role the tool gives them (§11.2): an option's value is never
