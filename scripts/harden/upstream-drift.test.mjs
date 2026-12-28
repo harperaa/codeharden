@@ -251,7 +251,11 @@ const ALLOWED = [
  */
 // biome-ignore format: one entry per line, read as a table
 const ALLOWED_ON_ARRIVAL = [
-  // none: upstream 0.13's entries moved into ALLOWED when that sync merged (#204)
+  // --- upstream 0.15's code (#247)
+  ["apps/web/src/components/den/use-den-attention.ts", "apps/web/src/routes/settings.tsx", /^ {4}label: "CodeDen",$/, `${WHY.brand} (the heading of the settings' first group)`],
+  ["apps/web/src/components/den/use-den-attention.ts", "apps/web/src/components/den/use-den-attention.ts", /blockingVerb\[kind\] \?\? "CodeDen",/, `${WHY.brand} (a notification's fallback title, the same as in \`live-effects.tsx\`)`],
+  ["apps/server/src/services/orchestration/factory-guide.ts", "apps/server/src/services/orchestration/factory-guide.ts", /CodeDen's own \\`\.codeden\/\\` folder/, WHY.project],
+  ["apps/server/scripts/tutorial-rehearsal/main.ts", "apps/server/scripts/tutorial-rehearsal/main.ts", /projectsDir: join\(root, "codeden-projects"\)/, "a folder inside the temporary folder of upstream's tutorial rehearsal, a development script that is not shipped: not this install's projects folder"],
 ].map(([arrives, ...row]) => ({ arrives, ...allowedEntry(row) }));
 
 /** The ALLOWED_ON_ARRIVAL entries (or `entries`) whose sync is in the tree (read with `readFile`). */
@@ -503,7 +507,8 @@ const CALL_SITES = [
   ["apps/web/src/lib/api/http-client.ts", "the web client's dev preview calls", /devPreview: httpDevPreviewApi\(http\)/],
   // --- Dev Servers: the page that lists every dev preview and stops them, a fork-only page in upstream's sidebar and router
   ["packages/contracts/src/index.ts", "exports the Dev Servers page's contracts", /export \* from "\.\/dev-servers"/],
-  ["apps/web/src/components/shell/sidebar/sidebar.tsx", "the Dev Servers entry, directly under Usage in the sidebar", /<span className="flex-1">Usage<\/span>\n\s+<\/NavRow>\n\s+<DevServersNavRow \/>/],
+  // Upstream 0.15 (#247) moves Usage into sidebar-footer.tsx, which CALL_SITES_ON_ARRIVAL checks. So: the entry is under Usage here, or Usage is not here and the footer is shown. After the sync, only the footer's row stays.
+  ["apps/web/src/components/shell/sidebar/sidebar.tsx", "the Dev Servers entry, directly under Usage in the sidebar", /<span className="flex-1">Usage<\/span>\n\s+<\/NavRow>\n\s+<DevServersNavRow \/>|^(?![\s\S]*>Usage<)[\s\S]*<SidebarFooter \/>/],
   ["apps/web/src/router.tsx", "the Dev Servers page, as a lazy route", /import\("@\/components\/harden\/dev-servers\/page"\)/, /path: "\/dev-servers", component: DevServersPage/],
   // --- Verification records: fork-only contracts (docs/codeharden-verification-design.md §5, call site 1)
   ["packages/contracts/src/index.ts", "exports the verification records' and settings' contracts", /export \* from "\.\/harden-verification"/, /export \* from "\.\/harden-verification-api"/],
@@ -603,7 +608,8 @@ const CALL_SITES = [
   ["packages/contracts/src/api.ts", "the keychain can keep the cloud backends' credentials", holds("...HARDEN_SANDBOX_SECRET_KEYS,")],
   ["apps/server/src/routes/system.ts", "upstream's secrets routes neither set, remove nor list a cloud backend's credential (only the Sandboxes page's routes, on this computer, do)", holds("if (!key.success || isHardenSandboxSecretKey(key.data)) {"), holds(".filter((key) => !isHardenSandboxSecretKey(key))")],
   ["apps/server/src/routes/api.ts", "the Sandboxes page's routes", holds('.route("/harden/sandboxes", hardenSandboxRoutes(s))')],
-  ["apps/web/src/routes/settings.tsx", "the Sandboxes page in the app's settings (its code loads on demand)", /^ {2}hardenSandboxesSection,$/m],
+  // Two spaces in today's flat list, six in the groups of upstream 0.15 (#247); after that sync, only six.
+  ["apps/web/src/routes/settings.tsx", "the Sandboxes page in the app's settings (its code loads on demand)", /^(?: {2}| {6})hardenSandboxesSection,$/m],
   ["apps/web/src/lib/api/client.ts", "the web client has the Sandboxes page's calls", holds("readonly hardenSandboxes: HardenSandboxesApi;")],
   ["apps/web/src/lib/api/http-client.ts", "the web client's Sandboxes page calls", holds("hardenSandboxes: httpHardenSandboxesApi(http),")],
   ["apps/web/src/lib/api/mock/index.ts", "the mock client's Sandboxes page (and the sandbox notes of its sandboxed session)", holds("hardenSandboxes: mockHardenSandboxesApi(world),")],
@@ -767,7 +773,8 @@ const CALL_SITES = [
  */
 // biome-ignore format: one entry per line, read as a table
 const CALL_SITES_ON_ARRIVAL = [
-  // none: upstream 0.13's rows moved into CALL_SITES when that sync merged (#204)
+  // --- upstream 0.15's code (#247)
+  ["apps/web/src/components/den/use-den-attention.ts", "apps/web/src/components/shell/sidebar/sidebar-footer.tsx", "the Dev Servers entry, directly under Usage in the sidebar's footer", /<span className="flex-1 truncate">Usage<\/span>\n\s+<\/NavRow>\n\s+<DevServersNavRow \/>/],
 ];
 
 /**
