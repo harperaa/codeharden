@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -51,14 +52,25 @@ describe("which folder a session gets", () => {
     expect(JSON.parse(readFileSync(path.join(cwd, ".tmp", "package.json"), "utf8"))).toEqual({});
   });
 
-  it("keeps what the worktree's .tmp already holds", () => {
+  it("uses the .tmp it made again, with what it holds", () => {
     const { cwd, fallbackRoot } = worktree();
-    mkdirSync(path.join(cwd, ".tmp"));
-    writeFileSync(path.join(cwd, ".tmp", ".gitignore"), "mine\n");
+    const opts = { maxBytes: 4096, fallbackRoot, platform: "linux" } as const;
+    const first = prepareSessionTemp(cwd, opts);
     writeFileSync(path.join(cwd, ".tmp", "notes.txt"), "kept\n");
-    prepareSessionTemp(cwd, { maxBytes: 4096, fallbackRoot, platform: "linux" });
-    expect(readFileSync(path.join(cwd, ".tmp", ".gitignore"), "utf8")).toBe("mine\n");
+    expect(prepareSessionTemp(cwd, opts)).toEqual(first);
     expect(readFileSync(path.join(cwd, ".tmp", "notes.txt"), "utf8")).toBe("kept\n");
+  });
+
+  it("leaves a .tmp it didn't make alone and gives the session a folder of its own", () => {
+    const { cwd, fallbackRoot } = worktree();
+    const opts = { maxBytes: 4096, fallbackRoot, platform: "linux" } as const;
+    mkdirSync(path.join(cwd, ".tmp"));
+    expect(prepareSessionTemp(cwd, opts)?.own).toBe(true);
+    expect(readdirSync(path.join(cwd, ".tmp"))).toEqual([]);
+    writeFileSync(path.join(cwd, ".tmp", ".gitignore"), "*\n");
+    expect(prepareSessionTemp(cwd, opts)?.own).toBe(true);
+    expect(readdirSync(path.join(cwd, ".tmp"))).toEqual([".gitignore"]);
+    expect(readFileSync(path.join(cwd, ".tmp", ".gitignore"), "utf8")).toBe("*\n");
   });
 
   it("makes a folder of the session's own when the worktree's .tmp is too long", () => {

@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { prepareSessionTemp } from "../src/harden/session-temp";
@@ -76,22 +76,24 @@ describe("cleaning up a worktree that holds the session's temp folder", () => {
     expect(await blocker()).toBe(KEPT);
   });
 
-  it("keeps it for a .tmp that isn't marked as a session's", async () => {
+  it("keeps it, and the files in it, for a .tmp that was there before the session", async () => {
     const { cwd, blocker } = await worktree();
-    mkdirSync(path.join(cwd, ".tmp"));
-    writeFileSync(path.join(cwd, ".tmp", "notes.txt"), "mine\n");
+    write(cwd, ".tmp/notes.txt", "mine\n");
+    const fallbackRoot = tempDir("codeden-own-");
+    dirs.push(fallbackRoot);
+    // The session gets a folder elsewhere, and the person's own isn't marked as the runner's.
+    const temp = prepareSessionTemp(cwd, { maxBytes: 4096, fallbackRoot, platform: "linux" });
+    expect(temp?.own).toBe(true);
+    expect(readdirSync(path.join(cwd, ".tmp"))).toEqual(["notes.txt"]);
     expect(await blocker()).toBe(KEPT);
-    // The person's own `.gitignore` is left as it is, so the folder stays theirs.
-    writeFileSync(path.join(cwd, ".tmp", ".gitignore"), "*\n");
-    giveTemp(cwd);
-    expect(await blocker()).toBe(KEPT);
+    expect(readFileSync(path.join(cwd, ".tmp", "notes.txt"), "utf8")).toBe("mine\n");
   });
 
   it("keeps it when git tracks files in .tmp", async () => {
     const { cwd, blocker } = await worktree();
+    giveTemp(cwd);
     write(cwd, ".tmp/tracked.txt", "tracked\n");
     sh(cwd, "add", "-f", ".tmp/tracked.txt");
-    giveTemp(cwd);
     write(cwd, ".tmp/notes.txt", "mine\n");
     expect(await blocker()).toBe(KEPT);
   });

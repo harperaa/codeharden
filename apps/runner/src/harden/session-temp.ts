@@ -9,7 +9,11 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { SessionOptions } from "@codeden/contracts";
+import {
+  HARDEN_SESSION_TEMP_MARKER,
+  HARDEN_SESSION_TEMP_NAME,
+  type SessionOptions,
+} from "@codeden/contracts";
 
 /**
  * Each session's own temp folder (#235). This module is CodeHarden's; `session-host.ts` asks it in
@@ -24,12 +28,12 @@ import type { SessionOptions } from "@codeden/contracts";
  * Which folder:
  * - the worktree's `.tmp/` (made if missing, with a `.gitignore` of `*` so git sees nothing in it,
  *   and a `package.json` of `{}` so Node reads a `.js` there as it would in `/tmp`, not as the
- *   project's ES module), when its path is at most `MAX_TEMP_BYTES` long and it isn't a link or a
- *   file;
+ *   project's ES module), when its path is at most `MAX_TEMP_BYTES` long and nothing the runner
+ *   didn't make is there (a person's or the project's own `.tmp`, a link, a file);
  * - otherwise a folder of the session's own in `/tmp` (`harden-tmp-XXXXXX`, made by `mkdtemp`, so
  *   only this user can open it and its name can't be guessed), which the runner removes when the
  *   session ends. Its real path is what the agent gets (`/private/tmp/…` on macOS).
- * On Windows, where nothing has the socket limit below, it is always the worktree's `.tmp\`.
+ * On Windows, where nothing has the socket limit below, the worktree's `.tmp\` has no length limit.
  *
  * Why the length matters: a Unix socket's path is at most 103 bytes on macOS (104 with the ending
  * NUL; measured: Node binds 104, Python 103) and 107 on Linux, and tools put sockets in `$TMPDIR`
@@ -43,14 +47,12 @@ import type { SessionOptions } from "@codeden/contracts";
  */
 
 /** The folder's name in the worktree. */
-export const SESSION_TEMP_NAME = ".tmp";
+export const SESSION_TEMP_NAME = HARDEN_SESSION_TEMP_NAME;
 /** The longest temp folder path given: the length of macOS's own per-user temp folder. */
 export const MAX_TEMP_BYTES = 48;
 /** The name a session's own folder in `/tmp` starts with. */
 export const FALLBACK_PREFIX = "harden-tmp-";
 
-const GITIGNORE =
-  "# CodeHarden: this session's temp folder. Git ignores everything in it, this file too.\n*\n";
 const PACKAGE_JSON = "{}\n";
 
 /** Where the session's temp folder is, and whether the runner made it for the session alone. */
@@ -68,15 +70,6 @@ export interface SessionTempOptions {
   maxBytes?: number;
 }
 
-/** Writes `text` to `file` unless something is there already. */
-function writeNew(file: string, text: string): void {
-  try {
-    writeFileSync(file, text, { flag: "wx" });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-}
-
 /** The length the path is given, or reached, by: whichever of its names is longer. */
 function bytesOf(dir: string): number {
   let real = dir;
@@ -88,19 +81,22 @@ function bytesOf(dir: string): number {
   return Math.max(Buffer.byteLength(dir), Buffer.byteLength(path.join(real, SESSION_TEMP_NAME)));
 }
 
-/** The worktree's `.tmp`, made and marked, when it can be the session's temp folder. */
+/**
+ * The worktree's `.tmp`, when it can be the session's temp folder: made and marked here, or marked
+ * by the runner before. One that was there without the marker is the person's or the project's: it
+ * is never marked or used, so cleaning up the worktree still answers for it.
+ */
 function inWorktree(cwd: string, maxBytes: number | undefined): string | undefined {
   const dir = path.join(cwd, SESSION_TEMP_NAME);
   if (maxBytes !== undefined && bytesOf(dir) > maxBytes) return undefined;
   try {
-    const stat = lstatSync(dir);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) return undefined;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
     mkdirSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return isMarked(cwd) ? dir : undefined;
   }
-  writeNew(path.join(dir, ".gitignore"), GITIGNORE);
-  writeNew(path.join(dir, "package.json"), PACKAGE_JSON);
+  writeFileSync(path.join(dir, ".gitignore"), HARDEN_SESSION_TEMP_MARKER, { flag: "wx" });
+  writeFileSync(path.join(dir, "package.json"), PACKAGE_JSON, { flag: "wx" });
   return dir;
 }
 
@@ -157,7 +153,7 @@ function isMarked(cwd: string): boolean {
     return (
       lstatSync(dir).isDirectory() &&
       lstatSync(marker).isFile() &&
-      readFileSync(marker, "utf8") === GITIGNORE
+      readFileSync(marker, "utf8") === HARDEN_SESSION_TEMP_MARKER
     );
   } catch {
     return false;
@@ -170,7 +166,7 @@ function isMarked(cwd: string): boolean {
  * line; without it the runner's own `.tmp/` would keep every worktree). `entries` is what
  * `git ls-files --others --ignored --directory` lists. Only the entry `.tmp/` at the worktree's root
  * is left out, so only when git tracks nothing in it, and only while it carries the runner's
- * marker: a `.tmp/` no session was given, and one anywhere else, still keeps the worktree.
+ * marker: a `.tmp/` the runner didn't make, and one anywhere else, still keeps the worktree.
  */
 export function withoutSessionTemp(cwd: string, entries: readonly string[]): string[] {
   const own = `${SESSION_TEMP_NAME}/`;
