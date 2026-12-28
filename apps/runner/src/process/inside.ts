@@ -17,7 +17,7 @@ export interface ProcessRow {
 
 /** Path form for comparing: forward slashes, no trailing slash, lowercase on Windows. */
 function norm(path: string, windows: boolean): string {
-  const slashed = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const slashed = path.replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "");
   return windows ? slashed.toLowerCase() : slashed;
 }
 
