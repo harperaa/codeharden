@@ -251,6 +251,12 @@ export const UserQuestion = z.object({
    * answer that still doesn't fit instead of sending the server a refusal. Absent: any text.
    */
   format: AnswerFormat.optional(),
+  /**
+   * CodeHarden: the lines this question is about, as the hunks of a unified diff, whole and with
+   * unseen characters already marked. A screen that offers the answers shows all of it; one that
+   * can't sends the person to the card in the chat or the inbox. Absent: the question says it all.
+   */
+  hardenDiff: z.string().optional(),
 });
 export type UserQuestion = z.infer<typeof UserQuestion>;
 

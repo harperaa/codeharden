@@ -6,6 +6,7 @@ import {
   parseVision,
   type VisionResponse,
 } from "@codeden/contracts";
+import { hardenVisionPlan, hardenVisionProposal } from "../../harden/vision-ask";
 import { badRequest, conflict } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import type { FactoryService } from "./factory-service";
@@ -149,20 +150,20 @@ export class SetupVision {
     return this.save(this.plan(projectId, req));
   }
 
-  /** Write a vision for an agent: the person is asked first when it protects less. */
+  /** Write a vision for an agent: the person is asked first, on a card with the whole change. */
   async change(
     projectId: string,
     req: VisionRequest,
     turn: AskingTurn,
     signal?: AbortSignal,
   ): Promise<VisionChange> {
-    const plan = await this.agreements.before(projectId, () => this.plan(projectId, req));
-    if (plan.lost.globs.length + plan.lost.topics.length === 0) {
-      return { status: "written", ...(await this.save(plan)) };
-    }
-    const question = visionQuestion(plan, this.deps.projects.get(projectId));
+    // CodeHarden: every change by an agent is asked about, also one that protects as much as before.
+    const project = () => this.deps.projects.get(projectId);
+    const planned = () => hardenVisionPlan(this.plan(projectId, req), project());
+    const plan = await this.agreements.before(projectId, planned);
+    const question = hardenVisionProposal(plan, project(), visionQuestion);
     // Read again on the yes: the person may have edited it while they thought about the answer.
-    const save = () => this.save(this.plan(projectId, req));
+    const save = () => this.save(planned());
     const decided = await this.agreements.decide(question, turn, signal, save);
     return decided.status === "done" ? { status: "written", ...decided.value } : decided;
   }

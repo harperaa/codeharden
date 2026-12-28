@@ -10,6 +10,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Check, MessageCircleQuestion, Minus, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { QuestionDiff } from "@/components/harden/question-diff";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useClient } from "@/lib/api";
@@ -125,6 +126,7 @@ export function QuestionCard({
               )}
               {q.question}
             </p>
+            <QuestionDiff diff={q.hardenDiff} />
             <div className="grid grid-cols-1 gap-1">
               {q.options.map((o, oi) => {
                 const selected = answers[q.id]?.includes(o.label) ?? false;
@@ -304,6 +306,7 @@ function AnsweredQuestion({
             </p>
           </div>
         </div>
+        <QuestionDiff diff={question.hardenDiff} folded />
         {(clamped || expanded) && (
           <button
             type="button"

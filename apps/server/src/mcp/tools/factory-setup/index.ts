@@ -4,6 +4,7 @@ import {
   PutVisionRequest,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { HARDEN_VISION_ASKS } from "../../../harden/vision-ask";
 import { visionVersion } from "../../../services/factory/setup-guide";
 import { FACTORY_GUIDE_TOPICS, factoryGuide } from "../../../services/orchestration/factory-guide";
 import { type AnyServerTool, defineTool } from "../../define";
@@ -137,8 +138,10 @@ export const readVisionTool = defineTool({
 /** `write_vision`: write the vision the user agreed to. */
 export const writeVisionTool = defineTool({
   name: "write_vision",
-  description:
+  description: [
     "Save a project's vision, after you showed the user the whole text in the chat and they agreed. It replaces the file, which is their document: to change a vision that exists, read it first with read_vision, keep everything they didn't ask you to change, and pass its version as basedOn. CodeDen refuses it in a turn the user's own message didn't start, and when the file changed since you read it. A text that leaves out or narrows one of its protected areas asks the user: CodeDen shows a question that names what would lose its protection, and saves nothing until they say yes to it. If it returns `pending`, end your turn, and when their answer arrives call this again with the same text and version; `declined` means nothing was saved, and `answer` is what they said. In a GitHub project a save also opens a pull request the user merges.",
+    HARDEN_VISION_ASKS,
+  ].join(" "),
   roles: ["orchestrator", "pm"],
   scope: "session",
   input: z.object({

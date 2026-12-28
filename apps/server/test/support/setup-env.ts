@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { agentEventToNewEvent, type InboxItem, type Role, type Session } from "@codeden/contracts";
 import { expect } from "vitest";
 import { type RunningServer, startServer } from "../../src";
+import { HARDEN_SAVE_VISION } from "../../src/harden/vision-ask";
 import { type Exec, type ExecResult, runTool } from "../../src/services/exec";
 import { sampleSession } from "../helpers";
 import { waitUntil } from "./harness";
@@ -199,9 +200,29 @@ export class SetupEnv {
 
   /** A call that has to work, and what it answered. */
   async done(name: string, args: object = {}): Promise<Record<string, unknown>> {
-    const result = await this.call(name, args);
+    const calling = this.call(name, args);
+    if (name === "write_vision") await this.saveVision(calling);
+    const result = await calling;
     expect(result.isError, result.text).toBe(false);
     return JSON.parse(result.text) as Record<string, unknown>;
+  }
+
+  /**
+   * CodeHarden asks about every vision an agent writes (`harden/vision-ask.ts`): the person says
+   * yes to it. Never to a card that takes a protection off, which upstream's tests answer.
+   */
+  private async saveVision(calling: Promise<unknown>): Promise<void> {
+    let over = false;
+    const end = () => {
+      over = true;
+    };
+    calling.then(end, end);
+    const asked = () =>
+      this.questions().find(
+        (q) => q.status === "open" && this.card(q).includes(`"label":"${HARDEN_SAVE_VISION}"`),
+      );
+    const card = await waitUntil(() => asked() ?? (over ? "none" : undefined));
+    if (card !== "none") await this.answer(card, [HARDEN_SAVE_VISION]);
   }
 
   /** A call that has to be refused, and why. */
