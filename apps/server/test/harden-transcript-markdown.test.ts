@@ -134,6 +134,21 @@ describe("transcript export: header", () => {
     expect(md).not.toContain("**Role:**");
   });
 
+  it("writes an issue's and a pull request's title as plain text inside their link", () => {
+    const title = "Use `a\\b` and \\[x\\] in <b>";
+    const text = "Use \\`a\\\\b\\` and \\\\\\[x\\\\\\] in &lt;b>";
+    const issue = { number: 7, title, url: "https://github.com/acme/app/issues/7" };
+    const pr = {
+      number: 9,
+      state: "open" as const,
+      title,
+      url: "https://github.com/acme/app/pull/9",
+    };
+    const md = sessionTranscriptMarkdown(source({ session: { ...session, issue, pr } }));
+    expect(md).toContain(`- **Issue:** [#7 ${text}](${issue.url})\n`);
+    expect(md).toContain(`- **Pull request:** [#9 ${text}](${pr.url}) (open)\n`);
+  });
+
   it("names the role, the source of a handoff and the recorded result", () => {
     const md = sessionTranscriptMarkdown(
       source({
