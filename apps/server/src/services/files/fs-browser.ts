@@ -7,6 +7,7 @@ import {
   type FsCreateDirectoryResponse,
   type FsListResponse,
 } from "@codeden/contracts";
+import { hardenInsideHome } from "../../harden/create-folder-guard";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
 
 const MAX_ENTRIES = 2000;
@@ -104,6 +105,7 @@ export function createDirectory(
   const rel = relative(realpathSync(dataHome), parent);
   if (
     (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) ||
+    hardenInsideHome(dataHome, parent) ||
     parent.split(sep).some((part) => part.toLowerCase() === ".git")
   ) {
     throw forbidden("Cannot create folders in CodeDen's data or Git metadata", "protected_folder");

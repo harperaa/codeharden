@@ -42,7 +42,7 @@ export function hasGitFolderPart(path: string): boolean {
  * the links resolved, and the missing rest appended. Null when that entry can't be resolved (a
  * broken link or a loop), so nothing is decided about where it leads.
  */
-function realPathOrNull(p: string): string | null {
+export function realPathOrNull(p: string): string | null {
   let current = p;
   const rest: string[] = [];
   for (;;) {
