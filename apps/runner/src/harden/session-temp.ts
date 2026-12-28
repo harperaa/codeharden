@@ -1,4 +1,12 @@
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { SessionOptions } from "@codeden/contracts";
@@ -135,10 +143,38 @@ export function withSessionTemp(options: SessionOptions, temp: SessionTemp | und
   } satisfies SessionOptions;
 }
 
-/** Removes a session's own folder in `/tmp`; the worktree's `.tmp` stays with the worktree. */
+/** Removes a session's own folder in `/tmp`; the worktree's `.tmp` stays, and goes, with the worktree. */
 export function removeSessionTemp(temp: SessionTemp | undefined): void {
   if (!temp?.own || !path.basename(temp.dir).startsWith(FALLBACK_PREFIX)) return;
   rmSync(temp.dir, { recursive: true, force: true });
+}
+
+/** Whether the worktree's `.tmp` is a real folder that still carries the runner's own `.gitignore`. */
+function isMarked(cwd: string): boolean {
+  const dir = path.join(cwd, SESSION_TEMP_NAME);
+  const marker = path.join(dir, ".gitignore");
+  try {
+    return (
+      lstatSync(dir).isDirectory() &&
+      lstatSync(marker).isFile() &&
+      readFileSync(marker, "utf8") === GITIGNORE
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The ignored entries of worktree `cwd` that its removal has to answer for: all of them but the
+ * session's own temp folder, which goes with the worktree (`workspace/recovery.ts` asks this in one
+ * line; without it the runner's own `.tmp/` would keep every worktree). `entries` is what
+ * `git ls-files --others --ignored --directory` lists. Only the entry `.tmp/` at the worktree's root
+ * is left out, so only when git tracks nothing in it, and only while it carries the runner's
+ * marker: a `.tmp/` no session was given, and one anywhere else, still keeps the worktree.
+ */
+export function withoutSessionTemp(cwd: string, entries: readonly string[]): string[] {
+  const own = `${SESSION_TEMP_NAME}/`;
+  return entries.filter((entry) => entry !== own || !isMarked(cwd));
 }
 
 /** The folders made for the sessions each host opened, by session id. */
