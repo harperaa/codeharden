@@ -791,6 +791,10 @@ const CALL_SITES = [
 const CALL_SITES_ON_ARRIVAL = [
   // --- upstream 0.15's code (#247)
   ["apps/web/src/components/den/use-den-attention.ts", "apps/web/src/components/shell/sidebar/sidebar-footer.tsx", "the Dev Servers entry, directly under Usage in the sidebar's footer", /<span className="flex-1 truncate">Usage<\/span>\n\s+<\/NavRow>\n\s+<DevServersNavRow \/>/],
+  // --- upstream 0.15's process and model names, read in one pass (#247; docs/harden/UPSTREAM-DEVIATIONS.md row 31); packages/providers/test/harden-one-pass-patterns.test.ts runs the patterns
+  ["packages/providers/src/processes/rows.ts", "packages/providers/src/processes/rows.ts", "a process path's trailing slashes are read in one pass (harden/one-pass-patterns.ts)", holds('import { TRAILING_SLASHES } from "../harden/one-pass-patterns";'), holds('.replace(TRAILING_SLASHES, "")')],
+  ["packages/providers/src/processes/programs.ts", "packages/providers/src/processes/programs.ts", "a program's bundle and version are read in one pass (harden/one-pass-patterns.ts)", holds('import { BUNDLE_NAME, NAME_VERSION } from "../harden/one-pass-patterns";'), holds("BUNDLE_NAME.exec(path)?.[1]"), holds('name.replace(NAME_VERSION, "")')],
+  ["packages/providers/src/processes/rows.ts", "packages/providers/src/antigravity/models.ts", "a listed model's line and label are read in one pass (harden/one-pass-patterns.ts)", holds('import { LABEL_LEVEL, modelLine } from "../harden/one-pass-patterns";'), holds('label.replace(LABEL_LEVEL, "")'), holds("const model = modelLine(line);")],
 ];
 
 /**
