@@ -1,3 +1,5 @@
+import { HARDEN_BOX_SKIP } from "../harden/box-session-temp";
+
 /**
  * Fixed scripts for the private exec channel. All values travel as argv or binary
  * stdin. Rehearse the exact import in a new repository without access to origin
@@ -12,7 +14,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 export GIT_AUTHOR_NAME=CodeDen GIT_AUTHOR_EMAIL=backup@codeden.invalid
 export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
 export GIT_AUTHOR_DATE=2000-01-01T00:00:00Z GIT_COMMITTER_DATE=2000-01-01T00:00:00Z
-
+${HARDEN_BOX_SKIP}
 fingerprint() (
   cd "$1"
   test "$(pwd -P)" = "$1" && test -d .git && test ! -L .git && test -f .git/codeden-clone-ready || exit 41
@@ -23,9 +25,10 @@ fingerprint() (
   done
   git for-each-ref --format='%(objectname) %(refname)' > "$tmp/refs"
   if grep -Ev '^[0-9a-f]+ refs/(heads|tags|remotes/origin|codeden/checkpoints)/' "$tmp/refs" >/dev/null; then exit 42; fi
-  git ls-files --others --ignored --exclude-standard -z > "$tmp/ignored"
-  if test -s "$tmp/ignored"; then exit 43; fi
-  if find . -name .git -prune -o ! -type d ! -type f ! -type l -print -quit | grep -q .; then exit 42; fi
+  skip=$(harden_skip)
+  git ls-files --others --ignored --exclude-standard > "$tmp/ignored" || exit 42
+  if grep -Ev "^\"?\\$skip/" "$tmp/ignored" >/dev/null; then exit 43; fi
+  if find . -name .git -prune -o -path "./$skip" -prune -o ! -type d ! -type f ! -type l -print -quit | grep -q .; then exit 42; fi
   git ls-files -v > "$tmp/files"
   if grep -v '^H ' "$tmp/files" >/dev/null; then exit 42; fi
   head=$(git rev-parse HEAD)
@@ -45,7 +48,8 @@ fingerprint() (
 # Detect normalisation and filters that would silently alter file contents.
 contents() (
   cd "$1"
-  find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum -z | sha256sum
+  skip=$(harden_skip)
+  find . -path ./.git -prune -o -path "./$skip" -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum -z | sha256sum
 )
 
 unpack() (

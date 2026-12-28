@@ -17,6 +17,7 @@ import type {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
+import { sessionTempContext } from "../harden/session-temp";
 import type { ResolvedCommand } from "../util/exec";
 import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
@@ -131,6 +132,7 @@ export class ClaudeSession implements ProviderSession {
         ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
         ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
         ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+        ...sessionTempContext(opts),
         notesRoots:
           config.notesRoots ?? claudeNotesDirs({ cwd: opts.cwd, ...claudeHomes(opts.env) }),
       },

@@ -4,7 +4,8 @@
  *
  * Placeholders: `{H}` the user's home, `{W}` the session's worktree, `{C}` CodeDen's home as the
  * session is given it, `{A}` the home of the app that started a prod preview (CodeDen's home
- * outside a preview), `{T}` the temp folder, and `{/}` the context's path separator.
+ * outside a preview), `{T}` the system temp folder, `{S}` the session's own temp folder (#235), and
+ * `{/}` the context's path separator.
  */
 
 /** How a case reaches the classifier: a command line, or a tool's read, write or search. */

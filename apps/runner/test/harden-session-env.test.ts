@@ -34,7 +34,7 @@ afterEach(async () => {
 
 async function openedEnv(start: SessionOptions): Promise<Record<string, string> | undefined> {
   const provider = new RecordingProvider();
-  host = new SessionHost(new ProviderRegistry([provider]), () => {});
+  host = new SessionHost(new ProviderRegistry([provider]), () => {}, { hardenTempRoot: tmpdir() });
   await host.start({
     name: "session.start",
     sessionId: start.sessionId,
@@ -42,7 +42,9 @@ async function openedEnv(start: SessionOptions): Promise<Record<string, string> 
     options: start,
     checkpoints: false,
   });
-  return provider.opened[0]?.env;
+  // The session's temp folder variables have their own test (`harden-session-temp.test.ts`).
+  const { TMPDIR: _t, TMP: _p, TEMP: _e, ...env } = provider.opened[0]?.env ?? {};
+  return Object.keys(env).length > 0 ? env : undefined;
 }
 
 describe("agent session environment", () => {

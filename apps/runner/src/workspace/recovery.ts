@@ -8,6 +8,7 @@ import { snapshotTree } from "../git/checkpoints";
 import { git, gitText } from "../git/exec";
 import { currentBranch } from "../git/ops";
 import { hardenIgnoredOutputHazard } from "../harden/ignored-output";
+import { withoutSessionTemp } from "../harden/session-temp";
 import { worktreeState } from "./removal";
 import { isManagedWorktreePath } from "./trash";
 
@@ -60,7 +61,7 @@ async function hazard(cwd: string): Promise<string | null> {
     return "Submodules or unresolved files need inspection";
   const flags = (await git(cwd, ["ls-files", "-v", "-z"])).stdout.toString().split("\0");
   if (flags.some((f) => /^[a-zS] /.test(f))) return "Index flags may hide local changes";
-  const ignored = (
+  const listed = (
     await git(cwd, [
       "ls-files",
       "-z",
@@ -73,6 +74,8 @@ async function hazard(cwd: string): Promise<string | null> {
   ).stdout
     .toString()
     .split("\0");
+  // CodeHarden: the session's own temp folder goes with the worktree (`../harden/session-temp`).
+  const ignored = withoutSessionTemp(cwd, listed);
   if (
     ignored.some(
       (f) =>
