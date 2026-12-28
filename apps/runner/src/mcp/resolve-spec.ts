@@ -35,13 +35,16 @@ export function expandEnvVars(
   env: Record<string, string | undefined>,
   missing: Set<string>,
 ): string {
-  return value.replace(PLACEHOLDER, (match, name: string, fallback: string | undefined) => {
+  // CodeHarden: nothing after the last `}` can be a placeholder, so it isn't searched for one.
+  const end = value.lastIndexOf("}") + 1;
+  const expand = (match: string, name: string, fallback: string | undefined) => {
     const set = env[name];
     if (set !== undefined) return set;
     if (fallback !== undefined) return fallback;
     missing.add(name);
     return match;
-  });
+  };
+  return value.slice(0, end).replace(PLACEHOLDER, expand) + value.slice(end);
 }
 
 const mapValues = (o: Record<string, string> | undefined, f: (v: string) => string) =>
