@@ -19,10 +19,17 @@ export const THIS_COMPUTER_WORKTREE_SETTINGS = [
   "retireBranches",
 ] as const;
 
-/** Actions a paired device can't take: pause, wake, back up or delete workspaces; CLI installs. */
+/**
+ * Actions a paired device can't take: pause, wake, back up or delete workspaces; CLI installs; the
+ * factory tutorial (upstream 0.14+), which makes a project and runs its app here. Reading the
+ * tutorial is one of them, since that also moves it on.
+ */
 export const THIS_COMPUTER_ACTIONS: readonly { method: string; path: string }[] = [
   { method: "POST", path: "/execution/storage" },
   { method: "POST", path: "/setup/cli-updates" },
+  { method: "GET", path: "/tutorial" },
+  { method: "POST", path: "/tutorial/open" },
+  { method: "POST", path: "/tutorial/answer" },
 ];
 
 export const THIS_COMPUTER_MESSAGE = "Change this on the computer running CodeHarden.";
@@ -83,7 +90,8 @@ export function hardenThisComputer(settings: () => unknown): MiddlewareHandler {
   return async (c, next) => {
     if (!isRemoteRequest(c)) return next();
     const path = apiPath(c.req.path);
-    const method = c.req.method;
+    // Hono answers a HEAD with the GET route, which then runs just the same.
+    const method = c.req.method === "HEAD" ? "GET" : c.req.method;
     if (THIS_COMPUTER_ACTIONS.some((a) => a.method === method && a.path === path)) {
       throw forbidden(THIS_COMPUTER_MESSAGE);
     }
