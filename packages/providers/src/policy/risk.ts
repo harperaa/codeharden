@@ -1,3 +1,4 @@
+import { ghDestructiveCommand } from "../harden/gh-destructive";
 import { inlineScriptWrite } from "../harden/inline-script-reason";
 import { currentGitBranch } from "../util/git-head";
 import { agentPermissionsCommand } from "./agent-permissions";
@@ -129,7 +130,8 @@ function classifyWithin(command: string, given: RiskContext): RiskAssessment {
       firstInList(list, ctx, 0, codedenCommand) ??
       firstInList(list, ctx, 0, (cmd, here) => codedenFolderRisk(cmd, here)) ??
       firstInList(list, ctx, 0, (cmd, here) => providerLoginCommand(cmd, here)) ??
-      firstInList(list, ctx, 0, (cmd, here) => agentPermissionsCommand(cmd, here));
+      firstInList(list, ctx, 0, (cmd, here) => agentPermissionsCommand(cmd, here)) ??
+      firstInList(list, ctx, 0, ghDestructiveCommand);
     found.push(always ?? classifyList(list, ctx, 0));
   }
   return mostSevere(found);
