@@ -1,4 +1,12 @@
-import type { JobChoices } from "@/components/settings/agent-defaults";
+import type { AgentJob, JobChoices } from "@/components/settings/agent-defaults";
+
+/**
+ * The jobs the "Use …, our suggestion" link sets, in first-run setup, in Settings and beside the
+ * tutorial: all of these but the reviewer, which stays as it is. "All of these" is a person's own
+ * choice of one agent for everything and still sets every job.
+ */
+export const hardenSuggestedJobs = (jobs: readonly AgentJob[]): AgentJob[] =>
+  jobs.filter((job) => job !== "reviewer");
 
 /**
  * What first-run setup preselects (docs/harden/UPSTREAM-DEVIATIONS.md, row 34). Upstream suggests

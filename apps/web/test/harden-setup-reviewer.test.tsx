@@ -1,8 +1,14 @@
 import type { RoleDefaults } from "@codeden/contracts";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { hardenSetupSuggestion } from "@/components/harden/setup-reviewer";
-import { forAll } from "@/components/settings/agent-defaults";
+import {
+  type AgentJob,
+  AgentRows,
+  forAll,
+  type JobChoices,
+} from "@/components/settings/agent-defaults";
 import { createMockClient } from "@/lib/api/mock";
 import { SetupPage } from "@/routes/setup";
 import { renderWithClient } from "./utils";
@@ -31,6 +37,8 @@ describe("first-run setup's suggestion", () => {
       expect(screen.getByText(/for every job except reviews/)).toBeTruthy();
     });
     expect(save).not.toHaveBeenCalled();
+    // The suggestion is taken already, so the page doesn't offer it again.
+    expect(screen.queryByRole("button", { name: /our suggestion/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
 
     await waitFor(() => expect(save).toHaveBeenCalled());
@@ -38,5 +46,50 @@ describe("first-run setup's suggestion", () => {
     expect(patch?.factory?.reviewer?.provider).toBe("auto");
     for (const job of [patch?.providers?.agent, patch?.providers?.pm, patch?.factory?.docs])
       expect(job?.provider).toBe("claude");
+  });
+});
+
+/** The rows as the setup page and Settings show them, with what was chosen kept. */
+function Rows({ start, jobs }: { start: JobChoices; jobs?: AgentJob[] }) {
+  const [choices, setChoices] = useState(start);
+  return (
+    <>
+      <AgentRows
+        jobs={jobs}
+        choices={choices}
+        suggested={{ choice: claude, name: "Claude Code" }}
+        onChange={(next) => setChoices({ ...choices, ...next })}
+      />
+      <output>{JSON.stringify(choices)}</output>
+    </>
+  );
+}
+
+describe('the "Use …, our suggestion" link', () => {
+  const auto: RoleDefaults = { provider: "auto", model: null, effort: null, speed: null };
+  const codex: RoleDefaults = { ...auto, provider: "codex" };
+  const link = () => screen.queryByRole("button", { name: /our suggestion/ });
+
+  const chosen = (): JobChoices => JSON.parse(screen.getByRole("status").textContent ?? "");
+
+  it.each([
+    ["on Automatic", auto],
+    ["as the person picked it", codex],
+  ])("leaves the reviewer %s and is then done", async (_, reviewer) => {
+    const start = { ...forAll(auto), reviewer } as JobChoices;
+    renderWithClient(<Rows start={start} />);
+    fireEvent.click(await screen.findByRole("button", { name: /our suggestion/ }));
+    expect(chosen()).toEqual({ ...forAll(claude), reviewer });
+    expect(link()).toBeNull();
+  });
+
+  it("sets only the jobs shown, as beside the tutorial", async () => {
+    const jobs: AgentJob[] = ["agent", "docs", "reviewer", "scout"];
+    renderWithClient(<Rows start={forAll(auto) as JobChoices} jobs={jobs} />);
+    fireEvent.click(await screen.findByRole("button", { name: /our suggestion/ }));
+    expect(chosen()).toEqual({
+      ...forAll(auto),
+      ...forAll(claude, ["agent", "docs", "scout"]),
+    });
   });
 });
