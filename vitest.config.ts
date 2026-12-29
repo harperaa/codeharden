@@ -3,6 +3,7 @@ import { availableParallelism, cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
+import { WeightedSequencer } from "./vitest.shards.ts";
 
 /**
  * Tests make temp folders under `os.tmpdir()` and compare paths the server and runner
@@ -34,29 +35,16 @@ for (const name of [
 }
 
 /**
- * Suites that drive real processes and their timing: detached runners, process trees, clones and
- * whole server restarts. They are slow and compete for the machine, so they only run with
- * `pnpm test:slow`, one file at a time per package.
+ * Suites that drive real processes with timing-sensitive waits: Fake turns in worktrees and
+ * detached runner processes. They compete for CPU and process start-up (PowerShell, tsx) and
+ * their waits time out on a loaded machine, so they only run with `pnpm test:slow`, one file at
+ * a time per package.
  */
-const RUNNER_PROCESS_TESTS = [
-  "test/sessions.test.ts",
-  "test/session-stop.test.ts",
-  "test/runner-takeover.test.ts",
-  "test/leftover-processes.test.ts",
-  "test/leftovers-windows-tree.test.ts",
-  "test/process-tree.test.ts",
-  "test/workspace-clone.test.ts",
-  "test/workspace-fork.test.ts",
-  "test/workspace-setup-change.test.ts",
-];
+const RUNNER_PROCESS_TESTS = ["test/sessions.test.ts"];
 const SERVER_PROCESS_TESTS = [
   "test/runner-lifecycle.test.ts",
   "test/restart-recovery.test.ts",
-  "test/factory-setup-keeps.test.ts",
-  "test/factory-flow.test.ts",
-  "test/orchestration.test.ts",
-  "test/automations.test.ts",
-  "test/unrestricted-forks.test.ts",
+  "test/dev-preview-process.test.ts",
 ];
 
 /**
@@ -73,7 +61,9 @@ const SERVER_RUNNER_TESTS = readdirSync(join(SERVER_ROOT, "test"))
     const source = readFileSync(join(SERVER_ROOT, file), "utf8");
     return (
       source.includes("startHarness(") ||
-      (source.includes("startServer(") && !source.includes("runner: false"))
+      (source.includes("startServer(") && !source.includes("runner: false")) ||
+      // CodeHarden: suites that build git repositories and worktrees per test get the same room.
+      source.includes("createRepos(")
     );
   });
 /** The server's in-process suites that need fresh modules (see `needsFreshModules`). */
@@ -83,7 +73,10 @@ const SERVER_FRESH = needsFreshModules("apps/server").filter(
 /** Runner suites that build git worktrees and checkpoints, many per test. */
 const RUNNER_WORKTREE_TESTS = [
   "test/workspace.test.ts",
+  "test/workspace-fork.test.ts",
   "test/workspace-remove.test.ts",
+  "test/workspace-clone.test.ts",
+  "test/workspace-setup-change.test.ts",
   "test/checkpoints.test.ts",
 ];
 
@@ -104,6 +97,34 @@ const PROCESS_HEAVY = { testTimeout: 120_000, hookTimeout: 120_000 };
  * (clones, fake CLIs), which take seconds on a busy machine: more room than Vitest's 5 s default.
  */
 const SPAWNS_PROCESSES = { testTimeout: 40_000, hookTimeout: 60_000 };
+
+/**
+ * Suites whose clock moves hours ahead must not depend on the time of day CI runs at (#379). A
+ * sample of the factory, budget and digest suites runs again with the system clock started just
+ * before and just after local midnight (`CODEDEN_TEST_CLOCK`, `apps/server/test/support/
+ * clock-setup.ts`). The factory test env runs its own clock from a fixed instant; the rest must
+ * hold at any time of day. In-process suites only (a runner process keeps the real clock), and
+ * none that pin their own clock (`vi.setSystemTime`).
+ */
+const CLOCK_SAMPLE = [
+  "test/factory-loop.test.ts",
+  "test/factory-policy.test.ts",
+  "test/factory-unattended.test.ts",
+  // CodeHarden: the compute ledger books sandbox runs to the local day they ran on.
+  "test/harden-sandboxes-ledger.test.ts",
+  // CodeHarden: the scout's daily cadence, restored from the suite upstream deleted.
+  "test/harden-factory-scout.test.ts",
+];
+const AROUND_MIDNIGHT = ["23:50", "00:05"].map((at) => ({
+  extends: "./apps/server/vitest.config.ts",
+  test: {
+    name: `@codeden/server (clock ${at})`,
+    root: "apps/server",
+    include: CLOCK_SAMPLE,
+    env: { CODEDEN_TEST_CLOCK: at },
+    ...SPAWNS_PROCESSES,
+  },
+}));
 
 /**
  * The in-process Node suites (contracts, providers, server) share their modules between the test
@@ -230,6 +251,7 @@ const FAST = [
       ...PROCESS_HEAVY,
     },
   },
+  ...AROUND_MIDNIGHT,
 ];
 
 /**
@@ -309,6 +331,8 @@ export default defineConfig(async ({ mode }) => {
     test: {
       passWithNoTests: true,
       projects: mode === "slow" ? SLOW : FAST,
+      // CI's `--shard` split by weight (`vitest.shards.ts`).
+      sequence: { sequencer: WeightedSequencer },
     },
   };
 });

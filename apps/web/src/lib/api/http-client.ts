@@ -34,6 +34,7 @@ import {
   RestoreFilesResponse,
   RestoreInboxResponse,
   RetryInboxResponse,
+  RetryWaitingResult,
   ReviewSessionResponse,
   remoteImagePath,
   type SendMessageRequestInit,
@@ -49,6 +50,7 @@ import {
   Snapshot,
   SpeechSummaryResponse,
   StartSessionResponse,
+  StorageAdmission,
   StorageReport,
   SystemUsage,
   ToolOutputResponse,
@@ -58,7 +60,11 @@ import {
 } from "@codeden/contracts";
 import { httpAutomationsApi } from "./automations-api";
 import type { CodeDenClient, SendMode } from "./client";
+import { httpDevPreviewApi } from "./dev-preview-api";
 import { httpFactoryApi } from "./factory-api";
+import { httpDashboardApi } from "./harden-dashboard-api";
+import { httpProdPreviewApi } from "./harden-prod-preview-api";
+import { httpHardenSandboxesApi } from "./harden-sandboxes-api";
 import { createFetcher } from "./http";
 import {
   httpAgentConfigApi,
@@ -71,6 +77,7 @@ import { httpGithubApi, httpOrchestrationApi, httpSessionConflictApi } from "./h
 import { httpAuthApi, httpNetworkApi } from "./network-api";
 import { httpQueueApi } from "./queue-api";
 import { RealtimeSocket } from "./realtime-socket";
+import { httpSecureFoundationApi } from "./secure-foundation-api";
 import { openTerminalSocket } from "./terminal-channel";
 import { httpTutorialApi } from "./tutorial-api";
 import type { MentionCandidate } from "./types";
@@ -207,6 +214,9 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     updateProject: (id, patch) =>
       call("PATCH", `/projects/${enc(id)}`, patch, (v) => Project.parse(v)),
     storage: () => get("/execution/storage", (v) => StorageReport.parse(v)),
+    storageAdmission: () => get("/execution/storage/admission", (v) => StorageAdmission.parse(v)),
+    retryWaitingSessions: () =>
+      post("/execution/storage/retry-waiting", undefined, (v) => RetryWaitingResult.parse(v)),
     boxAccount: (input) => post("/execution/account", input, (v) => BoxAccountResult.parse(v)),
     workspaceAction: (input) => post("/execution/storage", input, (v) => WorkspaceResult.parse(v)),
     executionBackends: ({ projectId, refresh } = {}) => {
@@ -268,6 +278,11 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       get(`/updates${o?.refresh ? "?refresh=1" : ""}`, (v) => UpdateStatus.parse(v)),
     updates: httpUpdatesApi(http, origin),
     getSystemUsage: () => get("/system/usage", (v) => SystemUsage.parse(v)),
+    secureFoundation: httpSecureFoundationApi(http),
+    devPreview: httpDevPreviewApi(http),
+    hardenSandboxes: httpHardenSandboxesApi(http),
+    dashboard: httpDashboardApi(http),
+    prodPreview: httpProdPreviewApi(http),
     async completeSetup() {
       await post("/setup/complete");
     },

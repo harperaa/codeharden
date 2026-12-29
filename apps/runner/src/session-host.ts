@@ -16,6 +16,8 @@ import { AgentRecords } from "./agent-records";
 import { CommandError } from "./errors";
 import { createCheckpoint, nextCheckpointIndex } from "./git/checkpoints";
 import { cwdMissing, isWorkTree } from "./git/exec";
+import { hardenSessionOptions } from "./harden/sandbox";
+import { hardenSessionTemp, releaseSessionTemp } from "./harden/session-temp";
 import { expandEnvVars } from "./mcp/resolve-spec";
 import { endOwn } from "./process/end";
 import { notRunning, SessionAgent } from "./session-agent";
@@ -65,6 +67,8 @@ const RESTART_WAIT_MS = 10_000;
 
 export interface SessionHostOptions {
   log?: (message: string) => void;
+  /** CodeHarden: where a session's own temp folder is made when its worktree's is too long. */
+  hardenTempRoot?: string;
   /** The CodeDen home, whose worktrees belong to their sessions; none do without it. */
   home?: string;
   /** Processes a stop never ends, with all they started: the person's terminals. */
@@ -197,8 +201,16 @@ export class SessionHost {
       this.emit({ kind: "session.process", sessionId: cmd.sessionId, state: "starting" });
       let opened: ProviderSession;
       try {
-        opened = await adapter.openSession(agentSessionOptions(cmd.options), agent.processes);
+        // CodeHarden: the session's own temp folder (`./harden/session-temp`).
+        const own = hardenSessionTemp(this, cmd.options, {
+          fallbackRoot: this.opts.hardenTempRoot,
+        });
+        opened = await adapter.openSession(
+          agentSessionOptions(hardenSessionOptions(this, cmd.providerId, own)),
+          agent.processes,
+        );
       } catch (error) {
+        releaseSessionTemp(this, cmd.sessionId);
         // It failed because its agent was ended.
         if (agent.isUnwanted) {
           this.emit(exited(cmd.sessionId, "stopped"));
@@ -518,7 +530,11 @@ export class SessionHost {
         error: { code: "provider_crashed", message },
       });
     } finally {
-      if (this.sessions.get(sessionId) === hosted) this.sessions.delete(sessionId);
+      if (this.sessions.get(sessionId) === hosted) {
+        this.sessions.delete(sessionId);
+        // CodeHarden: before the same session can open again, whose folder has the same key.
+        releaseSessionTemp(this, sessionId);
+      }
     }
   }
 

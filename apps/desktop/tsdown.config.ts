@@ -1,4 +1,6 @@
 import { defineConfig } from "tsdown";
+import { hardenChannelDefine } from "../../scripts/harden/channel-define.mjs";
+import { hardenVersionDefine } from "../../scripts/harden/version-define.mjs";
 // @ts-expect-error: plain .mjs build helper without type declarations
 import { thirdPartyNotices } from "../cli/scripts/third-party-notices.mjs";
 
@@ -29,6 +31,7 @@ export default defineConfig([
     fixedExtension: false,
     sourcemap: true,
     deps: { onlyBundle: false, neverBundle: ["electron"] },
+    define: { ...hardenVersionDefine(), ...hardenChannelDefine() },
     plugins: [thirdPartyNotices({ fileName: "THIRD-PARTY-NOTICES-APP.txt" })],
   },
   {
@@ -42,6 +45,7 @@ export default defineConfig([
     fixedExtension: true,
     sourcemap: false,
     deps: { onlyBundle: false, neverBundle: ["electron"] },
+    define: { ...hardenVersionDefine(), ...hardenChannelDefine() },
   },
   {
     entry: {
@@ -58,7 +62,11 @@ export default defineConfig([
     fixedExtension: false,
     sourcemap: true,
     deps: { onlyBundle: false, neverBundle: ON_DEMAND },
-    define: { __CODEDEN_CLAUDE_SDK_ON_DEMAND__: "true" },
+    define: {
+      __CODEDEN_CLAUDE_SDK_ON_DEMAND__: "true",
+      ...hardenVersionDefine(),
+      ...hardenChannelDefine(),
+    },
     plugins: [thirdPartyNotices({ forbidden: ON_DEMAND })],
   },
 ]);

@@ -24,14 +24,8 @@ export type Role = z.infer<typeof Role>;
  * - `supervised`: every edit and command asks.
  * - `auto`: edits and normal commands in the worktree run freely; risky actions ask (default).
  * - `full`: no approvals inside the worktree.
- * - `unrestricted`: skips every approval, writes outside the worktree included, for the session
- *   and the subagents it runs. What every level asks about still asks (CodeDen's own home and
- *   credentials, the agent CLIs' logins, agents' own allow-lists), and refusals still refuse.
- *   Opt-in only, chosen by a person behind a warning, and only for an agent session a person
- *   starts: sessions the factory, a PM, the orchestrator or an automation starts, and read-only
- *   roles, run at Full at most, and automations can't ask for it (`AutomationLevel`).
  */
-export const AutonomyLevel = z.enum(["read_only", "supervised", "auto", "full", "unrestricted"]);
+export const AutonomyLevel = z.enum(["read_only", "supervised", "auto", "full"]);
 export type AutonomyLevel = z.infer<typeof AutonomyLevel>;
 
 /** Reasoning effort. Each model advertises the subset it supports (see `ModelInfo.efforts`). */

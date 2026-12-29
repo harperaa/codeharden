@@ -1,10 +1,11 @@
-import type {
-  FactoryTuning,
-  ModelSpeed,
-  ProviderInfo,
-  ReasoningEffort,
-  ReviewerFallback,
-  SetupCheck,
+import {
+  type FactoryTuning,
+  HARDEN_AUTOMATIC_REVIEWER,
+  type ModelSpeed,
+  type ProviderInfo,
+  type ReasoningEffort,
+  type ReviewerFallback,
+  type SetupCheck,
 } from "@codeden/contracts";
 import { type ReactNode, useId } from "react";
 import { DEFAULT_MODEL_ID } from "@/components/composer/model-picker/alias";
@@ -56,7 +57,8 @@ const EFFORT_NOTE =
 /**
  * Builder, docs builder and reviewer provider, model and reasoning effort (§10.1), from the
  * runner's provider list, each in the same picker as a session's. `Automatic` keeps the defaults:
- * builders on the project's provider, reviewers on the builder's;
+ * builders on the project's provider, reviewers on another one than the builder's
+ * when there is one (`HARDEN_AUTOMATIC_REVIEWER`);
  * docs build like everything else until a docs builder is chosen. Providers that can't run (from
  * the setup checks) say why, and choosing one says what happens until it can.
  */
@@ -118,13 +120,13 @@ export function AgentsTuning({
       <AgentPicker
         label="Reviewer"
         help="Checks each pull request in a session of its own."
-        hint={`Automatic: the default for reviewers in Settings, else the agent that built the change. If you have a second provider, choosing it here gives a more independent review. While it isn't signed in, is too old to run or is at its usage limit, the choice below counts. ${EFFORT_NOTE}`}
+        hint={`Automatic: the default for reviewers in Settings, else ${HARDEN_AUTOMATIC_REVIEWER}. While it isn't signed in, is too old to run or is at its usage limit, the choice below counts. ${EFFORT_NOTE}`}
         projectId={projectId}
         provider={value.reviewerProvider}
         model={value.reviewerModel}
         effort={value.reviewerEffort}
         speed={value.reviewerSpeed}
-        autoDescription="Automatic: your default for reviewers, or the agent that built the change"
+        autoDescription={`Automatic: your default for reviewers, else ${HARDEN_AUTOMATIC_REVIEWER}`}
         meanwhile={REVIEWS_MEANWHILE[value.reviewerFallback]}
         onChange={(reviewerProvider, reviewerModel, reviewerEffort, reviewerSpeed) =>
           onChange({ ...value, reviewerProvider, reviewerModel, reviewerEffort, reviewerSpeed })

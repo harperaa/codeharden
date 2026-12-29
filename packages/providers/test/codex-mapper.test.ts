@@ -30,7 +30,9 @@ const turn = (status: string, error: object | null = null) => ({
 });
 
 describe("CodexEventMapper", () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it("keeps the sender of an input on its echoed user message", () => {
     const { mapper, events, feed } = setup();
@@ -336,8 +338,8 @@ describe("CodexEventMapper", () => {
   });
 
   it("tells a usage limit, and when it lifts by Codex's own words", () => {
-    const now = new Date(2026, 11, 25, 15, 0);
-    vi.setSystemTime(now);
+    // Codex's date has to be ahead of the clock: one that has passed reads as "now".
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 25, 15, 0) });
     const { events, feed } = setup();
     feed("turn/started", { turn: turn("inProgress") });
     feed("turn/completed", {
@@ -351,6 +353,7 @@ describe("CodexEventMapper", () => {
     });
     const retryAt = new Date(2026, 11, 26, 23, 59).toISOString();
     expect(events.at(-1)).toMatchObject({ error: { kind: "usage_limit", retryAt } });
+    const now = new Date(2026, 11, 25, 15, 0);
     const at = (said: string) => resetInMessage(`try again at ${said}.`, now);
     expect(at("3:45 PM")).toBe(new Date(2026, 11, 25, 15, 45).toISOString());
     // Codex drops the seconds: a time just over isn't tomorrow's.

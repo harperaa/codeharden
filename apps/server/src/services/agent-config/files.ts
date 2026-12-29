@@ -18,6 +18,7 @@ import type {
   AgentConfigWriteResponse,
 } from "@codeden/contracts";
 import { structuredPatch } from "diff";
+import { staysInsideOutsideGit } from "../../harden/real-path-guard";
 import { badRequest, conflict, forbidden, ServiceError } from "../errors";
 import { resolveInside } from "../files/path-guard";
 import { toRelative } from "./paths";
@@ -85,7 +86,8 @@ export class AgentConfigFiles {
     const absolutePath = resolveInside(dir, locator.path);
     const relativePath = toRelative(dir, absolutePath);
     const segments = relativePath.split("/");
-    if (!relativePath || segments.includes("..") || segments.includes(".git")) {
+    // CodeHarden: `.git` in any case or Windows name, and where links really lead.
+    if (!relativePath || segments.includes("..") || !staysInsideOutsideGit(dir, absolutePath)) {
       throw forbidden("Not an agent configuration file", "path_not_allowed");
     }
     const ok = opts.folder

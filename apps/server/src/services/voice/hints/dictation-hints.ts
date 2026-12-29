@@ -3,6 +3,7 @@ import { type Project, type Session, STT_CONTEXT_MAX_CHARS } from "@codeden/cont
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../../../db/client";
 import { items } from "../../../db/schema";
+import { capDictationHintText } from "../../harden/dictation-hints-cap";
 import { CODING_TERMS } from "./coding-terms";
 import { projectVocabulary } from "./project-vocabulary";
 
@@ -125,7 +126,9 @@ export class DictationHints {
     const project = id ? this.deps.findProject(id) : undefined;
     const dir = session?.cwd ?? project?.path;
     const local = dir && existsSync(dir) ? projectVocabulary(dir) : null;
-    const recent = session ? sessionTerms(this.recentMessages(session.id)) : [];
+    const recent = session
+      ? sessionTerms(this.recentMessages(session.id).map(capDictationHintText))
+      : [];
     const names = [
       project?.kind === "github" ? project.github.repo : null,
       project?.name ?? null,

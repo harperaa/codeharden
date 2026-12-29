@@ -1,0 +1,201 @@
+name: Nightly end-to-end
+
+# CodeHarden: the suites that use the app the way a person does, every night on the working
+# branch: the real-browser and real-process suites (`pnpm test:slow`) and the Playwright suite
+# against a real server and runner with the Fake provider (`pnpm e2e`). They stay out of the
+# pull request CI (`ci.yml`) because they are slow and flakier; here a failure is reported, not
+# blocking: one issue, "Nightly end-to-end run failed", is opened on the first red run, gets a
+# comment on every later red run (never a second issue) and is closed by the next green run.
+# The workflow owns its issue by the label `nightly-e2e`, which only people with triage access
+# can set: an issue with the same title but without the label is never touched.
+#
+# Read-only everywhere except the `report` job, which may write issues and nothing else. It
+# uses no secret. A scheduled run uses the default branch (the working branch); a person can
+# start one from the Actions tab. Only runs of the working branch report to the issue.
+on:
+  schedule:
+    # 07:17 UTC, after the night in America/New_York.
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never two runs of the same branch at once: a running one is never cancelled, and GitHub keeps
+# at most one waiting run per group, a newer one replacing it.
+concurrency:
+  group: harden-e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  slow:
+    name: Real-browser and real-process suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      failures: ${{ steps.failures.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The browser suites drive Chromium through playwright-core, which finds the browser this
+      # installs (same Playwright version across the workspace).
+      - name: Install Chromium
+        run: pnpm --filter @codeden/web exec playwright install --with-deps chromium
+      # Into a file, not through a pipe (a runner the suites start detached inherits the output,
+      # and a pipe's reader waits for it), and under `timeout`: on the runner, Vitest has been
+      # seen not to exit after its summary. A hang then ends with 124 and the log is still shown.
+      - name: pnpm test:slow
+        id: tests
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          status=0
+          timeout --kill-after=30s 20m pnpm test:slow > "$RUNNER_TEMP/slow.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/slow.log"
+          if [ "$status" = 124 ]; then
+            echo "::error::pnpm test:slow did not exit within 20 minutes"
+            touch "$RUNNER_TEMP/slow.timed-out"
+          fi
+          exit "$status"
+      - name: List the failing suites
+        id: failures
+        if: failure() && steps.tests.outcome == 'failure'
+        shell: bash
+        run: |
+          {
+            echo "list<<FAILURES_END"
+            # Vitest's closing summary: one "FAIL <project> <file> > <test>" line per failed test.
+            sed -E 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/slow.log" \
+              | grep -E '^ *FAIL ' | sed -E 's/^ +//' | awk '!seen[$0]++' | head -n 40 || true
+            if [ -e "$RUNNER_TEMP/slow.timed-out" ]; then
+              if grep -q 'Test Files' "$RUNNER_TEMP/slow.log"; then
+                echo "(Vitest printed its summary, then did not exit within 20 minutes)"
+              else
+                echo "(stopped after 20 minutes, before Vitest's summary)"
+              fi
+            fi
+            echo "FAILURES_END"
+          } >> "$GITHUB_OUTPUT"
+
+  e2e:
+    name: Playwright end-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      failures: ${{ steps.failures.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: pnpm --filter @codeden/web exec playwright install --with-deps chromium
+      # CI=true: the Playwright config then writes the HTML report, retries a failed test once
+      # and keeps the traces and screenshots of failures in test-results/.
+      - name: pnpm e2e
+        id: tests
+        shell: bash
+        timeout-minutes: 35
+        env:
+          CI: "true"
+        run: |
+          status=0
+          timeout --kill-after=30s 30m pnpm e2e > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/e2e.log"
+          if [ "$status" = 124 ]; then echo "::error::pnpm e2e did not exit within 30 minutes"; fi
+          exit "$status"
+      - name: List the failing specs
+        id: failures
+        if: failure() && steps.tests.outcome == 'failure'
+        shell: bash
+        run: |
+          {
+            echo "list<<FAILURES_END"
+            # The list reporter's closing summary: "N failed" / "N flaky", then one line per test.
+            sed -E 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/e2e.log" \
+              | grep -E '^ +([0-9]+ (failed|flaky)$|(\[[^]]+\] › )?[^ ]+\.spec\.ts:[0-9]+:[0-9]+ › )' \
+              | sed -E 's/^ +//' | awk '!seen[$0]++' | head -n 40 || true
+            echo "FAILURES_END"
+          } >> "$GITHUB_OUTPUT"
+      - name: Upload the Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ github.run_id }}
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    name: Report to the issue
+    needs: [slow, e2e]
+    # Every run of the working branch (`HARDEN_BRANCH`, default harden), red or green; never a
+    # run of another branch.
+    if: ${{ always() && github.ref_name == (vars.HARDEN_BRANCH || 'harden') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open, update or close the issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Nightly end-to-end run failed
+          LABEL: nightly-e2e
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SLOW_RESULT: ${{ needs.slow.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          SLOW_FAILURES: ${{ needs.slow.outputs.failures }}
+          E2E_FAILURES: ${{ needs.e2e.outputs.failures }}
+        run: |
+          set -euo pipefail
+          # The label marks the workflow's own issue; only people with triage access can set
+          # it. `--force` updates it when it exists instead of failing.
+          gh label create "$LABEL" --force --color B60205 \
+            --description "Opened and closed by the Nightly end-to-end workflow"
+          # The one open issue with the label and exactly this title, if there is one (the
+          # oldest). Listed, not searched: search lags behind. An issue with the title but
+          # without the label is never touched.
+          existing=$(gh issue list --state open --label "$LABEL" --limit 500 --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)] | sort_by(.number) | .[0].number // empty')
+
+          if [ "$SLOW_RESULT" = "success" ] && [ "$E2E_RESULT" = "success" ]; then
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "The nightly end-to-end run is green again: $RUN_URL"
+              gh issue close "$existing"
+            fi
+            exit 0
+          fi
+
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "The nightly end-to-end run failed: $RUN_URL"
+            echo
+            echo "- \`pnpm test:slow\`: $SLOW_RESULT"
+            echo "- \`pnpm e2e\`: $E2E_RESULT (the Playwright report and traces are the run's artifacts)"
+            if [ -n "$SLOW_FAILURES" ]; then
+              echo; echo "Failing slow suites:"; echo; echo '```'; echo "$SLOW_FAILURES"; echo '```'
+            fi
+            if [ -n "$E2E_FAILURES" ]; then
+              echo; echo "Failing specs:"; echo; echo '```'; echo "$E2E_FAILURES"; echo '```'
+            fi
+          } > "$body"
+
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$body"
+          else
+            gh issue create --title "$TITLE" --label "$LABEL" --body-file "$body"
+          fi

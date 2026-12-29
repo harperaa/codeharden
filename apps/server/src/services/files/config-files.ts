@@ -11,6 +11,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { FileContent, FileReadQuery, FileRoot, FileWriteRequest } from "@codeden/contracts";
+import { staysInsideOutsideGit } from "../../harden/real-path-guard";
 import { badRequest, conflict, forbidden, ServiceError } from "../errors";
 import type { ProjectService } from "../projects/project-service";
 import { resolveInside } from "./path-guard";
@@ -77,8 +78,9 @@ export class ConfigFiles {
   }
 
   write(req: FileWriteRequest): FileContent {
-    const { absolutePath, relativePath } = this.locate(req.root, req.projectId, req.path);
-    if (relativePath.split(/[\\/]/).includes(".git")) {
+    const { dir, absolutePath, relativePath } = this.locate(req.root, req.projectId, req.path);
+    // CodeHarden: the real path, links resolved and `.git` in any case or Windows name.
+    if (!staysInsideOutsideGit(dir, absolutePath)) {
       throw forbidden("Files inside .git cannot be edited", "path_blocked");
     }
     const exists = existsSync(absolutePath);
@@ -120,6 +122,6 @@ export class ConfigFiles {
     if (BLOCKED[root].some((b) => lower === b.toLowerCase())) {
       throw forbidden("This file holds credentials and cannot be opened", "path_blocked");
     }
-    return { absolutePath, relativePath };
+    return { dir, absolutePath, relativePath };
   }
 }

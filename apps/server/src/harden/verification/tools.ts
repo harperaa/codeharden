@@ -1,0 +1,108 @@
+import {
+  GetVerificationInput,
+  VerificationReviewSubmission,
+  VerifyPullRequestInput,
+} from "@codeden/contracts";
+import { type AnyServerTool, defineTool } from "../../mcp/define";
+import { asTool, forSession } from "../../mcp/tools/factory/shared";
+import { inGithubProject } from "../../mcp/tools/github/available";
+import { REVIEW_WORK_KEY_PREFIX } from "./active-run";
+import { verificationOf } from "./routes";
+
+/**
+ * Verification's MCP tools (`docs/codeharden-verification-design.md` §4, "PM tools"), listed in
+ * `allTools` through one call site (§5, call site 2). None of them changes the mode, a setting
+ * or a lesson: only a person does that, on this computer.
+ */
+
+/** `verify_pull_request`: verify one pull request once, now (the mode on or off). */
+export const verifyPullRequest = defineTool({
+  name: "verify_pull_request",
+  description:
+    "Verify one pull request of this project once, now, with the checks the factory applies to its own work: protected paths, size, CI, an independent review by another session, tests, test results, a security pass and UI evidence. Resolve \"verify this\" to a number from your thread first; this never guesses. An upstream sync is refused with the reason, and a factory item's pull request is answered with the factory's own checks. The result comes back to you as one message when the run ends; `get_verification` shows where it stands meanwhile. There are no automatic fix rounds: you decide what to do with the findings.",
+  roles: ["pm"],
+  scope: "project",
+  isAvailable: inGithubProject,
+  input: VerifyPullRequestInput,
+  handler: async (input, { services, projectId, sessionId }) =>
+    asTool(async () => {
+      const res = await verificationOf(services).request(
+        projectId,
+        input.number,
+        sessionId ?? null,
+      );
+      return res.text;
+    }),
+});
+
+/** `get_verification`: the latest run's checks and findings. */
+export const getVerification = defineTool({
+  name: "get_verification",
+  description:
+    "Where a pull request's verification stands: its latest run (head, state, change class, reviewer), every recorded check with its result and cause, and the reviewer's findings.",
+  roles: ["pm"],
+  scope: "project",
+  isAvailable: inGithubProject,
+  input: GetVerificationInput,
+  handler: async (input, { services, projectId }) =>
+    asTool(() => {
+      const { run, checks, findings } = verificationOf(services).get(projectId, input.number);
+      if (!run) return `#${input.number} hasn't been verified yet.`;
+      return {
+        run: {
+          id: run.id,
+          headSha: run.headSha,
+          state: run.state,
+          trigger: run.trigger,
+          changeClass: run.changeClass,
+          reviewer: run.reviewerUsed,
+          startedAt: run.startedAt,
+          finishedAt: run.finishedAt,
+        },
+        checks: checks.map((c) => ({
+          check: c.check,
+          state: c.state,
+          cause: c.cause,
+          detail: c.detail,
+        })),
+        // An outside tool's finding by its tool, rule, place and link: its text is data, never
+        // put into a session's context.
+        findings: findings.map((f) =>
+          f.source === "outside_review"
+            ? {
+                source: f.source,
+                tool: f.tool,
+                ruleId: f.ruleId,
+                cause: f.cause,
+                path: f.path,
+                state: f.state,
+                url: f.url,
+              }
+            : { cause: f.cause, path: f.path, text: f.text },
+        ),
+      };
+    }),
+});
+
+/** `verification_submit_review`: the verification reviewer's verdict (its work key only). */
+export const verificationSubmitReview = defineTool({
+  name: "verification_submit_review",
+  description:
+    "Submit your verdict on the pull request you were asked to verify: `approve`, `request_changes` or `reject`, a specific summary, one entry per acceptance criterion, whether it fits the vision, whether its tests are adequate (or none are needed), blocking security concerns (never with `approve`), each problem as a `finding` with a cause, and optionally up to 3 general `lessons` with a cause. Submit one verdict.",
+  roles: ["agent"],
+  scope: "session",
+  alwaysLoad: true,
+  isAvailable: forSession(
+    (services, id) =>
+      services.sessionRepo.find(id)?.session.workKey.startsWith(REVIEW_WORK_KEY_PREFIX) ?? false,
+  ),
+  input: VerificationReviewSubmission,
+  handler: async (input, { services, sessionId }) =>
+    asTool(() => verificationOf(services).submitReview(sessionId, input)),
+});
+
+export const hardenVerificationTools: AnyServerTool[] = [
+  verifyPullRequest,
+  getVerification,
+  verificationSubmitReview,
+];

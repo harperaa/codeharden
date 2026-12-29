@@ -8,6 +8,7 @@ import {
   lessonInBriefsAt,
   lessonKey,
 } from "@codeden/contracts";
+import { withVerificationBriefLessons } from "../../harden/verification/brief-lessons";
 import { notFound } from "../errors";
 import { commentersText, untrustedCommenters } from "./comment-trust";
 import type { FactoryContext } from "./context";
@@ -43,10 +44,13 @@ export function lessonsInForce(ctx: FactoryContext, projectId: string): FactoryL
 /** The lessons in force that briefs carry now: past their delay, newest first. */
 function lessonsInBriefs(ctx: FactoryContext, projectId: string): string[] {
   const now = ctx.now().getTime();
-  return lessonsInForce(ctx, projectId)
-    .filter((l) => lessonInBriefsAt(l).getTime() <= now)
-    .slice(0, LESSONS_IN_BRIEF)
-    .map((l) => l.text);
+  return withVerificationBriefLessons(
+    projectId,
+    lessonsInForce(ctx, projectId)
+      .filter((l) => lessonInBriefsAt(l).getTime() <= now)
+      .slice(0, LESSONS_IN_BRIEF)
+      .map((l) => l.text),
+  );
 }
 
 /**

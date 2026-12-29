@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { ItemOf, RuntimeResponse, UserQuestion } from "@codeden/contracts";
 import type { ApprovalBroker } from "../approvals";
+import { hardenReadOnlyScope, hardenRemembers } from "../harden/read-only-ask";
 import { shorten, toJson } from "../util/text";
 import { type OpenCodeClient, seg } from "./client";
 import type { OpenCodeEventMapper } from "./mapper";
@@ -48,9 +49,10 @@ export async function handlePermission(
     return reply(deps, req, { decision: "reject", message: decision.message });
   const ctx = deps.mapper.ctxFor(req.sessionID);
   if (!ctx) return reply(deps, req, { decision: "reject", message: "No turn is running." });
-  const response = await deps.broker.request(ctx, approvalItem(call, decision, deps.cwd));
+  const item = hardenReadOnlyScope(approvalItem(call, decision, deps.cwd), deps.policy.isReadOnly);
+  const response = await deps.broker.request(ctx, item);
   if (response.kind === "approval" && response.decision !== "deny") {
-    if (response.decision === "allow_session") deps.policy.allowForSession(call);
+    if (hardenRemembers(item, response.decision)) deps.policy.allowForSession(call);
     return reply(deps, req, { decision: "once" });
   }
   const message =

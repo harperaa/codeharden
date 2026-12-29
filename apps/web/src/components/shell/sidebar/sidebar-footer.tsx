@@ -1,5 +1,6 @@
 import { Blocks, ChartColumnBig, Settings } from "lucide-react";
 import { StatusDot } from "@/components/common/status-dot";
+import { DevServersNavRow } from "@/components/harden/dev-servers/nav-row";
 import { isMockMode } from "@/lib/api";
 import { useCliUpdates } from "@/lib/cli-updates";
 import { runnerStatusText } from "@/lib/runner-status";
@@ -40,6 +41,7 @@ export function SidebarFooter() {
         <ChartColumnBig className="size-4 text-muted-foreground" />
         <span className="flex-1 truncate">Usage</span>
       </NavRow>
+      <DevServersNavRow />
       <NavRow
         href="/settings"
         link={{

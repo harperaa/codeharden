@@ -1,6 +1,7 @@
 import { Bot, FolderPlus, House, Inbox, PanelLeftClose, Plus, Search, X } from "lucide-react";
 import { SectionLabel } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
+import { DashboardNavRow } from "@/components/harden/dashboard/nav-row";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -11,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { useUiStore } from "@/stores/ui";
 import { Logo } from "../logo";
+import { Wordmark } from "../wordmark";
 import { PROJECTS_HEADING_ID } from "./archive-project-dialog";
 import { DenButton } from "./den-button";
 import { NavRow, rowBase } from "./nav-row";
@@ -42,7 +44,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
     >
       <div className="flex h-[var(--page-bar)] shrink-0 items-center gap-2 pr-2 pl-4">
         <Logo className="size-6" />
-        <span className="mr-auto text-[15px] font-semibold tracking-tight">CodeDen</span>
+        <Wordmark className="mr-auto text-[15px] font-semibold tracking-tight" />
         <DenButton />
         {onClose ? (
           <Button
@@ -81,6 +83,7 @@ export function Sidebar({ width, onClose }: { width: number | string; onClose?: 
           <House className="size-4 text-muted-foreground" />
           <span className="flex-1">Home</span>
         </NavRow>
+        <DashboardNavRow />
         <NavRow href="/inbox" link={{ to: "/inbox" }}>
           <Inbox className="size-4 text-muted-foreground" />
           <span className="flex-1">Inbox</span>

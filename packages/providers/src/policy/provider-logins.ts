@@ -14,7 +14,7 @@ import { WILDCARD, wildcardPattern } from "./wildcard";
  * home. An agent that reads or copies one can take over the account, so reading, copying,
  * moving, archiving or searching one (or the folder that holds it) asks at every level, Full
  * included. Writing or deleting one, or anything in their folders, asks at every level too
- * (`outsideGuards`, Unrestricted included). Their settings (Codex's
+ * (`outsideGuards`). Their settings (Codex's
  * `config.toml`, Claude's `settings.json`, ...) stay readable.
  *
  * Names alone are in `./login-names` (what `isSecretPath` knows). Here the session's home and

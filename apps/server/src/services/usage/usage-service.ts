@@ -7,6 +7,7 @@ import {
   type RateLimitsResponse,
   type RateLimitWindow,
   type SessionUsage,
+  type UsageBudget,
   type UsageQuery,
   type UsageReport,
   UsageSettings,
@@ -18,6 +19,7 @@ import type { Db } from "../../db/client";
 import { automations, githubPrs, projects, sessions } from "../../db/schema";
 import { rateLimitWindows, usageLedger } from "../../db/schema-usage";
 import type { EventStore } from "../../events/store";
+import { hardenComputeUsd } from "../../harden/sandboxes/compute";
 import { writeJsonFile } from "../../json-file";
 import { loadUserJsonFile } from "../../user-json-file";
 import { badRequest } from "../errors";
@@ -76,6 +78,8 @@ export class UsageService {
       today: () => this.today(),
       now: () => this.now(),
       windows: () => this.rateLimitWindows(),
+      compute: (start, day, b) =>
+        this.computeSince(start, b) - this.computeSince(addDays(day, 1), b),
       ...(opts.alertDelayMs !== undefined ? { delayMs: opts.alertDelayMs } : {}),
       ...(opts.log ? { log: opts.log } : {}),
     });
@@ -232,8 +236,10 @@ export class UsageService {
     const rows = this.rows(day, this.today(), projectId);
     const counted = which?.([...new Set(rows.map((r) => r.sessionId))]);
     const t = totalsOf(counted ? rows.filter((r) => counted.has(r.sessionId)) : rows);
+    // CodeHarden: a session can have cost compute before it reported any tokens.
+    const sessionIds = which;
     return {
-      usd: t.costUsd,
+      usd: t.costUsd + hardenComputeUsd(this.opts.db, { fromDay: day, projectId, sessionIds }),
       tokens: t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens,
     };
   }
@@ -286,6 +292,11 @@ export class UsageService {
   }
 
   // ---------------------------------------------------------------- internals
+
+  /** What sandboxes cost a budget since `start` (CodeHarden). */
+  private computeSince(start: string, b: UsageBudget): number {
+    return hardenComputeUsd(this.opts.db, { fromDay: start, projectId: b.projectId });
+  }
 
   /** `read` at once, for a day or so. */
   private rows(from: string, to: string, projectId?: string): PricedRow[] {

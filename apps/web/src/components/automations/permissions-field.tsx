@@ -1,10 +1,7 @@
-import type { AutomationLevel } from "@codeden/contracts";
+import type { AutonomyLevel } from "@codeden/contracts";
 import { AlertTriangle } from "lucide-react";
 import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
 import { cn } from "@/lib/utils";
-
-/** Unrestricted is a person's choice for a session they start: automations never offer it. */
-const LEVELS = AUTONOMY_LEVELS.filter((l): l is AutomationLevel => l !== "unrestricted");
 
 /**
  * Permissions of the sessions an automation starts (§11.2), as the ladder Read-only ->
@@ -17,8 +14,8 @@ export function PermissionsField({
   disabled,
   readOnlySupported = true,
 }: {
-  value: AutomationLevel;
-  onChange: (v: AutomationLevel) => void;
+  value: AutonomyLevel;
+  onChange: (v: AutonomyLevel) => void;
   disabled?: boolean;
   readOnlySupported?: boolean;
 }) {
@@ -29,7 +26,7 @@ export function PermissionsField({
         className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4"
         data-testid="permissions-field"
       >
-        {LEVELS.map((level) => {
+        {AUTONOMY_LEVELS.map((level) => {
           const o = AUTONOMY[level];
           const unavailable = level === "read_only" && !readOnlySupported;
           const selected = level === value;

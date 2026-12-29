@@ -5,6 +5,9 @@ import { assessClaudeTool } from "../src/claude/tools";
 import { commandRisk, levelAllows, patchRisk, permissionsRisk } from "../src/codex/policy";
 import { OpenCodePolicy, type PermissionCall } from "../src/opencode/policy";
 import { classifyCommand, classifyRead, classifyWrite, type RiskContext } from "../src/policy/risk";
+import { askAboutCodedenHomeInThisFile } from "./support/harden-home-asks";
+
+askAboutCodedenHomeInThisFile();
 
 /**
  * CodeDen's own credentials live as plain files in its home (§15): the install token the

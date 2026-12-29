@@ -1,3 +1,4 @@
+import { BUNDLE_NAME, NAME_VERSION } from "../harden/one-pass-patterns";
 import { USER_APPS } from "../util/user-apps";
 import { type ProcessRow, pathIsInside, programPath } from "./rows";
 
@@ -60,13 +61,13 @@ const services = new Set(SERVICES);
 export function programName(row: ProcessRow): string {
   const path = (programPath(row) ?? "").replace(/ \(deleted\)$/, "");
   // On macOS only the bundle of an app may be known.
-  const bundle = /([^/]+\.app)\/Contents\/MacOS\/$/.exec(path)?.[1];
+  const bundle = BUNDLE_NAME.exec(path)?.[1];
   const file = bundle ?? path.split(/[\\/]/).pop() ?? "";
   return file.toLowerCase().replace(/\.(exe|app)$/, "");
 }
 
 /** `python3.12` is `python`. */
-const plain = (name: string) => name.replace(/-?[\d.]+$/, "");
+const plain = (name: string) => name.replace(NAME_VERSION, "");
 const isIn = (names: ReadonlySet<string>, row: ProcessRow) => {
   const name = programName(row);
   return names.has(name) || names.has(plain(name));

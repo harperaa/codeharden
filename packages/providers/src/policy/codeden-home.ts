@@ -3,6 +3,8 @@ import {
   CODEDEN_MCP_CONFIG_DIR,
   INVALID_COPY_SUFFIX,
 } from "@codeden/contracts";
+import { asTheFileSystemNames, readOnDiskOnly } from "../harden/file-system-names";
+import { comparedName } from "../harden/name-fold";
 import { PRIVATE_MCP_CONFIG_NAME, PRIVATE_MCP_FOLDER_PREFIX } from "../util/private-mcp-config";
 import type { RiskAssessment } from "./assessment";
 import {
@@ -131,7 +133,7 @@ function literalPrefix(abs: string, ctx: PathContext): number {
 
 /** `target` as an absolute path, the unknown variables it adds as wildcards. */
 export function resolvePattern(target: string, ctx: PathContext): string {
-  const abs = resolveAgainst(target, ctx);
+  const abs = comparedName(resolveAgainst(target, ctx), ctx);
   const literal = literalPrefix(abs, ctx);
   return abs.slice(0, literal) + abs.slice(literal).replace(PATH_VARIABLE, "*");
 }
@@ -156,6 +158,8 @@ export function agentPattern(abs: string, ctx: PathContext): RegExp | undefined 
  * relative paths resolve as in the shell. The home itself is always compared literally.
  */
 export function touchesCodedenCredentials(target: string, ctx: PathContext): boolean {
+  if (asTheFileSystemNames(target, ctx, touchesCodedenCredentials)) return true;
+  if (readOnDiskOnly(ctx)) return false;
   if (!ctx.codedenHome || !target.trim()) return false;
   const abs = resolvePattern(target, ctx);
   const guarded = guardedPaths(ctx);
@@ -228,6 +232,8 @@ function fixedFolder(abs: string, ctx: PathContext): string | undefined {
  * another session's worktree does. Resolved like `touchesCodedenCredentials`.
  */
 export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
+  if (asTheFileSystemNames(target, ctx, touchesCodedenHome)) return true;
+  if (readOnDiskOnly(ctx)) return false;
   const home = ctx.codedenHome;
   if (!home || !target.trim()) return false;
   const abs = resolvePattern(target, ctx);
@@ -247,8 +253,8 @@ export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
  * anything in that folder (logins, Codex's rules) or a folder holding it, or the user's home,
  * which holds them all (`always`); and a path only known when the command runs (below
  * `UNKNOWN_DIR`), which could be any of these. `cp -r x/. ~`, `rm -rf ~/.codex`, `tar -C ~ …`
- * or `echo x > ~/.codex/auth.json` change them, so the verdict asks at every level,
- * Unrestricted included, which a plain write outside the worktree doesn't.
+ * or `echo x > ~/.codex/auth.json` change them, so the verdict asks at every level, ranked above
+ * a plain write outside the worktree.
  */
 export function outsideGuards(target: string, ctx: PathContext): { codeden?: true; always?: true } {
   if (!target.trim()) return {};

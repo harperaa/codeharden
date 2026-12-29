@@ -5,6 +5,7 @@ export { executeCommand, type RunnerCore } from "./commands";
 export { requestShutdown, stopRunner } from "./control";
 export { CommandError } from "./errors";
 export * as checkpoints from "./git/checkpoints";
+export { hardenPreviewSeam, sweepHardenPreviews } from "./harden/preview";
 export { Journal } from "./journal";
 export { probeRunner, readLock } from "./lock";
 export {

@@ -1,4 +1,4 @@
-import type { RoleDefaults, Settings } from "@codeden/contracts";
+import { HARDEN_AUTOMATIC_REVIEWER, type RoleDefaults, type Settings } from "@codeden/contracts";
 import { AgentPicker } from "@/components/factory/agents-tuning";
 import { Button } from "@/components/ui/button";
 import {
@@ -48,7 +48,7 @@ const JOBS = [
     id: "reviewer",
     label: "Reviewers",
     help: "Check what a factory built before it goes in.",
-    auto: "Automatic: the agent that built it, in a fresh session",
+    auto: `Automatic: ${HARDEN_AUTOMATIC_REVIEWER}`,
     meanwhile: "the agent that built it reviews, in a fresh session",
   },
   {

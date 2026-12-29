@@ -1,4 +1,5 @@
 import type { FactoryTuning, ModelSpeed, ReasoningEffort } from "@codeden/contracts";
+import { hardenAutomaticReviewer } from "../../harden/automatic-reviewer";
 import {
   earliestUntil,
   isAbsent,
@@ -56,8 +57,9 @@ export interface ReviewerInput {
 }
 
 /**
- * The configured reviewer when it is available. `auto` is the agent that built the change, in a
- * session of its own: most people have one provider, and one is enough. When the wanted provider
+ * The configured reviewer when it is available. `auto` is another provider than the builder's
+ * while one can take work (CodeHarden, `harden/automatic-reviewer.ts`), else the agent that built
+ * the change, in a session of its own: one provider is enough. When the wanted provider
  * is unavailable, the `reviewerFallback` decides: the builder's provider and model, any available
  * provider, or waiting. It never moves on to whatever else happens to be installed by itself:
  * with the builder's out of action too, the review waits for either. With nothing available at
@@ -83,6 +85,11 @@ export function pickReviewer(input: ReviewerInput): ReviewerChoice | ReviewerWai
       note: null,
     };
   }
+  // CodeHarden: another provider than the builder's first, for a more independent review.
+  const other = hardenAutomaticReviewer(input, REVIEW_ORDER, isAbsent);
+  if (other && "on" in other)
+    return { wait: false, provider: other.on, model: null, effort: null, note: null };
+  if (other) return fallback(input, other.instead_of);
   // Nobody knows who built it: whoever is there reviews.
   const { provider = null, model } = author.provider
     ? author
