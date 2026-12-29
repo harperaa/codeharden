@@ -1,4 +1,4 @@
-import type { RoleDefaults } from "@codeden/contracts";
+import type { RoleDefaults, Settings, SetupCheck } from "@codeden/contracts";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { hardenSetupSuggestion } from "@/components/harden/setup-reviewer";
 import {
   type AgentJob,
   AgentRows,
+  choicesOf,
   forAll,
   type JobChoices,
 } from "@/components/settings/agent-defaults";
@@ -23,29 +24,40 @@ describe("first-run setup's suggestion", () => {
     expect(Object.keys(others).sort()).toEqual(["agent", "docs", "orchestrator", "pm", "scout"]);
   });
 
-  it("saves the reviewer on Automatic when the person only presses Continue", async () => {
+  it("with Claude Code and Codex signed in, only pressing Continue saves the reviewer on Automatic and the suggested agent for every other job", async () => {
     const client = createMockClient();
+    const status = await client.getSetupStatus();
+    const both = ["claude", "codex"];
+    const agents = [...both, "opencode", "cursor", "antigravity"];
+    const checks = status.checks.map((check): SetupCheck => {
+      if (both.includes(check.id))
+        return { ...check, installed: true, state: "ok", loggedIn: true, fix: null };
+      return agents.includes(check.id) ? { ...check, state: "missing", loggedIn: false } : check;
+    });
+    expect(checks.filter((c) => agents.includes(c.id) && c.loggedIn).map((c) => c.id)).toEqual(
+      both,
+    );
+    client.getSetupStatus = async () => ({ ...status, checks });
     const sdk = await client.getClaudeSdkStatus();
     client.getClaudeSdkStatus = async () => ({ ...sdk, state: "ready" });
     const save = vi.spyOn(client, "updateSettings");
     renderWithClient(<SetupPage />, client, { withRouter: true });
 
-    const next = await screen.findByRole("button", { name: /^Continue/ });
-    // The first step moves on once it knows Claude Code support is there.
-    await waitFor(() => {
-      fireEvent.click(next);
-      expect(screen.getByText(/for every job except reviews/)).toBeTruthy();
-    });
+    // One click a step: the first step is ready once the sign-ins are known.
+    fireEvent.click(await screen.findByRole("button", { name: /^Continue/ }));
+    await screen.findByText(/for every job except reviews/);
     expect(save).not.toHaveBeenCalled();
     // The suggestion is taken already, so the page doesn't offer it again.
     expect(screen.queryByRole("button", { name: /our suggestion/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
 
-    await waitFor(() => expect(save).toHaveBeenCalled());
-    const patch = save.mock.calls[0]?.[0];
-    expect(patch?.factory?.reviewer?.provider).toBe("auto");
-    for (const job of [patch?.providers?.agent, patch?.providers?.pm, patch?.factory?.docs])
-      expect(job?.provider).toBe("claude");
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const saved = choicesOf(await (save.mock.results[0]?.value as Promise<Settings>));
+    // A speed left open isn't saved.
+    expect(saved).toEqual({
+      ...forAll({ provider: "claude", model: "opus", effort: "high" }),
+      reviewer: { provider: "auto", model: null, effort: null },
+    });
   });
 });
 
