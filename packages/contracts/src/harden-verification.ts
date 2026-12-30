@@ -7,12 +7,18 @@ import { VerificationCause } from "./harden-verification-cause";
 import { VerificationProcessEvent } from "./harden-verification-process";
 import { VerificationProposal } from "./harden-verification-proposal";
 import { VerificationGlobalLesson, VerificationSharedDelivery } from "./harden-verification-shared";
+import {
+  VerificationHeadChecks,
+  VerificationNightly,
+  VerificationRelease,
+} from "./harden-verification-track";
 
 export * from "./harden-verification-audit";
 export * from "./harden-verification-cause";
 export * from "./harden-verification-process";
 export * from "./harden-verification-proposal";
 export * from "./harden-verification-shared";
+export * from "./harden-verification-track";
 
 /**
  * Verification records (`docs/codeharden-verification-design.md` §3.3, §4): append-only facts
@@ -652,6 +658,11 @@ export const VerificationRecord = z
     record("global_lesson.recorded", VerificationGlobalLesson),
     record("global_lesson.changed", VerificationGlobalLesson),
     record("shared_check.delivered", VerificationSharedDelivery),
+    // What GitHub reported on a head, a release and a nightly run: each as it now is, whole, and
+    // appended only when it changed (the newest one of a head, a tag or a run's attempt stands).
+    record("head_checks.recorded", VerificationHeadChecks),
+    record("release.recorded", VerificationRelease),
+    record("nightly.recorded", VerificationNightly),
   ])
   .superRefine((value, ctx) => {
     const payload = value.payload as { projectId?: unknown };

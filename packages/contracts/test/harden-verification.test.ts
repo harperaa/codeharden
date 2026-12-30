@@ -418,6 +418,7 @@ describe("verification records", () => {
     const off = { test: null, testRelated: null, confirmedAt: null };
     expect(roundTrip(VerificationModeView, view)).toEqual({
       ...view,
+      chosen: false,
       reviewByClass: {},
       localTests: off,
     });
@@ -450,6 +451,7 @@ describe("verification records", () => {
     const view = {
       projectId: "p1",
       mode: false,
+      chosen: true,
       active: false,
       blocked: null,
       record: null,
@@ -592,6 +594,8 @@ describe("verification settings and measures", () => {
     const settings = VerificationProjectSettings.parse({});
     expect(settings).toEqual({
       mode: false,
+      modeChosenAt: null,
+      modeNoticeAt: null,
       smallChangeLines: 50,
       localTests: { test: null, testRelated: null, confirmedAt: null },
       ciCauseNames: DEFAULT_VERIFICATION_CI_CAUSE_NAMES,
