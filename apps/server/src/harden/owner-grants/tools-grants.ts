@@ -15,7 +15,7 @@ const covers = z
   .array(OwnerGrantCover)
   .min(1)
   .describe(
-    "Only what the owner's request needs: merge (pull requests), release (release, publish), deploy, settings, approvals (approval cards, permission levels), protected_areas (changes to protected paths), budget (raising or resetting a budget: only when the owner spoke about money or budget)",
+    "Only what the owner's request needs, and their words must give each. An instruction to carry work through (finish, fix, merge, release it) gives merge (pull requests), release (release, publish), settings and approvals (approval cards, permission levels). Only words that name them give deploy, protected_areas (changes to protected paths, the vision), budget (raising or resetting one), trusted_authors and full_access (the Full level). A question or a request to read or explain gives nothing",
   );
 
 const shown = (g: OwnerGrant) => ({
@@ -42,7 +42,11 @@ export const recordOwnerGrant = defineTool({
   scope: "global",
   alwaysLoad: true,
   input: z.object({
-    quote: z.string().min(1).max(2000).describe("The owner's words from this message, verbatim"),
+    quote: z
+      .string()
+      .min(1)
+      .max(2000)
+      .describe("The owner's words from this message, verbatim: the ones that give the covers"),
     purpose: z.string().trim().min(1).max(300).describe("What you will see through, in one line"),
     covers,
     projectIds: z

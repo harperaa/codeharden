@@ -152,6 +152,12 @@ export const UserInput = z.object({
    * only a message that has it can be the owner's instruction (`harden-owner-grants.ts`).
    */
   fromThisComputer: z.boolean().optional(),
+  /**
+   * CodeHarden, set by the server together with `fromThisComputer`: when the user sent it, so a
+   * plain "yes" is read with the question they had in front of them. An edit in the queue takes
+   * it away.
+   */
+  sentAt: Timestamp.optional(),
 });
 export type UserInput = z.infer<typeof UserInput>;
 /** Input shape accepted before defaults are applied (`attachments` optional). */

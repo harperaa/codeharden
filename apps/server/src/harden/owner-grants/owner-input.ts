@@ -8,5 +8,5 @@ import { isRemoteRequest } from "../../security";
  * from the user calls it: a message without the mark is never the owner's instruction.
  */
 export function hardenOwnerInput(c: Context, input: UserInput): UserInput {
-  return { ...input, fromThisComputer: !isRemoteRequest(c) };
+  return { ...input, fromThisComputer: !isRemoteRequest(c), sentAt: new Date().toISOString() };
 }

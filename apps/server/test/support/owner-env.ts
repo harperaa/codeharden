@@ -46,6 +46,16 @@ export interface OwnerEnv {
   close: () => Promise<void>;
 }
 
+/** Words of the owner's that give merge, release, settings and approvals, and those for the rest. */
+const CARRY_IT = "See this through to the end for me please.";
+const NAMING: Partial<Record<OwnerGrantCover, string>> = {
+  deploy: "Deploy it.",
+  protected_areas: "You may change the protected files.",
+  budget: "Raise the budget.",
+  trusted_authors: "Add @ann to the trusted authors.",
+  full_access: "Give the worker Full access.",
+};
+
 const exec: Exec = async (command, args) => {
   const ok = (stdout: string) => ({
     code: 0,
@@ -169,9 +179,10 @@ export async function createOwnerEnv(): Promise<OwnerEnv> {
     ownerSays,
     wakes,
     granted: (id, covers, everything = false) => {
-      ownerSays(id, "See this through to the end for me please");
+      const text = [CARRY_IT, ...covers.flatMap((c) => NAMING[c] ?? [])].join(" ");
+      ownerSays(id, text);
       const grant = ownerGrants.create(caller(id), {
-        quote: "See this through to the end",
+        quote: text,
         purpose: "See it through",
         covers,
         projectIds: everything ? null : [projectId],

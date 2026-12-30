@@ -6,6 +6,7 @@ import type { UserInput } from "@codeden/contracts";
  * stays that way.
  */
 export function hardenEdited(input: UserInput, text: string): UserInput {
-  const edited = { ...input, text };
+  const { sentAt: _sentAt, ...rest } = input;
+  const edited = { ...rest, text };
   return input.fromThisComputer === undefined ? edited : { ...edited, fromThisComputer: false };
 }

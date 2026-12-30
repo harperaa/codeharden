@@ -18,6 +18,7 @@ import {
   sentLines,
   shownValue,
 } from "./docs";
+import type { Authority } from "./grants";
 import { informChange } from "./inform";
 import { targetOf } from "./targets";
 
@@ -166,7 +167,15 @@ export const ownerChange = defineTool({
         covers: [...new Set([...covers, ...more])],
       });
       const path = filled(control.path, ids);
-      const first = ownerGrants.authorize(ctx, need([]), input);
+      let first: Authority;
+      try {
+        first = ownerGrants.authorize(ctx, need([]), input);
+      } catch (error) {
+        // Refused already: say everything it takes, so that one question to the owner is enough.
+        const now = await currentValue(ctx, control, ids, false).catch(() => null);
+        if (now) ownerGrants.authorize(ctx, need(control.rule?.(change, now) ?? []), input);
+        throw error;
+      }
       const before = await currentValue(ctx, control, ids, first.thisComputer);
       const authority = ownerGrants.authorize(
         ctx,

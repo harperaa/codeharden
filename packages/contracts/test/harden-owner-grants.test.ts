@@ -52,8 +52,25 @@ describe("owner grants", () => {
     );
   });
 
-  it("keeps where a message was written with it", () => {
-    const input = { text: "go", attachments: [], fromThisComputer: true };
+  it("has trusted authors and Full access as covers of their own", () => {
+    const covers = ["trusted_authors", "full_access"];
+    const event = {
+      seq: 1,
+      ts: grant.createdAt,
+      sessionId: null,
+      type: "owner.grant.created",
+      payload: { grant: { ...grant, covers } },
+    };
+    expect(EventEnvelope.parse(JSON.parse(JSON.stringify(event)))).toEqual(event);
+  });
+
+  it("keeps where and when a message was written with it", () => {
+    const input = {
+      text: "go",
+      attachments: [],
+      fromThisComputer: true,
+      sentAt: "2026-12-30T10:00:00.000Z",
+    };
     expect(UserInput.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
   });
 });

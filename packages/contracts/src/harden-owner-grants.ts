@@ -15,8 +15,9 @@ import { UserRequestRef } from "./input";
  */
 
 /**
- * What a grant may cover. `budget` (raising or resetting a spending limit) is apart from
- * `settings`, so money is only ever covered when it was named.
+ * What a grant may cover. `budget` (raising or resetting a spending limit), `trusted_authors`,
+ * `full_access` (the Full permission level), `deploy` and `protected_areas` are apart from the
+ * rest, so each is only ever covered when the owner named it.
  */
 export const OwnerGrantCover = z.enum([
   "merge",
@@ -26,6 +27,8 @@ export const OwnerGrantCover = z.enum([
   "approvals",
   "protected_areas",
   "budget",
+  "trusted_authors",
+  "full_access",
 ]);
 export type OwnerGrantCover = z.infer<typeof OwnerGrantCover>;
 
@@ -38,6 +41,8 @@ export const OWNER_GRANT_COVER_LABELS: Readonly<Record<OwnerGrantCover, string>>
   approvals: "answering approvals and permission levels",
   protected_areas: "protected areas",
   budget: "raising a budget",
+  trusted_authors: "adding trusted authors",
+  full_access: "Full access",
 };
 
 /** How long a grant lasts when the manager names no time, and the most it can last. */

@@ -33,6 +33,7 @@ const SAID = "Merge the open pull requests and release it. Don't touch the billi
 beforeEach(() => {
   env = createFactoryEnv();
   now = Date.parse("2026-12-30T12:00:00.000Z");
+  running.clear();
   role("orc", "orchestrator");
   role("pm", "pm");
   role("worker", "agent");
@@ -94,11 +95,23 @@ function orchestrate(): OrchestrationService {
 let turns = 0;
 /** A message reaches a session and starts its turn, as `SessionService.sendNow` delivers one. */
 function startTurn(id: string, input: UserInput, from: QueueSender) {
+  endTurn(id);
   const decorated = decorate(env.repo.get(id), input, from);
-  turns += 1;
-  append(id, { type: "turn.started", threadId: "t", turnId: `u${turns}` });
+  beginTurn(id);
   decorated.delivered?.();
   return decorated;
+}
+const running = new Map<string, string>();
+/** A turn starts, with or without a message. */
+function beginTurn(id: string) {
+  turns += 1;
+  running.set(id, `u${turns}`);
+  append(id, { type: "turn.started", threadId: "t", turnId: `u${turns}` });
+}
+function endTurn(id: string) {
+  const turnId = running.get(id);
+  running.delete(id);
+  if (turnId) append(id, { type: "turn.completed", threadId: "t", turnId });
 }
 
 const words = (text: string, extra: Partial<UserInput> = {}): UserInput => ({
@@ -174,10 +187,67 @@ describe("recording a grant", () => {
   });
 
   it("keeps the whole sentence, so a left-out “don't” is still there to read", () => {
-    ownerSays("orc");
-    expect(record("orc", { quote: "touch the billing code" }).quote).toBe(
-      "Don't touch the billing code.",
+    ownerSays("orc", "Release it, but don't touch the billing code.");
+    expect(record("orc", { quote: "Release it, but", covers: ["release"] }).quote).toBe(
+      "Release it, but don't touch the billing code.",
     );
+  });
+
+  it("covers only what the words give, and says which words are missing", () => {
+    ownerSays("orc", "Please read issue #14 and tell me what you think of it. Finish the export.");
+    const all: OwnerGrantCover[] = ["merge", "release", "deploy", "settings", "approvals"];
+    expect(() => record("orc", { quote: "Please read issue #14", covers: all })).toThrow(
+      /don't ask for merging pull requests/,
+    );
+    expect(() => record("orc", { quote: "Finish the export", covers: all })).toThrow(
+      /don't ask for deploying \(words such as “deploy it”\)/,
+    );
+    expect(grants().live()).toEqual([]);
+    const rest = all.filter((c) => c !== "deploy");
+    expect(record("orc", { quote: "Finish the export", covers: rest }).covers).toEqual(rest);
+  });
+
+  it("takes a plain yes only for what the manager's question named", () => {
+    const asks = (text: string) => {
+      startTurn("orc", words("Automatic wake-up"), "codeden");
+      const item = { kind: "assistant_message", id: `m${turns}`, status: "completed", text };
+      append("orc", { type: "item.completed", threadId: "t", turnId: `u${turns}`, item });
+    };
+    const answers = (text: string, sentAt = new Date(Date.now() + 1000).toISOString()) =>
+      startTurn("orc", words(text, { fromThisComputer: true, sentAt }), "user");
+    asks("The checks passed. Shall I merge #12 and deploy it?");
+    answers("Yes");
+    const yes = { quote: "Yes", covers: ["merge", "deploy"] as OwnerGrantCover[] };
+    expect(record("orc", yes).quote).toBe("Yes (to: “Shall I merge #12 and deploy it?”)");
+    expect(() => record("orc", { ...yes, covers: ["budget"] })).toThrow(/raising a budget/);
+    // Sent before the question was there, it answers something else.
+    asks("Shall I merge #12 and deploy it?");
+    answers("Yes", "2020-01-01T00:00:00.000Z");
+    expect(() => record("orc", yes)).toThrow(/don't ask for/);
+  });
+
+  it("is refused once the turn the owner's message started has ended", () => {
+    ownerSays("orc");
+    endTurn("orc");
+    expect(() => record("orc")).toThrow(/has ended|No turn/);
+    // The agent's own CLI starts one, such as when a background command ends.
+    beginTurn("orc");
+    expect(() => record("orc")).toThrow(/this one began by itself/);
+    expect(() => may("orc", ["merge"], { instruction: SAID })).toThrow(/this one began by itself/);
+    // A grant recorded in time goes on.
+    ownerSays("orc");
+    record("orc");
+    endTurn("orc");
+    beginTurn("orc");
+    expect(may("orc", ["merge"]).grant).not.toBeNull();
+  });
+
+  it("keeps no token that stood in the owner's words", () => {
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    ownerSays("orc", `Release it with ${token} today`);
+    const { quote } = record("orc", { quote: "Release it with", covers: ["release"] });
+    expect(quote).toContain("Release it with");
+    expect(JSON.stringify(grants().live())).not.toContain(token);
   });
 
   it("is no worker's, and no other session's", () => {
@@ -331,6 +401,28 @@ describe("the end of a grant", () => {
     expect(() => may("orc", ["merge"])).toThrow(/no live grant/);
     expect(grants().find(id)).toMatchObject({ endedBy: "user" });
     expect(grants().end(id, "user")).toEqual([]);
+  });
+
+  it("takes the words of the running turn along, the holder's and the PM's it was passed to", () => {
+    ownerSays("orc");
+    const { id } = record("orc");
+    grants().pass(caller("orc"), { grantId: id, projectId: env.project.id });
+    ownerSays("pm");
+    grants().end(id, "user");
+    expect(() => record("orc")).toThrow(/The owner ended a grant during this turn/);
+    expect(() => record("pm")).toThrow(/The owner ended a grant during this turn/);
+    expect(() => may("orc", ["merge"], { instruction: SAID })).toThrow(/ended a grant/);
+    // Their next message counts again.
+    ownerSays("orc");
+    expect(record("orc").covers).toEqual(["merge", "release"]);
+  });
+
+  it("isn't undone by passing the grant on again", () => {
+    ownerSays("orc");
+    const { id } = record("orc");
+    const pass = () => grants().pass(caller("orc"), { grantId: id, projectId: env.project.id });
+    grants().end(pass().id, "user");
+    expect(pass).toThrow(/ended this grant for that project's PM/);
   });
 
   it("comes when the manager is done, and never for one it doesn't hold", () => {
