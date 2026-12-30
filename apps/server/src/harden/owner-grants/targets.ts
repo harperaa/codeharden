@@ -109,11 +109,13 @@ export function targetOf(
       return { projectId: named ? projectFor(services, named).id : null };
     case "automation": {
       const own = automationProject(services, needId(control, call.id));
-      const to = call.change.target;
-      const moves =
-        (to !== undefined && at(to, "projectId") !== own) || (named !== undefined && named !== own);
+      const { target: to } = call.change;
+      // Anything but exactly its own project is a move, which only a grant for all of them covers.
+      const stays =
+        (to === undefined || (at(to, "type") === "project" && at(to, "projectId") === own)) &&
+        (!("projectId" in call.change) || call.change.projectId === own);
       // One of every project is changed for all of them, whichever project was named.
-      return { projectId: moves ? null : own };
+      return { projectId: stays ? own : null };
     }
     case "automation_in_project": {
       const own = automationProject(services, needId(control, call.id));

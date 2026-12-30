@@ -97,8 +97,10 @@ describe("changing something for the owner", () => {
       [{ limits: { autoMerge: true } }, /merging pull requests/],
       [{ tuning: { requireCi: false } }, /merging pull requests/],
       [{ limits: { allowDeploys: true } }, /deploying/],
-      [{ limits: { trustedAuthors: ["stranger"] } }, /approvals/],
+      [{ limits: { trustedAuthors: ["stranger"] } }, /trusted authors/],
       [{ limits: { budgetScope: "project" }, tuning: { auditCommand: "true" } }, /approvals/],
+      // As it is saved: no review rounds are no reviews.
+      [{ tuning: { maxReviewRounds: 0 } }, /merging pull requests/],
     ];
     for (const [asked, why] of tries) {
       const res = await change("pm", "factory.settings", { change: asked });
@@ -111,6 +113,81 @@ describe("changing something for the owner", () => {
     const res = await change("pm", "factory.settings", { change: { limits: { autoMerge: true } } });
     expect(res.isError, res.text).toBe(false);
     expect(project().factoryLimits.autoMerge).toBe(true);
+  });
+
+  it("judges a value by what is saved, so a null counts as the default it brings back", async () => {
+    env.granted("pm", ["settings", "merge", "budget"]);
+    const set = (limits: Record<string, unknown>) =>
+      change("pm", "factory.settings", { change: { limits } });
+    const strict = await set({ mergePolicy: "strict", budgetScope: "project" });
+    expect(strict.isError, strict.text).toBe(false);
+    for (const g of env.s.orchestration.ownerGrants.live()) {
+      env.s.orchestration.ownerGrants.end(g.id, "manager");
+    }
+    env.granted("pm", ["settings"]);
+    expect((await set({ mergePolicy: null })).text).toMatch(/merging pull requests/);
+    expect((await set({ budgetScope: null })).text).toMatch(/raising a budget/);
+    expect(project().factoryLimits).toMatchObject({
+      mergePolicy: "strict",
+      budgetScope: "project",
+    });
+  });
+
+  it("needs merging to release a kill switch while auto-merge is on", async () => {
+    env.granted("pm", ["settings", "merge"]);
+    const auto = (on: boolean) =>
+      change("pm", "factory.settings", { change: { limits: { autoMerge: on } } });
+    await auto(true);
+    for (const g of env.s.orchestration.ownerGrants.live()) {
+      env.s.orchestration.ownerGrants.end(g.id, "manager");
+    }
+    env.granted("pm", ["settings"]);
+    const release = { change: { on: false } };
+    expect((await change("pm", "factory.kill_switch", release)).text).toMatch(/merging/);
+    expect((await change("pm", "factory.resume")).text).toMatch(/merging/);
+    const stop = await change("pm", "factory.kill_switch", { change: { on: true } });
+    expect(stop.isError, stop.text).toBe(false);
+    await auto(false);
+    const res = await change("pm", "factory.kill_switch", release);
+    expect(res.isError, res.text).toBe(false);
+    env.granted("orc", ["settings"], true);
+    const all = await change("orc", "factory.kill_switch_all", release);
+    expect(all.text).toMatch(/merging/);
+  });
+
+  it("never throws work away with `force`", async () => {
+    env.granted("orc", ["settings", "approvals"], true);
+    for (const [action, asked] of [
+      ["session.archive", { force: true }],
+      ["sandboxes.delete", { backend: "vercel", force: true }],
+    ] as const) {
+      const res = await change("orc", action, { id: "worker", change: asked });
+      expect(res.isError, action).toBe(true);
+      expect(res.text, action).toMatch(/only the owner does/);
+    }
+    expect(env.s.sessionRepo.get("worker").archivedAt).toBeNull();
+  });
+
+  it("takes only what the owner's words in this turn give", async () => {
+    const said = "Please read issue #14 and tell me what you think of it";
+    env.ownerSays("pm", said);
+    const claim = { instruction: said };
+    for (const [asked, words] of [
+      [{ limits: { autoMerge: true } }, /don't ask for.*merging/],
+      [{ limits: { trustedAuthors: ["stranger"] } }, /don't ask for.*trusted authors/],
+      [{ limits: { allowDeploys: true } }, /don't ask for.*deploying/],
+    ] as const) {
+      const res = await change("pm", "factory.settings", { change: asked, ...claim });
+      expect(res.isError, JSON.stringify(asked)).toBe(true);
+      expect(res.text).toMatch(words);
+    }
+    env.ownerSays("pm", "Finish it");
+    const more = { limits: { dailyBudget: { usd: 9999 } } };
+    const res = await change("pm", "factory.settings", {
+      change: more,
+      instruction: "Finish it",
+    });
+    expect(res.text).toMatch(/don't ask for raising a budget \(words such as “raise the budget”\)/);
   });
 
   it("keeps the app's own settings to the orchestrator, with a grant for everything", async () => {
@@ -176,7 +253,11 @@ describe("changing something for the owner", () => {
       /approvals and permission levels/,
     );
     env.granted("pm", ["settings", "approvals"]);
-    env.granted("orc", ["settings", "approvals"], true);
+    expect((await change("pm", "session.update", { id: "worker", ...up })).text).toMatch(
+      /Full access/,
+    );
+    env.granted("pm", ["settings", "approvals", "full_access"]);
+    env.granted("orc", ["settings", "approvals", "full_access"], true);
     for (const [who, id] of [
       ["pm", "pm"],
       ["pm", "orc"],
@@ -226,7 +307,7 @@ describe("automations and the inbox", () => {
     expect(get(id).enabled).toBe(false);
     expect(env.told()).toHaveLength(2);
     // Full access that is there already is new work at Full, too.
-    env.granted("pm", ["settings", "approvals"]);
+    env.granted("pm", ["settings", "approvals", "full_access"]);
     expect((await change("pm", "automation.enable", { id })).isError).toBe(false);
     env.s.orchestration.ownerGrants.live().forEach((g) => {
       env.s.orchestration.ownerGrants.end(g.id, "user");
@@ -253,6 +334,26 @@ describe("automations and the inbox", () => {
     });
     expect(res.text).toMatch(/only the orchestrator/);
     expect(get(shared).enabled).toBe(false);
+  });
+
+  it("counts every target but the PM's own project as a move", async () => {
+    const id = create();
+    env.granted("pm", ["settings"]);
+    const own = env.projectId;
+    for (const moved of [
+      { target: { type: "all_projects", projectId: own } },
+      { target: { type: "all_projects" } },
+      { target: { projectId: own } },
+      { target: null },
+      { projectId: null },
+    ]) {
+      const res = await change("pm", "automation.update", { id, change: moved });
+      expect(res.text, JSON.stringify(moved)).toMatch(/only the orchestrator/);
+    }
+    const stays = { name: "Notes", target: { type: "project", projectId: own } };
+    const res = await change("pm", "automation.update", { id, change: stays });
+    expect(res.isError, res.text).toBe(false);
+    expect(get(id).target).toEqual({ type: "project", projectId: own });
   });
 
   it("settles inbox items, but answers no card that way and hides no message to the owner", async () => {

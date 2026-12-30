@@ -16,7 +16,7 @@ import {
 } from "@codeden/contracts";
 import { z } from "zod";
 import type { Control } from "./control";
-import { factoryRule, projectRule, verificationRule } from "./control-rules";
+import { factoryRule, factoryStartsRule, projectRule, verificationRule } from "./control-rules";
 import type { Doc } from "./docs";
 
 const factoryRead = {
@@ -86,7 +86,8 @@ export const PROJECT_CONTROLS: readonly Control[] = [
     path: "/projects/:project/kill-switch",
     target: "project",
     body: KillSwitchRequest,
-    read: projectRead,
+    rule: factoryStartsRule,
+    read: factoryRead,
   },
   {
     name: "factory.resume",
@@ -94,6 +95,8 @@ export const PROJECT_CONTROLS: readonly Control[] = [
     method: "POST",
     path: "/projects/:project/factory/resume",
     target: "project",
+    rule: factoryStartsRule,
+    read: factoryRead,
   },
   {
     name: "factory.reset_budget",

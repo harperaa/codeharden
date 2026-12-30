@@ -15,7 +15,7 @@ import {
   WorkspaceAction,
 } from "@codeden/contracts";
 import type { Control } from "./control";
-import { settingsRule, usageRule } from "./control-rules";
+import { factoriesStartRule, notForcedRule, settingsRule, usageRule } from "./control-rules";
 import { at, type Doc, isDoc } from "./docs";
 
 const byKey = (rows: unknown, key: string): Doc =>
@@ -61,6 +61,7 @@ export const APP_CONTROLS: readonly Control[] = [
     path: "/factory/kill-switch",
     target: "app",
     body: KillSwitchRequest,
+    rule: factoriesStartRule,
   },
   {
     name: "den.stop",
@@ -76,6 +77,7 @@ export const APP_CONTROLS: readonly Control[] = [
     method: "POST",
     path: "/den/resume",
     target: "app",
+    rule: factoriesStartRule,
   },
   {
     name: "dashboard.settings",
@@ -113,11 +115,12 @@ export const APP_CONTROLS: readonly Control[] = [
   },
   {
     name: "sandboxes.delete",
-    what: "Delete one sandbox by its name (id). `force` loses work that isn't pushed.",
+    what: "Delete one sandbox by its name (id). One with work that isn't pushed is kept.",
     method: "POST",
     path: "/harden/sandboxes/sandboxes/:id/delete",
     target: "app",
     body: DeleteHardenSandbox,
+    rule: notForcedRule,
   },
   {
     name: "storage.action",

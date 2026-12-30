@@ -1,11 +1,16 @@
 import {
   AutonomyLevel,
   AutonomyMode,
+  FactoryLimits,
   isFactoryMode,
   type OwnerGrantCover,
+  reviewsEnabled,
+  Settings,
 } from "@codeden/contracts";
+import { z } from "zod";
 import { ToolError } from "../../mcp/define";
-import { at, type Doc, isDoc, same } from "./docs";
+import { deepMerge } from "../../settings-store";
+import { at, type Doc, isDoc, merged, same } from "./docs";
 
 /**
  * What a change needs beyond `settings`, read from the values as they are and as they would be
@@ -34,16 +39,21 @@ export function raisesLevel(was: unknown, wanted: unknown): boolean {
   return to > (was === null || was === undefined ? RANK.read_only : rank(was));
 }
 
-/** Every permission level set anywhere in `change`, checked against the one it replaces. */
-export const levels: Rule = (change, now) => (levelRaised(change, now) ? ["approvals"] : []);
+/** What setting a level needs: `approvals` when it goes up, and its own cover for Full. */
+function levelCovers(was: unknown, wanted: unknown): OwnerGrantCover[] {
+  if (!raisesLevel(was, wanted)) return [];
+  // No level follows a default that may be Full.
+  return wanted === "full" || wanted === null ? ["approvals", "full_access"] : ["approvals"];
+}
 
-function levelRaised(change: Doc, now: unknown): boolean {
-  let raised = false;
-  for (const [key, value] of Object.entries(change)) {
-    if (isDoc(value)) raised = levelRaised(value, at(now, key)) || raised;
-    else if (key === "autonomy") raised = raisesLevel(at(now, key), value) || raised;
-  }
-  return raised;
+/** Every permission level set anywhere in `change`, checked against the one it replaces. */
+export const levels: Rule = (change, now) => [...new Set(levelsIn(change, now))];
+
+function levelsIn(change: Doc, now: unknown): OwnerGrantCover[] {
+  return Object.entries(change).flatMap(([key, value]) => {
+    if (isDoc(value)) return levelsIn(value, at(now, key));
+    return key === "autonomy" ? levelCovers(at(now, key), value) : [];
+  });
 }
 
 /** Whether a number that bounds something goes up; none (null, unset or `none`) is no bound. */
@@ -63,34 +73,40 @@ const ON_THIS_COMPUTER = [
 /** `PATCH /settings`. */
 export const settingsRule: Rule = (change, now) => {
   const out: OwnerGrantCover[] = [];
-  const wants = (...path: string[]) => at(change, ...path);
-  if (wants("worktrees", "boxDeviceLogin") === true) {
+  const level = at(change, "autonomy", "default");
+  if (level !== undefined) rank(level);
+  // As the route saves it: a null takes a value away and brings its default back.
+  const saved = settingsAs(deepMerge(now, change));
+  const before = settingsAs(now);
+  const pair = (...path: string[]) => [at(before, ...path), at(saved, ...path)] as const;
+  const becomes = (value: unknown, ...path: string[]) => {
+    const [was, is] = pair(...path);
+    return is === value && was !== value;
+  };
+  if (becomes(true, "worktrees", "boxDeviceLogin")) {
     throw new ToolError("Sign-ins of agents are switched on by a person only.");
   }
-  if (raisesLevel(at(now, "autonomy", "default"), wants("autonomy", "default"))) {
-    out.push("approvals");
-  }
+  out.push(...levelCovers(...pair("autonomy", "default")));
   // Running where a person's files and sign-ins are, or by a repository's own agent config.
   const looser =
-    ON_THIS_COMPUTER.some((k) => wants("harden", k) === true) ||
-    (wants("worktrees", "remoteOnly") === "off" && at(now, "worktrees", "remoteOnly") !== "off");
+    ON_THIS_COMPUTER.some((k) => becomes(true, "harden", k)) ||
+    becomes("off", "worktrees", "remoteOnly");
   if (looser) out.push("approvals");
-  const spends = ["monthlyUsd", "hourlyUsd"].some((k) => {
-    const wanted = wants("worktrees", k);
-    // Zero is no limit.
-    return wanted !== undefined && raisesLimit(at(now, "worktrees", k), wanted, 0);
-  });
-  const more = ["maxRunners", "poolSize"].some((k) => {
-    const wanted = wants("worktrees", k);
-    return wanted !== undefined && raisesLimit(at(now, "worktrees", k), wanted);
-  });
-  const images = wants("imageGeneration", "dailyCap");
+  // Zero is no limit.
+  const spends = ["monthlyUsd", "hourlyUsd"].some((k) => raisesLimit(...pair("worktrees", k), 0));
+  const more = ["maxRunners", "poolSize"].some((k) => raisesLimit(...pair("worktrees", k)));
   const moreImages =
-    (images !== undefined && raisesLimit(at(now, "imageGeneration", "dailyCap"), images)) ||
-    wants("imageGeneration", "projects") !== undefined;
+    raisesLimit(...pair("imageGeneration", "dailyCap")) ||
+    !same(...pair("imageGeneration", "projects"));
   if (spends || more || moreImages) out.push("budget");
   return out;
 };
+
+function settingsAs(value: unknown): Doc {
+  const parsed = Settings.safeParse(value);
+  if (parsed.success) return parsed.data as unknown as Doc;
+  throw new ToolError(`Those settings aren't valid: ${z.prettifyError(parsed.error)}`);
+}
 
 /** `PUT /usage/settings`: what counts as spent, and the budgets. */
 export const usageRule: Rule = (change, now) =>
@@ -110,8 +126,8 @@ export const sessionRule: Rule = (change, now) => [
 ];
 
 /**
- * An automation switched on runs at the permission level it names. Full access needs
- * `approvals`; `levels` covers a level that is raised.
+ * An automation switched on runs at the permission level it names. Full needs the cover of that
+ * name; `levels` covers a level that is raised.
  */
 export const automationOnRule: Rule = (change, now) => {
   const names = [change.action, now.action].map((a) => [
@@ -119,7 +135,7 @@ export const automationOnRule: Rule = (change, now) => {
     at(a, "policy", "autonomy"),
   ]);
   const wanted = names.flat().filter((l) => l !== undefined && l !== null);
-  return wanted.some((l) => rank(l) >= RANK.full) ? ["approvals"] : [];
+  return wanted.some((l) => rank(l) >= RANK.full) ? ["approvals", "full_access"] : [];
 };
 
 /** A changed automation: a raised level, and Full access for one that stays on with new work. */
@@ -132,13 +148,36 @@ export const automationEditRule: Rule = (change, now) => [
 
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
-/** `PUT /projects/:id/autonomy`: `change` is only what was asked for, `now` the status's. */
+/** A factory's limits as they are saved: what is left out or taken away is the default. */
+function limitsAs(value: unknown): Doc {
+  const saved = FactoryLimits.safeParse(value ?? {});
+  if (saved.success) return saved.data;
+  throw new ToolError(`Those limits aren't valid: ${z.prettifyError(saved.error)}`);
+}
+
+/**
+ * `PUT /projects/:id/autonomy`: `change` is only what was asked for, `now` the status's. Judged
+ * by the limits and the tuning as the route saves them, so a null that brings a default back
+ * counts as that default.
+ */
 export const factoryRule: Rule = (change, now) => {
   const out: OwnerGrantCover[] = [];
-  const limit = (...path: string[]) => at(change, "limits", ...path);
-  const was = (...path: string[]) => at(now, "limits", ...path);
-  const tuning = (key: string) => at(change, "tuning", key);
-  const wasTuning = (key: string) => at(now, "tuning", key);
+  const nowLimits = limitsAs(now.limits);
+  const saved = isDoc(change.limits)
+    ? limitsAs(merged(isDoc(now.limits) ? now.limits : {}, change.limits, true))
+    : nowLimits;
+  const nowTuning = isDoc(now.tuning) ? now.tuning : {};
+  const savedTuning = { ...nowTuning, ...(isDoc(change.tuning) ? change.tuning : {}) };
+  const limit = (...path: string[]) => at(saved, ...path);
+  const was = (...path: string[]) => at(nowLimits, ...path);
+  const tuning = (key: string) => at(savedTuning, key);
+  const wasTuning = (key: string) => at(nowTuning, key);
+  // Reviews are off with the switch off and with 0 review rounds; what can't be told is on.
+  const reviewed = (t: Doc) =>
+    reviewsEnabled({
+      reviews: t.reviews !== false,
+      maxReviewRounds: typeof t.maxReviewRounds === "number" ? t.maxReviewRounds : 1,
+    });
   // Read as the route reads it, which still takes a mode's name from before.
   const running = (mode: unknown) => {
     const known = AutonomyMode.safeParse(mode);
@@ -146,46 +185,58 @@ export const factoryRule: Rule = (change, now) => {
   };
   const starts = running(change.mode) && !running(now.mode);
 
-  const autoMerge = limit("autoMerge") ?? was("autoMerge");
   const merges =
     // Auto-merge only counts in a factory mode, so starting one with it kept on switches it on.
-    (autoMerge === true && (was("autoMerge") !== true || starts)) ||
-    (limit("maxMergesPerDay") !== undefined &&
-      raisesLimit(was("maxMergesPerDay"), limit("maxMergesPerDay"))) ||
+    (limit("autoMerge") === true && (was("autoMerge") !== true || starts)) ||
+    raisesLimit(was("maxMergesPerDay"), limit("maxMergesPerDay")) ||
     (limit("mergePolicy") === "fast" && was("mergePolicy") !== "fast") ||
     (tuning("requireCi") === false && wasTuning("requireCi") !== false) ||
-    (tuning("reviews") === false && wasTuning("reviews") !== false) ||
-    ["maxChangedLines", "maxChangedFiles"].some(
-      (k) => tuning(k) !== undefined && raisesLimit(wasTuning(k), tuning(k)),
-    );
+    (reviewed(nowTuning) && !reviewed(savedTuning)) ||
+    ["maxChangedLines", "maxChangedFiles"].some((k) => raisesLimit(wasTuning(k), tuning(k)));
   if (merges) out.push("merge");
   if (limit("allowDeploys") === true && was("allowDeploys") !== true) out.push("deploy");
 
-  const paths = limit("protectedPaths");
-  if (paths !== undefined && list(was("protectedPaths")).some((p) => !list(paths).includes(p))) {
-    out.push("protected_areas");
-  }
+  const paths = list(limit("protectedPaths"));
+  if (list(was("protectedPaths")).some((p) => !paths.includes(p))) out.push("protected_areas");
 
   const budgets = ["dailyBudget", "itemBudget"].some((budget) =>
-    ["usd", "tokens"].some((unit) => {
-      const wanted = limit(budget, unit);
-      if (wanted === undefined) return false;
-      // The first budget of a factory that starts is money too.
-      return raisesLimit(was(budget, unit), wanted) || (starts && budget === "dailyBudget");
-    }),
+    ["usd", "tokens"].some(
+      (unit) =>
+        raisesLimit(was(budget, unit), limit(budget, unit)) ||
+        // The first budget of a factory that starts, or may start later with it, is money too.
+        (budget === "dailyBudget" &&
+          limit(budget, unit) !== undefined &&
+          ((starts && at(change, "limits", budget, unit) !== undefined) ||
+            (!running(now.mode) && was(budget, unit) === undefined))),
+    ),
   );
   const scope = limit("budgetScope") === "factory" && was("budgetScope") === "project";
   if (budgets || scope) out.push("budget");
 
-  const authors = list(limit("trustedAuthors")).some(
-    (a) => !list(was("trustedAuthors")).includes(a),
-  );
+  const known = list(was("trustedAuthors"));
+  if (list(limit("trustedAuthors")).some((a) => !known.includes(a))) out.push("trusted_authors");
   const specs = tuning("specApproval") === false && wasTuning("specApproval") === true;
-  const audit =
-    tuning("auditCommand") !== undefined &&
-    !same(tuning("auditCommand"), wasTuning("auditCommand"));
-  if (authors || specs || audit) out.push("approvals");
+  const audit = !same(tuning("auditCommand") ?? null, wasTuning("auditCommand") ?? null);
+  if (specs || audit) out.push("approvals");
   return out;
+};
+
+/**
+ * A factory's kill switch released, or a paused one resumed, starts it again: with auto-merge on
+ * that lets it merge.
+ */
+export const factoryStartsRule: Rule = (change, now) =>
+  change.on === true || at(now, "limits", "autoMerge") === false ? [] : ["merge"];
+
+/** Every factory started again: some of them may merge by themselves. */
+export const factoriesStartRule: Rule = (change) => (change.on === true ? [] : ["merge"]);
+
+/** Uncommitted or unpushed work is thrown away by a person only, whatever the grant. */
+export const notForcedRule: Rule = (change) => {
+  if (change.force === undefined || change.force === false) return [];
+  throw new ToolError(
+    "`force` throws away work that isn't committed or pushed, which only the owner does. Nothing was changed: save the work first, then leave `force` out.",
+  );
 };
 
 /** Items whose "resolved" decides nothing. */

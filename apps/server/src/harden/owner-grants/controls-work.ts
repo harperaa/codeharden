@@ -7,7 +7,7 @@ import {
 } from "@codeden/contracts";
 import { z } from "zod";
 import type { Control } from "./control";
-import { inboxRule, sessionRule } from "./control-rules";
+import { inboxRule, notForcedRule, sessionRule } from "./control-rules";
 import { isDoc } from "./docs";
 
 /** Open sessions, inbox items and work conflicts. */
@@ -45,11 +45,12 @@ export const WORK_CONTROLS: readonly Control[] = [
   },
   {
     name: "session.archive",
-    what: "Archive an agent session (id). `force` loses uncommitted work.",
+    what: "Archive an agent session (id). A worktree with uncommitted work is kept.",
     method: "POST",
     path: "/sessions/:id/archive",
     target: "session",
-    body: z.object({ force: z.boolean().optional() }),
+    body: z.object({ force: z.literal(false).optional() }),
+    rule: notForcedRule,
   },
   {
     name: "session.unarchive",
