@@ -1,16 +1,16 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ItemOf, Project, UserQuestion } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { questionOf } from "../src/harden/dashboard/questions";
-import { HARDEN_SAVE_VISION } from "../src/harden/vision-ask";
 import { SetupVision, visionVersion } from "../src/services/factory/setup-vision";
 import type { AskOutcome } from "../src/services/sessions/questions";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 
 /**
- * Every change an agent makes to the vision waits for the person's yes to exactly that text
- * (`src/harden/vision-ask.ts`), over the real factory service and a scripted GitHub. The project
+ * An agent's change to the vision is saved without a question, except one that takes away or
+ * narrows a protected area: that waits for the person's yes to exactly that text
+ * (`src/harden/vision-ask.ts`). Over the real factory service and a scripted GitHub. The project
  * is on GitHub, so a save would also push.
  */
 const TURN = { sessionId: "s", threadId: "t", turnId: "u" };
@@ -34,6 +34,8 @@ const pending = (): AskOutcome => ({ status: "pending", requestId: "r1" });
 const says =
   (answer: string, by: "user" | "pm" = "user") =>
   (): AskOutcome => ({ status: "answered", answers: { q1: [answer] }, text: answer, by });
+/** The card's own yes, whatever it is called there. */
+const saysYes = (question: Omit<UserQuestion, "id">) => says(question.options[0]?.label ?? "")();
 
 beforeEach(() => {
   env = createFactoryEnv();
@@ -62,7 +64,11 @@ beforeEach(() => {
 afterEach(() => env.close());
 
 const onDisk = () => readFileSync(file, "utf8");
-const edited = () => before.replace("## Goals\n", "## Goals\n- Share a list by link\n");
+const withGoal = (text: string) => text.replace("## Goals\n", "## Goals\n- Share a list by link\n");
+/** A change that protects as much as before. */
+const edited = () => withGoal(before);
+/** The text without its protected area, which is what asks. */
+const less = (text: string) => text.replace(/- payments\r?\n/, "");
 const change = (contents: string) =>
   vision.change(env.project.id, { contents, basedOn: visionVersion(before) }, TURN);
 const nothingHappened = () => {
@@ -71,18 +77,35 @@ const nothingHappened = () => {
 };
 
 describe("an agent's change to the vision", () => {
-  it("waits for the person's yes, on a card with the changed lines, then saves and pushes", async () => {
-    outcome = says(HARDEN_SAVE_VISION);
+  it("is saved and pushed without a question when it protects as much as before", async () => {
     expect(await change(edited())).toMatchObject({ status: "written", unprotected: [] });
-    expect(asked).toHaveLength(1);
-    expect(asked[0]?.hardenDiff).toContain("\n+- Share a list by link\n");
-    expect(asked[0]?.question).toContain("1 line added and 0 lines removed");
-    expect(asked[0]?.question).toContain("pull request on GitHub");
     expect(onDisk()).toBe(edited());
+    expect(env.gh.visionCommits).toHaveLength(1);
+    // One more protected area protects more.
+    const more = edited().replace("- payments\n", "- payments\n- sign-in\n");
+    const basedOn = visionVersion(edited());
+    expect(await vision.change(env.project.id, { contents: more, basedOn }, TURN)).toMatchObject({
+      status: "written",
+    });
+    expect(onDisk()).toBe(more);
+    expect(asked).toEqual([]);
+  });
+
+  it("that protects less waits for the person's yes, on a card with every changed line", async () => {
+    outcome = saysYes;
+    expect(await change(less(edited()))).toMatchObject({ status: "written" });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.question).toContain("take the protection off");
+    expect(asked[0]?.options[0]?.label).toContain("Stop protecting");
+    expect(asked[0]?.hardenDiff).toContain("\n+- Share a list by link\n");
+    expect(asked[0]?.hardenDiff).toContain("\n-- payments");
+    expect(asked[0]?.question).toContain("1 line added and 1 line removed");
+    expect(asked[0]?.question).toContain("pull request on GitHub");
+    expect(onDisk()).toBe(less(edited()));
     expect(env.gh.visionCommits).toHaveLength(1);
   });
 
-  it("asks the same in every autonomy mode", async () => {
+  it("that protects less asks the same in every autonomy mode", async () => {
     for (const autonomyMode of [
       "manual",
       "assisted",
@@ -90,7 +113,7 @@ describe("an agent's change to the vision", () => {
       "dark_factory",
     ] as const) {
       project = env.updateProject({ autonomyMode });
-      expect(await change(edited()), autonomyMode).toEqual({ status: "pending" });
+      expect(await change(less(before)), autonomyMode).toEqual({ status: "pending" });
       nothingHappened();
       // Another question for the next mode, not the one that is open.
       item = undefined;
@@ -99,22 +122,22 @@ describe("an agent's change to the vision", () => {
   });
 
   it("changes nothing on a no, words of their own, a dismissal, no answer or another agent's yes", async () => {
-    const answers: [string, () => AskOutcome, string][] = [
-      ["no", says("Don't save it"), "declined"],
+    const answers: [string, typeof outcome, string][] = [
+      ["no", says("Keep it protected"), "declined"],
       ["own words", says("yes, but shorter"), "declined"],
       ["dismissed", () => ({ status: "dismissed" }), "declined"],
-      ["a project manager", says(HARDEN_SAVE_VISION, "pm"), "declined"],
+      ["a project manager", (q) => says(q.options[0]?.label ?? "", "pm")(), "declined"],
       ["no answer", pending, "pending"],
     ];
     for (const [what, comes, status] of answers) {
       outcome = comes;
-      expect(await change(edited()), what).toMatchObject({ status });
+      expect(await change(less(before)), what).toMatchObject({ status });
       nothingHappened();
     }
   });
 
   it("holds a late yes to the text it was given for", async () => {
-    await change(edited());
+    await change(less(edited()));
     const [question] = asked;
     if (!question) throw new Error("nothing asked");
     item = {
@@ -123,43 +146,33 @@ describe("an agent's change to the vision", () => {
       status: "completed",
       requestId: "r1",
       questions: [{ ...question, id: "q1" }],
-      answers: { q1: [HARDEN_SAVE_VISION] },
+      answers: { q1: [question.options[0]?.label ?? ""] },
       decidedBy: "user",
     };
-    expect(await change(`${edited()}\nOne more line.\n`)).toEqual({ status: "pending" });
+    expect(await change(`${less(edited())}\nOne more line.\n`)).toEqual({ status: "pending" });
     nothingHappened();
     expect(asked).toHaveLength(2);
-    expect(await change(edited())).toMatchObject({ status: "written" });
-    expect(onDisk()).toBe(edited());
+    expect(await change(less(edited()))).toMatchObject({ status: "written" });
+    expect(onDisk()).toBe(less(edited()));
   });
 
   it("saves nothing when the person edited the vision while they were asked", async () => {
     const theirs = `${before}\nMine.\n`;
-    outcome = () => {
+    outcome = (question) => {
       writeFileSync(file, theirs);
-      return says(HARDEN_SAVE_VISION)();
+      return saysYes(question);
     };
-    await expect(change(edited())).rejects.toMatchObject({ code: "vision_changed" });
+    await expect(change(less(before))).rejects.toMatchObject({ code: "vision_changed" });
     expect(onDisk()).toBe(theirs);
     expect(env.gh.visionCommits).toEqual([]);
   });
 
-  it("keeps the question about protected areas, with the changed lines on its card", async () => {
-    const less = before.replace("- payments\n", "");
-    outcome = (question) => says(question.options[0]?.label ?? "")();
-    expect(await change(less)).toMatchObject({ status: "written" });
-    expect(asked).toHaveLength(1);
-    expect(asked[0]?.question).toContain("take the protection off");
-    expect(asked[0]?.options[0]?.label).toContain("Stop protecting");
-    expect(asked[0]?.hardenDiff).toContain("\n-- payments");
-  });
-
   it("shows what can't be seen, and refuses a change too large to show", async () => {
-    await change(before.replace("## Goals\n", "## Goals\n- Share\u202E a\u200B list\n"));
+    await change(less(before).replace("## Goals\n", "## Goals\n- Share\u202E a\u200B list\n"));
     expect(asked[0]?.hardenDiff).toContain("+- Share[U+202E] a[U+200B] list");
-    const long = `${before}\n${"A long line of text. ".repeat(3000)}\n`;
+    const long = `${less(before)}\n${"A long line of text. ".repeat(3000)}\n`;
     await expect(change(long)).rejects.toMatchObject({ code: "vision_too_large" });
-    const many = `${before}\n${Array.from({ length: 5000 }, (_, i) => `${i}`).join("\n")}\n`;
+    const many = `${less(before)}\n${Array.from({ length: 5000 }, (_, i) => `${i}`).join("\n")}\n`;
     await expect(change(many)).rejects.toMatchObject({ code: "vision_too_large" });
     expect(asked).toHaveLength(1);
     nothingHappened();
@@ -172,15 +185,16 @@ describe("an agent's change to the vision", () => {
     const second = lf.indexOf("\n") + 1;
     const mixed = crlf(lf.slice(0, second)) + lf.slice(second);
     const added = "A newline is added at the end of the file.";
+    const cut = less(lf);
     const cases: [string, string, string[]][] = [
-      [lf, crlf(lf), ["No line of its text changes.", "change from LF to CRLF."]],
-      [crlf(lf), lf, ["No line of its text changes.", "change from CRLF to LF."]],
-      [lf, mixed, ["change from LF to mixed CRLF and LF."]],
-      [mixed, lf.replace(/\n$/, "\r\n"), ["Some of its line endings (mixed CRLF and LF) change."]],
-      [lf.trimEnd(), lf, ["No line of its text changes.", added]],
-      [lf.trimEnd(), lf.trimEnd(), [added]],
-      [crlf(lf), crlf(lf).trimEnd(), ["change from CRLF to mixed CRLF and LF."]],
-      [lf, crlf(edited()), ["1 line added", "change from LF to CRLF."]],
+      [lf, crlf(cut), ["1 line removed", "change from LF to CRLF."]],
+      [crlf(lf), cut, ["1 line removed", "change from CRLF to LF."]],
+      [lf, less(mixed), ["change from LF to mixed CRLF and LF."]],
+      [mixed, cut.replace(/\n$/, "\r\n"), ["Some of its line endings (mixed CRLF and LF) change."]],
+      [lf.trimEnd(), cut, ["1 line removed", added]],
+      [lf.trimEnd(), cut.trimEnd(), [added]],
+      [crlf(lf), crlf(cut).trimEnd(), ["change from CRLF to mixed CRLF and LF."]],
+      [lf, crlf(less(edited())), ["1 line added", "change from LF to CRLF."]],
     ];
     const original = before;
     for (const [was, contents, says] of cases) {
@@ -195,46 +209,33 @@ describe("an agent's change to the vision", () => {
     before = original;
     writeFileSync(file, original);
     asked = [];
-    await change(edited().trimEnd());
+    await change(less(edited()).trimEnd());
     expect(asked[0]?.question).not.toMatch(/line endings|newline/);
   });
 
   it("says that the pull request has the whole file, only where there is one", async () => {
-    await change(edited());
+    await change(less(edited()));
     expect(asked[0]?.question).toContain("The pull request contains the whole file");
     project = env.updateProject({ kind: "local", github: null } as never);
     asked = [];
-    await change(`${edited()}\nMore.\n`);
+    await change(`${less(edited())}\nMore.\n`);
     expect(asked[0]?.question).not.toContain("pull request");
   });
 
-  it("asks about a first vision too, with all of it on the card", async () => {
-    // The scripted question compares with the file, so this one has its own.
+  it("saves a first vision without a question", async () => {
     rmSync(file);
-    const first = new SetupVision({
-      projects,
-      factory: env.factory,
-      questions: {
-        ask: async (_session, _turn, question) => {
-          asked.push(question);
-          return pending();
-        },
-      },
-      question: () => undefined,
-    });
     const contents = "# Vision\n\n## Goals\n- Add and tick off tasks\n";
-    expect(await first.change(env.project.id, { contents }, TURN)).toEqual({ status: "pending" });
-    expect(asked[0]?.hardenDiff).toBe(
-      "@@ -1,0 +1,4 @@\n+# Vision\n+\n+## Goals\n+- Add and tick off tasks",
-    );
-    expect(existsSync(file)).toBe(false);
-    expect(env.gh.visionCommits).toEqual([]);
+    expect(await vision.change(env.project.id, { contents }, TURN)).toMatchObject({
+      status: "written",
+      replaced: false,
+    });
+    expect(onDisk()).toBe(contents);
+    expect(asked).toEqual([]);
   });
 });
 
 describe("text that looks like a secret", () => {
   it("is refused before anyone is asked in a GitHub project, without repeating it", async () => {
-    outcome = says(HARDEN_SAVE_VISION);
     const url = "https://ada:hunter2hunter2@example.com/x";
     for (const secret of [TOKEN, url, "API_KEY=Zx81Zx81Zx81"]) {
       const text = `${before}\n${secret}\n`;
@@ -248,11 +249,10 @@ describe("text that looks like a secret", () => {
     nothingHappened();
   });
 
-  it("stays the ask's to decide where nothing is pushed", async () => {
+  it("is saved where nothing is pushed", async () => {
     project = env.updateProject({ kind: "local", github: null } as never);
-    outcome = says(HARDEN_SAVE_VISION);
     expect(await change(`${before}\n${TOKEN}\n`)).toMatchObject({ status: "written" });
-    expect(asked).toHaveLength(1);
+    expect(asked).toEqual([]);
     expect(env.gh.visionCommits).toEqual([]);
   });
 });
@@ -275,7 +275,7 @@ describe("the Dashboard", () => {
     const question = {
       id: "q1",
       question: "Save this?",
-      options: [{ label: HARDEN_SAVE_VISION }, { label: "Don't save it" }],
+      options: [{ label: "Save it" }, { label: "Don't save it" }],
       multiSelect: false,
       allowFreeText: true,
     };
