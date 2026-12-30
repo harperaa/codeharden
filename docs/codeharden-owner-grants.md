@@ -68,6 +68,19 @@ Every change needs **settings**. A change that lets work merge, spend or act mor
 | The Full level; an automation switched on that runs at Full | approvals and Full access |
 | An automation for every project | a grant for every project (the orchestrator's) |
 
+### Factory changes that show a card
+
+CodeHarden shows you a card, with exactly what will be on, before a manager lets a factory do more by itself or goes on without CI. The card is left out only when your own words, in that turn or in a live grant, name the change:
+
+| Change | Words that name it |
+|---|---|
+| A higher mode | "Turn on the software factory", "make it a dark factory", "switch it to assisted" |
+| Auto-merge on | "Turn on auto-merge" |
+| A higher daily budget | The amount: "raise the budget to $50". More than that shows the card |
+| **Require CI** off | "Turn Require CI off" |
+
+"Finish it" names none of these. "If a factory setting needs changing, change it" names auto-merge and **Require CI**, but not a mode or an amount. The change is then made at once and you get a message. `owner_change` follows the same rule, and leaves the mode to `set_autonomy_mode`.
+
 `list_owner_controls` gives the managers the whole list with each action's fields, and what stays with you and why.
 
 ## What it tells you
@@ -107,6 +120,7 @@ These are refusals. They don't turn into a question to you:
 | Which messages are the owner's, and from which computer | `owner-input.ts`, called by the three routes a person's message comes through |
 | What can be changed, and what is left out and why | `controls-*.ts`, `controls-excluded.ts` |
 | What a change needs on top | `control-rules.ts`; for cards `card-rules.ts` |
+| Factory changes that show a card unless they are named | `named-changes.ts`; `factory-asks.ts` for `set_autonomy_mode` and `choose_missing_ci` |
 | The CI gate of a merge | `merge-ci.ts`, over `apps/server/src/harden/ci-checks.ts` |
 | The tools | `tools-*.ts`, for the roles `orchestrator` and `pm` only |
 | What the managers are told | `prompt.ts` |

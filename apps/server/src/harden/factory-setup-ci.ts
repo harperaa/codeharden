@@ -109,20 +109,33 @@ export class HardenSetupCi {
     return (await this.isMissing(projectId)) ? { ci: HARDEN_MISSING_CI_NOTICE } : {};
   }
 
+  private async assertMissing(projectId: string): Promise<void> {
+    if (await this.isMissing(projectId)) return;
+    throw conflict(
+      `There is nothing to choose: the factory is off, "${HARDEN_REQUIRE_CI_LABEL}" is off, the project has CI, or GitHub couldn't say.`,
+      "ci_not_missing",
+    );
+  }
+
+  private async setOff(projectId: string): Promise<void> {
+    const mode = this.deps.projects.get(projectId).autonomyMode;
+    await this.deps.factory.setMode(projectId, { mode, tuning: { requireCi: false } });
+  }
+
+  /** Off without a card: the person's own words name it (`owner-grants/factory-asks.ts`). */
+  async turnOff(projectId: string): Promise<HardenCiChoice> {
+    await this.assertMissing(projectId);
+    await this.setOff(projectId);
+    return { status: "turned_off" };
+  }
+
   /** Ask the person which way out, and turn "Require CI" off on their own answer to that. */
   async choose(projectId: string, turn: AskingTurn, signal?: AbortSignal): Promise<HardenCiChoice> {
-    await this.agreements.before(projectId, async () => {
-      if (await this.isMissing(projectId)) return;
-      throw conflict(
-        `There is nothing to choose: the factory is off, "${HARDEN_REQUIRE_CI_LABEL}" is off, the project has CI, or GitHub couldn't say.`,
-        "ci_not_missing",
-      );
-    });
+    await this.agreements.before(projectId, () => this.assertMissing(projectId));
     const proposal = missingCiQuestion(this.deps.projects.get(projectId));
-    const decided = await this.agreements.decide(proposal, turn, signal, async () => {
-      const mode = this.deps.projects.get(projectId).autonomyMode;
-      await this.deps.factory.setMode(projectId, { mode, tuning: { requireCi: false } });
-    });
+    const decided = await this.agreements.decide(proposal, turn, signal, () =>
+      this.setOff(projectId),
+    );
     if (decided.status === "done") return { status: "turned_off" };
     if (decided.status === "declined" && decided.answer === HARDEN_ADD_CI)
       return { status: "add_ci", next: HARDEN_ADD_CI_NEXT };

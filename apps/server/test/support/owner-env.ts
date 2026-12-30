@@ -49,6 +49,7 @@ export interface OwnerEnv {
 /** Words of the owner's that give merge, release, settings and approvals, and those for the rest. */
 const CARRY_IT = "See this through to the end for me please.";
 const NAMING: Partial<Record<OwnerGrantCover, string>> = {
+  merge: "Turn on auto-merge.",
   deploy: "Deploy it.",
   protected_areas: "You may change the protected files.",
   budget: "Raise the budget.",

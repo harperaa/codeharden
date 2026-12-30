@@ -18,6 +18,7 @@ import { z } from "zod";
 import type { Control } from "./control";
 import { factoryRule, factoryStartsRule, projectRule, verificationRule } from "./control-rules";
 import type { Doc } from "./docs";
+import { unnamedIn } from "./named-changes";
 
 const factoryRead = {
   path: "/projects/:project/factory",
@@ -60,13 +61,14 @@ export const PROJECT_CONTROLS: readonly Control[] = [
   },
   {
     name: "factory.settings",
-    what: "The factory: `mode`, `limits` (budgets, agents at once, auto-merge, merge policy, protected paths, trusted authors, deploys) and `tuning` (Require CI, reviews, rounds, models, spec approval, scout). Give only what changes; null in `limits` removes an optional limit; a list replaces the whole list.",
+    what: "The factory's `limits` (budgets, agents at once, auto-merge, merge policy, protected paths, trusted authors, deploys) and `tuning` (Require CI, reviews, rounds, models, spec approval, scout). Its mode is set_autonomy_mode's. Give only what changes; null in `limits` removes an optional limit; a list replaces the whole list.",
     method: "PUT",
     path: "/projects/:project/autonomy",
     target: "project",
     body: SetAutonomyModeRequest,
-    keys: ["mode", "limits", "tuning"],
+    keys: ["limits", "tuning"],
     rule: factoryRule,
+    unnamed: unnamedIn,
     read: factoryRead,
   },
   {

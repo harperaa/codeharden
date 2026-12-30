@@ -224,9 +224,11 @@ export class SetupMode {
     req: ModeRequest,
     turn: AskingTurn,
     signal?: AbortSignal,
+    /** CodeHarden: the user's own words name this change already (`harden/owner-grants/`). */
+    hardenNamed = false,
   ): Promise<SwitchModeResult> {
     const change = await this.agreements.before(projectId, () => this.plan(projectId, req));
-    if (!doesMore(change)) return this.apply(change);
+    if (hardenNamed || !doesMore(change)) return this.apply(change);
     const proposal = modeQuestion(change, this.tell(change));
     const decided = await this.agreements.decide(proposal, turn, signal, async () => {
       // An answer can take a while: what it would do now has to be what they said yes to.

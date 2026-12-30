@@ -135,7 +135,7 @@ function subjectLines(before: Doc | null, id: string | undefined): string[] {
 export const ownerChange = defineTool({
   name: "owner_change",
   description:
-    "Change something for the owner that they can change in the app: factory settings and mode, project settings, global settings, an open session's permission level, automations, inbox items and more (list_owner_controls has every action and its fields). Only in a turn the owner's own message started, with their words in `instruction`, or under a live grant that covers it. The owner is told what changed, from what to what; don't ask them again. A refusal says what is missing: don't try another way around it.",
+    "Change something for the owner that they can change in the app: factory limits and settings, project settings, global settings, an open session's permission level, automations, inbox items and more (list_owner_controls has every action and its fields). Only in a turn the owner's own message started, with their words in `instruction`, or under a live grant that covers it. The owner is told what changed, from what to what; don't ask them again. A refusal says what is missing: don't try another way around it.",
   roles: MANAGERS,
   scope: "global",
   alwaysLoad: true,
@@ -182,6 +182,12 @@ export const ownerChange = defineTool({
         need(control.rule?.(change, before ?? {}) ?? []),
         input,
       );
+      const unnamed = control.unnamed?.(change, before ?? {}, authority.quote) ?? [];
+      if (unnamed.length > 0) {
+        throw new ToolError(
+          `The owner's words don't name ${unnamed.join(" and ")}. Nothing was changed. Quote the sentence that does, or use set_autonomy_mode (for CI: choose_missing_ci), which shows them a card with exactly what will be on.`,
+        );
+      }
       await callApi(services, {
         method: control.method,
         path,

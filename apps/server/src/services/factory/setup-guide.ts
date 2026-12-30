@@ -305,8 +305,9 @@ export class FactorySetupService {
     req: ModeRequest,
     turn: AskingTurn,
     signal?: AbortSignal,
+    hardenNamed = false,
   ): Promise<SwitchModeResult> {
-    return this.mode.switch(projectId, req, turn, signal);
+    return this.mode.switch(projectId, req, turn, signal, hardenNamed);
   }
 
   private async login(): Promise<string> {

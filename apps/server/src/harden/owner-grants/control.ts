@@ -26,6 +26,8 @@ export interface Control {
   covers?: readonly OwnerGrantCover[];
   /** What it needs on top, by what the change does. */
   rule?: Rule;
+  /** What of the change the owner's words must name themselves, and don't (`named-changes.ts`). */
+  unnamed?: (change: Doc, now: Doc, quote: string) => string[];
   /** Where the value is read before and after, for the rules and the owner's message. */
   read?: { path: string; of?: (answer: Doc) => Doc };
   /** The route replaces everything: the change is laid over the current value first. */
