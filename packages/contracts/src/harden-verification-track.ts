@@ -65,8 +65,10 @@ export const VerificationHeadChecks = z.object({
 });
 export type VerificationHeadChecks = z.infer<typeof VerificationHeadChecks>;
 
+/** `pipeline`: the release workflow's own checks. `other` is a job no step names; it isn't required. */
 export const VerificationReleaseStepGroup = z.enum([
   "checks",
+  "pipeline",
   "package",
   "npm",
   "installers",

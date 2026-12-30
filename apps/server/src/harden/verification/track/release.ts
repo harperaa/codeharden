@@ -5,7 +5,6 @@ import {
   type VerificationReleaseState,
   type VerificationReleaseStep,
   type VerificationTrackedCheck,
-  type VerificationTrackState,
 } from "@codeden/contracts";
 import { isActive, isBad, stateOf } from "./checks";
 import type {
@@ -18,12 +17,15 @@ import type {
 } from "./ports";
 import {
   BUILD_STEP,
+  DESKTOP_PUBLISH_JOB,
   INSTALLER_SYSTEMS,
   type InstallerSystem,
   RELEASE_CHECKS,
   RELEASE_FILES,
-  RELEASE_JOBS,
+  RELEASE_WORKFLOW_JOBS,
 } from "./release-jobs";
+import { fromJob, jobState, type Step, step } from "./release-step";
+import { isReleaseWorkflow, unprovenJobs, workflowJob, workflowSteps } from "./release-workflow";
 
 /**
  * One release, step by step, from what GitHub and npm report
@@ -52,43 +54,12 @@ export interface ReleaseFacts {
 /** How long a release with nothing under way may still go on before what is absent is missing. */
 export const RELEASE_GRACE_MS = 2 * 60 * 60_000;
 
-type Step = VerificationReleaseStep;
-
-const step = (
-  id: string,
-  label: string,
-  group: Step["group"],
-  state: VerificationTrackState,
-  more: Partial<Step> = {},
-): Step => ({
-  id,
-  label,
-  group,
-  state,
-  why: null,
-  url: null,
-  startedAt: null,
-  finishedAt: null,
-  attempt: null,
-  ...more,
-});
-
 const fromCheck = (c: VerificationTrackedCheck): Partial<Step> => ({
   why: c.why,
   url: c.url,
   startedAt: c.startedAt,
   finishedAt: c.finishedAt,
   attempt: c.attempt,
-});
-
-const jobState = (j: Pick<TrackJob, "status" | "conclusion">) => stateOf(j);
-
-const fromJob = (j: TrackJob): Partial<Step> => ({
-  url: j.url,
-  startedAt: j.startedAt,
-  finishedAt: j.finishedAt,
-  attempt: j.attempt,
-  ...(jobState(j) === "waiting" ? { why: "Waiting for the owner's approval on GitHub." } : {}),
 });
 
 /** The worst of several checks as one step (CodeQL has a job per language). */
@@ -172,6 +143,18 @@ function innerStep(
   });
 }
 
+/** A system whose installers no workflow signs. */
+const unsignedStep = (s: InstallerSystem): Step =>
+  step(
+    `installers_${s.id}_signing`,
+    `${s.label} installers: signing`,
+    "installers",
+    "not_recorded",
+    {
+      why: s.unsigned,
+    },
+  );
+
 function installerSteps(system: InstallerSystem, job: TrackJob | undefined): Step[] {
   const id = `installers_${system.id}`;
   const label = `${system.label} installers`;
@@ -181,9 +164,7 @@ function installerSteps(system: InstallerSystem, job: TrackJob | undefined): Ste
   const rest = [
     system.signing
       ? innerStep(`${id}_signing`, `${label}: signing`, job, system.signing, absent)
-      : step(`${id}_signing`, `${label}: signing`, "installers", "not_recorded", {
-          why: system.unsigned,
-        }),
+      : unsignedStep(system),
     innerStep(`${id}_launch`, `${label}: launch check`, job, system.launch, absent),
   ];
   // A job that failed outside the steps named here (its set-up, its upload) still failed.
@@ -202,35 +183,30 @@ function installerSteps(system: InstallerSystem, job: TrackJob | undefined): Ste
   return [build, ...rest];
 }
 
-/** The release's jobs, each given to one step at most; the ones left over are listed as they are. */
-interface Jobs {
-  /** The job a step is about: the first one so named that wasn't skipped. */
-  of(step: string): TrackJob | undefined;
-  /** What the job was for is there, and yet it failed: it is listed on its own too. */
-  alsoFailed(job: TrackJob | undefined): boolean;
+/** What the job was for is there, and yet it failed: it is listed on its own too. */
+const failedAnyway = (job: TrackJob | undefined) => job !== undefined && isBad(jobState(job));
+
+/** Checks a publish from a terminal made, or will have made. */
+function terminalStep(f: ReleaseFacts, id: string, label: string, group: Step["group"]): Step {
+  return f.npm.versions[hardenNpmVersion(f.tag.name.replace(/^v/, ""))]
+    ? step(id, label, group, "not_recorded", {
+        why: "Published from a terminal: its own checks aren't recorded on GitHub.",
+      })
+    : step(id, label, group, "queued", { why: "npm doesn't have this version yet." });
 }
 
 /** npm's facts as steps: the registry says what is published, whatever job or person did it. */
-function npmSteps(f: ReleaseFacts, jobs: Jobs): Step[] {
+function npmSteps(f: ReleaseFacts, publishJob: TrackJob | undefined): Step[] {
   const version = hardenNpmVersion(f.tag.name.replace(/^v/, ""));
   const at = f.npm.versions[version] ?? null;
   const page = `https://www.npmjs.com/package/${f.packageName}/v/${version}`;
   const newer = Object.entries(f.npm.versions).some(
     ([v, t]) => v !== version && at !== null && Date.parse(t) > Date.parse(at),
   );
-  const terminal = "Published from a terminal: its own checks aren't recorded on GitHub.";
-  const recorded = (id: string, label: string, group: Step["group"]): Step => {
-    const job = jobs.of(id);
-    if (job) return step(id, label, group, jobState(job), fromJob(job));
-    return at
-      ? step(id, label, group, "not_recorded", { why: terminal })
-      : step(id, label, group, "queued", { why: "npm doesn't have this version yet." });
-  };
-  const publishJob = jobs.of("npm_publish");
   const publish = at
     ? step("npm_publish", "npm publish", "npm", "passed", {
         ...(publishJob ? fromJob(publishJob) : {}),
-        why: jobs.alsoFailed(publishJob)
+        why: failedAnyway(publishJob)
           ? "npm has this version, but the job that publishes it didn't pass."
           : publishJob
             ? null
@@ -261,17 +237,11 @@ function npmSteps(f: ReleaseFacts, jobs: Jobs): Step[] {
             f.now.getTime() - Date.parse(at) < 30 * 60_000 ? "running" : "failed",
             { why: `\`latest\` is ${f.npm.latest ?? "not set"}, not ${version}.` },
           );
-  return [
-    recorded("tarball", "Tarball checks", "package"),
-    publish,
-    latest,
-    recorded("npx_start", "Starts with npx", "npm"),
-  ];
+  return [publish, latest];
 }
 
-function githubStep(f: ReleaseFacts, jobs: Jobs): Step {
+function githubStep(f: ReleaseFacts, job: TrackJob | undefined): Step {
   const id = "github_release";
-  const job = jobs.of(id);
   const label = "GitHub release with its files";
   const more = job ? fromJob(job) : {};
   const r = f.github;
@@ -283,7 +253,7 @@ function githubStep(f: ReleaseFacts, jobs: Jobs): Step {
         ...more,
         url: r.url,
         finishedAt: r.publishedAt,
-        why: jobs.alsoFailed(job)
+        why: failedAnyway(job)
           ? `${r.files.length} files, but the job that publishes them didn't pass.`
           : `${r.files.length} files.`,
       });
@@ -304,39 +274,10 @@ function githubStep(f: ReleaseFacts, jobs: Jobs): Step {
   });
 }
 
-/** Every step of a release, in the order it happens. */
-export function releaseSteps(f: ReleaseFacts): Step[] {
-  const all = f.runs.flatMap((r) => r.jobs);
-  const used = new Set<TrackJob>();
-  // A run has a job per system that ran and one that was left out (dry run or signed), so the
-  // step's is the newest that wasn't skipped. Any other that ran is listed under its own name.
-  const take = (own: readonly TrackJob[]) => {
-    const job = own.find((j) => jobState(j) !== "skipped");
-    if (job) used.add(job);
-    return job;
-  };
-  const isInstaller = (j: TrackJob) => INSTALLER_SYSTEMS.some((s) => s.job.test(j.name));
-  const jobs: Jobs = {
-    of(id) {
-      // The first row that names a job decides which step it is.
-      const mine = all.filter(
-        (j) => !isInstaller(j) && RELEASE_JOBS.find((r) => r.job.test(j.name))?.step === id,
-      );
-      return take(mine) ?? mine[0];
-    },
-    alsoFailed(job) {
-      if (!job || !isBad(jobState(job))) return false;
-      used.delete(job);
-      return true;
-    },
-  };
-  const installers = INSTALLER_SYSTEMS.flatMap((system) =>
-    installerSteps(system, take(all.filter((j) => !used.has(j) && system.job.test(j.name)))),
-  );
-  const npm = npmSteps(f, jobs);
-  const github = githubStep(f, jobs);
+/** The jobs no step is about, each under its own name. */
+function otherJobs(all: readonly TrackJob[], used: ReadonlySet<TrackJob | undefined>): Step[] {
   const names = new Map<string, number>();
-  const others = all
+  return all
     .filter((j) => !used.has(j) && jobState(j) !== "skipped")
     .map((j) => {
       const nth = (names.get(j.name) ?? 0) + 1;
@@ -344,8 +285,63 @@ export function releaseSteps(f: ReleaseFacts): Step[] {
       const id = `job:${j.name.slice(0, 300)}${nth > 1 ? `:${nth}` : ""}`;
       return step(id, j.name.slice(0, 300), "other", jobState(j), fromJob(j));
     });
-  const [tarball, ...rest] = npm as [Step, ...Step[]];
-  return [...checkSteps(f), tarball, ...rest, ...installers, github, ...others];
+}
+
+/** A release the release workflow made: every one of its jobs is required. */
+function workflowRelease(f: ReleaseFacts, all: readonly TrackJob[]): Step[] {
+  const own = workflowSteps(all);
+  const jobFor = (id: string) => {
+    const row = RELEASE_WORKFLOW_JOBS.find((j) => j.publishes === id);
+    return row && workflowJob(all, row.name);
+  };
+  const npmJob = jobFor("npm_publish");
+  const githubJob = jobFor("github_release");
+  const npm = npmSteps(f, npmJob);
+  const github = githubStep(f, githubJob);
+  const used = new Set(RELEASE_WORKFLOW_JOBS.map((j) => workflowJob(all, j.name)));
+  if (npm[0]?.state === "passed" && failedAnyway(npmJob)) used.delete(npmJob);
+  if (github.state === "passed" && failedAnyway(githubJob)) used.delete(githubJob);
+  const before = [...own.values()].filter(
+    (s) => s.id !== "npx_start" && s.id !== "published_check",
+  );
+  const after = ["npx_start", "published_check"].flatMap((id) => own.get(id) ?? []);
+  const unsigned = INSTALLER_SYSTEMS.filter((s) => s.unsigned).map(unsignedStep);
+  const steps = [...checkSteps(f), ...before, ...unsigned, ...npm, github, ...after];
+  return [...steps, ...unprovenJobs(steps, all), ...otherJobs(all, used)];
+}
+
+/** A release published from a terminal, its installers by "Desktop installers". */
+function terminalRelease(f: ReleaseFacts, all: readonly TrackJob[]): Step[] {
+  const used = new Set<TrackJob | undefined>();
+  // A run has a job per system that ran and one that was left out (dry run or signed), so the
+  // step's is the newest that wasn't skipped. Any other that ran is listed under its own name.
+  const installers = INSTALLER_SYSTEMS.flatMap((system) => {
+    const job = all.find(
+      (j) => !used.has(j) && system.job.test(j.name) && jobState(j) !== "skipped",
+    );
+    used.add(job);
+    return installerSteps(system, job);
+  });
+  const publishJob = workflowJob(all, DESKTOP_PUBLISH_JOB);
+  const github = githubStep(f, publishJob);
+  if (github.state !== "passed" || !failedAnyway(publishJob)) used.add(publishJob);
+  return [
+    ...checkSteps(f),
+    terminalStep(f, "tarball", "Tarball checks", "package"),
+    ...npmSteps(f, undefined),
+    terminalStep(f, "npx_start", "Starts with npx", "npm"),
+    ...installers,
+    github,
+    ...otherJobs(all, used),
+  ];
+}
+
+/** Every step of a release, in the order it happens. */
+function releaseSteps(f: ReleaseFacts): Step[] {
+  const all = f.runs.flatMap((r) => r.jobs);
+  return f.runs.some((r) => isReleaseWorkflow(r.run))
+    ? workflowRelease(f, all)
+    : terminalRelease(f, all);
 }
 
 /** What to do about a release, by the step it stopped at. */
@@ -354,19 +350,21 @@ function todoOf(f: ReleaseFacts, at: Step | undefined, state: VerificationReleas
   const rerun = `Open the job, fix the cause and re-run its failed jobs on GitHub`;
   if (!at || (state !== "failed" && state !== "partly_published")) return null;
   const inRun = at.attempt !== null && isBad(at.state);
+  if (at.id === "npm_latest") return `Check \`latest\` on npm and point it at ${tag}.`;
+  const again = `${rerun}, or start "Release CodeHarden" again for ${tag}: it skips what is out.`;
   switch (at.group) {
     case "npm":
     case "package":
       if (at.id === "package_build") break;
-      if (at.id === "npm_latest") return `Check \`latest\` on npm and point it at ${tag}.`;
       return inRun
-        ? `${rerun}, or publish ${tag} by hand with scripts/harden/publish.sh on a clean checkout of the tag.`
+        ? again
         : `Publish ${tag} to npm: scripts/harden/publish.sh on a clean checkout of the tag.`;
+    case "pipeline":
     case "installers":
     case "github":
       return inRun
-        ? `${rerun}, or start "Desktop installers" again for ${tag}.`
-        : `Start the "Desktop installers" workflow for ${tag} with the dry run off.`;
+        ? again
+        : `Start the "Release CodeHarden" workflow for ${tag} with the dry run off: it adds what is missing.`;
     case "other":
       return `${rerun}.`;
     default:
@@ -387,7 +385,10 @@ function lastActivity(f: ReleaseFacts, steps: readonly Step[]): string {
 }
 
 /** The release as it stands. */
-export function buildRelease(f: ReleaseFacts): VerificationRelease {
+export function buildRelease(facts: ReleaseFacts): VerificationRelease {
+  // The release workflow does all of it, so where it ran for a tag, its run is the one that counts.
+  const whole = facts.runs.filter((r) => isReleaseWorkflow(r.run));
+  const f = whole.length > 0 ? { ...facts, runs: whole } : facts;
   let steps = releaseSteps(f);
   const lastActivityAt = lastActivity(f, steps);
   const underWay = f.runs.some((r) => isActive(stateOf(r.run)));
@@ -438,7 +439,7 @@ export function buildRelease(f: ReleaseFacts): VerificationRelease {
       s.state === "queued" && s.url === null ? { ...s, state: "missing" as const } : s,
     );
   }
-  const workflow = f.runs.find((r) => r.run.path.endsWith("/harden-release.yml"))?.run;
+  const workflow = whole[0]?.run;
   return {
     projectId: f.projectId,
     tag: f.tag.name,

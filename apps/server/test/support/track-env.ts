@@ -118,6 +118,46 @@ export const desktopJobs = (): TrackJob[] => [
   job("Attach to the release and publish it", "success"),
 ];
 
+/** A real run of "Release CodeHarden" (`harden-release.yml`). */
+export const releaseRun = (id: number, patch: Partial<TrackWorkflowRun> = {}) =>
+  workflowRun(id, {
+    name: "Release CodeHarden",
+    title: `Release ${TAG} (sign and publish)`,
+    path: ".github/workflows/harden-release.yml",
+    ...patch,
+  });
+
+/** Its jobs and the steps read from them, as the workflow file names them. */
+export function releaseJobs(): TrackJob[] {
+  const build = (os: string, ran: string[]) =>
+    job(`Build (${os}-latest)`, "success", {
+      steps: [
+        "Build the installers",
+        "Build the macOS app",
+        "Check the Linux app starts and quits",
+        "Check the Windows app starts and quits",
+      ].map((name) => inner(name, ran.includes(name) ? "success" : "skipped")),
+    });
+  return [
+    job("Check the release", "success"),
+    job("Wait for the tests of this code", "success"),
+    job("Pack the npm package", "success"),
+    build("windows", ["Build the installers", "Check the Windows app starts and quits"]),
+    build("macos", ["Build the macOS app"]),
+    build("ubuntu", ["Build the installers", "Check the Linux app starts and quits"]),
+    job("Sign and notarize the macOS app", "success"),
+    job("Pack the macOS installers", "success", {
+      steps: [
+        inner("Pack the installers", "success"),
+        inner("Check the macOS signatures", "success"),
+      ],
+    }),
+    job("Publish on npm", "success"),
+    job("Attach the installers and publish the release", "success"),
+    job("Verify what was published", "success", { steps: [inner("npx starts it", "success")] }),
+  ];
+}
+
 let nextId = 1000;
 export function checkRun(
   name: string,

@@ -89,13 +89,14 @@ A release is a run of its own kind: its version, tag and commit, who started it 
 |---|---|
 | CI result, CodeQL, package build and packed install | The checks on the release's commit |
 | Nightly end-to-end | The newest nightly run on the release's commit or on the code it releases (the commit before it) |
+| Release check, tests of the released code, check of what was published | The release workflow's own jobs for them |
 | Tarball checks, npm publish, `latest`, starts with npx | The release workflow's jobs, and the npm registry, which says what is published whoever did it |
-| Installers per system: build, signing, launch check | The jobs of the release workflow or of "Desktop installers", and their steps |
+| Installers per system: build, signing, pack (macOS), launch check | The jobs of the release workflow and their steps; for older releases, those of "Desktop installers" |
 | GitHub release with its files | The published release and the files it must hold |
 
 It is **running**, **passed**, **failed at** a named step, **partly published** (npm has it and the installers are missing, or the reverse) or **incomplete**: nothing failed, but a check never reported or was skipped, or a tag was never published. Incomplete isn't a pass and asks nothing of you. Every job of its runs that failed is listed and fails the release, a second one for the same step too. When npm has the version although the job that publishes it failed, both are shown. A running release with a job that waits for an approval says **waits for approval on GitHub**; it is only a label. One side being out counts as partly published when the other's job failed, or when nothing more happened for two hours.
 
-A failed or partly published release shows **needs you** with what to do, until a newer release is out: then its gaps are history, and it says which release replaced it. Dry runs of the installers never change a release.
+A failed or partly published release shows **needs you** with what to do, until a newer release is out: then its gaps are history, and it says which release replaced it. Dry runs never change a release.
 
 A release that passed keeps the nightly run it passed with: a later one on the same commit changes nothing. A release whose tag GitHub no longer lists leaves the page. Below the list, the page says when the releases were last read.
 
@@ -103,7 +104,26 @@ A publish from a terminal leaves its tarball and npx checks **not recorded**: th
 
 #### Which job is which step
 
-The names GitHub reports are mapped in one table, `apps/server/src/harden/verification/track/release-jobs.ts`. A job it doesn't name is still listed under its own name, and its failure still fails the release, so a renamed job loses only its place among the steps.
+The names GitHub reports are kept as data in one file, `apps/server/src/harden/verification/track/release-jobs.ts`.
+
+The workflow "Release CodeHarden" publishes a release in one run. Every one of its jobs is required: one that was skipped or never ran leaves the release incomplete, also when npm and GitHub have it.
+
+| Job | Steps |
+|---|---|
+| Check the release | Release check |
+| Wait for the tests of this code | Tests of the released code |
+| Pack the npm package | Tarball checks |
+| Build (windows-latest), Build (ubuntu-latest) | Windows and Linux installers: build, launch check |
+| Build (macos-latest) | macOS installers: build |
+| Sign and notarize the macOS app | macOS installers: signing |
+| Pack the macOS installers | macOS installers: pack, signature and launch check |
+| Publish on npm | npm publish |
+| Attach the installers and publish the release | GitHub release with its files |
+| Verify what was published | Starts with npx, check of what was published |
+
+Where that workflow ran for a tag, its run is the only one that counts. A release without one was published from a terminal, with its installers from "Desktop installers" (`harden-desktop.yml`), and is judged by that workflow's jobs.
+
+A job the file doesn't name is still listed under its own name, and its failure fails the release. When a required job is renamed, its releases are incomplete until the new name is in the file.
 
 ### Nightly runs
 

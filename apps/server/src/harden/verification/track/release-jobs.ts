@@ -8,8 +8,118 @@
 /** The nightly end-to-end workflow. */
 export const NIGHTLY_WORKFLOW = "harden-e2e.yml";
 
-/** The workflows that publish a release: the one for npm and the installers, and the older one. */
-export const RELEASE_WORKFLOWS = ["harden-release.yml", "harden-desktop.yml"] as const;
+/** "Release CodeHarden": npm, the installers and the GitHub release in one run. */
+export const RELEASE_WORKFLOW = "harden-release.yml";
+
+/** The workflows that publish a release: that one, and "Desktop installers", which it replaced. */
+export const RELEASE_WORKFLOWS = [RELEASE_WORKFLOW, "harden-desktop.yml"] as const;
+
+/**
+ * Every job of a real "Release CodeHarden" run, in order, by its exact name. All are required.
+ * `publishes`: the step that says whether its result is out, which npm or GitHub answers.
+ */
+export const RELEASE_WORKFLOW_JOBS: ReadonlyArray<{ name: string; publishes?: string }> = [
+  { name: "Check the release" },
+  { name: "Wait for the tests of this code" },
+  { name: "Pack the npm package" },
+  { name: "Build (windows-latest)" },
+  { name: "Build (macos-latest)" },
+  { name: "Build (ubuntu-latest)" },
+  { name: "Sign and notarize the macOS app" },
+  { name: "Pack the macOS installers" },
+  { name: "Publish on npm", publishes: "npm_publish" },
+  { name: "Attach the installers and publish the release", publishes: "github_release" },
+  { name: "Verify what was published" },
+];
+
+export interface ReleaseWorkflowStep {
+  id: string;
+  label: string;
+  group: "pipeline" | "package" | "npm" | "installers";
+  /** The job it is read from, and the step of that job; without one, the whole job. */
+  job: string;
+  inner?: string;
+}
+
+/** The steps those jobs show, in the order they happen; the two that publish are read elsewhere. */
+export const RELEASE_WORKFLOW_STEPS: readonly ReleaseWorkflowStep[] = [
+  { id: "release_check", label: "Release check", group: "pipeline", job: "Check the release" },
+  {
+    id: "release_tests",
+    label: "Tests of the released code",
+    group: "pipeline",
+    job: "Wait for the tests of this code",
+  },
+  { id: "tarball", label: "Tarball checks", group: "package", job: "Pack the npm package" },
+  {
+    id: "installers_macos_build",
+    label: "macOS installers: build",
+    group: "installers",
+    job: "Build (macos-latest)",
+    inner: "Build the macOS app",
+  },
+  {
+    id: "installers_macos_signing",
+    label: "macOS installers: signing",
+    group: "installers",
+    job: "Sign and notarize the macOS app",
+  },
+  {
+    id: "installers_macos_pack",
+    label: "macOS installers: pack",
+    group: "installers",
+    job: "Pack the macOS installers",
+    inner: "Pack the installers",
+  },
+  {
+    id: "installers_macos_launch",
+    label: "macOS installers: signature and launch check",
+    group: "installers",
+    job: "Pack the macOS installers",
+    inner: "Check the macOS signatures",
+  },
+  {
+    id: "installers_windows_build",
+    label: "Windows installers: build",
+    group: "installers",
+    job: "Build (windows-latest)",
+    inner: "Build the installers",
+  },
+  {
+    id: "installers_windows_launch",
+    label: "Windows installers: launch check",
+    group: "installers",
+    job: "Build (windows-latest)",
+    inner: "Check the Windows app starts and quits",
+  },
+  {
+    id: "installers_linux_build",
+    label: "Linux installers: build",
+    group: "installers",
+    job: "Build (ubuntu-latest)",
+    inner: "Build the installers",
+  },
+  {
+    id: "installers_linux_launch",
+    label: "Linux installers: launch check",
+    group: "installers",
+    job: "Build (ubuntu-latest)",
+    inner: "Check the Linux app starts and quits",
+  },
+  {
+    id: "npx_start",
+    label: "Starts with npx",
+    group: "npm",
+    job: "Verify what was published",
+    inner: "npx starts it",
+  },
+  {
+    id: "published_check",
+    label: "Check of what was published",
+    group: "pipeline",
+    job: "Verify what was published",
+  },
+];
 
 /** Checks on the release's commit, by check name. `Analyze (…)` is CodeQL's own job per language. */
 export const RELEASE_CHECKS = {
@@ -18,13 +128,11 @@ export const RELEASE_CHECKS = {
   codeql: /^(?:CodeQL|Analyze \(.+\))$/,
 } as const;
 
-/** Release jobs that are one step each. The installers have their own table below. */
-export const RELEASE_JOBS: ReadonlyArray<{ job: RegExp; step: string }> = [
-  { job: /\bnpx\b/i, step: "npx_start" },
-  { job: /\b(?:pack|tarball)\b/i, step: "tarball" },
-  { job: /\bnpm\b/i, step: "npm_publish" },
-  { job: /^Attach to the release and publish it$/i, step: "github_release" },
-];
+/**
+ * "Desktop installers", for the releases it made: its job that publishes. The installers have
+ * their own table below; npm was published from a terminal.
+ */
+export const DESKTOP_PUBLISH_JOB = "Attach to the release and publish it";
 
 export interface InstallerSystem {
   id: "linux" | "macos" | "windows";
@@ -41,6 +149,7 @@ export interface InstallerSystem {
 /** The job step that builds the installers. */
 export const BUILD_STEP = /^Build the installers$/i;
 
+/** The systems as "Desktop installers" built them, one job each. */
 export const INSTALLER_SYSTEMS: readonly InstallerSystem[] = [
   {
     id: "macos",

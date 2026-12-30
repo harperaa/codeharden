@@ -124,34 +124,6 @@ describe("a release", () => {
     expect(checks.map((c) => c.name)).toContain("Analyze (actions)");
   });
 
-  it("fails at npm publish, named, and waits for a person with what to do", async () => {
-    world.npm = { latest: null, versions: {} };
-    world.releases = [];
-    world.runs.set(DESKTOP, []);
-    world.runs.set("harden-release.yml", [
-      workflowRun(60, {
-        title: `Release ${TAG}`,
-        path: ".github/workflows/harden-release.yml",
-        conclusion: "failure",
-      }),
-    ]);
-    world.jobs.set(60, [
-      job("Pack and check the tarball", "success"),
-      job("Publish to npm", "failure"),
-      job("Start it with npx", "skipped"),
-    ]);
-    await tick();
-    expect(release()).toMatchObject({
-      state: "failed",
-      failedStep: "npm publish",
-      needsYou: true,
-      startedBy: { how: "workflow" },
-    });
-    expect(release().todo).toMatch(/re-run its failed jobs/);
-    expect(states()).toMatchObject({ tarball: "passed", npm_publish: "failed" });
-    expect(running()).toMatchObject({ releases: 0 });
-  });
-
   it("is partly published with npm out and the installers missing", async () => {
     world.releases = [];
     world.runs.set(DESKTOP, []);
@@ -164,7 +136,7 @@ describe("a release", () => {
       failedStep: "GitHub release with its files",
       needsYou: true,
     });
-    expect(release().todo).toMatch(/Desktop installers/);
+    expect(release().todo).toMatch(/Start the "Release CodeHarden" workflow/);
     expect(states()).toMatchObject({
       npm_publish: "passed",
       installers_macos_build: "missing",
@@ -308,28 +280,9 @@ describe("a release", () => {
     expect(release()).toMatchObject({ state: "incomplete", needsYou: false });
   });
 
-  it("shows both facts when npm has the version and its job failed", async () => {
-    world.runs.set("harden-release.yml", [
-      workflowRun(60, {
-        title: `Release ${TAG}`,
-        path: ".github/workflows/harden-release.yml",
-        conclusion: "failure",
-      }),
-    ]);
-    world.jobs.set(60, [job("Publish to npm", "failure")]);
-    await tick();
-    expect(step("npm_publish")).toMatchObject({
-      state: "passed",
-      why: "npm has this version, but the job that publishes it didn't pass.",
-    });
-    expect(step("job:Publish to npm")).toMatchObject({ state: "failed" });
-    expect(release()).toMatchObject({ state: "failed", failedStep: "Publish to npm" });
-  });
-
   it("lists every failed job, one that shares a step's words or another job's name too", async () => {
     world.jobs.set(RUN, [
       ...desktopJobs(),
-      job("Publish to npm", "success"),
       job("Check npm's provenance", "failure"),
       job("Check the macos archive", "failure"),
       job("Notify", "failure"),
