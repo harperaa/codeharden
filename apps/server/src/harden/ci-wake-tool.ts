@@ -2,7 +2,8 @@ import { type GithubPr, WakeOnChecksInput } from "@codeden/contracts";
 import { defineTool, ToolError } from "../mcp/define";
 import { inGithubProject } from "../mcp/tools/github/available";
 import { agentSessionOf } from "../mcp/tools/shared/helpers";
-import { canWake, checksOutcome, ciWakeOf } from "./ci-wake";
+import { checksOutcome, hardenWithoutVerification } from "./ci-checks";
+import { canWake, ciWakeOf, type HardenCiWake } from "./ci-wake";
 
 /** `wake_on_checks`: hear when a pull request's checks pass, instead of polling for it. */
 export const wakeOnChecks = defineTool({
@@ -31,24 +32,28 @@ export const wakeOnChecks = defineTool({
       session.pr?.number;
     if (!number) throw new ToolError("That session has no open pull request yet");
 
-    const pr = await github.getPrStatus(projectId, number);
+    const pr = hardenWithoutVerification(await github.getPrStatus(projectId, number));
     if (pr.state !== "open" && pr.state !== "draft") return `#${number} is ${pr.state}.`;
-    const done = finished(pr);
+    const wake = ciWakeOf(services);
+    const done = await finished(pr, wake);
     if (done) return done;
-    ciWakeOf(services).ask(session.id, number, isPm ? "pm" : "session");
+    wake.ask(session.id, number, isPm ? "pm" : "session");
     const whom = isPm ? "The session is" : "You are";
     const none = pr.checks.total === 0 ? " No check has been reported for it yet." : "";
     return `${whom} woken once the checks of #${number} pass, or fail.${none}${isPm ? "" : " End your turn now; don't poll."}`;
   },
 });
 
-/** The answer when there is nothing to wait for. */
-function finished(pr: GithubPr): string | null {
+/** The answer when there is nothing to wait for: CI failed, or passed by the wake's own rule. */
+async function finished(pr: GithubPr, wake: HardenCiWake): Promise<string | null> {
   const outcome = checksOutcome(pr);
   if (!outcome) return null;
   const head = pr.headSha?.slice(0, 7);
-  if (outcome === "passed") {
-    return `The checks of #${pr.number} already passed on ${head} (${pr.checks.passed} of ${pr.checks.total}).`;
+  if (outcome === "quiet") {
+    const passed = await wake.passedNow(pr);
+    return passed === null
+      ? null
+      : `The checks of #${pr.number} already passed on ${head} (all ${passed}).`;
   }
   const names = pr.checks.checks
     .filter((c) => c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion))
