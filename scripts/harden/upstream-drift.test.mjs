@@ -185,6 +185,7 @@ const ALLOWED = [
   // --- ids in the protocol and in stored data
   [/^apps\/server\/src\/services\//, /\bfrom(?::| ===| !==) "codeden"/, WHY.sender],
   ["apps/server/src/services/container.ts", /whenBusy: "queue" \}, "codeden"\)/, WHY.sender],
+  ["apps/server/src/harden/ci-wake.ts", /from: "codeden"|whenBusy: "queue" \}, "codeden"\)/, WHY.sender],
   ["apps/server/src/services/sessions/session-service.ts", /\}, "codeden"\);/, WHY.sender],
   ["apps/server/src/services/orchestration/orchestration-service.ts", /^\s*"codeden",$/, WHY.sender],
   ["packages/contracts/src/input.ts", /^\s*"codeden",$/, WHY.sender],
@@ -744,6 +745,9 @@ const CALL_SITES = [
   ["packages/contracts/src/vision.ts", "a vision file's headings, bullets and protected areas are read in one pass (`hardenHeadingText`, harden-vision-lines.ts)", holds("const heading = hardenHeadingText(raw);"), holds(String.raw`\s+(?!\s)(.*)$/`), holds(String.raw`/(?<!\s)\s+(?:[-:(]|—\s+)|,/`), holds("/(?<![.:;])[.:;]+$/")],
   ["apps/runner/src/mcp/resolve-spec.ts", "an MCP server's variables are looked for only up to the last closing brace (`expandEnvVars`)", holds('const end = value.lastIndexOf("}") + 1;'), holds("value.slice(0, end).replace(PLACEHOLDER, expand) + value.slice(end)")],
   ["packages/providers/src/opencode/items.ts", "a subagent's result is read in one pass (`subagentSummary`)", holds(String.raw`/(?<!\s)\s*<\/subagent>\s*$/i`)],
+  // --- a session is woken when its checks finish (docs/harden/UPSTREAM-DEVIATIONS.md row 40); apps/server/test/harden-ci-wake.test.ts runs it
+  ["apps/server/src/mcp/tools/index.ts", "agents and PMs can ask to hear when checks pass (`wake_on_checks`, harden/ci-wake-tool.ts)", holds('import { wakeOnChecks } from "../../harden/ci-wake-tool";'), holds("  wakeOnChecks,\n")],
+  ["apps/server/src/services/sessions/repo.ts", "who asked to hear that checks passed is kept with the session (`hardenChecksAsked`, harden/ci-wake.ts)", holds("hardenChecksAsked?: ChecksAsked;")],
   // --- what covers an element, read in one pass (docs/harden/UPSTREAM-DEVIATIONS.md row 36); apps/runner/test/harden-covering-element.test.ts runs it
   ["apps/runner/src/browser/failure.ts", "the element in a click's way is read in one pass (`coveringElement`, harden/covering-element.ts)", holds('import { COVERED, coveringElement } from "../harden/covering-element";'), holds("    COVERED,\n"), holds('clip(coveringElement(m[1] ?? "another element"))')],
   // --- inbox items with nothing left to ask (docs/harden/UPSTREAM-DEVIATIONS.md row 37); apps/server/test/harden-inbox-settle.test.ts and harden-cleanup-failure.test.ts run it
