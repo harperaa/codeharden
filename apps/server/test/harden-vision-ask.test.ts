@@ -165,6 +165,47 @@ describe("an agent's change to the vision", () => {
     nothingHappened();
   });
 
+  it("says when line endings or the final newline change, which the lines don't show", async () => {
+    const crlf = (text: string) => text.replaceAll("\n", "\r\n");
+    const lf = before;
+    const mixed = lf.replace("\n", "\r\n");
+    const added = "A newline is added at the end of the file.";
+    const cases: [string, string, string[]][] = [
+      [lf, crlf(lf), ["No line of its text changes.", "change from LF to CRLF."]],
+      [crlf(lf), lf, ["No line of its text changes.", "change from CRLF to LF."]],
+      [lf, mixed, ["change from LF to mixed CRLF and LF."]],
+      [mixed, lf.replace(/\n$/, "\r\n"), ["Some of its line endings (mixed CRLF and LF) change."]],
+      [lf.trimEnd(), lf, ["No line of its text changes.", added]],
+      [lf.trimEnd(), lf.trimEnd(), [added]],
+      [crlf(lf), crlf(lf).trimEnd(), ["change from CRLF to mixed CRLF and LF."]],
+      [lf, crlf(edited()), ["1 line added", "change from LF to CRLF."]],
+    ];
+    const original = before;
+    for (const [was, contents, says] of cases) {
+      before = was;
+      writeFileSync(file, was);
+      asked = [];
+      await change(contents);
+      for (const text of says) expect(asked[0]?.question).toContain(text);
+      nothingHappened();
+    }
+    // Neither is mentioned when neither changes; a save puts a left-out final newline back.
+    before = original;
+    writeFileSync(file, original);
+    asked = [];
+    await change(edited().trimEnd());
+    expect(asked[0]?.question).not.toMatch(/line endings|newline/);
+  });
+
+  it("says that the pull request has the whole file, only where there is one", async () => {
+    await change(edited());
+    expect(asked[0]?.question).toContain("The pull request contains the whole file");
+    project = env.updateProject({ kind: "local", github: null } as never);
+    asked = [];
+    await change(`${edited()}\nMore.\n`);
+    expect(asked[0]?.question).not.toContain("pull request");
+  });
+
   it("asks about a first vision too, with all of it on the card", async () => {
     // The scripted question compares with the file, so this one has its own.
     rmSync(file);

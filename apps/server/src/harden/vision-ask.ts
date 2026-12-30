@@ -91,6 +91,31 @@ function changedLines(before: string, after: string) {
   return { diff, added: starting("+"), removed: starting("-") };
 }
 
+/** How a text ends its lines, and each of its line ends in order. */
+function lineEnds(text: string) {
+  const ends = text.match(/\r?\n/g) ?? [];
+  const crlf = ends.filter((end) => end === "\r\n").length;
+  const kind = crlf === 0 ? "LF" : crlf === ends.length ? "CRLF" : "mixed CRLF and LF";
+  return { kind, ends: ends.join("") };
+}
+
+/** What changes in how the lines end, which the changed lines don't show. */
+function endingChanges(before: string, contents: string): string[] {
+  if (before === "") return [];
+  // A save ends the file with an LF when it has no final newline (`writeVision`), so one can only
+  // be added.
+  const newline = before.endsWith("\n") ? [] : ["A newline is added at the end of the file."];
+  const was = lineEnds(before);
+  const now = lineEnds(contents.endsWith("\n") ? contents : `${contents}\n`);
+  if (was.ends === "") return newline;
+  if (was.kind !== now.kind) {
+    return [`Its line endings change from ${was.kind} to ${now.kind}.`, ...newline];
+  }
+  // Both mixed: which line has which ending can differ.
+  const moved = was.kind !== "LF" && was.kind !== "CRLF" && was.ends !== now.ends;
+  return moved ? ["Some of its line endings (mixed CRLF and LF) change.", ...newline] : newline;
+}
+
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 const count = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
 
@@ -108,12 +133,18 @@ export function hardenVisionProposal<T extends VisionPlanShape>(
   const { diff, added, removed } = changedLines(was, contents);
   const upstream = lost.globs.length + lost.topics.length > 0 ? losing(plan, project) : null;
   const key = JSON.stringify([projectId, before.exists, digest(was), digest(contents)]);
-  const changes = diff
-    ? `${count(added)} added and ${count(removed)} removed, all shown below.`
-    : "No line of its text changes.";
+  const changes = [
+    diff
+      ? `${count(added)} added and ${count(removed)} removed, all shown below.`
+      : "No line of its text changes.",
+    ...endingChanges(was, contents),
+  ].join(" ");
+  // The card compares with the file here; the pull request compares with the one on GitHub.
   const github =
     project.kind === "github"
-      ? ["Saving it also opens or updates a pull request on GitHub, which you merge."]
+      ? [
+          "Saving it also opens or updates a pull request on GitHub, which you merge. The pull request contains the whole file, so also anything in it that isn't on GitHub yet.",
+        ]
       : [];
   const card = { header: "Vision", multiSelect: false, allowFreeText: true };
   const hardenDiff = diff || undefined;
@@ -142,7 +173,7 @@ export function hardenVisionProposal<T extends VisionPlanShape>(
         `The project's folder is ${quotedFolder(project.path)}.`,
       ].join(" "),
       options: [
-        { label: HARDEN_SAVE_VISION, description: "Saves exactly the text shown" },
+        { label: HARDEN_SAVE_VISION, description: "Saves exactly this change" },
         { label: "Don't save it", description: "The vision stays as it is" },
       ],
       hardenDiff,

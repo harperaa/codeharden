@@ -18,9 +18,9 @@ import { assertUserAsked, beforeGithub, projectOf } from "./shared";
  * Explaining and setting up software and dark factories (§10.1), for the orchestrator, who walks
  * the user through it, and for a project's PM. Every tool calls `FactorySetupService`. Steps that
  * change something need the user's own message behind the turn. Creating a repository
- * (`repository.ts`), whatever lets a factory do more by itself (`mode.ts`) and a vision that
- * protects less also need their own answer to a question CodeDen asks, since that turn may have
- * read text anyone wrote.
+ * (`repository.ts`), whatever lets a factory do more by itself (`mode.ts`) and every change to the
+ * vision also need their own answer to a question CodeDen asks, since that turn may have read text
+ * anyone wrote.
  */
 
 const projectId = z

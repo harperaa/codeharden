@@ -177,6 +177,18 @@ const REMOVED = [
       /\bOS temp directory\b[^\n]{0,160}?\bcounts as (?:inside the worktree|part of the workspace)\b/i,
     ],
   },
+  {
+    id: "vision-asks-only-when-protecting-less",
+    what: "an agent's change to the project vision asking only when it drops or narrows a protected area",
+    replacedBy:
+      "every change an agent makes to the vision asks first, on a card with the changed lines (`apps/server/src/harden/vision-ask.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 34)",
+    phrases: [
+      /\bfirst vision, areas added and every other change ask nothing\b/i,
+      /\bfor the mode,? and for a vision that protects less\b/i,
+      /\bWhen its new text would take away or narrow one of your protected areas, CodeDen shows you a question\b/i,
+      /\band taking away or narrowing a protected area in your vision also need your yes\b/i,
+    ],
+  },
 ];
 
 /**
@@ -386,6 +398,12 @@ describe("docs and comments don't describe removed behaviour", () => {
         "Pushing the tag triggers the Release workflow, which publishes to npm.",
         "`.github/workflows/release.yml` publishes the package.",
         "To release, dispatch the Release workflow from the Actions tab.",
+      ],
+      "vision-asks-only-when-protecting-less": [
+        "The first vision, areas added and every other change ask nothing.",
+        "for a GitHub repository, for the mode, and for a vision that protects less. The tool only proposes.",
+        "When its new text would take away or narrow one of your protected areas, CodeDen shows you a question that names it.",
+        "raising the budget and taking away or narrowing a protected area in your vision also need your yes to a card.",
       ],
     };
     for (const [id, lines] of Object.entries(samples)) {
