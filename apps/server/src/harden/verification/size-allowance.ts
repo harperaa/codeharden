@@ -1,24 +1,29 @@
 import { randomUUID } from "node:crypto";
 import type {
   AllowLargePullRequestInput,
+  FactoryTuning,
   MergeCheck,
   Project,
+  VerificationChangeSize,
   VerificationSizeAllowance,
+  VerificationSizeAllowedBy,
 } from "@codeden/contracts";
 import { conflict, errorMessage, notFound } from "../../services/errors";
-import { changeSize, overSizeLimit } from "../../services/factory/size";
+import type { FactoryPr } from "../../services/factory/github-port";
+import { changeSize, overSizeLimit, sizeLimitText } from "../../services/factory/size";
 import { workStarter } from "../../services/sessions/origin";
 import type { ActiveRun } from "./active-run";
 import { verifyInboxId } from "./closed-pr";
 import type { VerificationPorts } from "./ports";
 import { latestPerCheck, type PrRun, type VerificationRecordDb } from "./record-db";
+import { workingChange } from "./working-change";
 
 /**
- * A pull request over the size limit, outside the factory: a project manager may allow it with a
- * reason (`allow_large_pull_request`), by its number or, after a preflight's size failure, by the
- * session that will open it. The factory's rule and wording: it covers size only, so CI, the
- * review, tests and protected areas still count. Without one, the pull request of a session a
- * manager started goes to that manager; a person is asked only about sessions they started.
+ * A pull request over the size limit, outside the factory: a project manager, the orchestrator
+ * (`allow_large_pull_request`) or the owner (the Verification page) may allow it with a reason,
+ * by its number or, after a preflight's size failure, by the session that will open it. It covers
+ * size only, up to the size at the time plus 20%; CI, the review, tests and protected areas still
+ * count. Without one, the project's manager is asked; a person only when there is none to ask.
  */
 
 interface Ctx {
@@ -26,7 +31,20 @@ interface Ctx {
   db: VerificationRecordDb;
 }
 
-const allowances = (db: VerificationRecordDb, projectId: string): VerificationSizeAllowance[] =>
+/** Room for fixes: 20% over the measured size, rounded up. */
+const withRoom = (n: number) => Math.ceil((n * 6) / 5);
+
+const count = (n: number, what: string) => `${n.toLocaleString("en")} ${what}${n === 1 ? "" : "s"}`;
+const sizeText = (s: VerificationChangeSize) =>
+  `${count(s.lines, "line")} in ${count(s.files, "file")}`;
+
+const WHO = { pm: "the PM", orchestrator: "the orchestrator", person: "the owner" } as const;
+
+/** The project's allowances, oldest first. */
+export const sizeAllowances = (
+  db: VerificationRecordDb,
+  projectId: string,
+): VerificationSizeAllowance[] =>
   db
     .records({ projectId, kinds: ["size.allowed"] })
     .flatMap((r) => (r.kind === "size.allowed" ? [r.payload] : []));
@@ -40,7 +58,7 @@ export function sizeAllowance(
   db: VerificationRecordDb,
   of: { projectId: string; prNumber: number | null; sessionId: string | null },
 ): VerificationSizeAllowance | null {
-  const all = allowances(db, of.projectId);
+  const all = sizeAllowances(db, of.projectId);
   const byNumber =
     of.prNumber === null ? undefined : all.findLast((x) => x.prNumber === of.prNumber);
   if (byNumber) return byNumber;
@@ -50,6 +68,39 @@ export function sizeAllowance(
     all.findLast((x) => x.prNumber === null && x.sessionId === of.sessionId && !taken.has(x.id)) ??
     null
   );
+}
+
+/**
+ * The factory's checks with a size failure the allowance covers turned into a pass that says who
+ * allowed it, up to which size and why; past its ceiling the failure stays and says so. Every
+ * other check is returned as it is.
+ */
+export function withSizeAllowance(
+  checks: readonly MergeCheck[],
+  pr: FactoryPr,
+  tuning: Pick<FactoryTuning, "maxChangedLines" | "maxChangedFiles">,
+  allowed: VerificationSizeAllowance | null,
+): MergeCheck[] {
+  if (!allowed) return [...checks];
+  const { ceiling } = allowed;
+  // Each limit that is set, raised to the ceiling where that is higher.
+  const covered = !overSizeLimit(changeSize(pr), {
+    maxChangedLines:
+      tuning.maxChangedLines === null ? null : Math.max(tuning.maxChangedLines, ceiling.lines),
+    maxChangedFiles:
+      tuning.maxChangedFiles === null ? null : Math.max(tuning.maxChangedFiles, ceiling.files),
+  });
+  const who = WHO[allowed.allowedBy.kind];
+  return checks.map((c) => {
+    if (c.name !== "size" || c.state !== "fail") return c;
+    return covered
+      ? {
+          ...c,
+          state: "pass",
+          detail: `${c.detail}; allowed by ${who} up to ${sizeText(ceiling)}: ${allowed.reason}`,
+        }
+      : { ...c, detail: `${c.detail}, and past the ${sizeText(ceiling)} ${who} allowed` };
+  });
 }
 
 /** An oversized pull request takes its session's allowance: it covers no second one. */
@@ -76,9 +127,9 @@ export function takeAllowance(
 }
 
 /**
- * The size is all that stopped the run and a manager started the work: that manager is told, not
- * a person. False when a person has to be asked (their own session, more than the size, or no
- * project manager to tell).
+ * The size is all that stopped the run: the manager is asked, not a person (the one that started
+ * the work when one did, else the project's). False when a person has to be asked: more than the
+ * size stopped it, there is no manager to tell, or the pull request is the manager's own.
  */
 export async function tellManagerOfSize(
   ports: VerificationPorts,
@@ -86,20 +137,23 @@ export async function tellManagerOfSize(
   stops: readonly MergeCheck[],
 ): Promise<boolean> {
   const [size] = stops;
-  if (stops.length !== 1 || size?.name !== "size" || !a.owner) return false;
-  const starter = workStarter(a.owner);
-  if (starter.kind === "user") return false;
+  if (stops.length !== 1 || size?.name !== "size" || a.owner?.role === "pm") return false;
+  const starter = a.owner ? workStarter(a.owner) : null;
   const { projectId, prNumber } = a.run;
-  return ports
+  const split = a.owner ? `Have its session (${a.owner.id}) split it` : "Have it split";
+  const told = await ports
     .tellPm(
       projectId,
-      `Verification of #${prNumber} stopped before its review: ${size.detail}. Have its session (${a.owner.id}) split it, or, when it can't be split (an initial scaffold, a stack migration), call \`allow_large_pull_request\` with number ${prNumber} and the reason: verification then starts again by itself. It covers size only.`,
-      starter.kind === "pm" ? starter.id : undefined,
+      `Verification of #${prNumber} stopped before its review: ${size.detail}. ${split}, or, when it can't be split (an initial scaffold, a stack migration), call \`allow_large_pull_request\` with number ${prNumber} and the reason: verification then starts again by itself. It covers size only, up to 20% more than now.`,
+      starter?.kind === "pm" ? starter.id : undefined,
     )
     .catch((error: unknown) => {
       ports.log(`verification: tell the PM: ${errorMessage(error)}`);
       return false;
     });
+  // An earlier head's question to the person: the manager has it now.
+  if (told) ports.closeInbox(verifyInboxId(projectId, prNumber), "The project manager was asked");
+  return told;
 }
 
 /** The run ended before its review because of its size, and nothing else stopped it. */
@@ -110,7 +164,11 @@ function stoppedOnSize(db: VerificationRecordDb, run: PrRun): boolean {
   return failed.length === 1 && failed[0]?.check === "size";
 }
 
-/** The run to start again on this head: its latest stopped on its size, which is allowed now. */
+/**
+ * The run to start again on this head: its latest stopped on its size, and an allowance was given
+ * for the pull request after that run started. So each allowance starts it at most once, and one
+ * the change has outgrown doesn't start it over and over.
+ */
 export function allowedSizeDue(
   db: VerificationRecordDb,
   projectId: string,
@@ -119,36 +177,62 @@ export function allowedSizeDue(
 ): PrRun | null {
   const last = db.runs({ projectId, prNumber: number }).at(-1);
   if (!last || last.headSha !== headSha || !stoppedOnSize(db, last)) return null;
-  const of = { projectId, prNumber: number, sessionId: last.prSession.sessionId };
-  return sizeAllowance(db, of) ? last : null;
+  const rows = db.records({ projectId, kinds: ["run.started", "size.allowed"] });
+  const started = rows.findIndex((r) => r.kind === "run.started" && r.payload.id === last.id);
+  const given = rows.findLastIndex(
+    (r) =>
+      r.kind === "size.allowed" && r.payload.prNumber === number && r.payload.carriedFrom === null,
+  );
+  return given > started ? last : null;
 }
 
-/** `allow_large_pull_request`: record the PM's allowance; the service's next pass acts on it. */
+/** The size of what a session would push now, through its own runner. */
+async function sessionSize(ports: VerificationPorts, projectId: string, sessionId: string) {
+  const session = ports.sessions.get(sessionId);
+  if (session?.projectId !== projectId) {
+    throw notFound(`No session ${sessionId} in this project`, "session_not_found");
+  }
+  const base = session.baseBranch ?? ports.github.repo(projectId).defaultBranch;
+  try {
+    const { files } = await ports.sessions.diffToWorkingTree(session, `origin/${base}`);
+    return changeSize(workingChange(session, { title: "", body: "" }, files));
+  } catch (error) {
+    throw conflict(
+      `The size of session ${sessionId}'s change couldn't be read, so nothing was recorded (${errorMessage(error)}). Try again, or allow the pull request by its number once it is open.`,
+      "size_unknown",
+    );
+  }
+}
+
+/**
+ * Record an allowance (the tool, or the owner's route); the service's next pass acts on it. The
+ * size is measured here, never taken from the caller: it sets the ceiling.
+ */
 export async function allowLarge(
   { ports, db }: Ctx,
   project: Project,
-  input: AllowLargePullRequestInput,
-  pmSessionId: string,
+  input: Omit<AllowLargePullRequestInput, "projectId">,
+  by: VerificationSizeAllowedBy,
+  /** False once a new record was started: nothing is written there. */
+  live: () => boolean,
 ): Promise<string> {
   const projectId = project.id;
   const status = db.status();
   if (status.state !== "ok") {
     throw conflict(`It can't be recorded: ${status.reason}`, "verification_record");
   }
+  if (!ports.github.isGithubProject(projectId)) {
+    throw conflict("This project isn't on GitHub: it has no pull requests", "not_github");
+  }
   const open = ports.github.openPrs(projectId);
   let number = input.number ?? null;
   let sessionId = input.sessionId ?? null;
-  if (sessionId !== null) {
-    if (ports.sessions.get(sessionId)?.projectId !== projectId) {
-      throw notFound(`No session ${sessionId} in this project`, "session_not_found");
-    }
-    // Its pull request exists already: that one is meant.
-    number = open.find((p) => p.sessionId === sessionId)?.number ?? null;
-  }
+  // The session's pull request exists already: that one is meant.
+  if (sessionId !== null) number = open.find((p) => p.sessionId === sessionId)?.number ?? null;
   if (number !== null) {
     if (ports.factoryItem(projectId, number)) {
       throw conflict(
-        `#${number} is a factory item's: use factory_allow_large_change with its item id`,
+        `#${number} is a factory item's: its project manager uses factory_allow_large_change with its item id`,
         "factory_item",
       );
     }
@@ -159,9 +243,29 @@ export async function allowLarge(
       ports.sessions.linked(projectId, number, read.headBranch)?.id ??
       null;
   }
-  if (sessionId === pmSessionId) {
-    throw conflict("You can't allow your own pull request: a person decides", "own_pull_request");
+  if (sessionId !== null && sessionId === by.sessionId) {
+    throw conflict(
+      "You can't allow your own pull request: someone else decides",
+      "own_pull_request",
+    );
   }
+  const size =
+    number !== null
+      ? changeSize(await ports.github.details(projectId, number))
+      : await sessionSize(ports, projectId, sessionId as string);
+  const measured = { lines: size.lines, files: size.files };
+  const what = number !== null ? `#${number}` : `Session ${sessionId}'s change`;
+  const tuning = ports.tuning(projectId);
+  if (!overSizeLimit(size, tuning)) {
+    throw conflict(
+      `${what} is ${sizeText(measured)}, within the limit of ${sizeLimitText(tuning)}: there is nothing to allow`,
+      "within_limit",
+    );
+  }
+  if (!live()) {
+    throw conflict("A new record is being started: ask again", "verification_record");
+  }
+  const ceiling = { lines: withRoom(measured.lines), files: withRoom(measured.files) };
   const at = ports.now().toISOString();
   db.append({
     projectId,
@@ -173,19 +277,22 @@ export async function allowLarge(
       prNumber: number,
       sessionId,
       reason: input.reason,
-      allowedBy: pmSessionId,
+      allowedBy: by,
+      measured,
+      ceiling,
       carriedFrom: null,
       at,
     },
   });
+  const upTo = `up to ${sizeText(ceiling)} (it is ${sizeText(measured)} now)`;
   const rest = "CI, the review, tests and protected areas still count.";
   if (number === null) {
-    return `Recorded: the next pull request session ${sessionId} opens may be over the size limit. Tell it to call create_pull_request again. ${rest}`;
+    return `Recorded: the next pull request session ${sessionId} opens may be over the size limit, ${upTo}. Tell it to call create_pull_request again. ${rest}`;
   }
   const last = db.runs({ projectId, prNumber: number }).at(-1);
   if (!last || !stoppedOnSize(db, last)) {
-    return `Recorded: #${number} may be over the size limit. ${rest}`;
+    return `Recorded: #${number} may be over the size limit, ${upTo}. ${rest}`;
   }
-  ports.closeInbox(verifyInboxId(projectId, number), "The project manager allowed its size");
-  return `Recorded: #${number} may be over the size limit, and its verification starts again by itself. ${rest}`;
+  ports.closeInbox(verifyInboxId(projectId, number), "Its size was allowed");
+  return `Recorded: #${number} may be over the size limit, ${upTo}, and its verification starts again by itself. ${rest}`;
 }

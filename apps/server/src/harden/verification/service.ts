@@ -8,6 +8,7 @@ import {
   type VerificationModeView,
   type VerificationReviewByClass,
   type VerificationReviewSubmission,
+  type VerificationSizeAllowedBy,
   type VerificationStartNewResult,
 } from "@codeden/contracts";
 import { conflict, errorMessage, notFound } from "../../services/errors";
@@ -570,18 +571,17 @@ export class VerificationService {
     return requestRun(ctx, project, number, pmSessionId);
   }
 
-  /** `allow_large_pull_request` (`size-allowance.ts`); a run its size stopped starts again. */
+  /** Allow a pull request's size (`size-allowance.ts`); a run its size stopped starts again. */
   async allowLarge(
     projectId: string,
-    input: AllowLargePullRequestInput,
-    pmSessionId: string,
+    input: Omit<AllowLargePullRequestInput, "projectId">,
+    by: VerificationSizeAllowedBy,
   ): Promise<string> {
     const project = this.project(projectId);
     if (!project) throw notFound("No such project", "project_not_found");
-    if (this.resetting !== null) {
-      throw conflict("A new record is being started: ask again", "verification_record");
-    }
-    const text = await allowLarge({ ports: this.ports, db: this.db }, project, input, pmSessionId);
+    const generation = this.generation;
+    const live = () => this.generation === generation && this.resetting === null;
+    const text = await allowLarge({ ports: this.ports, db: this.db }, project, input, by, live);
     // Now rather than on the next pass; one that fails here is tried again there.
     void this.restarts
       .tick()

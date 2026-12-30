@@ -4,16 +4,17 @@ import type {
   Project,
   Session,
   VerificationCause,
+  VerificationSizeAllowance,
 } from "@codeden/contracts";
 import { evaluateChecks, hasTestResults } from "../../services/factory/checks";
-import type { FactoryPr } from "../../services/factory/github-port";
 import { changeEntries, changeKey } from "./change-key";
 import { causeOf } from "./outcome";
 import type { VerificationPorts } from "./ports";
 import type { VerificationRecordDb } from "./record-db";
 import { Recorder } from "./recorder";
 import { sessionQualifies } from "./rules";
-import { sizeAllowance } from "./size-allowance";
+import { sizeAllowance, withSizeAllowance } from "./size-allowance";
+import { workingChange } from "./working-change";
 
 /**
  * Preflight (`docs/codeharden-verification-design.md` §3.1, "Preflight"): stage 0 on a session's
@@ -143,7 +144,7 @@ export async function runPreflight(
       session,
       { title: input.title ?? "", body },
       diff.files,
-      allowed?.reason ?? null,
+      allowed,
     );
     const failures = checks.filter((x) => x.state === "fail");
     const names = failures
@@ -204,32 +205,12 @@ function stage0(
   session: Session,
   pr0: { title: string; body: string },
   files: readonly DiffFileStat[],
-  /** Why the PM allowed this session's next pull request over the size limit; null: it didn't. */
-  largeChange: string | null,
+  /** The allowance for this session's next pull request over the size limit, if any. */
+  allowed: VerificationSizeAllowance | null,
 ): MergeCheck[] {
-  const { title, body } = pr0;
-  const pr: FactoryPr = {
-    // No pull request yet: the checks read files, sizes, the title and the body, never the ref.
-    ref: { number: 0, url: "", state: "open" },
-    title,
-    body,
-    headSha: null,
-    headBranch: session.branch ?? "",
-    checks: "none",
-    failedChecks: [],
-    mergeable: "unknown",
-    additions: files.reduce((n, f) => n + f.additions, 0),
-    deletions: files.reduce((n, f) => n + f.deletions, 0),
-    files: files.map((f) => f.path),
-    renamedFrom: files.flatMap((f) => (f.oldPath ? [f.oldPath] : [])),
-    fileLines: files.map((f) => ({
-      path: f.path,
-      ...(f.oldPath ? { previousPath: f.oldPath } : {}),
-      lines: f.additions + f.deletions,
-    })),
-  };
+  const pr = workingChange(session, pr0, files);
   const tuning = ports.tuning(project.id);
-  return evaluateChecks({
+  const { checks } = evaluateChecks({
     pr,
     issueTitle: null,
     review: null,
@@ -244,10 +225,12 @@ function stage0(
     ciTimedOut: false,
     limits: project.factoryLimits,
     tuning,
-    largeChange,
+    // `withSizeAllowance` says who allowed it, and up to which size.
+    largeChange: null,
     areas: ports.areas(project.id),
     now: ports.now().toISOString(),
-  }).checks.filter((x) => PREFLIGHT_CHECKS.has(x.name));
+  });
+  return withSizeAllowance(checks, pr, tuning, allowed).filter((x) => PREFLIGHT_CHECKS.has(x.name));
 }
 
 /** The first answer for a change with failures: each with its fix, and how to open anyway. */

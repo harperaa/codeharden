@@ -650,7 +650,7 @@ export const VerificationRecord = z
     record("review.recorded", VerificationReview),
     // Phase 4b: an audit's result on a head, with its input key, for audit reuse.
     record("audit.recorded", VerificationAudit),
-    // A project manager let one pull request go over the size limit, and why.
+    // Someone let one pull request go over the size limit: who, why and up to which size.
     record("size.allowed", VerificationSizeAllowance),
     // Phase 6: a global lesson is filed under its source project; a delivery under the project
     // whose PM got it.

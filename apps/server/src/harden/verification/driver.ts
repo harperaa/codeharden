@@ -21,7 +21,12 @@ import { decideReview } from "./review-plan";
 import { briefOutsideReviewer, startReviewer } from "./reviewer-start";
 import { reviewerFound } from "./reviewer-wait";
 import { failedAndFixed, type RunEnd } from "./run-end";
-import { sizeAllowance, takeAllowance, tellManagerOfSize } from "./size-allowance";
+import {
+  sizeAllowance,
+  takeAllowance,
+  tellManagerOfSize,
+  withSizeAllowance,
+} from "./size-allowance";
 
 /** How long a reviewer whose turn failed is left to its session's own retry. */
 const FAILED_REVIEWER_MINUTES = 5;
@@ -107,9 +112,10 @@ export class RunDriver {
       checks: ChecksState,
       failed: string[],
       evidence: { screenshots: boolean; testOutput: boolean } | null,
-    ) =>
-      evaluateChecks({
-        pr: { ...(a.pr as NonNullable<ActiveRun["pr"]>), checks, failedChecks: failed },
+    ) => {
+      const pr = { ...(a.pr as NonNullable<ActiveRun["pr"]>), checks, failedChecks: failed };
+      const result = evaluateChecks({
+        pr,
         issueTitle: null,
         review: a.verdict,
         approvedHead: a.verdict ? run.headSha : null,
@@ -123,16 +129,19 @@ export class RunDriver {
         ciTimedOut: nowMs - a.firstSeenMs >= this.ports.ciGraceMs,
         limits: a.project.factoryLimits,
         tuning,
-        largeChange: allowed?.reason ?? null,
+        // `withSizeAllowance` says who allowed it, and up to which size.
+        largeChange: null,
         revert: false,
         areas: this.ports.areas(run.projectId),
         now: this.ports.now().toISOString(),
       });
+      return withSizeAllowance(result.checks, pr, tuning, allowed);
+    };
 
     // Stage 0: protected paths and size stop the run before any model call.
     if (!a.stage0Done) {
       takeAllowance({ ports: this.ports, db: this.db }, a, allowed);
-      const first = evaluate("pending", [], null).checks;
+      const first = evaluate("pending", [], null);
       const stops = first.filter(
         (c) => (c.name === "protected_paths" || c.name === "size") && c.state === "fail",
       );
@@ -141,7 +150,7 @@ export class RunDriver {
           this.record(a, c, []);
         }
         const why = stops.map((c) => c.detail ?? c.name).join("; ");
-        // A manager's session that is only too large goes to that manager, not to a person.
+        // One that is only too large goes to the project's manager, not to a person.
         const told = await tellManagerOfSize(this.ports, a, stops);
         return this.end.finish(a, told ? "failed" : "needs_person", why, first);
       }
@@ -219,8 +228,7 @@ export class RunDriver {
     // Judged on GitHub's severity now: an alert raised to high or critical fails `security`.
     const severityNow = new Map(outside.alerts.map((x) => [x.url, x.severity]));
     const high = openOutside.filter((f) => this.outside.isHighNow(f));
-    const evaluated = evaluate(ci.state, ci.failed, evidence);
-    let merge = evaluated.checks;
+    let merge = evaluate(ci.state, ci.failed, evidence);
     if (a.auditSkipped) ({ checks: merge } = withSkippedAudit(merge, a.verdict, a.auditSkipped));
     const checks: RunCheck[] = merge.map((c): MergeCheck => {
       if (c.name === "security" && high.length > 0) {

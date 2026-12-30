@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { SizeAllowedList } from "./size-allowed-list";
 import { dur, usd, useVerificationActions, useVerificationPrRuns, words } from "./use-verification";
 
 /**
@@ -244,6 +245,7 @@ export function RunsDialog({
         {data?.runs.length === 0 && (
           <p className="text-sm text-muted-foreground">No run of this pull request is recorded.</p>
         )}
+        {data && <SizeAllowedList list={data.sizeAllowances} />}
         {data?.runs.map(({ run, checks, fixes }) => (
           <section key={run.id} className="space-y-1 border-t border-border pt-2 text-xs">
             <h3 className="font-medium">

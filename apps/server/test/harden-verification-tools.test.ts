@@ -20,7 +20,7 @@ describe("verification's MCP tools", () => {
     expect(hardenVerificationTools.map((t) => t.roles)).toEqual([
       ["pm"],
       ["pm"],
-      ["pm"],
+      ["orchestrator", "pm"],
       ["agent"],
     ]);
   });

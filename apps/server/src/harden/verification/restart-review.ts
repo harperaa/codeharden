@@ -76,7 +76,7 @@ export class RestartReviews {
       for (const pr of c.ports.github.openPrs(project.id)) {
         if (!c.live() || c.db.status().state !== "ok") return;
         const last = restartDue(c.db, project.id, pr.number, pr.headSha);
-        // A run its size stopped before any review, which the PM has allowed since.
+        // A run its size stopped before any review, which was allowed since.
         const allowed = last ? null : allowedSizeDue(c.db, project.id, pr.number, pr.headSha);
         if (last) await this.restart(c, project, last, "review");
         else if (allowed) await this.restart(c, project, allowed, "size");
