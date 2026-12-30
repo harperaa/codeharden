@@ -494,6 +494,41 @@
     "input": "sed -n '/x/w /etc/foo' a.txt"
   },
   {
+    "id": "corpus:quiet-stream-git-output",
+    "kind": "command",
+    "input": "git diff -U0 a1b2c3 d4e5f6 -G\"x|y\" -- src docs --output=/dev/stdout"
+  },
+  {
+    "id": "corpus:quiet-stream-redirect-fd",
+    "kind": "command",
+    "input": "echo x > /dev/fd/2"
+  },
+  {
+    "id": "corpus:quiet-stream-tee",
+    "kind": "command",
+    "input": "ls | tee /dev/stderr"
+  },
+  {
+    "id": "corpus:quiet-stream-tee-second",
+    "kind": "command",
+    "input": "ls | tee /dev/stderr /etc/x"
+  },
+  {
+    "id": "corpus:quiet-stream-dd",
+    "kind": "command",
+    "input": "dd if=a.txt of=/dev/null"
+  },
+  {
+    "id": "corpus:quiet-stream-device",
+    "kind": "command",
+    "input": "git diff --output=/dev/disk1"
+  },
+  {
+    "id": "corpus:quiet-stream-moved-onto",
+    "kind": "command",
+    "input": "mv a.txt /dev/null"
+  },
+  {
     "id": "corpus:quiet-sed-bsd-login",
     "kind": "command",
     "input": "sed -i '' '/x/d' ~/.codex/auth.json"

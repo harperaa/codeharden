@@ -177,6 +177,50 @@ describe("sed", () => {
   });
 });
 
+describe("the standard streams and sinks", () => {
+  /** Output sent to `file`, as a redirect and as the file a command is told to write. */
+  const outputs = (file: string) => [
+    `git diff -U0 a1b2c3 d4e5f6 -G"x|y" -- src docs --output=${file}`,
+    `git log --output ${file}`,
+    `echo x > ${file}`,
+    `(echo x >> ${file}); ls 2> ${file}`,
+    `ls | tee ${file}`,
+    `ls | tee -a ${file} | wc -l`,
+    `dd if=a.txt of=${file}`,
+    `openssl x509 -in a.txt -out ${file}`,
+    `sed -n 's/a/b/w ${file}' a.txt`,
+    `sort -o ${file} a.txt`,
+  ];
+
+  it("take output at every level without asking", () => {
+    check(outputs("/dev/stdout"), "allow/allow/allow");
+    for (const file of ["null", "stderr", "tty", "fd/1", "fd/2"]) {
+      check([`echo x > /dev/${file}; git log --output=/dev/${file}`], "allow/allow/allow");
+    }
+  });
+
+  it("are the only paths in /dev that do, and changing one itself still asks", () => {
+    check(outputs("/dev/disk1"), "ask/ask/allow");
+    for (const file of ["fd/3", "fd/1/../../disk1", "stdout/x"]) {
+      check([`echo x > /dev/${file}`, `git log --output=/dev/${file}`], "ask/ask/allow");
+    }
+    check(
+      ["rm /dev/null", "mv a.txt /dev/null", "ln -sf a.txt /dev/stdout", "chmod 666 /dev/tty"],
+      "ask/ask/allow",
+    );
+    check(
+      [
+        "git diff --output=/dev/stdout > /etc/x",
+        "ls | tee /dev/stderr /etc/x",
+        "ls | tee -a a.txt /etc/x",
+      ],
+      "ask/ask/allow",
+    );
+    check(["ls | tee a.txt b.txt /dev/stderr"], "allow/allow/allow");
+    check(["ls | tee /dev/stderr ~/.npmrc"], "deny/deny/deny");
+  });
+});
+
 describe("inline scripts that name a path outside the worktree", () => {
   const py = (...lines: string[]) => ["python3 -I - <<'EOF'", ...lines, "EOF"].join("\n");
 

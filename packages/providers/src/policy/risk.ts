@@ -3,6 +3,7 @@ import { ghDeleteCommand, ghDestructiveCommand } from "../harden/gh-destructive"
 import { inlineScriptWrite } from "../harden/inline-script-reason";
 import { runTimeChange } from "../harden/outside-verdict";
 import { withGuardedPlaces } from "../harden/run-time-paths";
+import { outputsToStream } from "../harden/streams";
 import { unknownStartRisk } from "../harden/unknown-start";
 import { currentGitBranch } from "../util/git-head";
 import { agentPermissionsCommand } from "./agent-permissions";
@@ -293,6 +294,8 @@ function classifyActions(
   // A target a variable only names when the command runs counts as outside (`./variables`), and
   // is also judged by what is written before the variable (`../harden/outside-verdict`).
   const write = (target: string, where: RiskContext): RiskAssessment => {
+    // CodeHarden: output to a standard stream writes no file (`../harden/streams`).
+    if (outputsToStream(bin, target)) return SAFE;
     const judge = () => classifyWrite(target, where);
     if (!unresolvedTarget(cmd, target, where)) return judge();
     return runTimeChange(target, `Writes ${target}, ${UNRESOLVED}`, where, judge);
@@ -340,7 +343,9 @@ function classifyActions(
   // files copied, which stay in that folder whatever they are called.
   const dest = copies.words.find((word) => unresolvedTarget(cmd, word, ctx));
   if (dest !== undefined) found.push(write(dest, ctx));
-  else for (const target of copies.targets) found.push(classifyWrite(target, ctx));
+  else
+    for (const target of copies.targets)
+      if (!outputsToStream(bin, target)) found.push(classifyWrite(target, ctx));
   for (const target of targets) found.push(write(target, ctx));
   for (const target of toolWrites(bin, args)) found.push(write(target, here));
   // PowerShell's .NET file calls (`[IO.File]::Delete(…)`, `./ps-dotnet`).

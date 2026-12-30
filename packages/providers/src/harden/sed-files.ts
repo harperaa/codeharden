@@ -1,3 +1,5 @@
+import { isStream } from "./streams";
+
 /**
  * The files `sed -i` edits (§11.2). This module is CodeHarden's: `../policy/write-tools` asks it in
  * one line.
@@ -51,6 +53,8 @@ export function sedWrites(args: readonly string[]): string[] {
   }
   const files = scripted ? words : words.slice(1);
   if (!scripted && words[0] !== undefined) scripts.push(words[0]);
-  const named = scripts.flatMap((s) => [...s.matchAll(SCRIPT_WRITES)].map((m) => m[1] as string));
-  return [...(sedEditsInPlace(args) ? files : []), ...named.map((name) => name.trim())];
+  const named = scripts
+    .flatMap((s) => [...s.matchAll(SCRIPT_WRITES)].map((m) => (m[1] as string).trim()))
+    .filter((name) => !isStream(name));
+  return [...(sedEditsInPlace(args) ? files : []), ...named];
 }

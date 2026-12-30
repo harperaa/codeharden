@@ -117,6 +117,8 @@ function moreToolWrites(bin: string, args: string[]): string[] {
     return [...shortValues(args, "OPoa"), ...longs.flatMap((long) => optionValues(args, long))];
   }
   if (bin === "sort") return optionValues(args, "--output", "-o");
+  // CodeHarden: every file `tee` writes, also after a stream (`tee /dev/stderr x`, `./copies` reads one).
+  if (bin === "tee") return operands(args);
   if (bin === "patch") {
     const longs = ["--output", "--directory", "--reject-file"];
     return [...shortValues(args, "odr"), ...longs.flatMap((long) => optionValues(args, long))];
