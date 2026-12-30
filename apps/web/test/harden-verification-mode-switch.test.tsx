@@ -7,12 +7,13 @@ import { createMockClient } from "@/lib/api/mock";
 import { snapshotKey } from "@/lib/queries";
 import { renderWithClient } from "./utils";
 
-/** The PM strip's Verification mode switch: off by default, a person's switch, blocked off a factory. */
+/** The PM strip's Verification mode switch: the server's answer, a person's switch, blocked off a factory. */
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 
 const view = (over: Partial<VerificationModeView> = {}): VerificationModeView => ({
   projectId: "p1",
   mode: false,
+  chosen: true,
   active: false,
   blocked: null,
   record: null,

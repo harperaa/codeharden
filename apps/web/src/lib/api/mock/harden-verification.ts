@@ -11,6 +11,7 @@ import {
   verificationScenario,
   verificationVariantFromUrl,
 } from "./harden-verification-scenario";
+import { mockHeadChecks } from "./harden-verification-scenario-track";
 
 const later = <T>(value: T, ms = 120): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(value), ms));
@@ -20,6 +21,7 @@ type VerificationCalls = Pick<
   | "verificationPage"
   | "verificationActiveCount"
   | "verificationPrRuns"
+  | "verificationPrChecks"
   | "verificationAccept"
   | "verificationEscape"
   | "verificationVerify"
@@ -119,13 +121,17 @@ export function mockVerificationApi(
         }),
       });
     },
-    // As the server counts: each project's open items that are still running.
-    verificationActiveCount: async () =>
-      later({
-        active: scenario
-          .page(30)
-          .projects.reduce((n, p) => n + p.open.filter((o) => o.state === "running").length, 0),
-      }),
+    // As the server counts: open items, releases and syncs that are still running.
+    verificationActiveCount: async () => {
+      const { projects } = scenario.page(30);
+      const running = (key: "open" | "releases" | "syncs") =>
+        projects.reduce((n, p) => n + p[key].filter((x) => x.state === "running").length, 0);
+      const releases = running("releases");
+      const syncs = running("syncs");
+      return later({ active: running("open") + releases + syncs, releases, syncs });
+    },
+    verificationPrChecks: async (projectId, prNumber) =>
+      later({ projectId, prNumber, checks: mockHeadChecks(projectId, prNumber), problem: null }),
     verificationPrRuns: async (projectId, prNumber) => later(scenario.prRuns(projectId, prNumber)),
     verificationAccept: async (req) => {
       const item = scenario
@@ -214,6 +220,7 @@ export function mockVerificationApi(
       return later({
         projectId,
         mode: true,
+        chosen: true,
         active: true,
         blocked: null,
         record: null,

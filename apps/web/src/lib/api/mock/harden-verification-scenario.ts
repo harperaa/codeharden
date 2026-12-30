@@ -14,19 +14,20 @@ import {
   VerificationPrRuns,
 } from "@codeden/contracts";
 import { all3b, storefront3b } from "./harden-verification-scenario-3b";
+import { storefrontTrack } from "./harden-verification-scenario-track";
 
 /**
  * The mock client's Verification page (`VITE_CODEDEN_MOCK=1`, `docs/codeharden-verification-page.md`):
- * made-up figures for the mock world's projects. `?verification=empty|open` in the address picks
- * another scenario when the app loads: no runs yet, or one project with one pull request that
- * needs you. The default shows several projects with every kind of figure.
+ * made-up figures for the mock world's projects. `?verification=empty|open|releases` in the
+ * address picks another scenario when the app loads: no runs yet, one project with one pull
+ * request that needs you, or that project with releases, nightly runs and syncs. The default shows several projects with every kind of figure.
  */
-export type VerificationVariant = "rich" | "empty" | "open";
+export type VerificationVariant = "rich" | "empty" | "open" | "releases";
 
 export function verificationVariantFromUrl(): VerificationVariant {
   if (typeof window === "undefined") return "rich";
   const asked = new URLSearchParams(window.location.search).get("verification");
-  return asked === "empty" || asked === "open" ? asked : "rich";
+  return asked === "empty" || asked === "open" || asked === "releases" ? asked : "rich";
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -241,9 +242,10 @@ export function verificationScenario(variant: VerificationVariant) {
       },
       days_,
     );
-    if (variant === "open") {
+    if (variant === "open" || variant === "releases") {
       const one = {
         ...storefront,
+        ...(variant === "releases" ? storefrontTrack() : {}),
         open: [storefront.open[0] as VerificationOpenItem],
         inVerification: 0,
         escapes: [],

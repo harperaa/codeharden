@@ -6,7 +6,7 @@ import { useClient } from "@/lib/api";
 import { useProject } from "@/lib/queries";
 
 const OFF_HINT =
-  "Verify every pull request opened outside the factory in this project: CI, tests, an independent review and fix rounds. Off by default.";
+  "Verify every pull request opened outside the factory in this project: CI, tests, an independent review and fix rounds. Releases and upstream syncs are followed too. On by default in a factory; your choice is kept.";
 /** The short note beside the switch outside a factory; the full reason is the tooltip. */
 const NOT_A_FACTORY_NOTE = "Only in software or dark factory mode";
 const STORED_ON_HINT =

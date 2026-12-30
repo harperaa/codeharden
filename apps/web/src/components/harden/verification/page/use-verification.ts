@@ -34,6 +34,17 @@ export function useVerificationPrRuns(projectId: string, prNumber: number | null
   });
 }
 
+/** Every check on a pull request's head; asked again every minute while it is open. */
+export function useVerificationPrChecks(projectId: string, prNumber: number) {
+  const client = useClient();
+  return useQuery({
+    queryKey: [...verificationKey, "checks", projectId, prNumber],
+    queryFn: () => client.dashboard.verificationPrChecks(projectId, prNumber),
+    refetchInterval: 60_000,
+    retry: false,
+  });
+}
+
 /** Accept, record an escape, or verify now; each refreshes the page when it settles. */
 export function useVerificationActions() {
   const client = useClient();

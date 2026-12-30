@@ -9,6 +9,7 @@ import { TrendChart, type TrendSeries } from "@/components/harden/dashboard/tren
 import { Button } from "@/components/ui/button";
 import { useProject } from "@/lib/queries";
 import { AcceptDialog, EscapeDialog, RunsDialog } from "./dialogs";
+import { FollowedRows } from "./followed";
 import { LearningSection } from "./learning-section";
 import { ProjectRows3b } from "./project-3b";
 import { ProjectLine } from "./project-line";
@@ -228,6 +229,7 @@ export function ProjectBlock({
               </ul>
             )}
           </Row>
+          <FollowedRows view={view} onOpenPr={setRunsOf} />
           <Row label="Most failing">
             {failing.length === 0
               ? "–"

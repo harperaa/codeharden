@@ -20,8 +20,8 @@ function CountBadge({ count, label, testId }: { count: number; label: string; te
 /**
  * The sidebar's Dashboard entry, above the Inbox, followed by the Verification entry at the same
  * level. Dashboard shows how many items wait on you across projects (the server's `needsYou`, the
- * same definition the page counts); Verification shows how many pull requests are in verification
- * right now. Both are asked every minute and again a few seconds after an event that can change
+ * same definition the page counts); Verification shows how many pull requests, releases and
+ * upstream syncs are in verification right now. Both are asked every minute and again a few seconds after an event that can change
  * them.
  */
 export function DashboardNavRow() {
