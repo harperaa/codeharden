@@ -18,7 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { jobs, stepScript, workflowFile } from "./test-support/workflow.mjs";
+import { jobs, stepScript, workflowEnv, workflowFile } from "./test-support/workflow.mjs";
 
 const workflow = workflowFile("harden-release.yml");
 const all = jobs(workflow);
@@ -56,6 +56,7 @@ function runStep(name, files, env = {}) {
       cwd: work,
       encoding: "utf8",
       env: {
+        ...workflowEnv(workflow),
         PATH: process.env.PATH,
         RUNNER_TEMP: temp,
         ARTIFACT: artifact,
@@ -179,6 +180,12 @@ describe.skipIf(!hasJq)("taking the npm package, run as written", () => {
     }
   });
 
+  it("stops on a tag that was moved, although the package is the right one", () => {
+    const run = take({ [FILE]: packed }, { CHECKED: "b".repeat(40) });
+    expect(run).toMatchObject({ status: 1, folder: { "npm-package": null } });
+    expect(run.log).toContain("was moved while this run was building");
+  });
+
   it("refuses another package, a link and a missing file", () => {
     const other = tarball("other", "2026.105.518");
     expect(take({ [FILE]: other }).log).toContain("is not the one this run packed");
@@ -257,6 +264,9 @@ describe("handing on the SHA-256 of what a job made", () => {
         "SUMS: $E{{ inputs.dry-run && needs.build.outputs.mac_app || needs.sign.outputs.mac_app }}",
       ],
       ["pack-mac", "installers: $E{{ steps.files.outputs.sums }}"],
+      ["lists", "WINDOWS: $E{{ needs.build.outputs.windows }}"],
+      ["lists", "LINUX: $E{{ needs.build.outputs.linux }}"],
+      ["lists", "MACOS: $E{{ needs.pack-mac.outputs.installers }}"],
       ["release", "WINDOWS: $E{{ needs.build.outputs.windows }}"],
       ["release", "LINUX: $E{{ needs.build.outputs.linux }}"],
       ["release", "MACOS: $E{{ needs.pack-mac.outputs.installers }}"],

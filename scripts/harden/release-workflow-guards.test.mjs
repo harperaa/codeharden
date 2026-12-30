@@ -8,7 +8,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { D, jobs, runBlocks, stepScript, workflowFile } from "./test-support/workflow.mjs";
+import {
+  D,
+  jobs,
+  runBlocks,
+  stepScript,
+  workflowEnv,
+  workflowFile,
+} from "./test-support/workflow.mjs";
 
 const workflow = workflowFile("harden-release.yml");
 const all = jobs(workflow);
@@ -38,8 +45,10 @@ function runStep(job, name, env = {}, files = []) {
       cwd: dir,
       encoding: "utf8",
       env: {
+        ...workflowEnv(workflow),
         PATH: process.env.PATH,
         RUNNER_TEMP: dir,
+        GITHUB_STEP_SUMMARY: join(dir, "summary"),
         GITHUB_REPOSITORY: "example/app",
         GITHUB_SHA: CHECKED,
         TAG: "v2026.0105.0518",
@@ -223,6 +232,107 @@ describe("a file that is missing from the release", () => {
       expect(run.log).toContain("::error::missing:");
     }
     expect(look([]).status).toBe(1);
+  });
+});
+
+describe("the lists of installers, before npm is published", () => {
+  const HASH = "0".repeat(64);
+  const V = "2026.105.518";
+  const LISTS = {
+    WINDOWS: [`App-Setup-${V}.exe`, `App-Setup-${V}.exe.blockmap`, "latest.yml"],
+    MACOS: [
+      ...["arm64", "x64"].flatMap((arch) => [`App-${V}-${arch}.dmg`, `App-${V}-${arch}.zip`]),
+      `App-${V}-arm64.zip.blockmap`,
+      "latest-mac.yml",
+    ],
+    LINUX: [`App-${V}-x86_64.AppImage`, `app_${V}_amd64.deb`, "latest-linux.yml"],
+  };
+  const text = (names) => names.map((name) => `${HASH}  ${name}`).join("\n");
+  const good = Object.fromEntries(Object.entries(LISTS).map(([k, names]) => [k, text(names)]));
+  const look = (env = {}) =>
+    runStep("lists", "Every system's list is there, well formed and complete", { ...good, ...env });
+
+  it("pass when every system's is there", () => {
+    const run = look();
+    expect(run.status, run.log).toBe(0);
+    expect(run.log).toBe("Windows: 3 files\nmacOS: 6 files\nLinux: 3 files\n");
+  });
+
+  it("stop when one is empty, or a file is missing from it", () => {
+    for (const [system, names] of Object.entries(LISTS)) {
+      const empty = look({ [system]: "" });
+      expect(empty.status, system).toBe(1);
+      expect(empty.log).toContain("is empty. Nothing was published.");
+      for (const name of names.filter((other) => !other.endsWith(".blockmap"))) {
+        const run = look({ [system]: text(names.filter((other) => other !== name)) });
+        expect(run.status, name).toBe(1);
+        expect(run.log).toContain("has no file that ends in");
+      }
+    }
+  });
+
+  it("stop on a line that is no SHA-256 with a name of this version, and on a name twice", () => {
+    for (const [system, names] of Object.entries(LISTS)) {
+      for (const line of [
+        "",
+        names[0],
+        `${HASH.slice(1)}  ${names[0]}`,
+        `${HASH} ${names[0]}`,
+        `${"G".repeat(64)}  ${names[0]}`,
+        `${HASH}  ../${names[0]}`,
+        `${HASH}  ${names[0].replace(V, "2026.105.519")}`,
+        `${HASH}  run.sh`,
+      ]) {
+        const run = look({ [system]: `${line}\n${good[system]}` });
+        expect(run.status, `${system}: ${line}`).toBe(1);
+        expect(run.log).toContain("has a line that is not a SHA-256");
+      }
+      const twice = look({ [system]: `${good[system]}\n${"1".repeat(64)}  ${names[0]}` });
+      expect(twice.status, system).toBe(1);
+      expect(twice.log).toContain("names a file twice");
+    }
+  });
+});
+
+describe("the last job, which looks at what was published", () => {
+  const VERSION = "2026.0105.0518";
+  const look = (step, env) => runStep("verify", step, { VERSION, ...env });
+
+  it("fails when npm's latest is not this version, or it doesn't install", () => {
+    const step = "npm's latest is this version, installs and runs";
+    const passed = look(step);
+    expect(passed.status).toBe(0);
+    // Without `--no-expect-latest`, which would leave the question of npm's latest out.
+    expect(passed.log).toBe(
+      `node scripts/harden/npm-verify.mjs --version ${VERSION} --retries 40 --retry-delay 15\n`,
+    );
+    expect(look(step, { STATUS: "1" }).status).toBe(1);
+  });
+
+  it("fails when npx doesn't start it", () => {
+    const passed = look("npx starts it", { ANSWER: 'echo "start $*"' });
+    expect(passed.status).toBe(0);
+    expect(passed.log).toBe(`start example@2026.105.518 example ${VERSION}\n`);
+    expect(look("npx starts it", { ANSWER: "exit 1" }).status).toBe(1);
+    expect(look("npx starts it", { FAILURE: "Bad Gateway (HTTP 502)" }).status).toBe(1);
+  });
+
+  it("fails when GitHub's latest release is another one", () => {
+    const step = "GitHub's latest release is this one";
+    expect(look(step, { ANSWER: "v2026.0105.0518" }).status).toBe(0);
+    const other = look(step, { ANSWER: "v2026.0104.0518" });
+    expect(other.status).toBe(1);
+    expect(other.log).toContain("GitHub's latest release is v2026.0104.0518");
+    expect(look(step, { FAILURE: "Bad Gateway (HTTP 502)" }).status).toBe(1);
+  });
+
+  it("fails when the installers are not the ones the update files name", () => {
+    const step = "The installers people download are the ones the update files name";
+    const passed = look(step);
+    expect(passed.status).toBe(0);
+    expect(passed.log).toMatch(/^node \S+\/release-verify-files\.mjs\n$/);
+    expect(look(step, { STATUS: "1" }).status).toBe(1);
+    expect(look(step, { FAILURE: "Not Found (HTTP 404)" }).status).toBe(1);
   });
 });
 

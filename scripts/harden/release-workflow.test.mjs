@@ -72,11 +72,14 @@ describe("the release workflow", () => {
         build: ["contents: read"],
         sign: ["contents: read", "actions: read"],
         "pack-mac": ["contents: read", "actions: read"],
+        // `{}`: it reads two jobs' outputs and asks nobody.
+        lists: null,
         "publish-npm": ["contents: read", "actions: read", "id-token: write"],
         release: ["contents: write", "actions: read"],
         verify: ["contents: read"],
       },
     );
+    expect(key("lists", "permissions")).toBe("{}");
   });
 
   it("gives secrets to the two jobs in the environment alone, each only its own", () => {
@@ -97,7 +100,7 @@ describe("the release workflow", () => {
   });
 
   it("runs no code of the repository where a secret is or where something is written", () => {
-    for (const job of ["check", "tests", "sign", "publish-npm", "release"]) {
+    for (const job of ["check", "tests", "sign", "lists", "publish-npm", "release"]) {
       expect(all[job], job).not.toMatch(RUNS_REPOSITORY_CODE);
     }
     // The single scripts they do run come from the commit the run was started on, which is the
@@ -116,17 +119,21 @@ describe("the release workflow", () => {
     expect(needs("sign")).toEqual(["check", "tests", "unit", "package", "build"]);
     expect(needs("publish-npm")).toEqual([
       ...["check", "tests", "unit", "package", "build"],
-      ...["sign", "pack-mac"],
+      ...["sign", "pack-mac", "lists"],
     ]);
+    expect(needs("lists")).toEqual(["check", "build", "pack-mac"]);
     expect(needs("release")).toEqual(["check", "build", "pack-mac", "publish-npm"]);
     expect(needs("verify")).toEqual(["check", "publish-npm", "release"]);
-    // None of them runs after a failure: only `pack-mac` has a condition of its own, for the
-    // dry run, and it asks for the results it needs by name.
+    // None of them runs after a failure: only `pack-mac` and `lists` have a condition of their
+    // own, for the dry run, and they ask for the results they need by name.
     for (const job of ["tests", "sign", "publish-npm", "release", "verify"]) {
       expect(key(job, "if"), job).toBe(`${D}{{ !inputs.dry-run }}`);
     }
     expect(key("pack-mac", "if")).toBe(
       `${D}{{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || (inputs.dry-run && needs.sign.result == 'skipped')) }}`,
+    );
+    expect(key("lists", "if")).toBe(
+      `${D}{{ !cancelled() && needs.build.result == 'success' && needs.pack-mac.result == 'success' }}`,
     );
     for (const job of ["check", "unit", "package", "build"]) {
       expect(key(job, "if")).toBeUndefined();

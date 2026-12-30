@@ -40,7 +40,8 @@ run-name: Release ${{ inputs.tag }} ${{ inputs.dry-run && '(dry run)' || '(sign 
 #   build       none                         yes                    nothing
 #   sign         the Developer ID             no (one script)        nothing
 #   pack-mac     none                         yes                    nothing
-#   publish-npm  none; npm trusts this job    no                     the npm package
+#   lists        none                         no                     nothing
+#   publish-npm  none; npm trusts this job    no                    the npm package
 #   release      none                         no                     the GitHub release
 #   verify       none                         yes                    nothing
 # "One script" is a single file with no dependencies, read from the commit this run's workflow
@@ -87,6 +88,11 @@ concurrency:
 
 env:
   CODEHARDEN_REPO: harperaa/codeharden
+  # The names each system's files may have, with VERSION for the release's npm version. `lists`
+  # and `release` both hold the files to them.
+  WINDOWS_NAMES: ^([A-Za-z0-9][A-Za-z0-9._-]*-Setup-VERSION[.]exe([.]blockmap)?|latest[.]yml)$
+  MACOS_NAMES: ^([A-Za-z0-9][A-Za-z0-9._-]*-VERSION-(arm64|x64)[.](dmg|zip)([.]blockmap)?|latest-mac[.]yml)$
+  LINUX_NAMES: ^([A-Za-z0-9][A-Za-z0-9._-]*(-VERSION-x86_64[.]AppImage([.]blockmap)?|_VERSION_amd64[.]deb)|latest-linux[.]yml)$
 
 jobs:
   check:
@@ -881,11 +887,56 @@ jobs:
           retention-days: 30
           overwrite: true
 
+  # What `release` will check the installers by, looked at before npm is published: a version on
+  # npm can't be taken back, so a list that got lost on the way must not be found out after it.
+  # A job of its own, because a job can't read its own outputs.
+  lists:
+    name: Check the lists of installers
+    needs: [check, build, pack-mac]
+    # In a dry run too, in which `sign`, which `pack-mac` needs, is skipped.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.pack-mac.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every system's list is there, well formed and complete
+        shell: bash
+        env:
+          NPM_VERSION: ${{ needs.check.outputs.npm_version }}
+          WINDOWS: ${{ needs.build.outputs.windows }}
+          LINUX: ${{ needs.build.outputs.linux }}
+          MACOS: ${{ needs.pack-mac.outputs.installers }}
+        run: |
+          set -euo pipefail
+          stop() { printf '::error::The list of %s files %s. Nothing was published.\n' "$1" "$2"; exit 1; }
+          # look <system> <list> <names it may have> <ending each list must have>...
+          look() {
+            local system="$1" list="$2" names="$3" line end twice
+            shift 3
+            if [ -z "$list" ]; then stop "$system" "is empty"; fi
+            while IFS= read -r line; do
+              if ! [[ "$line" =~ ^[0-9a-f]{64}"  " ]] || ! [[ "${line:66}" =~ $names ]]; then
+                stop "$system" "has a line that is not a SHA-256 and one of this version's names"
+              fi
+            done <<< "$list"
+            twice=$(cut -c 67- <<< "$list" | sort | uniq -d)
+            if [ -n "$twice" ]; then stop "$system" "names a file twice"; fi
+            for end in "$@"; do
+              if ! grep -qE -- "${end}\$" <<< "$list"; then stop "$system" "has no file that ends in ${end}"; fi
+            done
+            echo "${system}: $(wc -l <<< "$list" | tr -d ' ') files"
+          }
+          version="${NPM_VERSION//./[.]}"
+          look Windows "$WINDOWS" "${WINDOWS_NAMES//VERSION/$version}" '[.]exe' '  latest[.]yml'
+          look macOS "$MACOS" "${MACOS_NAMES//VERSION/$version}" \
+            '-arm64[.]dmg' '-x64[.]dmg' '-arm64[.]zip' '-x64[.]zip' '  latest-mac[.]yml'
+          look Linux "$LINUX" "${LINUX_NAMES//VERSION/$version}" '[.]AppImage' '[.]deb' '  latest-linux[.]yml'
+
   # The one job npm trusts. It runs no code of the repository and installs nothing: it takes
   # the tarball `package` made, checks that it is that tarball, and publishes it.
   publish-npm:
     name: Publish on npm
-    needs: [check, tests, unit, package, build, sign, pack-mac]
+    needs: [check, tests, unit, package, build, sign, pack-mac, lists]
     if: ${{ !inputs.dry-run }}
     environment: release
     runs-on: ubuntu-latest
@@ -1107,11 +1158,10 @@ jobs:
             done <<< "$sums"
             if [ -n "$(ls -A "$from")" ]; then stop "$1 holds more than the files its job named"; fi
           }
-          app='[A-Za-z0-9][A-Za-z0-9._-]*'
-          version="${NPM_VERSION//./\\.}"
-          take desktop-windows-latest "$WINDOWS" "^(${app}-Setup-${version}\.exe(\.blockmap)?|latest\.yml)\$"
-          take desktop-macos-latest "$MACOS" "^(${app}-${version}-(arm64|x64)\.(dmg|zip)(\.blockmap)?|latest-mac\.yml)\$"
-          take desktop-ubuntu-latest "$LINUX" "^(${app}-${version}-x86_64\.AppImage(\.blockmap)?|${app}_${version}_amd64\.deb|latest-linux\.yml)\$"
+          version="${NPM_VERSION//./[.]}"
+          take desktop-windows-latest "$WINDOWS" "${WINDOWS_NAMES//VERSION/$version}"
+          take desktop-macos-latest "$MACOS" "${MACOS_NAMES//VERSION/$version}"
+          take desktop-ubuntu-latest "$LINUX" "${LINUX_NAMES//VERSION/$version}"
           ls -la "$files"
 
       - name: Check that every system's files are there
@@ -1218,7 +1268,9 @@ jobs:
       # The registry can take a few minutes to show a new version everywhere.
       - name: npm's latest is this version, installs and runs
         shell: bash
-        run: node scripts/harden/npm-verify.mjs --version "$VERSION" --retries 40 --retry-delay 15
+        run: |
+          set -euo pipefail
+          node scripts/harden/npm-verify.mjs --version "$VERSION" --retries 40 --retry-delay 15
       - name: npx starts it
         shell: bash
         env:

@@ -42,6 +42,7 @@ An agent runs step 2 only when the owner asks for that release in the conversati
 | Build (three systems) | Builds the desktop app; on Windows and Linux also the installers, which it starts | none | yes | nothing |
 | Sign and notarize the macOS app | Signs with the Developer ID and has Apple notarize it | the Developer ID | no | nothing |
 | Pack the macOS installers | Makes the `.dmg` and `.zip` files from the signed app and checks the signatures | none | yes | nothing |
+| Check the lists of installers | Stops when the list of a system's files and their SHA-256 is empty, malformed or incomplete, before anything is published | none | no | nothing |
 | Publish on npm | Checks that the package is the one packed above, then publishes it with provenance | none: npm trusts this job | no | the npm package |
 | Attach the installers and publish the release | Stops when a newer release is out; creates the GitHub release as a draft, attaches the files, publishes it last | none | no | the GitHub release |
 | Verify what was published | What a person gets now, from the public registry and release page: the package installs and starts and has its provenance, and every installer is the one the update files name | none | yes | nothing |
@@ -84,6 +85,11 @@ Run the same command again: `scripts/harden/release.sh --publish`. It goes on wh
 Nothing is published twice. npm is asked before a publish, and again when a publish reports a failure. A GitHub release that is already published keeps the files it has and gets only the missing ones. "Re-run failed jobs" on the run's page does the same, a failed part of the unit tests included; what the finished jobs built is kept for the same 30 days.
 
 An older release is never made the latest again. When a newer one is out, a run that is continued for the older one stops: npm refuses the older version, and the job that publishes the GitHub release stops before it creates or attaches anything.
+
+Two things the workflow can't prevent, so don't do them:
+
+- **Don't re-run an old "Desktop installers" run once a newer release is out.** Those runs are from before this workflow. A re-run uses the workflow file of its own time, which lacks this check, and could make the old release the latest again.
+- **Don't run `scripts/harden/publish.sh` while a release is running.** Both would publish to npm at the same time. Wait until the run has ended, or cancel it first.
 
 If the fault is in the released code, fix it on `harden` and make a new release. A version on npm can't be replaced; mark a bad one with `npm deprecate`.
 

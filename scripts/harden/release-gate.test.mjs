@@ -228,6 +228,13 @@ describe("waiting for the tests of a release's code", () => {
     expect(again.error).toBeNull();
     expect(again.posts).toHaveLength(2);
     expect((await wait([rest], { post })).error).toContain("502");
+    // A rate limit that asks for longer than the next look is waited out before it.
+    const limit = Object.assign(new Error("GitHub answered 429"), { unsure: true, wait: 200 });
+    const later = async (n) => {
+      if (n === 1) throw limit;
+    };
+    const waited = await wait([rest, rest, rest, [...rest, mine]], { post: later });
+    expect(waited).toMatchObject({ error: null, slept: 200 + 60 });
     const refused = async () => {
       throw new Error("GitHub answered 403");
     };
@@ -325,6 +332,42 @@ describe("asking GitHub and npm", () => {
     }
   });
 
+  const limited = (status, headers = {}, message = "") =>
+    new Response(JSON.stringify({ message }), { status, headers });
+
+  it("waits out a rate limit within the same tries, as long as it asks for", async () => {
+    const ok = () => json({ ok: 1 });
+    const { api, waits } = asked(
+      () => limited(429, { "retry-after": "2" }),
+      () => limited(403, { "retry-after": "120" }),
+      () => limited(403, {}, "You have exceeded a secondary rate limit."),
+      () => limited(429),
+      ok,
+    );
+    expect(await api.get("/x")).toEqual({ ok: 1 });
+    // Never sooner than asked, and never sooner than after a server error.
+    expect(waits).toEqual([5, 120, 30, 60]);
+    const reset = String(Math.floor(Date.now() / 1000) + 200);
+    const used = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset };
+    const primary = asked(() => limited(403, used), ok);
+    expect(await primary.api.get("/x")).toEqual({ ok: 1 });
+    expect(primary.waits[0]).toBeGreaterThan(190);
+    expect(primary.waits[0]).toBeLessThanOrEqual(201);
+  });
+
+  it("is an error when a rate limit goes on, or asks for more than five minutes", async () => {
+    const going = asked(() => limited(429, { "retry-after": "1" }));
+    await expect(going.api.get("/x")).rejects.toThrow("5 times in a row");
+    expect(going.calls()).toBe(5);
+    const long = asked(() => limited(403, { "retry-after": "301" }));
+    await expect(long.api.get("/x")).rejects.toThrow("lasts another 301 seconds");
+    expect(long.calls()).toBe(1);
+    // A refusal with requests left is no rate limit.
+    const no = asked(() => limited(403, { "x-ratelimit-remaining": "900" }, "Forbidden"));
+    await expect(no.api.get("/x")).rejects.toThrow("GitHub answered 403");
+    expect(no.calls()).toBe(1);
+  });
+
   it('takes only a 404 for "there is none", and any other refusal at its word', async () => {
     expect(await asked(() => json({}, 404)).api.get("/x")).toBeNull();
     for (const status of [401, 403, 422]) {
@@ -339,6 +382,9 @@ describe("asking GitHub and npm", () => {
       [() => json({}, 502), true],
       [dropped, true],
       [() => json({}, 422), false],
+      [() => json({}, 403), false],
+      [() => limited(429, { "retry-after": "90" }), true],
+      [() => limited(429, { "retry-after": "900" }), false],
     ]) {
       const { api, calls } = asked(answer);
       const error = await api.post("/x", {}).catch((e) => e);

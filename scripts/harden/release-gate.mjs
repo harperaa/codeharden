@@ -39,6 +39,8 @@ const APPEAR_SECONDS = 10 * 60;
 const WAIT_SECONDS = 90 * 60;
 /** The waits before a question is asked again that got a 5xx or no answer; then it is an error. */
 const RETRY_SECONDS = [5, 15, 30, 60];
+/** The longest wait a rate limit may ask for; a longer one is an error at once. */
+const RATE_LIMIT_SECONDS = 5 * 60;
 const PER_PAGE = 100;
 
 /** Compares two versions of the form `2026.105.518`; negative when `a` is older. */
@@ -123,8 +125,29 @@ export function verdict(runs, required, { sha, codeSha }) {
 }
 
 /**
- * GitHub's and npm's answers, by plain HTTPS. A question that gets a 5xx, no answer or half of
- * one is asked again a few times, and is an error after that: never an empty answer.
+ * The seconds a refusal asks to wait when it is a rate limit (0 when it names none), and null
+ * for any other refusal. GitHub answers 403 or 429, with `retry-after`, with a used-up
+ * `x-ratelimit-remaining` and the time it is filled up again, or with the message alone.
+ */
+export async function rateLimitWait(response, now = Date.now()) {
+  if (response.status !== 403 && response.status !== 429) return null;
+  const after = response.headers.get("retry-after");
+  if (after !== null) {
+    const seconds = /^\d+$/.test(after) ? Number(after) : (Date.parse(after) - now) / 1000;
+    return Math.max(0, Math.ceil(seconds)) || 0;
+  }
+  if (response.headers.get("x-ratelimit-remaining") === "0") {
+    const reset = Number(response.headers.get("x-ratelimit-reset"));
+    return Math.max(0, Math.ceil(reset - now / 1000)) || 0;
+  }
+  const said = await response.text().catch(() => "");
+  return response.status === 429 || /rate limit/i.test(said) ? 0 : null;
+}
+
+/**
+ * GitHub's and npm's answers, by plain HTTPS. A question that gets a 5xx, a rate limit, no
+ * answer or half of one is asked again a few times, and is an error after that: never an empty
+ * answer.
  */
 export function client(env, { fetch = globalThis.fetch, sleep }) {
   const base = `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${env.GITHUB_REPOSITORY}`;
@@ -137,18 +160,27 @@ export function client(env, { fetch = globalThis.fetch, sleep }) {
   const read = async (who, url, init) => {
     for (const wait of [...RETRY_SECONDS, null]) {
       let problem;
+      let asked = 0;
       try {
         const response = await send(url, init);
         if (response.ok) return await response.json();
         if (response.status === 404) return null;
         problem = `${who} answered ${response.status} to ${url}`;
-        if (response.status < 500) throw Object.assign(new Error(problem), { final: true });
+        if (response.status < 500) {
+          asked = await rateLimitWait(response);
+          if (asked === null) throw Object.assign(new Error(problem), { final: true });
+          problem += ", a rate limit";
+          if (asked > RATE_LIMIT_SECONDS) {
+            const error = new Error(`${problem} that lasts another ${asked} seconds`);
+            throw Object.assign(error, { final: true });
+          }
+        }
       } catch (error) {
         if (error.final) throw error;
         problem = `${who} did not answer ${url} (${error.message})`;
       }
       if (wait === null) throw new Error(`${problem}, ${RETRY_SECONDS.length + 1} times in a row`);
-      await sleep(wait);
+      await sleep(Math.max(wait, asked));
     }
   };
   return {
@@ -162,8 +194,10 @@ export function client(env, { fetch = globalThis.fetch, sleep }) {
         });
       });
       if (!response.ok) {
+        const wait = await rateLimitWait(response);
         throw Object.assign(new Error(`GitHub answered ${response.status} to ${path}`), {
-          unsure: response.status >= 500,
+          unsure: response.status >= 500 || (wait !== null && wait <= RATE_LIMIT_SECONDS),
+          wait: wait ?? 0,
         });
       }
     },
@@ -250,6 +284,7 @@ export async function waitForRuns(env, api, { sleep, log }) {
           unsure += 1;
           if (!error.unsure || unsure > RETRY_SECONDS.length) throw error;
           log(`${error.message}; looking again`);
+          if (error.wait > POLL_SECONDS) await sleep(error.wait - POLL_SECONDS);
         }
       } else if (state === "none" && waited >= APPEAR_SECONDS) {
         throw new Error(
