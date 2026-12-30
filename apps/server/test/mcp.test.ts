@@ -146,6 +146,13 @@ describe("CodeDen MCP endpoint", () => {
       "create_github_repository",
       "set_autonomy_mode",
       "choose_missing_ci",
+      "record_owner_grant",
+      "end_owner_grant",
+      "list_owner_grants",
+      "owner_change",
+      "list_owner_controls",
+      "merge_pull_request",
+      "answer_approval",
     ]);
     await pm.close();
   });
