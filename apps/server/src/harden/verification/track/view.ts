@@ -85,8 +85,18 @@ function syncState(
       const why = quarantine.why ? `: ${quarantine.why}` : "";
       return { state: "running", stage: `Approved; the quarantine isn't over${why}`.slice(0, 500) };
     }
+    const missing = ci.filter((c) => c.state === "missing").map((c) => c.name);
+    if (ciPassed !== true && missing.length > 0) {
+      const names = missing.slice(0, 3).join(", ");
+      const more = missing.length > 3 ? ` and ${missing.length - 3} more` : "";
+      const stage = `Approved; missing on its head: ${names}${more}.`;
+      return { state: "running", stage: stage.slice(0, 500) };
+    }
     if (ciPassed === false) {
       return { state: "running", stage: "Approved; a CI check it needs hasn't passed yet." };
+    }
+    if (ciPassed === null) {
+      return { state: "running", stage: "Approved; whether its CI passed isn't known yet." };
     }
     return { state: "needs_you", stage: "Approved by the review: the owner decides the merge." };
   }
