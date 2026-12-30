@@ -53,7 +53,9 @@ cleanup() {
   for pid in $pids; do kill "$pid" 2> /dev/null || true; done
   # The app's server and runner outlive it by design, and a check that failed or was stopped
   # early never learned their ids. Whatever still runs from this check's own folder ends here.
-  pkill -KILL -f "$work/" 2> /dev/null || true
+  # By the folder's unique name, not its path: macOS's TMPDIR ends in a slash, so $work holds
+  # "//", and a process started through its resolved path shows /private/... with one slash.
+  pkill -KILL -f "${work##*/}/" 2> /dev/null || true
   for mnt in "$work"/mnt-*; do
     [ -d "$mnt" ] && hdiutil detach -quiet -force "$mnt" 2> /dev/null || true
   done

@@ -3,7 +3,7 @@
  * refuses, when the installer check starts the Intel app, and which build an Intel copy on an
  * Apple silicon Mac updates to.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -203,6 +204,35 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+describe.skipIf(process.platform === "win32")("the installer check's cleanup", () => {
+  it("ends a process started through the resolved path when TMPDIR ends in a slash", async () => {
+    const source = readFileSync(
+      join(import.meta.dirname, "..", "scripts", "check-mac-signature.sh"),
+      "utf8",
+    );
+    const cleanup = source.match(/^cleanup\(\) \{\n[\s\S]*?\n\}$/m)?.[0];
+    expect(cleanup).toBeTruthy();
+    const root = tmp();
+    const folder = mkdtempSync(join(root, "codeden-mac-check."));
+    // What `mktemp -d "$TMPDIR/codeden-mac-check.XXXXXX"` gives with such a TMPDIR.
+    const work = `${root}//${folder.slice(root.length + 1)}`;
+    const app = write(join(folder, "app.sh"), "echo up\nwhile :; do sleep 1; done\n");
+    const child = spawn("bash", [realpathSync(app)], { stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      const ended = new Promise((resolve) => child.once("exit", (_, signal) => resolve(signal)));
+      await new Promise((resolve) => child.stdout.once("data", resolve));
+      const script = `set -euo pipefail\nwork="$1"\npids=""\n${cleanup}\ncleanup`;
+      // This shell's own arguments hold the folder without a slash after it, so it isn't matched.
+      const run = spawnSync("bash", ["-s", "--", work], { input: script, encoding: "utf8" });
+      expect(run.stderr).toBe("");
+      expect(await ended).toBe("SIGKILL");
+      expect(existsSync(folder)).toBe(false);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
+});
 
 describe("the update an Intel copy installs", () => {
   // The files of latest-mac.yml, in its order: the Intel archive is first and is its `path`.
