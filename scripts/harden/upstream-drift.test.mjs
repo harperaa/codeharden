@@ -190,6 +190,7 @@ const ALLOWED = [
   ["packages/contracts/src/input.ts", /^\s*"codeden",$/, WHY.sender],
   ["apps/server/src/events/reducer/signin.ts", /by: "codeden"/, WHY.resolver],
   ["apps/server/src/services/inbox-settle.ts", /const by = "codeden" as const/, WHY.resolver],
+  ["apps/server/src/harden/inbox-settle.ts", /by: "codeden" as const/, WHY.resolver],
   ["packages/contracts/src/entities/inbox.ts", /z\.enum\(\["codeden", "factory", "pm"\]\)/, WHY.resolver],
   ["apps/server/src/services/automations/triage.ts", /by: "codeden"/, WHY.resolver],
   ["apps/server/src/services/github/triage-inbox.ts", /by: "codeden"/, WHY.resolver],
