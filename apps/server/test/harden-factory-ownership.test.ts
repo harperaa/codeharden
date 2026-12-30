@@ -265,7 +265,11 @@ describe("failures outside the work's code", () => {
     await tick();
     expect(item(off.id)).toMatchObject({ stage: "failed", failureKind: "stuck", attempts: 0 });
     expect(item(off.id).reason).toMatch(/CI can never run/);
-    expect(env.inbox.find(`inbox:factory-stuck:${off.id}`)?.status).toBe("open");
+    const notice = env.inbox.find(`inbox:factory-stuck:${off.id}`);
+    expect(notice?.status).toBe("open");
+    // The held item and its notice both name the two ways out.
+    for (const said of [item(off.id).checks.find((c) => c.name === "ci")?.detail, notice?.body])
+      expect(said).toMatch(/Add a CI workflow.*or turn off "Require CI" for this project/);
     await tick();
     expect(item(off.id).stage).toBe("failed");
     // Its reviewer is done, which frees the agent slot the CI kick below needs.

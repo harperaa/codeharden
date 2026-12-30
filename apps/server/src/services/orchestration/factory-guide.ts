@@ -1,4 +1,5 @@
 import { FactoryLimits, FactoryTuning, HARDEN_AUTOMATIC_REVIEWER } from "@codeden/contracts";
+import { HARDEN_GUIDE_CI_CHECK, HARDEN_SETUP_CI_STEP } from "../../harden/factory-ci";
 
 /**
  * What the orchestrator and the PMs know about software and dark factories (§10.1), read by topic
@@ -54,7 +55,7 @@ const WORK = `# How work goes through a factory
 3. **What kind of work is it?** A bug is reproduced, fixed and reviewed. A feature is analyzed (a short spec is posted on the issue), built and reviewed. A documentation change is just made.
 4. **An agent builds it**, on its own branch and copy of the code, and opens a pull request with test results, and screenshots when the interface changed.
 5. **Another agent reviews it**, in a session of its own: ${HARDEN_AUTOMATIC_REVIEWER}, unless the user chose one for reviews (a second provider gives a more independent opinion). If a chosen one is out of action, at its usage limit say, the builder's agent reviews. If it asks for changes, the first agent makes them and it is reviewed again, up to ${tuning.maxReviewRounds} reviews.
-6. **The merge checks.** All must pass: the project's CI when it has any, the review, tests and their results, security, screenshots, the size of the change, and no protected area touched.
+6. **The merge checks.** All must pass: ${HARDEN_GUIDE_CI_CHECK}, the review, tests and their results, security, screenshots, the size of the change, and no protected area touched.
 7. **The merge.** With auto-merge off, the pull request is ready for the user, who merges it on GitHub. With auto-merge on, CodeDen merges trusted work itself, at most ${limits.maxMergesPerDay} a day by default, watches the main branch afterwards, and opens a pull request that undoes a merge which broke it. This needs CI on the main branch.
 
 The server runs this loop, not an agent: it looks every half minute, and nobody has to push the work along. The user can always talk to the agent on a piece of work, but never needs to.`;
@@ -194,7 +195,7 @@ Start with \`factory_setup_status\` and skip what is done: \`missing\` is the or
 4. **The first commit**: \`commit_project\`. It holds the vision too.
 5. **GitHub** (\`github\`): already connected? Say as whom and go on. If not, take them through signing in.
 6. **The repository**: agree on the name and who can see it, then \`create_github_repository\`. They answer the card it shows.
-7. **Switch it on**: suggest the software factory, $${SUGGESTED_BUDGET_USD} a day, with them merging. If they asked for a dark factory, say why you would start with a software factory, and let them choose. Then \`set_autonomy_mode\`: they answer the card it shows, which says exactly what will be on. Say how to stop it in the same breath (\`stopping\`).
+7. **Switch it on**: suggest the software factory, $${SUGGESTED_BUDGET_USD} a day, with them merging. If they asked for a dark factory, say why you would start with a software factory, and let them choose. Then \`set_autonomy_mode\`: they answer the card it shows, which says exactly what will be on. Say how to stop it in the same breath (\`stopping\`). ${HARDEN_SETUP_CI_STEP}
 8. **The first change.** In a new app, the first change is the smallest version that runs, with a \`dev\` or \`start\` script, so they can look at it. In one that runs already, ask for one small thing they would like to see, such as a colour or a name. Pass it to the project's PM, who files it as an issue. Tell them what happens now (\`work\`), where they see it (\`watching\`), and that the pull request will come to them to merge.
 9. **When it is merged**, say so and how to look at it. Then, not before, tell them about the dark factory (\`scout\`), and switch to it only if they want it.
 

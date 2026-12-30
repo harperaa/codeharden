@@ -143,7 +143,7 @@ Get the default branch green and **Resume** the loop: the reverted work goes bac
 With auto-merge on, a pull request whose checks all pass joins a queue, and on every pass the factory merges **every pull request that is ready**, seconds apart:
 
 - **Order:** a revert goes first, then the pull request whose checks passed first.
-- **Ready** means CI passed on its head commit or CodeDen confirmed no checks apply, any required approval covers that exact commit, and GitHub reports no merge conflict. The factory checks all three again right before each merge. If the head moved, nothing merges until the new commits are reviewed.
+- **Ready** means CI passed on its head commit (or, with **Require CI** off, no check has reported yet, even if the project has CI), any required approval covers that exact commit, and GitHub reports no merge conflict. The factory checks all three again right before each merge. If the head moved, nothing merges until the new commits are reviewed.
 - **Behind the default branch?** It merges anyway, on its own green CI, the way it would if you merged it on GitHub yourself. GitHub reports a conflict when the two changes can't be combined, and CI on the default branch is watched after every merge (see [Watching main after a merge](#watching-main-after-a-merge)).
 - **A pull request that waits doesn't hold up the others.** One whose CI is still running, or that waits for a re-review or a rebase, is passed over, and the ready ones behind it merge.
 - **Seconds apart.** Each merge is a squash merge pinned to the head commit. After one, GitHub needs a moment to work out the next pull request against the new default branch, so the factory waits a couple of seconds and reads it again.
@@ -238,7 +238,7 @@ Failures outside the work's code never count toward the pause. The factory puts 
 
 - the builder's or reviewer's session died, or its provider dropped out: it goes back once a provider can work again;
 - the builder's session is gone: a fresh builder picks the work up, or an integrator looks after its open pull request;
-- **Configured CI never started** on the head commit within 10 minutes. The factory tries to start it again by updating the branch or pushing an empty commit. When no CI checks apply, CodeDen skips this step automatically.
+- **Configured CI never started** on the head commit within 10 minutes. The factory tries to start it again by updating the branch or pushing an empty commit. When the project has no CI at all, there is nothing to start: with **Require CI** on (the default) the item stops and comes to you, and with it off CI is skipped. With it off, a pull request in a project that has CI doesn't wait for it to start either.
 
 ### Spend per item
 
