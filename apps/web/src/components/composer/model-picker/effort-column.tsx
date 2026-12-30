@@ -106,7 +106,7 @@ export function EffortColumn({
                 <EffortGlyph level={i + 1} of={levels.length} />
                 <span className="min-w-0 flex-1 truncate">{EFFORT_NAME[level]}</span>
                 {level === defaultEffort && !selected && (
-                  <span className="text-2xs text-muted-foreground/80 max-sm:hidden">Default</span>
+                  <span className="text-2xs text-muted-foreground max-sm:hidden">Default</span>
                 )}
                 {selected && <Check className="size-3.5" aria-hidden />}
               </button>

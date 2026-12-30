@@ -9,11 +9,8 @@ import { useClient } from "@/lib/api";
 import { factoryKeys } from "@/lib/factory";
 import { checkNowHelp, LOOP_LABEL } from "./meta";
 
-/**
- * "Check now" and, in a dark factory, "Run scout now" on the factory panel (§10.1). Both return
- * the fresh status, which replaces the cached one.
- */
-export function FactoryRunButtons({ f, stopped }: { f: FactoryStatus; stopped: boolean }) {
+/** "Check now" and "Run scout now" (§10.1): both return the fresh status, which replaces the cached one. */
+export function useFactoryRuns(f: FactoryStatus) {
   const client = useClient();
   const queryClient = useQueryClient();
   const show = (s: FactoryStatus) => queryClient.setQueryData(factoryKeys.status(f.projectId), s);
@@ -38,7 +35,12 @@ export function FactoryRunButtons({ f, stopped }: { f: FactoryStatus; stopped: b
       void queryClient.invalidateQueries({ queryKey: factoryKeys.status(f.projectId) });
     },
   });
-  const blocked = f.scout?.runNowBlockedBy ?? null;
+  return { check, scout, scoutBlocked: f.scout?.runNowBlockedBy ?? null };
+}
+
+/** The same two as icon buttons, for the Factory view's toolbar. */
+export function FactoryRunButtons({ f, stopped }: { f: FactoryStatus; stopped: boolean }) {
+  const { check, scout, scoutBlocked: blocked } = useFactoryRuns(f);
   return (
     <>
       <IconAction
@@ -84,15 +86,9 @@ export function FactoryRunButtons({ f, stopped }: { f: FactoryStatus; stopped: b
  * Opens the Factory view (`/projects/$projectId/factory/view`): the full-screen live view of the
  * factory. Only offered for projects in a factory mode.
  */
-export function OpenFactoryViewButton({
-  projectId,
-  variant = "ghost",
-}: {
-  projectId: string;
-  variant?: "ghost" | "outline";
-}) {
+export function OpenFactoryViewButton({ projectId }: { projectId: string }) {
   return (
-    <Button size="sm" variant={variant} asChild>
+    <Button size="sm" variant="ghost" asChild>
       <Link
         to="/projects/$projectId/factory/view"
         params={{ projectId }}

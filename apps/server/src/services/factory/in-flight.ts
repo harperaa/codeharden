@@ -157,13 +157,19 @@ function verificationBatches(
   );
 }
 
-/** One item's step: an error is noted on the item and never stops the tick. */
+/**
+ * One item's step: an error is noted on the item and never stops the tick. Work whose agent was
+ * told to stop and still runs waits for that agent to be gone, also once the factory runs again.
+ */
 async function step(
   ctx: FactoryContext,
   item: FactoryItem,
   loop: FactoryLoop,
   run: () => Promise<FactoryLoop>,
 ): Promise<FactoryLoop> {
+  const { stillRunning } = loop;
+  if ([item.builderSessionId, item.reviewerSessionId].some((id) => id && stillRunning.includes(id)))
+    return loop;
   try {
     return await run();
   } catch (error) {

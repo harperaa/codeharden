@@ -24,18 +24,23 @@ export function wipLimit(project: Project, loop: FactoryLoop): number {
 }
 
 /**
- * Failed work that goes back by itself and owns an open PR: what still counts, and what waits on
- * its provider (which doesn't).
+ * Work with an open PR that is under way or goes back by itself: what still counts, and what
+ * waits on its provider (which doesn't).
  */
-function recovering(
+function openWork(
   ctx: FactoryContext,
   projectId: string,
 ): { counted: FactoryItem[]; waits: ProviderWait[] } {
   const available = ctx.sessions.providers(projectId);
   const counted: FactoryItem[] = [];
   const waits: ProviderWait[] = [];
-  for (const item of ctx.store.items(projectId, ["failed"])) {
-    if (!recoverable(item) || ownedPr(ctx, item) === null) continue;
+  for (const item of ctx.store.items(projectId, ["backlog", "building", "verifying", "failed"])) {
+    if (item.stage === "failed" && !recoverable(item)) continue;
+    if (ownedPr(ctx, item) === null) continue;
+    if (item.stage === "backlog" || item.stage === "building") {
+      counted.push(item);
+      continue;
+    }
     const provider = awaitedProvider(ctx, item, available);
     if (provider === undefined) counted.push(item);
     else waits.push({ item, provider });
@@ -48,11 +53,8 @@ function recovering(
  * including failures outside their code that go back to verification by themselves.
  */
 export function wipOf(ctx: FactoryContext, project: Project, loop: FactoryLoop): FactoryWip {
-  const active = ctx.store
-    .items(project.id, ["backlog", "building", "verifying"])
-    .filter((i) => ownedPr(ctx, i) !== null);
-  const { counted, waits } = recovering(ctx, project.id);
-  const openPrs = active.length + counted.length;
+  const { counted, waits } = openWork(ctx, project.id);
+  const openPrs = counted.length;
   const limit = wipLimit(project, loop);
   return {
     openPrs,

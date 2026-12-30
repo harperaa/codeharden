@@ -13,7 +13,7 @@ export function hasCost(cost: FactoryItemCost | null | undefined): cost is Facto
 
 /** No turn had a reported cost or a price to estimate one from. */
 function notPriced(c: FactoryItemCost): boolean {
-  return c.turns > 0 && c.unpricedTurns === c.turns;
+  return c.turns > 0 && c.unpricedTurns === c.turns && c.usd === 0;
 }
 
 /** "≈ $12.40" for estimates, "$3.10" when reported, "Not priced" when nothing could be. */
@@ -36,7 +36,7 @@ export function costTitle(c: FactoryItemCost): string {
     `${c.sessions} session${c.sessions === 1 ? "" : "s"}`,
     `${c.turns} turn${c.turns === 1 ? "" : "s"}`,
     `${tokens(c.tokens)} tokens`,
-    c.unpricedTurns > 0 ? `${c.unpricedTurns} turns not priced` : null,
+    c.unpricedTurns > 0 ? `${c.unpricedTurns} turns not fully priced` : null,
   ]
     .filter(Boolean)
     .join(" · ");

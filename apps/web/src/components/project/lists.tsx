@@ -72,12 +72,12 @@ export function ArchivedSessionsList({ projectId }: { projectId: string }) {
 /** A project's agent sessions; archived ones get an Unarchive action. */
 export function SessionsList({ sessions }: { sessions: Session[] }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card">
+    <div className="@container overflow-hidden rounded-xl border border-border bg-card">
       {sessions.map((s) => (
         <div
           key={s.id}
           data-session-id={s.id}
-          className="relative grid grid-cols-[16px_minmax(0,1fr)_96px_110px_auto] items-center gap-3 border-b border-border px-3.5 py-2 text-[13px] transition-colors last:border-0 hover:bg-accent/40"
+          className="relative grid grid-cols-[16px_minmax(0,1fr)_auto] @[36rem]:grid-cols-[16px_minmax(0,1fr)_96px_110px_auto] items-center gap-3 border-b border-border px-3.5 py-2 text-[13px] transition-colors last:border-0 hover:bg-accent/40"
         >
           <StatusDot status={s.status} />
           <span className="min-w-0">
@@ -98,8 +98,10 @@ export function SessionsList({ sessions }: { sessions: Session[] }) {
               {s.branch && ` · ${s.branch}`}
             </span>
           </span>
-          <span className="text-2xs text-muted-foreground">{statusLabel[s.status]}</span>
-          <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+          <span className="hidden text-2xs text-muted-foreground @[36rem]:inline">
+            {statusLabel[s.status]}
+          </span>
+          <span className="hidden items-center gap-1.5 text-2xs text-muted-foreground @[36rem]:flex">
             <ProviderMark provider={s.provider} /> {startedBy[s.startedBy.kind]}
           </span>
           {s.archivedAt && s.role !== "agent" ? (

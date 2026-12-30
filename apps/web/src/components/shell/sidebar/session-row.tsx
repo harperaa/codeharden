@@ -1,11 +1,10 @@
 import type { Session } from "@codeden/contracts";
 import { useEffect, useRef, useState } from "react";
-import { IssueBadge, PrBadge } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
 import { ageShort, statusLabel, statusTone } from "@/lib/format";
 import { useSessionActions } from "@/lib/session-actions";
 import { cn } from "@/lib/utils";
-import { childRow, NavRow, rowBase } from "./nav-row";
+import { NavRow, rowBase } from "./nav-row";
 import { RowMenu, RowMenuButton, useRowMenu } from "./row-menu";
 import { sessionMenuEntries } from "./session-menu";
 
@@ -66,7 +65,7 @@ export function SessionRow({ session }: { session: Session }) {
     <RowMenu menu={menu} entries={entries}>
       <div ref={row} className="group/session relative" data-session-id={session.id}>
         {renaming ? (
-          <div className={cn(rowBase, childRow, "hover:bg-transparent")}>
+          <div className={cn(rowBase, "hover:bg-transparent")}>
             <StatusDot status={session.status} />
             <RenameField
               title={title}
@@ -82,10 +81,11 @@ export function SessionRow({ session }: { session: Session }) {
           <NavRow
             href={`/sessions/${session.id}`}
             link={{ to: "/sessions/$sessionId", params: { sessionId: session.id } }}
-            className={childRow}
             title={[
               title,
               statusLabel[session.status],
+              session.pr ? `PR #${session.pr.number}` : null,
+              session.issue ? `issue #${session.issue.number}` : null,
               session.progress?.text,
               ageShort(session.updatedAt),
             ]
@@ -94,20 +94,12 @@ export function SessionRow({ session }: { session: Session }) {
           >
             <StatusDot status={session.status} />
             <span
-              className={cn(
-                "min-w-0 flex-1 line-clamp-2 wrap-anywhere leading-snug",
-                settled && "text-muted-foreground",
-              )}
+              className={cn("relative min-w-0 flex-1 truncate", settled && "text-muted-foreground")}
             >
               {title}
               <span className="sr-only"> · {statusLabel[session.status]}</span>
             </span>
-            {session.pr ? (
-              <PrBadge pr={session.pr} />
-            ) : session.issue ? (
-              <IssueBadge issue={session.issue} />
-            ) : null}
-            <span className="w-3 shrink-0 touch:w-7" aria-hidden />
+            <span className="shrink-0 touch:w-7" aria-hidden />
           </NavRow>
         )}
         {!renaming && (

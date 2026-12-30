@@ -5,7 +5,7 @@ import { type RefObject, useEffect, useId, useMemo, useRef, useState } from "rea
 import { useRoleSession } from "@/components/orchestration/role-chat";
 import { Button } from "@/components/ui/button";
 import { usePrefersReducedMotion } from "@/lib/motion";
-import { useRoomy } from "../hooks";
+import { useRoomy, useWide } from "../hooks";
 import { agentCard } from "../scene/agent-card";
 import type { SceneAgent } from "../scene/agents";
 import { lookoutLayout } from "../scene/lookout";
@@ -29,6 +29,8 @@ import { useAgentActivity } from "./use-activity";
 import { useWorkshop } from "./use-workshop";
 
 const TERMINAL_W = 340;
+/** What the chat takes of the scene's right side where it lies over it, with its margin. */
+const CHAT_SPACE = 376;
 
 /**
  * The dev-only stats overlay (#476): frames drawn per second, draw calls and triangles of the
@@ -68,8 +70,8 @@ export interface SceneChat {
 
 /**
  * Floor mode (#420, #476): the factory as a 3D Workshop, every agent a small crew figure at the
- * station for its step, its status on the figure (tip light, mouth, pose), a name tag and a
- * thought bubble of its latest activity. Hovering or focusing a figure shows its card; clicking
+ * station for its step, its status on the figure (tip light, mouth, pose) and a label with its
+ * issue, step and latest activity. Hovering or focusing a figure shows its card; clicking
  * it does what its roster row does and flies the camera to it. Plain Three.js behind a pure
  * model, in its own chunk. The canvas is decorative: the figures' buttons and the roster carry
  * the facts, and a live caption says what the scene shows. Drag to pan, wheel or pinch to zoom,
@@ -115,6 +117,7 @@ export function FloorScene({
   const [focusKey, setFocusKey] = useState<string | null>(null);
   // Phones: the roster is a bottom sheet behind a button.
   const phone = !useRoomy();
+  const wide = useWide();
   const [rosterOpen, setRosterOpen] = useState(false);
   const stats = useStageStats(stage);
   const unsupported = useRef(onUnsupported);
@@ -132,15 +135,6 @@ export function FloorScene({
   const onFloor = useMemo(
     () => scene.agents.filter((a) => postOf(a, scene, layout, lookout) !== null),
     [scene, layout, lookout],
-  );
-  const lifted = useMemo(
-    () =>
-      new Set(
-        onFloor
-          .filter((a) => (scene.seating.seats.get(a.key)?.tile.r ?? 0) % 2 === 1)
-          .map((a) => a.key),
-      ),
-    [onFloor, scene],
   );
   const live = useMemo(
     () =>
@@ -161,10 +155,11 @@ export function FloorScene({
         onLost: () => unsupported.current(),
         onHover: (key) => (key ? hoverRef.current.enter(key) : hoverRef.current.leave()),
         onTap: (key) => tapRef.current(key),
-        onFrame: (figures, u, width, t) => {
-          overlay.current?.sync(figures, u, width);
-          sound.current?.sync(figures, width, t);
+        onFrame: (figures, view, t) => {
+          overlay.current?.sync(figures, view, t);
+          sound.current?.sync(figures, view.width, t);
         },
+        labelAt: (x, y) => overlay.current?.labelAt(x, y) ?? null,
       });
       stage.current.coarsePointer = window.matchMedia("(pointer: coarse)").matches;
     } catch {
@@ -181,9 +176,13 @@ export function FloorScene({
     if (stage.current) stage.current.reduced = reduced;
   }, [reduced]);
 
+  // What the open panels cover: the scene, its labels and the toolbar keep to the rest. On a
+  // screen too narrow for both, the chat simply lies over the scene.
+  const left = rosterOpen && !phone ? ROSTER_SPACE : 0;
+  const right = chat.open && !chat.docked && wide ? CHAT_SPACE : 0;
   useEffect(() => {
-    stage.current?.setInset(rosterOpen && !phone ? ROSTER_SPACE : 0);
-  }, [rosterOpen, phone]);
+    stage.current?.setInset({ left, right });
+  }, [left, right]);
 
   useEffect(() => {
     stage.current?.update({ layout, scene, palette, lookout });
@@ -237,19 +236,17 @@ export function FloorScene({
           ref={host}
           className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
           style={{
-            background: palette.dark
-              ? "radial-gradient(ellipse at 49% 50%, #1c2a3c, #101927 58%, #0c121c)"
-              : "radial-gradient(ellipse at 49% 50%, #f7faff, #d8e3ef)",
+            background: `radial-gradient(ellipse 75% 85% at 50% 46%, ${palette.backdrop.near}, ${palette.backdrop.mid} 68%, ${palette.backdrop.far})`,
           }}
         >
           {/* The stage puts its canvas (aria-hidden) here. */}
           <FigureLayer
             ref={overlay}
             agents={onFloor}
-            lifted={lifted}
             live={live}
             store={activity}
             now={now}
+            still={reduced || scene.stopped}
             hovered={hovered?.key ?? (crate ? hover.key : null)}
             focusKey={focusKey ?? onFloor[0]?.key ?? null}
             cardId={cardId}
@@ -302,7 +299,13 @@ export function FloorScene({
               {stats}
             </p>
           )}
-          <div className="absolute bottom-4 left-1/2 z-10 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 rounded-xl border border-border/70 bg-background/90 p-1 shadow-lg backdrop-blur">
+          <div
+            className="absolute bottom-4 z-10 flex w-max -translate-x-1/2 items-center gap-0.5 rounded-xl border border-border/70 bg-background/90 p-1 shadow-lg backdrop-blur transition-[left] duration-300 motion-reduce:transition-none"
+            style={{
+              left: `calc(50% + ${(left - right) / 2}px)`,
+              maxWidth: `calc(100% - ${left + right}px - 1rem)`,
+            }}
+          >
             <Button
               size="sm"
               variant="ghost"
@@ -359,7 +362,11 @@ export function FloorScene({
           {!chat.docked && chat.open && (
             <PmChat
               {...terminalProps}
-              className="absolute inset-y-2 right-2 z-30 w-[min(360px,85%)]"
+              className={
+                phone
+                  ? "absolute inset-2 z-30"
+                  : "absolute inset-y-2 right-2 z-30 w-[min(360px,85%)]"
+              }
             />
           )}
         </div>

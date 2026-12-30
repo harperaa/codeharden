@@ -22,6 +22,17 @@ import { useProjectActions } from "@/lib/project-actions";
 import { ProjectGroup } from "./project-group";
 import type { GroupPosition } from "./project-menu";
 
+/**
+ * Letting go after a drag clicks whatever is under the pointer. dnd-kit keeps that click from React,
+ * but a link would still be followed by the browser, as a full page load. Listens on the window,
+ * ahead of dnd-kit's own listener, until just after the drop.
+ */
+const swallowClick = (e: MouseEvent) => e.preventDefault();
+const guard = {
+  start: () => window.addEventListener("click", swallowClick, true),
+  end: () => setTimeout(() => window.removeEventListener("click", swallowClick, true), 50),
+};
+
 /** Drags move up and down only. */
 const verticalOnly: Modifier = ({ transform }) => ({ ...transform, x: 0 });
 
@@ -90,6 +101,7 @@ export function SortableProjectGroup({
   };
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
+    guard.end();
     if (!over || active.id === over.id) return;
     void actions.moveTo(String(active.id), ids.indexOf(String(over.id)));
   };
@@ -99,7 +111,9 @@ export function SortableProjectGroup({
       sensors={sensors}
       collisionDetection={closestCenter}
       modifiers={[verticalOnly]}
+      onDragStart={guard.start}
       onDragEnd={onDragEnd}
+      onDragCancel={guard.end}
       accessibility={{ announcements, screenReaderInstructions }}
     >
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>

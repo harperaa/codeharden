@@ -5,7 +5,6 @@ import {
   type Item,
   type McpServerState,
   sameMcpServers,
-  type Usage,
 } from "@codeden/contracts";
 import { str } from "../util/text";
 import { toProviderCommands } from "./commands";
@@ -16,12 +15,7 @@ import { apiRetryNotice, compactedNotice, compactFailedNotice, compactingNotice 
 import { StreamAssembler } from "./stream";
 import { SubagentTracker, type ThreadCtx } from "./subagents";
 import { ToolTracker } from "./tool-tracker";
-import {
-  contextTokensFromMessageUsage,
-  turnDelta,
-  usageFromRateLimit,
-  usageFromResult,
-} from "./usage";
+import { ClaudeUsageReporter } from "./usage-reporter";
 
 type Raw = Record<string, unknown>;
 type Block = Raw & { type?: string };
@@ -39,10 +33,11 @@ export interface MapperOptions {
   /** Clock for hook run durations (tests). */
   now?: () => number;
   /**
-   * A subagent finished with tokens counted from its streamed messages, whose output figures
-   * are not final: the session can read its transcript and pass it to `correctSubagentUsage`.
+   * A subagent's response was counted from its streamed messages, whose output figures are not
+   * final, or (`ended`) the subagent ended: the session can read its transcript and pass it to
+   * `correctSubagentUsage`.
    */
-  onSubagentFinished?: (toolUseId: string, agentId: string) => void;
+  onSubagentUsage?: (toolUseId: string, agentId: string, ended: boolean) => void;
 }
 
 /**
@@ -60,14 +55,11 @@ export class ClaudeEventMapper {
   private readonly hookRuns: ClaudeHookRuns;
   private rootTurnId: string | undefined;
   private readonly stream: StreamAssembler;
-  private contextTokens: number | undefined;
   private interruptRequested = false;
   private claudeSessionId: string | undefined;
   private model: string | undefined;
-  /** Running usage total of this query (process), from the latest `result`. */
-  private queryTotal: Usage | undefined;
-  /** `queryTotal` when the current root turn began. */
-  private turnBaseline: Usage | undefined;
+  /** What each root turn used, reported as its responses finish and settled by its `result`. */
+  readonly usage: ClaudeUsageReporter;
   /** The "compacting" notice that the compaction's outcome replaces. */
   private compactNoticeId: string | undefined;
   /** The notice of the current run of API retries. */
@@ -89,12 +81,20 @@ export class ClaudeEventMapper {
     this.rootThreadId = `${opts.sessionId}:thread-root`;
     this.emit = opts.emit;
     this.newId = opts.newId ?? randomUUID;
+    this.usage = new ClaudeUsageReporter({
+      rootThreadId: this.rootThreadId,
+      emit: this.emit,
+      onSubagentResponse: (toolUseId) => {
+        const agentId = this.subagents.agentId(toolUseId);
+        if (agentId) opts.onSubagentUsage?.(toolUseId, agentId, false);
+      },
+    });
     this.subagents = new SubagentTracker(
       opts.sessionId,
       this.emit,
       this.newId,
       (ctx, ok) => this.tools.finishTurn(ctx, ok),
-      opts.onSubagentFinished,
+      (toolUseId, agentId) => opts.onSubagentUsage?.(toolUseId, agentId, true),
     );
     this.tools = new ToolTracker(
       opts.cwd,
@@ -165,10 +165,10 @@ export class ClaudeEventMapper {
     if (this.rootTurnId) return this.rootTurnId;
     const turnId = this.newId();
     this.rootTurnId = turnId;
-    this.turnBaseline = this.queryTotal;
     this.signals = {};
     this.lastChainUuid = undefined;
     this.emit({ type: "turn.started", threadId: this.rootThreadId, turnId });
+    this.usage.turnStarted(turnId);
     this.hookRuns.turnStarted({ threadId: this.rootThreadId, turnId });
     return turnId;
   }
@@ -193,10 +193,12 @@ export class ClaudeEventMapper {
   }
 
   /**
-   * A finished subagent's transcript (`getSubagentMessages`): its calls' final token counts
-   * replace the streamed ones, and the card is sent again when that changes it.
+   * A subagent's transcript (`getSubagentMessages`): its calls' final token counts replace the
+   * streamed ones, in the turn's usage and, once it has ended, on its card, which is sent again
+   * when that changes it.
    */
   correctSubagentUsage(toolUseId: string, transcript: readonly unknown[]): void {
+    this.usage.onTranscript(transcript, !this.subagents.running(toolUseId));
     this.subagents.correctUsage(toolUseId, transcript);
   }
 
@@ -215,14 +217,17 @@ export class ClaudeEventMapper {
     switch (msg.type) {
       case "stream_event":
         if (!msg.parent_tool_use_id) this.stream.onEvent(msg.event as Raw);
+        this.usage.onStreamEvent(msg);
         return;
       case "assistant":
         this.onAssistant(msg);
         this.noteChainMessage(msg);
+        this.usage.onAssistant(msg);
         return;
       case "user":
         this.onUser(msg);
         this.noteChainMessage(msg);
+        this.usage.onToolResults(msg);
         return;
       case "system":
         this.onSystem(msg);
@@ -230,19 +235,14 @@ export class ClaudeEventMapper {
       case "rate_limit_event": {
         const resetsAt = rejectedResetsAt(msg);
         if (resetsAt) this.signals.rejectedResetsAt = resetsAt;
-        const usage = usageFromRateLimit(msg);
-        if (usage) {
-          this.emit({
-            type: "usage.updated",
-            threadId: this.rootThreadId,
-            turnId: this.rootTurnId,
-            usage,
-          });
-        }
+        this.usage.onRateLimit(msg, this.rootTurnId);
         return;
       }
       case "result":
         this.onResult(msg);
+        return;
+      case "conversation_reset":
+        this.usage.onReset();
         return;
       default:
         return;
@@ -267,9 +267,7 @@ export class ClaudeEventMapper {
     const ctx = this.ctxFor(msg.parent_tool_use_id);
     const isRoot = !msg.parent_tool_use_id;
     const messageId = str(message, "id") ?? this.newId();
-    if (isRoot)
-      this.contextTokens = contextTokensFromMessageUsage(message.usage) ?? this.contextTokens;
-    else if (typeof msg.parent_tool_use_id === "string")
+    if (typeof msg.parent_tool_use_id === "string" && !isRoot)
       this.subagents.onAssistant(msg.parent_tool_use_id, msg);
     const content = Array.isArray(message.content) ? (message.content as Block[]) : [];
     for (const block of content) {
@@ -376,11 +374,10 @@ export class ClaudeEventMapper {
       this.subagents.onTaskStarted(msg);
     } else if (msg.subtype === "task_notification") {
       this.subagents.onTaskNotification(msg);
+      this.usage.onSubagentEnded();
     } else if (msg.subtype === "compact_boundary") {
       // The context left after the compaction, when reported; the next turn reports it otherwise.
-      const post = (msg.compact_metadata as Raw | undefined)?.post_tokens;
-      if (typeof post === "number" && Number.isInteger(post) && post >= 0)
-        this.contextTokens = post;
+      this.usage.onCompacted((msg.compact_metadata as Raw | undefined)?.post_tokens);
       this.item(this.rootCtx(), "item.completed", compactedNotice(this.takeCompactNoticeId()));
     } else if (msg.subtype === "api_retry") {
       // One notice per run of retries, updated in place as the attempts go up.
@@ -423,16 +420,8 @@ export class ClaudeEventMapper {
   }
 
   private onResult(msg: Raw): void {
+    this.usage.onResult(msg);
     if (!this.rootTurnId) return;
-    // `result` carries running totals for the whole query; report this turn's own share.
-    const total = usageFromResult(msg, this.contextTokens);
-    this.queryTotal = total;
-    this.emit({
-      type: "usage.updated",
-      threadId: this.rootThreadId,
-      turnId: this.rootTurnId,
-      usage: turnDelta(total, this.turnBaseline),
-    });
     if (this.interruptRequested) {
       this.endTurn({ type: "interrupted", reason: "user" });
       return;
@@ -457,6 +446,7 @@ export class ClaudeEventMapper {
     if (outcome.type !== "completed") this.subagents.interruptForeground(turnId);
     this.tools.finishTurn(ctx, outcome.type === "completed");
     this.hookRuns.turnEnded(turnId, outcome.type === "completed");
+    this.usage.turnEnding();
     this.rootTurnId = undefined;
     this.interruptRequested = false;
     const end = { ...ctx, ...(this.lastChainUuid ? { forkPoint: this.lastChainUuid } : {}) };

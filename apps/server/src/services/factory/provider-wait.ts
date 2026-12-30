@@ -9,8 +9,9 @@ import { neverRanTurn } from "./sessions";
  * outside its code goes back by itself only once its builder's provider can take work again.
  * While that provider is signed out, at its usage limit or not installed, the item's open PR
  * doesn't count toward the work-in-progress limit (`wip.ts`), so a provider being out never
- * stops new work on the others. The status says which PRs wait on what, and the PM hears once
- * when work has waited on a provider for `PROVIDER_WAIT_NOTICE_MS`.
+ * stops new work on the others. The same goes for a review that waits for its provider
+ * (`reviewer-choice.ts`). The status says which PRs wait on what, and the PM hears once when work
+ * has waited on a provider for `PROVIDER_WAIT_NOTICE_MS`.
  */
 
 /** How long work waits on its provider before the PM hears (provider detection runs this often). */
@@ -21,7 +22,21 @@ const WAITING_SINCE = "provider_wait";
 /** When the PM was told the item waits on its provider. */
 const TOLD = "provider_wait_told";
 
-/** A recoverable item and the provider it waits for (null: any provider, while none can work). */
+/** The provider an item's review waits for, by id ("" for any). Dropped once a reviewer starts. */
+const REVIEW_WAITS = "review_waits_on";
+
+/** The item's review waits for this provider (null: any). */
+export function reviewWaitsOn(item: FactoryItem, provider: string | null): FactoryItem {
+  return { ...item, nudges: { ...item.nudges, [REVIEW_WAITS]: provider ?? "" } };
+}
+
+/** The nudges once the item's work goes on: it waits on no provider any more. */
+export function withoutProviderWait(nudges: FactoryItem["nudges"]): FactoryItem["nudges"] {
+  const { [REVIEW_WAITS]: _on, [WAITING_SINCE]: _since, [TOLD]: _told, ...rest } = nudges;
+  return rest;
+}
+
+/** A recoverable item, or one in review, and the provider it waits for (null: any provider, while none can work). */
 export interface ProviderWait {
   item: FactoryItem;
   provider: string | null;
@@ -29,14 +44,19 @@ export interface ProviderWait {
 
 /**
  * The provider a recoverable item waits for before it can go back: its builder's, while that
- * one can't take work, or any provider (null) while none can. Undefined when no provider holds
- * it back. `available` is `ctx.sessions.providers()`.
+ * one can't take work, or any provider (null) while none can. For an item in review, the one its
+ * reviewer waits for. Undefined when no provider holds it back. `available` is `ctx.sessions.providers()`.
  */
 export function awaitedProvider(
   ctx: FactoryContext,
   item: FactoryItem,
   available: readonly string[],
 ): string | null | undefined {
+  if (item.stage === "verifying") {
+    const on = item.nudges[REVIEW_WAITS];
+    if (on === undefined || available.includes(on)) return undefined;
+    return on || (available.length === 0 ? null : undefined);
+  }
   const builder = prAgent(ctx, item);
   // One that never ran a turn holds nothing there: a fresh builder starts anywhere (`recover.ts`).
   if (builder && !available.includes(builder.provider) && !neverRanTurn(ctx.repo, builder)) {
@@ -46,7 +66,11 @@ export function awaitedProvider(
 }
 
 /** "Codex (not signed in)", "Codex (at its usage limit until Tue 06:00)". */
-function providerText(ctx: FactoryContext, provider: string | null, projectId?: string): string {
+export function providerText(
+  ctx: FactoryContext,
+  provider: string | null,
+  projectId?: string,
+): string {
   if (!provider) return "a provider that can take work";
   const u = ctx.sessions.unavailable(projectId).find((p) => p.provider === provider);
   const why = u ? `${u.reason}${untilText(u.until)}` : "not available";
@@ -110,7 +134,7 @@ export function noteProviderWaits(
       event: "failed",
       title: `Factory work waits on ${what}`,
       text: [
-        `${items.length} factory item${items.length === 1 ? "" : "s"} (${items.map((i) => i.title).join(", ")}) failed for a reason outside their code and go back by themselves once ${provider ? ctx.sessions.displayName(provider) : "a provider"} can take work again; until then new work goes to the other providers.`,
+        `${items.length} factory item${items.length === 1 ? "" : "s"} (${items.map((i) => i.title).join(", ")}) can't go on for a reason outside their code and carry on by themselves once ${provider ? ctx.sessions.displayName(provider) : "a provider"} can take work again; until then new work goes to the other providers.`,
         prs.length
           ? `Their open pull requests (${prs.join(", ")}) don't count toward the open-PR limit meanwhile.`
           : "",

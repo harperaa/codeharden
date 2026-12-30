@@ -31,11 +31,21 @@ const ZERO: Breakdown = {
  * Per-turn token accounting for one thread. Codex reports the thread's running `total` (which
  * survives resumes) and the `last` request. A turn's usage is the growth of `total` since the
  * previous report in this process; the first report after a (re)start counts only `last`, so
- * history from before a resume is never charged again. Repeated reports add nothing.
+ * history from before a resume is never charged again. Repeated reports add nothing. Codex
+ * reports after every model response, so a turn that is stopped keeps all of them but the one
+ * it was cut off in, for which Codex reports nothing.
  */
 export class CodexTurnUsage {
   private previousTotal: Breakdown | undefined;
   private readonly turns = new Map<string, Breakdown>();
+
+  /**
+   * A report on a turn this process didn't run: Codex repeats a thread's latest one when the
+   * thread is resumed or forked. It says where the running total stands and charges nothing.
+   */
+  resumeAt(u: ThreadTokenUsage): void {
+    this.previousTotal = u.total;
+  }
 
   /** Fold a report into its turn and return the turn's usage so far. */
   add(turnId: string, u: ThreadTokenUsage): Usage {

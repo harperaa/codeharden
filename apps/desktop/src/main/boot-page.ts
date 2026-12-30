@@ -1,7 +1,7 @@
 import { HARDEN_PRODUCT_NAME } from "@codeden/contracts";
 
 /** The window's background in each theme, the same as the UI's (`apps/web/index.html`). */
-export const BOOT_BACKGROUND = { dark: "#0f1115", light: "#f9fafb" } as const;
+export const BOOT_BACKGROUND = { dark: "#1a1d23", light: "#f9fafb" } as const;
 
 /** The CodeDen mark (`apps/web/src/components/shell/logo.tsx`). */
 const MARK_PATH =

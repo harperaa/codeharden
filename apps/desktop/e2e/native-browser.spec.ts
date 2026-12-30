@@ -134,6 +134,8 @@ test("native browser views: placement, agents, isolation, overlays and the quit 
     ).sessionId;
   const one = await start("one");
   const two = await start("two");
+  /** The server says which agent sends a command: one may only act in pages it has seen. */
+  const agent = "thread:main";
   const views = () => hook(electronApp, "nativeViews");
   const shown = async (sessionId: string) =>
     (await views()).find((v) => v.sessionId === sessionId && v.visible) ?? null;
@@ -200,19 +202,22 @@ test("native browser views: placement, agents, isolation, overlays and the quit 
     await runnerCommand(home, {
       name: "browser.navigate",
       sessionId: one,
+      agent,
       url: `${siteUrl}set?v=one`,
     });
     await expect.poll(async () => (await shown(one))?.url).toBe(`${siteUrl}set?v=one`);
     const snap = await runnerCommand<{ snapshot: string }>(home, {
       name: "browser.snapshot",
       sessionId: one,
+      agent,
     });
     const ref = /button "Press me" \[ref=((?:f\d+)?e\d+)\]/.exec(snap.snapshot)?.[1];
     expect(ref, snap.snapshot.slice(0, 600)).toBeTruthy();
-    await runnerCommand(home, { name: "browser.click", sessionId: one, ref: ref as string });
+    await runnerCommand(home, { name: "browser.click", sessionId: one, agent, ref: ref as string });
     const title = await runnerCommand<{ json: string }>(home, {
       name: "browser.evaluate",
       sessionId: one,
+      agent,
       expression: "document.title",
     });
     expect(title.json).toBe('"clicked"');
@@ -227,11 +232,12 @@ test("native browser views: placement, agents, isolation, overlays and the quit 
     await openPanel(two);
     await expectOverPanel(two);
     expect(await shown(one)).toBeNull();
-    await runnerCommand(home, { name: "browser.navigate", sessionId: two, url: siteUrl });
+    await runnerCommand(home, { name: "browser.navigate", sessionId: two, agent, url: siteUrl });
     const cookie = (sessionId: string) =>
       runnerCommand<{ json: string }>(home, {
         name: "browser.evaluate",
         sessionId,
+        agent,
         expression: "document.cookie",
       }).then((r) => r.json);
     expect(await cookie(one)).toBe('"who=one"');
@@ -259,9 +265,12 @@ test("native browser views: placement, agents, isolation, overlays and the quit 
       sessionId: one,
     });
     expect(tabs).toMatchObject({ engine: "runner", tabs: [{ url: `${siteUrl}set?v=one` }] });
+    // Another browser: the agent looks at it before it acts there.
+    await runnerCommand(home, { name: "browser.snapshot", sessionId: one, agent });
     const cookie = await runnerCommand<{ json: string }>(home, {
       name: "browser.evaluate",
       sessionId: one,
+      agent,
       expression: "document.cookie",
     });
     expect(cookie.json).toBe('"who=one"');

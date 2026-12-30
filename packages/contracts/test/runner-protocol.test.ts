@@ -3,6 +3,7 @@ import {
   devServerOf,
   ProjectConfigFile,
   RUNNER_PROTOCOL_VERSION,
+  RunnerAgents,
   RunnerCommand,
   RunnerCommandResults,
   RunnerLock,
@@ -280,6 +281,8 @@ describe("runner protocol", () => {
       { name: "git.push", cwd: "/repo", setUpstream: true },
       { name: "checkpoint.list", cwd: "/repo", sessionId: "s1" },
       { name: "checkpoint.list", cwd: "/repo", sessionId: "s1", settled: true },
+      { name: "session.stop", sessionId: "s1" },
+      { name: "session.stop", sessionId: "s1", force: true },
       { name: "provider.fork", providerId: "claude", resumeToken: "claude-1", cwd: "/repo" },
       {
         name: "provider.fork",
@@ -440,5 +443,12 @@ describe("runner protocol", () => {
       startedAt: ts,
     });
     expect(RunnerLock.safeParse({ pid: 1, port: 0 }).success).toBe(false);
+    roundTrip(RunnerAgents, [
+      {
+        cwd: "/home/ada/.codeden/wt/demo/ab12",
+        isInWorktree: true,
+        processes: [{ pid: 4242, startedAt: 1_798_000_000_000, behind: "app-server" }],
+      },
+    ]);
   });
 });

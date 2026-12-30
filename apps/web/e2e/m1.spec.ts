@@ -53,7 +53,7 @@ test("M1 flow with the Fake provider", async ({ page }) => {
       await expect(checklist.locator(`[data-check=${id}]`)).toBeVisible();
     }
     await page.getByRole("button", { name: "Skip setup" }).click();
-    await expect(page.getByText("What should we build?")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Add your first project" })).toBeVisible();
   });
 
   await test.step("create a project from a temp git repo", async () => {
@@ -71,18 +71,19 @@ test("M1 flow with the Fake provider", async ({ page }) => {
   });
 
   await test.step("a new project gets the starter automations, all off", async () => {
+    await page.getByRole("link", { name: "Automations", exact: true }).click();
     const list = page.getByTestId("automations-list");
     for (const name of ["Security audit", "Dependency updates", "Test coverage gaps"]) {
       await expect(list.getByRole("switch", { name: `Enable ${name}` })).not.toBeChecked();
     }
     // GitHub-only templates (triage, stale PRs) are not offered to a local folder.
     await expect(list.getByText("Issue triage")).toHaveCount(0);
-    await expect(page.getByTestId("next-runs")).toContainText("No scheduled runs");
+    await expect(page.getByTestId("next-runs")).toContainText("Nothing scheduled");
   });
 
   await test.step("start a Fake session from the draft and stream the transcript", async () => {
-    // The project page's button (the sidebar's "+" is a link of the same name).
-    await page.getByRole("main").getByRole("link", { name: "New session" }).click();
+    // The project page's button (the sidebar has a link of the same name).
+    await page.getByRole("main").getByRole("link", { name: "New session", exact: true }).click();
     await expect(page).toHaveURL(/\/projects\/[^/]+\/new$/);
     const draft = page.getByTestId("new-session");
     await expect(draft.getByRole("button", { name: "Provider and model" })).toContainText(/Fake/);
@@ -115,7 +116,7 @@ test("M1 flow with the Fake provider", async ({ page }) => {
   });
 
   await test.step("the diff panel shows the change", async () => {
-    await page.getByRole("tab", { name: "Diff" }).click();
+    await page.getByRole("tab", { name: "Changes" }).click();
     const diff = page.getByTestId("diff-panel");
     await expect(async () => {
       await diff.getByRole("button", { name: "Refresh diff" }).click();

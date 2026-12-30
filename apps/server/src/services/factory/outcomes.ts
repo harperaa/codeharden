@@ -3,6 +3,7 @@ import { errorMessage } from "../errors";
 import { type FactoryContext, factoryNotice, pauseLoop, raiseInbox } from "./context";
 import { escalatedInboxId } from "./merge";
 import { shouldPause } from "./policy";
+import { STAYS_FAILED } from "./provider-failure";
 import { isDarkFactory, raiseStuck, recordStuckDecision } from "./stuck";
 
 const AUDIT_TIMEOUT_MS = 5 * 60_000;
@@ -19,7 +20,13 @@ export function failItem(
   item: FactoryItem,
   reason: string,
   /** `countsAsFailure: false` keeps it out of the failure streak that pauses the loop. */
-  opts: { countsAsFailure?: boolean; notify?: boolean; kind?: FactoryFailureKind } = {},
+  opts: {
+    countsAsFailure?: boolean;
+    notify?: boolean;
+    kind?: FactoryFailureKind;
+    /** An infrastructure failure the loop doesn't put back by itself: only a person's Retry. */
+    stays?: boolean;
+  } = {},
 ): FactoryLoop {
   const at = ctx.now().toISOString();
   const kind = opts.kind ?? "checks";
@@ -30,6 +37,7 @@ export function failItem(
     failureKind: kind,
     note: null,
     finishedAt: at,
+    nudges: opts.stays ? { ...i.nudges, [STAYS_FAILED]: at } : i.nudges,
   }));
   if (opts.notify !== false) {
     factoryNotice(ctx, {
@@ -39,7 +47,7 @@ export function failItem(
       event: "failed",
       title: `Factory item failed: ${item.title}`,
       text:
-        kind === "infrastructure"
+        kind === "infrastructure" && !opts.stays
           ? `${reason}. This is outside its code: the factory puts it back by itself once the cause is gone.`
           : reason,
       itemIds: [item.id],

@@ -66,6 +66,7 @@ import { applyPendingConfig, updateSession } from "./reconfigure";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 import { planReview } from "./review";
 import { startWorkspace } from "./start-workspace";
+import { runsAnew, SessionStops, StoppedMeanwhile } from "./stops";
 
 export interface SessionServiceDeps extends RunnerDeps {
   repo: SessionRepo;
@@ -90,6 +91,8 @@ export interface SessionServiceDeps extends RunnerDeps {
    * hasn't reached it yet (#425). Without it, starts trust the record as it is.
    */
   projectChecks?: Pick<ProjectRedetector, "current">;
+  /** The providers the last setup check found installed and signed in; null before the first. */
+  ready?: () => ReadonlySet<string> | null;
 }
 
 /** What the session service needs from the checks loop (`ChecksLoop`). */
@@ -98,6 +101,12 @@ export interface CheckRuns {
   cancel(sessionId: string, outcome: "stopped" | "superseded"): Promise<boolean>;
   /** Whether checks are running for the session now. */
   isRunning(sessionId: string): boolean;
+}
+
+interface StopOptions {
+  sure?: boolean;
+  force?: boolean;
+  timeoutMs?: number;
 }
 
 const BUSY = new Set(["running", "waiting"]);
@@ -130,6 +139,7 @@ export class SessionService {
    * waits in the queue, which moves on with the rest, instead of starting a turn on it.
    */
   private readonly retiring = new Set<string>();
+  private readonly stops = new SessionStops();
 
   constructor(private readonly deps: SessionServiceDeps) {
     this.holds = new OutboxHolds({
@@ -365,6 +375,13 @@ export class SessionService {
     req: SendMessageRequest,
     from: QueueSender = "user",
   ): Promise<SendMessageResponse> {
+    // A session that is being stopped takes it once that is over, with a new agent. Told to stop
+    // again meanwhile, it takes nothing: the last word was to stop.
+    const isStopped = this.stops.watch(id);
+    if (req.whenBusy !== "reject" && !this.retiring.has(id)) {
+      await this.stops.over(id);
+      if (isStopped()) throw new StoppedMeanwhile();
+    }
     const session = this.deps.repo.get(id);
     assertProjectActive(this.deps.projects, session);
     // A newer session holds the role: this one stays archived (§8.1).
@@ -400,7 +417,7 @@ export class SessionService {
     // Its place in the queue, should it end up there: ahead of messages that arrive meanwhile.
     const place = this.deps.outbox.reserve();
     try {
-      await this.sendNow(session, req.input, from);
+      await this.sendNow(session, req.input, from, isStopped);
     } catch (error) {
       if (error instanceof RunnerLoginRequired && from === "user") {
         const queued = this.enqueue(id, req.input, from, place);
@@ -470,11 +487,13 @@ export class SessionService {
     });
     if (refusal) throw refusal;
     this.delivering.add(id);
+    const isStopped = this.stops.watch(id);
     try {
-      await startCompaction(
-        { repo: this.deps.repo, launcher: this.deps.launcher, runnerOf: (s) => this.runnerOf(s) },
-        session,
-      );
+      await this.stops.over(id);
+      if (isStopped()) throw new StoppedMeanwhile();
+      const { repo, launcher } = this.deps;
+      const runnerOf = (s: string) => this.runnerOf(s);
+      await startCompaction({ repo, launcher, runnerOf, isStopped }, repo.get(id));
     } finally {
       this.delivering.delete(id);
       // Messages that arrived meanwhile go once the compaction is over (or didn't start).
@@ -511,19 +530,27 @@ export class SessionService {
   /**
    * Stop a session: drop its queued messages, end its provider process, revoke its MCP tokens
    * and dismiss its open questions. A session that already finished (completed, failed) keeps
-   * its status.
+   * its status. `sure`: only when the runner says that its agent is gone, so a runner that can't be
+   * asked is a failure too. `force`: ends the agent's process without waiting for it.
    */
-  async stop(id: string): Promise<Session> {
+  stop(id: string, opts: StopOptions = {}): Promise<Session> {
+    return this.stops.run(id, () => this.end(id, opts));
+  }
+
+  private async end(id: string, opts: StopOptions): Promise<Session> {
     const session = this.deps.repo.get(id);
     this.deps.outbox.clear(id);
     this.holds.release(id);
     if (session.status !== "queued" && session.status !== "created") {
       try {
-        await this.runnerOf(id).request({ name: "session.stop", sessionId: id }, 15_000);
+        await this.runnerOf(id).request(
+          { name: "session.stop", sessionId: id, ...(opts.force ? { force: true } : {}) },
+          opts.timeoutMs ?? 15_000,
+        );
       } catch (error) {
         const code = runnerErrorCode(error);
-        if (code !== "unknown_session" && code !== "runner_unavailable")
-          throw toServiceError(error);
+        const isAway = code === "runner_unavailable" && !opts.sure;
+        if (code !== "unknown_session" && !isAway) throw toServiceError(error);
       }
     }
     // The provider process is gone, so its tokens go too (§8.3), whatever status the session
@@ -592,6 +619,8 @@ export class SessionService {
     try {
       await this.sendNow(session, next.input, next.from);
     } catch (error) {
+      // Stopped on the way: a stop drops what is queued, and this was a moment ago.
+      if (error instanceof ServiceError && error.code === "stopped") return;
       if (isTurnRunningError(error)) {
         this.deps.outbox.restore(next);
         this.flushIfSettled(id);
@@ -668,9 +697,15 @@ export class SessionService {
 
   /**
    * Start a turn. Marks the session `delivering` before anything is awaited; messages queued
-   * meanwhile are delivered once it is settled again (`flushIfSettled`).
+   * meanwhile are delivered once it is settled again (`flushIfSettled`). `isStopped` tells whether
+   * the session was told to stop since the message was sent.
    */
-  private async sendNow(session: Session, raw: UserInput, from: QueueSender): Promise<void> {
+  private async sendNow(
+    session: Session,
+    raw: UserInput,
+    from: QueueSender,
+    isStopped = this.stops.watch(session.id),
+  ): Promise<void> {
     if (this.deps.repo.moving(session.id))
       throw conflict("Workspace transition in progress. Retry when it finishes.", "workspace_busy");
     if (session.workspace?.releasing)
@@ -696,7 +731,7 @@ export class SessionService {
       this.countChecksRound(session.id, raw, from);
       const decorated = this.inputDecorator?.(session, raw, from) ?? { input: raw };
       try {
-        await this.deliver(session, this.forRunner(session, decorated.input));
+        await this.deliver(session, this.forRunner(session, decorated.input), isStopped);
       } catch (error) {
         decorated.failed?.(error);
         throw error;
@@ -734,7 +769,14 @@ export class SessionService {
   }
 
   /** Hand a turn's input to the runner, resuming the session when it no longer hosts it. */
-  private async deliver(session: Session, input: UserInput): Promise<void> {
+  private async deliver(
+    session: Session,
+    input: UserInput,
+    isStopped: () => boolean,
+  ): Promise<void> {
+    await this.stops.over(session.id);
+    if (isStopped()) throw new StoppedMeanwhile();
+    session = this.deps.repo.get(session.id);
     const sandboxes = this.deps.sandboxes;
     sandboxes?.assertPlacement?.(session);
     if (session.worktreeRemovedAt && session.workspace?.backup)
@@ -766,7 +808,7 @@ export class SessionService {
       // Cleanup removed the worktree (§9), or a container session's start failed and took its
       // container with it: make it again, then resume through the provider.
       if (session.worktreeRemovedAt || this.needsSandbox(session)) {
-        await this.deps.launcher.resume(this.deps.repo.get(session.id), input);
+        await this.deps.launcher.resume(this.deps.repo.get(session.id), input, isStopped);
         return;
       }
       try {
@@ -774,7 +816,8 @@ export class SessionService {
       } catch (error) {
         // The runner no longer hosts it (restart, stopped): resume through the provider.
         if (runnerErrorCode(error) !== "unknown_session") throw error;
-        await this.deps.launcher.resume(this.deps.repo.get(session.id), input);
+        runsAnew(this.deps.repo, session.id, isStopped);
+        await this.deps.launcher.resume(this.deps.repo.get(session.id), input, isStopped);
       }
     } catch (error) {
       // The runner answered too late (or the link dropped), but the turn this input started
@@ -841,7 +884,10 @@ export class SessionService {
     const session = this.deps.repo.get(id);
     const prepared = input ? this.forRunner(session, input) : undefined;
     const promise = this.deps.launcher
-      .launch(id, { input: prepared, workspace, ...(fork ? { fork } : {}) })
+      .launch(id, {
+        ...{ input: prepared, workspace, isStopped: this.stops.watch(id) },
+        ...(fork ? { fork } : {}),
+      })
       .finally(() => this.launching.delete(id));
     this.launching.set(id, promise);
   }
@@ -896,9 +942,12 @@ export class SessionService {
     if (configured) return configured;
     // Before the runner has listed its providers, take the first preferred one that's switched
     // on: a turned-off Claude must not read as "every provider is turned off".
-    const auto = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER).find(
+    const order = autoOrder(loaded.length > 0 ? loaded : AUTO_ORDER).filter(
       (id) => !disabled.includes(id),
     );
+    // One that can work, over the first by name. With none, its error says what is missing.
+    const ready = this.deps.ready?.();
+    const auto = order.find((id) => ready?.has(id)) ?? order[0];
     if (auto) return auto;
     throw badRequest(
       "Every provider is turned off in Settings → Providers. Turn one on to start a session.",
@@ -943,7 +992,9 @@ export class SessionService {
             speed: project.defaultSpeed,
           }
         : settings.providers[req.role];
-    const defaults = roleModelDefaults(preset, provider, this.provider(provider));
+    const defaults = req.providerDefaults
+      ? { model: null, effort: null }
+      : roleModelDefaults(preset, provider, this.provider(provider));
     const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));

@@ -2,16 +2,17 @@ import type {
   BrowserCookie,
   BrowserHandoffTab,
   BrowserRelayEndpoint,
-  BrowserTab,
   RunnerStream,
 } from "@codeden/contracts";
 import { CommandError } from "../errors";
 import { isAlive, killTree } from "../process/tree";
-import { DEFAULT_EVALUATE_GUARD, type EvaluateGuard } from "./agent";
+import { DEFAULT_EVALUATE_GUARD, type EvaluateGuard, openInNewTab } from "./agent";
 import { type LaunchedBrowser, type LaunchOptions, launchChromium } from "./launcher";
+import type { By } from "./looks";
+import { openWorld } from "./page-world";
 import { connectRelay, type RelayConnection, toPlaywrightCookies } from "./relay";
 import { BrowserSession } from "./session";
-import { devServerUrl } from "./urls";
+import { devServerUrl, normalizeUrl } from "./urls";
 import { DEFAULT_VIEWPORT, fitViewport, type ViewportMetrics } from "./viewport";
 
 export interface BrowserManagerOptions extends LaunchOptions {
@@ -22,8 +23,10 @@ export interface BrowserManagerOptions extends LaunchOptions {
    * After that a reopened session browser keeps its last viewport.
    */
   viewport?: { width: number; height: number; deviceScaleFactor?: number };
-  /** Default timeout for navigation and agent actions. Default 30s. */
+  /** Timeout for navigations, waits, snapshots and screenshots. Default 30s. */
   timeoutMs?: number;
+  /** How long an agent's action waits for its element. Default `ACTION_TIMEOUT_MS`. */
+  actionTimeoutMs?: number;
   evaluate?: Partial<EvaluateGuard>;
   /** Replace the launcher (tests). */
   launch?: (opts: LaunchOptions) => Promise<LaunchedBrowser>;
@@ -48,6 +51,8 @@ export class BrowserManager {
   private readonly sessions = new Map<string, BrowserSession>();
   private readonly opening = new Map<string, Promise<BrowserSession>>();
   private readonly lastViewport = new Map<string, ViewportMetrics>();
+  /** Sessions that had a browser: the ids of a new one start over (`looks.ts`). */
+  private readonly opened = new Set<string>();
   private shuttingDown = false;
   readonly evaluateGuard: EvaluateGuard;
 
@@ -94,6 +99,8 @@ export class BrowserManager {
     url?: string,
     relay?: BrowserRelayEndpoint,
   ): Promise<BrowserSession> {
+    // Refused before a browser opens for it.
+    if (url) normalizeUrl(url);
     const session = await this.ensureSession(sessionId, relay);
     if (session.listTabs().length === 0) await session.openTab(url);
     else if (url) await session.navigate(url);
@@ -114,9 +121,8 @@ export class BrowserManager {
   }
 
   /** Open a local dev server in a new tab of the session. */
-  async openDevServer(sessionId: string, port: number, path = "/"): Promise<BrowserTab> {
-    const session = await this.ensureSession(sessionId);
-    return session.openTab(devServerUrl(port, path));
+  async openDevServer(sessionId: string, port: number, path = "/", by?: By) {
+    return openInNewTab(await this.ensureSession(sessionId), devServerUrl(port, path), by);
   }
 
   /** Set a session's viewport (clamped) and remember it for when its browser reopens. */
@@ -213,15 +219,25 @@ export class BrowserManager {
     // No Playwright viewport: the session emulates size and scale itself over CDP, so one
     // override owns the metrics (Playwright fixes the scale factor per context).
     const context = await browser.newContext({ viewport: null });
+    await openWorld(context);
     const session = new BrowserSession({
       sessionId,
       context,
       viewport,
       stream: this.opts.stream,
       timeoutMs: this.opts.timeoutMs ?? 30_000,
+      actionTimeoutMs: this.opts.actionTimeoutMs,
+      reopened: this.hadBrowser(sessionId),
     });
     this.sessions.set(sessionId, session);
     return session;
+  }
+
+  /** Whether the session had a browser before; from now on it has. */
+  private hadBrowser(sessionId: string): boolean {
+    const had = this.opened.has(sessionId);
+    this.opened.add(sessionId);
+    return had;
   }
 
   private async openNative(
@@ -236,11 +252,17 @@ export class BrowserManager {
       viewport: fitViewport(this.opts.viewport ?? DEFAULT_VIEWPORT),
       stream: this.opts.stream,
       timeoutMs: this.opts.timeoutMs ?? 30_000,
+      actionTimeoutMs: this.opts.actionTimeoutMs,
+      reopened: this.hadBrowser(sessionId),
       engine: "native",
       disconnect: () => browser.close(),
     });
     this.sessions.set(sessionId, session);
-    browser.on("disconnected", () => void this.onRelayLost(sessionId, session));
+    browser.on("disconnected", () => {
+      this.onRelayLost(sessionId, session).catch((error: unknown) => {
+        this.opts.log?.(`browser: after losing session ${sessionId}'s views: ${String(error)}`);
+      });
+    });
     this.opts.log?.(`browser: session ${sessionId} uses the desktop app's views`);
     return session;
   }
@@ -271,7 +293,7 @@ export class BrowserManager {
     this.launched = undefined;
     for (const [id, session] of this.sessions) {
       if (session.engine !== "runner") continue;
-      void session.close();
+      void session.close().catch(() => undefined);
       this.sessions.delete(id);
     }
   }

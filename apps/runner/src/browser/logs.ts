@@ -23,6 +23,19 @@ export interface LogQuery {
   tabId?: string;
   since?: number;
   limit?: number;
+  /** Only problems: console entries at least this severe, and requests that failed. */
+  level?: "error" | "warning";
+}
+
+/** An error or an uncaught page error. */
+export const isConsoleError = (e: BrowserConsoleEntry) =>
+  e.level === "error" || e.level === "pageerror" || e.level === "assert";
+
+/** A request that failed or got an HTTP error. One a navigation cut short didn't fail. */
+export function isFailedRequest(e: BrowserNetworkEntry): boolean {
+  if (/\/favicon\.ico$/.test(e.url)) return false;
+  if (e.failure) return e.failure !== "net::ERR_ABORTED";
+  return e.status !== null && e.status >= 400;
 }
 
 /**
@@ -38,6 +51,11 @@ export class BrowserLogs {
   constructor(maxEntries = 500) {
     this.console = new Ring(maxEntries);
     this.network = new Ring(maxEntries);
+  }
+
+  /** The id of the newest entry of either log: pass it as `since` to read what comes after. */
+  get lastId(): number {
+    return this.nextId - 1;
   }
 
   /** Start capturing a tab's console messages, page errors and requests. */
@@ -58,7 +76,8 @@ export class BrowserLogs {
         id: this.nextId++,
         tabId,
         level: "pageerror",
-        text: clip(error.stack ?? error.message),
+        // A page can throw anything: what isn't an Error has no stack.
+        text: clip(error.stack || error.message || "The page threw a value that is not an Error"),
         ts: new Date().toISOString(),
       });
     });
@@ -99,13 +118,20 @@ export class BrowserLogs {
   }
 
   consoleEntries(query: LogQuery = {}): BrowserConsoleEntry[] {
-    return this.console.query(byTab(query.tabId), query.since, query.limit ?? 200);
+    const ofTab = byTab(query.tabId);
+    const wanted = (e: BrowserConsoleEntry) =>
+      query.level === undefined ||
+      isConsoleError(e) ||
+      (query.level === "warning" && e.level === "warning");
+    return this.console.query((e) => ofTab(e) && wanted(e), query.since, query.limit ?? 200);
   }
 
   networkEntries(query: LogQuery = {}): BrowserNetworkEntry[] {
+    const ofTab = byTab(query.tabId);
+    const wanted = (e: BrowserNetworkEntry) => query.level === undefined || isFailedRequest(e);
     // Copies, so later status updates don't mutate a result already handed out.
     return this.network
-      .query(byTab(query.tabId), query.since, query.limit ?? 200)
+      .query((e) => ofTab(e) && wanted(e), query.since, query.limit ?? 200)
       .map((e) => ({ ...e }));
   }
 }

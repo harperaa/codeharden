@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/common/bits";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import type { FileNode } from "@/lib/api/types";
+import { DIFF_SURFACE_CSS } from "@/lib/diff-theme";
 import { buildFileTree } from "@/lib/file-tree";
 import { cn } from "@/lib/utils";
 import { useResolvedTheme } from "@/stores/theme";
@@ -52,9 +53,9 @@ function TreeNode({
         )}
         {isDir ? (
           open ? (
-            <FolderOpen className="size-3.5 shrink-0 text-primary/70" />
+            <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
           ) : (
-            <Folder className="size-3.5 shrink-0 text-primary/70" />
+            <Folder className="size-3.5 shrink-0 text-muted-foreground" />
           )
         ) : (
           <File className="size-3.5 shrink-0 text-muted-foreground" />
@@ -141,6 +142,7 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
             file={{ name: file.data.path, contents: file.data.content }}
             options={{
               theme: { dark: "pierre-dark", light: "pierre-light" },
+              unsafeCSS: DIFF_SURFACE_CSS,
               themeType: theme,
               overflow: "scroll",
               stickyHeader: true,

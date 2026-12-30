@@ -1,11 +1,11 @@
 import type { AgentEvent, ItemOf, SubagentStats } from "@codeden/contracts";
 import { str } from "../util/text";
+import { CallUsage } from "./call-usage";
 import {
   statsFromTaskNotification,
   statsFromToolUseResult,
   statsFromUsageTrailer,
 } from "./subagent-stats";
-import { SubagentUsage } from "./subagent-usage";
 import { toolResultText } from "./tools";
 
 /** A thread plus the turn currently running in it. */
@@ -24,7 +24,7 @@ interface Subagent {
   /** Claude Code's id for the run (its `task_id`), which names its transcript. */
   agentId?: string;
   /** Tokens per model of the run's own calls. */
-  usage: SubagentUsage;
+  usage: CallUsage;
 }
 
 type Raw = Record<string, unknown>;
@@ -51,6 +51,16 @@ export class SubagentTracker {
     return this.runs.get(toolUseId)?.child;
   }
 
+  /** Whether a subagent is still at work. */
+  running(toolUseId: string): boolean {
+    return this.runs.get(toolUseId)?.done === false;
+  }
+
+  /** Claude Code's id for a run, once known. */
+  agentId(toolUseId: string): string | undefined {
+    return this.runs.get(toolUseId)?.agentId;
+  }
+
   start(parent: ThreadCtx, toolUseId: string, input: Raw): void {
     if (this.runs.has(toolUseId)) return;
     const childThreadId = `${this.sessionId}:thread-${toolUseId}`;
@@ -72,7 +82,7 @@ export class SubagentTracker {
       item,
       background: input.run_in_background === true,
       done: false,
-      usage: new SubagentUsage(),
+      usage: new CallUsage(),
     });
     this.emit({
       type: "thread.started",

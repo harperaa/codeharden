@@ -21,10 +21,11 @@ scripts/harden/   CodeHarden's own: release.sh, publish.sh (npm-release.mjs), se
 ```
 
 Key entry points:
-- Contracts: `packages/contracts/src/` (agent events `agent-events.ts`, items `items.ts`, runner protocol `runner/`, UI WebSocket `ws.ts`, persisted events `events.ts`, work/conflicts `work.ts`, factory `factory.ts`).
+- Contracts: `packages/contracts/src/` (agent events `agent-events.ts`, items `items.ts`, runner protocol `runner/`, UI WebSocket `ws.ts`, persisted events `events.ts`, work/conflicts `work.ts`, factory `factory.ts` and its setup `factory-setup.ts`, the Den `den.ts`).
 - Server: `apps/server/src/server.ts` (`startServer({ port, dataDir, token })`), dev entry `src/dev.ts`.
 - Runner: `apps/runner/src/runner.ts` (`startRunner`), process entry `src/main.ts`.
 - Web shell: `apps/web/src/components/shell/`.
+- The Den (`docs/DESIGN.md` §13.1): page `apps/web/src/routes/den.tsx`; what a world draws from and may do `apps/web/src/components/den/model/engine.ts`; real data `den/live/`, the scripted example `den/demo/`, the worlds `den/worlds/` (in `pnpm dev`, `/den/dev?world=lights` shows one on the example); server `apps/server/src/services/den/`. Setting up a factory with an agent, and the tutorial: `apps/server/src/services/factory/setup-guide.ts` and `tutorial/`.
 - CLI: `apps/cli/src/cli.ts`.
 - Desktop: `apps/desktop/src/main/main.ts` (entry), `desktop-app.ts` (wiring), `src/server/host.ts` (server child), `src/preload/preload.ts` (`window.codedenDesktop`); the UI side is `apps/web/src/lib/platform-desktop.ts`. User guide: `docs/desktop.md`.
 

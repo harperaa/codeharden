@@ -1,5 +1,6 @@
 import { CODEDEN_VERSION } from "@codeden/contracts";
 import { agentEnv } from "../util/agent-env";
+import type { AgentProcesses } from "../util/agent-process";
 import { type ResolvedCommand, spawnResolved } from "../util/exec";
 import type { InitializeParams, InitializeResponse } from "./protocol";
 import { CodexRpc, type CodexRpcHandlers } from "./rpc";
@@ -20,7 +21,13 @@ const OPT_OUT = [
 export async function startAppServer(
   exe: ResolvedCommand,
   handlers: CodexRpcHandlers,
-  opts: { env?: Record<string, string>; cwd?: string; signal?: AbortSignal } = {},
+  opts: {
+    env?: Record<string, string>;
+    cwd?: string;
+    signal?: AbortSignal;
+    /** Where the process is followed from its start. */
+    processes?: AgentProcesses | undefined;
+  } = {},
 ): Promise<{ rpc: CodexRpc; info: InitializeResponse }> {
   // A sandbox has no local login. Pass only the environment variable's name on
   // argv. The app-server reads its value without writing an account to disk.
@@ -42,6 +49,7 @@ export async function startAppServer(
     env: agentEnv(opts.env),
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
   });
+  opts.processes?.watch(child);
   const rpc = new CodexRpc(child, handlers);
   if (opts.signal) {
     if (opts.signal.aborted) void rpc.close();

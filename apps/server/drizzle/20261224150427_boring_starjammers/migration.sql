@@ -1,0 +1,1 @@
+CREATE INDEX `factory_items_failed_pr` ON `factory_items` (`project_id`) WHERE ("factory_items"."stage" = 'failed' and (json_extract("factory_items"."item", '$.pr.state') in ('open', 'draft') or (json_extract("factory_items"."item", '$.pr') is null and json_extract("factory_items"."item", '$.rebuiltFrom') is not null)));

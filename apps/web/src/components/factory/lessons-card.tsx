@@ -24,15 +24,11 @@ export function LessonsCard({
   learning: boolean;
 }) {
   return (
-    <details
-      className="group rounded-lg border border-border bg-surface text-2xs"
-      data-testid="factory-lessons"
-    >
-      <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 font-medium text-muted-foreground">
+    <details className="group border-b border-border/70 text-xs" data-testid="factory-lessons">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-2 text-[13.5px] font-medium transition-colors hover:bg-accent/50 [&>svg]:text-muted-foreground">
         <Lightbulb className="size-3.5" aria-hidden />
         Lessons
-        <span className="font-normal text-muted-foreground/80">
-          ·{" "}
+        <span className="text-xs font-normal text-muted-foreground">
           {learning
             ? "what reviews taught the factory; new builders and reviewers get them in their briefs"
             : "learning from reviews is off: briefs carry none"}
@@ -40,11 +36,11 @@ export function LessonsCard({
         <span className="ml-auto tabular-nums">{lessons.length}</span>
       </summary>
       {lessons.length === 0 ? (
-        <p className="border-t border-border px-2 py-3 text-center text-3xs text-muted-foreground/70">
+        <p className="px-2 pt-1 pb-4 text-xs text-muted-foreground">
           None yet: reviewers add lessons as they review.
         </p>
       ) : (
-        <ul className="space-y-0.5 border-t border-border p-1.5">
+        <ul className="space-y-0.5 pb-3">
           {lessons.map((l) => (
             <LessonRow key={l.id} projectId={projectId} lesson={l} />
           ))}
@@ -65,8 +61,8 @@ function LessonRow({ projectId, lesson }: { projectId: string; lesson: FactoryLe
       data-testid="factory-lesson"
     >
       <span className="min-w-0 flex-1">
-        <span className="block text-[12.5px] leading-snug text-foreground/90">{lesson.text}</span>
-        <span className="block text-3xs text-muted-foreground/80">
+        <span className="block text-[13px] leading-snug text-foreground/90">{lesson.text}</span>
+        <span className="block text-xs text-muted-foreground">
           {lesson.prNumber !== null ? (
             <Link
               to="/projects/$projectId/factory/$itemId"

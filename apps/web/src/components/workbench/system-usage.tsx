@@ -145,7 +145,7 @@ export function SystemUsageStrip() {
         onClick={() => setVisible(false)}
         aria-label="Hide system usage"
         title="Hide system usage"
-        className="-mr-1 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 transition-opacity group-hover/sys:opacity-100 hover:text-foreground focus-visible:opacity-100 touch:opacity-100"
+        className="-mr-1 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/sys:opacity-100 hover:text-foreground focus-visible:opacity-100 touch:opacity-100"
       >
         <X className="size-3" />
       </button>

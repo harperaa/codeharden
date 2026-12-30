@@ -82,9 +82,7 @@ export function TriageCard({ item }: { item: InboxItem }) {
     <div className="rounded-xl border border-border bg-card" data-testid="triage-card">
       <div className="flex items-center gap-2 border-b border-border px-4 py-2 text-2xs">
         <Filter className="size-3.5 text-primary" />
-        <span className="font-semibold tracking-wider text-primary uppercase">
-          Should I take this on?
-        </span>
+        <span className="font-semibold text-primary">Should I take this on?</span>
         <span
           className="ml-auto rounded-full bg-status-done/12 px-2 py-px font-medium text-status-done"
           data-testid="triage-classification"
@@ -110,9 +108,7 @@ export function TriageCard({ item }: { item: InboxItem }) {
         </div>
         {item.body && (
           <div className="rounded-lg border border-border bg-surface px-3 py-2">
-            <div className="text-3xs font-medium tracking-wider text-muted-foreground uppercase">
-              PM's rationale
-            </div>
+            <div className="text-2xs font-medium text-muted-foreground">PM's rationale</div>
             <p className="mt-1 text-[13px] leading-relaxed" data-testid="triage-rationale">
               {item.body}
             </p>

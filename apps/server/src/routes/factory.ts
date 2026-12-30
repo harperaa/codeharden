@@ -23,6 +23,7 @@ import {
 } from "@codeden/contracts";
 import { Hono } from "hono";
 import type { AppServices } from "../services/container";
+import { conflict } from "../services/errors";
 import { jsonBody, queryOf } from "./validate";
 
 /**
@@ -51,17 +52,26 @@ export function projectFactoryRoutes(s: AppServices) {
     .get("/:id/factory/preview", (c) =>
       c.json(FactoryPreview.parse(s.previews.status(c.req.param("id")))),
     )
-    .post("/:id/factory/preview", jsonBody(PreviewAction), async (c) =>
-      c.json(FactoryPreview.parse(await s.previews.act(c.req.param("id"), c.req.valid("json")))),
-    )
+    .post("/:id/factory/preview", jsonBody(PreviewAction), async (c) => {
+      // Theirs to stop: the tutorial, which starts its app by itself, has to know.
+      s.tutorial.appRunByPerson(c.req.param("id"), c.req.valid("json"));
+      return c.json(
+        FactoryPreview.parse(await s.previews.act(c.req.param("id"), c.req.valid("json"))),
+      );
+    })
     .get("/:id/factory", async (c) => c.json(await f.status(c.req.param("id"))))
     .put("/:id/autonomy", jsonBody(SetAutonomyModeRequest), async (c) =>
       c.json(await f.setMode(c.req.param("id"), c.req.valid("json"))),
     )
     .get("/:id/vision", (c) => c.json(f.vision(c.req.param("id"))))
-    .put("/:id/vision", jsonBody(PutVisionRequest), async (c) =>
-      c.json(await f.putVision(c.req.param("id"), c.req.valid("json").contents)),
-    )
+    .put("/:id/vision", jsonBody(PutVisionRequest), async (c) => {
+      const { contents, expected } = c.req.valid("json");
+      const now = f.vision(c.req.param("id"));
+      if (expected !== undefined && expected !== (now.exists ? now.contents : null)) {
+        throw conflict("The file changed since it was loaded", "file_changed");
+      }
+      return c.json(await f.putVision(c.req.param("id"), contents));
+    })
     .post("/:id/kill-switch", jsonBody(KillSwitchRequest), async (c) => {
       const { on, mode, drainLimitMin } = c.req.valid("json");
       return c.json(await f.setKillSwitch(c.req.param("id"), on, { mode, drainLimitMin }));

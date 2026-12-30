@@ -1,6 +1,7 @@
 import type { AutomationListItem } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
 import { Clock, Hand, Pause, Play, Zap } from "lucide-react";
+import { listRow } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -18,12 +19,10 @@ export function AutomationRow({
   item,
   projectId,
   actions,
-  compact = false,
 }: {
   item: AutomationListItem;
   projectId: string;
   actions: ReturnType<typeof useAutomationActions>;
-  compact?: boolean;
 }) {
   const a = item.automation;
   const state = stateIn(item, projectId);
@@ -33,24 +32,26 @@ export function AutomationRow({
   const blocked = on && state && !state.enabled;
   return (
     <div
-      className="group flex items-center gap-3 border-b border-border px-3.5 py-2.5 last:border-0 hover:bg-accent/30"
+      className={cn(listRow, "group py-2.5")}
       data-testid="automation-row"
       data-automation={a.id}
     >
-      <span
+      <Icon
         className={cn(
-          "flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground",
-          state?.enabled && "border-primary/25 bg-primary/8 text-primary",
+          "size-4 shrink-0",
+          state?.enabled ? "text-foreground/80" : "text-muted-foreground",
         )}
-      >
-        <Icon className="size-3.5" />
-      </span>
+        aria-hidden
+      />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <Link
             to="/projects/$projectId/automations/$automationId"
             params={{ projectId, automationId: a.id }}
-            className="truncate text-[13px] font-medium hover:underline"
+            className={cn(
+              "truncate font-medium hover:underline",
+              !state?.enabled && "text-muted-foreground",
+            )}
           >
             {a.name}
           </Link>
@@ -66,21 +67,19 @@ export function AutomationRow({
             </span>
           )}
         </div>
-        {!compact && a.description && (
-          <p className="truncate text-2xs text-muted-foreground">{a.description}</p>
-        )}
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs text-muted-foreground/90">
+        {a.description && <p className="truncate text-xs text-muted-foreground">{a.description}</p>}
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
           <span>{describeTrigger(a.trigger)}</span>
           {state?.nextRunAt && (
             <span className="text-foreground/70">
-              · next {until(state.nextRunAt)}
+              Next {until(state.nextRunAt)}
               {state.skipNextAt === state.nextRunAt && " (skipped)"}
             </span>
           )}
-          {blocked && <span className="text-status-waiting">· off for this project</span>}
+          {blocked && <span className="text-status-waiting">Off for this project</span>}
           {last && (
             <span className="flex items-center gap-1" title={last.purpose}>
-              · <StatusDot tone={RUN_STATUS[last.status].tone} className="size-1.5" />
+              <StatusDot tone={RUN_STATUS[last.status].tone} className="size-1.5" />
               {RUN_STATUS[last.status].label}
               {last.skipReason && ` (${SKIP_REASON[last.skipReason].toLowerCase()})`}{" "}
               {ago(last.startedAt)}
@@ -88,7 +87,7 @@ export function AutomationRow({
           )}
         </div>
       </div>
-      {!compact && state?.enabled && a.trigger.type !== "manual" && (
+      {state?.enabled && a.trigger.type !== "manual" && (
         <Button
           size="icon-xs"
           variant="ghost"

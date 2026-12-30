@@ -45,12 +45,17 @@ export function mergePathNote(stats: FactoryStatus["stats"]): string | undefined
   return `${stats.fastMerges7d} fast · ${stats.retestedMerges7d} re-tested, 7 days`;
 }
 
+/** The factory's pull requests that wait on you: yours to merge, or stuck. */
+export function prsForYou(f: FactoryStatus): number {
+  return openPrs(f).filter((p) => p.state === "waiting_for_you" || p.state === "stuck").length;
+}
+
 export function viewStats(f: FactoryStatus): StatTile[] {
   const budgetUsd = f.limits.dailyBudget.usd;
   const budgetTokens = f.limits.dailyBudget.tokens;
   const open = openPrs(f);
   const queued = open.filter((p) => p.queuePosition !== null).length;
-  const forYou = open.filter((p) => p.state === "waiting_for_you" || p.state === "stuck").length;
+  const forYou = prsForYou(f);
   const { stats } = f;
   const paths = mergePathNote(stats);
   return [

@@ -486,7 +486,9 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           unavailable: ctx.sessions.unavailable(),
           name: (id) => ctx.sessions.displayName(id),
         });
-        return choice.wait ? { wait: choice.note } : choice;
+        return choice.wait
+          ? { wait: choice.note }
+          : { ...choice, crossProvider: choice.provider !== author.provider };
       },
       start: async (spec) => {
         const prefix = spec.kind === "review" ? REVIEW_WORK_KEY_PREFIX : FIX_WORK_KEY_PREFIX;

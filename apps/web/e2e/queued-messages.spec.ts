@@ -157,7 +157,7 @@ test("the orchestrator and PM chats show the tray too", async ({ page }) => {
   );
   await trayInRoleChat(
     page,
-    `${env("CODEDEN_E2E_URL")}/`,
+    `${env("CODEDEN_E2E_URL")}/orchestrator`,
     "/orchestration/orchestrator",
     "Orchestrator",
   );

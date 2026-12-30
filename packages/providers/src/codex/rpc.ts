@@ -79,11 +79,11 @@ export class CodexRpc {
    * Stop the server: close stdin, then kill the process tree if it lingers. Resolves once the
    * process has exited (a thread can only have one writer, so a resume must wait for this).
    */
-  close(): Promise<void> {
+  close(killAfterMs = 1_500): Promise<void> {
     if (this.exited) return Promise.resolve();
     const exited = new Promise<void>((resolve) => {
       this.child.once("exit", () => resolve());
-      const hardStop = setTimeout(() => resolve(), 5000);
+      const hardStop = setTimeout(() => resolve(), killAfterMs + 3_500);
       hardStop.unref();
     });
     try {
@@ -93,7 +93,7 @@ export class CodexRpc {
     }
     setTimeout(() => {
       if (!this.exited) killTree(this.child);
-    }, 1500).unref();
+    }, killAfterMs).unref();
     return exited;
   }
 

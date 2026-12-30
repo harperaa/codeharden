@@ -203,8 +203,8 @@ describe("factory pipelines with the Fake provider (§10.1)", () => {
     const verifying = await tick();
     expect(verifying.inProgress.find((w) => w.id === itemId)).toMatchObject({ step: "review" });
     const reviewer = item(itemId).reviewerSessionId as string;
-    // Only the Fake provider is available: the review falls back to it, with a note.
-    expect(item(itemId).reviewerNote).toMatch(/same provider/);
+    // The builder's agent reviews, in a session of its own.
+    expect(item(itemId).reviewerNote).toBeNull();
     await idle(reviewer);
     expect((await h.detail(reviewer)).session.cwd).not.toBe((await h.detail(builder)).session.cwd);
     expect((await approve(reviewer, "Validation message")).recorded).toBe(true);

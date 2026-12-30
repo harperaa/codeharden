@@ -14,6 +14,7 @@ import {
 } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated, type LocateOptions, quickLocate } from "../util/locate";
 import type { UtilityModel } from "../utility";
@@ -167,7 +168,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     return this.refreshing;
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     await this.located();
     const executable = this.executable();
     if (!executable) throw new Error("Claude Code is not installed (no `claude` on PATH)");
@@ -175,6 +176,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     return new ClaudeSession(await withFork(this, opts), {
       executable,
       query,
+      ...(processes ? { processes } : {}),
       ...(getSubagentMessages ? { getSubagentMessages } : {}),
       // Every session start reports the list of the `claude` it runs: the cheapest refresh.
       onModels: (models) => {

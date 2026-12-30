@@ -1,8 +1,7 @@
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { useProjectActions } from "@/lib/project-actions";
 import { useSnapshot } from "@/lib/queries";
-import { SettingRow, SettingsSection } from "./settings-ui";
+import { RowSwitch, SettingRow, SettingsSection } from "./settings-ui";
 
 /**
  * Settings > General: per project, whether agent sessions run with `CI=true` (§4.2,
@@ -43,7 +42,7 @@ export function AgentEnvironmentSettings() {
               )
             }
           >
-            <Switch
+            <RowSwitch
               aria-label={`Run ${project.name}'s agent sessions with CI=true`}
               checked={project.agentCiEnv}
               onCheckedChange={(on) => void setAgentCiEnv(project, on)}

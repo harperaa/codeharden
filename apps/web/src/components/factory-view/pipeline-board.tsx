@@ -1,15 +1,5 @@
 import { type FactoryStatus, REVIEWS_OFF_HINT, reviewsEnabled } from "@codeden/contracts";
-import {
-  ChevronDown,
-  ChevronRight,
-  GitMerge,
-  GitPullRequestArrow,
-  Hammer,
-  Inbox,
-  ScanSearch,
-  Tags,
-  UserRound,
-} from "lucide-react";
+import { ChevronDown, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { InfoHint } from "@/components/common/info-hint";
 import { FactoryGuideLink } from "@/components/factory/factory-guide";
@@ -70,15 +60,15 @@ function Cards({
 }) {
   if (cards.length === 0)
     return empty ? (
-      <p className="px-1 py-2 text-2xs text-muted-foreground/70">
-        {empty.text} ·{" "}
+      <p className="px-1.5 py-2 text-xs text-muted-foreground">
+        {empty.text}.{" "}
         <FactoryGuideLink section={empty.guide} className="text-muted-foreground">
-          how it works
+          How it works
         </FactoryGuideLink>
       </p>
     ) : null;
   return (
-    <ul className="flex flex-col gap-2.5">
+    <ul className="flex flex-col gap-1.5">
       {cards.map((c) => (
         <li key={c.item.id}>
           <ViewCardButton card={c} now={now} onOpen={onOpen} />
@@ -87,15 +77,6 @@ function Cards({
     </ul>
   );
 }
-
-const stageIcons = {
-  intake: Inbox,
-  type: Tags,
-  building: Hammer,
-  reviewing: ScanSearch,
-  merge: GitPullRequestArrow,
-  merged: GitMerge,
-};
 
 /** One stage: a labelled region, a column on wide screens and a collapsible section below. */
 function Stage({
@@ -106,7 +87,6 @@ function Stage({
   hint,
   count,
   wide,
-  last,
   off,
   children,
 }: {
@@ -117,55 +97,31 @@ function Stage({
   hint: string;
   count: number;
   wide: boolean;
-  last?: boolean;
   /** Its heading is greyed out (reviews are off), with this tooltip on hover. */
   off?: string;
   children: ReactNode;
 }) {
   const headingId = useId();
   const [open, setOpen] = useState(count > 0);
-  const Icon = stageIcons[stage];
   const flow = { "data-column": stage, "data-busy": running || undefined };
   const heading = (
-    <span className="flex min-w-0 flex-1 items-center gap-2" title={off}>
-      <span className="flow-icon grid size-7 shrink-0 place-items-center rounded-lg">
-        <Icon className="size-4" aria-hidden />
+    <span className="flex min-w-0 flex-1 items-baseline gap-2" title={off}>
+      <span
+        id={headingId}
+        className={cn("truncate text-sm font-semibold", off && "text-muted-foreground")}
+        data-off={off ? "" : undefined}
+      >
+        {label}
       </span>
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="flex items-center gap-1.5">
-          <span
-            id={headingId}
-            className={cn(
-              "text-[13px] leading-tight font-semibold",
-              off && "text-muted-foreground/70",
-            )}
-            data-off={off ? "" : undefined}
-          >
-            {label}
-          </span>
-          <span className="rounded-full bg-muted px-1.5 text-2xs leading-4 text-muted-foreground tabular-nums">
-            {count}
-          </span>
+      <span className="text-sm text-muted-foreground tabular-nums">{count}</span>
+      {running > 0 ? (
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-status-running">
+          <FlowSignal /> {running}
+          <span className="sr-only"> active</span>
         </span>
-        <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-          {running ? (
-            <>
-              <FlowSignal />
-              <span className="text-status-running">{running} active</span>
-            </>
-          ) : failed ? (
-            <span className="text-status-failed">{failed} failed</span>
-          ) : stage === "merged" ? (
-            "Today"
-          ) : !count ? (
-            "Empty"
-          ) : stage === "type" || stage === "merge" ? (
-            "Queued"
-          ) : (
-            "Waiting"
-          )}
-        </span>
-      </span>
+      ) : failed > 0 ? (
+        <span className="ml-auto shrink-0 text-xs text-status-failed">{failed} failed</span>
+      ) : null}
     </span>
   );
   if (wide)
@@ -173,28 +129,21 @@ function Stage({
       <section
         aria-labelledby={headingId}
         {...flow}
-        className="flow-column relative flex min-h-0 min-w-0 flex-col rounded-xl border border-border"
+        className="flow-column relative flex min-h-0 min-w-0 flex-col rounded-xl"
         data-testid="factory-view-stage"
         data-stage={label}
       >
-        {/* The flow, left to right: an arrow in the gap to the next stage. */}
-        {!last && (
-          <ChevronRight
-            className="flow-label absolute top-5 -right-[15px] z-10 size-4 rounded-full border bg-background"
-            aria-hidden
-          />
-        )}
         <header
           data-transfer={stage}
-          className="flex min-h-14 shrink-0 items-center gap-1 rounded-t-xl px-2.5 py-2"
+          className="flex min-h-11 shrink-0 items-center gap-2 rounded-t-xl pr-2.5 pl-3.5"
         >
           {heading}
-          <InfoHint label={label} className="ml-auto shrink-0">
+          <InfoHint label={label} className="shrink-0">
             {hint}
           </InfoHint>
         </header>
-        <div className="flow-rail shrink-0" aria-hidden />
-        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-2 scroll-thin">
+        <div className="flow-rail mb-2 shrink-0" aria-hidden />
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-2 scroll-thin">
           {children}
         </div>
       </section>
@@ -203,7 +152,7 @@ function Stage({
     <section
       aria-labelledby={headingId}
       {...flow}
-      className="flow-column rounded-xl border border-border"
+      className="flow-column rounded-xl"
       data-testid="factory-view-stage"
       data-stage={label}
     >
@@ -250,7 +199,7 @@ function NeedsYou({
   const [expanded, setExpanded] = useState(true);
   if (cards.length === 0)
     return (
-      <p className="flex items-center gap-1.5 px-1 text-2xs text-muted-foreground">
+      <p className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
         <UserRound className="size-3" aria-hidden /> Nothing waits on you.
         <FactoryGuideLink section={GUIDE_ANCHOR.needsYou} className="text-muted-foreground">
           What lands here?
@@ -263,7 +212,7 @@ function NeedsYou({
       // On wide screens the lane takes at most about a third of the height and scrolls, so a
       // long list never pushes the pipeline out of reach.
       className={cn(
-        "flex flex-col rounded-xl border border-status-waiting/40 bg-status-waiting/[0.04] p-2",
+        "flex flex-col rounded-xl bg-status-waiting/[0.08] p-2",
         wide && "max-h-[min(36vh,21rem)] shrink-0",
       )}
       data-testid="factory-view-needs-you"
@@ -271,7 +220,7 @@ function NeedsYou({
       <h2
         data-transfer="needs_you"
         id={headingId}
-        className="flex shrink-0 items-center gap-2 px-1 text-[13px] font-medium text-status-waiting"
+        className="flex shrink-0 items-center gap-2 px-1 text-sm font-semibold text-status-waiting"
       >
         <button
           type="button"
@@ -283,16 +232,11 @@ function NeedsYou({
             className={cn("size-4 motion-safe:transition-transform", !expanded && "-rotate-90")}
           />
           <span className="whitespace-nowrap">{NEEDS_YOU_LABEL}</span>
-          <span className="rounded-full bg-status-waiting/12 px-1.5 text-2xs leading-4 tabular-nums">
-            {cards.length}
-          </span>
+          <span className="tabular-nums">{cards.length}</span>
         </button>
-        <span className="hidden truncate font-normal text-muted-foreground sm:inline">
-          Approvals, questions and blocked work
-        </span>
         <FactoryGuideLink
           section={GUIDE_ANCHOR.needsYou}
-          className="ml-auto shrink-0 font-normal whitespace-nowrap"
+          className="ml-auto shrink-0 text-xs font-normal whitespace-nowrap text-muted-foreground"
         >
           Why is this here?
         </FactoryGuideLink>
@@ -300,7 +244,7 @@ function NeedsYou({
       {expanded && (
         <ul
           className={cn(
-            "mt-2 grid gap-2.5",
+            "mt-1 grid gap-1.5",
             wide
               ? "min-h-0 grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] overflow-y-auto scroll-thin"
               : "grid-cols-1 sm:grid-cols-2",
@@ -366,12 +310,12 @@ export function PipelineBoard({
         // scrolls sideways instead.
         className={cn(
           wide
-            ? "grid min-h-[20rem] flex-1 grid-cols-[repeat(6,minmax(11.5rem,1fr))] gap-3.5 overflow-x-auto scroll-thin"
+            ? "grid min-h-[20rem] flex-1 grid-cols-[repeat(6,minmax(9.75rem,1fr))] gap-2 overflow-x-auto scroll-thin"
             : "flex flex-col gap-2",
         )}
         data-testid="factory-view-pipeline"
       >
-        {VIEW_STAGES.map((stage, i) => {
+        {VIEW_STAGES.map((stage) => {
           const cards = pipeline.stages[stage.id];
           const off = stage.id === "reviewing" && reviewsOff;
           return (
@@ -387,7 +331,6 @@ export function PipelineBoard({
               hint={off ? REVIEWING_OFF_HINT : stage.hint}
               count={cards.length + extra(stage.id)}
               wide={wide}
-              last={i === VIEW_STAGES.length - 1}
               off={off ? REVIEWS_OFF_HINT : undefined}
             >
               <div className="flex flex-col gap-1.5">

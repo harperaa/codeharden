@@ -1,0 +1,107 @@
+/*
+ * Lights out. The ground is the hall itself; these colours only have to read on it. Amber, and the
+ * rest of the meanings, are the app's own tokens.
+ */
+[data-world="lights"] {
+  --ground: oklch(0.955 0.004 255);
+  --ink: oklch(0.24 0.014 262);
+  --ink-soft: oklch(0.44 0.016 262);
+  --hair: oklch(0.24 0.014 262 / 0.28);
+  --size: 26px;
+  --fade: 90px;
+  background: var(--ground);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+
+  &[data-theme="dark"] {
+    --ground: #040506;
+    --ink: oklch(0.955 0.005 264);
+    --ink-soft: oklch(0.7 0.014 264);
+    --hair: oklch(0.955 0.005 264 / 0.3);
+  }
+
+  .hall,
+  .fade {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .fade {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .fade[data-state="on"] {
+    opacity: 1;
+  }
+  .fade[data-state="leaving"] {
+    transition: opacity 0.42s linear;
+  }
+
+  button {
+    cursor: pointer;
+  }
+  :focus-visible {
+    border-radius: 4px;
+    outline: 2px solid var(--primary);
+    outline-offset: 4px;
+  }
+
+  /* ---- pointing at work -------------------------------------------------------------------- */
+
+  .targets {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+  .target {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border-radius: 6px;
+    cursor: default;
+  }
+  .label {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 3;
+    max-width: min(360px, calc(100% - 32px));
+    padding: 0 0 0 13px;
+    background: color-mix(in oklab, var(--ground) 74%, transparent);
+    box-shadow: 0 0 22px 12px color-mix(in oklab, var(--ground) 74%, transparent);
+    color: var(--ink-soft);
+    font-size: 14px;
+    line-height: 1.4;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s;
+  }
+  .label[data-shown="true"] {
+    opacity: 1;
+  }
+  .label b {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 16px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  @media (max-width: 1180px) {
+    --size: 23px;
+  }
+  @media (min-width: 1800px) {
+    --size: 30px;
+  }
+  /* A phone, or a low window: the words need the room more than the air around them. */
+  @media (max-width: 699px), (max-height: 720px) {
+    --size: 20px;
+    --fade: 36px;
+  }
+}

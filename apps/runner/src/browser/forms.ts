@@ -1,10 +1,13 @@
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { BrowserSelectedOption, BrowserUploadVia } from "@codeden/contracts";
-import type { FileChooser } from "playwright-core";
+import type { ElementHandle, FileChooser } from "playwright-core";
 import { CommandError } from "../errors";
-import { type ActionResult, target, withRef } from "./agent";
+import { type ActionResult, act } from "./action";
+import { aimAt, clickElement, onElement } from "./agent";
 import { indicate } from "./agent-pointer";
+import { within } from "./documents";
+import type { By } from "./looks";
 import type { BrowserSession } from "./session";
 
 /**
@@ -51,6 +54,7 @@ interface PageOption {
   matches(selector: string): boolean;
 }
 interface PageElement {
+  isConnected: boolean;
   localName: string;
   type?: string;
   multiple?: boolean;
@@ -59,6 +63,10 @@ interface PageElement {
   selectedOptions?: ArrayLike<PageOption>;
   matches(selector: string): boolean;
 }
+
+/** Run one of these in the page. The runner has no DOM types, but packages that compile it do. */
+const inElement = <T>(el: ElementHandle, read: (el: PageElement) => T): Promise<T> =>
+  el.evaluate(read as (el: unknown) => T) as Promise<T>;
 
 /** In the page: the element, or the control of a `<label>`. */
 const readSelect = (el: PageElement): SelectInfo => {
@@ -79,7 +87,9 @@ const readSelect = (el: PageElement): SelectInfo => {
   };
 };
 
-const readSelected = (el: PageElement): BrowserSelectedOption[] => {
+/** In the page: what is selected now; null when the page took the element out. */
+const readSelected = (el: PageElement): BrowserSelectedOption[] | null => {
+  if (!el.isConnected) return null;
   const node = el.localName === "label" && el.control ? el.control : el;
   return Array.from(node.selectedOptions ?? [], (o) => ({ value: o.value, label: o.label }));
 };
@@ -171,28 +181,31 @@ export function chosenOptions(
  */
 export async function select(
   session: BrowserSession,
+  by: By,
   ref: string,
   values: readonly string[],
   tabId?: string,
 ): Promise<ActionResult & { selected?: BrowserSelectedOption[]; detached?: boolean }> {
-  const tab = target(session, tabId);
-  return withRef(tab.page, ref, async (locator) => {
-    const info = await locator.evaluate(readSelect);
+  const aimed = await aimAt(session, by, ref, tabId);
+  const { el } = aimed;
+  return onElement(session, by, aimed, async () => {
+    const info = await inElement(el, readSelect);
     const indexes = pickOptions(ref, info, values);
-    await indicate(session, tab.tabId, locator, "select");
-    const result = await session.dialogs.race(tab.tabId, () =>
-      locator.selectOption(indexes.map((index) => ({ index }))),
+    await indicate(session, aimed.tabId, el, "select");
+    const result = await act(session, by, aimed.tabId, () =>
+      el.selectOption(
+        indexes.map((index) => ({ index })),
+        { noWaitAfter: true },
+      ),
     );
     // A change handler opened a dialog: the page is paused until it is answered.
     if (result.dialog) return result;
-    const chosen = { selected: chosenOptions(info, indexes), detached: true };
-    // A navigated document has no refs: the ref resolves to nothing at once.
-    if ((await locator.count().catch(() => 0)) === 0) return chosen;
+    const chosen = { ...result, selected: chosenOptions(info, indexes), detached: true };
     try {
-      const timeout = SELECT_READ_BACK_TIMEOUT_MS;
-      return { selected: await locator.evaluate(readSelected, undefined, { timeout }) };
+      const selected = await within(inElement(el, readSelected), SELECT_READ_BACK_TIMEOUT_MS);
+      return selected ? { ...result, selected } : chosen;
     } catch {
-      // The document went away while it was read (a navigation committing just then).
+      // The document went away with it.
       return chosen;
     }
   });
@@ -220,29 +233,33 @@ export function checkUploadPaths(paths: readonly string[]): void {
  */
 export async function upload(
   session: BrowserSession,
+  by: By,
   ref: string,
   paths: readonly string[],
   tabId?: string,
 ): Promise<ActionResult & { via?: BrowserUploadVia }> {
   checkUploadPaths(paths);
-  const tab = target(session, tabId);
+  const aimed = await aimAt(session, by, ref, tabId);
+  const { el } = aimed;
   const files = [...paths];
   const single = (what: string) =>
     new CommandError("not_multiple", `${what} takes one file, not ${files.length}: pass one path`);
-  return withRef(tab.page, ref, async (locator) => {
-    const input = await locator.evaluate(readFileInput);
+  return onElement(session, by, aimed, async () => {
+    const input = await inElement(el, readFileInput);
     if (input) {
       if (files.length > 1 && !input.multiple) throw single(`The file input ${ref}`);
-      await indicate(session, tab.tabId, locator, "upload");
-      const result = await session.dialogs.race(tab.tabId, () => locator.setInputFiles(files));
+      await indicate(session, aimed.tabId, el, "upload");
+      const result = await act(session, by, aimed.tabId, () =>
+        el.setInputFiles(files, { timeout: session.timeoutMs }),
+      );
       return { ...result, via: "input" };
     }
-    const result = await session.dialogs.race(tab.tabId, async () => {
-      await indicate(session, tab.tabId, locator, "click");
-      const opened = tab.page.waitForEvent("filechooser", { timeout: FILE_CHOOSER_WAIT_MS });
+    const result = await act(session, by, aimed.tabId, async () => {
+      await indicate(session, aimed.tabId, el, "click");
+      const opened = aimed.page.waitForEvent("filechooser", { timeout: FILE_CHOOSER_WAIT_MS });
       // Settled below; a click that fails first must not leave it unhandled.
       opened.catch(() => undefined);
-      await locator.click();
+      await clickElement(session, aimed);
       let chooser: FileChooser;
       try {
         chooser = await opened;
@@ -252,11 +269,18 @@ export async function upload(
           `Clicking ${ref} opened no file chooser within ${FILE_CHOOSER_WAIT_MS / 1000} s, so no files were set (the click itself went through). Pass the ref of the file input (a file input shows as a button in the snapshot), or of the button or drop zone whose click opens the file chooser.`,
         );
       }
+      // Another frame may ask for files at the same moment.
+      if ((await chooser.element().ownerFrame()) !== aimed.aim.doc.frame) {
+        throw new CommandError(
+          "page_changed",
+          `Another part of the page than ${ref} asked for files, so none were set. Take a new browser_snapshot and pass the ref of the file input.`,
+        );
+      }
       if (files.length > 1 && !chooser.isMultiple()) {
         throw single(`The file chooser ${ref} opened`);
       }
-      await chooser.setFiles(files);
+      await chooser.setFiles(files, { timeout: session.timeoutMs });
     });
-    return result.dialog ? result : { via: "chooser" };
+    return result.dialog ? result : { ...result, via: "chooser" };
   });
 }

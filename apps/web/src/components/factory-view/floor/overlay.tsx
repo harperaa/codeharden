@@ -1,19 +1,4 @@
 import {
-  Bug,
-  ClipboardCheck,
-  Eye,
-  GitBranch,
-  GitMerge,
-  Hammer,
-  Hand,
-  Headset,
-  type LucideIcon,
-  RotateCcw,
-  ScanSearch,
-  Search,
-  Telescope,
-} from "lucide-react";
-import {
   type KeyboardEvent,
   memo,
   type ReactNode,
@@ -21,135 +6,39 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useRef,
-  useSyncExternalStore,
 } from "react";
-import { providerHue, providerMark } from "@/components/common/provider-logos";
-import { cn } from "@/lib/utils";
-import { type ActivityKind, bubbleOf } from "../scene/activity";
 import { agentCard, agentLabel } from "../scene/agent-card";
 import type { SceneAgent } from "../scene/agents";
-import { type BayCrate, bayDescription } from "../scene/repair-bay";
-import { ACTIVITY_ICON } from "./activity-icons";
-import { figureStatus, tagVisible } from "./figure-look";
-import type { ScreenFigure } from "./stage";
-import { type TagGlyph, tagOf } from "./tags";
+import { type BayCrate, bayCount, bayDescription } from "../scene/repair-bay";
+import { figureStatus } from "./figure-look";
+import { type LabelInput, LabelLayout, type LabelPlace } from "./label-layout";
+import { BayLabel, FigureLabel, rankOf, toneOf } from "./labels";
+import type { ScreenFigure, ScreenView } from "./stage";
+import { tagOf } from "./tags";
 import type { ActivityStore } from "./use-activity";
 
 /**
- * The DOM layer over Floor mode's canvas (#476): for every agent on the floor a name tag, its
- * thought bubble and an invisible button that keyboard users move between with the arrow keys
- * (the canvas itself is decorative). The stage places them after every frame it draws, through
- * `sync`, without a React render; they re-render only when the agents or their activity change.
+ * The DOM layer over Floor mode's canvas (#476): for every agent on the floor its label and an
+ * invisible button that keyboard users move between with the arrow keys (the canvas itself is
+ * decorative). The stage places them after every frame it draws, through `sync`, without a React
+ * render; they re-render only when the agents or their activity change. Labels let the pointer
+ * through to the canvas, so dragging and zooming work over them; `labelAt` tells the stage which
+ * figure's label was pointed at.
  */
-
-export const GLYPH: Record<TagGlyph, LucideIcon> = {
-  reproducing: Bug,
-  analyzing: Search,
-  implementing: Hammer,
-  revising: RotateCcw,
-  reviewing: ClipboardCheck,
-  rebasing: GitBranch,
-  merging: GitMerge,
-  watching_ci: Eye,
-  pm: Headset,
-  scout: Telescope,
-  area: ScanSearch,
-};
 
 export interface OverlayHandle {
-  /** Places everything after a frame; `width` is the canvas's, in CSS pixels. */
-  sync: (figures: readonly ScreenFigure[], pxPerUnit: number, width: number) => void;
+  /** Places everything after the frame at time `t`. */
+  sync: (figures: readonly ScreenFigure[], view: ScreenView, t: number) => void;
+  /** The figure (or crate) whose label is under a point, if any. */
+  labelAt: (x: number, y: number) => string | null;
 }
 
-/** A provider's mark from its bundled paths, or its monogram. */
-export function MarkGlyph({ provider, className }: { provider: string; className?: string }) {
-  const mark = providerMark(provider);
-  if (!mark) {
-    const hue = providerHue(provider);
-    return (
-      <span
-        aria-hidden
-        className={cn(
-          "inline-flex items-center justify-center rounded-full text-[8px] font-bold uppercase",
-          className,
-        )}
-        style={{ background: `oklch(0.72 0.12 ${hue} / 0.2)`, color: `oklch(0.6 0.14 ${hue})` }}
-      >
-        {provider.charAt(0)}
-      </span>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className={className}>
-      {mark.map((p) => (
-        <path
-          key={p.d.slice(0, 24)}
-          d={p.d}
-          fill={p.fill ?? "currentColor"}
-          fillRule={p.evenOdd ? "evenodd" : "nonzero"}
-        />
-      ))}
-    </svg>
-  );
-}
+/** Zoom steps, in CSS pixels per world unit: quiet labels appear, name the step, tell all. */
+const ZOOM = { number: 34, step: 62, activity: 92 };
+/** From here on the small signs in the scene (on the repair bay's crates) can be read. */
+const SIGNS_READ = 84;
 
-/**
- * One agent's bubble now: its own subscription to the store, so a new activity re-renders only
- * that agent's bubble, not the whole crew (a busy floor has many changes a second).
- */
-function useBubble(store: ActivityStore, sessionId: string | null, pinned: boolean) {
-  const key = useSyncExternalStore(store.subscribe, () => {
-    const b = bubbleOf(store.get(sessionId), Date.now(), pinned);
-    return b ? JSON.stringify([b.activity.kind, b.activity.text, b.fading]) : "";
-  });
-  if (!key) return null;
-  const [kind, text, fading] = JSON.parse(key) as [ActivityKind, string, boolean];
-  return { kind, text, fading };
-}
-
-const Bubble = memo(function Bubble({
-  agent,
-  store,
-  pinned,
-  lifted,
-}: {
-  agent: SceneAgent;
-  store: ActivityStore;
-  pinned: boolean;
-  lifted: boolean;
-}) {
-  const waiting = agent.status === "approval";
-  const shown = useBubble(store, agent.sessionId, pinned || waiting);
-  const bubble = shown && {
-    activity: { kind: shown.kind, text: shown.text },
-    fading: shown.fading,
-  };
-  if (!bubble && !waiting) return null;
-  const Icon = bubble ? ACTIVITY_ICON[bubble.activity.kind] : Hand;
-  return (
-    <div
-      aria-hidden
-      className={cn(
-        "absolute bottom-0 left-0 flex max-w-48 items-center gap-1 rounded-md border border-border bg-background/95 py-0.5 pr-1.5 pl-2.5 text-2xs leading-tight whitespace-nowrap text-foreground shadow-sm transition-opacity duration-1000 motion-reduce:transition-none",
-        bubble?.fading && !waiting ? "opacity-0" : "opacity-100",
-      )}
-      style={{
-        // Neighbours take turns: every other one sits a bubble higher.
-        transform: lifted ? "translate(-50%, calc(-100% - 10px))" : "translate(-50%, -6px)",
-      }}
-      data-testid="factory-view-floor-bubble"
-      data-kind={bubble?.activity.kind ?? "waiting"}
-    >
-      {agent.providerId && (
-        <span className="absolute -top-1.5 -left-1.5 flex size-4 items-center justify-center rounded-full border border-border bg-background p-0.5 text-foreground">
-          <MarkGlyph provider={agent.providerId} className="size-full" />
-        </span>
-      )}
-      <Icon className="size-3 shrink-0 text-muted-foreground" />
-      <span className="truncate">{bubble ? bubble.activity.text : "Waiting for you"}</span>
-    </div>
-  );
-});
+type LabelSize = "compact" | "tag" | "full";
 
 interface FigureCalls {
   focus: (key: string) => void;
@@ -158,8 +47,20 @@ interface FigureCalls {
   node: (key: string, el: HTMLDivElement | null) => void;
 }
 
+const TARGET =
+  "absolute top-0 left-0 w-[calc(var(--u)*0.55)] -translate-x-1/2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/** The thin line from a figure's head up to its label. */
+const Leader = () => (
+  <span
+    data-leader
+    aria-hidden
+    className="absolute bottom-0 left-0 w-px -translate-x-1/2 bg-foreground/35"
+  />
+);
+
 /**
- * One figure's node: its button, tag and bubble. It re-renders only when what it shows changes
+ * One figure's node: its button and label. It re-renders only when what it shows changes
  * (`sig`), not with every new scene: a busy floor gets a new scene on every session event.
  */
 const FigureNode = memo(
@@ -169,8 +70,7 @@ const FigureNode = memo(
     open,
     cardId,
     tabStop,
-    bubble,
-    lifted,
+    live,
     store,
     on,
   }: {
@@ -179,8 +79,7 @@ const FigureNode = memo(
     open: boolean;
     cardId: string;
     tabStop: boolean;
-    bubble: boolean;
-    lifted: boolean;
+    live: boolean;
     store: ActivityStore;
     on: FigureCalls;
     sig: string;
@@ -200,52 +99,46 @@ const FigureNode = memo(
           aria-label={label}
           aria-expanded={open}
           aria-controls={open ? cardId : undefined}
-          className="absolute top-0 left-0 w-[calc(var(--u)*0.5)] -translate-x-1/2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={TARGET}
           style={{ height: "var(--h)" }}
           onFocus={() => on.focus(key)}
           onBlur={on.blur}
           onClick={() => on.activate(key)}
           data-testid="factory-view-floor-figure"
         />
-        <Tag agent={agent} />
-        {bubble && <Bubble agent={agent} store={store} pinned={open} lifted={lifted} />}
+        <Leader />
+        <FigureLabel agent={agent} store={store} live={live} pinned={open} />
       </div>
     );
   },
   (a, b) => a.sig === b.sig && a.store === b.store && a.cardId === b.cardId,
 );
 
-function Tag({ agent }: { agent: SceneAgent }) {
-  const { text, glyph } = tagOf(agent);
-  const Icon = GLYPH[glyph];
-  return (
-    <div
-      aria-hidden
-      data-tag
-      className="absolute top-0 left-0"
-      style={{ transform: "translate(calc(var(--u) * 0.15), calc(var(--u) * 0.24))" }}
-    >
-      {/* The string it hangs from. */}
-      <span className="absolute -top-2.5 left-2 h-3 w-px bg-foreground/40" />
-      <span
-        className="flex items-center gap-0.5 rounded-[3px] border whitespace-nowrap border-[#d8cfbd] bg-[#fbf7ee] py-px pr-1 pl-1.5 font-mono text-[10px] leading-tight font-semibold text-[#2a2620] shadow-[0_1px_2px_rgba(0,0,0,0.25)]"
-        data-testid="factory-view-floor-tag"
-      >
-        <span className="mr-0.5 size-1 rounded-full bg-[#2a2620]/30" />
-        {text}
-        <Icon className="size-2.5" strokeWidth={2.5} />
-      </span>
-    </div>
-  );
+/** A label that tells its agent's activity is about this wide, in CSS pixels. */
+const FULL_W = 190;
+
+/** Whether such a label over `f` would leave the heads of the figures beside it in view. */
+function roomToTell(f: ScreenFigure, figures: readonly ScreenFigure[], u: number): boolean {
+  return !figures.some((o) => {
+    const dx = o.head.x - f.head.x;
+    const dy = o.head.y - f.head.y;
+    return o !== f && o.status && dx > -0.2 * u && dx < FULL_W && dy > -36 - 0.5 * u && dy < 0;
+  });
 }
+
+/** The label and line of a figure's node. */
+const partsOf = (node: HTMLElement) => ({
+  label: node.querySelector<HTMLElement>("[data-label]"),
+  leader: node.querySelector<HTMLElement>("[data-leader]"),
+});
 
 export function FigureLayer({
   ref,
   agents,
-  lifted,
   live,
   store,
   now,
+  still,
   hovered,
   focusKey,
   cardId,
@@ -257,13 +150,13 @@ export function FigureLayer({
 }: {
   ref: Ref<OverlayHandle>;
   agents: readonly SceneAgent[];
-  /** Agents whose bubble sits one higher, so neighbours' don't overlap. */
-  lifted: ReadonlySet<string>;
-  /** Sessions live enough for a bubble. */
+  /** Sessions live enough to have an activity. */
   live: ReadonlySet<string>;
   store: ActivityStore;
   now: number;
-  /** The agent whose card is open (and whose bubble stays). */
+  /** Nothing animates (reduced motion, a stopped factory): labels jump to their places. */
+  still: boolean;
+  /** The agent or crate whose card is open. */
   hovered: string | null;
   /** The agent whose button is the group's Tab stop. */
   focusKey: string | null;
@@ -278,29 +171,103 @@ export function FigureLayer({
   /** Click or Enter on a figure or crate. */
   onActivate: (key: string) => void;
 }) {
-  const keys = [...agents.map((a) => a.key), ...crates.map((c) => `bay:${c.kind}`)];
+  const crateKeys = crates.map((c) => `bay:${c.kind}`);
+  const keys = [...agents.map((a) => a.key), ...crateKeys];
+  // One label speaks for the whole bay, over its middle crate.
+  const bayKey = crateKeys[Math.floor(crateKeys.length / 2)] ?? null;
   const root = useRef<HTMLDivElement>(null);
   const cardBox = useRef<HTMLDivElement>(null);
   const nodes = useRef(new Map<string, HTMLDivElement>());
-  const last = useRef<{ figures: readonly ScreenFigure[]; u: number; width: number } | null>(null);
-  /** What each node was last given, so a frame only writes what moved (no layout thrash). */
+  const last = useRef<{ figures: readonly ScreenFigure[]; view: ScreenView; t: number } | null>(
+    null,
+  );
+  const layout = useRef(new LabelLayout()).current;
+  /** Labels' sizes, measured when they change rather than read while placing. */
+  const sizes = useRef(new WeakMap<Element, { w: number; h: number }>()).current;
+  const sizer = useRef<ResizeObserver | null>(null);
+  /** What each node was last given, so a frame only writes what changed (no layout thrash). */
   const placed = useRef(new Map<string, string>());
-  const open = useRef(hovered);
-  open.current = hovered;
+  const props = useRef({ hovered, still, agents, bayKey });
+  props.current = { hovered, still, agents, bayKey };
 
-  const write = (key: string, node: HTMLElement, state: string, set: () => void) => {
-    if (placed.current.get(key) === state && node.isConnected) return;
+  const write = (key: string, state: string, set: () => void) => {
+    if (placed.current.get(key) === state) return;
     placed.current.set(key, state);
     set();
   };
 
-  const apply = () => {
+  /** Every label's size, importance and figure this frame. */
+  const labelInputs = (figures: readonly ScreenFigure[], u: number): LabelInput[] => {
+    const { hovered: open, agents: crew, bayKey: bay } = props.current;
+    const byKey = new Map(crew.map((a) => [a.key, a]));
+    const out: LabelInput[] = [];
+    for (const f of figures) {
+      const node = nodes.current.get(f.key);
+      const label = node && partsOf(node).label;
+      if (!label) continue;
+      const agent = byKey.get(f.key);
+      const isOpen = open === f.key;
+      const always = agent ? toneOf(agent) === "needs-you" : false;
+      const loud = always || isOpen || (agent ? toneOf(agent) === "failed" : true);
+      const size: LabelSize =
+        isOpen || (u >= ZOOM.activity && roomToTell(f, figures, u))
+          ? "full"
+          : u >= ZOOM.step
+            ? "tag"
+            : "compact";
+      write(`${f.key}:size`, size, () => {
+        label.dataset.size = size;
+      });
+      // The PM's booth has its name on the wall behind it, so from afar that is enough.
+      const from = agent?.role === "pm" ? SIGNS_READ : ZOOM.number;
+      const wanted = agent ? loud || u >= from : f.key === bay && u < SIGNS_READ;
+      const at = wanted ? sizes.get(label) : undefined;
+      out.push({
+        key: f.key,
+        x: Math.round(f.head.x),
+        y: Math.round(f.head.y),
+        footY: f.foot.y,
+        inView: f.head.inView,
+        w: at?.w ?? 0,
+        h: at?.h ?? 0,
+        rank: agent ? rankOf(agent, isOpen) : 3.5,
+        always,
+      });
+    }
+    return out;
+  };
+
+  const placeLabel = (key: string, node: HTMLElement, at: LabelPlace | undefined, rank: number) => {
+    const dx = Math.round(at?.dx ?? 0);
+    const dy = Math.round(at?.dy ?? 0);
+    const turn = at?.toward == null ? "" : at.toward.toFixed(1);
+    const shown = at?.shown ?? false;
+    write(`${key}:label`, `${dx},${dy},${turn},${shown},${rank}`, () => {
+      const { label, leader } = partsOf(node);
+      if (!label) return;
+      node.style.zIndex = String(Math.round(rank * 2));
+      label.dataset.shown = String(shown);
+      label.dataset.edge = String(turn !== "");
+      if (turn) label.style.setProperty("--toward", `${turn}rad`);
+      label.style.transform = `translate(${dx}px, ${dy}px)`;
+      if (!leader) return;
+      const reach = -dy - (sizes.get(label)?.h ?? 0);
+      leader.style.visibility = shown && !turn && reach > 0 ? "" : "hidden";
+      leader.style.height = `${Math.max(0, reach)}px`;
+    });
+  };
+
+  const apply = (t: number, snap: boolean) => {
     const el = root.current;
     const frame = last.current;
     if (!el || !frame) return;
-    write("--u", el, String(frame.u), () => el.style.setProperty("--u", `${frame.u}px`));
+    const { view, figures } = frame;
+    write("--u", String(view.u), () => el.style.setProperty("--u", `${view.u}px`));
+    const inputs = labelInputs(figures, view.u);
+    const places = layout.place(inputs, view, t, snap || props.current.still);
+    const ranks = new Map(inputs.map((l) => [l.key, l.rank]));
     const seen = new Set<string>();
-    for (const f of frame.figures) {
+    for (const f of figures) {
       const node = nodes.current.get(f.key);
       if (!node) continue;
       seen.add(f.key);
@@ -308,40 +275,56 @@ export function FigureLayer({
       const x = Math.round(f.head.x);
       const y = Math.round(f.head.y);
       const h = Math.max(12, Math.round(f.foot.y - f.head.y));
-      const tag = f.status ? tagVisible(f.status, frame.u) : true;
-      write(f.key, node, `${x},${y},${h},${tag}`, () => {
+      write(f.key, `${x},${y},${h}`, () => {
         node.style.visibility = "";
         node.style.transform = `translate(${x}px, ${y}px)`;
         node.style.setProperty("--h", `${h}px`);
-        const el = node.querySelector<HTMLElement>("[data-tag]");
-        if (el) el.style.visibility = tag ? "" : "hidden";
       });
+      placeLabel(f.key, node, places.get(f.key), ranks.get(f.key) ?? 0);
     }
     for (const [key, node] of nodes.current)
-      if (!seen.has(key)) write(key, node, "hidden", () => (node.style.visibility = "hidden"));
+      if (!seen.has(key)) write(key, "hidden", () => (node.style.visibility = "hidden"));
+    placeCard(frame);
+  };
+
+  const placeCard = ({ figures, view }: { figures: readonly ScreenFigure[]; view: ScreenView }) => {
     const box = cardBox.current;
-    const target = frame.figures.find((f) => f.key === open.current);
-    if (box && target) {
-      // Above the figure when there's room, else below it; kept inside the canvas.
-      const width = frame.width;
-      const above = target.head.y > 270;
-      const x = Math.min(Math.max(target.head.x, 152), Math.max(152, width - 152));
-      const y = above ? target.head.y - 10 : target.foot.y + 10;
-      box.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, ${above ? "-100%" : "0"})`;
-    }
+    const target = figures.find((f) => f.key === props.current.hovered);
+    if (!box || !target) return;
+    // Above the figure and its label when there's room, else below it; kept inside the canvas.
+    const above = target.head.y > 300;
+    const min = view.left + 152;
+    const x = Math.min(Math.max(target.head.x, min), Math.max(min, view.width - view.right - 152));
+    const y = above ? target.head.y - 38 : target.foot.y + 10;
+    box.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, ${above ? "-100%" : "0"})`;
   };
 
   useImperativeHandle(ref, () => ({
-    sync: (figures, u, width) => {
-      last.current = { figures, u, width };
-      apply();
+    sync: (figures, view, t) => {
+      last.current = { figures, view, t };
+      apply(t, false);
     },
+    labelAt: (x, y) => layout.at(x, y),
   }));
-  // Newly rendered nodes take their places at once.
+
+  const applyRef = useRef(apply);
+  applyRef.current = apply;
+  // Newly rendered nodes take their places at once, and again when a label's size changes.
   useLayoutEffect(() => {
     placed.current.clear();
-    apply();
+    applyRef.current(last.current?.t ?? 0, false);
   });
+  const observer = () => {
+    sizer.current ??= new ResizeObserver((entries) => {
+      for (const e of entries) {
+        const el = e.target as HTMLElement;
+        sizes.set(el, { w: el.offsetWidth, h: el.offsetHeight });
+      }
+      applyRef.current(last.current?.t ?? 0, true);
+    });
+    return sizer.current;
+  };
+  useLayoutEffect(() => () => sizer.current?.disconnect(), []);
 
   // Callbacks that keep their identity across renders, so unchanged figures don't re-render.
   const calls = useRef({ onFocusFigure, onBlurFigure, onActivate });
@@ -351,8 +334,18 @@ export function FigureLayer({
     blur: () => calls.current.onBlurFigure(),
     activate: (key) => calls.current.onActivate(key),
     node: (key, el) => {
+      // A re-render hands over the same element (null first): its label keeps its size, so it
+      // doesn't blink. One that is really gone is let go a moment later.
+      const was = nodes.current.get(key);
       if (el) nodes.current.set(key, el);
       else nodes.current.delete(key);
+      if (was && was !== el)
+        queueMicrotask(() => {
+          const old = partsOf(was).label;
+          if (old && nodes.current.get(key) !== was) sizer.current?.unobserve(old);
+        });
+      const label = el && partsOf(el).label;
+      if (label && !sizes.has(label)) observer().observe(label);
     },
   }).current;
 
@@ -383,8 +376,8 @@ export function FigureLayer({
         {agents.map((agent) => {
           const label = agentLabel(agentCard(agent, now));
           const isOpen = hovered === agent.key;
-          const bubble = Boolean(agent.sessionId && live.has(agent.sessionId));
           const tag = tagOf(agent);
+          const isLive = Boolean(agent.sessionId && live.has(agent.sessionId));
           return (
             <FigureNode
               key={agent.key}
@@ -393,17 +386,16 @@ export function FigureLayer({
               open={isOpen}
               cardId={cardId}
               tabStop={agent.key === focusKey}
-              bubble={bubble}
-              lifted={lifted.has(agent.key)}
+              live={isLive}
               store={store}
               on={stable}
               sig={JSON.stringify([
                 label,
-                figureStatus(agent),
+                agent.status,
+                toneOf(agent),
                 isOpen,
                 agent.key === focusKey,
-                bubble,
-                lifted.has(agent.key),
+                isLive,
                 tag.text,
                 tag.glyph,
                 agent.providerId,
@@ -419,10 +411,7 @@ export function FigureLayer({
           return (
             <div
               key={key}
-              ref={(el) => {
-                if (el) nodes.current.set(key, el);
-                else nodes.current.delete(key);
-              }}
+              ref={(el) => stable.node(key, el)}
               className="absolute top-0 left-0"
               style={{ visibility: "hidden" }}
             >
@@ -433,13 +422,19 @@ export function FigureLayer({
                 aria-description={bayDescription(crate)}
                 aria-expanded={isOpen}
                 aria-controls={isOpen ? cardId : undefined}
-                className="absolute top-0 left-0 w-[calc(var(--u)*0.5)] -translate-x-1/2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className={TARGET}
                 style={{ height: "var(--h)" }}
                 onFocus={() => onFocusFigure(key)}
                 onBlur={onBlurFigure}
                 onClick={() => onActivate(key)}
                 data-testid="factory-view-floor-crate"
               />
+              {key === bayKey && (
+                <>
+                  <Leader />
+                  <BayLabel count={bayCount(crates)} />
+                </>
+              )}
             </div>
           );
         })}

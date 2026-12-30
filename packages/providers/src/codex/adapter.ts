@@ -15,6 +15,7 @@ import {
 } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated, type LocateOptions, quickLocate } from "../util/locate";
 import { DEFAULT_MODEL_ID } from "../util/model";
@@ -165,12 +166,13 @@ export class CodexAdapter implements ProviderAdapter {
     return this.refreshing;
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     await this.located();
     const executable = this.executable();
     if (!executable) throw new Error("Codex is not installed (no `codex` on PATH)");
     const session = new CodexSession(await withFork(this, opts), {
       executable,
+      ...(processes ? { processes } : {}),
       onModels: (models) => {
         const visible = visibleCodexModels(models);
         if (visible.length) this.setModels(visible, executable);

@@ -10,7 +10,7 @@ const roleText: Record<Exclude<Role, "agent">, { label: string; short: string }>
 
 /** The pill a role badge is drawn in (also used for the other message senders). */
 export const badgePill =
-  "inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-1.5 text-3xs font-medium text-primary";
+  "inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-muted px-2 text-2xs font-medium text-foreground/85";
 
 /** Role pill for the orchestrator and PM sessions (§8.1). */
 export function RoleBadge({

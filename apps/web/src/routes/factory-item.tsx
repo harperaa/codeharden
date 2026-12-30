@@ -276,7 +276,7 @@ export function FactoryItemPage({ projectId, itemId }: { projectId: string; item
               {item.issue ? (
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 text-primary hover:underline"
+                  className="inline-flex items-center gap-1 link"
                   onClick={() => item.issue && platform.openExternal(item.issue.url)}
                 >
                   <CircleDot className="size-3" />#{item.issue.number}
@@ -289,7 +289,7 @@ export function FactoryItemPage({ projectId, itemId }: { projectId: string; item
               {item.pr ? (
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 text-primary hover:underline"
+                  className="inline-flex items-center gap-1 link"
                   onClick={() => item.pr && platform.openExternal(item.pr.url)}
                 >
                   <GitPullRequest className="size-3" />#{item.pr.number} · {item.pr.state}
@@ -321,7 +321,7 @@ export function FactoryItemPage({ projectId, itemId }: { projectId: string; item
                 <Link
                   to="/projects/$projectId/factory/$itemId"
                   params={{ projectId, itemId: item.revertOf }}
-                  className="text-primary hover:underline"
+                  className="link"
                 >
                   the original item
                 </Link>

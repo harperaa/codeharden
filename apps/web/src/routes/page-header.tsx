@@ -21,7 +21,7 @@ export function PageHeader({
   onBack?: () => void;
 }) {
   return (
-    <header className="flex min-h-[var(--page-bar)] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border px-4 py-1.5 sm:h-[var(--page-bar)] sm:flex-nowrap sm:px-5 sm:py-0">
+    <header className="flex min-h-[var(--page-bar)] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border px-4 py-1.5 sm:h-[var(--page-bar)] sm:flex-nowrap sm:px-6 sm:py-0">
       <MobileNavButton />
       {onBack && (
         <Button
@@ -40,7 +40,7 @@ export function PageHeader({
         {title}
       </h1>
       {meta && (
-        <div className="hidden truncate text-2xs text-muted-foreground sm:block">{meta}</div>
+        <div className="hidden truncate text-[13px] text-muted-foreground sm:block">{meta}</div>
       )}
       {actions && (
         <div className="ml-auto flex max-w-full shrink-0 items-center gap-1.5 overflow-x-auto">

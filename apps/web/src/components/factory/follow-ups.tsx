@@ -108,7 +108,7 @@ export function FollowUps({
                 (issue ? (
                   <button
                     type="button"
-                    className="inline-flex shrink-0 items-center gap-1 text-2xs text-primary hover:underline"
+                    className="inline-flex shrink-0 items-center gap-1 text-2xs link"
                     onClick={() => platform.openExternal(issue.url)}
                   >
                     <CircleDot className="size-3" />#{issue.number}

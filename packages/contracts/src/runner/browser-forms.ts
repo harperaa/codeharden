@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { Id } from "../common";
-import { BrowserActionResult, BrowserElementRef, BrowserTabId } from "./browser";
+import {
+  BrowserActionResult,
+  BrowserAgentFields,
+  BrowserElementRef,
+  BrowserTabId,
+} from "./browser";
 
 /**
  * Agent form controls the snapshot refs and screenshots can't reach (§12.2 computer use, step 2):
@@ -28,7 +33,7 @@ export type BrowserSelectedOption = z.infer<typeof BrowserSelectedOption>;
 export const BrowserUploadVia = z.enum(["input", "chooser"]);
 export type BrowserUploadVia = z.infer<typeof BrowserUploadVia>;
 
-const TabTarget = { sessionId: Id, tabId: BrowserTabId.optional() };
+const TabTarget = { sessionId: Id, tabId: BrowserTabId.optional(), ...BrowserAgentFields };
 
 /** `browser.select` and `browser.upload`, spread into `RunnerCommand`. */
 export const BrowserFormCommands = [

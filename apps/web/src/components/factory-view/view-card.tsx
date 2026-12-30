@@ -1,5 +1,5 @@
 import type { WorkType } from "@codeden/contracts";
-import { AlertTriangle, Coins, ListChecks, RotateCcw, ShieldAlert, UserRound } from "lucide-react";
+import { AlertTriangle, ListChecks, RotateCcw, ShieldAlert, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { capText, costText, costTitle, hasCost, nearCap } from "@/components/factory/item-cost";
 import { PR_STATE_LABEL, TYPE_LABEL } from "@/components/factory/meta";
@@ -12,9 +12,9 @@ const PR_LABELS = Object.fromEntries(
 );
 
 const TYPE_CLASS: Record<WorkType, string> = {
-  bug: "bg-status-failed/10 text-status-failed",
-  feature: "bg-primary/10 text-primary",
-  docs: "bg-muted text-muted-foreground",
+  bug: "text-status-failed",
+  feature: "text-status-running",
+  docs: "text-muted-foreground",
 };
 
 /**
@@ -32,13 +32,7 @@ export function TypeBadge({
   if (!type) return null;
   const label = type === "docs" ? "Docs" : TYPE_LABEL[type];
   return (
-    <span
-      className={cn(
-        "min-w-0 truncate rounded px-1 text-[10px] leading-4 font-medium",
-        TYPE_CLASS[type],
-      )}
-      title={TYPE_LABEL[type]}
-    >
+    <span className={cn("min-w-0 truncate text-xs", TYPE_CLASS[type])} title={TYPE_LABEL[type]}>
       {type === "feature" && fit ? (
         <>
           <span className="@[9.5rem]:hidden">Feat</span>
@@ -78,8 +72,8 @@ export function StateMarker({ state, className }: { state: CardState; className?
   );
 }
 
-/** A small rounded label on a card: a revise round, the PR's state, the checks, the cost. */
-function Pill({
+/** A fact on a card: a revise round, the PR's state, the checks, the cost. Coloured only when bad. */
+function Fact({
   tone,
   title,
   testId,
@@ -95,10 +89,9 @@ function Pill({
       title={title}
       data-testid={testId}
       className={cn(
-        "inline-flex shrink-0 items-center gap-0.5 rounded-full border px-1.5 text-[10px] leading-4",
-        tone === "person" && "border-status-waiting/40 text-status-waiting",
-        tone === "failed" && "border-status-failed/40 text-status-failed",
-        !tone && "border-border text-muted-foreground",
+        "inline-flex shrink-0 items-center gap-1 tabular-nums",
+        tone === "person" && "text-status-waiting",
+        tone === "failed" && "text-status-failed",
       )}
     >
       {children}
@@ -133,22 +126,19 @@ export function ViewCardButton({
       data-testid="factory-view-card"
       data-state={card.state}
       className={cn(
-        "group @container relative w-full animate-rise rounded-xl border bg-card p-3 text-left shadow-xs transition-[border-color,box-shadow] hover:shadow-md hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        card.state === "person" && "border-status-waiting/50 bg-status-waiting/[0.05]",
-        card.state === "failed" && "border-status-failed/50 bg-status-failed/[0.05]",
-        card.state !== "person" && card.state !== "failed" && "border-border",
+        "group @container relative flex w-full animate-rise flex-col rounded-lg bg-card p-3 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         className,
       )}
     >
       {card.state === "running" && (
         <span
           aria-hidden
-          className="stage-live absolute inset-x-3 top-0 h-0.5 overflow-hidden rounded-full bg-status-running/15"
+          className="stage-live absolute inset-x-3 top-0 h-px overflow-hidden rounded-full bg-status-running/25"
         />
       )}
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <StateMarker state={card.state} />
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{number}</span>
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{number}</span>
         <TypeBadge type={w.type} fit />
         {w.trust === "admitted" && (
           <ShieldAlert
@@ -163,18 +153,21 @@ export function ViewCardButton({
           {since === "now" ? "just now" : since}
         </span>
       </div>
-      <div className="mt-2 line-clamp-3 text-sm leading-snug font-medium wrap-anywhere">
+      <div className="mt-1.5 line-clamp-2 text-[13.5px] leading-snug font-medium wrap-anywhere">
         {w.title}
       </div>
+      <div className="mt-1 line-clamp-2 wrap-anywhere text-xs text-muted-foreground">
+        {card.activity}
+      </div>
       {(w.attempts > 0 || pr || checks || cost) && (
-        <div className="mt-1 flex flex-wrap items-center gap-1">
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
           {w.attempts > 0 && (
-            <Pill tone="person" title={`Revise round ${w.attempts}`}>
-              <RotateCcw className="size-2.5" aria-hidden /> {w.attempts}
-            </Pill>
+            <Fact tone="person" title={`Revise round ${w.attempts}`}>
+              <RotateCcw className="size-3" aria-hidden /> {w.attempts}
+            </Fact>
           )}
           {pr && (
-            <Pill
+            <Fact
               tone={
                 card.pr?.state === "stuck" || card.pr?.state === "waiting_for_you"
                   ? "person"
@@ -182,32 +175,29 @@ export function ViewCardButton({
               }
             >
               {pr}
-            </Pill>
+            </Fact>
           )}
           {checks && (
-            <Pill
+            <Fact
               tone={checks.failed > 0 ? "failed" : undefined}
               title={`${checks.passed} of ${checks.total} merge checks passed${checks.failed ? `, ${checks.failed} failed` : ""}`}
             >
-              <ListChecks className="size-2.5" aria-hidden /> {checks.passed}/{checks.total}
-            </Pill>
+              <ListChecks className="size-3" aria-hidden /> {checks.passed} of {checks.total}
+            </Fact>
           )}
           {cost && (
-            <Pill
+            <Fact
               tone={nearCap(cost) ? "person" : undefined}
               title={[costTitle(cost), capText(cost) && `Spend cap: ${capText(cost)}`]
                 .filter(Boolean)
                 .join(" · ")}
               testId="factory-view-card-cost"
             >
-              <Coins className="size-2.5" aria-hidden /> {costText(cost)}
-            </Pill>
+              {costText(cost)}
+            </Fact>
           )}
         </div>
       )}
-      <div className="mt-1.5 line-clamp-2 wrap-anywhere text-xs text-muted-foreground">
-        {card.activity}
-      </div>
     </button>
   );
 }

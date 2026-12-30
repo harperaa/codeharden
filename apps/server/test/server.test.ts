@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   agentEventToNewEvent,
+  DenSnapshot,
   type NewEvent,
   type ServerToClientMessage,
   SessionSnapshot,
@@ -68,6 +69,10 @@ describe("security", () => {
         .status,
     ).toBe(401);
     expect((await fetch(`${server.url}/api/snapshot`, { headers: auth })).status).toBe(200);
+    // The Den reads every factory project's work in one answer.
+    expect((await fetch(`${server.url}/api/den`)).status).toBe(401);
+    const den = await fetch(`${server.url}/api/den`, { headers: auth });
+    expect(DenSnapshot.parse(await den.json())).toMatchObject({ projects: [], items: [] });
   });
 
   it("exchanges ?token= for an HttpOnly SameSite=Strict cookie and strips it", async () => {

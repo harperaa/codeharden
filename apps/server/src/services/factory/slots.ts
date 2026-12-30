@@ -1,5 +1,5 @@
 import type { Project } from "@codeden/contracts";
-import type { FactoryContext } from "./context";
+import { type FactoryContext, isStopped } from "./context";
 import { freeSlots } from "./policy";
 import { isBusy } from "./sessions";
 
@@ -148,6 +148,8 @@ export function claimSlot(
   key: string,
   opts: { wake?: string; ordered?: boolean } = {},
 ): boolean {
+  // Stopped while the tick ran: it starts nobody any more.
+  if (isStopped(ctx, project.id)) return false;
   const free = freeSlots(busySlots(ctx, project.id), project.factoryLimits);
   const granted = ctx.slots.claim(project.id, tier, key, free, opts.ordered);
   if (granted && opts.wake) ctx.slots.woke(project.id, opts.wake);

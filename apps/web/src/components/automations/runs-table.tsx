@@ -72,7 +72,7 @@ function RunRow({
           )}
         </span>
         {!showAutomation && (
-          <span className="block text-3xs text-muted-foreground/80">
+          <span className="block text-3xs text-muted-foreground">
             {TRIGGERED_BY[run.triggeredBy]} · {ago(run.startedAt)}
             {took && ` · ${took}`}
           </span>
@@ -94,7 +94,7 @@ function RunRow({
           <Link
             to="/sessions/$sessionId"
             params={{ sessionId: run.sessionId }}
-            className="flex items-center gap-0.5 text-2xs text-primary hover:underline"
+            className="flex items-center gap-0.5 text-2xs link"
             data-testid="run-session-link"
           >
             Session <ArrowUpRight className="size-3" />

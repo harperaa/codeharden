@@ -7,15 +7,19 @@ import {
   Mesh,
   MeshStandardMaterial,
   PlaneGeometry,
+  Vector3,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Rgb } from "@/lib/oklch";
 import { LOOKOUT_WALL_H, type LookoutLayout, POD, SLAB_H, TABLE } from "../scene/lookout";
 import { architecture } from "./architecture";
+import { tipColour } from "./figure-look";
+import { lookoutFloorCanvas } from "./floor-paint";
 import { at, colour, type Kit } from "./kit";
 import type { FloorPalette } from "./palette";
+import { type BoxSpec, boxes } from "./specs";
+import { lookoutLamps } from "./station-lights";
 import { mapCanvas, signAtlas } from "./textures";
-import { type BoxSpec, boxes } from "./workshop";
 
 /**
  * The Lookout storey's build (#476): a slab with a back and left wall and glass railings on the
@@ -46,16 +50,18 @@ export function buildLookout(
   const add = (...meshes: (Mesh | null)[]) => {
     for (const m of meshes) if (m) group.add(m);
   };
-  group.add(architecture(l.bounds, LOOKOUT_WALL_H, null, p, kit, unit));
-  const slab = boxes(kit, unit, kit.matte(p.floor, { roughness: 0.9 }), [
+  group.add(architecture(l.bounds, LOOKOUT_WALL_H, null, lookoutLamps(l), p, kit, unit));
+  const slab = boxes(kit, unit, kit.matte(p.floor), [
     { x: cx, y: -SLAB_H / 2, z: cz, w, h: SLAB_H, d },
   ]);
-  if (slab) slab.receiveShadow = true;
+  const ground = new Mesh(
+    kit.own(new PlaneGeometry(w, d)),
+    kit.matte(null, { map: kit.canvasTexture(lookoutFloorCanvas(l, p)) }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(cx, 0.002, cz);
+  ground.receiveShadow = true;
   const steel: BoxSpec[] = [];
-  const walls: BoxSpec[] = [
-    { x: cx - 0.05, y: LOOKOUT_WALL_H / 2, z: z0 - 0.05, w: w + 0.1, h: LOOKOUT_WALL_H, d: 0.1 },
-    { x: x0 - 0.05, y: LOOKOUT_WALL_H / 2, z: cz, w: 0.1, h: LOOKOUT_WALL_H, d },
-  ];
   // Glass railings on the open sides, with a steel top rail.
   const railH = 0.32;
   const glass: BoxSpec[] = [
@@ -66,7 +72,7 @@ export function buildLookout(
     { x: cx, y: railH, z: z1, w: w + 0.04, h: 0.03, d: 0.04 },
     { x: x1, y: railH, z: cz, w: 0.04, h: 0.03, d: d + 0.04 },
   );
-  // The slab's edge, under the railings, in the lane colour.
+  // The slab's edge, under the railings.
   const trim: BoxSpec[] = [
     { x: cx, y: -SLAB_H / 2, z: z1 + 0.01, w: w + 0.02, h: SLAB_H + 0.01, d: 0.02 },
     { x: x1 + 0.01, y: -SLAB_H / 2, z: cz, w: 0.02, h: SLAB_H + 0.01, d: d + 0.02 },
@@ -117,7 +123,7 @@ export function buildLookout(
   });
   const labels = mergeGeometries(labelRows);
   for (const g of labelRows) g.dispose();
-  if (labels) add(new Mesh(kit.own(labels), kit.matte(null, { map: atlas, roughness: 0.6 })));
+  if (labels) add(new Mesh(kit.own(labels), kit.matte(null, { map: atlas })));
 
   const lampGeo = kit.own(new CylinderGeometry(0.065, 0.065, 0.09, 16));
   const lamp = (rgb: Rgb, on: boolean) =>
@@ -132,7 +138,7 @@ export function buildLookout(
   add(
     kit.instanced(
       lampGeo,
-      lamp(p.lamp.green, true),
+      lamp(tipColour("working"), true),
       lampsOn.map((v) => at(...v)),
       undefined,
       {
@@ -141,7 +147,7 @@ export function buildLookout(
     ),
     kit.instanced(
       lampGeo,
-      lamp(p.lamp.green, false),
+      lamp(tipColour("working"), false),
       lampsOff.map((v) => at(...v)),
       undefined,
       {
@@ -160,7 +166,7 @@ export function buildLookout(
   // The map table: a top with the map, on a steel base.
   const map = new Mesh(
     kit.own(new PlaneGeometry(TABLE.w - 0.08, TABLE.d - 0.08)),
-    kit.matte(null, { map: kit.canvasTexture(mapCanvas(p)), roughness: 0.7 }),
+    kit.matte(null, { map: kit.canvasTexture(mapCanvas(p)) }),
   );
   map.rotation.x = -Math.PI / 2;
   map.position.set(l.table.x, TABLE.h + 0.026, l.table.z);
@@ -173,7 +179,7 @@ export function buildLookout(
   // The chute's hopper at the left end: a funnel on the slab.
   const hopper = new Mesh(
     kit.own(new ConeGeometry(0.32, 0.36, 20, 1, true)),
-    kit.matte(p.steel, { roughness: 0.4, metalness: 0.3, side: 2 }),
+    kit.gloss(p.steel, { roughness: 0.4, metalness: 0.3, side: 2 }),
   );
   hopper.rotation.x = Math.PI;
   hopper.position.set(l.chute.x, 0.2, l.chute.z);
@@ -195,19 +201,22 @@ export function buildLookout(
   }
   add(
     slab,
-    boxes(kit, unit, kit.matte(p.wall, { roughness: 0.95 }), walls),
-    boxes(kit, unit, kit.matte(p.steel, { roughness: 0.5, metalness: 0.3 }), steel),
-    boxes(kit, unit, kit.matte(p.sign, { roughness: 0.6 }), consoles),
-    boxes(kit, unit, kit.matte(p.laptop, { roughness: 0.4 }), screens),
+    ground,
+    boxes(kit, unit, kit.gloss(p.steel, { roughness: 0.5, metalness: 0.3 }), steel),
+    boxes(kit, unit, kit.matte(p.panel), consoles),
+    boxes(kit, unit, kit.gloss(p.laptop, { roughness: 0.4 }), screens),
     boxes(kit, unit, kit.matte(p.wood), woods),
-    boxes(kit, unit, kit.matte(p.lane, { roughness: 0.6 }), trim),
+    boxes(kit, unit, kit.matte(p.wall), trim),
     railings,
   );
   return group;
 }
 
-/** The glass filing chute from the Lookout's hopper down to intake's pallet (world frame). */
-export function buildChute(l: LookoutLayout, p: FloorPalette, kit: Kit): Group {
+/**
+ * What joins the storeys (world frame): the glass filing chute from the Lookout's hopper down to
+ * intake's pallet, and the masts that carry the Lookout.
+ */
+export function buildChute(l: LookoutLayout, p: FloorPalette, kit: Kit, unit: BoxGeometry): Group {
   const group = new Group();
   const h = l.chute.top - l.chute.bottom;
   const tube = new Mesh(
@@ -229,7 +238,7 @@ export function buildChute(l: LookoutLayout, p: FloorPalette, kit: Kit): Group {
   const ringGeo = kit.own(new CylinderGeometry(0.18, 0.18, 0.04, 24));
   const rings = kit.instanced(
     ringGeo,
-    kit.matte(p.steel, { roughness: 0.4, metalness: 0.3 }),
+    kit.gloss(p.steel, { roughness: 0.4, metalness: 0.3 }),
     [0, 0.33, 0.66, 1].map((k) =>
       new Matrix4().makeTranslation(l.chute.x, l.chute.bottom + 0.02 + k * (h - 0.04), l.chute.z),
     ),
@@ -237,5 +246,23 @@ export function buildChute(l: LookoutLayout, p: FloorPalette, kit: Kit): Group {
     { cast: false },
   );
   if (rings) group.add(rings);
+
+  // What holds the Lookout up: masts behind the Workshop's back wall, each with a bracket out
+  // under the slab.
+  const { x0, x1, z0 } = l.bounds;
+  const n = 4;
+  const z = z0 - 0.24;
+  const top = l.y - SLAB_H;
+  const masts = Array.from({ length: n }, (_, i) => x0 + 0.5 + (i * (x1 - x0 - 1)) / (n - 1));
+  const beams = masts.flatMap((x) => [
+    at(x, top / 2, z, 0, [0.14, top, 0.14]),
+    at(x, top - 0.36, z0 + 0.5, 0, [0.09, 0.14, 1.7]),
+    new Matrix4()
+      .makeRotationX(-0.85)
+      .setPosition(x, top - 0.86, z + 0.42)
+      .scale(new Vector3(0.07, 0.07, 1.3)),
+  ]);
+  const held = kit.instanced(unit, kit.gloss(p.steel, { roughness: 0.45, metalness: 0.5 }), beams);
+  if (held) group.add(held);
   return group;
 }

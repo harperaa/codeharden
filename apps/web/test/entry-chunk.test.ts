@@ -32,6 +32,13 @@ const HEAVY: { name: string; matches: (dep: string) => boolean }[] = [
       d.startsWith("src/components/factory-view/scene/") ||
       d.startsWith("src/components/factory-view/floor/"),
   },
+  {
+    name: "the Den and its worlds",
+    matches: (d) =>
+      d === "src/routes/den.tsx" ||
+      d === "src/routes/den-dev.tsx" ||
+      d.startsWith("src/components/den/"),
+  },
   { name: "the 3D factory floor (three)", matches: (d) => isPackage(d, "three") },
   {
     name: "the markdown renderer (streamdown, shiki)",
@@ -87,14 +94,14 @@ function staticImports(file: string): string[] {
 }
 
 /**
- * Everything the entry reaches through static imports, keyed by a local path relative to the
+ * Everything a module reaches through static imports, keyed by a local path relative to the
  * web app (`src/...`) or a package specifier, with the import chain that reaches it.
  */
-function entryGraph(): Map<string, string[]> {
+function staticGraph(from: string): Map<string, string[]> {
   const chains = new Map<string, string[]>();
-  const start = relative(root, entry).replaceAll("\\", "/");
+  const start = relative(root, from).replaceAll("\\", "/");
   chains.set(start, [start]);
-  const queue = [entry];
+  const queue = [from];
   while (queue.length > 0) {
     const file = queue.shift() as string;
     const chain = chains.get(relative(root, file).replaceAll("\\", "/")) ?? [];
@@ -112,7 +119,7 @@ function entryGraph(): Map<string, string[]> {
 }
 
 describe("the entry chunk (what loads before any page renders)", () => {
-  const graph = entryGraph();
+  const graph = staticGraph(entry);
 
   it("walks the app from src/main.tsx", () => {
     expect(graph.has("src/router.tsx")).toBe(true);
@@ -125,5 +132,20 @@ describe("the entry chunk (what loads before any page renders)", () => {
       .filter(([dep]) => matches(dep))
       .map(([, chain]) => chain.join(" -> "));
     expect(reached).toEqual([]);
+  });
+});
+
+describe("the Den's page", () => {
+  const graph = staticGraph(resolve(src, "routes/den.tsx"));
+
+  it("loads no world, no 3D library and no settings forms until they are asked for", () => {
+    expect(graph.has("src/components/den/world-stage.tsx")).toBe(true);
+    const heavy = [...graph.keys()].filter(
+      (dep) =>
+        isPackage(dep, "three") ||
+        /^src\/components\/den\/worlds\/[^/]+\//.test(dep) ||
+        dep.startsWith("src/components/den/settings/"),
+    );
+    expect(heavy).toEqual([]);
   });
 });

@@ -109,6 +109,7 @@ test("the desktop app starts, bridges, tracks, follows links and quits cleanly",
         "notify",
         "onNavigate",
         "onNotificationClick",
+        "onWindowShown",
         "openExternal",
         "pickFolder",
         "setBadge",
@@ -181,7 +182,7 @@ test("the desktop app starts, bridges, tracks, follows links and quits cleanly",
     await page.goto(`${origin}/`);
     // Open the palette from its button: under a virtual display (Linux CI) the window may not
     // have keyboard focus, and the shortcut itself is covered by the web tests.
-    await page.getByRole("button", { name: /Search or run/ }).click();
+    await page.getByRole("button", { name: /^Search/ }).click();
     await page.getByText("Add project…").click();
     await expect(page.getByTestId("native-folder-field")).toBeVisible();
     await expect(page.getByRole("button", { name: /Choose folder/ })).toBeVisible();

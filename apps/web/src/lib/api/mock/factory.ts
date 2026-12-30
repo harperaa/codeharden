@@ -19,6 +19,7 @@ import {
   type SpecApproval,
 } from "@codeden/contracts";
 import type { FactoryApi } from "../factory-api";
+import { ApiRequestError } from "../http";
 import { demoHeldFollowUps, withoutHeld } from "./factory-follow-ups";
 import { demoScorecard } from "./factory-scorecard";
 import {
@@ -425,6 +426,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       sha: action ? "2b0af3d" : null,
       syncedAt: now(),
       localNote: null,
+      note: null,
       plan: action
         ? {
             id: "mock",
@@ -490,7 +492,10 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       const path = project(projectId)?.visionPath ?? ".codeden/VISION.md";
       return { path, exists: true, contents, parsed: parseVision(contents) };
     },
-    async saveVision(projectId, contents) {
+    async saveVision(projectId, contents, expected) {
+      if (expected !== undefined && expected !== (visions.get(projectId) ?? visionDoc)) {
+        throw new ApiRequestError(409, "file_changed", "The file changed since it was loaded");
+      }
       visions.set(projectId, contents);
       const path = project(projectId)?.visionPath ?? ".codeden/VISION.md";
       return { path, exists: true, contents, parsed: parseVision(contents) };
@@ -498,10 +503,11 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
     async killSwitch(scope, on, opts = {}) {
       if (scope === "global") {
         if (on && opts.mode === "drain") throw new Error("Draining is per project");
-        const settings = { ...world.snapshot.settings, factory: { killSwitch: on } };
+        const now = world.snapshot.settings;
+        const settings = { ...now, factory: { ...now.factory, killSwitch: on } };
         world.emitDomain({ type: "settings.updated", sessionId: null, payload: { settings } });
         world.factory.clear();
-        return { on, stoppedSessions: [], draining: false, inFlight: 0 };
+        return { on, stoppedSessions: [], draining: false, inFlight: 0, stillRunning: [] };
       }
       const s = status(scope.projectId);
       // A drain: the work in flight finishes first (the mock keeps it draining until resumed).
@@ -516,7 +522,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           loopState: "draining",
           drain: { since: at, inFlight, total: inFlight, deadline },
         });
-        return { on: false, stoppedSessions: [], draining: true, inFlight };
+        return { on: false, stoppedSessions: [], draining: true, inFlight, stillRunning: [] };
       }
       world.factory.set(scope.projectId, {
         ...s,
@@ -531,7 +537,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
           sessionId: null,
           payload: { project: { ...p, killSwitch: on } },
         });
-      return { on, stoppedSessions: [], draining: false, inFlight: 0 };
+      return { on, stoppedSessions: [], draining: false, inFlight: 0, stillRunning: [] };
     },
     async resume(id) {
       const s = status(id);

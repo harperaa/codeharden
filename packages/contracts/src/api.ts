@@ -180,6 +180,11 @@ export const StartSessionRequest = z.object({
   effort: ReasoningEffort.optional(),
   /** Explicit speed on a model that offers speed selection. */
   speed: ModelSpeed.nullable().optional(),
+  /**
+   * A model or effort left out is the provider's own default, not the one Settings has for the
+   * role: another job's choice was made for this session (a factory's reviewer, say).
+   */
+  providerDefaults: z.boolean().optional(),
   autonomy: AutonomyLevel.optional(),
   /**
    * Start in plan mode: the agent explores and proposes a plan, and implements only once the

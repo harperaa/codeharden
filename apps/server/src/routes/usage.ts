@@ -12,9 +12,17 @@ export function usageRoutes(s: AppServices) {
     .get("/report", queryOf(UsageQuery), async (c) =>
       c.json(await s.usage.report(c.req.valid("query"))),
     )
-    .get("/export.csv", queryOf(UsageQuery), (c) => {
+    .get("/export.csv", queryOf(UsageQuery), async (c) => {
       const q = c.req.valid("query");
-      return c.body(s.usage.csv(q), 200, {
+      const parts = (await s.usage.csv(q)).values();
+      const body = new ReadableStream<Uint8Array>({
+        pull(out) {
+          const part = parts.next();
+          if (part.done) out.close();
+          else out.enqueue(Buffer.from(part.value));
+        },
+      });
+      return c.body(body, 200, {
         "content-type": "text/csv; charset=utf-8",
         "content-disposition": `attachment; filename="codeden-usage-${q.from}-to-${q.to}.csv"`,
       });
@@ -22,7 +30,7 @@ export function usageRoutes(s: AppServices) {
     .get("/sessions/:id", async (c) => c.json(await s.usage.sessionUsage(c.req.param("id"))))
     .get("/projects/:id", async (c) => c.json(await s.usage.projectSpend(c.req.param("id"))))
     .get("/limits", async (c) => c.json(await s.usage.limits()))
-    .get("/budgets", (c) => c.json(s.usage.budgets()))
+    .get("/budgets", async (c) => c.json(await s.usage.budgets()))
     .get("/settings", (c) => c.json(s.usage.settingsResponse()))
     .put("/settings", jsonBody(UsageSettings), (c) =>
       c.json(s.usage.saveSettings(c.req.valid("json"))),

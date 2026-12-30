@@ -18,11 +18,12 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { type AgentChoice, supportedEffort } from "./agent-choice";
-import type {
-  ProviderAvailability,
-  ProviderCause,
-  ProviderRunnable,
-  Unavailable,
+import {
+  type ProviderAvailability,
+  type ProviderCause,
+  type ProviderRunnable,
+  TURNED_OFF,
+  type Unavailable,
 } from "./availability";
 import { type BriefLessons, builderPrompt, NO_LESSONS, reviewerPrompt } from "./prompts";
 import { revertPrompt } from "./prompts-revert";
@@ -53,6 +54,8 @@ type StartOn = {
   model: string | null;
   effort?: ReasoningEffort | null;
   speed?: AgentChoice["speed"];
+  /** Chosen for this job: what it leaves open is the provider's default (`AgentWanted.own`). */
+  own?: boolean;
 };
 
 /**
@@ -61,6 +64,16 @@ type StartOn = {
  * ended is skipped.
  */
 const ENDED_STATUSES: ReadonlySet<string> = new Set(["stopped", "completed"]);
+
+/**
+ * How a session is stopped, one try after the other until its agent is gone. The runner sees to it
+ * within the first: it asks the agent to end, and ends it when it doesn't. The second is for a
+ * runner that didn't answer, or an agent that outlived even that.
+ */
+const STOP_TRIES: readonly { force?: boolean; timeoutMs: number }[] = [
+  { timeoutMs: 15_000 },
+  { force: true, timeoutMs: 10_000 },
+];
 
 /** Work key of the dark factory's scout (one long-lived session per project). */
 export const SCOUT_WORK_KEY = "factory:scout";
@@ -97,6 +110,8 @@ export interface FactorySessionsDeps {
   availability: ProviderAvailability;
   /** Providers turned off in Settings (`settings.providers.disabled`): never chosen for new work. */
   disabled: () => readonly string[];
+  /** Whether an agent may start on this work now: not when stopped, nor beside one that is left. */
+  mayStart?: (projectId: string, workKey: string | null) => boolean;
   /**
    * CodeHarden (#230): fetch a review's base and head into the repository the reviewer's worktree
    * uses and name the exact commits (`harden/review-base.ts`); `cwd` null is the project's own
@@ -109,9 +124,6 @@ export interface FactorySessionsDeps {
   log?: (message: string) => void;
 }
 
-/** Why a provider turned off in Settings → Providers can't take new work. */
-const TURNED_OFF: Unavailable = { reason: "turned off in Settings", until: null };
-
 /** Starts and stops the factory's agent sessions through the normal session service (§8.2). */
 export class FactorySessions {
   constructor(private readonly deps: FactorySessionsDeps) {}
@@ -119,6 +131,11 @@ export class FactorySessions {
   /** Factory sessions of a project, newest first. */
   list(projectId: string): Session[] {
     return this.deps.repo.list({ projectId, role: "agent" }).filter(isFactorySession);
+  }
+
+  /** Those of these sessions that are the project's factory's. */
+  among(projectId: string, ids: readonly string[]): Set<string> {
+    return this.deps.repo.agentsAmong(projectId, ids, isFactorySession);
   }
 
   /**
@@ -241,7 +258,7 @@ export class FactorySessions {
    */
   private on(
     agent: StartOn,
-  ): Pick<StartSessionRequestInit, "provider" | "model" | "effort" | "speed"> {
+  ): Pick<StartSessionRequestInit, "provider" | "model" | "effort" | "speed" | "providerDefaults"> {
     const info = this.deps.runner.providers().find((p) => p.id === agent.provider);
     const effort = supportedEffort(info, agent.model, agent.effort);
     const speed = supportedSpeed(info, agent.model, agent.speed);
@@ -253,6 +270,7 @@ export class FactorySessions {
       ...(agent.provider !== "auto" ? { speed } : {}),
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
+      ...(agent.own ? { providerDefaults: true } : {}),
     };
   }
 
@@ -533,7 +551,15 @@ export class FactorySessions {
 
   /** Send a follow-up to a session (queued behind a running turn). */
   async message(sessionId: string, text: string): Promise<void> {
+    this.assertRunning(sessionId);
     await this.deps.sessions.send(sessionId, { input: brief(text), whenBusy: "queue" }, "factory");
+  }
+
+  /** A message wakes a session, also one that was just stopped: not while the factory is stopped. */
+  private assertRunning(sessionId: string): void {
+    const projectId = this.deps.repo.find(sessionId)?.session.projectId;
+    if (projectId && this.deps.mayStart?.(projectId, null) === false)
+      throw new ServiceError(409, "factory_stopped", "The factory was stopped");
   }
 
   /**
@@ -583,6 +609,7 @@ export class FactorySessions {
    * busy (the queue is only used for one that hasn't started yet).
    */
   async startTurn(sessionId: string, text: string): Promise<void> {
+    this.assertRunning(sessionId);
     const res = await this.deps.sessions.send(
       sessionId,
       { input: brief(text), whenBusy: "reject" },
@@ -591,34 +618,68 @@ export class FactorySessions {
     if (res.status !== "sent") throw new Error(`The message was ${res.status}, not sent`);
   }
 
-  /** Stop every live factory session of a project (kill switch). Returns the stopped ids. */
-  stopAll(projectId: string): Promise<string[]> {
-    return this.stopWhere(projectId, () => true);
+  /** The project's factory sessions that haven't ended, whether or not they are at work. */
+  unended(projectId: string): string[] {
+    return this.deps.repo.unended(projectId).flatMap((s) => (isFactorySession(s) ? [s.id] : []));
+  }
+
+  /** Of these sessions, the ones whose agent is at work. */
+  atWork(sessionIds: readonly string[]): string[] {
+    return sessionIds.filter((id) => {
+      const session = this.deps.repo.find(id)?.session;
+      return session !== undefined && isBusy(session);
+    });
+  }
+
+  /**
+   * Stop these sessions (kill switch), all at the same time, and be sure of it: one that doesn't
+   * stop is ended by force. `byForce`: at once by force, for those that were asked before.
+   * `onGone` hears of each as soon as its agent is gone. Returns which are; the agents of the
+   * others may still run.
+   */
+  async stopAll(
+    sessionIds: readonly string[],
+    opts: { byForce?: boolean; onGone?: (sessionId: string) => void } = {},
+  ): Promise<{ stopped: string[]; left: string[] }> {
+    const tries = opts.byForce ? STOP_TRIES.slice(-1) : STOP_TRIES;
+    const gone = await Promise.all(
+      sessionIds.map(async (id) => {
+        const isGone = await this.stopSurely(id, tries);
+        if (isGone) opts.onGone?.(id);
+        return isGone;
+      }),
+    );
+    return {
+      stopped: sessionIds.filter((_, i) => gone[i]),
+      left: sessionIds.filter((_, i) => !gone[i]),
+    };
+  }
+
+  private async stopSurely(id: string, tries: typeof STOP_TRIES): Promise<boolean> {
+    // Deleted meanwhile, which ended it.
+    if (!this.deps.repo.find(id)) return true;
+    for (const opts of tries) {
+      try {
+        await this.deps.sessions.stop(id, { sure: true, ...opts });
+        return true;
+      } catch (error) {
+        this.deps.log?.(`factory: stop ${id}: ${errorMessage(error)}`);
+      }
+    }
+    return false;
   }
 
   /**
    * Stop the scout and its area reviewers (a drain begins: they only find new work). Returns
    * the stopped ids.
    */
-  stopScouts(projectId: string): Promise<string[]> {
-    return this.stopWhere(
-      projectId,
-      (s) => s.workKey === SCOUT_WORK_KEY || s.workKey.startsWith(LENS_WORK_KEY_PREFIX),
+  async stopScouts(projectId: string): Promise<string[]> {
+    const scouts = this.list(projectId).filter(
+      (s) =>
+        !ENDED_STATUSES.has(s.status) &&
+        (s.workKey === SCOUT_WORK_KEY || s.workKey.startsWith(LENS_WORK_KEY_PREFIX)),
     );
-  }
-
-  private async stopWhere(projectId: string, which: (s: Session) => boolean): Promise<string[]> {
-    const stopped: string[] = [];
-    for (const s of this.list(projectId)) {
-      if (ENDED_STATUSES.has(s.status) || !which(s)) continue;
-      try {
-        await this.deps.sessions.stop(s.id);
-        stopped.push(s.id);
-      } catch (error) {
-        this.deps.log?.(`factory: stop ${s.id}: ${errorMessage(error)}`);
-      }
-    }
-    return stopped;
+    return (await this.stopAll(scouts.map((s) => s.id))).stopped;
   }
 
   /**
@@ -626,7 +687,10 @@ export class FactorySessions {
    * another workspace: in a project folder that isn't a git repository they are refused
    * (`not_a_repo`), never run in the folder in place.
    */
-  private start(req: StartSessionRequestInit): Promise<StartSessionResponse> {
+  private async start(req: StartSessionRequestInit): Promise<StartSessionResponse> {
+    // A tick under way when the factory is stopped starts nobody any more.
+    if (req.projectId && this.deps.mayStart?.(req.projectId, req.workKey ?? null) === false)
+      return { status: "skipped" };
     return this.deps.sessions.start(
       StartSessionRequest.parse({
         role: "agent",

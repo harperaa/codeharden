@@ -48,18 +48,18 @@ const look: Record<NoticeType, { icon: LucideIcon; tone: string; label: string }
   "pr.checks_failed": { icon: XCircle, tone: "text-status-failed", label: "Checks failed" },
   "pr.checks_passed": { icon: CheckCircle2, tone: "text-status-done", label: "Checks passed" },
   "pr.merged": { icon: GitMerge, tone: "text-chart-4", label: "Merged" },
-  "review.submitted": { icon: MessagesSquare, tone: "text-primary", label: "Review" },
+  "review.submitted": { icon: MessagesSquare, tone: "text-muted-foreground", label: "Review" },
   "issue.opened": { icon: CircleDot, tone: "text-status-done", label: "New issue" },
   "automation.skipped": { icon: SkipForward, tone: "text-muted-foreground", label: "Skipped" },
-  "factory.update": { icon: Factory, tone: "text-primary", label: "Factory" },
+  "factory.update": { icon: Factory, tone: "text-muted-foreground", label: "Factory" },
   conflict: { icon: Swords, tone: "text-chart-5", label: "Conflict" },
-  "pm.message": { icon: MessageSquare, tone: "text-primary", label: "From the PM" },
+  "pm.message": { icon: MessageSquare, tone: "text-muted-foreground", label: "From the PM" },
   "orchestrator.message": {
     icon: MessageSquare,
-    tone: "text-primary",
+    tone: "text-muted-foreground",
     label: "From the orchestrator",
   },
-  reminder: { icon: AlarmClock, tone: "text-primary", label: "Wake-up" },
+  reminder: { icon: AlarmClock, tone: "text-muted-foreground", label: "Wake-up" },
 };
 
 /** One line of detail under the title, specific to the notice type. */
@@ -135,7 +135,7 @@ function NoticeRow({ notice }: { notice: Notice }) {
           <button
             type="button"
             onClick={() => link.url && platform.openExternal(link.url)}
-            className="inline-flex items-center gap-0.5 text-3xs text-primary hover:underline"
+            className="inline-flex items-center gap-0.5 text-3xs link"
           >
             {link.ref ?? "GitHub"} <ArrowUpRight className="size-3" />
           </button>
@@ -144,7 +144,7 @@ function NoticeRow({ notice }: { notice: Notice }) {
           <Link
             to="/sessions/$sessionId"
             params={{ sessionId: link.sessionId }}
-            className="inline-flex items-center gap-0.5 text-3xs text-primary hover:underline"
+            className="inline-flex items-center gap-0.5 text-3xs link"
           >
             Session <ArrowUpRight className="size-3" />
           </Link>
@@ -161,7 +161,7 @@ export function NoticeBatchCard({ notices }: { notices: Notice[] }) {
       className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-card"
       data-testid="notice-batch"
     >
-      <div className="bg-muted/30 px-3 py-1.5 text-3xs font-semibold tracking-wider text-muted-foreground uppercase">
+      <div className="bg-muted/30 px-3 py-1.5 text-2xs font-semibold text-muted-foreground">
         {notices.length} {notices.length === 1 ? "update" : "updates"} since the last turn
       </div>
       {notices.map((n) => (

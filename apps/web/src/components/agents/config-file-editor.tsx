@@ -1,8 +1,9 @@
 import type { AgentConfigDiff, AgentConfigFile, AgentConfigLocator } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, RotateCcw, Save, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
+import { OutdatedNote } from "@/components/common/unsaved";
 import { CodeEditor } from "@/components/on-demand";
 import {
   AlertDialog,
@@ -18,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiRequestError, useClient } from "@/lib/api";
 import { ageShort } from "@/lib/format";
+import { useUnsaved } from "@/stores/unsaved";
 import { PatchDialog } from "./patch-dialog";
 
 export const locatorOf = (f: AgentConfigLocator): AgentConfigLocator => ({
@@ -26,11 +28,16 @@ export const locatorOf = (f: AgentConfigLocator): AgentConfigLocator => ({
   path: f.path,
 });
 
+/** What a file's unsaved text is kept under; a file in the home folder has no project. */
+export const unsavedFileKey = (f: AgentConfigLocator) =>
+  `file:${f.root}:${f.projectId ?? ""}:${f.path}`;
+
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * Edit one native agent-config file in place (§12.4): CodeMirror, a server-side diff preview
- * before every write, optimistic concurrency on the file's hash, and delete with a backup.
+ * before every write, optimistic concurrency on the file's hash, and delete with a backup. What
+ * isn't saved yet is kept while you open another file or page (`useUnsaved`).
  * Below `md` the toolbar wraps: Back and the path, then the actions.
  */
 export function ConfigFileEditor({
@@ -44,7 +51,7 @@ export function ConfigFileEditor({
   placeholder?: string;
   /** Called after a save or delete so lists can refresh. */
   onChanged: () => void;
-  /** Kept mounted but not shown (a phone showing the file list), so the draft survives. */
+  /** Kept mounted but not shown (a phone showing the file list), so it keeps its place. */
   hidden?: boolean;
   /** Adds a Back button that returns to the file list (phones). */
   onBack?: () => void;
@@ -53,14 +60,20 @@ export function ConfigFileEditor({
   const queryClient = useQueryClient();
   const locator = locatorOf(file);
   const key = ["agent-config-file", locator.root, locator.projectId ?? "", locator.path];
-  const content = useQuery({ queryKey: key, queryFn: () => client.agentConfig.read(locator) });
-  const [draft, setDraft] = useState("");
+  const content = useQuery({
+    queryKey: key,
+    queryFn: () => client.agentConfig.read(locator),
+    // Agents and editors write these files too: opening one reads it as it is now.
+    refetchOnMount: "always",
+  });
+  // CodeMirror keeps LF line endings; compare and edit the file in that form.
+  const unsaved = useUnsaved(unsavedFileKey(locator), content.data?.content.replace(/\r\n/g, "\n"));
+  const { dirty, outdated } = unsaved;
+  const draft = unsaved.value ?? "";
   const [review, setReview] = useState(false);
   const [diff, setDiff] = useState<AgentConfigDiff | undefined>();
   const [diffError, setDiffError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  useEffect(() => setDraft(content.data?.content ?? ""), [content.data]);
-  const dirty = content.data !== undefined && draft !== content.data.content;
 
   const openReview = async () => {
     setDiff(undefined);
@@ -82,6 +95,7 @@ export function ConfigFileEditor({
       }),
     onSuccess: (res) => {
       queryClient.setQueryData(key, res.file);
+      unsaved.drop();
       setReview(false);
       onChanged();
       toast.success(`Saved ${file.name}`, {
@@ -91,9 +105,9 @@ export function ConfigFileEditor({
     onError: (e) => {
       if (e instanceof ApiRequestError && e.code === "file_changed") {
         setReview(false);
-        toast.error("The file changed on disk", {
-          description: "Reload it to see the latest version; your draft is kept until you do.",
-          action: { label: "Reload", onClick: () => void content.refetch() },
+        void content.refetch();
+        toast.error("Not saved: the file changed on disk", {
+          description: "Your text is kept. Review it again to see what saving would replace.",
         });
       } else toast.error("Not saved", { description: errorText(e) });
     },
@@ -102,6 +116,7 @@ export function ConfigFileEditor({
   const remove = useMutation({
     mutationFn: () => client.agentConfig.remove(locator, { folder: file.kind === "skill" }),
     onSuccess: (res) => {
+      unsaved.drop();
       void content.refetch();
       onChanged();
       toast.success(`Deleted ${file.name}`, {
@@ -149,12 +164,7 @@ export function ConfigFileEditor({
         <span className="ml-auto shrink-0 text-3xs text-muted-foreground">
           {file.modifiedAt ? `edited ${ageShort(file.modifiedAt)} ago` : ""}
         </span>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={!dirty}
-          onClick={() => setDraft(content.data?.content ?? "")}
-        >
+        <Button size="xs" variant="ghost" disabled={!dirty} onClick={unsaved.drop}>
           <RotateCcw /> Revert
         </Button>
         {exists && (
@@ -172,13 +182,14 @@ export function ConfigFileEditor({
           <Save /> Review & save
         </Button>
       </div>
+      {outdated && <OutdatedNote what="This file" onDiscard={unsaved.drop} />}
       <div className="min-h-0 flex-1">
         {content.data ? (
           <CodeEditor
-            docKey={`${file.absolutePath}-${content.dataUpdatedAt}`}
+            docKey={file.absolutePath}
             path={file.path}
             value={draft}
-            onChange={setDraft}
+            onChange={unsaved.set}
             onSave={() => dirty && void openReview()}
             placeholder={placeholder ?? "Write instructions every session should follow…"}
           />
@@ -200,6 +211,11 @@ export function ConfigFileEditor({
         error={diffError}
         onConfirm={() => save.mutate()}
         saving={save.isPending}
+        note={
+          outdated
+            ? "The file changed on disk while you were editing. Lines marked with a minus are in the file now and go away when you save."
+            : undefined
+        }
       />
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>

@@ -147,10 +147,7 @@ export function WorkGroup({
         <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
           <span className="text-3xs text-muted-foreground tabular-nums">{meta}</span>
           <ChevronRight
-            className={cn(
-              "size-3 text-muted-foreground/60 transition-transform",
-              open && "rotate-90",
-            )}
+            className={cn("size-3 text-muted-foreground transition-transform", open && "rotate-90")}
           />
         </span>
       </button>

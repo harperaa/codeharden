@@ -5,6 +5,7 @@ import type { AgentEvent, ItemOf, RuntimeResponse, SessionOptions } from "@coded
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderSession } from "../src/adapter";
 import { AntigravityAdapter } from "../src/antigravity/adapter";
+import { offeredModel, parseAntigravityModels } from "../src/antigravity/models";
 import { validateEventStream } from "../src/replay/validate";
 
 const fakeAntigravity = {
@@ -196,6 +197,27 @@ describe("Antigravity CLI session over ACP", () => {
     ]);
     expect(adapter.models()[2]?.efforts).toEqual(["low", "medium"]);
     expect(next).toContainEqual({ type: "session.updated", model: "gemini-2.5-flash" });
+  });
+
+  it("lists a model once with its levels, and finds it by whatever id a session gives it", () => {
+    const models = parseAntigravityModels(
+      [
+        "Fetching available models...",
+        "gemini-4-neon-high\tGemini Neon (High)",
+        "gemini-4-neon-low\tGemini Neon (Low)",
+        "gemini-pro-orchestrator\tOrchestrator (Carbon)",
+      ].join("\r\n"),
+    );
+    expect(models.slice(1)).toEqual([
+      { id: "gemini-4-neon", label: "Gemini Neon", efforts: ["low", "high"] },
+      { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)", efforts: [] },
+    ]);
+    expect(parseAntigravityModels("Not signed in")).toEqual([]);
+    const ids = (...list: string[]) => list.map((id) => ({ id }));
+    expect(offeredModel(ids("gemini-4-neon"), "gemini-4-neon", "high")).toBe("gemini-4-neon");
+    const levels = ids("gemini-4-neon-high", "gemini-4-neon-low");
+    expect(offeredModel(levels, "gemini-4-neon", "low")).toBe("gemini-4-neon-low");
+    expect(offeredModel(levels, "gemini-4-carbon", "low")).toBeUndefined();
   });
 
   it("trusts CodeDen's own MCP tools even read-only, and asks about others", async () => {

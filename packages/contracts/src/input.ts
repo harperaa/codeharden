@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Id } from "./common";
+import { Id, Timestamp } from "./common";
 
 /**
  * A file the browser streamed to `POST /api/artifacts/uploads` before sending the message: the
@@ -108,6 +108,13 @@ export const MessageSender = z.enum([
 ]);
 export type MessageSender = z.infer<typeof MessageSender>;
 
+/**
+ * A message the user sent in the orchestrator's chat, by where it is: that session, the message's
+ * item in its transcript, and when it was sent.
+ */
+export const UserRequestRef = z.object({ sessionId: Id, itemId: Id, at: Timestamp });
+export type UserRequestRef = z.infer<typeof UserRequestRef>;
+
 /** Input that starts or steers a turn: text plus optional image/file attachments. */
 export const UserInput = z.object({
   text: z.string(),
@@ -125,6 +132,12 @@ export const UserInput = z.object({
    * trusted. Absent on every other message.
    */
   relayedForUser: z.boolean().optional(),
+  /**
+   * Set by CodeDen next to `relayedForUser`: which of the user's messages to the orchestrator is
+   * passed on, so work that comes of it can say whose idea it was (`FactoryRequest`). Absent when
+   * that isn't certain. It says where a request came from and grants nothing.
+   */
+  askedFor: UserRequestRef.optional(),
   /**
    * Set by CodeDen on the message that sends failing checks back to the agent (§9 Project
    * checks): the automatic round it starts, counted from 1, saved on the session as

@@ -32,17 +32,20 @@ export interface TitleFlasher {
 export interface TitleFlasherOptions {
   doc?: Document;
   intervalMs?: number;
+  /** The page's own title, which the count and the cue go with. */
+  title?: string;
 }
 
 export function createTitleFlasher(opts: TitleFlasherOptions = {}): TitleFlasher {
   const doc = opts.doc ?? document;
   const intervalMs = opts.intervalMs ?? TITLE_FLASH_MS;
+  const title = opts.title ?? APP_TITLE;
   let timer: ReturnType<typeof setInterval> | null = null;
   let showWaiting = false;
   let count = 0;
 
   const render = () => {
-    doc.title = countedTitle(count, showWaiting ? WAITING_TITLE : APP_TITLE);
+    doc.title = countedTitle(count, showWaiting ? WAITING_TITLE : title);
   };
 
   const stop = () => {

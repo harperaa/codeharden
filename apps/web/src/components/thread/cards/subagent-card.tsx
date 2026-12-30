@@ -73,12 +73,7 @@ export function SubagentCard({ item, sessionId }: { item: ItemOf<"subagent">; se
             </span>
           )}
         </span>
-        <span
-          className={cn(
-            "mt-1 flex items-center gap-1.5 text-2xs",
-            running ? "text-muted-foreground" : "text-muted-foreground/80",
-          )}
-        >
+        <span className="mt-1 flex items-center gap-1.5 text-2xs text-muted-foreground">
           {running ? (
             <Loader2 className="size-3 shrink-0 animate-spin text-status-running" />
           ) : failed ? (
@@ -92,21 +87,19 @@ export function SubagentCard({ item, sessionId }: { item: ItemOf<"subagent">; se
           {stats.length > 0 ? (
             <span
               data-testid="subagent-figures"
-              className="shrink-0 text-muted-foreground/60 tabular-nums"
+              className="shrink-0 text-muted-foreground tabular-nums"
               title={title}
             >
               · {stats.join(" · ")}
             </span>
           ) : (
             steps > 0 && (
-              <span className="shrink-0 text-muted-foreground/60 tabular-nums">
-                · {steps} steps
-              </span>
+              <span className="shrink-0 text-muted-foreground tabular-nums">· {steps} steps</span>
             )
           )}
         </span>
       </span>
-      <span className="flex shrink-0 items-center gap-1 self-center text-2xs text-muted-foreground opacity-70 transition-opacity group-hover:opacity-100">
+      <span className="flex shrink-0 items-center gap-1 self-center text-2xs text-muted-foreground transition-colors group-hover:text-foreground">
         Open <ArrowUpRight className="size-3.5" />
       </span>
     </button>

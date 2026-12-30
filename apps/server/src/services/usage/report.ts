@@ -13,8 +13,9 @@ import {
   type PricedRow,
   seriesOf,
   sessionTotals,
-  totalsOf,
+  totals as totalsOf,
 } from "./aggregate";
+import { each, type Job } from "./slices";
 
 /** Names and links reports need, looked up by id. */
 export interface ReportNames {
@@ -67,26 +68,27 @@ const DIMENSIONS: UsageDimension[] = ["provider", "model", "project", "role", "s
  * Build the report for a query from priced rows covering the range and the equally long
  * range before it. Pure: names, merges and billing come in as lookups.
  */
-export function buildReport(
+export function* buildReport(
   rows: PricedRow[],
   q: UsageQuery,
   timezone: string,
   names: ReportNames,
   billing: Record<string, BillingMode>,
-): UsageReport {
+): Job<UsageReport> {
   const days = daysBetween(q.from, q.to);
-  const inRange = filterRows(rows, q);
-  const previous = filterRows(rows, {
+  const inRange = yield* filterRows(rows, q);
+  const previous = yield* filterRows(rows, {
     ...q,
     from: addDays(q.from, -days.length),
     to: addDays(q.from, -1),
   });
-  const totals = totalsOf(inRange);
-  const series = Object.fromEntries(
-    DIMENSIONS.map((dim) => [dim, seriesOf(inRange, days, dim, labeller(dim, names))]),
-  ) as UsageReport["series"];
+  const totals = yield* totalsOf(inRange);
+  const series = {} as UsageReport["series"];
+  for (const dim of DIMENSIONS) {
+    series[dim] = yield* seriesOf(inRange, days, dim, labeller(dim, names));
+  }
 
-  const sessions = sessionTotals(inRange);
+  const sessions = yield* sessionTotals(inRange);
   const topSessions = sessions.slice(0, 25).map((s) => {
     const info = names.session(s.sessionId);
     const r = s.first;
@@ -112,7 +114,9 @@ export function buildReport(
   let manual = 0;
   let automation = 0;
   let factory = 0;
-  for (const r of inRange) {
+  const providers = new Set<string>();
+  yield* each(inRange, (r) => {
+    providers.add(r.provider);
     if (r.source === "factory") factory += r.costUsd;
     else if (r.source === "automation") automation += r.costUsd;
     else manual += r.costUsd;
@@ -122,7 +126,7 @@ export function buildReport(
       a.sessions.add(r.sessionId);
       byAutomation.set(r.automationId, a);
     }
-  }
+  });
 
   const mergedSessions = sessions.filter((s) => names.merged(s.sessionId));
   const mergedPrs = new Set(
@@ -132,14 +136,13 @@ export function buildReport(
     }),
   );
   const mergedCost = mergedSessions.reduce((a, s) => a + s.costUsd, 0);
-  const providers = new Set(inRange.map((r) => r.provider));
 
   return {
     query: q,
     timezone,
     days,
     totals,
-    previousTotals: totalsOf(previous),
+    previousTotals: yield* totalsOf(previous),
     series,
     topSessions,
     automations: {
@@ -164,8 +167,9 @@ export function buildReport(
   };
 }
 
+/** To the cent's fraction reports show. A day's share of a turn can be negative, a sum can't. */
 function round(n: number): number {
-  return Math.round(n * 1e6) / 1e6;
+  return Math.max(0, Math.round(n * 1e6) / 1e6);
 }
 
 const CSV_COLUMNS = [
@@ -195,11 +199,26 @@ function csvCell(value: string | number | null): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-/** The ledger rows of a query as CSV, one line per turn, oldest first. */
-export function toCsv(rows: PricedRow[], q: UsageQuery, names: ReportNames): string {
-  const lines = [CSV_COLUMNS.join(",")];
-  const sorted = [...filterRows(rows, q)].sort((a, b) => a.ts.localeCompare(b.ts));
-  for (const r of sorted) {
+/** Lines per part of a CSV export. */
+const CSV_PART = 1_000;
+
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The ledger rows of a query as CSV, oldest first: one line per turn, or one per day for a turn
+ * that ran past midnight. In parts, as half a year of it is too much to send at once.
+ */
+export function* toCsv(rows: PricedRow[], q: UsageQuery, names: ReportNames): Job<string[]> {
+  const parts: string[] = [];
+  let lines = [CSV_COLUMNS.join(",")];
+  const sorted = (yield* filterRows(rows, q)).sort(
+    (a, b) => order(a.ts, b.ts) || order(a.day, b.day),
+  );
+  yield* each(sorted, (r) => {
+    if (lines.length === CSV_PART) {
+      parts.push(`${lines.join("\r\n")}\r\n`);
+      lines = [];
+    }
     lines.push(
       [
         r.ts,
@@ -224,6 +243,6 @@ export function toCsv(rows: PricedRow[], q: UsageQuery, names: ReportNames): str
         .map((v) => csvCell(hardenCsvCell(v)))
         .join(","),
     );
-  }
-  return `${lines.join("\r\n")}\r\n`;
+  });
+  return [...parts, `${lines.join("\r\n")}\r\n`];
 }

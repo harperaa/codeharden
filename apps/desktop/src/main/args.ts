@@ -35,7 +35,8 @@ export function parseLaunchArgs(
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     const [flag, inline] = arg.startsWith("--") ? splitFlag(arg) : [arg, undefined];
-    const value = () => inline ?? argv[++i];
+    // A second instance's argv has all its switches first, so what follows one can be another.
+    const value = () => inline ?? (argv[i + 1]?.startsWith("--") ? undefined : argv[++i]);
     if (flag === "--home") explicitHome = value() ?? null;
     else if (flag === "--port") {
       const n = Number(value());

@@ -5,7 +5,8 @@
   "description": "Provider adapters (Claude, Codex, Fake, ...) behind one normalized interface.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./processes": "./src/processes/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -8,11 +8,11 @@ import { useResolvedTheme } from "@/stores/theme";
 
 const themes = {
   dark: {
-    background: "#14161b",
+    background: "#17191f",
     foreground: "#d9dce3",
-    cursor: "#f2b34b",
-    selectionBackground: "#f2b34b40",
-    black: "#1c1f26",
+    cursor: "#f59e0b",
+    selectionBackground: "#f59e0b40",
+    black: "#23262c",
     green: "#7fd19b",
     cyan: "#7cc7e8",
     yellow: "#f2c66d",

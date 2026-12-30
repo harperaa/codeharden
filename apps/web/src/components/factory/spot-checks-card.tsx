@@ -49,34 +49,34 @@ export function SpotChecksCard({
     <details
       ref={ref}
       id={SPOT_CHECKS_ANCHOR}
-      className="group scroll-mt-3 rounded-lg border border-border bg-surface text-2xs"
+      className="group scroll-mt-3 border-b border-border/70 text-xs"
       data-testid="factory-spot-checks"
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 font-medium text-muted-foreground">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-2 text-[13.5px] font-medium transition-colors hover:bg-accent/50 [&>svg]:text-muted-foreground">
         <Eye className="size-3.5" aria-hidden />
         Spot-checks
-        <span className="min-w-0 truncate font-normal text-muted-foreground/80">
-          · {spotCheckShareText(spotChecks.percent)}
+        <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">
+          {spotCheckShareText(spotChecks.percent)}
         </span>
         <span
           className={cn(
-            "ml-auto shrink-0 rounded-full px-1.5 tabular-nums",
-            outstanding > 0 && "bg-status-waiting/12 text-status-waiting",
+            "ml-auto shrink-0 text-xs font-normal text-muted-foreground tabular-nums",
+            outstanding > 0 && "font-medium text-status-waiting",
           )}
           title="Merges waiting for a look"
         >
           {outstanding} to check
         </span>
       </summary>
-      <div className="space-y-2 border-t border-border p-2">
-        <p className="px-1 text-3xs text-muted-foreground" data-testid="spot-check-share">
+      <div className="space-y-2 px-2 pt-1 pb-4">
+        <p className="px-1 text-xs text-muted-foreground" data-testid="spot-check-share">
           {spotCheckProblemText(spotChecks)}. Read the change in the PR view, then record what you
           found; nothing in the factory waits on it.
         </p>
         {pending.length === 0 ? (
-          <p className="py-2 text-center text-3xs text-muted-foreground/70">
+          <p className="py-2 text-center text-xs text-muted-foreground">
             Nothing to spot-check right now.
           </p>
         ) : (
@@ -85,7 +85,7 @@ export function SpotChecksCard({
               <PendingRow key={e.itemId} projectId={projectId} entry={e} />
             ))}
             {outstanding > pending.length && (
-              <li className="px-2 text-3xs text-muted-foreground">
+              <li className="px-2 text-xs text-muted-foreground">
                 and {outstanding - pending.length} older merge
                 {outstanding - pending.length === 1 ? "" : "s"}
               </li>
@@ -94,7 +94,7 @@ export function SpotChecksCard({
         )}
         {recent.length > 0 && (
           <div>
-            <p className="px-1 pt-1 pb-0.5 text-3xs font-medium text-muted-foreground">
+            <p className="px-1 pt-1 pb-0.5 text-xs font-medium text-muted-foreground">
               Checked lately
             </p>
             <ul className="space-y-0.5">
@@ -114,7 +114,7 @@ function ItemTitle({ projectId, entry }: { projectId: string; entry: SpotCheckEn
     <Link
       to="/projects/$projectId/factory/$itemId"
       params={{ projectId, itemId: entry.itemId }}
-      className="truncate text-[12.5px] font-medium text-foreground/90 hover:underline"
+      className="truncate text-[13px] font-medium text-foreground/90 hover:underline"
     >
       {entry.title}
     </Link>
@@ -124,24 +124,21 @@ function ItemTitle({ projectId, entry }: { projectId: string; entry: SpotCheckEn
 function PendingRow({ projectId, entry }: { projectId: string; entry: SpotCheckEntry }) {
   const reason = SPOT_CHECK_REASON[entry.check.reason];
   return (
-    <li
-      className="space-y-1 rounded-md border border-border/60 bg-card px-2 py-1.5"
-      data-testid="spot-check-pending"
-    >
+    <li className="space-y-1 rounded-lg bg-card px-3 py-2.5" data-testid="spot-check-pending">
       <div className="flex min-w-0 items-center gap-2">
         <ItemTitle projectId={projectId} entry={entry} />
         <span
-          className="shrink-0 rounded-full bg-muted px-1.5 text-3xs text-muted-foreground"
+          className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground"
           title={reason.title}
         >
           {reason.label}
         </span>
-        <span className="ml-auto shrink-0 text-3xs text-muted-foreground">
+        <span className="ml-auto shrink-0 text-xs text-muted-foreground">
           {entry.pr && `#${entry.pr.number} · `}merged{" "}
           {ago(entry.mergedAt ?? entry.check.sampledAt)}
         </span>
       </div>
-      <p className="line-clamp-2 text-3xs text-muted-foreground" title={entry.verdict?.summary}>
+      <p className="line-clamp-2 text-xs text-muted-foreground" title={entry.verdict?.summary}>
         {entry.verdict ? (
           <>
             <span className="font-medium text-foreground/80">
@@ -184,13 +181,13 @@ function CheckedRow({ projectId, entry }: { projectId: string; entry: SpotCheckE
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
           <ItemTitle projectId={projectId} entry={entry} />
-          <span className="shrink-0 text-3xs text-muted-foreground">
+          <span className="shrink-0 text-xs text-muted-foreground">
             {problem ? "found a problem" : "looks good"}
             {check.checkedAt && ` · ${ago(check.checkedAt)}`}
           </span>
         </span>
         {check.note && (
-          <span className="block truncate text-3xs text-muted-foreground" title={check.note}>
+          <span className="block truncate text-xs text-muted-foreground" title={check.note}>
             {check.note}
           </span>
         )}
@@ -199,7 +196,7 @@ function CheckedRow({ projectId, entry }: { projectId: string; entry: SpotCheckE
         (check.issue ? (
           <button
             type="button"
-            className="shrink-0 text-3xs text-muted-foreground hover:text-foreground hover:underline"
+            className="shrink-0 text-xs text-muted-foreground hover:text-foreground hover:underline"
             onClick={() => check.issue && platform.openExternal(check.issue.url)}
           >
             #{check.issue.number}

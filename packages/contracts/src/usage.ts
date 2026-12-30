@@ -56,16 +56,28 @@ export const UsageEntry = z.object({
 });
 export type UsageEntry = z.infer<typeof UsageEntry>;
 
-/** Price of a model in USD per million tokens. */
-export const ModelPrice = z.object({
-  provider: ProviderId,
-  /** Model id or alias; matched exactly, then as a prefix (`claude-sonnet-4-5` matches dated ids). */
-  model: z.string().min(1),
-  label: z.string().optional(),
+/** USD per million tokens, by billed category. */
+const TokenRates = z.object({
   inputPerMTok: z.number().nonnegative(),
   outputPerMTok: z.number().nonnegative(),
   cacheReadPerMTok: z.number().nonnegative(),
   cacheWritePerMTok: z.number().nonnegative(),
+  /** Rate of cache writes kept for an hour, where it differs; absent: `cacheWritePerMTok`. */
+  cacheWrite1hPerMTok: z.number().nonnegative().optional(),
+});
+
+/** Price of a model in USD per million tokens. */
+export const ModelPrice = z.object({
+  provider: ProviderId,
+  /**
+   * Model id or alias; matched exactly, then as a prefix: `claude-sonnet-4-5` matches its dated
+   * ids (`claude-sonnet-4-5-20250929`), never another version (`claude-opus-5` isn't Opus 5.7).
+   */
+  model: z.string().min(1),
+  label: z.string().optional(),
+  ...TokenRates.shape,
+  /** Rates of calls with a large prompt (`LARGE_PROMPT_TOKENS`), for models that charge more. */
+  largePrompt: TokenRates.optional(),
   /** Date the list price was checked (YYYY-MM-DD). */
   asOf: z.iso.date(),
   /** Where the price came from. */
@@ -125,7 +137,7 @@ export const UsageTotals = z.object({
   costUsd: z.number().nonnegative(),
   /** Part of `costUsd` that is estimated rather than reported. */
   estimatedCostUsd: z.number().nonnegative(),
-  /** Turns whose model has no price and no reported cost. */
+  /** Turns with tokens that have no price and no reported cost, if only for one of its models. */
   unpricedTurns: z.int().nonnegative(),
   turns: z.int().nonnegative(),
   sessions: z.int().nonnegative(),
@@ -214,6 +226,8 @@ export const TurnUsage = z.object({
   turnId: Id,
   costUsd: z.number().nonnegative(),
   costSource: CostSource,
+  /** Some of the turn's tokens have no price and no reported cost: `costUsd` leaves them out. */
+  unpriced: z.boolean().optional(),
 });
 export type TurnUsage = z.infer<typeof TurnUsage>;
 

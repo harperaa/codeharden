@@ -65,6 +65,13 @@ export interface ComputeLedgerDeps {
   now: () => number;
 }
 
+/** Which compute to count: `sessionIds` picks the sessions from those that ran in a sandbox. */
+export interface ComputeSpendFilter {
+  fromDay: string;
+  projectId?: string | null;
+  sessionIds?: (sessionIds: string[]) => ReadonlySet<string>;
+}
+
 const HOUR = 3_600_000;
 
 export { daySpans };
@@ -277,18 +284,14 @@ export class ComputeLedger {
   }
 
   /** What compute cost since `fromDay` (inclusive), for budgets and factory limits. */
-  spendSince(filter: {
-    fromDay: string;
-    projectId?: string | null;
-    sessionIds?: ReadonlySet<string>;
-  }): number {
-    const rows = this.deps.db.rows({ fromDay: filter.fromDay });
+  spendSince(filter: ComputeSpendFilter): number {
+    const rows = this.deps.db
+      .rows({ fromDay: filter.fromDay })
+      .filter((r) => !filter.projectId || r.projectId === filter.projectId);
+    const ran = new Set(rows.flatMap((r) => (r.sessionId === null ? [] : [r.sessionId])));
+    const counted = filter.sessionIds?.([...ran]);
     const total = rows
-      .filter(
-        (r) =>
-          (!filter.projectId || r.projectId === filter.projectId) &&
-          (!filter.sessionIds || (r.sessionId !== null && filter.sessionIds.has(r.sessionId))),
-      )
+      .filter((r) => !counted || (r.sessionId !== null && counted.has(r.sessionId)))
       .reduce((a, r) => a + r.costUsd, 0);
     return round6(total);
   }
@@ -328,10 +331,7 @@ export function registerComputeLedger(db: object, ledger: ComputeLedger): void {
  * be read adds nothing here; while it can't, no new paid sandbox starts (`spend.ts`), so no
  * spending goes uncounted for long, and the Sandboxes page and the Usage page say so.
  */
-export function hardenComputeUsd(
-  db: object,
-  filter: { fromDay: string; projectId?: string | null; sessionIds?: ReadonlySet<string> },
-): number {
+export function hardenComputeUsd(db: object, filter: ComputeSpendFilter): number {
   const ledger = LEDGERS.get(db);
   if (!ledger) return 0;
   try {

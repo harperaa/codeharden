@@ -251,6 +251,12 @@ export interface CodedenDesktopApi {
   setBadge(count: number): void;
   /** Called with a UI route (e.g. `/sessions/<id>`) when a `codeden://` link is opened. */
   onNavigate(listener: (path: string) => void): () => void;
+  /**
+   * Whether the window can be seen: told once right away, then whenever it is hidden to the tray,
+   * minimised or brought back. The page runs unthrottled, so its own `document.hidden` stays
+   * false. Absent from older apps.
+   */
+  onWindowShown?(listener: (shown: boolean) => void): () => void;
   /** Native browser views (§17 Phase 2); absent from older apps. */
   browser?: CodedenDesktopBrowserApi;
 }
@@ -323,7 +329,10 @@ export interface CodedenDesktopBrowserApi {
   show(sessionId: string, bounds: NativeBrowserBounds): void;
   /** Hide the session's views: the panel is hidden, or a menu or dialog covers it. */
   hide(sessionId: string): void;
-  /** A PNG data URL of the session's active view, for a placeholder while it is hidden. */
+  /**
+   * An image data URL of the session's active view (JPEG today: read the type from the URL), for
+   * a placeholder while the view is hidden and for screenshots; null when it can't be captured.
+   */
   capture(sessionId: string): Promise<string | null>;
   /** Open DevTools for the session's active view. */
   inspect(sessionId: string): void;

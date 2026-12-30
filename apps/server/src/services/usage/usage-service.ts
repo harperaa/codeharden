@@ -1,21 +1,22 @@
 import {
   type BillingMode,
-  type BudgetStatus,
   type BudgetsResponse,
+  type GitHubPrRef,
   type InboxItem,
   type ProjectSpend,
   type RateLimitsResponse,
   type RateLimitWindow,
   type SessionUsage,
+  type UsageBudget,
   type UsageQuery,
   type UsageReport,
   UsageSettings,
   type UsageSettingsInit,
   type UsageSettingsResponse,
 } from "@codeden/contracts";
-import { and, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, lt, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
-import { automations, githubPrs, inboxItems, projects, sessions } from "../../db/schema";
+import { automations, githubPrs, projects, sessions } from "../../db/schema";
 import { rateLimitWindows, usageLedger } from "../../db/schema-usage";
 import type { EventStore } from "../../events/store";
 import { hardenComputeUsd } from "../../harden/sandboxes/compute";
@@ -26,23 +27,21 @@ import { FILE_RESET_NOTICES, reportFileReset } from "../file-reset-notice";
 import {
   addDays,
   dayKey,
+  dayOf,
+  dayStart,
   type LedgerRow,
   type PricedRow,
-  priceRows,
+  priceRow,
   totalsOf,
-  utcWindow,
 } from "./aggregate";
-import {
-  type AlertSpec,
-  budgetAlerts,
-  budgetStatus,
-  periodStart,
-  rateLimitAlerts,
-  toWindow,
-} from "./alerts";
+import { periodStart, toWindow } from "./alerts";
 import { backfillUsageLedger } from "./backfill";
+import { BudgetWatch } from "./budget-watch";
+import { DayShares } from "./day-shares";
+import { DayTotals } from "./day-totals";
 import { BUNDLED_PRICES } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
+import { atOnce, each, inSlices, type Job } from "./slices";
 import { subagentCosts } from "./subagents";
 
 export interface UsageServiceOptions {
@@ -60,24 +59,41 @@ export interface UsageServiceOptions {
 
 /** Usage and cost reports, budgets and rate-limit alerts (§12.6), over the usage ledger. */
 export class UsageService {
-  private alertTimer: ReturnType<typeof setTimeout> | undefined;
-  private unsubscribe: (() => void) | undefined;
+  private readonly shares: DayShares;
+  private readonly totals = new DayTotals((day) => this.rows(day, day));
+  private readonly watch: BudgetWatch;
   private cachedSettings: UsageSettings | undefined;
+  /** The day it last was. */
+  private latestDay = "";
 
-  constructor(private readonly opts: UsageServiceOptions) {}
+  constructor(private readonly opts: UsageServiceOptions) {
+    this.shares = new DayShares(opts.db);
+    this.watch = new BudgetWatch({
+      db: opts.db,
+      store: opts.store,
+      settings: () => this.settings(),
+      settingsFile: opts.settingsFile,
+      totals: this.totals,
+      timezone: () => this.timezone(),
+      today: () => this.today(),
+      now: () => this.now(),
+      windows: () => this.rateLimitWindows(),
+      compute: (start, day, b) =>
+        this.computeSince(start, b) - this.computeSince(addDays(day, 1), b),
+      ...(opts.alertDelayMs !== undefined ? { delayMs: opts.alertDelayMs } : {}),
+      ...(opts.log ? { log: opts.log } : {}),
+    });
+  }
 
   /** Backfill turns from before the ledger, then watch usage for budgets and limits. */
   start(): void {
     const added = backfillUsageLedger(this.opts.db);
     if (added > 0) this.opts.log?.(`usage: backfilled ${added} turns into the ledger`);
-    this.unsubscribe = this.opts.store.subscribe((batch) => {
-      if (batch.some((e) => e.type === "agent.usage.updated")) this.scheduleAlerts();
-    });
+    this.watch.start();
   }
 
   stop(): void {
-    this.unsubscribe?.();
-    if (this.alertTimer) clearTimeout(this.alertTimer);
+    this.watch.stop();
   }
 
   // ---------------------------------------------------------------- settings
@@ -105,7 +121,8 @@ export class UsageService {
     this.settings(); // Load first: a broken file on disk is kept as a copy before this write.
     writeJsonFile(this.opts.settingsFile, parsed.data);
     this.cachedSettings = parsed.data;
-    this.scheduleAlerts();
+    this.forgetDays();
+    this.watch.settingsChanged();
     return this.settingsResponse();
   }
 
@@ -114,7 +131,16 @@ export class UsageService {
   }
 
   today(): string {
-    return dayKey(this.now(), this.timezone());
+    const today = dayKey(this.now(), this.timezone());
+    // The clock was set back over midnight: a day read as over goes on.
+    if (today < this.latestDay) this.forgetDays();
+    this.latestDay = today;
+    return today;
+  }
+
+  private forgetDays(): void {
+    this.totals.clear();
+    this.shares.clear();
   }
 
   // ---------------------------------------------------------------- reports
@@ -122,23 +148,22 @@ export class UsageService {
   async report(q: UsageQuery): Promise<UsageReport> {
     if (q.from > q.to) throw badRequest("`from` must not be after `to`");
     const length = Math.round((Date.parse(q.to) - Date.parse(q.from)) / 86_400_000) + 1;
-    const rows = this.rows(addDays(q.from, -length), q.to);
-    return buildReport(rows, q, this.timezone(), this.names(rows), await this.billing());
+    const timezone = this.timezone();
+    const billing = await this.billing();
+    const rows = await inSlices(this.read(addDays(q.from, -length), q.to));
+    const names = await inSlices(this.names(rows));
+    return inSlices(buildReport(rows, q, timezone, names, billing));
   }
 
-  csv(q: UsageQuery): string {
-    const rows = this.rows(q.from, q.to);
-    return toCsv(rows, q, this.names(rows));
+  /** The CSV export, in parts. */
+  async csv(q: UsageQuery): Promise<string[]> {
+    const rows = await inSlices(this.read(q.from, q.to));
+    return inSlices(toCsv(rows, q, await inSlices(this.names(rows))));
   }
 
   async sessionUsage(sessionId: string): Promise<SessionUsage> {
-    const raw = this.opts.db
-      .select()
-      .from(usageLedger)
-      .where(eq(usageLedger.sessionId, sessionId))
-      .all();
     const prices = this.settings().prices;
-    const rows = priceRows(raw.map(toLedgerRow), prices, this.timezone());
+    const rows = this.turns(eq(usageLedger.sessionId, sessionId));
     rows.sort((a, b) => a.ts.localeCompare(b.ts));
     const session = this.opts.db
       .select({ provider: sessions.provider, model: sessions.model })
@@ -160,6 +185,7 @@ export class UsageService {
         reasoningTokens: r.reasoningTokens,
         costUsd: r.costUsd,
         costSource: r.costSource,
+        ...(r.unpriced ? { unpriced: true } : {}),
       })),
       // Display only: what each subagent cost, for its card (§7.3); never part of the totals.
       subagents: session ? subagentCosts(this.opts.db, sessionId, session, prices) : [],
@@ -171,25 +197,26 @@ export class UsageService {
     const first = addDays(today, -13);
     const monthStart = periodStart("monthly", today);
     const from = [monthStart, first].sort()[0] ?? first;
-    const rows = this.rows(from, today).filter((r) => r.projectId === projectId);
-    const sumWhere = (pred: (r: PricedRow) => boolean) =>
-      round(rows.filter(pred).reduce((a, r) => a + r.costUsd, 0));
-    const daily = Array.from({ length: 14 }, (_, i) => addDays(first, i)).map((d) =>
-      sumWhere((r) => r.day === d),
-    );
+    const rows = await inSlices(this.read(from, today, projectId));
+    const byDay = new Map<string, number>();
     const byModel = new Map<string, number>();
-    for (const r of rows) byModel.set(r.model, (byModel.get(r.model) ?? 0) + r.costUsd);
+    for (const r of rows) {
+      byDay.set(r.day, (byDay.get(r.day) ?? 0) + r.costUsd);
+      byModel.set(r.model, (byModel.get(r.model) ?? 0) + r.costUsd);
+    }
+    const since = (day: string) =>
+      round([...byDay].reduce((sum, [d, usd]) => (d >= day ? sum + usd : sum), 0));
     const topModel = [...byModel.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
     const billing = await this.billing();
     return {
       projectId,
-      todayUsd: sumWhere((r) => r.day === today),
-      last7Usd: sumWhere((r) => r.day >= addDays(today, -6)),
-      monthUsd: sumWhere((r) => r.day >= monthStart),
+      todayUsd: since(today),
+      last7Usd: since(addDays(today, -6)),
+      monthUsd: since(monthStart),
       estimated: rows.some((r) => r.costSource !== "reported"),
-      dailyUsd: daily,
+      dailyUsd: Array.from({ length: 14 }, (_, i) => round(byDay.get(addDays(first, i)) ?? 0)),
       topModel,
-      budgets: this.budgetStatuses().filter((b) => b.budget.projectId === projectId),
+      budgets: (await this.watch.loadStatuses()).filter((b) => b.budget.projectId === projectId),
       billing: Object.fromEntries(
         [...new Set(rows.map((r) => r.provider))].map((p) => [p, billing[p] ?? "unknown"]),
       ),
@@ -198,20 +225,19 @@ export class UsageService {
 
   /**
    * Spend (USD) and tokens since a local day, for a project or everything, optionally only of
-   * some sessions (factory limits).
+   * some sessions (factory limits): `which` picks them from those that spent something, so the
+   * read follows the day and not every session there ever was.
    */
   spendSince(
     day: string,
     projectId?: string,
-    sessionIds?: ReadonlySet<string>,
+    which?: (sessionIds: string[]) => ReadonlySet<string>,
   ): { usd: number; tokens: number } {
-    const rows = this.rows(day, this.today()).filter(
-      (r) =>
-        r.day >= day &&
-        (!projectId || r.projectId === projectId) &&
-        (!sessionIds || sessionIds.has(r.sessionId)),
-    );
-    const t = totalsOf(rows);
+    const rows = this.rows(day, this.today(), projectId);
+    const counted = which?.([...new Set(rows.map((r) => r.sessionId))]);
+    const t = totalsOf(counted ? rows.filter((r) => counted.has(r.sessionId)) : rows);
+    // CodeHarden: a session can have cost compute before it reported any tokens.
+    const sessionIds = which;
     return {
       usd: t.costUsd + hardenComputeUsd(this.opts.db, { fromDay: day, projectId, sessionIds }),
       tokens: t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens,
@@ -224,18 +250,12 @@ export class UsageService {
    */
   turnsOf(sessionIds: ReadonlySet<string>): PricedRow[] {
     const ids = [...sessionIds];
-    const raw: Array<typeof usageLedger.$inferSelect> = [];
+    const rows: PricedRow[] = [];
     for (let i = 0; i < ids.length; i += SESSION_CHUNK) {
       const chunk = ids.slice(i, i + SESSION_CHUNK);
-      raw.push(
-        ...this.opts.db
-          .select()
-          .from(usageLedger)
-          .where(inArray(usageLedger.sessionId, chunk))
-          .all(),
-      );
+      rows.push(...this.turns(inArray(usageLedger.sessionId, chunk)));
     }
-    return priceRows(raw.map(toLedgerRow), this.settings().prices, this.timezone());
+    return rows;
   }
 
   /** How each provider is paid for (login detection), for "API-equivalent" figures. */
@@ -262,115 +282,109 @@ export class UsageService {
     };
   }
 
-  budgets(): BudgetsResponse {
-    return { budgets: this.budgetStatuses() };
+  async budgets(): Promise<BudgetsResponse> {
+    return { budgets: await this.watch.loadStatuses() };
   }
 
   /** Raise inbox items for budgets and rate-limit windows that crossed their thresholds. */
-  async checkAlerts(): Promise<InboxItem[]> {
-    const names = new Map(
-      this.opts.db
-        .select({ id: projects.id, name: projects.name })
-        .from(projects)
-        .all()
-        .map((p) => [p.id, p.name]),
-    );
-    const specs = [
-      ...budgetAlerts(this.budgetStatuses(), (id) => names.get(id) ?? "Project"),
-      ...rateLimitAlerts((await this.limits()).windows, this.settings().rateLimitWarnPercent),
-    ];
-    return this.raise(specs);
+  checkAlerts(): Promise<InboxItem[]> {
+    return this.watch.check();
   }
 
   // ---------------------------------------------------------------- internals
 
-  private budgetStatuses(): BudgetStatus[] {
-    const today = this.today();
-    const budgets = this.settings().budgets;
-    if (budgets.length === 0) return [];
-    const rows = this.rows(periodStart("monthly", today), today);
-    return budgets.map((b) => {
-      const start = periodStart(b.period, today);
-      const spent =
-        rows
-          .filter((r) => r.day >= start && (!b.projectId || r.projectId === b.projectId))
-          .reduce((a, r) => a + r.costUsd, 0) +
-        hardenComputeUsd(this.opts.db, { fromDay: start, projectId: b.projectId });
-      return budgetStatus(b, spent, start);
-    });
+  /** What sandboxes cost a budget since `start` (CodeHarden). */
+  private computeSince(start: string, b: UsageBudget): number {
+    return hardenComputeUsd(this.opts.db, { fromDay: start, projectId: b.projectId });
   }
 
-  private raise(specs: AlertSpec[]): InboxItem[] {
-    if (specs.length === 0) return [];
-    const existing = new Set(
-      this.opts.db
-        .select({ id: inboxItems.id })
-        .from(inboxItems)
-        .where(
-          inArray(
-            inboxItems.id,
-            specs.map((s) => s.id),
-          ),
-        )
-        .all()
-        .map((r) => r.id),
-    );
-    const now = new Date(this.now()).toISOString();
-    const items: InboxItem[] = specs
-      .filter((s) => !existing.has(s.id))
-      .map((s) => ({
-        id: s.id,
-        kind: "message",
-        status: "open",
-        priority: s.priority,
-        // A budget alert: the user decides whether to keep spending.
-        notify: "needs_you",
-        title: s.title,
-        body: s.body,
-        projectId: s.projectId,
-        sessionId: null,
-        threadId: null,
-        itemId: null,
-        requestId: null,
-        issue: null,
-        pr: null,
-        automationRunId: null,
-        createdAt: now,
-        updatedAt: now,
-        resolvedAt: null,
-        resolution: null,
-      }));
-    if (items.length > 0) {
-      this.opts.store.append(
-        items.map((item) => ({ type: "inbox.created", sessionId: null, payload: { item } })),
-      );
+  /** `read` at once, for a day or so. */
+  private rows(from: string, to: string, projectId?: string): PricedRow[] {
+    return atOnce(this.read(from, to, projectId));
+  }
+
+  /**
+   * What was used on the local days `from` to `to`, by one project or all: a row per turn, or a
+   * row per day for a turn that ran past midnight (`DayShares`).
+   *
+   * The ledger is read in pages, in the order of the turns' last reports. A turn that reports
+   * meanwhile moves to the end of that order: it may be read twice, and then counts as it was
+   * read last.
+   */
+  private *read(from: string, to: string, projectId?: string): Job<PricedRow[]> {
+    const timezone = this.timezone();
+    const { prices } = this.settings();
+    const began = new Date(this.now()).toISOString();
+    const start = dayStart(from, timezone).toISOString();
+    const end = dayStart(addDays(to, 1), timezone).toISOString();
+    const out: PricedRow[] = [];
+    /** The ledger row each of them came from, and where the last reading of a row begins. */
+    const origin: number[] = [];
+    const latest = new Map<number, number>();
+    for (const page of this.pages(start, end, projectId)) {
+      yield;
+      for (const { updatedAt, rowid, ...row } of page) {
+        if (updatedAt >= began) latest.set(rowid, out.length);
+        if (dayOf(row.ts, timezone) === dayOf(updatedAt, timezone)) {
+          out.push(priceRow(row, prices, timezone));
+          origin.push(rowid);
+          continue;
+        }
+        for (const share of this.shares.split(row, updatedAt, prices, timezone)) {
+          if (share.day < from || share.day > to) continue;
+          out.push(share);
+          origin.push(rowid);
+        }
+        yield;
+      }
     }
-    return items;
+    if (latest.size === 0) return out;
+    return out.filter((_, i) => i >= (latest.get(origin[i] as number) ?? 0));
   }
 
-  private scheduleAlerts(): void {
-    if (this.alertTimer) return;
-    this.alertTimer = setTimeout(() => {
-      this.alertTimer = undefined;
-      this.checkAlerts().catch((error: unknown) =>
-        this.opts.log?.(`usage: alert check failed: ${String(error)}`),
-      );
-    }, this.opts.alertDelayMs ?? 1500);
-    this.alertTimer.unref?.();
+  /** The turns that began before `end` and last reported at `start` or later, in that order. */
+  private *pages(start: string, end: string, projectId?: string): Generator<Page> {
+    const { updatedAt, ts } = usageLedger;
+    const rowid = sql<number>`${usageLedger}.rowid`;
+    let after = { updatedAt: start, ts: "", rowid: 0 };
+    for (let from = Date.parse(start); ; from += WINDOW_MS) {
+      const isLast = from + WINDOW_MS > this.now();
+      const until = new Date(from + WINDOW_MS).toISOString();
+      for (;;) {
+        const page = this.opts.db
+          .select({ ...LEDGER_COLUMNS, rowid })
+          .from(usageLedger)
+          .where(
+            and(
+              sql`(${updatedAt}, ${ts}, ${rowid}) > (${after.updatedAt}, ${after.ts}, ${after.rowid})`,
+              isLast ? undefined : lt(updatedAt, until),
+              // The `+` keeps SQLite on the index by last report: the others hold every earlier
+              // turn too.
+              sql`+${ts} < ${end}`,
+              projectId ? sql`+${usageLedger.projectId} = ${projectId}` : undefined,
+            ),
+          )
+          .orderBy(updatedAt, ts, rowid)
+          .limit(PAGE)
+          .all();
+        after = page.at(-1) ?? after;
+        yield page;
+        if (page.length < PAGE) break;
+      }
+      if (isLast) return;
+    }
   }
 
-  /** Priced ledger rows whose local day may fall between `from` and `to`. */
-  private rows(from: string, to: string): PricedRow[] {
-    const { start, end } = utcWindow(from, to);
-    const raw = this.opts.db
-      .select()
-      .from(usageLedger)
-      .where(and(gte(usageLedger.ts, start), lt(usageLedger.ts, end)))
-      .all();
-    return priceRows(raw.map(toLedgerRow), this.settings().prices, this.timezone());
+  /** Whole turns with their cost, however many days they took. */
+  private turns(where: SQL | undefined): PricedRow[] {
+    const { prices } = this.settings();
+    const timezone = this.timezone();
+    const rows = this.opts.db.select(LEDGER_COLUMNS).from(usageLedger).where(where).all();
+    return rows.map(({ updatedAt: _, ...row }) => priceRow(row, prices, timezone));
   }
 
-  private names(rows: PricedRow[]): ReportNames {
+  /** What a report calls the projects, automations and sessions of its rows. */
+  private *names(rows: PricedRow[]): Job<ReportNames> {
     const db = this.opts.db;
     const projectNames = new Map(
       db
@@ -386,35 +400,39 @@ export class UsageService {
         .all()
         .map((a) => [a.id, a.name]),
     );
-    const ids = [...new Set(rows.map((r) => r.sessionId))];
-    const sessionRows = ids.length
-      ? db.select().from(sessions).where(inArray(sessions.id, ids)).all()
-      : [];
-    const info = new Map(
-      sessionRows.map((s) => [s.id, { title: s.title ?? s.purpose, pr: s.pr ?? null }]),
-    );
-    const merged = new Set(sessionRows.filter((s) => s.pr?.state === "merged").map((s) => s.id));
-    // PR state synced from GitHub wins when the session row has not caught up yet.
-    const syncedMerged = ids.length
-      ? db
-          .select({
-            sessionId: githubPrs.sessionId,
-            number: githubPrs.number,
-            url: githubPrs.url,
-            title: githubPrs.title,
-          })
-          .from(githubPrs)
-          .where(and(inArray(githubPrs.sessionId, ids), eq(githubPrs.state, "merged")))
-          .all()
-      : [];
-    for (const r of syncedMerged) {
-      if (!r.sessionId) continue;
-      merged.add(r.sessionId);
-      const known = info.get(r.sessionId);
-      // Count the PR by its number even when the session never recorded it.
-      if (known && !known.pr) {
-        known.pr = { number: r.number, url: r.url, state: "merged", title: r.title };
+    const seen = new Set<string>();
+    yield* each(rows, (r) => seen.add(r.sessionId));
+    const ids = [...seen];
+    const info = new Map<string, { title: string; pr: GitHubPrRef | null }>();
+    const merged = new Set<string>();
+    for (let i = 0; i < ids.length; i += SESSION_CHUNK) {
+      const chunk = ids.slice(i, i + SESSION_CHUNK);
+      const { id, title, purpose, pr } = sessions;
+      for (const s of db
+        .select({ id, title, purpose, pr })
+        .from(sessions)
+        .where(inArray(id, chunk))
+        .all()) {
+        info.set(s.id, { title: s.title ?? s.purpose, pr: s.pr ?? null });
+        if (s.pr?.state === "merged") merged.add(s.id);
       }
+      yield;
+      // PR state synced from GitHub wins when the session row has not caught up yet.
+      const { sessionId, number, url, title: prTitle } = githubPrs;
+      for (const r of db
+        .select({ sessionId, number, url, title: prTitle })
+        .from(githubPrs)
+        .where(and(inArray(sessionId, chunk), eq(githubPrs.state, "merged")))
+        .all()) {
+        if (!r.sessionId) continue;
+        merged.add(r.sessionId);
+        const known = info.get(r.sessionId);
+        // Count the PR by its number even when the session never recorded it.
+        if (known && !known.pr) {
+          known.pr = { number: r.number, url: r.url, state: "merged", title: r.title };
+        }
+      }
+      yield;
     }
     return {
       project: (id) => projectNames.get(id) ?? null,
@@ -437,29 +455,18 @@ export class UsageService {
   }
 }
 
-function toLedgerRow(r: typeof usageLedger.$inferSelect): LedgerRow {
-  return {
-    sessionId: r.sessionId,
-    turnId: r.turnId,
-    projectId: r.projectId,
-    provider: r.provider,
-    model: r.model,
-    role: r.role,
-    source: r.source,
-    automationId: r.automationId,
-    inputTokens: r.inputTokens,
-    outputTokens: r.outputTokens,
-    cacheReadTokens: r.cacheReadTokens,
-    cacheWriteTokens: r.cacheWriteTokens,
-    reasoningTokens: r.reasoningTokens,
-    reportedCostUsd: r.reportedCostUsd,
-    ts: r.ts,
-  };
-}
+const { threadId: _threadId, ...LEDGER_COLUMNS } = getTableColumns(usageLedger);
 
-/** Sessions per ledger query of `turnsOf`. */
+/** Ledger rows with when their turns last reported. */
+type Page = (LedgerRow & { updatedAt: string; rowid: number })[];
+
+/** Sessions per query. */
 const SESSION_CHUNK = 500;
+/** Ledger rows per query of a longer read, and the time their last reports span at most. */
+const PAGE = 500;
+const WINDOW_MS = 31 * 86_400_000;
 
+/** A day's share of a turn can be negative (`DayShares`), what a project spent can't. */
 function round(n: number): number {
-  return Math.round(n * 1e6) / 1e6;
+  return Math.max(0, Math.round(n * 1e6) / 1e6);
 }

@@ -45,6 +45,8 @@ export const factoryStatus = defineTool({
       pausedReason: s.pausedReason,
       // "Finish current work, then stop": the items still in flight before the loop stops.
       drain: s.drain,
+      // Stopped, except these sessions, which didn't stop; CodeDen keeps trying.
+      stillRunning: s.stillRunning,
       autoMerge: s.limits.autoMerge,
       trustedAuthors: s.limits.trustedAuthors,
       githubLogin: s.githubLogin,

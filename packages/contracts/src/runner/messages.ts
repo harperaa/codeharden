@@ -177,6 +177,29 @@ export const RunnerLock = z.object({
 });
 export type RunnerLock = z.infer<typeof RunnerLock>;
 
+/**
+ * `<home>/runner/agents.json`: the sessions whose agent has a process running, as the runner wrote
+ * them down whenever that changed. The next runner reads it to end the agents of one that hangs: from
+ * outside nobody can tell an agent from a terminal of the person's.
+ */
+export const RunnerAgents = z.array(
+  z.object({
+    cwd: z.string().min(1),
+    /** It has a worktree of its own, whose servers end with it. */
+    isInWorktree: z.boolean(),
+    processes: z.array(
+      z.object({
+        pid: z.int().positive(),
+        /** When the runner had started it (ms since the epoch): ids are used again. */
+        startedAt: z.number(),
+        /** For a launcher, the arguments it hands on to the agent behind it. */
+        behind: z.string().optional(),
+      }),
+    ),
+  }),
+);
+export type RunnerAgents = z.infer<typeof RunnerAgents>;
+
 /** `<home>/server.json`: the running server, used by the CLI (`open`, `stop`). */
 export const ServerLock = z.object({
   pid: z.int().positive(),

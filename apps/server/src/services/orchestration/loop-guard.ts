@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { MessageSender, Session, UserInput } from "@codeden/contracts";
+import { isDeepStrictEqual } from "node:util";
+import type { MessageSender, Session, UserInput, UserRequestRef } from "@codeden/contracts";
 import type { SessionRepo } from "../sessions/repo";
 import type { NoticeStore } from "./notices";
 import { type WakeResult, WakeScheduler, type WakeSchedulerOptions } from "./wake-scheduler";
@@ -18,27 +19,50 @@ export interface HeldMessage {
   until: number;
 }
 
+/** Where a role session's latest turn came from. */
+export interface TurnOrigin {
+  /** It carries the user's request: only then may it do what only the user can ask for. */
+  fromUser: boolean;
+  /**
+   * The user's message to the orchestrator that the orchestrator passed on, when CodeDen knows
+   * which (`UserInput.askedFor`). For showing whose idea work was; it grants nothing.
+   */
+  askedFor: UserRequestRef | null;
+}
+
+/** Not the user's: automatic turns, and turns whose input is still being delivered. */
+const NOT_THE_USERS: TurnOrigin = { fromUser: false, askedFor: null };
+
 /**
- * Where the guard keeps whether each role session's latest turn carries the user's request,
- * so a turn that outlives a server restart (the runner keeps it going) keeps its origin.
+ * Where the guard keeps the origin of each role session's latest turn, so a turn that outlives
+ * a server restart (the runner keeps it going) keeps it.
  */
 export interface TurnOrigins {
   /** The recorded origin; `undefined` when none was ever recorded. */
-  load(sessionId: string): boolean | undefined;
-  save(sessionId: string, fromUser: boolean): void;
+  load(sessionId: string): TurnOrigin | undefined;
+  save(sessionId: string, origin: TurnOrigin): void;
 }
 
 /**
- * Turn origins kept with each role session's start metadata (`turnFromUser`). A session
- * without start metadata records nothing; an origin never recorded counts as not the user's.
+ * Turn origins kept with each role session's start metadata (`turnFromUser`, `turnAskedFor`). A
+ * session without start metadata records nothing; an origin never recorded counts as not the
+ * user's.
  */
 export function turnOriginsIn(repo: Pick<SessionRepo, "find" | "setStartMeta">): TurnOrigins {
   return {
-    load: (sessionId) => repo.find(sessionId)?.startMeta?.turnFromUser,
-    save: (sessionId, fromUser) => {
+    load: (sessionId) => {
+      const meta = repo.find(sessionId)?.startMeta;
+      if (meta?.turnFromUser === undefined) return undefined;
+      return { fromUser: meta.turnFromUser, askedFor: meta.turnAskedFor ?? null };
+    },
+    save: (sessionId, origin) => {
       const stored = repo.find(sessionId)?.startMeta;
       if (!stored) return;
-      repo.setStartMeta(sessionId, (meta) => ({ ...(meta ?? stored), turnFromUser: fromUser }));
+      repo.setStartMeta(sessionId, (meta) => ({
+        ...(meta ?? stored),
+        turnFromUser: origin.fromUser,
+        turnAskedFor: origin.askedFor,
+      }));
     },
   };
 }
@@ -86,8 +110,8 @@ const pmKey = (projectId: string | null) => `pm:${projectId ?? ""}`;
 export class LoopGuard {
   /** The orchestrator's messages to each PM (`pm:<projectId>`) from turns it started itself. */
   readonly relays: WakeScheduler;
-  /** Whether each role session's latest turn carries the user's request (see `turnStarted`). */
-  private readonly userTurns = new Map<string, boolean>();
+  /** Where each role session's latest turn came from (see `beginTurn`). */
+  private readonly origins = new Map<string, TurnOrigin>();
 
   constructor(private readonly deps: LoopGuardDeps) {
     this.relays = new WakeScheduler((key) => this.deliverHeld(key.slice("pm:".length)), {
@@ -121,24 +145,33 @@ export class LoopGuard {
   beginTurn(
     session: Session,
     from: MessageSender,
-    input?: Pick<UserInput, "relayedForUser">,
+    input?: Pick<UserInput, "relayedForUser" | "askedFor">,
   ): TurnDelivery {
     if (session.role === "agent") return { accepted: () => {}, failed: () => {} };
     const previous = this.originOf(session.id);
-    const fromUser = from === "user" || (from === "orchestrator" && input?.relayedForUser === true);
-    this.record(session.id, false);
+    const relayed = from === "orchestrator" && input?.relayedForUser === true;
+    const origin: TurnOrigin = {
+      fromUser: from === "user" || relayed,
+      askedFor: relayed ? (input.askedFor ?? null) : null,
+    };
+    this.record(session.id, NOT_THE_USERS);
     return {
       accepted: () => {
-        this.record(session.id, fromUser);
+        this.record(session.id, origin);
         if (from !== "user") return;
         this.clear(session.role === "pm" ? pmKey(session.projectId) : "orchestrator");
       },
-      failed: (mayHaveStarted) => this.record(session.id, mayHaveStarted ? false : previous),
+      failed: (mayHaveStarted) =>
+        this.record(session.id, mayHaveStarted ? NOT_THE_USERS : previous),
     };
   }
 
   /** A role session's turn started with input from `from` (`beginTurn`, then accepted). */
-  turnStarted(session: Session, from: MessageSender, input?: Pick<UserInput, "relayedForUser">) {
+  turnStarted(
+    session: Session,
+    from: MessageSender,
+    input?: Pick<UserInput, "relayedForUser" | "askedFor">,
+  ) {
     this.beginTurn(session, from, input).accepted();
   }
 
@@ -150,7 +183,15 @@ export class LoopGuard {
    */
   humanLed(origin: MessageOrigin): boolean {
     if (origin.caller === "ui") return true;
-    return origin.sessionId !== null && this.originOf(origin.sessionId);
+    return origin.sessionId !== null && this.originOf(origin.sessionId).fromUser;
+  }
+
+  /**
+   * The user's message to the orchestrator that a PM's latest turn passes on; null when it
+   * passes on none, or none that is known for certain.
+   */
+  askedFor(sessionId: string): UserRequestRef | null {
+    return this.originOf(sessionId).askedFor;
   }
 
   /**
@@ -202,20 +243,20 @@ export class LoopGuard {
   }
 
   /** A role session's turn origin; a turn started before this server did has its saved one. */
-  private originOf(sessionId: string): boolean {
-    let fromUser = this.userTurns.get(sessionId);
-    if (fromUser === undefined) {
-      fromUser = this.deps.turnOrigins?.load(sessionId) === true;
-      this.userTurns.set(sessionId, fromUser);
+  private originOf(sessionId: string): TurnOrigin {
+    let origin = this.origins.get(sessionId);
+    if (!origin) {
+      origin = this.deps.turnOrigins?.load(sessionId) ?? NOT_THE_USERS;
+      this.origins.set(sessionId, origin);
     }
-    return fromUser;
+    return origin;
   }
 
   /** Save, then remember, a role session's turn origin (a failed save throws, unchanged). */
-  private record(sessionId: string, fromUser: boolean): void {
-    if (this.userTurns.get(sessionId) === fromUser) return;
-    this.deps.turnOrigins?.save(sessionId, fromUser);
-    this.userTurns.set(sessionId, fromUser);
+  private record(sessionId: string, origin: TurnOrigin): void {
+    if (isDeepStrictEqual(this.origins.get(sessionId), origin)) return;
+    this.deps.turnOrigins?.save(sessionId, origin);
+    this.origins.set(sessionId, origin);
   }
 
   private clear(key: string): void {

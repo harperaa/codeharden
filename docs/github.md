@@ -29,7 +29,7 @@ Sync produces events that the rest of CodeDen reacts to: `issue.opened`, `issue.
 
 - **Project → GitHub tab:** open issues and pull requests with their checks and review state.
 - **Session header badges:** the linked issue and PR.
-- **Right panel → Issue / PR tab** (**Alt+5**): the session's PR with live status, checks, reviews, mergeability, description and changed files. The same view opens when you click a pull request in the project's GitHub tab.
+- **Right panel → GitHub tab** (**Alt+5**): the session's PR with live status, checks, reviews, mergeability, description and changed files. The same view opens when you click a pull request in the project's GitHub tab.
 - **Inbox:** PRs ready for review.
 
 ### Reading a pull request's changes
@@ -43,13 +43,13 @@ Sync produces events that the rest of CodeDen reacts to: `issue.opened`, `issue.
 Every session records its issue, branch, PR and commits.
 
 - **Branches** are `codeden/<slug>-<id>` by default, on a fresh worktree under `~/.codeden/wt/`.
-- **Pull requests** are opened by the agent with `create_pull_request`. In a session you started, the agent opens one when you ask: type it, or click **Open PR** in the git bar or the **Issue / PR** tab. Sessions a PM, automation or the factory started open theirs when the work is done. `create_pull_request` refuses to run with uncommitted changes unless the agent passes a commit message, pushes the session branch, then creates the PR (or updates the open one for that branch). The body gets `Fixes #<issue>` when the session has an issue, plus a footer naming the CodeDen session.
+- **Pull requests** are opened by the agent with `create_pull_request`. In a session you started, the agent opens one when you ask: type it, or click **Open PR** in the git bar or the panel's **GitHub** tab. Sessions a PM, automation or the factory started open theirs when the work is done. `create_pull_request` refuses to run with uncommitted changes unless the agent passes a commit message, pushes the session branch, then creates the PR (or updates the open one for that branch). The body gets `Fixes #<issue>` when the session has an issue, plus a footer naming the CodeDen session.
 - **A PR belongs** to the session that opened it, or to the session whose branch is its head.
 - **Comments** CodeDen posts carry a hidden `<!-- codeden -->` marker (they're posted with your token). It's stripped again when comments are shown to agents or in the UI, and those comments never trigger automations.
 
 ## Reviewing and merging
 
-When a session's PR is open, out of draft and its checks have passed (or it has none), a **PR review** item appears in your inbox. Review it in the Issue / PR tab and use **Squash and merge** (squash is the default), or merge on GitHub. Merging or closing the PR resolves the inbox item.
+When a session's PR is open, out of draft and its checks have passed (or it has none), a **PR review** item appears in your inbox. Review it in the session's GitHub tab and use **Squash and merge** (squash is the default), or merge on GitHub. Merging or closing the PR resolves the inbox item.
 
 When a session's PR is merged, CodeDen:
 
@@ -96,7 +96,7 @@ A project's git checkout and GitHub remote (`origin`) are detected when you add 
 
 - **after every agent turn** in a local-only project, the moment an agent may have run `git init`, created a repository or pushed to one;
 - **when the server starts**, for every project;
-- **on demand**, with **Check again** on the GitHub tab's "Local-only project" screen, in a session's Issue / PR tab, and next to the "A GitHub project" requirement in the Autonomy dialog. It tells you what it found, such as "Connected to owner/repo" or "Still no GitHub remote on origin".
+- **on demand**, with **Check again** on the GitHub tab's "Local-only project" screen, in a session's GitHub tab, and next to the "A GitHub project" requirement in the Autonomy dialog. It tells you what it found, such as "Connected to owner/repo" or "Still no GitHub remote on origin".
 
 What a check changes:
 

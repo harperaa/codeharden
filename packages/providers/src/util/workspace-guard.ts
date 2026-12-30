@@ -143,18 +143,33 @@ export function workspaceRelative(realRoot: string, real: string): string {
  * or anything in the sessions' private MCP config folder (`CODEDEN_MCP_CONFIG_DIR`).
  */
 export function isCodedenCredentialFile(file: string, home: string): boolean {
-  const target = canonical(file);
-  if (isInsidePath(canonical(path.join(home, CODEDEN_MCP_CONFIG_DIR)), target)) return true;
+  return codedenCredentialCheck(home)(realish(path.resolve(file)));
+}
+
+/**
+ * `isCodedenCredentialFile` for many files: where the credentials really are is looked up once,
+ * then each file is compared by its text. Takes real paths, with every link resolved.
+ */
+export function codedenCredentialCheck(home: string): (real: string) => boolean {
   const fold = (s: string) => (caseInsensitive(process.platform) ? s.toLowerCase() : s);
-  return CODEDEN_CREDENTIAL_FILES.some((name) => {
+  const mcpConfigs = canonical(path.join(home, CODEDEN_MCP_CONFIG_DIR));
+  const credentials = CODEDEN_CREDENTIAL_FILES.map((name) => {
     const credential = path.join(home, name);
-    if (canonical(credential) === target) return true;
-    const copyPrefix = fold(`${path.basename(credential)}${INVALID_COPY_SUFFIX}`);
-    return (
-      path.dirname(target) === canonical(path.dirname(credential)) &&
-      path.basename(target).startsWith(copyPrefix)
-    );
+    return {
+      file: canonical(credential),
+      folder: canonical(path.dirname(credential)),
+      copyPrefix: fold(`${path.basename(credential)}${INVALID_COPY_SUFFIX}`),
+    };
   });
+  return (real) => {
+    const target = fold(real);
+    if (isInsidePath(mcpConfigs, target)) return true;
+    return credentials.some(
+      ({ file, folder, copyPrefix }) =>
+        file === target ||
+        (path.dirname(target) === folder && path.basename(target).startsWith(copyPrefix)),
+    );
+  };
 }
 
 /**

@@ -113,28 +113,54 @@ describe("factory policy (§10.1)", () => {
     ]);
   });
 
-  it("picks a reviewer on a different provider from the author, falling back with a note", () => {
-    const tuning = FactoryTuning.parse({});
-    const pick = (author: string | null, available: string[]) =>
+  // CodeHarden: upstream's Automatic is the builder's own agent (`harden/automatic-reviewer.ts`).
+  it("reviews on another provider than the builder's, else on the agent that built the change", () => {
+    const pick = (
+      provider: string | null,
+      available: string[],
+      out: Record<string, string> = {},
+      tuning: object = {},
+    ) =>
       pickReviewer({
-        author: { provider: author, model: null },
-        tuning,
+        author: { provider, model: "big" },
+        tuning: FactoryTuning.parse(tuning),
         available,
-        unavailable: [],
+        unavailable: Object.entries(out).map(([id, reason]) => ({
+          provider: id,
+          reason,
+          until: null,
+        })),
       });
-    expect(pick("claude", ["claude", "codex"])).toEqual({
+    const on = (id: string, model: string | null = null) => ({
       wait: false,
-      provider: "codex",
-      model: null,
+      provider: id,
+      model,
       effort: null,
-      crossProvider: true,
       note: null,
     });
-    expect(pick("codex", ["claude", "codex"])).toMatchObject({ provider: "claude" });
-    const same = pick("claude", ["claude"]);
-    expect(same).toMatchObject({ provider: "claude", crossProvider: false });
-    expect(same.note).toMatch(/same provider/);
-    expect(pick(null, ["claude", "codex"])).toMatchObject({ provider: "codex" });
+    expect(pick("claude", ["claude", "codex"])).toEqual(on("codex"));
+    expect(pick("codex", ["claude", "codex"])).toEqual(on("claude"));
+    expect(pick(null, ["codex"])).toEqual(on("codex"));
+    // With the builder's own at its limit there is nothing to wait for.
+    expect(pick("claude", ["codex"], { claude: "at its usage limit" })).toEqual(on("codex"));
+    // One provider is enough, and nothing waits for one that isn't installed.
+    expect(pick("claude", ["claude"])).toEqual(on("claude", "big"));
+    const wait = { reviewerFallback: "wait" };
+    expect(pick("claude", ["claude"], { codex: "not installed" }, wait)).toEqual(
+      on("claude", "big"),
+    );
+    // Another one that is only out for now: the fallback decides, and says why.
+    const limited = { codex: "at its usage limit" };
+    expect(pick("claude", ["claude"], limited)).toMatchObject({
+      provider: "claude",
+      model: "big",
+      note: expect.stringMatching(/codex is at its usage limit; .*builder's provider/),
+    });
+    expect(pick("claude", ["claude"], limited, wait)).toEqual({
+      wait: true,
+      note: "Waiting: codex is at its usage limit",
+      provider: "codex",
+    });
   });
 
   it("falls back from an unavailable reviewer as the settings say", () => {
@@ -142,7 +168,7 @@ describe("factory policy (§10.1)", () => {
     const pick = (patch: object, available = ["claude"]) =>
       pickReviewer({
         author: { provider: "claude", model: "claude-opus-5-5" },
-        tuning: FactoryTuning.parse(patch),
+        tuning: FactoryTuning.parse({ reviewerProvider: "codex", ...patch }),
         available,
         unavailable: limited,
       });
@@ -156,10 +182,12 @@ describe("factory policy (§10.1)", () => {
     expect(pick({ reviewerFallback: "wait" })).toEqual({
       wait: true,
       note: "Waiting: codex is at its usage limit",
+      provider: "codex",
     });
-    expect(
-      pick({ reviewerProvider: "codex", reviewerFallback: "any" }, ["claude", "opencode"]),
-    ).toMatchObject({ provider: "opencode", model: null, crossProvider: true });
+    expect(pick({ reviewerFallback: "any" }, ["claude", "opencode"])).toMatchObject({
+      provider: "opencode",
+      model: null,
+    });
     // The configured provider, model and effort, when available; a fallback drops the effort.
     const chosen = { reviewerProvider: "opencode", reviewerModel: "big", reviewerEffort: "high" };
     expect(pick(chosen, ["claude", "opencode"])).toMatchObject({
@@ -169,6 +197,12 @@ describe("factory policy (§10.1)", () => {
       note: null,
     });
     expect(pick(chosen, ["claude"])).toMatchObject({ provider: "claude", effort: null });
+    // It doesn't move on to whatever else is installed: only `any` does.
+    expect(pick({}, ["claude", "opencode"])).toMatchObject({
+      provider: "claude",
+      model: "claude-opus-5-5",
+      note: expect.stringMatching(/codex is at its usage limit/),
+    });
     // Nothing available: wait until the earliest reset.
     expect(pick({}, [])).toMatchObject({
       wait: true,

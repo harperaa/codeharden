@@ -2,7 +2,7 @@ import type { AutonomyLevel } from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, Save, Workflow } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
 import { toast } from "sonner";
 import { AutomationForm } from "@/components/automations/automation-form";
 import { DetailActions, OriginBadges } from "@/components/automations/detail-actions";
@@ -19,12 +19,14 @@ import { RunsTable } from "@/components/automations/runs-table";
 import { ScheduleCard } from "@/components/automations/schedule-card";
 import { useAutomationActions } from "@/components/automations/use-automation-actions";
 import { SectionLabel } from "@/components/common/bits";
+import { OutdatedNote } from "@/components/common/unsaved";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import { automationKeys, useAutomation } from "@/lib/automations";
 import { localTimezone } from "@/lib/cron";
 import { useProject, useSnapshotData } from "@/lib/queries";
+import { useUnsaved } from "@/stores/unsaved";
 import { PageHeader } from "./page-header";
 
 /**
@@ -48,19 +50,22 @@ export function AutomationPage({
   );
   const { data: item, isLoading, error } = useAutomation(automationId);
   const actions = useAutomationActions(projectId);
-  const [draft, setDraft] = useState<AutomationDraft | null>(null);
-  const savedAt = item?.automation.updatedAt;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the draft when the saved version changes.
-  useEffect(() => {
-    if (item) setDraft(draftFromAutomation(item.automation));
-  }, [savedAt, automationId]);
+  const saved = useMemo(() => (item ? draftFromAutomation(item.automation) : undefined), [item]);
+  // One for all projects opens in each of them, and "This project" means the one it is open in.
+  const unsaved = useUnsaved(`automation:${projectId}:${automationId}`, saved);
+  const draft = unsaved.value;
 
+  // One that belongs to a project stays there, whichever project's page it was opened from.
+  const target = item?.automation.target;
+  const home = target?.type === "project" ? target.projectId : projectId;
   const save = useMutation({
     mutationFn: (d: AutomationDraft) =>
-      client.automations.update(automationId, toUpdateRequest(d, projectId)),
-    onSuccess: () => {
+      client.automations.update(automationId, toUpdateRequest(d, home)),
+    onSuccess: async (_saved, sent) => {
       toast.success("Automation saved");
-      void queryClient.invalidateQueries({ queryKey: automationKeys.all });
+      // Forgotten once the saved one is here, so the old one never shows in between.
+      await queryClient.invalidateQueries({ queryKey: automationKeys.all });
+      unsaved.settle(sent);
     },
     onError: (e) => toast.error("Couldn't save", { description: e.message }),
   });
@@ -74,7 +79,7 @@ export function AutomationPage({
   const a = item.automation;
   const readOnly = item.readOnly;
   const tz = project.timezone ?? localTimezone();
-  const dirty = JSON.stringify(draftFromAutomation(a)) !== JSON.stringify(draft);
+  const { dirty, outdated } = unsaved;
   const problems = draftProblems(draft, tz);
 
   return (
@@ -103,11 +108,7 @@ export function AutomationPage({
             {!readOnly && (
               <>
                 {dirty && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setDraft(draftFromAutomation(a))}
-                  >
+                  <Button size="sm" variant="ghost" onClick={unsaved.drop}>
                     Revert
                   </Button>
                 )}
@@ -135,6 +136,13 @@ export function AutomationPage({
                 for a copy you can change here.
               </p>
             )}
+            {outdated && (
+              <OutdatedNote
+                what="This automation"
+                onDiscard={unsaved.drop}
+                className="rounded-lg"
+              />
+            )}
             {a.createdBy === "pm" && (
               <p className="rounded-lg border border-primary/20 bg-primary/[0.04] px-3 py-2 text-2xs text-muted-foreground">
                 Created by the PM. It stays off until you switch it on; check the prompt and
@@ -143,11 +151,11 @@ export function AutomationPage({
             )}
             <AutomationForm
               draft={draft}
-              onChange={setDraft}
+              onChange={(next) => unsaved.set(next)}
               disabled={readOnly}
               projectTimezone={tz}
               defaultAutonomy={defaultAutonomy}
-              docKey={`${a.id}:${savedAt}`}
+              docKey={a.id}
               defaultWorkKey={`automation:${a.templateId ?? "name"}`}
             />
           </div>

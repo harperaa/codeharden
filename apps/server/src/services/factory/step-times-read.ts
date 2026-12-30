@@ -43,7 +43,7 @@ function readSpans(db: Db, where: SQL | undefined): StepSpan[] {
 }
 
 /** Every session that worked on the item (`sessionIds`; the builder and reviewer for older items). */
-function sessionsOf(item: FactoryItem): string[] {
+export function sessionsOf(item: FactoryItem): string[] {
   const ids = [
     ...(item.sessionIds ?? []),
     item.builderSessionId,
@@ -58,7 +58,7 @@ function sessionsOf(item: FactoryItem): string[] {
  * they aren't counted again) that ended after `since`, by session. A running turn ends now; one
  * left without an end (its runner went away) doesn't count.
  */
-function readTurns(
+export function readTurns(
   db: Db,
   sessionIds: readonly string[],
   since: string | null,

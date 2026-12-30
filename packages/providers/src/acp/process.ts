@@ -1,5 +1,6 @@
 import { CODEDEN_VERSION } from "@codeden/contracts";
 import { agentEnv } from "../util/agent-env";
+import type { AgentProcesses } from "../util/agent-process";
 import { type ResolvedCommand, spawnResolved } from "../util/exec";
 import { ACP_PROTOCOL_VERSION, type AcpInitializeResult } from "./protocol";
 import { AcpRpc, AcpRpcError, type AcpRpcHandlers } from "./rpc";
@@ -25,6 +26,8 @@ export interface StartAgentOptions {
    */
   env?: Record<string, string>;
   timeoutMs?: number;
+  /** Where the process is followed from its start. */
+  processes?: AgentProcesses | undefined;
 }
 
 /** The client capabilities CodeDen advertises: the agent reads and writes files itself. */
@@ -48,6 +51,7 @@ export async function startAgent(
     env: agentEnv(opts.env),
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
   });
+  opts.processes?.watch(child);
   const rpc = new AcpRpc(child, handlers, opts.label);
   const timeoutMs = opts.timeoutMs ?? 30_000;
   let timer: NodeJS.Timeout | undefined;

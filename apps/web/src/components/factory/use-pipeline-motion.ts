@@ -2,6 +2,7 @@ import type { FactoryWorkItem } from "@codeden/contracts";
 import { useLayoutEffect, useRef } from "react";
 import { cardNumber } from "@/components/factory-view/stages";
 import { usePrefersReducedMotion } from "@/lib/motion";
+import { pageHidden } from "@/lib/page-hidden";
 import "./pipeline.css";
 
 export interface PipelineLocation {
@@ -22,8 +23,7 @@ export function usePipelineMotion(projectId: string, locations: PipelineLocation
       projectId,
       places: new Map(locations.map(({ item, place }) => [item.id, place])),
     };
-    if (!root || !previous || previous.projectId !== projectId || reduced || document.hidden)
-      return;
+    if (!root || !previous || previous.projectId !== projectId || reduced || pageHidden()) return;
     const routes = new Set<string>();
     for (const { item, place } of locations) {
       const from = previous.places.get(item.id);

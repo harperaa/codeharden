@@ -218,7 +218,7 @@ const CLOCK_SLACK_MS = 1_000;
 export function treeIn(
   rows: readonly ProcessEntry[],
   rootPid: number,
-  opts: { checkStarts: boolean; root?: ProcessLife },
+  opts: { checkStarts: boolean; root?: ProcessLife; except?: ReadonlySet<number> | undefined },
 ): number[] {
   const children = new Map<number, ProcessEntry[]>();
   for (const row of rows) {
@@ -242,7 +242,7 @@ export function treeIn(
     const pid = queue.shift() as number;
     const bounds = window.get(pid);
     for (const child of children.get(pid) ?? []) {
-      if (seen.has(child.pid)) continue;
+      if (seen.has(child.pid) || opts.except?.has(child.pid)) continue;
       if (opts.checkStarts) {
         const started = child.startedAt;
         if (!bounds || started === null || started < bounds.from || started > bounds.until)
@@ -260,7 +260,12 @@ export function treeIn(
 /**
  * All descendants of `rootPid` (children, grandchildren, ...), breadth first. On Windows they
  * are checked against start times (`treeIn`): pass `life` for a process that may have exited.
+ * Those of `except` are left out, with all they started.
  */
-export async function listDescendants(rootPid: number, life?: ProcessLife): Promise<number[]> {
-  return treeIn(await processRows(), rootPid, { checkStarts: isWindows, root: life });
+export async function listDescendants(
+  rootPid: number,
+  life?: ProcessLife,
+  except?: ReadonlySet<number>,
+): Promise<number[]> {
+  return treeIn(await processRows(), rootPid, { checkStarts: isWindows, root: life, except });
 }

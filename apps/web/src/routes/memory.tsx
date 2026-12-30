@@ -1,7 +1,10 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Brain } from "lucide-react";
 import { MemoryView } from "@/components/memory/memory-view";
+import { InstructionsSwitch } from "@/components/project/instructions-switch";
+import { ProjectHeader, SectionBar } from "@/components/project/project-header";
 import { useProject } from "@/lib/queries";
+import { cn } from "@/lib/utils";
 import { PageHeader } from "./page-header";
 
 /**
@@ -24,16 +27,24 @@ export function MemoryPage({ projectId, file }: { projectId: string | null; file
 
   return (
     <>
-      <PageHeader
-        icon={<Brain />}
-        title="Memory"
-        meta={
-          project
-            ? `${project.name} · what agents read, from your global files to this project's folders`
-            : "Global files: what agents read in every project"
-        }
-      />
-      <div className="flex min-h-0 flex-1 flex-col px-4 pt-4 pb-6 sm:px-6">
+      {project ? (
+        <>
+          <ProjectHeader project={project} section="instructions" />
+          <SectionBar>
+            <InstructionsSwitch projectId={project.id} value="memory" />
+            <p className="min-w-0 text-[13px] text-muted-foreground">
+              What agents read before they start, from your global files to this project's folders.
+            </p>
+          </SectionBar>
+        </>
+      ) : (
+        <PageHeader
+          icon={<Brain />}
+          title="Memory"
+          meta="Global files: what agents read in every project"
+        />
+      )}
+      <div className={cn("flex min-h-0 flex-1 flex-col px-4 pb-6 sm:px-6", !project && "pt-4")}>
         <MemoryView
           projectId={projectId}
           projectName={project?.name}

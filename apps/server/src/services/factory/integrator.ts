@@ -1,5 +1,5 @@
 import type { FactoryItem, FactoryLoop, Project } from "@codeden/contracts";
-import { builderWanted, chooseAgent } from "./agent-choice";
+import { builderFor, chooseAgent } from "./agent-choice";
 import { baseBranchOf, type FactoryContext } from "./context";
 import type { FactoryPr } from "./github-port";
 import { prGone } from "./pr-gone";
@@ -33,7 +33,12 @@ export async function startIntegrator(
     task === "conflicts"
       ? `Merge conflicts with ${base}`
       : "CI never started on its head and its author's session is gone";
-  const agent = chooseAgent(ctx, project, builderWanted(item, loop.tuning), "integration");
+  const agent = chooseAgent(
+    ctx,
+    project,
+    builderFor(ctx, project, item, loop.tuning),
+    "integration",
+  );
   if ("waiting" in agent) {
     if (item.note !== agent.waiting) {
       ctx.store.updateItem(item.id, (i) => ({ ...i, note: agent.waiting }), { touch: false });

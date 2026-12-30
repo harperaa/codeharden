@@ -26,7 +26,8 @@ const NOT_PRICED_TITLE =
 
 /** No turn has a reported cost or a price to estimate one from, so there is no figure. */
 function notPriced(u: SessionUsage): boolean {
-  return u.totals.turns > 0 && u.totals.unpricedTurns === u.totals.turns;
+  const { turns, unpricedTurns, costUsd } = u.totals;
+  return turns > 0 && unpricedTurns === turns && costUsd === 0;
 }
 
 function costLabel(u: SessionUsage): string {
@@ -40,7 +41,7 @@ function costHeading(u: SessionUsage): string {
   const kind = u.billing === "subscription" ? "API-equivalent cost" : "Session cost";
   const label = u.totals.estimatedCostUsd > 0 ? `${kind} (estimated from list prices)` : kind;
   return u.totals.unpricedTurns > 0
-    ? `${label} · ${u.totals.unpricedTurns} turns not priced`
+    ? `${label} · ${u.totals.unpricedTurns} turns not fully priced`
     : label;
 }
 
@@ -110,7 +111,8 @@ export function SessionCostChip({
 
 /**
  * "$0.42 · 38k tokens" for one turn, for the turn footer ("Not priced · 38k tokens" when the
- * turn has no price); null until the turn has usage.
+ * turn has no price, "≈ $0.42, part not priced" when one of its models has none); null until the
+ * turn has usage.
  */
 export function useTurnCostText(sessionId: string, turnId: string): string | null {
   const { data } = useSessionUsage(sessionId);
@@ -120,6 +122,6 @@ export function useTurnCostText(sessionId: string, turnId: string): string | nul
   const cost =
     turn.costSource === "unpriced" && total > 0
       ? NOT_PRICED
-      : money(turn.costUsd, turn.costSource === "estimated");
+      : `${money(turn.costUsd, turn.costSource === "estimated")}${turn.unpriced ? ", part not priced" : ""}`;
   return `${cost} · ${tokens(total)} tokens`;
 }

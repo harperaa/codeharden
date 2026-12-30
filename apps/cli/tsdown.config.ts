@@ -8,8 +8,9 @@ import { thirdPartyNotices } from "./scripts/third-party-notices.mjs";
 const ON_DEMAND = ["@anthropic-ai/claude-agent-sdk"];
 
 /**
- * Bundles the published `codeden` package: the CLI (with the server inlined) and the runner
- * entry; `scripts/copy-assets.mjs` then adds the drizzle migrations and the prebuilt web UI.
+ * Bundles the published `codeden` package: the CLI (with the server inlined), the runner entry
+ * and the guard of a running app (`preview-guard`, a process of its own);
+ * `scripts/copy-assets.mjs` then adds the drizzle migrations and the prebuilt web UI.
  *
  * Workspace packages and permissively licensed pure-JS code (Hono, zod, drizzle-orm, ws, the
  * MCP SDK, ...) are inlined, which keeps `npx codeden` to a handful of packages; their
@@ -22,7 +23,11 @@ const ON_DEMAND = ["@anthropic-ai/claude-agent-sdk"];
  * binaries; the adapter runs the user's installed `claude`).
  */
 export default defineConfig({
-  entry: { cli: "src/cli.ts", runner: "src/runner.ts" },
+  entry: {
+    cli: "src/cli.ts",
+    runner: "src/runner.ts",
+    "preview-guard": "../server/src/services/preview/guard.ts",
+  },
   format: "esm",
   platform: "node",
   target: "node24",

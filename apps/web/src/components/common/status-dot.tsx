@@ -28,7 +28,7 @@ export function StatusDot({
       )}
       <span
         className={cn(
-          "relative inline-block size-2 rounded-full",
+          "relative inline-block size-full rounded-full",
           toneClass[t],
           t === "waiting" && "ring-[3px] ring-status-waiting/20",
         )}

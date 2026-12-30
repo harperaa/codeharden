@@ -23,6 +23,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
 import { factoryKeys } from "@/lib/factory";
+import { useUnsaved } from "@/stores/unsaved";
 
 /**
  * A person's spot-check of a merge (§10.1): read the change in the PR view, then **Looks good** or
@@ -149,7 +150,7 @@ export function SpotCheckDecision({
 }) {
   const { decide } = useSpotCheck(projectId, itemId);
   const [asking, setAsking] = useState(false);
-  const [note, setNote] = useState("");
+  const { value: note, set: setNote, drop } = useUnsaved(`spot-check:${itemId}`, "");
   const [fileIssue, setFileIssue] = useState(true);
   const switchId = useId();
   const text = note.trim();
@@ -214,7 +215,7 @@ export function SpotCheckDecision({
                   {
                     onSuccess: () => {
                       setAsking(false);
-                      setNote("");
+                      drop();
                       onDecided?.();
                     },
                   },

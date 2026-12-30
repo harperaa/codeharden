@@ -69,14 +69,14 @@ export function costPerMerge(row: FactoryScorecardRow): string {
 
 /**
  * What the cost per merge is: "API-equivalent cost per merge, failures included (estimated from
- * list prices): ≈ $61.60 over 15 items · 2 turns not priced".
+ * list prices): ≈ $61.60 over 15 items · 2 turns not fully priced".
  */
 export function costPerMergeTitle(row: FactoryScorecardRow): string {
   const kind = row.apiEquivalent ? "API-equivalent cost per merge" : "Cost per merge";
   const estimated = row.estimatedUsd > 0 ? " (estimated from list prices)" : "";
   return [
     `${kind}, failures included${estimated}: ${money(row.costUsd, row.estimatedUsd > 0)} over ${row.finished} item${row.finished === 1 ? "" : "s"}`,
-    row.unpricedTurns > 0 ? `${row.unpricedTurns} turns not priced` : null,
+    row.unpricedTurns > 0 ? `${row.unpricedTurns} turns not fully priced` : null,
   ]
     .filter(Boolean)
     .join(" · ");

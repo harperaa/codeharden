@@ -4,11 +4,11 @@ Everything an agent touches sits next to its chat. Open the right panel with **C
 
 | Tab | Shortcut | What's there |
 |---|---|---|
-| Diff | Alt+1 | Session, uncommitted and per-turn diffs, comparison with a fork or its source, file restore, commit and push |
+| Changes | Alt+1 | Session, uncommitted and per-turn diffs, comparison with a fork or its source, file restore, commit and push |
 | Files | Alt+2 | The worktree's file tree and a file viewer |
 | Browser | Alt+3 | The session's browser, shared with the agent |
 | Terminal | Alt+4 | Terminals in the worktree |
-| Issue / PR | Alt+5 | The linked issue and pull request (see [GitHub](github.md)) |
+| GitHub | Alt+5 | The linked issue and pull request (see [GitHub](github.md)) |
 | Details | Alt+6 | Status, purpose, work key, who started it, what it was forked or handed off from, provider, autonomy, branch, worktree, scope, what's loaded, read-aloud mute |
 
 ## The transcript
@@ -53,7 +53,7 @@ The **git bar** at the top shows the branch, ahead/behind and the uncommitted co
 
 ### Compare with another session
 
-Forked a session, or handed it off, to try a second approach? Compare the two without leaving CodeDen. Open the Diff panel's view menu (the button that says **All changes**). Under **Compare with** it lists:
+Forked a session, or handed it off, to try a second approach? Compare the two without leaving CodeDen. Open the Changes tab's view menu (the button that says **All changes**). Under **Compare with** it lists:
 
 - the session this one was forked or handed off from (**source**);
 - the sessions forked or handed off from this one (**fork**, **hand-off**);
@@ -67,7 +67,7 @@ The other session's code comes from its latest turn checkpoint, so it still work
 
 Review the agent's changes line by line and send your notes back in one go:
 
-1. **Hover a line** in the Diff panel and click the **+** by its line number. To comment on several lines, drag the **+** over them, or pick them by their line numbers first (Shift+click extends the range) and then click **+**.
+1. **Hover a line** in the Changes tab and click the **+** by its line number. To comment on several lines, drag the **+** over them, or pick them by their line numbers first (Shift+click extends the range) and then click **+**.
 2. **Write the comment** in the box that opens under the lines, then click **Comment** (or press **Ctrl/Cmd+Enter**). **Esc** cancels. Saved comments stay under their lines with **Edit** and **Delete**.
 3. **Collect as many as you like**, across files. The bar under the toolbar counts them. They stay while you switch to another panel tab or session, and only go when you send or discard them. A comment shows in the diff view you wrote it in (all changes, uncommitted or one turn); the count covers every view.
 4. **Send to agent** turns them into one message: for each comment, the file, the side and lines ("new lines 37–39" in the changed file, "old line 12" in the file before the change), the quoted diff lines and your text. It's sent right away, or queued behind the running turn like any message (you can still edit it in the queue). While it's on its way, the comments in it read **Sending…** and can't be changed, even if you leave the panel; comments you start meanwhile stay for your next review. **Discard** throws the drafts away.
@@ -84,7 +84,7 @@ Want to try a second approach without losing the first? Open the session's **⋯
 - **Same agent.** It keeps the provider, model, effort, permissions and linked issue. Its pull request targets the same base branch. If the original is still planning, the fork keeps planning too, and implements once you approve its own plan.
 - **Original unchanged.** Nothing about the original session changes. Both can carry on side by side.
 
-The fork's header shows **Fork of …** with a link back, and **Details** shows where it was forked from. To see how the two approaches differ, use **Compare with** in either session's Diff panel ([above](#compare-with-another-session)). Fork is offered when the provider supports it (Claude and Codex do). It's available once the session has had a turn and while no turn is running; while a turn runs, the menu says why it's disabled. A fork needs its own worktree, so in a project whose folder isn't a git repository the menu lists Fork disabled with "The project folder isn't a git repository", and **Fork from here** isn't shown.
+The fork's header shows **Fork of …** with a link back, and **Details** shows where it was forked from. To see how the two approaches differ, use **Compare with** in either session's Changes tab ([above](#compare-with-another-session)). Fork is offered when the provider supports it (Claude and Codex do). It's available once the session has had a turn and while no turn is running; while a turn runs, the menu says why it's disabled. A fork needs its own worktree, so in a project whose folder isn't a git repository the menu lists Fork disabled with "The project folder isn't a git repository", and **Fork from here** isn't shown.
 
 ### Fork from an earlier turn
 
@@ -107,11 +107,11 @@ In the dialog, pick the provider, model and effort, and optionally say what the 
 - **Same work.** It keeps the permissions, plan mode, work key and linked issue. Its pull request is a new one that targets the same base branch.
 - **Original unchanged.** Nothing about the original session changes.
 
-The new session's header shows **Handed off from …** with a link back, and **Details** shows where it came from. **Compare with** in the Diff panel shows how its code differs from the original's. Hand off works on every provider and needs no fork support. It's available once the session has done some work, and while no turn is running and nothing waits on you: a session that failed or was stopped (after a usage limit, say) can be handed off. CodeDen won't hand off to a provider that can't keep the session's permissions: read-only needs a provider that enforces it, and a session that's still planning needs one with plan mode. Like a fork, it needs a worktree, so it's disabled in a project whose folder isn't a git repository.
+The new session's header shows **Handed off from …** with a link back, and **Details** shows where it came from. **Compare with** in the Changes tab shows how its code differs from the original's. Hand off works on every provider and needs no fork support. It's available once the session has done some work, and while no turn is running and nothing waits on you: a session that failed or was stopped (after a usage limit, say) can be handed off. CodeDen won't hand off to a provider that can't keep the session's permissions: read-only needs a provider that enforces it, and a session that's still planning needs one with plan mode. Like a fork, it needs a worktree, so it's disabled in a project whose folder isn't a git repository.
 
 ## Review with another agent
 
-Want a second opinion before you merge? Have another agent review a session's changes, read-only and usually on another provider, the way the software factory reviews its own work. Open the session's **⋯** menu and choose **Review with another agent…**, use **Review this session with another agent…** in the command palette (**Ctrl/Cmd+K**), or click **Review with another agent** under the pull request in the **GitHub** panel.
+Want a second opinion before you merge? Have another agent review a session's changes, read-only and usually on another provider when you have one. Open the session's **⋯** menu and choose **Review with another agent…**, use **Review this session with another agent…** in the command palette (**Ctrl/Cmd+K**), or click **Review with another agent** under the pull request in the **GitHub** panel.
 
 In the dialog, pick the reviewer's provider, model and effort (it starts on another provider that is signed in, when there is one), and optionally say what it should focus on ("The migration and its rollback"). Then choose **Start review on …**. CodeDen starts a new session in the same project:
 
@@ -121,7 +121,7 @@ In the dialog, pick the reviewer's provider, model and effort (it starts on anot
 - **A verdict.** The reviewer ends with **Approve** or **Request changes**, then its findings, most severe first, each with the file and line, a case where it fails and whether it blocks the merge, and what it checked.
 - **Original unchanged.** Nothing about the reviewed session changes. To act on the findings, send them to it as a message.
 
-The review's header shows **Review of …** with a link back, and **Details** shows where it came from. Reviews aren't listed under **Compare with** in the Diff panel, since they have no code of their own. Review is available once the session has done some work, and while no turn is running and nothing waits on you. It's disabled in a project whose folder isn't a git repository, since the reviewer needs a worktree. A review session can't itself be reviewed. Archive the review when you're done, and its worktree is removed.
+The review's header shows **Review of …** with a link back, and **Details** shows where it came from. Reviews aren't listed under **Compare with** in the Changes tab, since they have no code of their own. Review is available once the session has done some work, and while no turn is running and nothing waits on you. It's disabled in a project whose folder isn't a git repository, since the reviewer needs a worktree. A review session can't itself be reviewed. Archive the review when you're done, and its worktree is removed.
 
 ## Share a session
 
@@ -163,7 +163,7 @@ The shell is PowerShell on Windows and your `$SHELL` elsewhere. Set `CODEDEN_SHE
 
 **Archive** stops the session, hides it from the sidebar and removes its worktree. It's in the session's menu in the sidebar (right-click the row, use the **⋯** button that shows on hover, or press **Shift+F10** or the menu key) and in the **⋯** menu of the thread header. The same menu opens, renames, copies a link to, copies or downloads as Markdown ([Share a session](#share-a-session)), and stops the session. The toast offers **Undo**. If the worktree has uncommitted changes it is kept, and the toast also offers **Remove anyway** (it then says the changes were discarded). If something still has a file in the worktree open (a terminal, a dev server, an editor), nothing is deleted and the toast offers **Try again**; CodeDen also retries on its own every hour. Archiving a project (**Archive project** in the project's menu in the sidebar) cleans up the worktrees of its sessions in the same way, keeping any with uncommitted changes.
 
-Archived sessions live on the project home: an expanded project in the sidebar ends with an **N archived** row that opens the project's sessions on the **Archived** filter, where each one has **Unarchive**. The command palette (**Ctrl K**) still finds archived sessions and labels them **Archived**.
+Archived sessions stay on the project's **Sessions** tab: switch it from **Active** to **Archived**, where each one has **Unarchive**. The command palette (**Ctrl K**) still finds archived sessions and labels them **Archived**.
 
 CodeDen also removes worktrees on its own once a session has been inactive for 7 days, unless its pull request is still open or the worktree has uncommitted changes. Change the number of days, or switch this off, in **Settings → General → Worktrees**.
 
@@ -175,30 +175,36 @@ The runner launches one Chromium (your installed **Edge** or **Chrome**; Edge fi
 
 ![The Browser tab beside a session's chat, showing a sample page on localhost laid out at the panel's size](images/harden/browser-panel.png)
 
-- **Follow the agent.** The toolbar shows the latest action, such as navigating, reading the page or typing. An orange pointer moves to the target and pulses on clicks. It fades on its own and stays out of screenshots taken with `browser_screenshot`. You can still interact with the page. When the agent works in another tab, the panel follows its input and navigation.
-- **You see the page** live in the Browser tab, edge to edge. The page is laid out at the panel's own size and pixel density, so it is sharp and re-flows as you resize the panel (pick a fixed device size under **⋯ > Viewport** instead if you want one). Clicks, typing and scrolling always go straight to the page, even while an agent is using it; an **Agent is acting** chip shows when it is. Tabs, back, forward, reload and the address bar work as you'd expect.
+- **Follow the agent.** The toolbar shows the latest action, such as navigating, reading the page or typing: as words when the panel is wide, else as an icon with a tooltip. An orange pointer moves to the target and pulses on clicks. It fades on its own and stays out of screenshots taken with `browser_screenshot`. You can still interact with the page. When the agent works in another tab, the panel follows its input and navigation.
+- **You see the page** live in the Browser tab, edge to edge. The page is laid out at the panel's own size and pixel density, so it is sharp and re-flows as you resize the panel (pick a fixed device size under **⋯ > Page size** instead if you want one). Clicks, typing and scrolling always go straight to the page, even while an agent is using it.
+- **The toolbar works like any browser's.** Back and Forward are dimmed when there is nowhere to go, Reload turns into Stop while a page loads, and the tabs show once there are two. The icon inside the address bar lists your running dev servers. The camera adds a screenshot of the page to your message, ready to write about. **⋯ > Open in my browser** opens the page in your own browser. In a narrow panel and on a phone, these buttons move into the **⋯** menu.
 - **Several viewers** (say, your desktop and your phone) share one page size: the one you used or focused last decides it, and the others fit the page inside their panel.
 - **Agents drive the same tabs** with CodeDen's browser tools:
 
 | Tool | Does |
 |---|---|
 | `browser_navigate` | Open a URL (starts the browser on first use) |
-| `browser_snapshot` | An accessibility snapshot with element refs |
-| `browser_click`, `browser_type`, `browser_press` | Act on a ref, or press a key or chord. Without a ref, `browser_type` types into whatever has focus |
-| `browser_mouse` | Click, hover, drag or scroll at a point, for canvases, maps, drag handles, sliders and hover menus that have no useful ref. Points are the page's CSS pixels from the top-left corner of the visible area: the pixels of a viewport `browser_screenshot`, not of a `fullPage` or element (`ref`) one. Points outside the visible area are refused |
+| `browser_snapshot` | An accessibility snapshot with element refs: the whole page, one element's part of it (`ref`), or its first levels (`depth`). On a very big page the biggest parts are folded |
+| `browser_find` | Search the page for elements by text, role or both |
+| `browser_click`, `browser_type`, `browser_press`, `browser_hover` | Act on a ref, or press a key or chord. Without a ref, `browser_type` types into whatever has focus |
+| `browser_batch` | Several steps in one call, such as filling in a form and submitting it. The first step that fails stops it, and the result says which one and why. It has 4 minutes in all. It also stops when its tab closes, or a step leads to a site the agent hasn't read yet |
+| `browser_tabs` | List, open, switch and close tabs; back, forward and reload |
+| `browser_mouse` | Click, hover, drag or scroll at a point, for canvases, maps, drag handles and sliders that have no useful ref. Points are the page's CSS pixels from the top-left corner of the visible area: the pixels of a viewport `browser_screenshot`, not of a `fullPage` or element (`ref`) one. Points outside the visible area are refused |
 | `browser_select` | Choose options of a `<select>` menu by its label or value (several on a multiple select), with the page's usual change events. A native menu opens in a popup no click or screenshot can reach |
 | `browser_upload` | Upload files: set them on a file input, or click an upload button or drop zone and answer the file chooser it opens. Files must be in the session's working folder, the temp folder or its own artifacts (on a sandboxed runner, its working folder); secrets files (`.env`, keys, credentials) are refused |
 | `browser_dialog` | Answer the page's alert, confirm or prompt (OK or Cancel, and the prompt's text) |
-| `browser_screenshot` | Viewport, full page or one element; `share: true` posts it to the chat |
-| `browser_logs` | Console and network entries |
+| `browser_screenshot` | Viewport, full page or one element; `share: true` posts it to the chat. Of a page taller than 3,000 px the agent sees the top; the saved file has all of it |
+| `browser_logs` | Console and network entries, or only errors and failed requests (`level`). Values that look like secrets are hidden |
 | `browser_wait` | For a selector, text or network idle |
 | `browser_evaluate` | Run a small JavaScript expression (5 s timeout, size-capped result) |
 | `browser_open_dev_server` | Open `localhost:<port>`, or the only running dev server |
 
+- **Agents only act in pages they have seen.** When a page redirects to another site, closes itself or lets an embedded frame take the keyboard between two of an agent's steps, nothing is typed, clicked or run there: the agent is told what happened and has to read the page first. Moving on within the same site (a form's next page, a reload) needs no new look, except for element refs, which belong to the page they were read from. Details: [Security](security.md).
+- **Actions wait for the page.** A click, a typed text or a navigation returns once the page has reacted (at most 3 seconds, or 10 for a new page to arrive), and tells the agent what else changed: a new address, a new tab, console errors, failed requests. An action that can't reach its element gives up after 5 seconds and says why, for example what covers it.
 - **Dialogs wait for an answer.** When the page opens an `alert`, `confirm` or `prompt` (a "Delete this item?"), the page pauses and the panel shows the dialog over it with **OK** and **Cancel** (and a text field for a prompt). You or the agent can answer it; the panel says who did. A dialog nobody answers is dismissed after 2 minutes, so a page never waits forever. When you or an agent navigate away with the address bar or the browser tools, a page's "Leave site?" is accepted on its own.
-- **Dev servers** running on your machine are discovered, so you and the agents can open them in one click.
+- **Dev servers** running on your machine are discovered, so you and the agents can open them from the address bar's list.
 - Screenshots can be shared to the chat (`share_to_chat`) or attached to a PR or issue as [evidence](github.md#evidence).
-- `chrome://`, `edge://`, `devtools://` and `javascript:` URLs are refused.
+- Files on disk (`file://`), `chrome://`, `edge://`, `devtools://` and `javascript:` addresses are refused, for you and for agents. To look at a local HTML file, serve its folder.
 
 ## System usage
 

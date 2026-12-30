@@ -117,11 +117,7 @@ export function McpTestResultView({
             </span>
           ))}
           {hidden > 0 && (
-            <button
-              type="button"
-              className="px-1 text-3xs text-primary hover:underline"
-              onClick={() => setShowAll(true)}
-            >
+            <button type="button" className="px-1 text-3xs link" onClick={() => setShowAll(true)}>
               +{hidden} more
             </button>
           )}

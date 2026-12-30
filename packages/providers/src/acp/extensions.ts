@@ -1,5 +1,7 @@
 import type { ApprovalBroker } from "../approvals";
+import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
+import type { AcpModel } from "./config";
 import type { AcpToolFacts, AcpToolState } from "./items";
 import type { AcpEventMapper, ThreadCtx } from "./mapper";
 import type {
@@ -114,6 +116,15 @@ export interface AcpAgentSpec {
   requireMode?: boolean;
   /** The select option for the model's reasoning effort, when supported. */
   effortOption?: string;
+  /**
+   * The id this session's agent knows a chosen model by, for one whose ids can carry the effort.
+   * Undefined when it doesn't offer the model: the session then runs its default and says so.
+   */
+  offeredModel?: (
+    offered: readonly AcpModel[],
+    model: string,
+    effort: string | null | undefined,
+  ) => string | undefined;
   extensions?: AcpExtensions;
   /**
    * The warning for the agent's own allow-list in the worktree, if it has one with rules: what
@@ -125,6 +136,8 @@ export interface AcpAgentSpec {
 
 export interface AcpSessionConfig {
   executable: ResolvedCommand;
+  /** Where the processes it starts are followed (`ProviderAdapter.openSession`). */
+  processes?: AgentProcesses;
   spec: AcpAgentSpec;
   /** The agent reported its session setup (models, modes): for the adapter's model list. */
   onSetup?: (setup: AcpSessionSetup, info: AcpInitializeResult) => void;

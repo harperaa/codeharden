@@ -48,8 +48,8 @@ test("orchestrator and PM chats reply, with the status digest folded away", asyn
   const project = await projectId(page);
 
   await test.step("the first message starts the orchestrator and gets a reply", async () => {
-    await page.goto(`${env("CODEDEN_E2E_URL")}/`);
-    await expect(page.getByText("What should we build?")).toBeVisible();
+    await page.goto(`${env("CODEDEN_E2E_URL")}/orchestrator`);
+    await expect(page.getByText("One chat for every project")).toBeVisible();
     const composer = page.getByLabel("Message", { exact: true });
     await composer.fill("What's going on across my projects?");
     await composer.press("Enter");
@@ -95,7 +95,10 @@ test("orchestrator and PM chats reply, with the status digest folded away", asyn
     await composer.press("Enter");
     await expect(page.getByText(/^Echo: /).first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText("What's running?", { exact: true }).first()).toBeVisible();
-    await expect(page.locator('[data-role="pm"]').first()).toBeVisible();
+    await expect(page.getByRole("link", { name: "Project manager" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 });
 

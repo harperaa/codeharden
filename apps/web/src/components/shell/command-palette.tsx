@@ -6,8 +6,10 @@ import {
   Brain,
   FolderPlus,
   GitFork,
+  House,
   Inbox,
   Keyboard,
+  LampCeiling,
   MessageSquarePlus,
   MonitorPlay,
   Moon,
@@ -34,6 +36,7 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
+import { useActiveProject } from "@/lib/active-project";
 import { useSnapshot } from "@/lib/queries";
 import { canMakeAutomation, useSessionActions } from "@/lib/session-actions";
 import { formatCombo, type ShortcutId, shortcut } from "@/lib/shortcuts";
@@ -43,16 +46,19 @@ import { useUiStore } from "@/stores/ui";
 import { PaletteTranscripts, paletteFilter } from "./palette-transcripts";
 import { ProjectTile } from "./sidebar/project-group";
 
-const SETTINGS = [
-  "general",
-  "providers",
-  "autonomy",
-  "voice",
-  "images",
-  "utility",
-  "notifications",
-  "shortcuts",
-  "about",
+const SETTINGS: { section: string; label: string }[] = [
+  { section: "general", label: "General" },
+  { section: "providers", label: "Providers" },
+  { section: "autonomy", label: "Permissions" },
+  { section: "github", label: "GitHub" },
+  { section: "network", label: "Network access" },
+  { section: "storage", label: "Storage & runners" },
+  { section: "voice", label: "Voice" },
+  { section: "images", label: "Image generation" },
+  { section: "utility", label: "Utility model" },
+  { section: "notifications", label: "Notifications" },
+  { section: "shortcuts", label: "Keyboard shortcuts" },
+  { section: "about", label: "About" },
 ];
 
 function Row({
@@ -175,15 +181,10 @@ export function CommandPalette() {
   const toggleTheme = useThemeStore((s) => s.toggle);
   // The session page that's open, if any: "Make an automation from this session…" and "Fork this
   // session" act on it.
-  const { sessionId, projectId } = useParams({ strict: false }) as {
-    sessionId?: string;
-    projectId?: string;
-  };
+  const { sessionId } = useParams({ strict: false }) as { sessionId?: string };
   const current = sessionId ? data?.sessions.find((s) => s.id === sessionId) : undefined;
   const automationSource = current && canMakeAutomation(current) ? current : undefined;
-  // "Memory" opens the project on screen (a project page, or the open session's), else the first.
-  const activeProject =
-    data?.projects.find((p) => p.id === (projectId ?? current?.projectId)) ?? data?.projects[0];
+  const activeProject = useActiveProject();
 
   const run = (fn: () => void) => () => {
     setOpen(false);
@@ -208,10 +209,24 @@ export function CommandPalette() {
           <CommandEmpty>No results.</CommandEmpty>
           <CommandGroup heading="Go to">
             <Row
-              icon={<Bot className="text-primary" />}
+              icon={<House />}
+              label="Home"
+              keys="home"
+              onSelect={run(() => navigate({ to: "/" }))}
+            />
+            <Row
+              icon={<Bot />}
               label="Orchestrator"
               keys="orchestrator"
-              onSelect={run(() => navigate({ to: "/" }))}
+              onSelect={run(() => navigate({ to: "/orchestrator" }))}
+            />
+            <Row
+              icon={<LampCeiling />}
+              label="Den"
+              hint="Every factory, around one conversation"
+              value="den factory full screen worlds"
+              keys="den"
+              onSelect={run(() => navigate({ to: "/den" }))}
             />
             <Row
               icon={<Inbox />}
@@ -231,7 +246,7 @@ export function CommandPalette() {
                 key={p.id}
                 icon={<ProjectTile project={p} />}
                 label={p.name}
-                hint="Project home"
+                hint="Project"
                 onSelect={run(() =>
                   navigate({ to: "/projects/$projectId", params: { projectId: p.id } }),
                 )}
@@ -366,8 +381,8 @@ export function CommandPalette() {
             />
             <Row
               icon={<SlidersHorizontal />}
-              label="Agent configuration"
-              hint="Skills, subagents, MCP, hooks"
+              label="Skills and tools"
+              hint="Skills, subagents, MCP servers, hooks"
               onSelect={run(() => navigate({ to: "/agents" }))}
             />
             <Row
@@ -377,11 +392,11 @@ export function CommandPalette() {
             />
           </CommandGroup>
           <CommandGroup heading="Settings">
-            {SETTINGS.map((section) => (
+            {SETTINGS.map(({ section, label }) => (
               <Row
                 key={section}
                 icon={<Settings />}
-                label={`Settings: ${section[0]?.toUpperCase()}${section.slice(1)}`}
+                label={`Settings: ${label}`}
                 onSelect={run(() => navigate({ to: "/settings/$section", params: { section } }))}
               />
             ))}

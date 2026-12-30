@@ -158,6 +158,18 @@ describe("workspace.prepare", () => {
     expect(existsSync(join(result.cwd, "fresh.txt"))).toBe(true);
   });
 
+  it("keeps tags that exist only here when it fetches, whatever git is told to prune", async () => {
+    const { repo: upstream, ctx } = setup();
+    const clone = tempDir("codeden-clone-");
+    dirs.push(clone);
+    sh(clone, "clone", "-q", upstream, ".");
+    sh(clone, "config", "fetch.pruneTags", "true");
+    sh(clone, "tag", "only-here");
+
+    await prepareWorkspace(prepare("sess-tags", clone, { fetch: true }), ctx);
+    expect(sh(clone, "tag").trim()).toBe("only-here");
+  });
+
   it("removes a worktree and its branch", async () => {
     const { repo, home, ctx } = setup();
     const result = await prepareWorkspace(prepare("sess-rm", repo), ctx);

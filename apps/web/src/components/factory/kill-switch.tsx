@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/select";
 import { useClient } from "@/lib/api";
 import { factoryKeys } from "@/lib/factory";
+import { cn } from "@/lib/utils";
 
 type Scope = { projectId: string } | "global";
 /** What the confirmation asks about. */
@@ -69,6 +70,11 @@ function toastResult(res: KillSwitchResponse, global: boolean, mode: KillSwitchM
     const n = res.inFlight;
     toast.success("Finishing current work", {
       description: `${n} item${n === 1 ? "" : "s"} in flight; the factory stops once ${n === 1 ? "it finishes" : "they finish"}.`,
+    });
+  } else if (res.on && res.stillRunning.length > 0) {
+    const n = res.stillRunning.length;
+    toast.error(`${n === 1 ? "One agent" : `${n} agents`} didn't stop`, {
+      description: `Everything else has stopped. CodeDen keeps trying to stop ${n === 1 ? "it" : "them"}.`,
     });
   } else if (res.on && mode === "drain") {
     toast.warning("Factory stopped", { description: "Nothing was in flight." });
@@ -196,8 +202,11 @@ export function KillSwitchButton({
         <DropdownMenuTrigger asChild>
           <Button
             size={compact ? "icon-sm" : size}
-            variant={compact ? "ghost" : "destructive"}
-            className={compact ? "text-status-failed hover:text-status-failed" : undefined}
+            variant="ghost"
+            className={cn(
+              compact && "text-status-failed hover:text-status-failed",
+              "[&>svg:first-child]:text-status-failed",
+            )}
             title="Kill switch"
             disabled={kill.isPending}
           >

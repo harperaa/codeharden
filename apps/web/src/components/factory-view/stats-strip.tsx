@@ -5,14 +5,17 @@ import { type StatTile, viewStats } from "./view-stats";
 function Bar({ bar }: { bar: NonNullable<StatTile["bar"]> }) {
   const pct = bar.max > 0 ? Math.min(100, (bar.value / bar.max) * 100) : 0;
   const tone = !bar.warn
-    ? "bg-status-running"
+    ? "bg-muted-foreground"
     : pct > 85
       ? "bg-status-failed"
       : pct > 60
         ? "bg-status-waiting"
-        : "bg-primary";
+        : "bg-muted-foreground";
   return (
-    <span className="mt-1 block h-1 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
+    <span
+      className="mt-1.5 block h-1 w-full max-w-36 overflow-hidden rounded-full bg-muted"
+      aria-hidden
+    >
       <span className={cn("block h-full rounded-full", tone)} style={{ width: `${pct}%` }} />
     </span>
   );
@@ -23,15 +26,13 @@ export function StatsStrip({ f }: { f: FactoryStatus }) {
   const tiles = viewStats(f);
   return (
     <dl
-      className="grid shrink-0 grid-cols-2 gap-y-3 rounded-2xl bg-muted/40 py-3 sm:grid-cols-3 xl:grid-cols-6"
+      className="grid shrink-0 grid-cols-2 gap-x-6 gap-y-3 px-1 py-1 sm:grid-cols-3 xl:grid-cols-6"
       aria-label="Factory figures"
       data-testid="factory-view-stats"
     >
       {tiles.map((t) => (
-        <div key={t.id} className="min-w-0 px-3" data-stat={t.id}>
-          <dt className="truncate text-3xs tracking-wider text-muted-foreground uppercase">
-            {t.label}
-          </dt>
+        <div key={t.id} className="min-w-0" data-stat={t.id}>
+          <dt className="truncate text-xs text-muted-foreground">{t.label}</dt>
           <dd className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5">
             <span
               className={cn(
@@ -42,13 +43,13 @@ export function StatsStrip({ f }: { f: FactoryStatus }) {
               {t.value}
             </span>
             {t.detail && (
-              <span className="min-w-0 truncate text-2xs text-muted-foreground" title={t.detail}>
+              <span className="min-w-0 truncate text-xs text-muted-foreground" title={t.detail}>
                 {t.detail}
               </span>
             )}
           </dd>
           {t.note && (
-            <p className="truncate text-3xs text-muted-foreground" title={t.note}>
+            <p className="truncate text-xs text-muted-foreground" title={t.note}>
               {t.note}
             </p>
           )}

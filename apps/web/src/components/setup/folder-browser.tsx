@@ -209,7 +209,7 @@ export function FolderBrowser({
                 className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left"
               >
                 {e.isGitRepo ? (
-                  <FolderGit2 className="size-4 shrink-0 text-primary" />
+                  <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
                 ) : (
                   <Folder className="size-4 shrink-0 text-muted-foreground" />
                 )}
@@ -252,7 +252,7 @@ export function FolderBrowser({
               : "Select a folder · double-click to open · or paste a path and press Enter"
           }
           aria-label="Folder path"
-          className="w-full bg-transparent px-3 py-1.5 font-mono text-2xs text-muted-foreground outline-none placeholder:text-muted-foreground/70 focus:text-foreground"
+          className="w-full bg-transparent px-3 py-1.5 font-mono text-2xs text-muted-foreground outline-none placeholder:text-muted-foreground focus:text-foreground"
         />
       </form>
     </div>

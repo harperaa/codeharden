@@ -16,9 +16,10 @@ import { platform } from "@/lib/platform";
 import { snapshotKey, useSnapshot } from "@/lib/queries";
 import { onLiveEvent } from "@/lib/realtime";
 import { startReadAloud } from "@/lib/voice/read-aloud";
+import { forgetAnswers } from "@/stores/unsaved";
 import { useAttention } from "./use-attention";
 
-const blockingVerb: Partial<Record<InboxItem["kind"], string>> = {
+export const blockingVerb: Partial<Record<InboxItem["kind"], string>> = {
   approval: "Approval needed",
   question: "Question from an agent",
 };
@@ -82,6 +83,11 @@ export function LiveEffects() {
       }
     });
   }, [queryClient, navigate, grouper]);
+
+  useEffect(() => {
+    if (!data) return;
+    forgetAnswers(new Set(data.sessions.filter((s) => s.status === "waiting").map((s) => s.id)));
+  }, [data]);
 
   // Read the final message aloud when any session's turn completes (§11.3).
   useEffect(() => startReadAloud(client, queryClient), [client, queryClient]);

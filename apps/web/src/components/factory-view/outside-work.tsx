@@ -53,11 +53,7 @@ export function OutsideWork({
       <span>
         No factory work in progress · {count} other {count === 1 ? "session" : "sessions"} running
         in this project ·{" "}
-        <Link
-          to="/projects/$projectId"
-          params={{ projectId: f.projectId }}
-          className="text-primary hover:underline"
-        >
+        <Link to="/projects/$projectId" params={{ projectId: f.projectId }} className="link">
           View project
         </Link>
       </span>

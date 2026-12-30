@@ -107,7 +107,11 @@ A dark factory doesn't wait for you to file issues. You write down your vision f
 
 ![A sample project's dark factory: the scout finds improvements by review area and files issues, which run through the same bug, feature and docs pipelines to Merge, with the kill switch on top and the budget and agents working underneath](docs/images/harden/factory-dark.png)
 
-Both factory levels are **experimental**. Try them on a test repository first. Read [The software factory and the dark factory](docs/software-factory.md) before you start.
+Both factory levels are **experimental**. Try them on a test repository first, or let the Den [build a small app with you](docs/den.md#build-a-small-factory-together). You can also ask the orchestrator to [set a factory up with you](docs/software-factory.md#set-one-up-with-the-orchestrator). Both levels need the project's goals under **Instructions → Vision** before they can start. Read [The software factory and the dark factory](docs/software-factory.md) before you start.
+
+### One conversation, your factories around it
+
+**The Den** is a full-screen view for when you'd rather hand work over than steer it. You talk to the orchestrator, and see what you asked for being built, checked and shipped around your words. It can look four ways, from a factory hall lit only by its own work to a single sentence that is always true. [Meet the Den](docs/den.md)
 
 ## Works with the agents you already use
 
@@ -269,6 +273,7 @@ It's experimental. Start with the software factory on a test repository with aut
 | [Automations](docs/automations.md) | Background jobs, schedules and writing your own |
 | [The software factory and the dark factory](docs/software-factory.md) | Modes, pipelines, trusted authors, the scout, the vision, limits and the stop button |
 | [How the factory loop works](docs/factory-loop.md) | What the factory does step by step |
+| [The Den](docs/den.md) | Watch your factories and talk to them |
 | [Agent configuration](docs/agent-config.md) | Memory, skills, subagents, MCP servers and hooks |
 | [Voice and images](docs/voice-and-images.md) | Dictation, read-aloud and image generation |
 | [Usage and costs](docs/usage-and-costs.md) | Reports, budgets and rate limits |

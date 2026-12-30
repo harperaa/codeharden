@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserMouseAction } from "@codeden/contracts";
-import type { CDPSession, Locator, Page } from "playwright-core";
+import type { CDPSession, ElementHandle, Locator, Page } from "playwright-core";
 import type { BrowserSession } from "./session";
 
 // A screenshot on a tab the user is simply viewing needs no extra CDP round trips.
@@ -80,7 +80,7 @@ async function draw(cdp: CDPSession, point: Point | null, action?: Cue) {
 export async function indicate(
   session: BrowserSession,
   tabId: string,
-  target: Locator | Point,
+  target: Locator | ElementHandle | Point,
   action: Cue,
 ) {
   if (session.engine !== "native" && !session.screencast.viewerCount) return;

@@ -28,6 +28,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useRecheckSetup, useSession, useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { useHandoffBlocked, useHandoffSession } from "@/lib/session-actions";
 import { useUiStore } from "@/stores/ui";
+import { useUnsaved } from "@/stores/unsaved";
 
 /**
  * The provider and model a handoff starts with: the one asked for, else the first other
@@ -117,7 +118,7 @@ function HandoffForm({
   // Until the user picks, the default follows the setup checks as they arrive.
   const [picked, setPicked] = useState<ModelChoice | null>(null);
   const choice = picked ?? initialHandoffChoice(session, providers, asked, checks);
-  const [note, setNote] = useState("");
+  const { value: note, set: setNote, drop } = useUnsaved(`handoff:${session.id}`, "");
   const handoff = useHandoffSession(session);
   const blocked = useHandoffBlocked(session);
   const recheck = useRecheckSetup();
@@ -135,7 +136,12 @@ function HandoffForm({
         ...(choice.effort ? { effort: choice.effort } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          drop();
+          onDone();
+        },
+      },
     );
   };
 

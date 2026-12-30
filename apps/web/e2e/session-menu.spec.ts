@@ -63,7 +63,7 @@ test("archive a session from its right-click menu, find it under archived, unarc
   const sidebar = page.locator("aside").first();
   const group = sidebar.locator(`[data-project-id="${project}"]`);
   const row = group.locator(`[data-session-id="${started.sessionId}"]`);
-  const archivedRow = group.getByRole("link", { name: `${before + 1} archived` });
+  const archivedView = page.getByRole("button", { name: `Archived ${before + 1}` });
 
   await test.step("right-click the session and archive it", async () => {
     await expect(row).toBeVisible();
@@ -79,13 +79,10 @@ test("archive a session from its right-click menu, find it under archived, unarc
   });
 
   await test.step("the project lists it under archived", async () => {
-    await expect(archivedRow).toBeVisible();
-    await archivedRow.click();
+    await expect(archivedView).toBeVisible();
+    await archivedView.click();
     await expect(page).toHaveURL(/archived=true/);
-    await expect(page.getByRole("tab", { name: /^Archived · / })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await expect(archivedView).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("main").getByText(title)).toBeVisible();
   });
 

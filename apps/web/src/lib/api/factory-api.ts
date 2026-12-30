@@ -60,7 +60,12 @@ export interface FactoryApi {
   setMode(projectId: string, req: SetAutonomyModeRequestInit): Promise<SetAutonomyModeResponse>;
   /** The vision; the template with `exists: false` when the file is missing. */
   vision(projectId: string): Promise<VisionResponse>;
-  saveVision(projectId: string, contents: string): Promise<VisionResponse>;
+  /** Refused with 409 `file_changed` when the file isn't `expected` (null: no file) any more. */
+  saveVision(
+    projectId: string,
+    contents: string,
+    expected?: string | null,
+  ): Promise<VisionResponse>;
   /**
    * The project's kill switch, or every project's with `"global"`. On stops now by default;
    * `mode: "drain"` (a project's only) finishes the work in flight, then stops, optionally within
@@ -170,8 +175,8 @@ export function httpFactoryApi(http: Fetcher): FactoryApi {
     setMode: (id, req) =>
       call("PUT", `${p(id)}/autonomy`, req, (v) => SetAutonomyModeResponse.parse(v)),
     vision: (id) => get(`${p(id)}/vision`, (v) => VisionResponse.parse(v)),
-    saveVision: (id, contents) =>
-      call("PUT", `${p(id)}/vision`, { contents }, (v) => VisionResponse.parse(v)),
+    saveVision: (id, contents, expected) =>
+      call("PUT", `${p(id)}/vision`, { contents, expected }, (v) => VisionResponse.parse(v)),
     killSwitch: (scope, on, opts = {}) =>
       post(
         scope === "global" ? "/factory/kill-switch" : `${p(scope.projectId)}/kill-switch`,

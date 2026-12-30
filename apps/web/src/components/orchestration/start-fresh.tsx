@@ -42,13 +42,13 @@ export function startFreshBlocked(
   return null;
 }
 
-/** The role chat's own page: the orchestrator's home or the project's PM. */
+/** The role chat's own page: the orchestrator's or the project's PM. */
 function useOpenRoleChat() {
   const navigate = useNavigate();
   return (session: Session) =>
     session.role === "pm" && session.projectId
       ? navigate({ to: "/projects/$projectId/pm", params: { projectId: session.projectId } })
-      : navigate({ to: "/" });
+      : navigate({ to: "/orchestrator" });
 }
 
 /**
@@ -184,7 +184,7 @@ export function ArchivedRoleNotice({ session }: { session: Session }) {
               Open the current one
             </Link>
           ) : (
-            <Link to="/" className="text-foreground underline-offset-2 hover:underline">
+            <Link to="/orchestrator" className="text-foreground underline-offset-2 hover:underline">
               Open the current one
             </Link>
           )}

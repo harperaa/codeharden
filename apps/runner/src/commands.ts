@@ -32,7 +32,7 @@ import { isInside } from "./util/paths";
 import type { CheckRunner } from "./workspace/checks";
 import type { DockerCli } from "./workspace/compose";
 import type { WorkspaceFsHost } from "./workspace/fs";
-import { removeWithLeftovers, stopWithLeftovers } from "./workspace/leftover-processes";
+import { removeWithLeftovers } from "./workspace/leftover-processes";
 import { inspectWorkspace } from "./workspace/recovery";
 import { prepareWorkspace } from "./workspace/worktree";
 
@@ -250,12 +250,10 @@ export async function executeCommand(core: RunnerCore, command: RunnerCommand): 
       return {};
     case "session.stop": {
       core.checks.cancel(command.sessionId);
-      const ctx = { home: core.home, supervisor: core.supervisor, cwds: () => host.cwds() };
-      await stopWithLeftovers({ ...ctx, log: core.log }, command.sessionId, async () => {
-        await host.stop(command.sessionId);
-        // The session's browser context (cookies, tabs) ends with the session.
-        await core.browser.closeSession(command.sessionId);
-      });
+      const { sessionId, force = false } = command;
+      await host.stop(sessionId, { force });
+      // The session's browser context (cookies, tabs) ends with the session.
+      await core.browser.closeSession(sessionId);
       return {};
     }
 

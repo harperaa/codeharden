@@ -24,6 +24,8 @@ export interface BridgeHost {
   /** The server origin the window may call from, null before it loaded. */
   origin: () => string | null;
   window: () => BrowserWindow | null;
+  /** Whether the window can be seen: not hidden to the tray, not minimised. */
+  isWindowShown: () => boolean;
   /** Bring the window up (a notification was clicked). */
   showWindow: () => void;
   setBadge: (count: number) => void;
@@ -56,6 +58,8 @@ export function registerBridge(host: BridgeHost): void {
   };
 
   ipcMain.handle(CHANNELS.info, (event) => (trusted(event) ? host.info() : null));
+
+  ipcMain.handle(CHANNELS.windowShown, (event) => !trusted(event) || host.isWindowShown());
 
   ipcMain.handle(CHANNELS.pickFolder, async (event, raw) => {
     if (!trusted(event)) return null;

@@ -110,14 +110,14 @@ describe("the compute ledger", () => {
     usage.saveSettings({
       budgets: [{ id: "daily-all", projectId: null, period: "daily", limitUsd: 0.5 }],
     });
-    expect(usage.budgets().budgets[0]?.spentUsd).toBe(0);
+    expect((await usage.budgets()).budgets[0]?.spentUsd).toBe(0);
     const [row] = bookSpend(10);
     expect(row?.day).toBe(today());
     const raised = await usage.checkAlerts();
     expect(raised.map((i) => i.title)).toEqual([
       expect.stringContaining("Daily budget exceeded: All projects spent $1."),
     ]);
-    expect(usage.budgets().budgets[0]?.spentUsd).toBeCloseTo(row?.costUsd ?? 0, 6);
+    expect((await usage.budgets()).budgets[0]?.spentUsd).toBeCloseTo(row?.costUsd ?? 0, 6);
     // Factory limits read the same spending.
     expect(usage.spendSince(today()).usd).toBeCloseTo(row?.costUsd ?? 0, 6);
   });

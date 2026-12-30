@@ -1,0 +1,269 @@
+/* The words of the strings world. Everything else is drawn on its canvas. */
+[data-world="strings"] {
+  --size: 26px;
+  --column: 620px;
+  --above: 20px;
+  --ground: #efe9dd;
+  --ink: #1d1a17;
+  --ink-soft: #5c554b;
+  --amber: #8a5200;
+  --slow: 1.6s;
+  container-type: size;
+  background: var(--ground);
+  color: var(--ink);
+  transition:
+    background-color var(--slow),
+    color var(--slow);
+
+  &[data-factory="dark"] {
+    --ground: #d9dcdd;
+    --ink: #14171b;
+    --ink-soft: #4a5158;
+    --amber: #7f4a00;
+  }
+  &[data-theme="dark"] {
+    --ground: #12100f;
+    --ink: #f4efe7;
+    --ink-soft: #aea699;
+    --amber: var(--primary-text);
+  }
+  &[data-theme="dark"][data-factory="dark"] {
+    --ground: #060709;
+    --ink: #e9eef4;
+    --ink-soft: #97a0aa;
+  }
+  &[data-motion="reduced"] {
+    --slow: 0.3s;
+  }
+
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+  [hidden] {
+    display: none;
+  }
+
+  .strings {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* The conversation stands on the line you write on, at --line from the top. */
+  .talk {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% - var(--line, 61%));
+    z-index: 2;
+    width: min(var(--column), 100cqw - 56px);
+    translate: -50% 0;
+    font-size: var(--size);
+    font-weight: 350;
+    line-height: 1.44;
+    letter-spacing: -0.014em;
+  }
+  &.opening:not([data-motion="reduced"]) .talk {
+    animation: den-strings-appear 1s 0.8s both;
+  }
+
+  .log {
+    height: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    outline-offset: 10px;
+    scrollbar-width: none;
+    /* `putBefore` keeps the place by itself. */
+    overflow-anchor: none;
+    transition: opacity 2.4s;
+    mask-image: linear-gradient(transparent, #000 16px);
+  }
+  .log.dim {
+    opacity: 0.66;
+  }
+  .message {
+    padding-top: 16px;
+    overflow-wrap: anywhere;
+  }
+  .message.you {
+    color: var(--ink-soft);
+    white-space: pre-wrap;
+    transition: opacity 1.1s;
+  }
+  .message.you.woven {
+    opacity: 0;
+    transition: opacity 0.16s;
+  }
+  /* The orchestrator has begun: room for its first line. */
+  .message.den {
+    min-height: calc(1.44em + 16px);
+  }
+  .message.greeting {
+    color: var(--ink-soft);
+  }
+  /* A question that is longer than its place. */
+  .message.smaller {
+    font-size: max(15.5px, 0.76em);
+    line-height: 1.46;
+    letter-spacing: -0.006em;
+  }
+  .message .item {
+    position: relative;
+    padding-left: 1.1em;
+  }
+  .message .item::before {
+    content: "";
+    position: absolute;
+    top: 0.72em;
+    left: 0.2em;
+    width: 0.42em;
+    height: 1px;
+    background: currentColor;
+  }
+  .message div + div {
+    margin-top: 0.4em;
+  }
+  .message strong {
+    font-weight: 550;
+  }
+  .message code,
+  .message .code {
+    font-family: "Geist Mono Variable", ui-monospace, monospace;
+    font-size: 0.84em;
+    letter-spacing: -0.02em;
+  }
+  .message .code {
+    white-space: pre-wrap;
+    color: var(--ink-soft);
+  }
+  .message a {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+  .message .item + .item,
+  .message .code + .code {
+    margin-top: 0;
+  }
+  .message .coming {
+    opacity: 0;
+  }
+  .message .new {
+    animation: den-strings-appear 0.42s both;
+  }
+
+  /* What a string says about its work, along it or beside it. */
+  .tag {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    display: -webkit-box;
+    width: max-content;
+    margin: 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    font-size: calc(var(--size) * 1.14);
+    font-weight: 500;
+    line-height: 1.24;
+    letter-spacing: -0.016em;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    opacity: 0;
+    pointer-events: none;
+    transform-origin: 0 0;
+    transition: opacity 0.9s;
+  }
+  .tag.shown {
+    opacity: 1;
+    transition-duration: 0.28s;
+  }
+  .tag.shipped {
+    color: var(--status-done);
+  }
+
+  .label {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 3;
+    max-width: min(300px, 100cqw - 32px);
+    font-size: 16px;
+    line-height: 1.35;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    animation: den-strings-appear 0.18s both;
+  }
+  .label p {
+    margin: 0;
+  }
+  .label .title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    font-weight: 450;
+    letter-spacing: -0.006em;
+  }
+  .label .detail {
+    padding-top: 2px;
+    color: var(--ink-soft);
+    font-size: 14.5px;
+  }
+
+  .beads button {
+    position: absolute;
+    top: -22px;
+    left: -22px;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .beads button:focus-visible {
+    outline-offset: -10px;
+    border-radius: 50%;
+  }
+
+  @container (max-width: 700px) {
+    .talk,
+    .tag {
+      --size: 21px;
+      --above: 14px;
+    }
+  }
+  @container (max-height: 700px) {
+    .talk,
+    .tag {
+      --size: 21px;
+    }
+  }
+  @container (min-width: 1700px) and (min-height: 940px) {
+    .talk,
+    .tag {
+      --size: 30px;
+      --column: 716px;
+      --above: 24px;
+    }
+  }
+}
+
+@keyframes den-strings-appear {
+  from {
+    opacity: 0;
+  }
+}

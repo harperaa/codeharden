@@ -1,4 +1,5 @@
 import { rmSync } from "node:fs";
+import { dirname } from "node:path";
 import {
   CODEDEN_VERSION,
   RUNNER_PROTOCOL_VERSION,
@@ -6,8 +7,11 @@ import {
   RunnerToServerMessage,
 } from "@codeden/contracts";
 import WebSocket from "ws";
-import { readLock } from "./lock";
-import { isAlive, killTree, waitForExit } from "./process/tree";
+import { readAgentRecords } from "./agent-records";
+import { isLockOwner, readLock } from "./lock";
+import { endThenList } from "./process/end";
+import { endRunner } from "./process/end-runner";
+import { isAlive, waitForExit } from "./process/tree";
 
 /**
  * Ask a runner to shut down over its protocol (`hello` + `runner.shutdown`), so it closes
@@ -53,20 +57,34 @@ export function requestShutdown(lock: RunnerLock, timeoutMs = 5_000): Promise<bo
   });
 }
 
+/** A runner closes within this, also when its agents have to be ended by force. */
+const CLOSES_WITHIN_MS = 30_000;
+
+export interface StopRunnerOptions {
+  timeoutMs?: number;
+  lock?: RunnerLock | undefined;
+}
+
 /**
- * Stop the runner for a home (`codeden stop`): graceful shutdown request first, then a
- * process-tree kill if it is still alive. Returns the stopped pid, or undefined when no
- * runner was running.
+ * Stop the runner for a home (`codeden stop`): graceful shutdown request first, which closes its
+ * sessions as a stop does, then `endRunner` if it is still alive. `lock`: the runner's, for one that
+ * is closing already and has taken its lock file away. Returns the stopped pid, or undefined when no
+ * runner was running or it runs on.
  */
 export async function stopRunner(
   lockFile: string,
-  timeoutMs = 10_000,
+  { timeoutMs = CLOSES_WITHIN_MS, lock = readLock(lockFile) }: StopRunnerOptions = {},
 ): Promise<number | undefined> {
-  const lock = readLock(lockFile);
   if (!lock || !isAlive(lock.pid)) return undefined;
-  if ((await requestShutdown(lock)) && (await waitForExit(lock.pid, timeoutMs))) return lock.pid;
-  await killTree(lock.pid);
-  await waitForExit(lock.pid, 5_000);
+  const isAnswering = await requestShutdown(lock);
+  // One that is closing takes no more requests.
+  const isClosing = isAnswering || readLock(lockFile)?.pid !== lock.pid;
+  if (isClosing && (await waitForExit(lock.pid, timeoutMs))) return lock.pid;
+  const home = dirname(dirname(lockFile));
+  const rows = await endThenList([]).catch(() => []);
+  const row = rows.find((r) => r.pid === lock.pid);
+  if (row && isLockOwner(row, lock, home)) await endRunner(row, readAgentRecords(home));
+  if (!(await waitForExit(lock.pid, 5_000))) return undefined;
   // A killed runner cannot remove its own lock file.
   if (readLock(lockFile)?.pid === lock.pid) rmSync(lockFile, { force: true });
   return lock.pid;

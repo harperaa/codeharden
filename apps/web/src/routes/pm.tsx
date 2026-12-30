@@ -1,7 +1,8 @@
 import { Bot, CircleDot, GitPullRequest, ListTodo, Workflow } from "lucide-react";
 import { RoleChat } from "@/components/orchestration/role-chat";
+import { SuggestionGrid } from "@/components/orchestration/suggestion-grid";
+import { ProjectHeader } from "@/components/project/project-header";
 import { useProject } from "@/lib/queries";
-import { SuggestionGrid } from "./home";
 
 const suggestions = [
   { icon: ListTodo, text: "What's running in this project right now?" },
@@ -18,15 +19,16 @@ export function PmPage({ projectId }: { projectId: string }) {
     <RoleChat
       kind="pm"
       projectId={projectId}
+      header={(actions) => <ProjectHeader project={project} section="pm" actions={actions} />}
       empty={(draftKey) => (
-        <div className="relative flex flex-1 flex-col items-center justify-center px-6 py-10">
-          <div className="mb-5 flex size-12 items-center justify-center rounded-2xl border border-border bg-card shadow-sm">
-            <Bot className="size-6 text-primary" />
-          </div>
-          <h2 className="text-2xl font-semibold tracking-tight">{project.name} PM</h2>
-          <p className="mt-2 max-w-md text-center text-sm text-muted-foreground">
-            The project manager sees everything running in {project.name}, triages issues and starts
-            agent sessions. It works read-only; agents make the changes.
+        <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
+          <Bot className="mb-4 size-8 text-primary" aria-hidden />
+          <h2 className="max-w-full text-center text-2xl font-semibold tracking-tight wrap-anywhere text-balance">
+            Your project manager for {project.name}
+          </h2>
+          <p className="mt-2 max-w-md text-center text-sm leading-relaxed text-muted-foreground">
+            It sees everything running here, sorts the issues and starts agents on the work. It only
+            reads the code; the agents it starts make the changes.
           </p>
           <SuggestionGrid draftKey={draftKey} items={suggestions} />
         </div>

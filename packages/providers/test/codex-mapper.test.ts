@@ -1,5 +1,6 @@
 import { AgentEvent } from "@codeden/contracts";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetInMessage } from "../src/codex/errors";
 import { mapThreadItem } from "../src/codex/items";
 import { CodexEventMapper } from "../src/codex/mapper";
 import type { ServerNotification } from "../src/codex/protocol";
@@ -29,6 +30,10 @@ const turn = (status: string, error: object | null = null) => ({
 });
 
 describe("CodexEventMapper", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("keeps the sender of an input on its echoed user message", () => {
     const { mapper, events, feed } = setup();
     const userMessage = (id: string, clientId: string | null) =>
@@ -227,6 +232,41 @@ describe("CodexEventMapper", () => {
     });
   });
 
+  it("charges nothing for the report Codex repeats when a thread is resumed or forked", () => {
+    const { events, feed } = setup();
+    const b = (inputTokens: number, outputTokens: number) => ({
+      totalTokens: inputTokens + outputTokens,
+      inputTokens,
+      cachedInputTokens: 0,
+      cacheWriteInputTokens: 0,
+      outputTokens,
+      reasoningOutputTokens: 0,
+    });
+    const report = (turnId: string, total: ReturnType<typeof b>, last: ReturnType<typeof b>) =>
+      feed("thread/tokenUsage/updated", {
+        turnId,
+        tokenUsage: { total, last, modelContextWindow: null },
+      });
+    // A new process on an old thread: the report is about a turn an earlier one ran, whose own
+    // figures stand (a forked session never ran it at all).
+    report("turn-before", b(9_000, 900), b(400, 40));
+    expect(events).toEqual([]);
+
+    feed("turn/started", { turn: turn("inProgress") });
+    report(TURN, b(9_100, 910), b(100, 10));
+    report(TURN, b(9_300, 930), b(200, 20));
+    // The process ends mid-turn: every finished response had been reported.
+    const usages = () => events.flatMap((e) => (e.type === "usage.updated" ? [e] : []));
+    expect(usages().map((e) => [e.turnId, e.usage.inputTokens, e.usage.outputTokens])).toEqual([
+      [TURN, 100, 10],
+      [TURN, 300, 30],
+    ]);
+    // Resumed again before the next turn: the same report, which is no news.
+    feed("turn/completed", { turn: turn("completed") });
+    report(TURN, b(9_300, 930), b(200, 20));
+    expect(usages()).toHaveLength(2);
+  });
+
   it("counts cache writes once, not again as uncached input", () => {
     // OpenAI's inputTokens includes cached reads and cache writes; each is billed at its own rate.
     const total = {
@@ -295,6 +335,30 @@ describe("CodexEventMapper", () => {
       type: "turn.failed",
       error: { message: "Boom", detail: "x" },
     });
+  });
+
+  it("tells a usage limit, and when it lifts by Codex's own words", () => {
+    // Codex's date has to be ahead of the clock: one that has passed reads as "now".
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 25, 15, 0) });
+    const { events, feed } = setup();
+    feed("turn/started", { turn: turn("inProgress") });
+    feed("turn/completed", {
+      turn: turn("failed", {
+        message:
+          "You’ve hit your usage limit. Try again later or try again at Dec 26th, 2026 11:59 PM.",
+        codexErrorInfo: "usageLimitExceeded",
+        additionalDetails: null,
+        misalignment: null,
+      }),
+    });
+    const retryAt = new Date(2026, 11, 26, 23, 59).toISOString();
+    expect(events.at(-1)).toMatchObject({ error: { kind: "usage_limit", retryAt } });
+    const now = new Date(2026, 11, 25, 15, 0);
+    const at = (said: string) => resetInMessage(`try again at ${said}.`, now);
+    expect(at("3:45 PM")).toBe(new Date(2026, 11, 25, 15, 45).toISOString());
+    // Codex drops the seconds: a time just over isn't tomorrow's.
+    expect(at("3:00 PM")).toBe(new Date(2026, 11, 25, 15, 1).toISOString());
+    expect(at("some time")).toBeUndefined();
   });
 
   it("reports a root turn Codex ended as its own fork point, never one CodeDen closed", () => {

@@ -1,0 +1,110 @@
+/*
+ * What the guide is talking about, lit up (`pointing.ts`): a ring in amber, the colour of what
+ * waits for the person, and a second one that goes out from it again and again. The ring stays
+ * until it is done; the pulses end after half a minute. It is drawn on the control itself, so it
+ * comes, moves and goes with it in every world.
+ *
+ * `:where()` weighs nothing, so a world's own way of placing its control always wins.
+ */
+:where([data-point]) :where([data-means], [data-part], [data-asked]) {
+  position: relative;
+}
+[data-part="cog"] {
+  --around: 0;
+}
+:is([data-part="worlds"], [data-part="full-app"], [data-asked]) {
+  --around: -4px;
+  --round: 12px;
+}
+/* On a filled button the words keep the colour that can be read there. */
+[data-slot="button"][data-asked] {
+  --lit: var(--primary-foreground);
+}
+/* Around a whole list: its words stay as they are, and the pulse barely leaves it. */
+[data-part="worlds"] {
+  --around: -5px;
+  --fill: none;
+  --lit: currentcolor;
+  --wave: 1.04, 1.05;
+}
+
+[data-point="controls"] :is([data-means="ask"], [data-part="cog"]),
+[data-point="stop"] [data-means="ask"],
+:is([data-point="worlds"], [data-point="dark"], [data-point="full-app"])
+  [data-part="cog"]:not([aria-expanded="true"]),
+[data-point="worlds"] [data-part="worlds"],
+[data-point="full-app"] [data-part="full-app"],
+[data-point="dark"] [data-asked] {
+  --ring: var(--primary);
+
+  color: var(--lit, var(--primary-text));
+
+  &::before,
+  &::after {
+    position: absolute;
+    inset: var(--around, -2px -12px);
+    border: 1.5px solid var(--ring);
+    border-radius: var(--round, 999px);
+    pointer-events: none;
+    content: "";
+  }
+  &::before {
+    background: var(--fill, color-mix(in oklab, var(--ring) 11%, transparent));
+    box-shadow: 0 0 26px 2px color-mix(in oklab, var(--ring) 38%, transparent);
+    animation: den-point-land 0.5s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  }
+  &::after {
+    opacity: 0;
+    animation: den-point-pulse 2s cubic-bezier(0.2, 0.6, 0.35, 1) 0.35s 15;
+  }
+}
+/* The edges of the screen: a light along all four, where the pointer is asked to go. */
+[data-point="edges"] [data-testid="den"]::after {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  box-shadow:
+    inset 0 0 0 2px color-mix(in oklab, var(--primary) 75%, transparent),
+    inset 0 0 110px 0 color-mix(in oklab, var(--primary) 46%, transparent);
+  pointer-events: none;
+  content: "";
+  animation: den-point-edges 2s ease-in-out infinite;
+}
+
+@keyframes den-point-land {
+  from {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+@keyframes den-point-pulse {
+  0% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(var(--wave, 1.28, 1.6));
+  }
+}
+@keyframes den-point-edges {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Without motion it is simply lit. */
+@media (prefers-reduced-motion: reduce) {
+  [data-point] :is([data-means], [data-part], [data-asked])::before,
+  [data-point="edges"] [data-testid="den"]::after {
+    animation: none;
+  }
+  [data-point] :is([data-means], [data-part], [data-asked])::after {
+    display: none;
+  }
+}

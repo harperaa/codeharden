@@ -140,13 +140,13 @@ export function costFact(usage: SessionUsage | null): string | null {
   if (t.turns === 0) return "no usage recorded yet";
   const total = t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens;
   const size = `${tokenCount(total)} tokens · ${t.turns} turn${t.turns === 1 ? "" : "s"}`;
-  if (t.unpricedTurns === t.turns) {
+  if (t.unpricedTurns === t.turns && t.costUsd === 0) {
     return `Not priced (the model has no price and the provider reported no cost) · ${size}`;
   }
   const estimated = t.estimatedCostUsd > 0;
   const kind = usage.billing === "subscription" ? " API-equivalent" : "";
   const how = estimated ? " (estimated from list prices)" : "";
-  const unpriced = t.unpricedTurns > 0 ? ` · ${t.unpricedTurns} not priced` : "";
+  const unpriced = t.unpricedTurns > 0 ? ` · ${t.unpricedTurns} not fully priced` : "";
   return `${usd(t.costUsd, estimated)}${kind}${how}${unpriced} · ${size}`;
 }
 
@@ -202,7 +202,7 @@ function turnCost(t: TurnUsage): string {
   const cost =
     t.costSource === "unpriced" && total > 0
       ? "not priced"
-      : usd(t.costUsd, t.costSource === "estimated");
+      : `${usd(t.costUsd, t.costSource === "estimated")}${t.unpriced ? ", part not priced" : ""}`;
   return `${cost} · ${tokenCount(total)} tokens`;
 }
 

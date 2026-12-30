@@ -11,14 +11,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
 import { formatCombo, shortcut } from "@/lib/shortcuts";
 import { browserSttAvailability, resetBrowserSttAvailability, tts } from "@/lib/voice/engines";
 import { speak, speechQueue } from "@/lib/voice/speak";
 import { SecretField, useSecrets } from "./secret-field";
 import { LocalWhisperRows } from "./sections-voice-local";
-import { Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
+import { RowSwitch, Segmented, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 import { QuietHoursRow, ShortcutRecorder } from "./voice-controls";
 
 const LANGUAGES = ["auto", "en-US", "en-GB", "en-ZA", "de-DE", "fr-FR", "es-ES", "nl-NL"];
@@ -182,7 +181,7 @@ export function VoiceSettings() {
           label="Read final messages aloud"
           help="Messages play one after another; switching this off stops the current one. Mute single sessions from their Details tab."
         >
-          <Switch
+          <RowSwitch
             aria-label="Read final messages aloud"
             checked={v.readAloud.enabled}
             onCheckedChange={(enabled) => {
@@ -213,7 +212,7 @@ export function VoiceSettings() {
           label="Say who's speaking"
           help="Starts each message with who it's from, such as the project manager or a session's title."
         >
-          <Switch
+          <RowSwitch
             aria-label="Say who's speaking"
             checked={v.readAloud.announceSpeaker}
             onCheckedChange={(announceSpeaker) =>
@@ -276,7 +275,7 @@ export function VoiceSettings() {
           </div>
         </SettingRow>
         <SettingRow label="Only when the tab isn't focused">
-          <Switch
+          <RowSwitch
             aria-label="Only when the tab isn't focused"
             checked={v.readAloud.onlyWhenUnfocused}
             onCheckedChange={(onlyWhenUnfocused) =>

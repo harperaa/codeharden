@@ -5,6 +5,7 @@ import {
   type FactoryItemStage,
   type FactoryLoopState,
   type FactoryPrState,
+  type FactoryStatus,
   type FactoryTuning,
   type InvestigationOutcome,
   type MergeCheckName,
@@ -67,6 +68,22 @@ export const MODE_LABEL: Record<AutonomyMode, string> = {
   software_factory: "Software factory",
   dark_factory: "Dark factory",
 };
+
+/**
+ * How far a stop is: null once every agent is gone. It takes some seconds, and `isStuck` says that
+ * an agent didn't stop, however CodeDen tried.
+ */
+export function stopProgress(
+  { stillRunning }: Pick<FactoryStatus, "stillRunning">,
+  isStuck: boolean,
+) {
+  const n = stillRunning.length;
+  if (n === 0) return null;
+  const agents = n === 1 ? "one agent" : `${n} agents`;
+  return isStuck
+    ? { isStuck, label: "Stopped", detail: `except ${agents} still at work` }
+    : { isStuck, label: "Stopping", detail: `${agents} to go` };
+}
 
 export const LOOP_LABEL: Record<FactoryLoopState, { label: string; tone: Tone }> = {
   idle: { label: "Idle", tone: "idle" },

@@ -83,6 +83,8 @@ export interface ModelPickerProps {
   /** Open with the model picker shortcut (one picker per screen should set this). */
   shortcut?: boolean;
   align?: "start" | "end";
+  /** Where to sign an agent in, when that isn't the setup page. */
+  onOpenSetup?: () => void;
 }
 
 const valueKey = (v: ModelChoice | null) =>
@@ -108,6 +110,7 @@ export function ModelPicker({
   footer,
   shortcut: listen,
   align = "start",
+  onOpenSetup,
 }: ModelPickerProps) {
   const navigate = useNavigate();
   const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
@@ -217,7 +220,8 @@ export function ModelPicker({
         availability={tab.availability}
         onOpenSetup={() => {
           setOpen(false);
-          void navigate({ to: "/setup" });
+          if (onOpenSetup) onOpenSetup();
+          else void navigate({ to: "/setup" });
         }}
       />
     ) : configWarnings ? (

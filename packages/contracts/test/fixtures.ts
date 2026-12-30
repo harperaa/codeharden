@@ -166,6 +166,37 @@ export const sampleAgentEvents: AgentEvent[] = [
       rateLimits: [{ id: "5h", status: "ok", usedPercent: 12 }],
     },
   },
+  {
+    // While a turn runs: a cost for the part the provider has priced, tokens by model for the rest.
+    type: "usage.updated",
+    threadId: "t1",
+    turnId: "u7",
+    usage: {
+      inputTokens: 30,
+      outputTokens: 60,
+      cachedInputTokens: 9_000,
+      cacheWriteTokens: 700,
+      costUsd: 0.02,
+      uncosted: [
+        {
+          model: "claude-opus-5-5",
+          inputTokens: 12,
+          outputTokens: 40,
+          cacheReadTokens: 6_000,
+          cacheWriteTokens: 500,
+          cacheWrite1hTokens: 500,
+          largePrompts: {
+            inputTokens: 2,
+            outputTokens: 10,
+            cacheReadTokens: 6_000,
+            cacheWriteTokens: 500,
+            cacheWrite1hTokens: 500,
+          },
+        },
+        { inputTokens: 5, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      ],
+    },
+  },
   { type: "turn.completed", threadId: "t1", turnId: "u1", stopReason: "end_turn" },
   { type: "turn.completed", threadId: "t1", turnId: "u5", forkPoint: "msg-uuid-5" },
   { type: "turn.failed", threadId: "t1", turnId: "u2", error: { message: "boom" } },

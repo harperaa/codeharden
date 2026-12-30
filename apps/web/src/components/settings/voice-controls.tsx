@@ -2,9 +2,8 @@ import { Keyboard, X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { formatCombo, leavesTypingAlone } from "@/lib/shortcuts";
-import { SettingRow, useSettings } from "./settings-ui";
+import { RowSwitch, SettingRow, useSettings } from "./settings-ui";
 
 /** A combo from a key event, e.g. `mod+shift+space` (modifier-only presses return null). */
 export function comboFromEvent(e: KeyboardEvent | React.KeyboardEvent): string | null {
@@ -81,7 +80,7 @@ export function QuietHoursRow() {
   return (
     <SettingRow label="Quiet hours" help="Nothing is spoken in this window.">
       <div className="flex items-center gap-2">
-        <Switch
+        <RowSwitch
           aria-label="Quiet hours"
           checked={quiet !== null}
           onCheckedChange={(on) =>

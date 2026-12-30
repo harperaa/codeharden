@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
 import { factoryKeys } from "@/lib/factory";
 import { ago } from "@/lib/format";
+import { useUnsaved } from "@/stores/unsaved";
 
 /**
  * The optional spec approval (§10.1, "Approve specs before building"): a feature's spec waits for
@@ -40,8 +41,8 @@ export function SpecDecision({
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
-  const [asking, setAsking] = useState(false);
-  const [feedback, setFeedback] = useState("");
+  const { value: feedback, set: setFeedback, drop } = useUnsaved(`spec:${itemId}:${version}`, "");
+  const [asking, setAsking] = useState(feedback !== "");
   const decide = useMutation({
     mutationFn: (req: FactorySpecDecisionRequest) =>
       client.factory.decideSpec(projectId, itemId, { ...req, version }),
@@ -52,7 +53,7 @@ export function SpecDecision({
           : "Changes requested: the agent revises the spec",
       );
       setAsking(false);
-      setFeedback("");
+      drop();
       void queryClient.invalidateQueries({ queryKey: factoryKeys.all });
     },
     onError: (e: Error) => {

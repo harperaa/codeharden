@@ -189,7 +189,7 @@ export class SessionBrowser implements RelayHost {
     const refuse = (event: { preventDefault(): void }, url: string) => {
       if (isAllowedBrowserUrl(url)) return;
       event.preventDefault();
-      if (isExternalOnlyUrl(url)) void shell.openExternal(url);
+      if (isExternalOnlyUrl(url)) this.openOutside(url);
       else this.host.log(`browser: blocked navigation to ${url.slice(0, 200)}`);
     };
     contents.on("will-navigate", (event, url) => refuse(event, url));
@@ -198,7 +198,7 @@ export class SessionBrowser implements RelayHost {
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.setWindowOpenHandler(({ url }) => {
       if (isExternalOnlyUrl(url)) {
-        void shell.openExternal(url);
+        this.openOutside(url);
         return { action: "deny" };
       }
       if (!isAllowedBrowserUrl(url)) return { action: "deny" };
@@ -246,6 +246,13 @@ export class SessionBrowser implements RelayHost {
       );
       const win = this.host.window();
       if (win && !win.isDestroyed()) Menu.buildFromTemplate(template).popup({ window: win });
+    });
+  }
+
+  /** Hand a `mailto:` or `tel:` link to the OS, which may have no app for it. */
+  private openOutside(url: string): void {
+    shell.openExternal(url).catch((error: unknown) => {
+      this.host.log(`browser: no app opened ${url.slice(0, 20)}: ${String(error)}`);
     });
   }
 

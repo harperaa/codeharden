@@ -1,7 +1,7 @@
 import type { Attachment, QueuedMessage, Session } from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FileText, ListOrdered, Pencil, SendHorizontal, Trash2 } from "lucide-react";
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
 import { toast } from "sonner";
 import { ImageGallery, ImageThumbnail } from "@/components/common/image-viewer";
 import { useNow } from "@/components/factory-view/hooks";
@@ -13,6 +13,7 @@ import { ageShort } from "@/lib/format";
 import { useSnapshotData } from "@/lib/queries";
 import { queueKey, queuePosition, senderLabel, useQueuedMessages } from "@/lib/queue";
 import { cn } from "@/lib/utils";
+import { useUnsaved } from "@/stores/unsaved";
 
 /** A message waiting this long says so in the tray's header: delivery may be stuck (#657). */
 const LONG_WAIT_MS = 10 * 60_000;
@@ -66,7 +67,7 @@ function QueuedRow({
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<string | null>(null);
+  const { value: draft, set: setDraft } = useUnsaved<string | null>(`queued:${message.id}`, null);
   const refresh = () => queryClient.invalidateQueries({ queryKey: queueKey(session.id) });
   // A 409 means delivery took the message first: say so and let the list catch up.
   const onError = (e: Error) => {
@@ -116,7 +117,7 @@ function QueuedRow({
         {queuePosition(index)}
       </span>
       <div className="min-w-0 flex-1 space-y-1">
-        {from && <div className="text-3xs font-medium text-primary/80">{from}</div>}
+        {from && <div className="text-3xs font-medium text-muted-foreground">{from}</div>}
         {draft === null ? (
           message.input.text && (
             <p className="line-clamp-3 text-xs leading-relaxed whitespace-pre-wrap text-foreground">

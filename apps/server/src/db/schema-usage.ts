@@ -1,4 +1,4 @@
-import type { Role, UsageSource } from "@codeden/contracts";
+import type { Role, SubagentModelUsage, UsageSource } from "@codeden/contracts";
 import { index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
@@ -7,6 +7,9 @@ import { index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm
  * Who and what the work was for is copied from the session at write time, so reports never
  * depend on later changes to the session or project. Costs are not stored except where the
  * provider reported one: estimates are priced at query time from the current price table.
+ *
+ * A turn is one row however long it runs. Which day each part of it counts on is worked out from
+ * its reports in the event log when a report or a limit asks (`usage/day-shares.ts`).
  */
 export const usageLedger = sqliteTable(
   "usage_ledger",
@@ -27,7 +30,9 @@ export const usageLedger = sqliteTable(
     reasoningTokens: integer("reasoning_tokens").notNull().default(0),
     /** USD the provider reported for this turn; null when it reports none. */
     reportedCostUsd: real("reported_cost_usd"),
-    /** When the turn first reported usage (the day it is counted on). */
+    /** The tokens `reportedCostUsd` doesn't cover, by model (`Usage.uncosted`), while there are any. */
+    uncosted: text("uncosted", { mode: "json" }).$type<SubagentModelUsage[]>(),
+    /** When the turn first reported usage, and when it last did. */
     ts: text("ts").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -35,6 +40,8 @@ export const usageLedger = sqliteTable(
     primaryKey({ columns: [t.sessionId, t.turnId] }),
     index("usage_ledger_ts").on(t.ts),
     index("usage_ledger_project_ts").on(t.projectId, t.ts),
+    // The turns that used something in a range of time, however early they began.
+    index("usage_ledger_updated").on(t.updatedAt, t.ts),
   ],
 );
 

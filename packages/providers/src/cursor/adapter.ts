@@ -11,6 +11,7 @@ import { AcpSession } from "../acp/session";
 import type { ProviderAdapter, ProviderSession, RefreshModelsOptions } from "../adapter";
 import { executableFingerprint, ModelFreshness } from "../freshness";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import type { LocateOptions } from "../util/locate";
 import { cursorAllowListNotice } from "./allow-list";
@@ -159,7 +160,7 @@ export class CursorAdapter implements ProviderAdapter {
     await this.probe(exe).catch(() => undefined);
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     const executable = await this.executable();
     if (!executable) {
       throw new Error(
@@ -169,6 +170,7 @@ export class CursorAdapter implements ProviderAdapter {
     const session = new AcpSession(opts, {
       executable,
       spec: CURSOR_AGENT,
+      ...(processes ? { processes } : {}),
       onSetup: (setup, info) => this.onSetup(setup, info, executable),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
       ...(this.options.interruptTimeoutMs

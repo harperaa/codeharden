@@ -30,7 +30,7 @@ export function UpdateModeSetting() {
   return (
     <SettingRow label="Updates" help={updateModeHelp(mode, data?.source)}>
       <Select value={mode} onValueChange={(v) => update({ updates: { mode: v as UpdateMode } })}>
-        <SelectTrigger size="sm" className="w-44" data-testid="update-mode">
+        <SelectTrigger size="sm" className="w-44" aria-label="Updates" data-testid="update-mode">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

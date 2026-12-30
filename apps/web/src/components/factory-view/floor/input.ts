@@ -2,7 +2,8 @@ import type { CameraRig } from "./camera";
 
 /**
  * Floor mode's pointer input (#420, #476): drag to pan, the wheel or a two-finger pinch to zoom
- * around the pointer, a double-click to fit the hall again. A press that hardly moves is a tap
+ * around the pointer, a double-click to fit the hall again. Letting go of a drag while moving lets
+ * the view coast to a stop. A press that hardly moves is a tap
  * (it picks what's under it); a mouse moving with no button down hovers. Points are in CSS
  * pixels from the canvas's top left. Returns the function that unbinds it.
  */
@@ -17,6 +18,8 @@ export interface InputHandlers {
 
 /** A press that moves less than this (CSS pixels) is a tap, not a drag. */
 const TAP_SLOP = 5;
+/** The drag's last moves within this long give the speed it is let go at. */
+const FLING_MS = 90;
 
 export function bindInput(
   canvas: HTMLCanvasElement,
@@ -26,6 +29,7 @@ export function bindInput(
   const pointers = new Map<number, { x: number; y: number }>();
   let pinch: { distance: number; x: number; y: number } | null = null;
   let press: { id: number; x: number; y: number; far: boolean } | null = null;
+  let trail: { x: number; y: number; t: number }[] = [];
 
   const local = (clientX: number, clientY: number) => {
     const r = canvas.getBoundingClientRect();
@@ -48,7 +52,17 @@ export function bindInput(
     pinch = pointers.size === 2 ? twoFinger() : null;
     press =
       pointers.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, far: false } : null;
+    trail = [];
     canvas.style.cursor = "grabbing";
+  };
+  /** The speed of the drag just before `now`, in CSS pixels a second. */
+  const fling = (now: number) => {
+    const recent = trail.filter((p) => now - p.t <= FLING_MS);
+    const a = recent[0];
+    const b = recent[recent.length - 1];
+    if (!a || !b || b.t - a.t < 8) return null;
+    const s = (b.t - a.t) / 1000;
+    return { x: (b.x - a.x) / s, y: (b.y - a.y) / s };
   };
   const move = (e: PointerEvent) => {
     const was = pointers.get(e.pointerId);
@@ -60,6 +74,10 @@ export function bindInput(
     if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > TAP_SLOP) press.far = true;
     if (pointers.size === 1) {
       if (!press?.far) return;
+      trail = [
+        ...trail.filter((p) => e.timeStamp - p.t <= FLING_MS),
+        { x: e.clientX, y: e.clientY, t: e.timeStamp },
+      ];
       rig.pan(e.clientX - was.x, e.clientY - was.y);
       on.moved();
       return;
@@ -78,6 +96,11 @@ export function bindInput(
     pinch = pointers.size === 2 ? twoFinger() : null;
     if (pointers.size === 0) canvas.style.cursor = "grab";
     if (tapped) on.tap(local(e.clientX, e.clientY));
+    const speed = press?.far && e.type === "pointerup" ? fling(e.timeStamp) : null;
+    if (speed) {
+      rig.release(speed.x, speed.y);
+      on.moved();
+    }
     press = null;
   };
   const leave = (e: PointerEvent) => {

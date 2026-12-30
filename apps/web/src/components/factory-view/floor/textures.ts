@@ -1,166 +1,16 @@
 import { providerMark } from "@/components/common/provider-logos";
 import { oklchToSrgb, type Rgb, srgbToHex } from "@/lib/oklch";
-import { BOOTH, WALKWAY, type WorkshopLayout } from "../scene/layout";
 import { canvasOf } from "./kit";
 import type { FloorPalette } from "./palette";
 
 /**
- * Floor mode's textures (#420), drawn on canvases at runtime so nothing is fetched: the painted
- * floor (lane lines, zone names, the repair bay's hazard stripes), the sign text, provider badges,
- * the count displays and the budget dial.
+ * Floor mode's textures (#420), drawn on canvases at runtime so nothing is fetched: the sign
+ * text, provider badges, the count displays and the budget dial. The painted floor is
+ * `floor-paint.ts`.
  */
 
-const FONT = `"Geist Variable", system-ui, sans-serif`;
+export const FONT = `"Geist Variable", system-ui, sans-serif`;
 const hex = srgbToHex;
-
-/** Pixels per world unit on the floor, smaller for very long halls so the canvas stays modest. */
-export function floorScale(layout: WorkshopLayout): number {
-  const { x0, x1 } = layout.bounds;
-  return Math.max(24, Math.min(64, Math.floor(4096 / (x1 - x0))));
-}
-
-/** A cheap repeatable noise, so the concrete looks the same on every paint. */
-function speckle(i: number): number {
-  const x = Math.sin(i * 12.9898) * 43758.5453;
-  return x - Math.floor(x);
-}
-
-/** The whole floor in one texture: concrete, lane lines, zone names and the bay's stripes. */
-export function floorCanvas(layout: WorkshopLayout, p: FloorPalette): HTMLCanvasElement {
-  const { x0, x1, z0, z1 } = layout.bounds;
-  const s = floorScale(layout);
-  const canvas = canvasOf((x1 - x0) * s, (z1 - z0) * s);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return canvas;
-  const px = (x: number) => (x - x0) * s;
-  const pz = (z: number) => (z - z0) * s;
-  ctx.fillStyle = hex(p.floor);
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  // Bake soft pools of light and contact shadows into the floor once, even for long halls.
-  for (const zone of layout.zones) {
-    const x = px((zone.x0 + zone.x1) / 2);
-    const light = ctx.createRadialGradient(x, 0, 0, x, 0, s * 3.5);
-    light.addColorStop(0, p.dark ? "#a9dfff58" : "#ffffffbf");
-    light.addColorStop(1, "#c7e7ff00");
-    ctx.fillStyle = light;
-    ctx.fillRect(x - s * 3.5, 0, s * 7, s * 3.5);
-  }
-  for (const seats of Object.values(layout.seats))
-    for (const seat of seats) {
-      if (!seat.desk) continue;
-      const x = px(seat.desk.x),
-        z = pz(seat.desk.z);
-      const shade = ctx.createRadialGradient(x, z, 0, x, z, s * 0.74);
-      shade.addColorStop(0, "#08112395");
-      shade.addColorStop(1, "#08112300");
-      ctx.fillStyle = shade;
-      ctx.fillRect(x - s, z - s, 2 * s, 2 * s);
-    }
-  // Concrete: faint speckles and expansion joints.
-  for (let i = 0; i < canvas.width * canvas.height * 0.0016; i++) {
-    ctx.fillStyle = speckle(i * 3) > 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)";
-    ctx.fillRect(speckle(i) * canvas.width, speckle(i * 7 + 1) * canvas.height, 2, 2);
-  }
-  ctx.strokeStyle = p.dark ? "rgba(0,0,0,0.18)" : "rgba(0,0,0,0.05)";
-  ctx.lineWidth = 1;
-  for (let y = s; y < canvas.height; y += s) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(canvas.width, y);
-    ctx.stroke();
-  }
-  for (let x = x0 + 1; x < x1; x++) {
-    ctx.beginPath();
-    ctx.moveTo(px(x), 0);
-    ctx.lineTo(px(x), canvas.height);
-    ctx.stroke();
-  }
-
-  // Lane lines in the primary colour: both edges of each walkway between zones, and along the
-  // front walkway.
-  ctx.fillStyle = hex(p.lane);
-  const line = Math.max(2, s * 0.05);
-  const front = z1 - WALKWAY;
-  const zones = layout.zones;
-  zones.forEach((zone, i) => {
-    const next = zones[i + 1];
-    const right = next ? next.x0 : layout.booth.x0 - 0.1;
-    ctx.fillRect(px(zone.x1 + 0.08) - line / 2, pz(z0 + 0.15), line, pz(front) - pz(z0 + 0.15));
-    ctx.fillRect(px(right - 0.08) - line / 2, pz(z0 + 0.15), line, pz(front) - pz(z0 + 0.15));
-  });
-  ctx.fillRect(
-    px(layout.bay.x1 + 0.1),
-    pz(front) - line / 2,
-    px(x1 - 0.15) - px(layout.bay.x1 + 0.1),
-    line,
-  );
-
-  // Zone names, in capitals, in the front walkway (Intake's between its pallet and the bay).
-  ctx.fillStyle = p.paint;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  for (const zone of zones) {
-    const width = (zone.x1 - zone.x0 - 0.1) * s;
-    const z = zone.id === "intake" ? (layout.bay.z0 + layout.pallet.z1) / 2 : z1 - WALKWAY / 2;
-    if (zone.id !== "intake" && zone.id !== "ship") {
-      ctx.beginPath();
-      const x = px(zone.x1 + 0.51),
-        y = pz(z);
-      ctx.moveTo(x - s * 0.12, y - s * 0.15);
-      ctx.lineTo(x + s * 0.06, y);
-      ctx.lineTo(x - s * 0.12, y + s * 0.15);
-      ctx.strokeStyle = p.paint;
-      ctx.lineWidth = s * 0.06;
-      ctx.stroke();
-    }
-    let size = s * 0.42;
-    ctx.font = `800 ${size}px ${FONT}`;
-    const measured = ctx.measureText(zone.label).width;
-    if (measured > width) size *= width / measured;
-    ctx.font = `800 ${size}px ${FONT}`;
-    ctx.fillText(zone.label, px((zone.x0 + zone.x1) / 2), pz(z));
-  }
-
-  // The repair bay: hazard stripes inside a painted border.
-  const bay = layout.bay;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(px(bay.x0), pz(bay.z0), (bay.x1 - bay.x0) * s, (bay.z1 - bay.z0) * s);
-  ctx.clip();
-  ctx.fillStyle = p.dark ? "rgba(0,0,0,0.25)" : "rgba(0,0,0,0.06)";
-  ctx.fill();
-  ctx.fillStyle = hex(p.hazard);
-  const band = s * 0.16;
-  const edge = s * 0.18;
-  for (let i = -canvas.height; i < canvas.width; i += band * 2) {
-    ctx.beginPath();
-    ctx.moveTo(i, pz(bay.z1));
-    ctx.lineTo(i + band, pz(bay.z1));
-    ctx.lineTo(i + band + canvas.height, pz(bay.z1) - canvas.height);
-    ctx.lineTo(i + canvas.height, pz(bay.z1) - canvas.height);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
-  ctx.fillStyle = hex(p.floor);
-  ctx.fillRect(
-    px(bay.x0) + edge,
-    pz(bay.z0) + edge,
-    (bay.x1 - bay.x0) * s - edge * 2,
-    (bay.z1 - bay.z0) * s - edge * 2,
-  );
-
-  // Where the shipping crew stands: painted squares.
-  ctx.strokeStyle = p.paint;
-  ctx.lineWidth = Math.max(1.5, s * 0.03);
-  for (const seat of layout.seats.ship) {
-    const half = 0.32 * s;
-    ctx.strokeRect(px(seat.stand.x) - half, pz(seat.stand.z) - half, half * 2, half * 2);
-  }
-  // A marked bay under the PM's booth.
-  ctx.strokeRect(px(layout.booth.x0) - 3, pz(layout.booth.z0), BOOTH.w * s + 6, BOOTH.d * s + 3);
-  return canvas;
-}
 
 /** Text on a dark sign, one row per label, for an atlas: row i spans v from 1 - (i+1)/n to 1 - i/n. */
 export function signAtlas(
@@ -177,17 +27,16 @@ export function signAtlas(
     const y = i * rowH;
     ctx.fillStyle = hex(p.sign);
     ctx.fillRect(0, y, w, rowH);
-    ctx.fillStyle = hex(p.lane);
-    ctx.fillRect(0, y + rowH - 6, w, 6);
     ctx.fillStyle = p.signInk;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    let size = rowH * 0.52;
+    ctx.letterSpacing = "3px";
+    let size = rowH * 0.56;
     ctx.font = `700 ${size}px ${FONT}`;
     const measured = ctx.measureText(label).width;
     if (measured > w * 0.88) size *= (w * 0.88) / measured;
     ctx.font = `700 ${size}px ${FONT}`;
-    ctx.fillText(label, w / 2, y + rowH * 0.46);
+    ctx.fillText(label, w / 2 + 1.5, y + rowH * 0.53);
   });
   return canvas;
 }
@@ -214,44 +63,54 @@ export function displayCanvas(value: string, caption: string, p: FloorPalette): 
 }
 
 /**
- * The status board over the dock: today's merges, agents working and items waiting on you, as
- * three big figures with their captions. The waiting figure is amber when someone waits.
+ * The ticker under the big screen: today's merges, agents working and items that need you, each
+ * a figure with its caption beside it. The last is amber while anything waits on you.
  */
-export function boardCanvas(
-  merged: number,
-  working: number,
-  waiting: number,
+export function paintTicker(
+  canvas: HTMLCanvasElement,
+  n: { merged: number; working: number; waiting: number },
   p: FloorPalette,
-): HTMLCanvasElement {
-  const canvas = canvasOf(576, 176);
+): void {
   const ctx = canvas.getContext("2d");
-  if (!ctx) return canvas;
-  ctx.fillStyle = hex(p.sign);
-  ctx.fillRect(0, 0, 576, 176);
-  ctx.strokeStyle = hex(p.lane);
-  ctx.lineWidth = 6;
-  ctx.strokeRect(3, 3, 570, 170);
-  const cols: [string, string, string][] = [
-    [String(merged), "MERGED TODAY", hex(p.lamp.green)],
-    [String(working), "AGENTS WORKING", p.signInk],
-    [String(waiting), "WAITING ON YOU", waiting > 0 ? hex(p.lamp.amber) : p.signInk],
+  if (!ctx) return;
+  const { width: w, height: h } = canvas;
+  ctx.fillStyle = "#101216";
+  ctx.fillRect(0, 0, w, h);
+  const cells: [number, string, string][] = [
+    [n.merged, "MERGED TODAY", n.merged > 0 ? hex(p.lamp.green) : "#8b919d"],
+    [n.working, "WORKING", n.working > 0 ? "#eceef2" : "#8b919d"],
+    [n.waiting, n.waiting === 1 ? "NEEDS YOU" : "NEED YOU", "#8b919d"],
   ];
-  ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  cols.forEach(([value, caption, ink], i) => {
-    const x = 96 + i * 192;
-    if (i > 0) {
-      ctx.fillStyle = "rgba(255,255,255,0.12)";
-      ctx.fillRect(i * 192, 24, 2, 128);
+  ctx.textAlign = "left";
+  const widths = [0.4, 0.27, 0.33];
+  let x = 0;
+  cells.forEach(([value, caption, ink], i) => {
+    const cw = w * (widths[i] as number);
+    const lit = i === 2 && n.waiting > 0;
+    if (lit) {
+      ctx.fillStyle = hex(p.lane);
+      ctx.beginPath();
+      ctx.roundRect(x + 10, 14, cw - 24, h - 28, 16);
+      ctx.fill();
+    } else if (i > 0) {
+      ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+      ctx.fillRect(x, 34, 2, h - 68);
     }
-    ctx.fillStyle = ink;
-    ctx.font = `700 72px ${FONT}`;
-    ctx.fillText(value, x, 74);
-    ctx.fillStyle = p.signInk;
-    ctx.font = `600 19px ${FONT}`;
-    ctx.fillText(caption, x, 138);
+    ctx.font = `700 92px ${FONT}`;
+    const vw = ctx.measureText(String(value)).width;
+    ctx.font = `650 38px ${FONT}`;
+    ctx.letterSpacing = "2px";
+    const tw = ctx.measureText(caption).width;
+    const from = x + (cw - vw - 22 - tw) / 2;
+    ctx.fillStyle = lit ? "#1a1408" : "#b9bec8";
+    ctx.fillText(caption, from + vw + 22, h / 2 + 4);
+    ctx.letterSpacing = "0px";
+    ctx.font = `700 92px ${FONT}`;
+    ctx.fillStyle = lit ? "#1a1408" : ink;
+    ctx.fillText(String(value), from, h / 2 + 4);
+    x += cw;
   });
-  return canvas;
 }
 
 /** The sign on intake's door while the factory drains: CLOSED, in white on red. */
@@ -348,20 +207,6 @@ export function badgeCanvas(
   ctx.textBaseline = "middle";
   ctx.font = `800 76px ${FONT}`;
   ctx.fillText((name || providerId || "?").charAt(0).toUpperCase(), 64, 70);
-  return canvas;
-}
-
-/** A soft round shadow: black, fading out to the edge. */
-export function shadowCanvas(): HTMLCanvasElement {
-  const canvas = canvasOf(64, 64);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return canvas;
-  const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 32);
-  g.addColorStop(0, "rgba(0,0,0,1)");
-  g.addColorStop(0.55, "rgba(0,0,0,0.7)");
-  g.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
   return canvas;
 }
 

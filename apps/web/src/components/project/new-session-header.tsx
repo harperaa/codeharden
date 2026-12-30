@@ -1,6 +1,6 @@
 import type { Project } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
-import { KeyRound, MoreHorizontal, X } from "lucide-react";
+import { MoreHorizontal, X } from "lucide-react";
 import { MobileNavButton } from "@/components/shell/mobile-nav";
 import { ProjectTile } from "@/components/shell/sidebar/project-group";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 
 /**
  * Top bar of the New session draft, laid out like a session's: the project, "New session", and
- * a ⋯ control for the optional work key, which is sent with the first message. A key that is set
- * shows as a chip.
+ * a ⋯ control for the optional work key, which is sent with the first message. `StartSession` shows a
+ * key that is set.
  */
 export function NewSessionHeader({
   project,
@@ -22,7 +22,6 @@ export function NewSessionHeader({
   workKey: string;
   onWorkKey: (key: string) => void;
 }) {
-  const key = workKey.trim();
   return (
     <header className="@container flex h-[var(--page-bar)] shrink-0 items-center gap-2.5 border-b border-border px-4">
       <MobileNavButton />
@@ -33,20 +32,13 @@ export function NewSessionHeader({
           params={{ projectId: project.id }}
           className="hidden shrink-0 text-[13px] text-muted-foreground hover:text-foreground @[36rem]:inline"
         >
-          {project.name} <span className="text-muted-foreground/50">/</span>
+          {project.name}{" "}
+          <span className="text-muted-foreground/50" aria-hidden>
+            /
+          </span>
         </Link>
         <h1 className="min-w-0 truncate text-base font-semibold tracking-tight">New session</h1>
       </div>
-      {key && (
-        <span
-          title="Work key: sessions with the same key are flagged as duplicates"
-          className="ml-1 inline-flex h-6 max-w-44 items-center gap-1.5 rounded-md border border-border/80 px-2 text-2xs text-muted-foreground [&_svg]:size-3"
-          data-testid="work-key-chip"
-        >
-          <KeyRound />
-          <span className="truncate font-mono">{key}</span>
-        </span>
-      )}
       <div className="ml-auto flex shrink-0 items-center">
         <Popover>
           <PopoverTrigger asChild>

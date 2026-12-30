@@ -31,6 +31,8 @@ export interface ToolCallResult {
 export interface ToolCaller extends Omit<McpTokenClaims, "jti"> {
   caller: "mcp" | "ui";
   signal: AbortSignal;
+  /** The call's MCP `_meta`. */
+  meta?: Record<string, unknown>;
 }
 
 /**
@@ -105,6 +107,7 @@ export class ToolRegistry {
         signal: caller.signal,
         sessionId: caller.sessionId,
         projectId: caller.projectId,
+        meta: caller.meta,
         services: this.services,
       } as never);
       if (output instanceof ToolOutput) {

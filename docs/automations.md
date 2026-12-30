@@ -6,9 +6,9 @@ Automations are background work you switch on per project: a weekly security aud
 
 ## Where to find them
 
-- **Sidebar → project → Automations** lists each automation with its switch, **Run**, the next occurrence and its last run.
+- A project's **Automations** tab lists each automation with its switch, **Run**, the next occurrence and its last run.
 - The **Automations** page has three tabs: **Automations**, **Runs** (history with status and skip reasons) and **Templates** (the built-in and global templates, and the starter set). Its header has **New automation**, **Import** and **Export all**.
-- The project's **Now / Next** strip shows the upcoming runs, where you can skip the next one.
+- **Coming up**, there and on the project's **Sessions** tab, shows the next runs, where you can skip one.
 - **Settings → General → Automations** is the master switch for all of them.
 
 ![A sample project's Automations page: each automation with its schedule or trigger, Run and its switch, some on and some off, and the next runs on the right with Skip](images/harden/automations.png)
@@ -111,7 +111,7 @@ In files, the editor's choices are stored as one of three trigger types. Schedul
 | **Event** | `type: event`, `event`, optional `filter` | See the event list below |
 | **Manual** | `type: manual` | Runs only when you (or a PM) start it |
 
-In a project in **Manual** [autonomy mode](software-factory.md), scheduled and event automations don't fire on their own (the Now / Next strip is empty); you can still run any automation by hand.
+In a project in **Manual** [autonomy mode](software-factory.md), scheduled and event automations don't fire on their own (nothing shows under Coming up); you can still run any automation by hand.
 
 **Events:**
 

@@ -8,6 +8,7 @@ import { isVerdictRecord, verdictHead } from "./approval";
 import type { FactoryContext } from "./context";
 import type { FactoryPr } from "./github-port";
 import { closeInboxFor } from "./merge";
+import { isReviewerFailure, STAYS_FAILED } from "./provider-failure";
 import { MERGE_QUEUED } from "./queue";
 import { headSeenAt } from "./rebase";
 import { withoutRecheck } from "./recheck";
@@ -127,6 +128,7 @@ function stale(key: string): boolean {
       "rereview_pending",
       "rereview_sent",
       "reviewer_restarted",
+      STAYS_FAILED,
     ].includes(key) || key.startsWith("conflict_from_")
   );
 }
@@ -171,10 +173,10 @@ export function resumeReview(
     note: opts.note,
     nudges: {
       // A full review replaces a re-check still owed and the environment strikes; a retry
-      // also starts the automatic re-reviews afresh.
+      // also starts the automatic re-reviews afresh, and forgets which reviewers failed.
       ...Object.fromEntries(
         Object.entries(withoutRecheck(withoutStrikes(i.nudges))).filter(
-          ([k]) => !stale(k) && !(opts.retry && k.startsWith(AUTO)),
+          ([k]) => !stale(k) && !(opts.retry && (k.startsWith(AUTO) || isReviewerFailure(k))),
         ),
       ),
       [CLEAN_REVIEW]: at,

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AutonomyLevel, ModelSpeed, ProviderId, QuietHours, ReasoningEffort } from "./common";
+import { DenSettings } from "./den";
 import { HardenSettings } from "./harden-decision-style";
 import { HARDEN_AUTO_SWITCH_ON_LIMIT_DEFAULT } from "./harden-defaults";
 import { DEFAULT_ATTACHMENT_LIMIT_MB, MAX_ATTACHMENT_LIMIT_MB } from "./input";
@@ -266,6 +267,15 @@ export const Settings = z.object({
     .object({
       /** Stops every project's factory loop and all factory sessions. */
       killSwitch: z.boolean().default(false),
+      /**
+       * Who writes docs, who reviews and who scouts in factories that leave it on Automatic
+       * (`FactoryTuning.docsBuilderProvider`, `reviewerProvider`, `scoutProvider`). `auto`: docs
+       * by the builder's agent, reviews by another provider's when one is available
+       * (`HARDEN_AUTOMATIC_REVIEWER`), a scout on the project's. Builders have the default of agent sessions (`providers.agent`).
+       */
+      docs: RoleDefaults.prefault({}),
+      reviewer: RoleDefaults.prefault({}),
+      scout: RoleDefaults.prefault({}),
     })
     .prefault({}),
   /** Policy v2 applies to existing installations as well as new work. */
@@ -379,6 +389,8 @@ export const Settings = z.object({
       completedAt: z.iso.datetime().nullable().default(null),
     })
     .prefault({}),
+  /** The Den (§13): which view opens first, its world, and whether it has been introduced. */
+  den: DenSettings.prefault({}),
 });
 export type Settings = z.infer<typeof Settings>;
 /** Settings as accepted on input: any subset, defaults fill the rest. */

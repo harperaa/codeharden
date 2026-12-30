@@ -1,23 +1,12 @@
-import type { ApprovalDecision, ItemOf } from "@codeden/contracts";
+import { type ApprovalDecision, type ItemOf, unseenMarked } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { Check, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { approvalActionLabel } from "./approval-actions";
 import { PlanApprovalCard } from "./plan-approval-card";
-
-const actionLabel: Record<ItemOf<"approval_request">["action"], string> = {
-  command: "Command",
-  file_change: "File change",
-  outside_worktree: "Outside the worktree",
-  network: "Network access",
-  git_destructive: "Destructive git",
-  secrets: "Secrets access",
-  tool: "Tool",
-  plan: "Plan",
-  other: "Action",
-};
 
 const decisionLabel: Record<ApprovalDecision, string> = {
   allow_once: "Approved once",
@@ -43,17 +32,15 @@ export function ApprovalCard({
   if (item.action === "plan") {
     return <PlanApprovalCard item={item} sessionId={sessionId} compact={compact} plan={plan} />;
   }
-  return <ActionApprovalCard item={item} sessionId={sessionId} compact={compact} />;
+  return <ActionApprovalCard item={item} sessionId={sessionId} />;
 }
 
 function ActionApprovalCard({
   item,
   sessionId,
-  compact,
 }: {
   item: ItemOf<"approval_request">;
   sessionId: string;
-  compact: boolean;
 }) {
   const client = useClient();
   const pending = item.status === "in_progress";
@@ -88,20 +75,24 @@ function ActionApprovalCard({
         <ShieldAlert className="size-4 text-status-waiting" />
         <span className="text-xs font-semibold text-status-waiting">Approval needed</span>
         <span className="ml-auto rounded-full border border-status-waiting/25 px-2 py-px text-3xs text-status-waiting/90">
-          {actionLabel[item.action]}
+          {approvalActionLabel[item.action]}
         </span>
       </div>
       <div className="space-y-3 p-4 pt-2 wrap-anywhere sm:px-5 sm:pb-5">
-        <p className="text-base font-semibold tracking-tight">{item.title}</p>
-        {item.reason && <p className="text-sm leading-relaxed text-foreground/85">{item.reason}</p>}
+        <p className="text-base font-semibold tracking-tight">{unseenMarked(item.title)}</p>
+        {item.reason && (
+          <p className="text-sm leading-relaxed text-foreground/85">{unseenMarked(item.reason)}</p>
+        )}
         {item.command && (
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[12px] text-foreground/90 scroll-thin">
-            <span className="text-primary/80 select-none">$ </span>
-            {item.command}
+            <span className="text-muted-foreground select-none">$ </span>
+            {unseenMarked(item.command)}
           </pre>
         )}
         {item.paths && item.paths.length > 0 && (
-          <div className="font-mono text-2xs text-muted-foreground">{item.paths.join(" · ")}</div>
+          <div className="font-mono text-2xs text-muted-foreground">
+            {unseenMarked(item.paths.join(" · "))}
+          </div>
         )}
         {item.url && (
           // Only web links reach a card (the contract checks); the user opens it themselves.
@@ -109,14 +100,14 @@ function ActionApprovalCard({
             href={item.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="block truncate font-mono text-[12px] text-primary underline-offset-2 hover:underline"
+            className="block font-mono text-[12px] link"
           >
-            {item.url}
+            {unseenMarked(item.url)}
           </a>
         )}
-        {!compact && args && (
-          <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[12px] text-foreground/90 scroll-thin">
-            {args}
+        {args && (
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[12px] text-foreground/90 scroll-thin">
+            {unseenMarked(args)}
           </pre>
         )}
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -146,9 +137,9 @@ function ActionApprovalCard({
               Always allow this session
             </Button>
           )}
-          {!compact && item.cwd && (
-            <span className="ml-auto truncate font-mono text-3xs text-muted-foreground/70">
-              {item.cwd}
+          {item.cwd && (
+            <span className="ml-auto min-w-0 font-mono text-3xs text-muted-foreground">
+              {unseenMarked(item.cwd)}
             </span>
           )}
         </div>
@@ -157,10 +148,16 @@ function ActionApprovalCard({
   );
 }
 
-/** The arguments of a tool approval (an MCP tool, say), when it has any. */
+/**
+ * Everything the tool would be given, whatever the approval is about: the permissions it asks for
+ * or what it would write are only here. Not when that is just the command, which is shown above.
+ */
 function toolArguments(item: ItemOf<"approval_request">): string | undefined {
-  const input = item.toolInput;
-  if (item.action !== "tool" || input === undefined || input === null) return undefined;
-  if (typeof input === "object" && Object.keys(input).length === 0) return undefined;
+  const { toolInput: input, command } = item;
+  if (input === undefined || input === null) return undefined;
+  if (typeof input === "object" && !Array.isArray(input)) {
+    const fields = Object.entries(input);
+    if (fields.every(([key, value]) => key === "command" && value === command)) return undefined;
+  }
   return JSON.stringify(input, null, 2);
 }

@@ -25,10 +25,8 @@ export function PlanCard({ item }: { item: ItemOf<"plan"> }) {
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex items-center gap-2 border-b border-border px-3.5 py-2">
-        <ClipboardList className="size-4 text-primary" />
-        <span className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
-          Plan
-        </span>
+        <ClipboardList className="size-4 text-muted-foreground" />
+        <span className="text-2xs font-semibold text-muted-foreground">Plan</span>
         <Button
           variant="ghost"
           size="xs"
@@ -117,9 +115,7 @@ export function NoticeCard({ item }: { item: ItemOf<"notice"> }) {
     >
       <Icon className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{item.message}</span>
-      {item.code && (
-        <span className="ml-auto shrink-0 font-mono text-3xs opacity-60">{item.code}</span>
-      )}
+      {item.code && <span className="ml-auto shrink-0 text-2xs">{item.code}</span>}
     </div>
   );
 }

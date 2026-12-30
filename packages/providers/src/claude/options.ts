@@ -91,7 +91,8 @@ export interface QueryOptionsInput {
   hooks: Partial<Record<HookEvent, HookCallbackMatcher[]>>;
   abortController: AbortController;
   resume?: string;
-  stderr?: (data: string) => void;
+  /** Starts Claude Code in the SDK's place (`spawnClaude`). */
+  spawn?: Options["spawnClaudeCodeProcess"];
   /**
    * The session's MCP servers as a private file (`writePrivateMcpConfig` with `{ mcpServers }`),
    * required when it has any.
@@ -147,7 +148,7 @@ export function buildQueryOptions(input: QueryOptionsInput): Options {
     canUseTool: input.canUseTool,
     hooks: input.hooks,
     abortController: input.abortController,
-    ...(input.stderr ? { stderr: input.stderr } : {}),
+    ...(input.spawn ? { spawnClaudeCodeProcess: input.spawn } : {}),
   };
 }
 

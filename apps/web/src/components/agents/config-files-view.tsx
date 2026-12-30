@@ -3,12 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { FilePlus2, FileText, FolderOpen, Plus } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { EmptyState, ProviderMark } from "@/components/common/bits";
+import { UnsavedMark } from "@/components/common/unsaved";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
-import { ConfigFileEditor } from "./config-file-editor";
+import { ConfigFileEditor, unsavedFileKey } from "./config-file-editor";
 import type { NewConfigKind } from "./config-templates";
 import { NewConfigFileDialog } from "./new-config-file-dialog";
 
@@ -17,7 +18,11 @@ const PROVIDERS = [
   { id: "codex", label: "Codex" },
 ] as const;
 const scopeOrder = { user: 0, project: 1, local: 2 };
-const scopeTone = { user: "text-chart-2", project: "text-primary", local: "text-chart-4" };
+const scopeTone = {
+  user: "text-muted-foreground",
+  project: "text-foreground",
+  local: "text-muted-foreground",
+};
 const scopeLabel = { user: "user", project: "project", local: "local" };
 
 export const fileKey = (f: Pick<AgentConfigFile, "root" | "projectId" | "path">) =>
@@ -145,7 +150,7 @@ export function ConfigFilesView({
             <p className="p-3 text-xs text-muted-foreground">{emptyText}</p>
           )}
           {files.data?.autoMemoryDir && kinds.includes("auto_memory") && (
-            <p className="mt-2 flex items-start gap-1.5 px-2 text-3xs break-all text-muted-foreground/80">
+            <p className="mt-2 flex items-start gap-1.5 px-2 text-3xs break-all text-muted-foreground">
               <FolderOpen className="mt-px size-3 shrink-0" /> Auto memory:{" "}
               {files.data.autoMemoryDir}
             </p>
@@ -213,11 +218,14 @@ function FileRow({
         {f.exists ? (
           <FileText className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         ) : (
-          <FilePlus2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" />
+          <FilePlus2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         )}
         <span className="min-w-0 flex-1">
-          <span className={cn("block truncate text-[13px]", !f.exists && "text-muted-foreground")}>
-            {label}
+          <span className="flex items-center gap-1.5">
+            <span className={cn("truncate text-[13px]", !f.exists && "text-muted-foreground")}>
+              {label}
+            </span>
+            <UnsavedMark of={unsavedFileKey(f)} />
           </span>
           <span className="block truncate text-3xs text-muted-foreground">
             {f.description ?? (f.root === "home" ? `~/${f.path}` : f.path)}

@@ -48,7 +48,7 @@ export function NeedActions({
       data-testid="factory-view-need"
       data-need={need.kind}
     >
-      <span className="mr-auto min-w-0 text-2xs font-medium text-status-waiting">{need.label}</span>
+      <span className="mr-auto min-w-0 text-xs font-medium text-status-waiting">{need.label}</span>
       {need.kind === "merge" && prUrl && (
         <Button size="xs" variant="outline" onClick={() => platform.openExternal(prUrl)}>
           <ExternalLink /> Open PR
@@ -111,23 +111,9 @@ export function NeedsYouCard({
   projectId: string;
 }) {
   return (
-    <div className="flex flex-col">
-      <ViewCardButton
-        card={card}
-        now={now}
-        onOpen={onOpen}
-        className="rounded-b-none border-b-0 shadow-none"
-      />
-      <NeedActions
-        card={card}
-        projectId={projectId}
-        className={cn(
-          "rounded-b-lg border px-2.5 py-1.5",
-          card.state === "failed"
-            ? "border-status-failed/50 bg-status-failed/[0.05]"
-            : "border-status-waiting/50 bg-status-waiting/[0.05]",
-        )}
-      />
+    <div className="flex h-full flex-col rounded-lg bg-card">
+      <ViewCardButton card={card} now={now} onOpen={onOpen} className="flex-1 rounded-b-none" />
+      <NeedActions card={card} projectId={projectId} className="px-3 pt-0.5 pb-2.5" />
     </div>
   );
 }

@@ -1,9 +1,9 @@
 import type { AgentStep, SceneAgent } from "../scene/agents";
 
 /**
- * A figure's name tag (#476): the small paper tag hanging from it, with its issue number and a
- * glyph for its step ("#142" and a hammer while it implements), or its role for agents without
- * an item. Pure; the overlay draws the glyph.
+ * What names a figure on its label (#476): its issue number and a glyph for its step ("#142" and
+ * a hammer while it implements), or its role for agents without an item. Pure; the label draws
+ * the glyph.
  */
 
 export type TagGlyph = AgentStep | "pm" | "scout" | "area";

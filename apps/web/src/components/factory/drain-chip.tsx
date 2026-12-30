@@ -14,7 +14,7 @@ export function DrainChip({ f }: { f: FactoryStatus }) {
     : "";
   return (
     <span
-      className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-status-waiting/12 px-2 py-0.5 text-2xs font-medium text-status-waiting"
+      className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-xs text-status-waiting"
       data-testid="factory-drain"
     >
       <Hourglass className="size-3 shrink-0" aria-hidden />

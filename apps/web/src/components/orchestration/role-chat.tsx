@@ -115,34 +115,38 @@ export function RoleChat({
   kind: role,
   projectId,
   empty,
-  overview,
+  header,
 }: {
   /** Which role chat: the orchestrator or a project's PM. */
   kind: OrchestrationRole;
   projectId: string | null;
   /** Empty-state content; gets the composer draft key suggestions should write to. */
   empty: (draftKey: string) => ReactNode;
-  overview?: ReactNode;
+  /** The page's own header, given the thread's actions (none before the first message). */
+  header?: (actions: ReactNode) => ReactNode;
 }) {
   const session = useRoleSession(role, projectId);
   const project = useProject(projectId);
   if (session)
-    return <ThreadView overview={overview} sessionId={session.id} empty={empty(session.id)} />;
+    return <ThreadView header={header} sessionId={session.id} empty={empty(session.id)} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="role-chat-start">
-      <header className="flex h-[var(--page-bar)] shrink-0 items-center gap-2.5 border-b border-border px-4">
-        <MobileNavButton />
-        <Bot data-role={role} aria-hidden className="size-4 shrink-0 text-primary" />
-        <h1 className="truncate text-base font-semibold tracking-tight">
-          {role === "orchestrator"
-            ? "Orchestrator"
-            : `${project?.name ?? "Project"} · Project manager`}
-        </h1>
-        <span className="text-2xs text-muted-foreground">Not started</span>
-        <ReadOnlyBadge className="ml-auto" />
-      </header>
+      {header ? (
+        header(null)
+      ) : (
+        <header className="flex h-[var(--page-bar)] shrink-0 items-center gap-2.5 border-b border-border px-4">
+          <MobileNavButton />
+          <Bot data-role={role} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <h1 className="truncate text-base font-semibold tracking-tight">
+            {role === "orchestrator"
+              ? "Orchestrator"
+              : `${project?.name ?? "Project"} · Project manager`}
+          </h1>
+          <span className="text-2xs text-muted-foreground">Not started</span>
+          <ReadOnlyBadge className="ml-auto" />
+        </header>
+      )}
       <DevPreviewPmBar projectId={role === "pm" ? projectId : null} />
-      {overview}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {empty(roleDraftKey(role, projectId))}
       </div>

@@ -46,8 +46,13 @@ export function priceSubagent(
       cacheWriteTokens: u.cacheWriteTokens,
       reasoningTokens: u.reasoningTokens ?? 0,
     };
-    const cost = costOf(
-      { ...tokens, provider: session.provider, model, reportedCostUsd: reportedCost(u) },
+    const { unpriced: _part, ...cost } = costOf(
+      {
+        ...u,
+        provider: session.provider,
+        model,
+        reportedCostUsd: reportedCost(u),
+      },
       overrides,
     );
     const label = findPrice(session.provider, model, overrides)?.label;

@@ -40,7 +40,7 @@ export function OriginBadges({ item }: { item: AutomationListItem }) {
         </Tooltip>
       )}
       {by === "pm" && (
-        <span className="flex items-center gap-1 rounded bg-primary/10 px-1.5 py-px text-3xs text-primary">
+        <span className="flex items-center gap-1 rounded bg-muted px-1.5 py-px text-2xs text-foreground/85">
           <Bot className="size-3" /> Created by the PM
         </span>
       )}

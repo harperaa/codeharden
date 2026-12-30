@@ -47,7 +47,7 @@ function PlaceholderMenu({
         {groups.map((g, i) => (
           <div key={g.group}>
             {i > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuLabel className="text-3xs uppercase tracking-wide text-muted-foreground">
+            <DropdownMenuLabel className="text-2xs text-muted-foreground">
               {g.group}
             </DropdownMenuLabel>
             {g.items.map((p) => (

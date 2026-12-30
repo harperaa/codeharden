@@ -15,19 +15,132 @@ through CDP, and `BrowserSession` doesn't care which engine is underneath.
 
 | File | Concern |
 |---|---|
-| `launcher.ts` | Finds and launches installed Edge/Chrome via playwright-core `channel` (Edge first on Windows, Chrome first elsewhere), optional consented fallback to a downloaded Chromium, browser pid via `SystemInfo.getProcessInfo`. Driven over Playwright's pipe only: no `--remote-debugging-port`, so no other process can attach to the browser that holds every session's context (`test/browser-listeners.test.ts`) |
+| `launcher.ts` | Finds and launches installed Edge/Chrome via playwright-core `channel` (Edge first on Windows, Chrome first elsewhere), optional consented fallback to a downloaded Chromium, browser pid via `SystemInfo.getProcessInfo`. Driven over Playwright's pipe only: no `--remote-debugging-port`, so no other process can attach to the browser that holds every session's context (`test/browser-launcher-unit.test.ts`) |
 | `manager.ts` | `BrowserManager`: lazy launch, one browser per session on either engine, `handoff` to the runner's Chromium, reopening tabs when a relay drops, `openDevServer(port)`, shutdown that kills the browser process tree (native sessions only disconnect) |
 | `relay.ts` | `connectRelay`: playwright-core `connectOverCDP` to the desktop app's relay (secret in a header); hand-off cookies for playwright |
-| `session.ts` | `BrowserSession`: tabs (`t1`, `t2`, ...; popups are adopted), active tab, navigate/back/forward/reload, viewport emulation on every tab (runner engine only), input forwarding, `browser.tabs` stream updates with the engine |
+| `session.ts` | `BrowserSession`: tabs (`t1`, `t2`, ...; popups are adopted), active tab, navigate/back/forward/reload, viewport emulation on every tab (runner engine only), input forwarding, `browser.tabs` stream updates with the engine. Keeps the shown tab in front when a page opens another, and closes the browser's own pages (Edge's downloads list) |
+| `tab-status.ts` | Each tab's loading and history state for the panel's toolbar, from `Page` events |
+| `urls.ts` | `normalizeUrl`: every address the runner opens, checked by the rule both engines share (`isAllowedBrowserUrl` in contracts). See "What may be opened" |
 | `viewport.ts` | Viewport policy: clamps (`fitViewport`), frame pixel size (`framePixels`), `Emulation.setDeviceMetricsOverride` parameters |
 | `screencast.ts` | `Page.startScreencast` on the active tab, JPEG frames sized to the viewport's device pixels as `browser.frame` stream data with metadata, throttled by delaying `Page.screencastFrameAck`, paused when the last viewer leaves, follows tab switches, restarts on resize |
 | `input.ts` | Panel mouse/keyboard -> `Input.dispatchMouseEvent` / `dispatchKeyEvent` / `insertText`, coordinates mapped from the displayed frame onto the viewport the frame showed |
-| `agent.ts` | Agent primitives: aria snapshot with refs, click/type by ref (or type at the focused element), press, screenshot (viewport, full page, element) to a path, guarded evaluate, wait for selector/text/network idle; `withRef`, which fails fast on a ref missing from the latest snapshot |
+| `looks.ts` | `Looks`: what each agent was shown, which is all it may act on (`test/browser-looks.test.ts`). See "Only what an agent has seen" |
+| `acting.ts` | `Acting`: the one way to the browser for an agent's input, kept to what it knows |
+| `delivery.ts` | Real pointer and key input, sent step by step with a receipt from the document it is for |
+| `documents.ts` | Which document a frame shows, its real origin, and commands that work in that document only |
+| `page-side.ts` | Those commands, as they run in the browser's isolated world, out of the page's reach |
+| `page-world.ts` | How they get into that world, in every browser context |
+| `spot.ts` | Where an element can be clicked, found without the page hearing of it |
+| `departures.ts` | Navigations under way: letting one arrive before input is sent, and telling whether one overtook it |
+| `refusals.ts` | What an agent reads when its input wasn't sent |
+| `refs.ts` | Element refs that say which tab and document they are from |
+| `fill.ts` | Replacing a field's text from inside its own document |
+| `agent.ts` | Agent primitives: click/hover/type by ref (or type at the focused element), press, navigate and history, guarded evaluate, wait for selector/text/network idle; `aimAt`, which finds a ref's element in the document it was shown in, or fails at once |
+| `action.ts` | `act`: runs an agent's action, waits until the page settled and reports what changed (`BrowserPageChanges`). Every agent action goes through it |
+| `settle.ts` | When a page has settled: the loop and its caps, without Playwright (`test/browser-settle.test.ts`) |
+| `failure.ts` | Why an action or navigation failed, read from Playwright's call log, in words an agent can act on |
+| `snapshot.ts` | `snapshot` (whole page, one element's part, first levels) and `find` |
+| `aria-tree.ts` | The snapshot text as a tree: folding what doesn't fit, limiting depth, searching |
+| `screenshot.ts` | Screenshots (viewport, full page, element) to a path or inline, with a `preview` of a very tall page's top |
 | `agent-pointer.ts` | Transient pointer for agent actions in a watched tab or native view. Uses a CDP isolated world and a non-interactive closed shadow root. Clears before agent screenshots and fades between actions. |
 | `pointer.ts` | Agent pointer actions at coordinates (`browser.mouse`): click, hover, drag, scroll on Playwright's mouse, with modifiers held, points checked against the current viewport, the button and keys always released, and scrolls waited on until the page settles |
 | `forms.ts` | Agent form controls the refs can't reach (`browser.select`, `browser.upload`, computer use step 2): options of a native `<select>` by label or value through `selectOption`, checked first so mistakes fail at once; files set on a file input with `setInputFiles`, or through the file chooser that clicking a button or drop zone opens (`filechooser`, waited on for 3 s) |
-| `logs.ts` | Bounded console and network logs per session (ring buffers, `since` paging) |
+| `logs.ts` | Bounded console and network logs per session (ring buffers, `since` paging, problems only with `level`) |
 | `handlers.ts` | `createBrowserCommandHandlers({ manager })`: one handler per `browser.*` runner command |
+
+## What may be opened
+
+`http`, `https`, `data:`, `blob:` and `about:blank`, on both engines. `file://`, paths on disk,
+`view-source:` and the browser's own pages are refused before anything opens. Agents' browser
+tools need no approval, so a `file://` page would hand them what the permission rules guard.
+
+The rule is `browserUrlProblem` in contracts. The server applies it first
+(`BrowserService`), so it also holds with a runner older than the server. `normalizeUrl` is enough
+on the runner engine, because only a navigation the runner makes over CDP
+can reach a local file. Checked against Edge 159 from pages at `http://`, `about:blank` and
+`data:`: links (plain, new tab, middle and Ctrl click), `location`, `window.open`, form actions,
+`<meta>` and header refreshes, HTTP redirects, frames and objects, `blob:` documents, `fetch`,
+`XMLHttpRequest` and `history.pushState` all stay out of `file://`, also when an agent's
+`evaluate` starts them. Native views have the same rule in the app itself.
+
+## Only what an agent has seen
+
+`Looks` knows what each agent was shown, and `Acting` is the only way to the browser for its input.
+Input is bound to a document instead of being checked and then sent to whatever is there.
+
+- A document is known by an id that only its own isolated world holds (`documents.ts`). Commands
+  carry the id, and check it and act in one step in there: once another document took the place,
+  they do nothing. The page can't see that world or answer for it. Its origin is the document's
+  own, so a sandboxed frame isn't taken for the page around it.
+- The commands get into that world through a Playwright selector engine (`page-world.ts`), which is
+  public API and works for frames in other processes on both engines. Playwright doesn't give a
+  browser it connects to (the desktop app's relay) the engines registered before, so every context
+  gets one of its own under a new name. Each is a small loader, because they can't be taken back.
+- Text by ref and Enter for it act inside the document (`fill.ts`). Enter is a real key when no
+  frame of another site could take it. Otherwise the page gets the same events, and `page-side.ts`
+  does what the browser would: submit the form or break the line.
+- Clicks and keys are real input with a receipt: the document counts what the browser gave it
+  (`delivery.ts`). A press without one is let go outside the page, and so is one beside the element
+  it was for. A key without one is the last. Both are errors (`page_changed`).
+- Who has the keyboard is asked from the page inwards: a frame of another site can't tell by itself
+  while the desktop app is in the background.
+- **A page gets each input once.** Nothing is rehearsed with real input: Playwright's trial click
+  sends the whole click and hides it only after listeners the page put on `window` earlier, so an
+  order was placed twice. `spot.ts` asks the documents where the element is and what is over it, in
+  every frame around it. Then the pointer moves there, they are asked again, and the button is
+  pressed once. A press that missed isn't repeated, and one that made the page leave or close is
+  done, not failed.
+- A page's script can hide its events, so there is no receipt. Then they count as received when
+  nothing else on the page got them.
+- An embedded document is only ever itself. The main page may follow within its site.
+- A frame that never answers (a PDF viewer) is unknown, so it is refused. Actions wait 1 s for it
+  the first time, then 0.15 s.
+- Playwright's events only say when a navigation began, because they can arrive after input that
+  already reached the next page.
+- Commands of the panel carry no `agent` and leave the agents' looks alone.
+
+## Settling after an action
+
+`act` (`action.ts`) watches the tab from just before an action:
+
+1. The action runs. Clicks and key presses don't wait for navigations themselves (`noWaitAfter`),
+   so a slow page never reads as a click that failed.
+2. The page settles when its DOM has been quiet for 250 ms and every document, script, style,
+   `xhr` and `fetch` request the action started has an answer (its headers: a stream counts as
+   answered). Then the DOM gets another quiet moment if an answer came during the last one.
+   Changes to inline styles don't count, because script-driven animations write them every frame.
+3. Caps: 1.5 s for a DOM that never rests, 3 s in all, 10 s for a navigation to reach its new page.
+   A page still waiting for a request or navigation then is reported as `loading`. An answer that
+   carries no page (204, 205) ends the wait for one, and so does an answered navigation that
+   hasn't reached its page after 2 s. After a 204, Playwright itself still waits for a page, so
+   actions on that tab fail, saying so, until it is reloaded.
+4. `changes` holds only what changed: address, title, opened tabs, the tab closing itself, new
+   console errors, failed requests, downloads, a crash. Requests a navigation cut short and
+   favicons are left out, and a failed request isn't listed again as the console line the browser
+   writes for it. Request addresses lose their query, fragment and credentials, and console text
+   goes through `redactAndCount`: these come with every result, asked for or not.
+
+All of it runs inside `dialogs.race`, so a dialog ends the wait at once.
+
+Measured on local pages (Edge 159, headless): a click with nothing to wait for 0.3 s (50 ms
+before settling), text that appears 150 ms after the click 0.45 s, a 700 ms request 0.99 s, a link
+0.45 s. A snapshot right after now shows the result in all of them.
+
+## Event handlers must not throw
+
+Every session's agents live in the runner's process, and an exception thrown from an event handler
+ends it. Pages keep opening, loading and closing while a session closes, so handlers use the tab
+maps directly (`page()`, `tab()` and `tabId()` throw once the session is closed) and catch what
+they start (`test/browser-close.test.ts`).
+
+## Reading a big page
+
+`ariaSnapshot({ mode: "ai" })` always covers the whole page: a scoped one would drop the refs
+outside its scope. `aria-tree.ts` then cuts the text to `MAX_SNAPSHOT_CHARS` (40,000). Siblings
+share the room, those that need less first, so headers, forms and footers stay whole while the big
+part is folded (`# 240 lines folded`); a long list shows its first items whole. `find` searches
+everything, folded parts included. Measured on a list of 1,500 rows: 234,383 characters in full,
+40,000 as a snapshot, about 160 for one `find`.
 
 ## Viewport: the page follows the panel
 
@@ -94,7 +207,7 @@ capped at 1200 px per event. There is no take-over mode: human input always goes
 page, also while an agent acts (the panel shows "Agent is acting" from the server's
 `agent` activity signal: on while an agent `browser_*` tool runs, plus 2.5 s).
 
-**Agents** are unaffected: snapshots, ref clicks and typing don't depend on the size, and
+**Agents** are unaffected by a resize: snapshots, ref clicks and typing don't depend on the size, and
 `browser_screenshot` captures the current viewport in CSS pixels (`scale: "css"`), so a
 HiDPI viewer doesn't double the image an agent gets. With no viewer, the page keeps its last
 size (default 1280x800).
@@ -188,9 +301,8 @@ browser.
   connection as every page closing first, so native tab closes settle for 100 ms before they
   count; a disconnect in that window keeps the tab list.
 
-Tests: `test/browser-native.test.ts` uses a second, empty Chromium's CDP endpoint as a
-stand-in for the relay (`test/browser-stand-in.ts`; the runner's own Chromium has no such
-endpoint, and the relay itself is tested in `apps/desktop/test`).
+Tests: the relay is tested in `apps/desktop/test`, and the native engine end to end in
+`apps/desktop/e2e/native-browser.spec.ts` (`pnpm e2e:desktop`).
 
 ## Spike: Playwright MCP over CDP vs our own primitives (DESIGN §20, spike 4)
 
@@ -228,7 +340,8 @@ two session contexts (A and B, one tab each, different cookies), then:
 - Hard isolation: every handler resolves `sessionId -> BrowserSession -> its context`; no
   command can name another session's tab or reach the `Browser` object.
 - Same refs and the same mechanics (`page.ariaSnapshot({ mode: "ai" })`,
-  `page.getByRef`) that Playwright MCP uses, so agent ergonomics match.
+  `page.getByRef`) that Playwright MCP uses, so agent ergonomics match. Ours say
+  which document they are from (`refs.ts`), so none can reach another page.
 - Humans and agents share the exact tabs the screencast shows; tab changes stream to the
   panel.
 - One dependency (playwright-core), no extra process per session, no files written as a
@@ -249,6 +362,5 @@ frame median 6 ms, p90 10 ms at the default 15 fps cap, ~8 KB per 1280x800 JPEG 
 - `evaluate` accepts an expression or function source (functions are called). It is
   CSP-safe, times out (5 s), caps the JSON result (20,000 chars) and can be disabled with
   `new BrowserManager({ evaluate: { enabled: false } })`.
-- Navigation refuses `edge://`, `chrome://`, `devtools://` and `javascript:` URLs.
 - Shutdown closes every context, closes the browser, then `killTree`s the browser pid if
   anything survived.

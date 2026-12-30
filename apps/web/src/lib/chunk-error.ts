@@ -10,8 +10,16 @@ const CHUNK_ERROR_PREFIXES = [
   "Unable to preload CSS", // Vite, a chunk's stylesheet
 ];
 
+/** A chunk that can't be fetched because the server is gone. */
+export class ChunkUnreachableError extends Error {
+  constructor() {
+    super("CodeDen can't be reached");
+  }
+}
+
 /** Whether `error` is a chunk that failed to load (as opposed to a bug in the code it holds). */
 export function isChunkLoadError(error: unknown): boolean {
+  if (error instanceof ChunkUnreachableError) return true;
   const message = error instanceof Error ? error.message : "";
   return CHUNK_ERROR_PREFIXES.some((prefix) => message.startsWith(prefix));
 }

@@ -123,7 +123,7 @@ export function closeInbox(
 
 /** The note on a factory session's failure, which the factory handles by itself. */
 export const FACTORY_HANDLES_FAILURE =
-  "The factory handles this by itself: it starts the work again, on another provider when this one can't run";
+  "The factory handles this by itself: it starts the work again, once an agent can do it";
 
 /**
  * Inbox item for a failed run (§11.1 "failed or stuck runs"). A factory session's failure is the

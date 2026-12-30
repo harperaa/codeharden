@@ -11,7 +11,7 @@ const ON_DEMAND = ["@anthropic-ai/claude-agent-sdk"];
  * Bundles the desktop app (§17) into `dist/`:
  * - `main.js`: the Electron main process (ESM; `electron` stays external).
  * - `preload.cjs`: the sandboxed preload (CommonJS, as sandboxed preloads require).
- * - `server.js` + `runner.js`: the same server and runner the `codeden` CLI ships, started
+ * - `server.js` + `runner.js` (+ `preview-guard.js`): the same ones the `codeden` CLI ships, started
  *   by the main process on the Electron binary as Node.js (`ELECTRON_RUN_AS_NODE`).
  * `scripts/copy-assets.mjs` then adds the migrations, templates, web UI and icons.
  *
@@ -48,7 +48,11 @@ export default defineConfig([
     define: { ...hardenVersionDefine(), ...hardenChannelDefine() },
   },
   {
-    entry: { server: "src/server/host.ts", runner: "src/server/runner.ts" },
+    entry: {
+      server: "src/server/host.ts",
+      runner: "src/server/runner.ts",
+      "preview-guard": "../server/src/services/preview/guard.ts",
+    },
     format: "esm",
     platform: "node",
     target: "node24",

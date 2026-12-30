@@ -16,6 +16,7 @@ import type {
   UserInput,
 } from "@codeden/contracts";
 import { hardenCapabilities } from "./harden/capabilities";
+import type { AgentProcesses } from "./util/agent-process";
 import type { UtilityModel } from "./utility";
 
 /**
@@ -50,7 +51,11 @@ export interface ProviderAdapter {
    * Optional. Returns the unsubscribe function.
    */
   onModelsChanged?(listener: () => void): () => void;
-  openSession(opts: SessionOptions): Promise<ProviderSession>;
+  /**
+   * `processes`: every process the session starts is followed there from its start, so whoever
+   * opens it can tell when the agent is gone, and end it, also before this resolves.
+   */
+  openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession>;
   /**
    * Copy the conversation behind `resumeToken` into a new one and return the copy's resume
    * token; the original is never written to. Present exactly when `capabilities().fork`.
@@ -135,7 +140,10 @@ export interface ProviderSession {
    * reports it with `session.updated { planMode: false }`.
    */
   setPlanMode?(on: boolean): Promise<void>;
-  /** Close the session and end `events`. Idempotent. */
+  /**
+   * Close the session and end `events`. Idempotent. The provider's process ends in its own time
+   * after that: `AgentProcesses` (`openSession`) says when it is gone.
+   */
   close(): Promise<void>;
   /** Provider session/thread id for resume, once known. */
   resumeToken(): string | undefined;

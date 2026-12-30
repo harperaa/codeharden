@@ -111,9 +111,9 @@ export function ScoutTuning<T extends ScoutDraft>({
       <AgentPicker
         label="Scout agent"
         help="Runs the scout and its area reviewers."
-        hint="Runs the scout and its area reviewers, long-lived agents that read a lot of code each round. Automatic: the project's provider. A scout or area reviewer on another provider or model starts afresh at its next round."
+        hint="Runs the scout and its area reviewers, long-lived agents that read a lot of code each round. Automatic: the default for scouts in Settings, else the project's provider. A scout or area reviewer on another provider or model starts afresh at its next round."
         projectId={projectId}
-        autoDescription="Automatic: the project's provider"
+        autoDescription="Automatic: your default for scouts, or the project's provider"
         provider={tuning.scoutProvider}
         model={tuning.scoutModel}
         speed={tuning.scoutSpeed}

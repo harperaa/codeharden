@@ -60,7 +60,7 @@ test("a template added on a project runs now on the Fake provider and shows in h
   });
 
   await test.step("the automations list shows it on, with a human schedule", async () => {
-    await page.getByRole("tab", { name: "Automations" }).click();
+    await page.getByRole("button", { name: /^All/ }).click();
     const row = page.getByTestId("automation-row").filter({ hasText: "Refactor sweep" });
     await expect(row).toBeVisible();
     await expect(row.getByRole("switch", { name: "Enable Refactor sweep" })).toBeChecked();

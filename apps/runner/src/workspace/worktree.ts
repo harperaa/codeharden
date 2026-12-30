@@ -70,7 +70,10 @@ async function resolveBase(
   let fetched = false;
   const hasOrigin = await gitOk(repo, ["remote", "get-url", "origin"]);
   if (cmd.fetch && hasOrigin) {
-    fetched = await git(repo, ["fetch", "--prune", "origin"], { timeoutMs: 120_000 }).then(
+    // `--no-prune-tags`: with git's `fetch.pruneTags` set, pruning would delete the tags that
+    // exist only here.
+    const args = ["fetch", "--prune", "--no-prune-tags", "origin"];
+    fetched = await git(repo, args, { timeoutMs: 120_000 }).then(
       () => true,
       () => false,
     );

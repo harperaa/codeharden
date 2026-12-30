@@ -10,6 +10,8 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { useBrowserAutoOpen } from "@/components/workbench/browser-auto-open";
 import { RightPanel } from "@/components/workbench/right-panel";
 import { TerminalDrawer } from "@/components/workbench/terminal-drawer";
+import { useRememberProject } from "@/lib/active-project";
+import { opensDen, rememberHomeView, rememberPage } from "@/lib/home-view";
 import { useSession, useSnapshot } from "@/lib/queries";
 import { hasRightPanel } from "@/lib/session-workspace";
 import { useViewport } from "@/lib/viewport";
@@ -31,20 +33,33 @@ export function useCurrentSessionId(): string | undefined {
   const orchestrator = useRoleSession("orchestrator", null);
   const pm = useRoleSession("pm", params.projectId ?? null);
   if (params.sessionId) return params.sessionId;
-  if (pathname === "/") return orchestrator?.id;
+  if (pathname === "/orchestrator") return orchestrator?.id;
   if (params.projectId && pathname.endsWith("/pm")) return pm?.id;
   return undefined;
 }
 
-/** Send a fresh install to the first-run checklist (§14) once, from the home route. */
-function useFirstRunRedirect() {
+/**
+ * Send a fresh install to the first-run checklist (§14) once, from the home route, and someone
+ * whose home view is the Den there when they open CodeDen (§13, `lib/home-view.ts`).
+ */
+function useHomeRedirects() {
   const { data } = useSnapshot();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const pending = data ? !data.settings.setup.completed : false;
+  const home = data?.settings.den.home;
   useEffect(() => {
-    if (pending && pathname === "/") void navigate({ to: "/setup" });
-  }, [pending, pathname, navigate]);
+    if (home) rememberHomeView(home);
+    if (pathname !== "/" || !home) return;
+    if (pending) void navigate({ to: "/setup" });
+    else if (opensDen(home)) void navigate({ to: "/den", replace: true });
+  }, [pending, home, pathname, navigate]);
+}
+
+/** The Den takes you back to the page you left for it. */
+function useRememberPage() {
+  const href = useRouterState({ select: (s) => s.location.href });
+  useEffect(() => rememberPage(href), [href]);
 }
 
 /**
@@ -60,7 +75,9 @@ export function AppShell() {
   // Every agent session has the panel, in a worktree or in place (#409).
   const hasWorkbench = hasRightPanel(useSession(sessionId));
   useGlobalShortcuts();
-  useFirstRunRedirect();
+  useHomeRedirects();
+  useRememberProject();
+  useRememberPage();
   const focused = layout.focusMode && !viewport.drawerNav;
   const inlineSidebar = !viewport.drawerNav && !focused;
   const collapsed = viewport.railNav || layout.sidebarCollapsed;

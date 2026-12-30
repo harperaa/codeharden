@@ -1,10 +1,15 @@
 import type { Role, ToolContext, ToolScope } from "@codeden/contracts";
 import type { z } from "zod";
+import type { BrowserAgent } from "../services/browser/browser-service";
 import type { AppServices } from "../services/container";
 
 /** What a tool handler gets: the caller (from its token) plus the application services. */
 export type ServerToolContext<S extends ToolScope = ToolScope> = ToolContext<S> & {
   services: AppServices;
+  /** What the agent's client sent along with the call (MCP `_meta`), as it is: untrusted. */
+  meta?: Record<string, unknown>;
+  /** Set for the steps of a `browser_batch`: whose call it is, already found out. */
+  browserAgent?: BrowserAgent;
 };
 
 /**

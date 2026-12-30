@@ -15,11 +15,11 @@ import {
   MonitorPlay,
   Settings2,
   ShieldCheck,
-  SlidersHorizontal,
   Smartphone,
   Sparkles,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { SectionLabel } from "@/components/common/bits";
 import { DevPreviewLimitsSettings } from "@/components/harden/dev-preview/limits-settings";
 import { hardenSandboxesSection } from "@/components/harden/sandboxes/section";
 import {
@@ -77,35 +77,92 @@ function About() {
   );
 }
 
-const SECTIONS: { id: string; label: string; icon: LucideIcon; render: () => ReactNode }[] = [
-  { id: "general", label: "General", icon: Settings2, render: () => <GeneralSettings /> },
-  { id: "storage", label: "Storage & runners", icon: HardDrive, render: () => <StorageSettings /> },
-  { id: "providers", label: "Providers", icon: Bot, render: () => <ProviderSettings /> },
-  { id: "autonomy", label: "Autonomy", icon: ShieldCheck, render: () => <AutonomySettings /> },
-  { id: "github", label: "GitHub", icon: GitPullRequest, render: () => <GithubSettings /> },
-  { id: "voice", label: "Voice", icon: Mic, render: () => <VoiceSettings /> },
-  { id: "images", label: "Image generation", icon: ImageIcon, render: () => <ImageSettings /> },
-  { id: "utility", label: "Utility model", icon: Cpu, render: () => <UtilitySettings /> },
+interface Section {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  render: () => ReactNode;
+}
+
+/** Grouped by what you came to change; phones show the same groups in the picker. */
+const GROUPS: { label: string; sections: Section[] }[] = [
   {
-    id: "notifications",
-    label: "Notifications",
-    icon: Bell,
-    render: () => <NotificationSettings />,
+    label: "CodeDen",
+    sections: [
+      { id: "general", label: "General", icon: Settings2, render: () => <GeneralSettings /> },
+      {
+        id: "notifications",
+        label: "Notifications",
+        icon: Bell,
+        render: () => <NotificationSettings />,
+      },
+      { id: "voice", label: "Voice", icon: Mic, render: () => <VoiceSettings /> },
+      {
+        id: "shortcuts",
+        label: "Keyboard shortcuts",
+        icon: Keyboard,
+        render: () => <ShortcutList />,
+      },
+      ...(platform.capabilities.osIntegration
+        ? [
+            {
+              id: "desktop",
+              label: "Desktop app",
+              icon: AppWindow,
+              render: () => <DesktopSettings />,
+            },
+          ]
+        : []),
+    ],
   },
-  { id: "network", label: "Network access", icon: Smartphone, render: () => <NetworkSettings /> },
   {
-    id: "dev-previews",
-    label: "Dev previews",
-    icon: MonitorPlay,
-    render: () => <DevPreviewLimitsSettings />,
+    label: "Agents",
+    sections: [
+      { id: "providers", label: "Providers", icon: Bot, render: () => <ProviderSettings /> },
+      {
+        id: "autonomy",
+        label: "Permissions",
+        icon: ShieldCheck,
+        render: () => <AutonomySettings />,
+      },
+      { id: "utility", label: "Utility model", icon: Cpu, render: () => <UtilitySettings /> },
+      { id: "images", label: "Image generation", icon: ImageIcon, render: () => <ImageSettings /> },
+    ],
   },
-  hardenSandboxesSection,
-  ...(platform.capabilities.osIntegration
-    ? [{ id: "desktop", label: "App", icon: AppWindow, render: () => <DesktopSettings /> }]
-    : []),
-  { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard, render: () => <ShortcutList /> },
-  { id: "about", label: "About", icon: Info, render: () => <About /> },
+  {
+    label: "Connections",
+    sections: [
+      { id: "github", label: "GitHub", icon: GitPullRequest, render: () => <GithubSettings /> },
+      {
+        id: "network",
+        label: "Network access",
+        icon: Smartphone,
+        render: () => <NetworkSettings />,
+      },
+      {
+        id: "dev-previews",
+        label: "Dev previews",
+        icon: MonitorPlay,
+        render: () => <DevPreviewLimitsSettings />,
+      },
+      hardenSandboxesSection,
+      {
+        id: "storage",
+        label: "Storage & runners",
+        icon: HardDrive,
+        render: () => <StorageSettings />,
+      },
+    ],
+  },
+  {
+    label: "Help",
+    sections: [{ id: "about", label: "About", icon: Info, render: () => <About /> }],
+  },
 ];
+const SECTIONS = GROUPS.flatMap((g) => g.sections);
+
+const navItem =
+  "flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-10";
 
 /**
  * Settings with a left section nav. Switching sections replaces the history entry, so Settings
@@ -121,7 +178,7 @@ export function SettingsPage({ section }: { section: string }) {
   const back = () => (canGoBack ? router.history.back() : void navigate({ to: "/" }));
   return (
     <>
-      <PageHeader icon={<Settings2 />} title="Settings" meta={active?.label} onBack={back} />
+      <PageHeader title="Settings" onBack={back} />
       {/* Phones: a section picker instead of the side nav. */}
       <div className="shrink-0 border-b border-border px-4 py-2 md:hidden">
         <select
@@ -137,13 +194,17 @@ export function SettingsPage({ section }: { section: string }) {
           }
           data-testid="settings-section-picker"
         >
-          {SECTIONS.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
-              {s.id === "providers" && count > 0
-                ? ` (${count} update${count === 1 ? "" : "s"})`
-                : ""}
-            </option>
+          {GROUPS.map((g) => (
+            <optgroup key={g.label} label={g.label}>
+              {g.sections.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                  {s.id === "providers" && count > 0
+                    ? ` (${count} update${count === 1 ? "" : "s"})`
+                    : ""}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
         {/* The side nav's fork entry, which the picker's sections don't include. */}
@@ -155,46 +216,46 @@ export function SettingsPage({ section }: { section: string }) {
         </Link>
       </div>
       <div className="flex min-h-0 flex-1">
-        <nav className="hidden w-56 shrink-0 space-y-0.5 border-r border-border p-3 md:block">
-          {SECTIONS.map((s) => (
-            <Link
-              key={s.id}
-              to="/settings/$section"
-              params={{ section: s.id }}
-              replace
-              className={cn(
-                "flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground pointer-coarse:h-10",
-                s.id === active?.id && "bg-accent text-foreground",
+        <nav
+          aria-label="Settings sections"
+          className="hidden w-60 shrink-0 space-y-5 overflow-y-auto px-3 py-4 scroll-thin md:block"
+        >
+          {GROUPS.map((g) => (
+            <div key={g.label} className="space-y-0.5">
+              <SectionLabel className="px-2.5 pb-1">{g.label}</SectionLabel>
+              {g.sections.map((s) => (
+                <Link
+                  key={s.id}
+                  to="/settings/$section"
+                  params={{ section: s.id }}
+                  replace
+                  aria-current={s.id === active?.id ? "page" : undefined}
+                  className={cn(
+                    navItem,
+                    s.id === active?.id && "bg-accent font-medium text-foreground hover:bg-accent",
+                  )}
+                >
+                  <s.icon className={cn("size-4", s.id === active?.id && "text-primary")} />
+                  {s.label}
+                  {s.id === "providers" && count > 0 && (
+                    <span className="ml-auto text-xs text-status-waiting">
+                      {count} update{count === 1 ? "" : "s"}
+                    </span>
+                  )}
+                </Link>
+              ))}
+              {g.label === "Help" && (
+                <>
+                  <Link to="/setup" className={navItem}>
+                    <Sparkles className="size-4" /> First-run setup
+                  </Link>
+                  <Link to="/secure-foundation-setup" className={navItem}>
+                    <ShieldCheck className="size-4" /> Secure Foundation Setup
+                  </Link>
+                </>
               )}
-            >
-              <s.icon className={cn("size-4", s.id === active?.id && "text-primary")} />
-              {s.label}
-              {s.id === "providers" && count > 0 && (
-                <span className="ml-auto rounded-full bg-primary/10 px-1.5 text-2xs font-medium text-primary">
-                  {count}
-                </span>
-              )}
-            </Link>
+            </div>
           ))}
-          <div className="my-2 h-px bg-border" />
-          <Link
-            to="/agents"
-            className="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-          >
-            <SlidersHorizontal className="size-4" /> Agent configuration
-          </Link>
-          <Link
-            to="/setup"
-            className="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-          >
-            <Sparkles className="size-4" /> First-run setup
-          </Link>
-          <Link
-            to="/secure-foundation-setup"
-            className="flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-          >
-            <ShieldCheck className="size-4" /> Secure Foundation Setup
-          </Link>
         </nav>
         <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
           <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-8 sm:py-8">

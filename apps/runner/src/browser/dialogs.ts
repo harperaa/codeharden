@@ -81,7 +81,10 @@ export class DialogKeeper {
       message: cut(dialog.message()),
       ...(type === "prompt" ? { defaultValue: cut(dialog.defaultValue()) } : {}),
     };
-    const timer = setTimeout(() => void this.close(tabId, "timeout", false), this.timeoutMs);
+    const timer = setTimeout(
+      () => void this.close(tabId, "timeout", false).catch(() => undefined),
+      this.timeoutMs,
+    );
     timer.unref?.();
     this.held.set(tabId, { info, dialog, timer });
     this.opts.onChange(this.list());

@@ -1,16 +1,14 @@
 import type { Project, Session } from "@codeden/contracts";
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
 import { Link } from "@tanstack/react-router";
-import { Archive, Bot, ChevronRight, GripVertical, House, Plus } from "lucide-react";
+import { ChevronRight, GripVertical, Plus } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 import { StatusDot } from "@/components/common/status-dot";
 import { statusTone } from "@/lib/format";
-import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { ArchiveProjectDialog } from "./archive-project-dialog";
-import { childGroup, childRow, NavRow, rowBase, useIsActive } from "./nav-row";
-import { ProjectAutomations } from "./project-automations";
+import { childGroup, rowActive, rowBase, useIsActive } from "./nav-row";
 import { type GroupPosition, useProjectMenu } from "./project-menu";
 import { RowMenu, RowMenuButton, useRowMenu } from "./row-menu";
 import { SessionRow } from "./session-row";
@@ -26,6 +24,15 @@ function sortSessions(list: Session[]): Session[] {
   );
 }
 
+/** How many of a project's sessions wait on you, its manager's too, and how many agents work. */
+export function projectActivity(sessions: Session[]): { waiting: number; running: number } {
+  const open = sessions.filter((s) => !s.archivedAt);
+  return {
+    waiting: open.filter((s) => s.status === "waiting").length,
+    running: open.filter((s) => s.role === "agent" && statusTone[s.status] === "running").length,
+  };
+}
+
 /** Project tile: initial on a tinted square. */
 export function ProjectTile({ project, className }: { project: Project; className?: string }) {
   const hue = (project.slug.split("").reduce((h, c) => h + c.charCodeAt(0), 0) * 29) % 360;
@@ -35,7 +42,10 @@ export function ProjectTile({ project, className }: { project: Project; classNam
         "inline-flex size-4 shrink-0 items-center justify-center rounded-[5px] text-3xs font-bold uppercase",
         className,
       )}
-      style={{ background: `oklch(0.7 0.11 ${hue} / 0.2)`, color: `oklch(0.75 0.13 ${hue})` }}
+      style={{
+        background: `oklch(0.7 0.11 ${hue} / 0.2)`,
+        color: `light-dark(oklch(0.46 0.11 ${hue}), oklch(0.8 0.12 ${hue}))`,
+      }}
       aria-hidden
     >
       {project.name.charAt(0)}
@@ -54,10 +64,10 @@ export interface ProjectDrag {
 }
 
 /**
- * One project in the sidebar: header, PM, sessions, automations and archived sessions (memory is
- * in its row menu and on the project page). The
- * header row drags after a few pixels (so clicks still expand and open), a grip in the gutter
- * starts a keyboard move, and its row menu pins, unpins, moves and archives the project.
+ * One project in the sidebar: its name opens it, and its active sessions are listed under it.
+ * The rest of the project (its manager, automations, instructions) is on the project's own tabs.
+ * The chevron folds the sessions away. The row drags after a few pixels (so clicks still open),
+ * a grip in the gutter starts a keyboard move, and its menu pins, moves and archives the project.
  */
 export function ProjectGroup({
   project,
@@ -73,19 +83,14 @@ export function ProjectGroup({
   const open = useLayoutStore((s) => s.expandedProjects[project.id] ?? false);
   const toggle = useLayoutStore((s) => s.toggleProject);
   const [showAll, setShowAll] = useState(false);
-  const homeActive = useIsActive(`/projects/${project.id}`, false);
+  const active = useIsActive(`/projects/${project.id}`, false);
   const menu = useRowMenu();
   const [archiving, setArchiving] = useState(false);
   const entries = useProjectMenu(project, position, () => setArchiving(true));
-  const pm = sessions
-    .filter((s) => s.role === "pm" && !s.archivedAt)
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
   const agents = sortSessions(sessions.filter((s) => s.role === "agent" && !s.archivedAt));
-  // Counted by the server: the snapshot carries only the recently archived sessions.
-  const archived = useSnapshotData((s) => s.archivedSessionCounts[project.id] ?? 0, 0);
   const visible = showAll ? agents : agents.slice(0, LIMIT);
-  const attention = agents.some((s) => s.status === "waiting");
-  const running = agents.filter((s) => statusTone[s.status] === "running").length;
+  const { waiting, running } = projectActivity(sessions);
+  const params = { projectId: project.id };
 
   return (
     <div
@@ -94,7 +99,7 @@ export function ProjectGroup({
       data-project-id={project.id}
       className={cn(
         "flex flex-col gap-px",
-        open && "pb-1.5",
+        open && agents.length > 0 && "pb-2",
         drag.isDragging &&
           "relative z-10 rounded-md bg-sidebar shadow-md ring-1 ring-sidebar-border",
       )}
@@ -102,59 +107,74 @@ export function ProjectGroup({
       <RowMenu menu={menu} entries={entries}>
         <div
           {...drag.listeners}
-          className={cn(rowBase, "group/head pr-1", homeActive && "text-sidebar-accent-foreground")}
+          className={cn(rowBase, "group/head gap-0 p-0 pr-1", active && rowActive)}
         >
           <button
             type="button"
             ref={drag.setActivatorNodeRef}
             {...drag.attributes}
             aria-label={`Reorder ${project.name}`}
-            className="absolute top-1/2 -left-3 flex h-5 w-3 -translate-y-1/2 cursor-grab items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none transition-opacity group-hover/head:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sidebar-ring active:cursor-grabbing"
+            className="absolute top-1/2 -left-3 flex h-5 w-3 -translate-y-1/2 cursor-grab items-center justify-center rounded-sm text-muted-foreground opacity-0 outline-none transition-opacity group-hover/head:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sidebar-ring active:cursor-grabbing"
           >
             <GripVertical className="size-3" />
           </button>
           <button
             type="button"
             onClick={() => toggle(project.id)}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="group/fold relative ml-1.5 flex size-6 shrink-0 items-center justify-center rounded-md outline-none hover:bg-sidebar-border focus-visible:ring-2 focus-visible:ring-sidebar-ring pointer-coarse:size-9"
             aria-expanded={open}
-            title={project.name}
+            aria-label={open ? `Hide ${project.name} sessions` : `Show ${project.name} sessions`}
           >
+            {/* The tile turns into the fold arrow under the pointer, so the row stays quiet. */}
+            <ProjectTile
+              project={project}
+              className="group-hover/head:opacity-0 group-focus-visible/fold:opacity-0 touch:opacity-100!"
+            />
             <ChevronRight
               className={cn(
-                "size-3 shrink-0 text-muted-foreground transition-transform duration-150",
+                "absolute size-3.5 text-muted-foreground opacity-0 transition-transform duration-150 group-hover/head:opacity-100 group-focus-visible/fold:opacity-100 touch:hidden",
                 open && "rotate-90",
               )}
             />
-            <ProjectTile project={project} />
+          </button>
+          <Link
+            to="/projects/$projectId"
+            params={params}
+            draggable={false}
+            onClick={() => toggle(project.id, true)}
+            title={project.name}
+            activeOptions={{ exact: true }}
+            aria-current={active ? "page" : undefined}
+            className="flex min-h-[var(--nav-row)] min-w-0 flex-1 items-center gap-2 pl-1.5 outline-none after:absolute after:inset-0 after:-z-10 after:rounded-lg focus-visible:after:z-0 focus-visible:after:ring-2 focus-visible:after:ring-sidebar-ring pointer-coarse:min-h-11"
+          >
             <span className="truncate font-medium">{project.name}</span>
-            {!open && (attention || running > 0) && (
-              <span className="ml-auto flex items-center gap-1 pr-1">
-                {attention && <span className="size-1.5 rounded-full bg-status-waiting" />}
-                {running > 0 && (
-                  <span className="text-3xs text-muted-foreground tabular-nums">{running}</span>
-                )}
+            {!open && (waiting > 0 || running > 0) && (
+              <span
+                className="ml-auto flex items-center gap-1.5 pr-1 text-xs text-muted-foreground tabular-nums group-hover/head:hidden"
+                title={[
+                  waiting > 0 ? `${waiting} waiting on you` : null,
+                  running > 0 ? `${running} working` : null,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+              >
+                <StatusDot tone={waiting > 0 ? "waiting" : "running"} />
+                {waiting > 0 ? waiting : running}
               </span>
             )}
-          </button>
+          </Link>
           {/* Actions never start a drag; the row around them does. */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="flex max-w-0 items-center overflow-clip group-hover/head:max-w-none focus-within:max-w-none has-[[data-state=open]]:max-w-none touch:max-w-none"
           >
             <Link
-              to="/projects/$projectId"
-              params={{ projectId: project.id }}
-              className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-border hover:text-foreground"
-              title="Project home"
-            >
-              <House className="size-3.5" />
-            </Link>
-            <Link
               to="/projects/$projectId/new"
-              params={{ projectId: project.id }}
-              className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-border hover:text-foreground"
-              title="New session"
+              params={params}
+              className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-border hover:text-foreground pointer-coarse:size-9"
+              title={`New session in ${project.name}`}
+              aria-label={`New session in ${project.name}`}
             >
               <Plus className="size-3.5" />
             </Link>
@@ -169,17 +189,8 @@ export function ProjectGroup({
         onOpenChange={setArchiving}
       />
 
-      {open && (
+      {open && agents.length > 0 && (
         <div className={childGroup}>
-          <NavRow
-            href={`/projects/${project.id}/pm`}
-            link={{ to: "/projects/$projectId/pm", params: { projectId: project.id } }}
-            className={childRow}
-          >
-            <Bot className="size-3.5 shrink-0 text-primary/80" />
-            <span className="flex-1 truncate">Project manager</span>
-            {pm && <StatusDot status={pm.status} />}
-          </NavRow>
           {visible.map((s) => (
             <SessionRow key={s.id} session={s} />
           ))}
@@ -187,22 +198,10 @@ export function ProjectGroup({
             <button
               type="button"
               onClick={() => setShowAll((v) => !v)}
-              className={cn(rowBase, childRow, "h-7 text-xs text-muted-foreground")}
+              className={cn(rowBase, "min-h-7 pl-7 text-xs text-muted-foreground")}
             >
-              {showAll ? "Show less" : `Show ${agents.length - LIMIT} more`}
+              {showAll ? "Show fewer" : `${agents.length - LIMIT} more`}
             </button>
-          )}
-          <ProjectAutomations projectId={project.id} />
-          {archived > 0 && (
-            <Link
-              to="/projects/$projectId"
-              params={{ projectId: project.id }}
-              search={{ archived: true }}
-              className={cn(rowBase, childRow, "h-7 text-xs text-muted-foreground/70")}
-            >
-              <Archive className="size-3.5 shrink-0" />
-              <span className="truncate">{archived} archived</span>
-            </Link>
           )}
         </div>
       )}

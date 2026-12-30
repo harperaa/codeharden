@@ -39,7 +39,7 @@ export function ViewModeToggle({ view }: { view: ViewMode }) {
     <div
       role="radiogroup"
       aria-label="Factory view mode"
-      className="inline-flex items-center rounded-md border border-border bg-muted/40 p-0.5"
+      className="inline-flex items-center rounded-lg bg-muted/70 p-0.5"
       onKeyDown={onKeyDown}
       data-testid="factory-view-mode"
     >

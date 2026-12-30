@@ -101,7 +101,7 @@ export function ComposerBox({
 }) {
   const draft = useComposerStore((s) => getDraft(s, draftKey));
   const focusToken = useComposerStore((s) => s.focusToken);
-  const { setText, addAttachments, removeAttachment } = useComposerStore.getState();
+  const { setText, addAttachments, removeAttachment, countUpload } = useComposerStore.getState();
   const dictationLanguage = useSnapshotData((s) => s.settings.voice.dictation.language, null);
   const attachmentLimitMb = useSnapshotData(
     (s) => s.settings.attachments.maxFileMb,
@@ -138,6 +138,7 @@ export function ComposerBox({
     const uploading = toast.loading(
       files.length === 1 ? "Attaching the file…" : "Attaching files…",
     );
+    countUpload(draftKey, 1);
     try {
       const { attachments, tooLarge, failed } = await filesToAttachments(
         files,
@@ -154,6 +155,7 @@ export function ComposerBox({
     } catch (e) {
       toast.error("Couldn't attach the file", { description: (e as Error).message });
     } finally {
+      countUpload(draftKey, -1);
       toast.dismiss(uploading);
     }
   };

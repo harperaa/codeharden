@@ -4,16 +4,33 @@ import type { AgentRole } from "../scene/agents";
 
 /**
  * Floor mode's colours (#420), from the app's theme: the accents are the theme's own tokens, read
- * from its CSS variables, and the hall's surfaces follow the light or dark theme. Read at mount
- * and again whenever the theme changes, so both themes look right.
+ * from its CSS variables, and the hall's surfaces follow the light or dark theme. The building is
+ * a quiet slate close to the app's background, so that amber, the brand's colour, is left to say
+ * one thing: something here is active or needs you. Read at mount and again whenever the theme
+ * changes, so both themes look right.
  */
 
 export interface FloorPalette {
   dark: boolean;
   floor: Rgb;
   wall: Rgb;
-  /** Painted lane lines: the theme's primary colour. */
+  /** The theme's primary colour, for what is active or selected. */
   lane: Rgb;
+  /** Painted lines on the floor: neutral, so they never read as a signal. */
+  line: Rgb;
+  /** The walls' lower panels, a shade under the wall. */
+  panel: Rgb;
+  /** The cut edges of walls and floors, a shade over them. */
+  edge: Rgb;
+  /** The base the building stands on, and the page behind it at its brightest and darkest. */
+  plinth: Rgb;
+  backdrop: { near: string; mid: string; far: string };
+  /** A station's lamps: warm while someone works there, cool and low on standby. */
+  glow: { warm: Rgb; standby: Rgb };
+  /** Window panes, upper and lower. */
+  pane: [Rgb, Rgb];
+  /** A plant's leaves. */
+  leaf: Rgb;
   /** Painted zone names on the floor. */
   paint: string;
   sky: Rgb;
@@ -48,8 +65,17 @@ export interface FloorPalette {
   accent: Record<AgentRole, Rgb>;
   /** Repair bay crates by kind. */
   crate: { retry: Rgb; stuck: Rgb; merge: Rgb };
-  /** Light strengths for this theme. */
-  light: { hemi: number; sun: number };
+  /** The room's light in this theme: strengths, and the colours it comes in. */
+  light: {
+    key: number;
+    fill: number;
+    rim: number;
+    /** Reflections from the studio around the scene. */
+    studio: number;
+    warm: Rgb;
+    cool: Rgb;
+    ground: Rgb;
+  };
 }
 
 const ok = (l: number, c: number, h: number): Rgb => oklchToSrgb(l, c, h);
@@ -72,22 +98,37 @@ export function readPalette(
   const chart4 = token(style, "--chart-4", ok(0.6, 0.17, 300));
   return {
     dark,
-    floor: dark ? ok(0.395, 0.035, 256) : ok(0.88, 0.018, 250),
-    wall: dark ? ok(0.49, 0.045, 251) : ok(0.94, 0.017, 250),
+    floor: dark ? ok(0.42, 0.022, 262) : ok(0.8, 0.01, 258),
+    wall: dark ? ok(0.5, 0.026, 262) : ok(0.88, 0.008, 258),
+    panel: dark ? ok(0.41, 0.018, 263) : ok(0.77, 0.012, 258),
+    edge: dark ? ok(0.585, 0.022, 260) : ok(0.96, 0.004, 258),
+    plinth: dark ? ok(0.335, 0.011, 264) : ok(0.78, 0.01, 258),
+    backdrop: dark
+      ? { near: "#262a32", mid: "#16181d", far: "#0f1115" }
+      : { near: "#fbfcfe", mid: "#e9ecf1", far: "#dce0e7" },
+    glow: {
+      warm: dark ? ok(0.82, 0.145, 70) : ok(0.86, 0.12, 74),
+      standby: dark ? ok(0.62, 0.035, 255) : ok(0.95, 0.012, 250),
+    },
+    pane: dark
+      ? [ok(0.5, 0.055, 245), ok(0.36, 0.045, 250)]
+      : [ok(0.88, 0.05, 235), ok(0.8, 0.06, 240)],
+    leaf: dark ? ok(0.52, 0.075, 152) : ok(0.6, 0.1, 150),
     lane: primary,
-    paint: dark ? "rgba(222, 239, 255, 0.78)" : "rgba(35, 51, 75, 0.7)",
+    line: dark ? ok(0.68, 0.012, 258) : ok(0.62, 0.015, 258),
+    paint: dark ? "rgba(233, 237, 244, 0.82)" : "rgba(38, 46, 60, 0.72)",
     sky: ok(0.98, 0.012, 85),
-    steel: dark ? ok(0.67, 0.045, 255) : ok(0.68, 0.012, 255),
-    desk: dark ? ok(0.73, 0.09, 65) : ok(0.76, 0.06, 70),
-    bench: dark ? ok(0.65, 0.08, 230) : ok(0.62, 0.03, 240),
+    steel: dark ? ok(0.66, 0.014, 258) : ok(0.72, 0.01, 255),
+    desk: dark ? ok(0.62, 0.072, 60) : ok(0.76, 0.06, 68),
+    bench: dark ? ok(0.52, 0.022, 252) : ok(0.66, 0.02, 250),
     laptop: ok(0.33, 0.01, 260),
-    wood: dark ? ok(0.68, 0.11, 65) : ok(0.7, 0.08, 70),
-    paper: ok(0.97, 0.01, 90),
+    wood: dark ? ok(0.68, 0.088, 66) : ok(0.72, 0.08, 70),
+    paper: ok(0.95, 0.012, 88),
     belt: ok(0.27, 0.006, 260),
-    glass: ok(0.86, 0.04, 215),
-    sign: ok(0.24, 0.044, 258),
+    glass: ok(0.86, 0.03, 225),
+    sign: dark ? ok(0.235, 0.012, 264) : ok(0.3, 0.015, 262),
     signInk: "#f5f3ee",
-    hazard: ok(0.84, 0.16, 90),
+    hazard: dark ? ok(0.76, 0.115, 88) : ok(0.82, 0.13, 90),
     red: ok(0.6, 0.21, 27),
     chrome: ok(0.88, 0.008, 250),
     blueprint: ok(0.52, 0.13, 255),
@@ -96,7 +137,7 @@ export function readPalette(
     tip: ok(0.85, 0.02, 80),
     ink: cssToSrgb("#1D2129") as Rgb,
     accent: {
-      builder: primary,
+      builder: dark ? ok(0.72, 0.135, 62) : primary,
       reviewer: chart2,
       rebaser: chart4,
       integrator: chart4,
@@ -105,7 +146,15 @@ export function readPalette(
       area: ok(0.74, 0.09, 195),
     },
     crate: { retry: ok(0.8, 0.16, 70), stuck: ok(0.65, 0.2, 25), merge: primary },
-    light: dark ? { hemi: 1.78, sun: 1.94 } : { hemi: 1.6, sun: 1.65 },
+    light: {
+      key: dark ? 3.1 : 1.95,
+      fill: dark ? 2.2 : 1.3,
+      rim: dark ? 1.5 : 0.7,
+      studio: dark ? 0.7 : 0.5,
+      warm: ok(0.95, 0.034, 76),
+      cool: ok(0.84, 0.03, 260),
+      ground: dark ? ok(0.46, 0.02, 60) : ok(0.8, 0.02, 80),
+    },
   };
 }
 

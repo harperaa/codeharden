@@ -26,6 +26,13 @@ export interface Unavailable {
   until: string | null;
 }
 
+const NOT_INSTALLED = "not installed";
+/** Why a provider turned off in Settings → Providers can't take new work. */
+export const TURNED_OFF: Unavailable = { reason: "turned off in Settings", until: null };
+/** Whether the person doesn't have or want the provider at all: nothing is waiting for it. */
+export const isAbsent = ({ reason }: Unavailable) =>
+  reason === NOT_INSTALLED || reason === TURNED_OFF.reason;
+
 /** Whether a provider can run new work now and, when it can't, why and what fixes it. */
 export interface ProviderRunnable {
   runnable: boolean;
@@ -320,7 +327,7 @@ export class ProviderAvailability {
       issue: found,
     });
     if (status && !status.installed) {
-      return because("not installed", issue("not_installed", "broken_install"));
+      return because(NOT_INSTALLED, issue("not_installed", "broken_install"));
     }
     const tooOld = status?.issues.find((i) => i.code === "version_unsupported" && i.minVersion);
     if (tooOld) {

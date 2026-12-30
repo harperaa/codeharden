@@ -472,6 +472,7 @@ describe("provider contracts", () => {
       cwd: "/tmp/x",
       autonomy: "auto",
       mcpServers: [{ transport: "http", name: "codeden", url: "http://127.0.0.1:1234/mcp" }],
+      toolServers: [{ command: "npx", args: ["-y", "some-server"] }],
     });
     expect(opts.planMode).toBe(false);
     expect(opts.forkFrom).toBeUndefined();

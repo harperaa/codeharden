@@ -2,7 +2,11 @@ import type { UsageQuery } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import { hardenCsvCell } from "../src/harden/csv-formula";
 import type { PricedRow } from "../src/services/usage/aggregate";
-import { type ReportNames, toCsv } from "../src/services/usage/report";
+import * as report from "../src/services/usage/report";
+import { atOnce } from "../src/services/usage/slices";
+
+type ReportNames = report.ReportNames;
+const toCsv = (...args: Parameters<typeof report.toCsv>) => atOnce(report.toCsv(...args)).join("");
 
 describe("hardenCsvCell", () => {
   it("prefixes text that starts like a formula with a single quote", () => {
@@ -46,6 +50,7 @@ describe("the usage report's CSV export", () => {
     reportedCostUsd: null,
     costUsd: 1,
     costSource: "estimated",
+    unpriced: false,
     ts: "2026-12-10T12:00:00.000Z",
     day: "2026-12-10",
     ...over,

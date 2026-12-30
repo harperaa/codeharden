@@ -1,0 +1,94 @@
+/* Strings: the question that waits, and its answers. */
+[data-world="strings"] {
+  .asked {
+    padding-top: 14px;
+  }
+  .asked .question,
+  .asked .detail {
+    margin: 0;
+    padding-bottom: 6px;
+    font-size: 0.8em;
+  }
+  .asked .detail {
+    color: var(--ink-soft);
+    white-space: pre-line;
+  }
+  .asked .detail.exact {
+    overflow-y: auto;
+    color: var(--ink);
+    font-family: "Geist Mono Variable", ui-monospace, monospace;
+    font-size: 0.68em;
+    white-space: pre-wrap;
+    word-break: break-all;
+    scrollbar-color: var(--ink-soft) transparent;
+    scrollbar-width: thin;
+  }
+  /* A long one, set smaller so that more of it is there at once. */
+  .asked .detail.exact.close {
+    font-size: 14px;
+    letter-spacing: 0;
+  }
+  .asked .more {
+    margin: 0;
+    padding-block: 2px 6px;
+    color: var(--ink-soft);
+    font-size: 0.6em;
+    letter-spacing: 0;
+  }
+  .options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 34px;
+    font-size: 0.77em;
+    font-weight: 450;
+    letter-spacing: -0.008em;
+  }
+  .options.stacked {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  /* Every answer stands on a short string of its own. */
+  .options button {
+    position: relative;
+    min-height: 48px;
+    padding: 8px 2px 12px;
+    text-align: left;
+    animation: den-strings-appear 0.5s 0.15s both;
+    transition: opacity 0.2s;
+  }
+  .options button::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 8px;
+    height: 1.5px;
+    background: currentColor;
+    opacity: 0.42;
+    transition: opacity 0.2s;
+  }
+  .options button.primary {
+    color: var(--amber);
+  }
+  .options button.primary::after {
+    background: var(--primary);
+    opacity: 1;
+  }
+  .options button:hover::after {
+    opacity: 1;
+  }
+  .options button[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.5;
+  }
+  .options .hint {
+    color: var(--ink-soft);
+    font-weight: 400;
+  }
+
+  @container (max-width: 700px) {
+    .options {
+      gap: 4px 26px;
+      font-size: 18px;
+    }
+  }
+}

@@ -18,6 +18,8 @@ import {
   type McpServerUpsertRequest,
   type McpServerWriteResponse,
   type ProviderCommand,
+  type Session,
+  type SessionOptions,
   type SlashCommand,
 } from "@codeden/contracts";
 import { badRequest, ServiceError } from "../errors";
@@ -211,7 +213,6 @@ export class AgentConfigService {
 
   loaded(sessionId: string): LoadedAgentConfig {
     const { session, project, cwd, gitRoot, files } = this.discover(sessionId);
-    const home = this.deps.home;
     const mcpServers: McpServerEntry[] = [];
     const proxy = this.deps.mcpProxyUrl(sessionId);
     if (proxy) {
@@ -224,12 +225,7 @@ export class AgentConfigService {
         projectId: session.projectId,
       });
     }
-    if (session.provider === "claude") {
-      mcpServers.push(...this.claudeLoadedServers(cwd, gitRoot, project));
-    } else if (session.provider === "codex") {
-      const user = readServers(sourceFor({ provider: "codex", scope: "user" }, home, null));
-      mcpServers.push(...user.filter((s) => s.spec.enabled !== false));
-    }
+    mcpServers.push(...this.configuredServers(session.provider, cwd, gitRoot, project));
     const provider = AgentConfigProvider.safeParse(session.provider);
     const hooks =
       provider.success && agentConfigFeatures[provider.data].hooks
@@ -342,6 +338,36 @@ export class AgentConfigService {
     const source = this.mcpSource(target);
     const backupPath = applyChange(source, target.name, spec, (f) => this.files.backup(f));
     return { file: source.file, backupPath, servers: this.mcpList(target.projectId) };
+  }
+
+  /**
+   * The programs this session's provider starts as MCP servers (`SessionOptions.toolServers`).
+   * Never throws: a config that can't be read is the provider's to complain about.
+   */
+  toolServers(session: Session): NonNullable<SessionOptions["toolServers"]> {
+    try {
+      const project = session.projectId ? this.project(session.projectId) : null;
+      const gitRoot = findGitRoot(session.cwd);
+      const all = this.configuredServers(session.provider, session.cwd, gitRoot, project);
+      return all.flatMap(({ spec }) =>
+        spec.type === "stdio" ? [{ command: spec.command, args: spec.args ?? [] }] : [],
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  /** The MCP servers in the provider's own config that it loads in this folder. */
+  private configuredServers(
+    provider: string,
+    cwd: string,
+    gitRoot: string | null,
+    project: ProjectRef | null,
+  ): McpServerEntry[] {
+    if (provider === "claude") return this.claudeLoadedServers(cwd, gitRoot, project);
+    if (provider !== "codex") return [];
+    const user = readServers(sourceFor({ provider, scope: "user" }, this.deps.home, null));
+    return user.filter((s) => s.spec.enabled !== false);
   }
 
   /** Claude: user servers, local servers for the working directory, and `.mcp.json` ones. */

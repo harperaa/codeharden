@@ -1,8 +1,9 @@
 import { type FactoryStatus, isFactoryMode, type Session, type Snapshot } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
-import { Bot, Factory, Maximize2, MessageSquare, Minimize2 } from "lucide-react";
+import { Bot, Factory, MessageSquare, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { EmptyState } from "@/components/common/bits";
+import { IconAction } from "@/components/common/icon-action";
 import type { SceneChat } from "@/components/factory-view/floor/floor-scene";
 import { useChatColumn, useNow, useRoomy, useWide } from "@/components/factory-view/hooks";
 import { ItemSheet } from "@/components/factory-view/item-sheet";
@@ -150,7 +151,7 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
     return (
       <Frame>
         <EmptyState icon={<Factory />} title="Project not found" className="flex-1">
-          <Link to="/" className="text-primary hover:underline">
+          <Link to="/" className="link">
             Back to CodeDen
           </Link>
         </EmptyState>
@@ -198,15 +199,13 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
           view={view}
           boardAction={
             !scene && (
-              <Button
-                size="sm"
-                variant={focusing ? "secondary" : "ghost"}
+              <IconAction
+                label={focusing ? "Show figures and chat" : "Only the board"}
                 aria-pressed={focusing}
                 onClick={() => setBoardOnly(!boardOnly)}
               >
-                {focusing ? <Minimize2 /> : <Maximize2 />}
-                {focusing ? "Exit focus" : "Focus board"}
-              </Button>
+                {focusing ? <PanelRightOpen /> : <PanelRightClose />}
+              </IconAction>
             )
           }
           storeys={
@@ -220,7 +219,7 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
             role="status"
             className="border-b border-status-waiting/30 bg-status-waiting/[0.06] px-4 py-2 text-xs"
           >
-            <strong>Factory needs attention</strong> · {f.stallReason}
+            {f.stallReason}
           </p>
         )}
         <div className="flex min-h-0 flex-1">
@@ -246,7 +245,7 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
                 wide
                   ? // Scrolls only when the window is too short for the figures, the lane and a
                     // usable pipeline together.
-                    "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 scroll-thin"
+                    "flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 scroll-thin"
                   : "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 pb-20"
               }
             >
@@ -266,7 +265,7 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
           )}
           {!focusing && chatColumn && chatOpen && !scene && (
             <aside
-              className="flex w-[340px] shrink-0 flex-col border-l border-border bg-surface/40 2xl:w-[400px]"
+              className="flex w-[340px] shrink-0 flex-col border-l border-border 2xl:w-[400px]"
               aria-label="Project manager chat"
             >
               <QuickChat projectId={projectId} onCollapse={() => setChatOpen(false)} />
@@ -280,7 +279,7 @@ export function FactoryViewPage({ projectId }: { projectId: string }) {
               aria-label="Show the PM chat"
               data-testid="factory-view-chat-show"
             >
-              <Bot className="size-4 text-primary" aria-hidden />
+              <Bot className="size-4 text-muted-foreground" aria-hidden />
               <span className="[writing-mode:vertical-rl]">PM chat</span>
             </button>
           )}

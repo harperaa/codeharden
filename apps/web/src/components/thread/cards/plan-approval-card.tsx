@@ -1,12 +1,13 @@
 import type { ItemOf } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { Check, ClipboardCheck, ClipboardList, PencilLine } from "lucide-react";
-import { useState } from "react";
+import { useEffect } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { answerKey, useUnsaved } from "@/stores/unsaved";
 import { Markdown } from "../markdown";
 
 type Answer = { decision: "allow_once" | "deny"; message?: string };
@@ -29,7 +30,13 @@ export function PlanApprovalCard({
 }) {
   const client = useClient();
   /** Feedback being written for "Keep planning"; null while the box is closed. */
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const typed = useUnsaved<string | null>(answerKey(sessionId, item.requestId), null);
+  const { value: feedback, set: setFeedback } = typed;
+  const pending = item.status === "in_progress";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once it is decided, wherever that was.
+  useEffect(() => {
+    if (!pending) typed.drop();
+  }, [pending]);
   const decide = useMutation({
     mutationFn: ({ decision, message }: Answer) =>
       client.respond(sessionId, item.requestId, {
@@ -67,9 +74,7 @@ export function PlanApprovalCard({
     >
       <div className="flex items-center gap-2 border-b border-primary/15 bg-primary/[0.07] px-3.5 py-2">
         <ClipboardCheck className="size-4 text-primary" />
-        <span className="text-2xs font-semibold tracking-wider text-primary uppercase">
-          Plan ready
-        </span>
+        <span className="text-2xs font-semibold text-primary">Plan ready</span>
       </div>
       <div className="space-y-2.5 px-3.5 py-3 wrap-break-word">
         <p className="text-[14px] font-medium">Start implementing this plan?</p>

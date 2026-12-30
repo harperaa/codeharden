@@ -73,7 +73,7 @@ export interface DraftDefaults {
     | undefined;
   /** Settings → Providers → Agent sessions. */
   agent: DefaultAgent | null;
-  /** Settings → Autonomy default. */
+  /** Settings → Permissions default. */
   defaultAutonomy: AutonomyLevel;
 }
 

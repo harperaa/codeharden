@@ -6,6 +6,7 @@ import {
   Download,
   Loader2,
   LogIn,
+  Minus,
   RefreshCw,
   TriangleAlert,
   Wrench,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { Fragment, useState } from "react";
 import { toast } from "sonner";
+import { rowList, SectionHeading } from "@/components/common/bits";
 import { TerminalView } from "@/components/on-demand";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,7 +31,8 @@ import { useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { ClaudeSupportRow } from "./claude-support";
 
-type RowState = SetupCheck["state"] | "checking";
+/** `optional`: an agent that isn't ready while another one is, so nothing is wrong. */
+type RowState = SetupCheck["state"] | "checking" | "optional";
 
 /** Placeholder rows while the first detection runs. */
 const PENDING: { id: string; label: string }[] = [
@@ -63,6 +66,12 @@ export function StateIcon({ state }: { state: RowState }) {
     return (
       <span className={cn(base, "bg-status-done/15 text-status-done")}>
         <Check className="size-3.5" strokeWidth={3} />
+      </span>
+    );
+  if (state === "optional")
+    return (
+      <span className={cn(base, "bg-muted text-muted-foreground")}>
+        <Minus className="size-3.5" />
       </span>
     );
   if (state === "warning")
@@ -148,78 +157,95 @@ export function SetupChecklist() {
     ? data.checks.map((c) => ({ id: c.id, label: c.label, check: c }))
     : PENDING;
 
+  const agents = rows.filter((r) => providerIds.has(r.id));
+  const tools = rows.filter((r) => !providerIds.has(r.id));
+  // One working agent is enough: the others are offers then, not problems.
+  const agentReady = agents.some((r) => r.check?.state === "ok");
+  const row = ({ id, label, check: c }: (typeof rows)[number]) => {
+    const agent = providerIds.has(id);
+    const state: RowState =
+      !c || rechecking
+        ? "checking"
+        : agent && agentReady && (c.state === "missing" || c.state === "error")
+          ? "optional"
+          : c.state;
+    // A check that isn't ok shows its whole reason: that's what the user needs to read.
+    const needsAttention = state !== "ok" && state !== "checking";
+    return (
+      <Fragment key={id}>
+        {/* On phones the fix actions wrap onto their own line, under the reason. */}
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 sm:flex-nowrap"
+          data-check={id}
+        >
+          <StateIcon state={state} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 text-[13.5px] font-medium">{label}</div>
+            <div
+              className={cn(
+                "text-xs",
+                needsAttention ? "break-words" : "truncate",
+                state === "missing" || state === "error"
+                  ? "text-status-failed/90"
+                  : "text-muted-foreground",
+              )}
+              title={c?.message}
+            >
+              {state === "checking" ? "Checking…" : c?.message}
+            </div>
+            {c && needsAttention && <CheckDetails check={c} />}
+          </div>
+          {c?.fix && needsAttention && (
+            <div className="flex min-w-0 basis-full items-center gap-1.5 pl-9 sm:basis-auto sm:pl-0">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="min-w-0 max-w-56 shrink font-mono text-muted-foreground"
+                title={c.fix.command}
+                onClick={() => void copyWithFeedback(c.fix?.command ?? "", "Command copied")}
+              >
+                <Copy /> <span className="truncate">{c.fix.command}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant={state === "optional" ? "outline" : "default"}
+                onClick={() => setFixing(c)}
+              >
+                {c.fix.kind === "login" ? (
+                  <LogIn />
+                ) : c.fix.kind === "install" ? (
+                  <Download />
+                ) : (
+                  <Wrench />
+                )}
+                {fixLabel[c.fix.kind]}
+              </Button>
+            </div>
+          )}
+        </div>
+        {id === "claude" && c?.installed && <ClaudeSupportRow />}
+      </Fragment>
+    );
+  };
+
   return (
     <>
-      <div
-        className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
-        data-testid="setup-checklist"
-      >
-        {rows.map(({ id, label, check: c }) => {
-          const state: RowState = !c || rechecking ? "checking" : c.state;
-          // A check that isn't ok shows its whole reason: that's what the user needs to read.
-          const needsAttention = state !== "ok" && state !== "checking";
-          return (
-            <Fragment key={id}>
-              {/* On phones the fix actions wrap onto their own line, under the reason. */}
-              <div
-                className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap"
-                data-check={id}
-              >
-                <StateIcon state={state} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-[13.5px] font-medium">
-                    {label}
-                    {providerIds.has(id) ? (
-                      <span className="text-3xs font-normal text-muted-foreground">provider</span>
-                    ) : null}
-                  </div>
-                  <div
-                    className={cn(
-                      "text-2xs",
-                      needsAttention ? "break-words" : "truncate",
-                      state === "missing" || state === "error"
-                        ? "text-status-failed/90"
-                        : "text-muted-foreground",
-                    )}
-                    title={c?.message}
-                  >
-                    {state === "checking" ? "Checking…" : c?.message}
-                  </div>
-                  {c && needsAttention && <CheckDetails check={c} />}
-                </div>
-                {c?.fix && needsAttention && (
-                  <div className="flex min-w-0 basis-full items-center gap-1.5 pl-9 sm:basis-auto sm:pl-0">
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      className="min-w-0 max-w-56 shrink font-mono text-muted-foreground"
-                      title={c.fix.command}
-                      onClick={() => void copyWithFeedback(c.fix?.command ?? "", "Command copied")}
-                    >
-                      <Copy /> <span className="truncate">{c.fix.command}</span>
-                    </Button>
-                    <Button size="sm" onClick={() => setFixing(c)}>
-                      {c.fix.kind === "login" ? (
-                        <LogIn />
-                      ) : c.fix.kind === "install" ? (
-                        <Download />
-                      ) : (
-                        <Wrench />
-                      )}
-                      {fixLabel[c.fix.kind]}
-                    </Button>
-                  </div>
-                )}
-              </div>
-              {id === "claude" && c?.installed && <ClaudeSupportRow />}
-            </Fragment>
-          );
-        })}
+      <div className="space-y-7" data-testid="setup-checklist">
+        {agents.length > 0 && (
+          <section>
+            <SectionHeading>Your coding agents</SectionHeading>
+            <div className={rowList}>{agents.map(row)}</div>
+          </section>
+        )}
+        <section>
+          {agents.length > 0 && <SectionHeading>Tools they use</SectionHeading>}
+          <div className={rowList}>{tools.map(row)}</div>
+        </section>
       </div>
       <div className="mt-2 flex items-start gap-3">
-        <p className="flex-1 text-2xs text-muted-foreground">
-          CodeDen reuses your existing logins and never stores provider or GitHub credentials. At
-          least one agent provider is required; GitHub is recommended.
+        <p className="flex-1 text-xs leading-relaxed text-muted-foreground">
+          One agent is enough to start, and GitHub is optional. CodeDen uses the logins you already
+          have and never stores them.
         </p>
         <Button
           size="xs"
@@ -235,7 +261,7 @@ export function SetupChecklist() {
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>
-              {fixing?.fix ? fixLabel[fixing.fix.kind] : ""} · {fixing?.label}
+              {fixing?.fix ? fixLabel[fixing.fix.kind] : ""}: {fixing?.label}
             </DialogTitle>
             <DialogDescription>
               {fixing?.fix?.kind === "login"

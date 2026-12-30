@@ -165,6 +165,7 @@ export class DesktopApp {
       origin: () => this.window.serverOrigin,
       window: () => this.window.window,
       showWindow: () => this.show(),
+      isWindowShown: () => this.window.isShown,
       setBadge: (count) => this.badge.set(count),
       icon: this.asset("harden/icon.png"),
       log: this.log,

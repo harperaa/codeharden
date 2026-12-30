@@ -12,6 +12,7 @@ import {
   markNotificationOfferAnswered,
 } from "@/lib/attention/notification-offer";
 import { createTitleFlasher } from "@/lib/attention/title";
+import { onPageHidden } from "@/lib/page-hidden";
 import { platform } from "@/lib/platform";
 import { snapshotKey, useSnapshot } from "@/lib/queries";
 import { onLiveEvent } from "@/lib/realtime";
@@ -24,11 +25,11 @@ export function useWindowFocused(): boolean {
     const update = () => setFocused(platform.isFocused());
     window.addEventListener("focus", update);
     window.addEventListener("blur", update);
-    document.addEventListener("visibilitychange", update);
+    const offHidden = onPageHidden(update);
     return () => {
       window.removeEventListener("focus", update);
       window.removeEventListener("blur", update);
-      document.removeEventListener("visibilitychange", update);
+      offHidden();
     };
   }, []);
   return focused;
@@ -45,9 +46,17 @@ async function enableBrowserNotifications(client: CodeDenClient): Promise<boolea
 
 /**
  * Wire the attention cues (§11.1) to the app: chime and sticky toast for blocking items that
- * arrive live, favicon badge and background title while any is open.
+ * arrive live, favicon badge and background title while any is open. `toasts: false` where the
+ * page itself asks what the toast would (the Den's conversation).
  */
-export function useAttention(): void {
+export function useAttention({
+  toasts = true,
+  title: pageTitle,
+}: {
+  toasts?: boolean;
+  /** The page's title, when it isn't "CodeDen". */
+  title?: string;
+} = {}): void {
   const client = useClient();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -57,24 +66,27 @@ export function useAttention(): void {
   const focused = useWindowFocused();
 
   const favicon = useMemo(() => createFaviconBadge(), []);
-  const title = useMemo(() => createTitleFlasher(), []);
+  const title = useMemo(() => createTitleFlasher({ title: pageTitle }), [pageTitle]);
   const attention = useMemo(
     () =>
       createAttention({
         chime: () => chime.play(),
-        showToast: (item, { offerNotifications }) =>
+        showToast: (item, { offerNotifications }) => {
+          if (!toasts) return;
           showAttentionToast(item, {
             offerNotifications,
             onOpen: () => void navigateRef.current(attentionTarget(item)),
             onEnableNotifications: () => enableBrowserNotifications(client),
             onDeclineNotifications: () => markNotificationOfferAnswered(),
-          }),
+          });
+        },
         dismissToast: dismissAttentionToast,
         setFavicon: (active) => favicon.set(active),
         setTitle: (state) => title.update(state),
-        canOfferNotifications: () => canOfferNotifications(platform.notificationPermission()),
+        canOfferNotifications: () =>
+          toasts && canOfferNotifications(platform.notificationPermission()),
       }),
-    [client, favicon, title],
+    [client, favicon, title, toasts],
   );
 
   useEffect(() => chime.installUnlock(), []);

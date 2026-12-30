@@ -8,6 +8,8 @@ export const FactoryPreview = z.object({
   syncedAt: z.iso.datetime().nullable(),
   /** The user's original checkout may be dirty or on a different branch. */
   localNote: z.string().nullable(),
+  /** What the last stop left running on purpose, such as a database the app had started. */
+  note: z.string().nullable().default(null),
   /** The plan is discovered from the checked-out revision, never supplied by a client. */
   plan: z
     .object({

@@ -29,22 +29,29 @@ export interface AlertSpec {
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-/** Alerts for budgets past their warning share or limit (one per budget, period and level). */
+/**
+ * Alerts for budgets past their warning share or limit (one per budget, period and level). One
+ * for a period that is over (`today` is in a later one) says which it was.
+ */
 export function budgetAlerts(
   statuses: BudgetStatus[],
   projectName: (id: string) => string,
+  today: string,
 ): AlertSpec[] {
   const out: AlertSpec[] = [];
   for (const s of statuses) {
     if (!s.budget.enabled || s.state === "ok") continue;
     const scope = s.budget.projectId ? projectName(s.budget.projectId) : "All projects";
-    const period = s.budget.period === "daily" ? "Daily" : "Monthly";
+    const daily = s.budget.period === "daily";
+    const over = s.periodStart !== periodStart(s.budget.period, today);
+    const which = over ? ` for ${daily ? s.periodStart : s.periodStart.slice(0, 7)}` : "";
+    const period = `${daily ? "Daily" : "Monthly"} budget${which}`;
     const exceeded = s.state === "exceeded";
     out.push({
       id: `inbox:usage:budget:${s.budget.id}:${s.periodStart}:${s.state}`,
       title: exceeded
-        ? `${period} budget exceeded: ${scope} spent ${usd(s.spentUsd)} of ${usd(s.budget.limitUsd)}`
-        : `${period} budget at ${Math.floor(s.percent)}%: ${scope} spent ${usd(s.spentUsd)} of ${usd(s.budget.limitUsd)}`,
+        ? `${period} exceeded: ${scope} spent ${usd(s.spentUsd)} of ${usd(s.budget.limitUsd)}`
+        : `${period} at ${Math.floor(s.percent)}%: ${scope} spent ${usd(s.spentUsd)} of ${usd(s.budget.limitUsd)}`,
       body: exceeded
         ? "Spend passed the alert limit. Factory limits use the same figures; check the usage report to see which sessions drove it."
         : `Spend reached the ${s.budget.warnAtPercent}% warning level for this period.`,

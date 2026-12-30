@@ -443,6 +443,7 @@ describe("factory API contracts (§10.1)", () => {
       stoppedSessions: ["s1"],
       draining: false,
       inFlight: 0,
+      stillRunning: [],
     });
     const res = KillSwitchResponse.parse({
       on: false,

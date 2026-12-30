@@ -85,10 +85,16 @@ export class AcpEventMapper {
   private seq = 0;
   private readonly tools = new Map<string, AcpToolState>();
   private todos: { ctx: ThreadCtx; item: ItemOf<"todo_list"> } | undefined;
+  /** The usage of `usageTurn`: agents may report it after they answered or were stopped. */
   private usage: Usage = {};
-  /** The agent's cumulative cost when the turn started, to report the turn's own share. */
+  private usageTurn: string | undefined;
+  private sentUsage: string | undefined;
+  /**
+   * The agent's cumulative cost for its session, and what it was when the turn started, to
+   * report the turn's own share. Undefined in a loaded session that hasn't said yet.
+   */
+  private cost: number | undefined = 0;
   private costAtStart: number | undefined;
-  private lastCost: number | undefined;
 
   constructor(private readonly opts: AcpMapperOptions) {
     this.threadId = opts.threadId ?? `${opts.sessionId}:thread-root`;
@@ -126,17 +132,33 @@ export class AcpEventMapper {
     return state;
   }
 
+  /** The agent's session is about to open: a loaded one replays its history until `opened`. */
+  opening(): void {
+    this.replaying = true;
+    this.cost = undefined;
+  }
+
+  /** The session opened. Only a loaded (`resumed`) one can have cost something before. */
+  opened(resumed: boolean): void {
+    this.replaying = false;
+    if (!resumed) this.cost = 0;
+  }
+
   beginTurn(turnId: string): void {
     if (this.turnId) this.endTurn({ type: "interrupted" });
     this.turnId = turnId;
     this.usage = {};
-    this.costAtStart = this.lastCost;
+    this.usageTurn = turnId;
+    this.costAtStart = this.cost;
     this.opts.emit({ type: "turn.started", threadId: this.threadId, turnId });
   }
 
   handle(update: AcpSessionUpdate): void {
-    if (this.replaying) return;
     const kind = update.sessionUpdate;
+    if (this.replaying) {
+      if (kind === "usage_update") this.cost = usdCost(update) ?? this.cost;
+      return;
+    }
     if (this.opts.child && SESSION_WIDE.has(kind)) return;
     if (kind === "current_mode_update") {
       const mode = (update as { currentModeId?: unknown }).currentModeId;
@@ -198,9 +220,12 @@ export class AcpEventMapper {
     this.opts.emit({ type: "item.started", ...ctx, item });
   }
 
-  /** Add the token counts a `session/prompt` result reports. */
-  promptUsage(usage: AcpPromptResult["usage"]): void {
-    if (!usage || !this.turnId) return;
+  /**
+   * Add the token counts a `session/prompt` result reports for its turn, also when that turn was
+   * closed before the agent answered (a stop's deadline).
+   */
+  promptUsage(usage: AcpPromptResult["usage"], turnId: string): void {
+    if (!usage || turnId !== this.usageTurn) return;
     const cached = int(usage.cachedReadTokens);
     const input = int(usage.inputTokens);
     this.usage = {
@@ -406,11 +431,13 @@ export class AcpEventMapper {
   }
 
   private usageUpdate(update: { used?: unknown; size?: unknown; cost?: unknown }): void {
-    const cost = update.cost as { amount?: unknown; currency?: unknown } | null | undefined;
-    if (typeof cost?.amount === "number" && (!cost.currency || cost.currency === "USD")) {
-      this.lastCost = cost.amount;
-      if (this.turnId) {
-        this.usage.costUsd = Math.max(0, cost.amount - (this.costAtStart ?? 0));
+    const cost = usdCost(update);
+    if (cost !== undefined) {
+      this.cost = cost;
+      if (this.usageTurn) {
+        // A loaded session's first figure holds every earlier turn: this turn counts from it.
+        this.costAtStart ??= cost;
+        this.usage.costUsd = Math.max(0, cost - this.costAtStart);
       }
     }
     const used = int(update.used);
@@ -422,11 +449,25 @@ export class AcpEventMapper {
 
   private emitUsage(): void {
     if (!Object.keys(this.usage).length) return;
+    // Agents may repeat a report with every chunk: only a changed one is news.
+    const sent = JSON.stringify([this.usageTurn, this.usage]);
+    if (sent === this.sentUsage) return;
+    this.sentUsage = sent;
     this.opts.emit({
       type: "usage.updated",
       threadId: this.threadId,
-      ...(this.turnId ? { turnId: this.turnId } : {}),
+      ...(this.usageTurn ? { turnId: this.usageTurn } : {}),
       usage: { ...this.usage },
     });
   }
+}
+
+/** The cumulative cost a `usage_update` reports, when it is in USD. */
+function usdCost(update: unknown): number | undefined {
+  const cost = (update as { cost?: unknown }).cost as
+    | { amount?: unknown; currency?: unknown }
+    | null
+    | undefined;
+  if (typeof cost?.amount !== "number" || !Number.isFinite(cost.amount)) return undefined;
+  return !cost.currency || cost.currency === "USD" ? Math.max(0, cost.amount) : undefined;
 }

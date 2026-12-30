@@ -1,5 +1,7 @@
-import type { Usage } from "@codeden/contracts";
+import type { SubagentModelUsage, Usage } from "@codeden/contracts";
 import { count, num, str, unixToIso } from "../util/text";
+
+type Raw = Record<string, unknown>;
 
 interface ModelUsageEntry {
   inputTokens?: number;
@@ -46,7 +48,8 @@ export function usageFromResult(result: unknown, contextTokens: number | undefin
   return stripUndefined(usage);
 }
 
-const ADDITIVE = [
+/** Fields that add up. */
+export const ADDITIVE = [
   "inputTokens",
   "outputTokens",
   "cachedInputTokens",
@@ -70,6 +73,75 @@ export function turnDelta(total: Usage, baseline: Usage | undefined): Usage {
     out[field] = field === "costUsd" ? Math.round(diff * 1e9) / 1e9 : Math.round(diff);
   }
   return out;
+}
+
+/** True when a report has any tokens or cost (not only zeros or a context size). */
+export function hasTokens(usage: Usage): boolean {
+  return ADDITIVE.some((field) => (usage[field] ?? 0) > 0);
+}
+
+/** Two parts of the same turn's usage as one; the context size is the later part's. Pure. */
+export function addUsage(a: Usage, b: Usage): Usage {
+  if (Object.keys(a).length === 0) return b;
+  const out: Usage = { ...a, ...b };
+  for (const field of ADDITIVE) {
+    if (a[field] === undefined && b[field] === undefined) continue;
+    const sum = (a[field] ?? 0) + (b[field] ?? 0);
+    out[field] = field === "costUsd" ? Math.round(sum * 1e9) / 1e9 : sum;
+  }
+  const uncosted = mergeModels([...(a.uncosted ?? []), ...(b.uncosted ?? [])]);
+  return uncosted.length > 0 ? { ...out, uncosted } : out;
+}
+
+/** Tokens by model as a usage report: nothing of it has a cost yet. Pure. */
+export function modelsUsage(models: SubagentModelUsage[]): Usage {
+  const sum = (field: "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens") =>
+    models.reduce((total, m) => total + m[field], 0);
+  const reasoning = models.reduce((total, m) => total + (m.reasoningTokens ?? 0), 0);
+  return {
+    inputTokens: sum("inputTokens"),
+    outputTokens: sum("outputTokens"),
+    cachedInputTokens: sum("cacheReadTokens"),
+    cacheWriteTokens: sum("cacheWriteTokens"),
+    ...(reasoning > 0 ? { reasoningTokens: reasoning } : {}),
+    uncosted: models,
+  };
+}
+
+/** One entry per model, in the order they first appear. */
+function mergeModels(models: SubagentModelUsage[]): SubagentModelUsage[] {
+  const byModel = new Map<string, SubagentModelUsage>();
+  for (const m of models) {
+    const sum = byModel.get(m.model ?? "");
+    if (!sum) {
+      byModel.set(m.model ?? "", m);
+      continue;
+    }
+    const { largePrompts: a } = sum;
+    const { largePrompts: b } = m;
+    const large = a && b ? addTokens(a, b) : (a ?? b);
+    const reasoning = (sum.reasoningTokens ?? 0) + (m.reasoningTokens ?? 0);
+    byModel.set(m.model ?? "", {
+      ...(m.model ? { model: m.model } : {}),
+      ...addTokens(sum, m),
+      ...(reasoning > 0 ? { reasoningTokens: reasoning } : {}),
+      ...(large ? { largePrompts: large } : {}),
+    });
+  }
+  return [...byModel.values()];
+}
+
+type Billed = NonNullable<SubagentModelUsage["largePrompts"]>;
+
+function addTokens(a: Billed, b: Billed): Billed {
+  const hour = (a.cacheWrite1hTokens ?? 0) + (b.cacheWrite1hTokens ?? 0);
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
+    ...(hour > 0 ? { cacheWrite1hTokens: hour } : {}),
+  };
 }
 
 /** Tokens occupying the context window, from an assistant message's `usage`. */
@@ -115,6 +187,19 @@ export function usageFromRateLimit(event: unknown): Usage | undefined {
       stripUndefined({ id: WINDOW_IDS[type] ?? type, status, usedPercent, resetsAt }) as RateLimit,
     ],
   };
+}
+
+/**
+ * The process's running totals from the SDK's plan usage answer (its `session` part, the same
+ * figures a `result` carries); undefined when it has none.
+ */
+export function totalsFromPlanUsage(response: unknown): Usage | undefined {
+  const session = (response as { session?: Raw } | undefined)?.session;
+  if (!session || typeof session !== "object" || !session.model_usage) return undefined;
+  return usageFromResult(
+    { modelUsage: session.model_usage, total_cost_usd: session.total_cost_usd },
+    undefined,
+  );
 }
 
 /**

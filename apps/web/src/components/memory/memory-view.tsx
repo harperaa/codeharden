@@ -10,9 +10,10 @@ import {
   Globe,
 } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
-import { ConfigFileEditor } from "@/components/agents/config-file-editor";
+import { ConfigFileEditor, unsavedFileKey } from "@/components/agents/config-file-editor";
 import { useAgentConfigFiles } from "@/components/agents/config-files-view";
 import { EmptyState } from "@/components/common/bits";
+import { UnsavedMark } from "@/components/common/unsaved";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
@@ -311,8 +312,11 @@ function MemoryRow({
       >
         <RowIcon node={node} />
         <span className="min-w-0 flex-1">
-          <span className={cn("block truncate text-[13px]", !f.exists && "text-muted-foreground")}>
-            {f.name}
+          <span className="flex items-center gap-1.5">
+            <span className={cn("truncate text-[13px]", !f.exists && "text-muted-foreground")}>
+              {f.name}
+            </span>
+            <UnsavedMark of={unsavedFileKey(f)} />
           </span>
           {(hint || !f.exists || node.alias) && (
             <span className="block truncate text-3xs text-muted-foreground">
@@ -329,8 +333,8 @@ function MemoryRow({
 
 function RowIcon({ node }: { node: MemoryNode }) {
   const cls = "mt-0.5 size-3.5 shrink-0";
-  if (node.alias) return <CornerDownRight className={cn(cls, "text-muted-foreground/70")} />;
-  if (!node.file.exists) return <FilePlus2 className={cn(cls, "text-muted-foreground/60")} />;
+  if (node.alias) return <CornerDownRight className={cn(cls, "text-muted-foreground")} />;
+  if (!node.file.exists) return <FilePlus2 className={cn(cls, "text-muted-foreground")} />;
   return <FileText className={cn(cls, "text-muted-foreground")} />;
 }
 
@@ -341,7 +345,7 @@ function RowChips({ node }: { node: MemoryNode }) {
   if (node.via) {
     chips.push({ label: node.via === "import" ? "imported" : "linked", title: VIA_HINT[node.via] });
   } else if (f.shared) {
-    chips.push({ label: "All agents", title: SHARED_HINT, tone: "text-primary" });
+    chips.push({ label: "All agents", title: SHARED_HINT, tone: "text-foreground" });
   } else if (f.kind !== "auto_memory" && PROVIDER_LABEL[f.provider]) {
     chips.push({ label: PROVIDER_LABEL[f.provider] ?? f.provider });
   }

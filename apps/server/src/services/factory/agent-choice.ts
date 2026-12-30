@@ -8,7 +8,8 @@ import type {
   ReasoningEffort,
   Session,
 } from "@codeden/contracts";
-import { earliestUntil, untilText } from "./availability";
+import { projectDefaultProvider } from "../projects/project-config";
+import { earliestUntil, isAbsent, untilText } from "./availability";
 import type { FactoryContext } from "./context";
 
 /**
@@ -27,6 +28,8 @@ export interface AgentWanted {
   /** Null or absent: the model's default. Like the model, only with a chosen provider. */
   effort?: ReasoningEffort | null;
   speed?: ModelSpeed | null;
+  /** A choice for this very job: what it leaves open isn't filled in from the coding agents'. */
+  own?: boolean;
 }
 
 /** Where a session starts: `auto` lets the session service pick, as it always has. */
@@ -40,6 +43,8 @@ export interface AgentChoice {
    */
   effort: ReasoningEffort | null;
   speed?: ModelSpeed | null;
+  /** As in `AgentWanted`, while it runs on the provider that was asked for. */
+  own?: boolean;
 }
 
 /** No provider can take new work: the note to show while it waits. */
@@ -47,8 +52,62 @@ export interface AgentWait {
   waiting: string;
 }
 
-/** Who builds an item: docs on the docs builder when one is chosen, the rest on the builder. */
-export function builderWanted(
+/**
+ * A factory's own choices, with the app's defaults (`settings.factory`) for the reviewer and the
+ * scout it leaves on Automatic. A default whose provider isn't here any more (turned off, not
+ * installed) counts as Automatic too. For builders see `builderFor`.
+ */
+export function withAgentDefaults(
+  ctx: FactoryContext,
+  projectId: string | undefined,
+  tuning: FactoryTuning,
+): FactoryTuning {
+  const { reviewer, scout } = ctx.settings.get().factory;
+  return {
+    ...tuning,
+    ...(tuning.reviewerProvider === "auto" &&
+      isHere(ctx, projectId, reviewer.provider) && {
+        reviewerProvider: reviewer.provider,
+        reviewerModel: reviewer.model,
+        reviewerEffort: reviewer.effort,
+        reviewerSpeed: reviewer.speed,
+      }),
+    ...(tuning.scoutProvider === "auto" &&
+      isHere(ctx, projectId, scout.provider) && {
+        scoutProvider: scout.provider,
+        scoutModel: scout.model,
+        scoutSpeed: scout.speed,
+      }),
+  };
+}
+
+/** Whether a default names a provider the person has, able to work now or not. */
+function isHere(ctx: FactoryContext, projectId: string | undefined, provider: string): boolean {
+  if (provider === "auto") return false;
+  return !ctx.sessions.unavailable(projectId).some((u) => u.provider === provider && isAbsent(u));
+}
+
+/**
+ * Who builds an item, by the project's choices first. Docs nobody was chosen for, in the project
+ * or for all its builders, go to the app's default for docs. `project`: null for one that doesn't
+ * exist yet.
+ */
+export function builderFor(
+  ctx: FactoryContext,
+  project: Project | null,
+  item: Pick<FactoryItem, "type">,
+  tuning: FactoryTuning,
+): AgentWanted {
+  const wanted = builderWanted(item, tuning);
+  if (item.type !== "docs" || tuning.docsBuilderProvider || wanted.provider !== "auto")
+    return wanted;
+  const { docs } = ctx.settings.get().factory;
+  if (!isHere(ctx, project?.id, docs.provider)) return wanted;
+  return project && projectDefaultProvider(project) ? wanted : { ...docs, own: true };
+}
+
+/** Who builds an item by its factory's settings: docs on the docs builder when one is chosen. */
+function builderWanted(
   item: Pick<FactoryItem, "type">,
   tuning: Pick<
     FactoryTuning,
@@ -88,13 +147,10 @@ export interface ScoutAgent {
 export function scoutAgent(
   ctx: FactoryContext,
   project: Project,
-  tuning: Pick<FactoryTuning, "scoutProvider" | "scoutModel" | "scoutSpeed">,
+  tuning: FactoryTuning,
 ): ScoutAgent {
-  const wanted = {
-    provider: tuning.scoutProvider,
-    model: tuning.scoutModel,
-    speed: tuning.scoutSpeed,
-  };
+  const { scoutProvider, scoutModel, scoutSpeed } = withAgentDefaults(ctx, project.id, tuning);
+  const wanted = { provider: scoutProvider, model: scoutModel, speed: scoutSpeed, own: true };
   return { wanted, choice: chooseAgent(ctx, project, wanted, "scout") };
 }
 
@@ -130,6 +186,7 @@ export function chooseAgent(
       model: chosen ? wanted.model : null,
       speed: chosen ? wanted.speed : undefined,
       effort: chosen ? (wanted.effort ?? null) : null,
+      ...(chosen && wanted.own ? { own: true } : {}),
     };
   }
   if (available.length === 0) {
@@ -143,6 +200,7 @@ export function chooseAgent(
       model: wanted.model,
       speed: wanted.speed,
       effort: wanted.effort ?? null,
+      ...(wanted.own ? { own: true } : {}),
     };
   }
   const roleDefault = ctx.settings.get().providers.agent.provider;

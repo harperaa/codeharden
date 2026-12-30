@@ -9,13 +9,12 @@ import { Copy, LogOut, Monitor, Smartphone, Wifi } from "lucide-react";
 import { toast } from "sonner";
 import { QrCode } from "@/components/common/qr-code";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
 import { copyWithFeedback } from "@/lib/copy";
 import { ago } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { NETWORK_KEY, NetworkPassword } from "./network-password";
-import { SettingRow, SettingsSection } from "./settings-ui";
+import { RowSwitch, SettingRow, SettingsSection } from "./settings-ui";
 
 const KIND_LABEL: Record<NetworkAddress["kind"], string> = {
   local: "This computer",
@@ -189,7 +188,7 @@ export function NetworkSettings() {
                   : "Set a password below first."
           }
         >
-          <Switch
+          <RowSwitch
             aria-label="Allow network access"
             data-testid="network-toggle"
             checked={status.enabled}
@@ -205,7 +204,7 @@ export function NetworkSettings() {
               : "Keep CodeDen on 127.0.0.1 while access is on, so a proxy on this computer (Tailscale Serve) is the only way in."
           }
         >
-          <Switch
+          <RowSwitch
             aria-label="Listen on this computer only"
             data-testid="network-loopback-only"
             checked={status.loopbackOnly}

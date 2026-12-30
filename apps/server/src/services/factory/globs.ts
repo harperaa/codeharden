@@ -8,12 +8,26 @@
 
 const cache = new Map<string, RegExp>();
 
-function toRegExp(pattern: string): RegExp {
-  const cached = cache.get(pattern);
-  if (cached) return cached;
+/** A pattern in full: `src/` is `src/**`, and one without a slash matches at any depth. */
+function inFull(pattern: string): string {
   let p = pattern.trim().replace(/\\/g, "/").replace(/^\.\//, "");
   if (!p.includes("/")) p = `**/${p}`;
   if (p.endsWith("/")) p = `${p}**`;
+  return p;
+}
+
+/**
+ * One form for patterns that match the same paths, to compare them. Only plain letters lose their
+ * case: some others have a small letter that looks plain, yet the matcher tells them apart.
+ */
+export function normalGlob(pattern: string): string {
+  return inFull(pattern).replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+function toRegExp(pattern: string): RegExp {
+  const cached = cache.get(pattern);
+  if (cached) return cached;
+  const p = inFull(pattern);
   let out = "";
   for (let i = 0; i < p.length; i++) {
     const c = p.charAt(i);

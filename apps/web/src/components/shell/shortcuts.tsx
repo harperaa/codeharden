@@ -8,7 +8,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { formatCombo, isTyping, matchesCombo, SHORTCUTS, type ShortcutId } from "@/lib/shortcuts";
+import {
+  formatCombo,
+  isTyping,
+  matchesCombo,
+  SHORTCUTS,
+  type ShortcutId,
+  writesWithOption,
+} from "@/lib/shortcuts";
 import { useComposerStore } from "@/stores/composer";
 import { type RightTab, useLayoutStore } from "@/stores/layout";
 import { useThemeStore } from "@/stores/theme";
@@ -32,7 +39,9 @@ export function useGlobalShortcuts() {
       help: () => useUiStore.getState().setShortcutsOpen(true),
       theme: () => useThemeStore.getState().toggle(),
       settings: () => void navigate({ to: "/settings/$section", params: { section: "general" } }),
-      orchestrator: () => void navigate({ to: "/" }),
+      home: () => void navigate({ to: "/" }),
+      orchestrator: () => void navigate({ to: "/orchestrator" }),
+      den: () => void navigate({ to: "/den" }),
       inbox: () => void navigate({ to: "/inbox" }),
       focusMode: () => useLayoutStore.getState().toggleFocus(),
       sidebar: () => useLayoutStore.getState().toggleSidebar(),
@@ -45,6 +54,7 @@ export function useGlobalShortcuts() {
     }
     const onKey = (e: KeyboardEvent) => {
       const typing = isTyping(e.target);
+      if (typing && writesWithOption(e)) return;
       for (const s of SHORTCUTS) {
         const handler = handlers[s.id];
         if (!handler || !matchesCombo(e, s.combo)) continue;
@@ -67,9 +77,7 @@ export function ShortcutList() {
     <div className="grid gap-5 sm:grid-cols-2">
       {groups.map((g) => (
         <div key={g}>
-          <div className="mb-1.5 text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-            {g}
-          </div>
+          <div className="mb-1.5 text-2xs font-medium text-muted-foreground">{g}</div>
           <div className="divide-y divide-border rounded-lg border border-border">
             {SHORTCUTS.filter((s) => s.group === g).map((s) => (
               <div key={s.id} className="flex items-center justify-between px-3 py-1.5 text-[13px]">

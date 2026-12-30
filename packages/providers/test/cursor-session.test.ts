@@ -1,6 +1,7 @@
 import { join } from "node:path";
-import type { ItemOf } from "@codeden/contracts";
+import type { AgentEvent, ItemOf } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
+import { AcpEventMapper } from "../src/acp/mapper";
 import { validateEventStream } from "../src/replay/validate";
 import {
   chunk,
@@ -373,6 +374,21 @@ describe("Cursor session over ACP", () => {
     });
   });
 
+  it("counts a turn that is cut short, when the agent answers the cancel with its tokens", async () => {
+    const usage = { inputTokens: 500, outputTokens: 40, cachedReadTokens: 100 };
+    const counted = { inputTokens: 400, outputTokens: 40, cachedInputTokens: 100 };
+    const { session, reader } = await open([chunk("Working"), { hang: true, usage }]);
+    const usages = () => reader.all.filter((e) => e.type === "usage.updated");
+    // Closed, as the factory stops a session: the agent's answer is waited for.
+    await session.send({ text: "Go", attachments: [] });
+    await reader.until((e) => e.type === "item.delta");
+    const closing = session.close();
+    await reader.until(isTurnEnd);
+    await closing;
+    expect(usages()).toMatchObject([{ usage: counted }]);
+    expect(reader.all.at(-1)).toMatchObject({ type: "turn.interrupted" });
+  });
+
   it("resumes the agent's session with session/load without replaying its history", async () => {
     const { session, reader } = await open([chunk("Welcome back.")], {
       resumeToken: "sess-old",
@@ -463,5 +479,60 @@ describe("Cursor session over ACP", () => {
       value: "sonnet-4.5",
     });
     expect(events).toContainEqual({ type: "session.updated", model: "sonnet-4.5" });
+  });
+});
+
+describe("ACP usage", () => {
+  const setup = () => {
+    const events: AgentEvent[] = [];
+    const mapper = new AcpEventMapper({
+      sessionId: "s1",
+      emit: (e) => events.push(e),
+      tools: { cwd: "/w", mcpServers: [] },
+    });
+    const cost = (amount: number) =>
+      mapper.handle({ sessionUpdate: "usage_update", used: 10, size: 100, cost: { amount } });
+    const usages = () =>
+      events.flatMap((e) => (e.type === "usage.updated" ? [[e.turnId, e.usage] as const] : []));
+    return { mapper, cost, usages };
+  };
+
+  it("gives an answer that comes after the stop's deadline to its own turn", () => {
+    const { mapper, usages } = setup();
+    mapper.beginTurn("u1");
+    mapper.endTurn({ type: "interrupted" });
+    mapper.promptUsage({ inputTokens: 5, outputTokens: 6 }, "u1");
+    mapper.beginTurn("u2");
+    // Too late to tell from the next turn's own: dropped rather than counted for the wrong one.
+    mapper.promptUsage({ inputTokens: 5, outputTokens: 6 }, "u1");
+    expect(usages()).toEqual([["u1", { inputTokens: 5, outputTokens: 6 }]]);
+  });
+
+  it("charges a turn its own part of the session's running cost, also after a reload", () => {
+    const { mapper, cost, usages } = setup();
+    mapper.opening();
+    mapper.opened(false);
+    mapper.beginTurn("u1");
+    cost(0.5);
+    cost(0.5); // Repeated with every chunk: no news.
+    mapper.endTurn({ type: "completed" });
+    // Loaded again: the replayed history says what the session had cost.
+    mapper.opening();
+    cost(0.5);
+    mapper.opened(true);
+    mapper.beginTurn("u2");
+    cost(0.75);
+    // Loaded by an agent that doesn't say: the first figure is where the turn counts from.
+    mapper.opening();
+    mapper.opened(true);
+    mapper.beginTurn("u3");
+    cost(0.75);
+    cost(1.25);
+    expect(usages().map(([turn, u]) => [turn, u.costUsd])).toEqual([
+      ["u1", 0.5],
+      ["u2", 0.25],
+      ["u3", 0],
+      ["u3", 0.5],
+    ]);
   });
 });

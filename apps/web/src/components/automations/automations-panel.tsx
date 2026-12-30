@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Plus, RefreshCw, Sparkles, Workflow } from "lucide-react";
 import { toast } from "sonner";
-import { EmptyState } from "@/components/common/bits";
+import { EmptyState, rowList } from "@/components/common/bits";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
@@ -38,7 +38,8 @@ export function AutomationSwitches({ projectId }: { projectId: string }) {
     },
   });
   return (
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px]">
+      <span className="text-muted-foreground">Automations may run in</span>
       <div className="flex items-center gap-2">
         <Switch
           checked={globalOn}
@@ -69,16 +70,9 @@ export function AutomationSwitches({ projectId }: { projectId: string }) {
 }
 
 /**
- * A project's automations with their switches, run now and schedule state (§10). `compact`
- * is the project-home card: no switches header, links to the full page.
+ * A project's automations with their switches, run now and schedule state (§10).
  */
-export function AutomationsPanel({
-  projectId,
-  compact = false,
-}: {
-  projectId: string;
-  compact?: boolean;
-}) {
+export function AutomationsPanel({ projectId }: { projectId: string }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const { data, isLoading } = useAutomations(projectId);
@@ -96,7 +90,7 @@ export function AutomationsPanel({
 
   return (
     <div className="space-y-3">
-      {!compact && <AutomationSwitches projectId={projectId} />}
+      <AutomationSwitches projectId={projectId} />
       {data?.errors.map((e) => (
         <div
           key={e.path}
@@ -152,18 +146,11 @@ export function AutomationsPanel({
           </EmptyState>
         </div>
       ) : (
-        <div
-          className="overflow-hidden rounded-xl border border-border bg-card"
-          data-testid="automations-list"
-        >
+        <div className={rowList} data-testid="automations-list">
           {sorted.map((item) => (
-            <AutomationRow
-              key={item.automation.id}
-              item={item}
-              projectId={projectId}
-              actions={actions}
-              compact={compact}
-            />
+            <div key={item.automation.id}>
+              <AutomationRow item={item} projectId={projectId} actions={actions} />
+            </div>
           ))}
         </div>
       )}

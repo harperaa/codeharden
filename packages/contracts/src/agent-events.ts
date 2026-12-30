@@ -1,14 +1,16 @@
 import { z } from "zod";
 import { ErrorInfo, Id } from "./common";
-import { Item, ItemDelta } from "./items";
+import { Item, ItemDelta, SubagentModelUsage } from "./items";
 import { McpServerState } from "./mcp-status";
 import { ProviderCommand } from "./slash-commands";
 
 /**
  * Token/cost/rate-limit usage. Providers fill in what they report; everything is optional.
  * With a `turnId`, token counts and cost are that turn's own usage so far (never a running
- * session total). `inputTokens` excludes cache reads and writes; `reasoningTokens` is
- * already included in `outputTokens`.
+ * session total), and each report replaces the turn's previous one: that is what keeps a
+ * response from being counted twice when a turn reports while it runs and again when it ends,
+ * or when events are replayed. A report may come after its turn ended. `inputTokens` excludes
+ * cache reads and writes; `reasoningTokens` is already included in `outputTokens`.
  */
 export const Usage = z.object({
   inputTokens: z.int().nonnegative().optional(),
@@ -21,6 +23,13 @@ export const Usage = z.object({
   contextWindow: z.int().positive().optional(),
   /** Cost in USD where the provider reports it. */
   costUsd: z.number().nonnegative().optional(),
+  /**
+   * The part of these token counts that `costUsd` doesn't cover, by model: what the turn used
+   * since the provider last reported a cost (Claude reports one only when a turn ends). The
+   * server prices it from the price table and adds it to `costUsd`. Absent: `costUsd` covers
+   * everything or, without a `costUsd`, the session's model is priced for all of it.
+   */
+  uncosted: z.array(SubagentModelUsage).optional(),
   rateLimits: z
     .array(
       z.object({

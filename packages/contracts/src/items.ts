@@ -282,10 +282,14 @@ export const UserQuestionItem = z.object({
   mcpServer: z.string().min(1).optional(),
 });
 
+/** A model call's prompt (input, cache reads and cache writes) above this many tokens is large. */
+export const LARGE_PROMPT_TOKENS = 100_000;
+
 /**
- * Tokens one model used in a subagent run, in the four billed categories (§7.3, §12.6). The
- * server prices them when it reports the run's cost, like a turn's: the provider's USD figure
- * when it gave one, else the price table.
+ * Tokens one model used, in the four billed categories (§7.3, §12.6): in a subagent run, or in
+ * the part of a turn whose cost the provider hasn't reported yet (`Usage.uncosted`). The server
+ * prices them when it reports the cost: the provider's USD figure when it gave one, else the
+ * price table.
  */
 export const SubagentModelUsage = z.object({
   /** Model id as the provider reports it; absent when it doesn't say (the session's model). */
@@ -295,8 +299,23 @@ export const SubagentModelUsage = z.object({
   outputTokens: z.int().nonnegative(),
   cacheReadTokens: z.int().nonnegative(),
   cacheWriteTokens: z.int().nonnegative(),
+  /** Of `cacheWriteTokens`, those kept for an hour (Claude), which cost more; absent for none. */
+  cacheWrite1hTokens: z.int().nonnegative().optional(),
   /** Reasoning/thinking tokens where reported; already counted in `outputTokens`. */
   reasoningTokens: z.int().nonnegative().optional(),
+  /**
+   * Of all these tokens, those of calls with a large prompt (`LARGE_PROMPT_TOKENS`), which some
+   * models charge more for. Absent when there were none, or the calls' sizes aren't known.
+   */
+  largePrompts: z
+    .object({
+      inputTokens: z.int().nonnegative(),
+      outputTokens: z.int().nonnegative(),
+      cacheReadTokens: z.int().nonnegative(),
+      cacheWriteTokens: z.int().nonnegative(),
+      cacheWrite1hTokens: z.int().nonnegative().optional(),
+    })
+    .optional(),
   /** USD the provider reported for these calls, when it reports one. */
   costUsd: z.number().nonnegative().optional(),
 });

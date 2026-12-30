@@ -4,6 +4,7 @@ import { type RunnerPort, runnerErrorCode, toServiceError } from "../runner-port
 import type { SessionLauncher } from "./launcher";
 import { isTurnRunningError } from "./outbox-holds";
 import type { SessionRepo } from "./repo";
+import { runsAnew } from "./stops";
 
 /**
  * "Compact now" (`POST /api/sessions/:id/compact`): the provider summarizes the conversation to
@@ -93,6 +94,8 @@ export interface CompactContext {
   launcher: Pick<SessionLauncher, "resume">;
   /** The runner hosting the session now (a resume may move it). */
   runnerOf: (sessionId: string) => RunnerPort;
+  /** Whether the session was told to stop since (`SessionStops.watch`). */
+  isStopped: () => boolean;
 }
 
 /**
@@ -110,7 +113,8 @@ export async function startCompaction(ctx: CompactContext, session: Session): Pr
       await request();
     } catch (error) {
       if (runnerErrorCode(error) !== "unknown_session") throw error;
-      await ctx.launcher.resume(ctx.repo.get(session.id));
+      runsAnew(ctx.repo, session.id, ctx.isStopped);
+      await ctx.launcher.resume(ctx.repo.get(session.id), undefined, ctx.isStopped);
       await request();
     }
   } catch (error) {

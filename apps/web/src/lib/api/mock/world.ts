@@ -1,14 +1,16 @@
-import type {
-  AgentEvent,
-  ConflictRecord,
-  EventEnvelope,
-  FactoryStatus,
-  Item,
-  ItemRecord,
-  ServerToClientMessage,
-  Session,
-  SessionSnapshot,
-  Snapshot,
+import {
+  type AgentEvent,
+  type ConflictRecord,
+  type DenItem,
+  DenWorldId,
+  type EventEnvelope,
+  type FactoryStatus,
+  type Item,
+  type ItemRecord,
+  type ServerToClientMessage,
+  type Session,
+  type SessionSnapshot,
+  type Snapshot,
 } from "@codeden/contracts";
 import { applyDomainEvent } from "@/lib/snapshot-reducer";
 import { applyAgentEvent, type TranscriptState } from "@/lib/transcript/reducer";
@@ -44,9 +46,28 @@ export class MockWorld {
   transcripts = new Map<string, TranscriptState>();
   conflicts: ConflictRecord[] = structuredClone(conflicts);
   factory = new Map<string, FactoryStatus>();
+  /** What the Den knows of a piece of work beyond its status (the tutorial's), by item id. */
+  denItems = new Map<string, Partial<DenItem>>();
   files = new Map<string, string>();
   private log: EventEnvelope[] = [];
   private listeners = new Set<Listener>();
+
+  /**
+   * `/?mock=returning` opens the mock as someone who has used CodeDen for a while, instead of a
+   * fresh install; `/?mock=no-factory` the same, without any factory project. `&world=strings`
+   * opens the Den in that world.
+   */
+  private ageBy(search: string): void {
+    const asked = new URLSearchParams(search);
+    const world = DenWorldId.safeParse(asked.get("world"));
+    if (world.success) this.snapshot.settings.den.world = world.data;
+    const who = asked.get("mock");
+    if (who !== "returning" && who !== "no-factory") return;
+    const completedAt = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    this.snapshot.settings.setup = { completed: true, completedAt };
+    if (who === "no-factory")
+      for (const project of this.snapshot.projects) project.autonomyMode = "assisted";
+  }
 
   constructor() {
     this.snapshot = {
@@ -63,6 +84,7 @@ export class MockWorld {
       runner,
       runners: structuredClone(runners),
     };
+    this.ageBy(typeof window === "undefined" ? "" : window.location.search);
     const fixtures = [
       orchestratorTranscript,
       checkoutTranscript,

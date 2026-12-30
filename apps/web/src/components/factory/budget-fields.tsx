@@ -91,7 +91,7 @@ export function SpendingGroup({
         label="Cap per item (USD)"
         htmlFor={`${id}-item-usd`}
         help="An item that spends this much stops for you."
-        hint="Optional. An item that reaches the cap stops and waits for you; a retry gives it the same again. Empty: no cap."
+        hint="Optional. Checked about every 30 seconds while agents work, so an item can go a little over. An item that reaches the cap stops and waits for you; a retry gives it the same again. Models without a price count as $0. Empty: no cap."
       >
         <NumberField
           id={`${id}-item-usd`}

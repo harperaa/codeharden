@@ -7,7 +7,7 @@ import type {
   Project,
 } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
-import { githubIssues, githubPrs, githubSyncState } from "../../db/schema";
+import { factoryRequests, githubIssues, githubPrs, githubSyncState } from "../../db/schema";
 import type { Tx } from "../../events/projection-db";
 import { sameGithubRepo } from "../projects/reconcile";
 import { issueToRow, prToRow } from "./rows";
@@ -54,13 +54,14 @@ export function githubRepoChanged(
 }
 
 /**
- * Forget a project's synced issues and PRs and its sync cursors, so the next sync imports its
- * (new) repository from scratch, silently. Called inside the `project.updated` append when
- * `githubRepoChanged`, so a replay of the log does the same.
+ * Forget a project's synced issues and PRs, what its issues were filed for and its sync cursors, so
+ * the next sync imports its (new) repository from scratch, silently. Called inside the
+ * `project.updated` append when `githubRepoChanged`, so a replay of the log does the same.
  */
 export function resetGithubProjection(tx: Tx, projectId: string): void {
   tx.delete(githubIssues).where(eq(githubIssues.projectId, projectId)).run();
   tx.delete(githubPrs).where(eq(githubPrs.projectId, projectId)).run();
+  tx.delete(factoryRequests).where(eq(factoryRequests.projectId, projectId)).run();
   tx.delete(githubSyncState).where(eq(githubSyncState.projectId, projectId)).run();
 }
 

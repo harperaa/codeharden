@@ -1,4 +1,5 @@
 import type { FactoryItem, FactoryLoop, Project, Session } from "@codeden/contracts";
+import { withAgentDefaults } from "./agent-choice";
 import { withAskedHead } from "./approval";
 import { type ProviderCause, unavailableText } from "./availability";
 import { letGoReviewer } from "./cleanup";
@@ -12,13 +13,17 @@ import { failItem } from "./outcomes";
 import { REVIEWER_NUDGE, reReviewPrompt } from "./prompts";
 import { recheckPrompt } from "./prompts-integration";
 import {
+  failedForGood,
+  failureWords,
   MAX_PROVIDER_RESTARTS,
   providerFailure,
   providerRestarts,
   providerWide,
   skipProvider,
   skippedProviders,
+  skipReviewsOn,
 } from "./provider-failure";
+import { reviewWaitsOn, withoutProviderWait } from "./provider-wait";
 import { baseBranchOf } from "./rebase";
 import {
   recheckCause,
@@ -35,8 +40,8 @@ import { claimSlot, reviewTier } from "./slots";
 import { mayAutoMerge } from "./trust";
 
 /**
- * The independent reviewer (§10.1, Review): started on another provider when one is
- * available, asked to look again after a revise round, and asked to re-check only a conflict
+ * The independent reviewer (§10.1, Review): a session of its own (`reviewer-choice.ts` says on
+ * which agent), asked to look again after a revise round, and asked to re-check only a conflict
  * resolution an agent made after it approved. A reviewer session that can't take messages any
  * more is replaced by a fresh one, which gets the same scoped job (the earlier verdict stays).
  */
@@ -67,13 +72,24 @@ function chooseReviewer(
       provider: item.builderProvider ?? builder?.provider ?? null,
       model: builder?.model ?? null,
     },
-    tuning: loop.tuning,
+    tuning: withAgentDefaults(ctx, item.projectId, loop.tuning),
     available: ctx.sessions
       .providers(item.projectId)
       .filter((p) => !skipped.some((s) => s.provider === p)),
     unavailable: [...ctx.sessions.unavailable(item.projectId), ...skipped],
     name: (id) => ctx.sessions.displayName(id),
   });
+}
+
+/** Whether another provider may review the item now, without this one. */
+function reviewsWithout(
+  ctx: FactoryContext,
+  loop: FactoryLoop,
+  item: FactoryItem,
+  provider: string,
+): boolean {
+  const nudges = skipReviewsOn(item.nudges, provider, ctx.now());
+  return !chooseReviewer(ctx, loop, { ...item, nudges }).wait;
 }
 
 /** Start a reviewer session for the item (the whole review, or the brief given). */
@@ -91,7 +107,10 @@ async function startReviewer(
   | { waiting: string }
 > {
   const choice = chooseReviewer(ctx, loop, item);
-  if (choice.wait) return { waiting: choice.note };
+  if (choice.wait) {
+    ctx.store.updateItem(item.id, (i) => reviewWaitsOn(i, choice.provider), { touch: false });
+    return { waiting: choice.note };
+  }
   // Reviews always need a separate checkout, even with a ready builder pool.
   const { reason } = ctx.sessions.placement(project, choice.provider, false);
   if (reason) return { waiting: `Waiting for review capacity. ${reason}` };
@@ -120,7 +139,7 @@ function withReviewer(
   item: FactoryItem,
   res: { sessionId: string; provider: string; note: string | null },
 ): FactoryItem {
-  const { reviewer: _nudged, ...nudges } = item.nudges;
+  const { reviewer: _nudged, ...nudges } = withoutProviderWait(item.nudges);
   return {
     ...item,
     ...letGoReviewer(item),
@@ -147,7 +166,7 @@ function reviewSlot(
 }
 
 /**
- * Start the independent reviewer (another provider when possible), ask it to look again, or
+ * Start the independent reviewer (`reviewer-choice.ts`), ask it to look again, or
  * ask it to re-check only a conflict resolution an agent made since it approved.
  */
 export async function ensureReviewer(
@@ -313,8 +332,10 @@ export async function reviewerStalled(
   }
   const cause =
     providerRestarts(item) < MAX_PROVIDER_RESTARTS ? providerFailure(ctx.repo, ctx.inbox, s) : null;
-  if (cause) return reviewerProviderFailed(ctx, loop, item, s, cause);
-  if (s.status === "failed") return reviewerDied(ctx, loop, item);
+  // A start that failed for its own reason fails here again: only another provider is worth it.
+  const staysHere = cause && !providerWide(cause) && !reviewsWithout(ctx, loop, item, s.provider);
+  if (cause && !staysHere) return reviewerProviderFailed(ctx, loop, item, s, cause);
+  if (s.status === "failed") return reviewerDied(ctx, loop, item, s);
   if (s.status === "stopped") {
     if (item.nudges.reviewer_restarted)
       return failReview(ctx, project, loop, item, "The reviewer session stopped");
@@ -370,7 +391,7 @@ async function reviewerProviderFailed(
     ...i,
     // Archived once a fresh reviewer has started (`cleanup.ts`); until then the note says why.
     ...letGoReviewer(i),
-    note: `The reviewer stopped: ${unavailableText(name, cause)}. A fresh reviewer starts on an available provider.`,
+    note: `The reviewer stopped: ${unavailableText(name, cause)}. A fresh one starts as soon as an agent can review.`,
     nudges: skipProvider(withoutRecheckRequest(i.nudges), s.provider, cause.until, ctx.now()),
   }));
   return loop;
@@ -379,22 +400,45 @@ async function reviewerProviderFailed(
 /**
  * The reviewer session died (an error, not a verdict): a fresh reviewer takes over, without a
  * revise round, with the same job (a pending re-check stays a re-check, the earlier verdict
- * stays). After `MAX_REVIEWER_RESTARTS` the item fails as an infrastructure failure.
+ * stays). When one dies on the same provider again, the next runs where the fallback says
+ * (`reviewer-choice.ts`): what keeps failing there wouldn't get better by itself. After
+ * `MAX_REVIEWER_RESTARTS` the item fails as an infrastructure failure, with the provider's reason,
+ * and waits for a person unless the failure is one that passes (`transient`).
  */
-function reviewerDied(ctx: FactoryContext, loop: FactoryLoop, item: FactoryItem): FactoryLoop {
+function reviewerDied(
+  ctx: FactoryContext,
+  loop: FactoryLoop,
+  item: FactoryItem,
+  s: Session,
+): FactoryLoop {
   let n = 0;
   while (item.nudges[`reviewer_failed_${n + 1}`]) n++;
+  const words = failureWords(ctx.repo, s);
+  const name = ctx.sessions.displayName(s.provider);
+  ctx.log?.(`factory: ${item.id}: reviewer on ${s.provider} failed: ${words ?? "no reason given"}`);
   if (n >= MAX_REVIEWER_RESTARTS) {
-    return failItem(ctx, loop, item, `The reviewer session failed ${n + 1} times`, {
+    const why = words ? `, last on ${name}: ${words}` : "";
+    return failItem(ctx, loop, item, `The reviewer session failed ${n + 1} times${why}`, {
       kind: "infrastructure",
+      stays: failedForGood(ctx.repo, ctx.inbox, s),
     });
   }
-  const at = ctx.now().toISOString();
-  ctx.store.updateItem(item.id, (i) => ({
-    ...i,
-    // Archived once a fresh reviewer has started (`cleanup.ts`).
-    ...letGoReviewer(i),
-    nudges: { ...withoutRecheckRequest(i.nudges), [`reviewer_failed_${n + 1}`]: at },
-  }));
+  const now = ctx.now();
+  const died = `reviewer_died_${s.provider}`;
+  const movesOn = item.nudges[died] !== undefined && reviewsWithout(ctx, loop, item, s.provider);
+  ctx.store.updateItem(item.id, (i) => {
+    const nudges = {
+      ...withoutRecheckRequest(i.nudges),
+      [`reviewer_failed_${n + 1}`]: now.toISOString(),
+      [died]: now.toISOString(),
+    };
+    return {
+      ...i,
+      // Archived once a fresh reviewer has started (`cleanup.ts`).
+      ...letGoReviewer(i),
+      ...(words ? { note: `The reviewer on ${name} failed: ${words}. A fresh one starts.` } : {}),
+      nudges: movesOn ? skipReviewsOn(nudges, s.provider, now) : nudges,
+    };
+  });
   return loop;
 }

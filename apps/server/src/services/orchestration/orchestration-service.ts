@@ -12,6 +12,7 @@ import {
   type RoleMessageResponse,
   type Session,
   type UserInput,
+  type UserRequestRef,
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
@@ -59,6 +60,7 @@ import {
 import { Reminders } from "./reminders";
 import { RoleLimitSwitch } from "./role-limit-switch";
 import { type OrchestrationRole, RoleSessions } from "./role-sessions";
+import { UserRequests } from "./user-requests";
 import { type WakeResult, WakeScheduler, type WakeSchedulerOptions } from "./wake-scheduler";
 
 export interface OrchestrationOptions {
@@ -115,6 +117,8 @@ export class OrchestrationService {
   readonly automation: AutomationPort;
   readonly wakes: WakeScheduler;
   readonly loops: LoopGuard;
+  /** Which of the user's messages to the orchestrator an issue was filed for. */
+  readonly requests: UserRequests;
   readonly reminders: Reminders;
   private readonly cards: NoticeCards;
   private readonly delivery: NoticeDelivery;
@@ -177,6 +181,7 @@ export class OrchestrationService {
       options: deps.options?.wake,
       log: deps.log,
     });
+    this.requests = new UserRequests({ ...deps, loops: this.loops });
     this.delivery = new NoticeDelivery({
       db: deps.db,
       notices: this.notices,
@@ -317,13 +322,14 @@ export class OrchestrationService {
     hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(origin));
     await this.roles.ensure("pm", projectId);
     const forUser = this.loops.humanLed(origin);
+    const askedFor = this.requests.passedOn(origin);
     if (!this.loops.mayDeliver(projectId, origin)) {
       return { status: "held", until: this.loops.hold(projectId, origin.sessionId, text) };
     }
     return this.sendToRole(
       "pm",
       projectId,
-      relayed(messageFrom("orchestrator", text), forUser),
+      relayed(messageFrom("orchestrator", text), forUser, askedFor),
       "queue",
       "orchestrator",
     );
@@ -341,6 +347,7 @@ export class OrchestrationService {
     hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(opts.origin));
     const pm = await this.roles.ensure("pm", projectId);
     const forUser = this.loops.humanLed(opts.origin);
+    const askedFor = this.requests.passedOn(opts.origin);
     const askId = randomUUID().slice(0, 8);
     const target = { pmSessionId: pm.id, projectId, fromSessionId: opts.origin.sessionId };
     const text = [
@@ -362,7 +369,7 @@ export class OrchestrationService {
     await this.deps.sessions.send(
       pm.id,
       {
-        input: relayed({ text, attachments: [], from: "orchestrator" }, forUser),
+        input: relayed({ text, attachments: [], from: "orchestrator" }, forUser, askedFor),
         whenBusy: "queue",
       },
       "orchestrator",
@@ -499,10 +506,12 @@ export class OrchestrationService {
 
 /**
  * An orchestrator message to a PM, marked when it passes on the user's own request (a turn the
- * user started), so the PM's turn carries the user's authority (`LoopGuard.turnStarted`).
+ * user started), so the PM's turn carries the user's authority (`LoopGuard.turnStarted`), and
+ * with which of the user's messages that was, when it is known (`UserRequests`).
  */
-function relayed(input: UserInput, forUser: boolean): UserInput {
-  return forUser ? { ...input, relayedForUser: true } : input;
+function relayed(input: UserInput, forUser: boolean, askedFor: UserRequestRef | null): UserInput {
+  if (!forUser) return input;
+  return { ...input, relayedForUser: true, ...(askedFor ? { askedFor } : {}) };
 }
 
 /** Scheduler key of a notice target. */

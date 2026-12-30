@@ -5,6 +5,7 @@ import type { AgentEvent, ItemOf, SessionOptions } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderSession } from "../src/adapter";
 import { OpenCodeAdapter } from "../src/opencode/adapter";
+import { classifyOpenCodeError } from "../src/opencode/errors";
 import { validateEventStream } from "../src/replay/validate";
 
 const fakeOpenCode = {
@@ -573,6 +574,22 @@ describe("OpenCode session", () => {
       retry.find((e) => e.type === "item.completed" && e.item.kind === "notice"),
     ).toMatchObject({
       item: { level: "warning", code: "retrying" },
+    });
+  });
+
+  it("takes an empty balance for a limit, whatever the message talks about", () => {
+    const message =
+      "This model is billed from your balance. Your balance is empty. Add balance at https://example.com/account/auth";
+    for (const error of [
+      { type: "provider.quota", message, status: 402 },
+      { type: "provider.quota", message },
+      { type: "provider.other", message: "Payment required", status: 402 },
+    ])
+      expect(classifyOpenCodeError(error as never)).toEqual({ kind: "usage_limit" });
+    expect(
+      classifyOpenCodeError({ type: "provider.auth", message: "Invalid API key" } as never),
+    ).toEqual({
+      kind: "auth",
     });
   });
 

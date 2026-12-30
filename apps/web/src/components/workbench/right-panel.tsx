@@ -1,14 +1,4 @@
-import {
-  Bot,
-  FileDiff,
-  Files,
-  GitPullRequest,
-  Globe,
-  Info,
-  type LucideIcon,
-  SquareTerminal,
-  X,
-} from "lucide-react";
+import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DiffPanel, FilesPanel, TerminalView } from "@/components/on-demand";
 import { Button } from "@/components/ui/button";
@@ -21,13 +11,13 @@ import { DetailsPanel } from "./details-panel";
 import { GitHubPanel } from "./github-panel";
 import { SystemUsageStrip } from "./system-usage";
 
-const TABS: { id: RightTab; label: string; icon: LucideIcon }[] = [
-  { id: "diff", label: "Diff", icon: FileDiff },
-  { id: "files", label: "Files", icon: Files },
-  { id: "browser", label: "Browser", icon: Globe },
-  { id: "terminal", label: "Terminal", icon: SquareTerminal },
-  { id: "github", label: "Issue / PR", icon: GitPullRequest },
-  { id: "details", label: "Details", icon: Info },
+const TABS: { id: RightTab; label: string; title?: string }[] = [
+  { id: "diff", label: "Changes" },
+  { id: "files", label: "Files" },
+  { id: "browser", label: "Browser" },
+  { id: "terminal", label: "Terminal" },
+  { id: "github", label: "GitHub", title: "Issue and pull request" },
+  { id: "details", label: "Details" },
 ];
 
 /**
@@ -65,18 +55,16 @@ export function RightPanel({
           "animate-in fade-in-0 slide-in-from-right duration-300 ease-out motion-reduce:animate-none",
       )}
     >
-      <div className="flex h-12 shrink-0 items-center gap-0.5 border-b border-border px-2">
+      <div className="flex h-[var(--page-bar)] shrink-0 items-center gap-1 border-b border-border pr-2 pl-3">
         <div
-          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto scroll-thin"
+          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
           role="tablist"
         >
           {showChild && (
             <TabButton
               active={active === "thread"}
               onClick={() => openTab("thread")}
-              icon={Bot}
               label="Subagent"
-              accent
             />
           )}
           {TABS.map((t) => (
@@ -84,9 +72,8 @@ export function RightPanel({
               key={t.id}
               active={active === t.id}
               onClick={() => openTab(t.id)}
-              icon={t.icon}
               label={t.label}
-              compact={typeof width === "number" && width < 470}
+              title={t.title}
             />
           ))}
         </div>
@@ -121,36 +108,36 @@ export function RightPanel({
   );
 }
 
+/** Scrolls the open tab into view in a narrow panel; a stable ref callback, so only when it opens. */
+function reveal(el: HTMLElement | null) {
+  el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 function TabButton({
   active,
   onClick,
-  icon: Icon,
   label,
-  compact,
-  accent,
+  title,
 }: {
   active: boolean;
   onClick: () => void;
-  icon: LucideIcon;
   label: string;
-  compact?: boolean;
-  accent?: boolean;
+  title?: string;
 }) {
   return (
     <button
       type="button"
       role="tab"
+      ref={active ? reveal : undefined}
       aria-selected={active}
-      title={label}
+      title={title}
       onClick={onClick}
       className={cn(
-        "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
-        active && "bg-accent text-foreground",
-        accent && "text-chart-4",
+        "flex h-7 shrink-0 items-center rounded-md px-2 text-[13px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-10 pointer-coarse:px-3",
+        active && "bg-accent font-medium text-foreground",
       )}
     >
-      <Icon className="size-3.5" />
-      {(!compact || active) && label}
+      {label}
     </button>
   );
 }

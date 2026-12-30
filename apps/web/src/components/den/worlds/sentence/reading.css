@@ -1,0 +1,277 @@
+/* The sentence: what is read rather than said, at a reading size. */
+[data-world="sentence"] {
+  .sentence-reading {
+    position: absolute;
+    display: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    font-size: clamp(17px, 1.6vw, 23px);
+    line-height: 1.42;
+    outline-offset: 6px;
+    scrollbar-width: thin;
+
+    /* What goes on below says so by fading. */
+    &.is-tall {
+      mask: linear-gradient(#000 calc(100% - 3em), transparent);
+    }
+    scrollbar-color: color-mix(in oklch, currentColor 22%, transparent) transparent;
+
+    &.is-shown {
+      display: block;
+      animation: sentence-appear 0.6s ease 0.7s backwards;
+    }
+    &:focus-visible {
+      outline: 2px solid var(--primary);
+    }
+  }
+  .sentence-detail {
+    max-width: 46ch;
+    font-weight: 380;
+    color: var(--sentence-soft);
+    text-wrap: pretty;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+
+    &[data-code="true"] {
+      max-width: none;
+      font-family: "Geist Mono Variable", ui-monospace, monospace;
+      font-size: 0.82em;
+      color: var(--sentence-ink);
+      word-break: break-all;
+    }
+    /* What is being approved scrolls by itself where the page is too low for all of it. */
+    &[tabindex] {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
+      cursor: auto;
+      user-select: text;
+      -webkit-user-select: text;
+      scrollbar-width: thin;
+      outline-offset: 4px;
+    }
+    &:empty {
+      display: none;
+    }
+  }
+  .more {
+    margin-top: 0.5em;
+    font-size: 15px;
+    line-height: 1.4;
+    color: var(--sentence-soft);
+  }
+  .more[hidden] {
+    display: none;
+  }
+  .sentence-choices {
+    max-width: 30em;
+
+    &:not(:empty) {
+      margin-bottom: 0.9em;
+    }
+    button {
+      display: block;
+      min-height: 44px;
+      padding: 0.32em 0;
+      font-size: clamp(20px, 2.1vw, 31px);
+      font-weight: 320;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      text-align: left;
+      cursor: pointer;
+
+      &[data-primary="true"] {
+        font-weight: 460;
+      }
+      .sentence-choice-label {
+        text-decoration: underline var(--primary) 2px;
+        text-underline-offset: 0.24em;
+      }
+      small {
+        display: block;
+        margin-top: 0.4em;
+        font-size: clamp(15px, 1.15vw, 18px);
+        font-weight: 400;
+        letter-spacing: 0;
+        color: var(--sentence-soft);
+      }
+      &:hover .sentence-choice-label {
+        text-decoration-thickness: 4px;
+      }
+      &[aria-disabled="true"] {
+        cursor: default;
+        opacity: 0.5;
+      }
+      &:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 4px;
+        border-radius: 4px;
+      }
+    }
+  }
+  .sentence-detail[tabindex] ~ .sentence-choices {
+    margin-top: 1em;
+  }
+  .sentence-body {
+    max-width: 40em;
+    padding-bottom: 1.4em;
+    cursor: auto;
+    user-select: text;
+    -webkit-user-select: text;
+
+    &:empty {
+      display: none;
+    }
+  }
+  .sentence-body > :is(p, ul) + :is(p, ul) {
+    margin-top: 0.8em;
+  }
+  .sentence-body > p,
+  .sentence-log p {
+    white-space: pre-line;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+  .sentence-linked a {
+    text-decoration: underline 1px;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+  .sentence-body > ul,
+  .sentence-log article > ul {
+    padding-left: 1.1em;
+    list-style: "–  ";
+  }
+  /* The app's markdown, set in this page's ink and at its reading size. */
+  .markdown {
+    --reading-size: 1em;
+    --foreground: var(--sentence-ink);
+    --muted-foreground: var(--sentence-soft);
+    color: var(--sentence-ink);
+    line-height: 1.5;
+
+    h1,
+    h2,
+    h3 {
+      margin-top: 1.1em;
+      font-size: 1.06em;
+      font-weight: 560;
+      letter-spacing: -0.01em;
+    }
+    [data-streamdown="code-block"] pre,
+    [data-streamdown="table"] {
+      font-size: max(13px, 0.72em);
+    }
+    /* Amber means that something waits for you; an address only leads somewhere. */
+    [data-streamdown="link"] {
+      color: inherit;
+      text-decoration-color: color-mix(in oklch, currentColor 45%, transparent);
+    }
+  }
+
+  .sentence-log {
+    position: absolute;
+    inset: 0;
+    padding: 0 var(--sentence-margin) 110px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    outline: none;
+    pointer-events: none;
+    opacity: 0;
+    clip-path: inset(100% 0 0 0);
+    scrollbar-width: none;
+
+    &.is-open {
+      top: calc(var(--sentence-top, 76px) - 24px);
+      cursor: auto;
+      user-select: text;
+      -webkit-user-select: text;
+      pointer-events: auto;
+      opacity: 1;
+      clip-path: none;
+      mask: linear-gradient(transparent, #000 90px);
+      transition: opacity 0.45s 0.18s;
+    }
+    article {
+      max-width: 27em;
+      margin-bottom: 1.05em;
+      font-size: clamp(21px, 2.1vw, 32px);
+      font-weight: 310;
+      line-height: 1.26;
+      letter-spacing: -0.016em;
+      overflow-wrap: anywhere;
+
+      &:first-child {
+        margin-top: 45vh;
+      }
+      &[data-from="you"] {
+        font-weight: 520;
+      }
+    }
+    .markdown {
+      line-height: 1.3;
+    }
+    time {
+      display: block;
+      margin-top: 0.7em;
+      font-size: 14px;
+      font-weight: 420;
+      letter-spacing: 0;
+      color: var(--sentence-soft);
+    }
+    .sentence-detail {
+      margin-top: 0.7em;
+      font-size: 18px;
+      line-height: 1.45;
+      letter-spacing: 0;
+
+      &[data-code="true"] {
+        font-size: 15px;
+      }
+    }
+    .sentence-log-answers {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 1.2em;
+    }
+    .sentence-log-answers button {
+      min-height: 44px;
+      border-bottom: 2px solid var(--primary);
+      font-weight: 460;
+      text-align: left;
+      cursor: pointer;
+
+      &[aria-disabled="true"] {
+        cursor: default;
+        opacity: 0.5;
+      }
+
+      small {
+        display: block;
+        padding-bottom: 0.3em;
+        font-size: 16px;
+        font-weight: 400;
+        letter-spacing: 0;
+        color: var(--sentence-soft);
+      }
+    }
+  }
+
+  &[data-motion="reduced"] {
+    .sentence-log.is-open {
+      transition-delay: 0s;
+      transition-duration: 0.18s;
+    }
+    .sentence-reading.is-shown {
+      animation: none;
+    }
+  }
+}
+
+@keyframes sentence-appear {
+  from {
+    opacity: 0;
+  }
+}

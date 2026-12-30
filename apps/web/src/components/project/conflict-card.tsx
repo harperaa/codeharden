@@ -101,9 +101,7 @@ export function ConflictCard({
     >
       <div className="flex items-center gap-2 border-b border-chart-5/15 bg-chart-5/[0.06] px-3.5 py-2">
         <Swords className="size-4 text-chart-5" />
-        <span className="text-2xs font-semibold tracking-wider text-chart-5 uppercase">
-          Already running
-        </span>
+        <span className="text-2xs font-semibold text-chart-5">Already running</span>
         <span className="text-3xs text-muted-foreground">{ago(conflict.createdAt)}</span>
         <code className="ml-auto rounded bg-background/60 px-1.5 py-px font-mono text-3xs text-muted-foreground">
           {conflict.request.workKey}
@@ -132,7 +130,7 @@ export function ConflictCard({
               <Link
                 to="/sessions/$sessionId"
                 params={{ sessionId: work.sessionId }}
-                className="shrink-0 text-2xs text-primary hover:underline"
+                className="shrink-0 text-2xs link"
               >
                 Open
               </Link>
@@ -201,7 +199,7 @@ export function ConflictCard({
             {startBlocked ? (
               <span className="ml-auto self-center text-3xs text-chart-5">{startBlocked}</span>
             ) : (
-              <span className="ml-auto flex items-center gap-1 self-center text-3xs text-muted-foreground/70">
+              <span className="ml-auto flex items-center gap-1 self-center text-3xs text-muted-foreground">
                 <ListPlus className="size-3" /> Wait queues it to start when the current run
                 finishes
               </span>

@@ -18,7 +18,7 @@ export { ModelCatalog } from "./models";
 export * from "./opencode";
 export * from "./opencode/harden-endpoint-check";
 export { isInWorkspace, isSecretPath, type PathContext } from "./policy/paths";
-export { isProviderLoginFile } from "./policy/provider-logins";
+export { isProviderLoginFile, providerLoginCheck } from "./policy/provider-logins";
 export { readOnlyCommandDenial } from "./policy/read-only";
 export {
   classifyCommand,
@@ -31,6 +31,7 @@ export {
 export * from "./registry";
 export * from "./replay";
 export { agentEnv } from "./util/agent-env";
+export { type AgentProcess, AgentProcesses, wordsOf } from "./util/agent-process";
 export { brokenInstallMessage } from "./util/detect-exe";
 export { type DiskStat, DiskWorkspace, tempPathFor } from "./util/disk-workspace";
 export {
@@ -69,9 +70,11 @@ export {
   type RegistryPathReader,
   refreshProcessPath,
 } from "./util/system-path";
+export { USER_APPS } from "./util/user-apps";
 export {
   assertWorkspaceReadable,
   assertWorkspaceWritable,
+  codedenCredentialCheck,
   isCodedenCredentialFile,
   isInsidePath,
   isRunnerState,

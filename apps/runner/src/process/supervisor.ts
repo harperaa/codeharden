@@ -1,5 +1,6 @@
 import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
 import { isInside } from "../util/paths";
+import { endOwn } from "./end";
 import { childEnv } from "./env";
 import {
   isAlive,
@@ -193,13 +194,17 @@ export class ProcessSupervisor {
 
   /**
    * Kill every tracked tree. With `sweepDescendants`, also kill any remaining descendant of
-   * this process (provider processes started by adapters), so a clean shutdown of the
-   * runner process leaves nothing behind. Not used when the runner is embedded (tests).
+   * this process (providers looked at, git, a browser), so a clean shutdown of the runner process
+   * leaves nothing of its own behind. Not used when the runner is embedded (tests). `agents`: what
+   * these started isn't touched, because their stop has decided what of it ends (`belongs.ts`).
    */
-  async killAll(sweepDescendants = false): Promise<void> {
+  async killAll(sweepDescendants = false, agents: readonly number[] = []): Promise<void> {
     await Promise.all(this.list().map((p) => this.kill(p.pid)));
     if (!sweepDescendants) return;
-    const rest = await listDescendants(process.pid).catch(() => [] as number[]);
+    await endOwn(agents);
+    const rest = await listDescendants(process.pid, undefined, new Set(agents)).catch(
+      () => [] as number[],
+    );
     // Each was found, checked by start time on Windows (`treeIn`), so it's ended on its own there:
     // `taskkill /T` would follow parent ids that may belong to an earlier process.
     await Promise.all(

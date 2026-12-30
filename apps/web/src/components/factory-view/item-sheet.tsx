@@ -74,7 +74,7 @@ function ExternalButton({ url, children }: { url: string; children: ReactNode })
   return (
     <button
       type="button"
-      className="inline-flex items-center gap-1 text-primary hover:underline"
+      className="inline-flex items-center gap-1 link"
       onClick={() => platform.openExternal(url)}
     >
       {children}
@@ -190,7 +190,7 @@ function Body({ projectId, card }: { projectId: string; card: ViewCard }) {
       <Link
         to="/projects/$projectId/factory/$itemId"
         params={{ projectId, itemId: item.id }}
-        className="inline-flex items-center gap-1 text-2xs text-primary hover:underline"
+        className="inline-flex items-center gap-1 text-2xs link"
       >
         <ExternalLink className="size-3" /> Open the full item page
       </Link>

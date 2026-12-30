@@ -112,7 +112,7 @@ export function UnpricedNote({ report, className }: { report: UsageReport; class
   if (report.totals.unpricedTurns === 0) return null;
   return (
     <p className={cn("text-2xs text-muted-foreground", className)}>
-      {report.totals.unpricedTurns} turns ran on models with no price and no reported cost; their
+      {report.totals.unpricedTurns} turns used models with no price and no reported cost; those
       tokens are counted but cost $0. Add a price under Prices.
     </p>
   );

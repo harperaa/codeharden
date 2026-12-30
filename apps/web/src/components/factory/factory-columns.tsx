@@ -7,8 +7,9 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Check, Clock, GitMerge, Minus, Undo2, UserCheck, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 import { toast } from "sonner";
+import { rowList, SectionHeading } from "@/components/common/bits";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { factoryKeys } from "@/lib/factory";
@@ -17,25 +18,46 @@ import { cn } from "@/lib/utils";
 import { CHECK_HELP, CHECK_LABEL, STAGE_LABEL } from "./meta";
 import { RetryButton } from "./retry-button";
 
-function Column({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+/** A headed list; `empty` says what will show up there. */
+export function FactorySection({
+  title,
+  count,
+  attention,
+  empty,
+  hint,
+  children,
+  ...props
+}: {
+  title: string;
+  count: number;
+  attention?: boolean;
+  empty: string;
+  /** What the list is, under its title. */
+  hint?: ReactNode;
+  children: ReactNode;
+  id?: string;
+  "data-testid"?: string;
+}) {
   return (
-    <div className="min-w-0 rounded-lg border border-border bg-surface">
-      <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-2xs font-medium text-muted-foreground">
-        {title} <span className="ml-auto tabular-nums">{count}</span>
-      </div>
-      <div className="space-y-0.5 p-1.5">
+    <section className="min-w-0 scroll-mt-4" aria-label={title} {...props}>
+      <SectionHeading count={count} attention={attention}>
+        {title}
+      </SectionHeading>
+      {hint && <p className="-mt-1 mb-2 max-w-prose text-xs text-muted-foreground">{hint}</p>}
+      <div className={rowList}>
         {count === 0 ? (
-          <p className="px-2 py-3 text-center text-3xs text-muted-foreground/70">Nothing yet</p>
+          <p className="py-3 text-[13px] text-muted-foreground">{empty}</p>
         ) : (
-          children
+          // A cell per row, so the hairlines stay straight under the rows' round highlight.
+          Children.map(children, (child) => <div>{child}</div>)
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
 const rowCls =
-  "flex items-center gap-2 rounded-md px-2 py-1.5 text-[12.5px] transition-colors hover:bg-accent/60";
+  "-mx-2 flex min-h-11 items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-accent/50";
 
 function ItemLink({
   projectId,
@@ -82,7 +104,12 @@ export function IgnoredColumn({
     onError: (e: Error) => toast.error("Couldn't let it in", { description: e.message }),
   });
   return (
-    <Column title="Ignored · untrusted authors" count={ignored.length}>
+    <FactorySection
+      title="Ignored issues"
+      count={ignored.length}
+      hint="Opened by someone who isn't a trusted author. Nothing runs on them until you let one in."
+      empty="No ignored issues."
+    >
       {ignored.map((w) => (
         <div key={w.id} className={cn(rowCls, "pr-1")} data-testid="ignored-issue">
           <Link
@@ -91,14 +118,14 @@ export function IgnoredColumn({
             className="flex min-w-0 flex-1 items-center gap-2"
           >
             {w.issue && (
-              <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                 #{w.issue.number}
               </span>
             )}
             <span className="truncate text-muted-foreground" title={w.title}>
               {w.title}
             </span>
-            <span className="ml-auto shrink-0 text-3xs text-muted-foreground/80">
+            <span className="ml-auto shrink-0 text-xs text-muted-foreground">
               @{w.author ?? "unknown"}
             </span>
           </Link>
@@ -114,15 +141,15 @@ export function IgnoredColumn({
           </Button>
         </div>
       ))}
-    </Column>
+    </FactorySection>
   );
 }
 
 const checkStyle = {
-  pass: { icon: Check, cls: "border-status-done/30 bg-status-done/10 text-status-done" },
-  fail: { icon: X, cls: "border-status-failed/30 bg-status-failed/10 text-status-failed" },
-  pending: { icon: Clock, cls: "border-border text-muted-foreground" },
-  skipped: { icon: Minus, cls: "border-border text-muted-foreground/60" },
+  pass: { icon: Check, cls: "text-muted-foreground [&_svg]:text-status-done" },
+  fail: { icon: X, cls: "bg-status-failed/12 text-status-failed" },
+  pending: { icon: Clock, cls: "text-muted-foreground" },
+  skipped: { icon: Minus, cls: "text-muted-foreground" },
 };
 
 /** One merge-check result as a small pill (detail in the tooltip). */
@@ -132,14 +159,14 @@ export function CheckPill({ check }: { check: MergeCheck }) {
     <span
       title={check.detail ?? CHECK_HELP[check.name]}
       className={cn(
-        "inline-flex h-5 items-center gap-1 rounded-full border px-1.5 text-3xs",
+        "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-xs",
         s.cls,
-        check.escalate && "border-status-waiting/40 bg-status-waiting/10 text-status-waiting",
+        check.escalate && "bg-status-waiting/12 text-status-waiting",
       )}
       data-check={check.name}
       data-state={check.state}
     >
-      {check.escalate ? <AlertTriangle className="size-2.5" /> : <s.icon className="size-2.5" />}
+      {check.escalate ? <AlertTriangle className="size-3" /> : <s.icon className="size-3" />}
       {CHECK_LABEL[check.name]}
     </span>
   );
@@ -153,33 +180,37 @@ export function ChecksColumn({
   checks: FactoryMergeChecks[];
 }) {
   return (
-    <Column title="Merge checks" count={checks.length}>
+    <FactorySection
+      title="Merge checks"
+      count={checks.length}
+      empty="Pull requests show their checks here before they merge."
+    >
       {checks.map((pr) => (
         <Link
           key={pr.itemId}
           to="/projects/$projectId/factory/$itemId"
           params={{ projectId, itemId: pr.itemId }}
-          className="block rounded-md px-2 py-1.5 hover:bg-accent/60"
+          className="-mx-2 block rounded-lg px-2 py-2.5 transition-colors hover:bg-accent/50"
         >
-          <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px]">
-            <span className="font-mono text-3xs text-muted-foreground">#{pr.prNumber}</span>
+          <div className="mb-1.5 flex items-center gap-2 text-[13px]">
+            <span className="text-xs text-muted-foreground tabular-nums">#{pr.prNumber}</span>
             <span className="truncate">{pr.title}</span>
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="-ml-1.5 flex flex-wrap gap-x-1 gap-y-0.5">
             {pr.checks.map((c) => (
               <CheckPill key={c.name} check={c} />
             ))}
           </div>
           {pr.reviewerProvider && (
-            <p className="mt-1 text-3xs text-muted-foreground/80">
+            <p className="mt-1 text-xs text-muted-foreground">
               Reviewer: {pr.reviewerProvider}
-              {pr.verdict && ` · ${pr.verdict.replace("_", " ")}`}
+              {pr.verdict && `, ${pr.verdict.replace("_", " ")}`}
               {pr.reviewerNote && ` · ${pr.reviewerNote}`}
             </p>
           )}
         </Link>
       ))}
-    </Column>
+    </FactorySection>
   );
 }
 
@@ -199,7 +230,11 @@ export function RecentColumn({
   recent: FactoryWorkItem[];
 }) {
   return (
-    <Column title="Recent merges & reverts" count={recent.length}>
+    <FactorySection
+      title="Recent results"
+      count={recent.length}
+      empty="What the factory merges, reverts or stops shows up here."
+    >
       {recent.map((w) => {
         const s = recentIcon[w.stage as keyof typeof recentIcon] ?? recentIcon.merged;
         const row = (
@@ -211,8 +246,8 @@ export function RecentColumn({
             >
               {w.title}
             </span>
-            <span className={cn("ml-auto shrink-0 text-3xs", s.cls)}>
-              {STAGE_LABEL[w.stage].label.toLowerCase()} · {ago(w.updatedAt)}
+            <span className={cn("ml-auto shrink-0 text-xs", s.cls)}>
+              {STAGE_LABEL[w.stage].label}, {ago(w.updatedAt)}
             </span>
           </>
         );
@@ -238,6 +273,6 @@ export function RecentColumn({
           </div>
         );
       })}
-    </Column>
+    </FactorySection>
   );
 }

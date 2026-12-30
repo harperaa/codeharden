@@ -81,7 +81,19 @@ export const createIssue = defineTool({
     title: z.string().trim().min(1).max(256),
     body: z.string().max(60_000),
     labels: z.array(z.string()).optional(),
+    requested: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Set to true when this issue is what the user asked for in the message you are working on, so CodeDen can show it as their request. Leave it out for anything you noticed or decided yourself.",
+      ),
   }),
-  handler: async (issue, { services, projectId }) =>
-    services.orchestration.github.createIssue(githubProject(services, projectId), issue),
+  handler: async ({ requested, ...issue }, { services, projectId, caller, sessionId }) => {
+    const { github, requests } = services.orchestration;
+    // Read before GitHub is asked: the turn may end, or get another message, meanwhile.
+    const askedFor = requested ? requests.behind({ caller, sessionId }) : null;
+    const created = await github.createIssue(githubProject(services, projectId), issue);
+    if (askedFor) requests.record(projectId, created.number, askedFor);
+    return created;
+  },
 });

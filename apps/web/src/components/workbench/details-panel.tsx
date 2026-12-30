@@ -129,9 +129,7 @@ function ContextWindow({ session }: { session: Session }) {
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-          Context window
-        </h3>
+        <h3 className="text-2xs font-medium text-muted-foreground">Context window</h3>
         <CompactNow session={session} />
       </div>
       {pct !== null && (
@@ -223,7 +221,7 @@ export function DetailsPanel({ session }: { session: Session }) {
           aria-label="Read this session aloud"
         />
       </div>
-      <p className="flex items-center gap-1.5 text-3xs text-muted-foreground/70">
+      <p className="flex items-center gap-1.5 text-3xs text-muted-foreground">
         <Brain className="size-3" /> Session {session.id} · resumable
         {session.resumeToken ? "" : " after first turn"}
       </p>

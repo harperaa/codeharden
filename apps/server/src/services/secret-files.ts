@@ -1,5 +1,11 @@
 import { basename } from "node:path";
-import { isCodedenCredentialFile, isProviderLoginFile, isSecretPath } from "@codeden/providers";
+import {
+  codedenCredentialCheck,
+  isCodedenCredentialFile,
+  isProviderLoginFile,
+  isSecretPath,
+  providerLoginCheck,
+} from "@codeden/providers";
 import { forbidden } from "./errors";
 import { safeFileName } from "./github/evidence";
 
@@ -66,4 +72,18 @@ export function assertNotSecret(file: OutgoingFile, home: string | undefined): v
       "secret_file",
     );
   }
+}
+
+/**
+ * The checks of `assertNotSecret` for a project's many files (§10.1), each by its path as given
+ * and its real path. Where the credentials and logins are is looked up once, so what is left per
+ * file only compares text.
+ */
+export function secretFileCheck(home: string): (file: { path: string; real: string }) => boolean {
+  const isCredential = codedenCredentialCheck(home);
+  const isLogin = providerLoginCheck();
+  const looksSecret = (path: string) =>
+    isSecretPath(path) || isSecretPath(safeFileName(basename(path)));
+  return ({ path, real }) =>
+    looksSecret(path) || looksSecret(real) || isCredential(real) || isLogin(real);
 }

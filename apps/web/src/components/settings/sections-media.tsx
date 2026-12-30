@@ -3,10 +3,9 @@ import { BellRing, Volume2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { chime } from "@/lib/attention/chime";
 import { platform } from "@/lib/platform";
-import { SettingRow, SettingsSection, useSettings } from "./settings-ui";
+import { RowSwitch, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 
 /** The inbox categories (`InboxItem.notify`) and what each covers. */
 const CATEGORIES: { id: InboxNotify; label: string; help: string }[] = [
@@ -45,7 +44,7 @@ export function NotificationSettings() {
         label="Toasts"
         help="In-app toasts for new inbox items in the categories below. Several at once become one toast."
       >
-        <Switch
+        <RowSwitch
           checked={settings.notifications.toasts}
           onCheckedChange={(toasts) => update({ notifications: { toasts } })}
         />
@@ -67,7 +66,7 @@ export function NotificationSettings() {
                   {c.help}
                 </div>
               </div>
-              <Switch
+              <RowSwitch
                 aria-label={c.label}
                 checked={categories[c.id]}
                 onCheckedChange={(on) =>
@@ -93,7 +92,7 @@ export function NotificationSettings() {
           >
             <Volume2 /> Test
           </Button>
-          <Switch
+          <RowSwitch
             aria-label="Sound when an agent needs you"
             checked={settings.notifications.sound}
             onCheckedChange={(sound) => update({ notifications: { sound } })}
@@ -122,7 +121,7 @@ export function NotificationSettings() {
               <BellRing /> Allow
             </Button>
           )}
-          <Switch
+          <RowSwitch
             checked={settings.notifications.browser}
             disabled={permission === "unsupported"}
             onCheckedChange={(browser) => update({ notifications: { browser } })}

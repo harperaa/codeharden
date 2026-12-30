@@ -69,7 +69,7 @@ export const FollowupChips = memo(function FollowupChips({
   if (followups.length === 0) return null;
   return (
     <div className="mx-auto flex w-full max-w-[46rem] flex-wrap items-center gap-1.5 px-6 pb-2">
-      <Sparkles className="mr-0.5 size-3.5 text-primary/70" />
+      <Sparkles className="mr-0.5 size-3.5 text-muted-foreground" />
       {followups.map(({ key, suggestion: s }) => (
         <div
           key={key}

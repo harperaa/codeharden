@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { HARDEN_PRODUCT_NAME } from "@codeden/contracts";
 import { BrowserWindow, type Rectangle, screen, shell } from "electron";
+import { CHANNELS } from "../shared/channels";
 import { BOOT_BACKGROUND, bootPage } from "./boot-page";
 import { applyContentSecurityPolicy } from "./content-security";
 import { hardenWindowTitle } from "./harden-display";
@@ -33,6 +34,8 @@ export class MainWindow {
   private origin: string | null = null;
   private quitting = false;
   private lastRendererExit = -Infinity;
+  /** Was maximised when it was last seen, and is again the first time it shows. */
+  private maximizeFirst = false;
   /** The UI's theme, as last read from it (`readTheme`); saved with the window state. */
   private dark: boolean;
 
@@ -62,11 +65,14 @@ export class MainWindow {
         nodeIntegration: false,
         webSecurity: true,
         spellcheck: true,
-        // Keep the live connection and notifications timely while hidden in the tray.
+        // Keep the live connection and notifications timely while hidden in the tray. The page
+        // then never learns that it is hidden, so `trackShown` tells it.
         backgroundThrottling: false,
       },
     });
-    if (bounds.maximized) this.window.maximize();
+    // Maximising a hidden window shows it.
+    if (bounds.maximized && opts.show) this.window.maximize();
+    else this.maximizeFirst = bounds.maximized;
     this.zoomControl = new WindowZoom(this.window.webContents, saved?.zoomFactor, () =>
       this.saveState(),
     );
@@ -88,6 +94,7 @@ export class MainWindow {
     this.guard();
     this.trackBounds();
     this.trackTheme();
+    this.trackShown();
   }
 
   /**
@@ -144,8 +151,17 @@ export class MainWindow {
     return this.origin;
   }
 
+  /** Whether anyone can see it: not hidden to the tray, not minimised. */
+  get isShown(): boolean {
+    return !this.window.isDestroyed() && this.window.isVisible() && !this.window.isMinimized();
+  }
+
   show(): void {
     if (this.window.isMinimized()) this.window.restore();
+    if (this.maximizeFirst) {
+      this.maximizeFirst = false;
+      this.window.maximize();
+    }
     this.window.show();
     this.window.focus();
   }
@@ -212,6 +228,17 @@ export class MainWindow {
     });
   }
 
+  /** Tells the page when it can be seen, so what only draws or plays rests while it can't. */
+  private trackShown(): void {
+    const tell = () => {
+      if (!this.window.isDestroyed())
+        this.window.webContents.send(CHANNELS.windowShown, this.isShown);
+    };
+    for (const event of ["show", "hide", "minimize", "restore"] as const) {
+      this.window.on(event as "show", tell);
+    }
+  }
+
   /** Keep the saved theme in step with the UI's: read whenever its page loads or loses focus. */
   private trackTheme(): void {
     const read = () => void this.readTheme();
@@ -245,7 +272,7 @@ export class MainWindow {
       : this.window.getBounds();
     const state: WindowState = {
       ...b,
-      maximized: this.window.isMaximized(),
+      maximized: this.window.isMaximized() || this.maximizeFirst,
       zoomFactor: this.zoomControl.factor,
       dark: this.dark,
     };

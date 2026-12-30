@@ -51,11 +51,11 @@ test("switch a GitHub project to the software factory with a vision and limits; 
   await page.goto(`${base}/projects/${project.id}`);
 
   await test.step("the software factory is experimental and lists what is missing", async () => {
-    await page.getByTestId("autonomy-mode-button").click();
-    const dialog = page.getByRole("dialog");
-    const factory = dialog.getByRole("button", { name: /^Software factory/ });
-    await expect(factory).toContainText("experimental");
+    await page.getByTestId("project-mode-menu").click();
+    const factory = page.getByRole("menuitem", { name: /^Software factory/ });
+    await expect(factory).toContainText("Experimental");
     await factory.click();
+    const dialog = page.getByRole("dialog");
     const reqs = dialog.getByTestId("mode-requirements");
     await expect(reqs.locator("li[data-ok=true]")).toContainText("A GitHub project");
     await expect(reqs.locator("li[data-ok=false]")).toHaveCount(2);
@@ -68,16 +68,16 @@ test("switch a GitHub project to the software factory with a vision and limits; 
     await expect(page.getByText("No vision file yet")).toBeVisible();
     await expect(page.getByTestId("protected-globs")).toContainText("**/auth/**");
     await expect(page.getByTestId("protected-topics")).toContainText("payments");
-    await page.getByRole("button", { name: "Create vision file" }).click();
+    await page.getByRole("button", { name: "Create the file" }).click();
     await page.getByRole("button", { name: "Save to file" }).click();
     await expect(page.getByText("No vision file yet")).toHaveCount(0);
   });
 
   await test.step("with a daily budget the switch goes through", async () => {
     await page.goto(`${base}/projects/${project.id}`);
-    await page.getByTestId("autonomy-mode-button").click();
+    await page.getByTestId("project-mode-menu").click();
+    await page.getByRole("menuitem", { name: /^Software factory/ }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: /^Software factory/ }).click();
     await dialog.getByLabel("Daily budget (USD)").fill("5");
     await dialog.getByLabel("Agents at once", { exact: true }).fill("2");
     await expect(dialog.getByTestId("mode-requirements").locator("li[data-ok=false]")).toHaveCount(
@@ -90,13 +90,13 @@ test("switch a GitHub project to the software factory with a vision and limits; 
     const panel = page.getByTestId("factory-panel");
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId("factory-loop-state")).toHaveText(
-      /^Loop (idle|building|verifying|paused|discovering)$/,
+      /^(Idle|Building|Verifying|Paused|Scouting)$/,
     );
     await expect(panel.getByTestId("pipeline-diagram")).toBeVisible();
     await expect(panel.getByTestId("pipeline-diagram")).toContainText("Reproduce");
-    await expect(panel).toContainText("$0.00 / $5.00");
-    await expect(panel).toContainText("0 / 2");
-    await expect(page.getByTestId("autonomy-mode-button")).toContainText("Software factory");
+    await expect(panel).toContainText(/\$0\.00\s*of \$5\.00/);
+    await expect(panel).toContainText(/Agents working\s*0\s*of 2/);
+    await expect(page.getByTestId("project-mode-menu")).toContainText("Software factory");
     await expect(panel.getByRole("button", { name: "Kill switch" })).toBeVisible();
   });
 
@@ -109,7 +109,7 @@ test("switch a GitHub project to the software factory with a vision and limits; 
     );
     await page.getByRole("menuitem", { name: /Stop now/ }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Stop everything" }).click();
-    await expect(panel.getByTestId("factory-loop-state")).toHaveText("Loop stopped");
+    await expect(panel.getByTestId("factory-loop-state")).toHaveText("Stopped");
     await panel.getByRole("button", { name: "Release kill switch" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Release" }).click();
     await expect(panel.getByRole("button", { name: "Kill switch" })).toBeVisible();

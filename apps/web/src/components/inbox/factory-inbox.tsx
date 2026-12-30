@@ -25,7 +25,7 @@ function Header({ icon, label, tone }: { icon: React.ReactNode; label: string; t
   return (
     <div className={`flex items-center gap-2 border-b px-4 py-2 text-2xs ${tone}`}>
       {icon}
-      <span className="font-semibold tracking-wider uppercase">{label}</span>
+      <span className="font-semibold">{label}</span>
     </div>
   );
 }

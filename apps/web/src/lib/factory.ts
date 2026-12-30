@@ -170,6 +170,8 @@ export function useVision(projectId: string) {
   return useQuery({
     queryKey: factoryKeys.vision(projectId),
     queryFn: () => client.factory.vision(projectId),
+    // The project manager writes it too: opening it reads the file as it is now.
+    refetchOnMount: "always",
   });
 }
 

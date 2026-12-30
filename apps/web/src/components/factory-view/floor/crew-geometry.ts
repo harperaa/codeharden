@@ -5,16 +5,16 @@ import {
   ConeGeometry,
   CylinderGeometry,
   LatheGeometry,
-  Quaternion,
+  PlaneGeometry,
   RingGeometry,
   SphereGeometry,
   TorusGeometry,
   TorusKnotGeometry,
   Vector2,
-  Vector3,
 } from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { BlockedIcon, Mouth } from "./figure-look";
+import { crate } from "./furniture";
+import { merged, placed, rod } from "./shapes";
 
 /**
  * The crew figure's parts (#420, #476), built from primitives (no model files): a soft
@@ -35,13 +35,29 @@ const PROFILE: [number, number][] = [
   [0.04, 0.58],
   [0, 0.6],
 ];
+/** The same profile as a smooth curve through its points, so the silhouette has no corners. */
+const CURVE = Array.from({ length: 17 }, (_, i) => {
+  const at = (i / 16) * (PROFILE.length - 1);
+  const k = Math.min(PROFILE.length - 2, Math.floor(at));
+  const t = at - k;
+  const p = (n: number) =>
+    PROFILE[Math.min(PROFILE.length - 1, Math.max(0, n))] as [number, number];
+  // Catmull-Rom between points k and k + 1.
+  const mix = (c: 0 | 1) => {
+    const [a, b, d, e] = [p(k - 1)[c], p(k)[c], p(k + 1)[c], p(k + 2)[c]];
+    return b + 0.5 * t * (d - a + t * (2 * a - 5 * b + 4 * d - e + t * (3 * (b - d) + e - a)));
+  };
+  return new Vector2(Math.max(0, mix(0)), mix(1));
+});
 export const DEPTH = 0.9;
 /** The tip light's centre. */
 export const TIP_Y = 0.68;
 /** The eyes' centre height, which blinking squashes toward. */
 export const EYE_Y = 0.4;
-/** The top of the figure, for its bubble. */
-export const HEAD_Y = 0.75;
+/** Figures are drawn this much larger than their parts, so they carry from across the room. */
+export const FIGURE_SCALE = 1.14;
+/** The top of the figure, for its label. */
+export const HEAD_Y = 0.75 * FIGURE_SCALE;
 
 /** The body's radius at height y, from the profile. */
 function radiusAt(y: number): number {
@@ -56,50 +72,6 @@ function radiusAt(y: number): number {
 /** Where the front surface is at (x, y), for the face and badge. */
 export const frontZ = (x: number, y: number) =>
   Math.sqrt(Math.max(0, radiusAt(y) ** 2 - x * x)) * DEPTH;
-
-/** Moves a fresh geometry into place and returns it. */
-export function placed(
-  g: BufferGeometry,
-  x: number,
-  y: number,
-  z: number,
-  rot?: [number, number, number],
-  scale?: [number, number, number],
-) {
-  if (scale) g.scale(...scale);
-  if (rot) {
-    g.rotateX(rot[0]);
-    g.rotateY(rot[1]);
-    g.rotateZ(rot[2]);
-  }
-  g.translate(x, y, z);
-  return g;
-}
-
-/** A thin rod from one point to another. */
-export function rod(from: [number, number, number], to: [number, number, number], r: number) {
-  const a = new Vector3(...from);
-  const b = new Vector3(...to);
-  const dir = b.clone().sub(a);
-  const g = new CylinderGeometry(r, r, dir.length(), 6);
-  g.applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), dir.normalize()));
-  const mid = a.add(b).multiplyScalar(0.5);
-  return g.translate(mid.x, mid.y, mid.z);
-}
-
-export function merged(parts: BufferGeometry[]): BufferGeometry {
-  // Some primitives come without an index (or without uvs); give every part both so they merge.
-  const indexed = parts.map((g) => {
-    if (!g.index) {
-      const count = g.getAttribute("position").count;
-      g.setIndex(Array.from({ length: count }, (_, i) => i));
-    }
-    return g;
-  });
-  const out = mergeGeometries(indexed) as BufferGeometry;
-  for (const g of indexed) g.dispose();
-  return out;
-}
 
 /** An arc of a ring in the face's plane: a smile (`up` false) or a frown, centred on (0, y). */
 function arc(r: number, tube: number, sweep: number, y: number, z: number, up = false) {
@@ -160,26 +132,23 @@ function icons(): Record<BlockedIcon, BufferGeometry> {
 /** The figure's parts, each one geometry. */
 export function crewGeometry() {
   const eyeZ = frontZ(0.07, EYE_Y) - 0.006;
-  const body = new LatheGeometry(
-    PROFILE.map(([r, y]) => new Vector2(r, y)),
-    24,
-  ).scale(1, 1, DEPTH);
+  const body = new LatheGeometry(CURVE, 26).scale(1, 1, DEPTH);
   return {
     body: merged([body, placed(new CylinderGeometry(0.012, 0.012, 0.05, 8), 0, 0.625, 0)]),
-    tip: placed(new SphereGeometry(0.045, 16, 12), 0, TIP_Y, 0),
+    tip: placed(new SphereGeometry(0.045, 12, 8), 0, TIP_Y, 0),
     /** One foot, at the origin. */
     foot: placed(new SphereGeometry(0.07, 12, 8), 0, 0, 0, undefined, [1, 0.5, 1.4]),
     /** One hand, at the origin. */
     hand: new SphereGeometry(0.05, 12, 8),
     eyes: merged(
       [-0.07, 0.07].map((x) =>
-        placed(new SphereGeometry(0.032, 12, 8), x, EYE_Y, eyeZ, undefined, [1, 1, 0.45]),
+        placed(new SphereGeometry(0.036, 12, 8), x, EYE_Y, eyeZ, undefined, [1, 1.16, 0.42]),
       ),
     ),
     cheeks: merged(
       [-0.117, 0.117].map((x) =>
         placed(
-          new SphereGeometry(0.026, 10, 6),
+          new SphereGeometry(0.026, 8, 5),
           x,
           0.36,
           frontZ(x, 0.36),
@@ -190,7 +159,7 @@ export function crewGeometry() {
     ),
     catchlights: merged(
       [-0.07, 0.07].map((x) =>
-        placed(new SphereGeometry(0.009, 8, 6), x - 0.01, EYE_Y + 0.012, eyeZ + 0.011),
+        placed(new SphereGeometry(0.0115, 6, 4), x - 0.011, EYE_Y + 0.016, eyeZ + 0.0105),
       ),
     ),
     rim: placed(new CylinderGeometry(0.078, 0.078, 0.008, 24), 0, 0.17, frontZ(0, 0.17) - 0.002, [
@@ -199,7 +168,12 @@ export function crewGeometry() {
       0,
     ]),
     badge: placed(new CircleGeometry(0.07, 24), 0, 0.17, frontZ(0, 0.17) + 0.0025),
-    shadow: placed(new CircleGeometry(0.24, 24), 0, 0.004, 0.02, [-Math.PI / 2, 0, 0]),
+    shadow: placed(new CircleGeometry(0.34, 24), 0, 0.012, 0.03, [-Math.PI / 2, 0, 0]),
+    /** A unit disc of light facing +z, and one lying on the floor. */
+    glow: new PlaneGeometry(1, 1),
+    spot: placed(new PlaneGeometry(1, 1), 0, 0.016, 0, [-Math.PI / 2, 0, 0]),
+    /** The light on a laptop's lid while its agent works. */
+    lid: placed(new CircleGeometry(0.02, 14), 0, 0, 0),
     // Builder: a knotted neckerchief.
     neckerchief: merged([
       placed(new TorusGeometry(0.17, 0.03, 8, 24), 0, 0.33, 0, [Math.PI / 2, 0, 0], [1, DEPTH, 1]),
@@ -276,7 +250,20 @@ export function crewGeometry() {
     ]),
     // Carried things: a ticket (paper) and a PR crate (wood).
     ticket: placed(new BoxGeometry(0.2, 0.012, 0.14), 0, 0, 0),
-    crate: placed(new BoxGeometry(0.22, 0.17, 0.22), 0, 0, 0),
+    crate: crate().scale(0.22, 0.17, 0.22),
+    /** The low cart a merged crate rides out on. */
+    cart: merged([
+      placed(new BoxGeometry(0.36, 0.05, 0.34), 0, 0.055, 0),
+      ...[-1, 1].flatMap((sx) =>
+        [-1, 1].map((sz) =>
+          placed(new CylinderGeometry(0.028, 0.028, 0.03, 10), sx * 0.13, 0.028, sz * 0.15, [
+            Math.PI / 2,
+            0,
+            0,
+          ]),
+        ),
+      ),
+    ]),
     // Confetti and smoke (moments).
     confetti: new BoxGeometry(0.03, 0.004, 0.018),
     puff: new SphereGeometry(0.05, 10, 8),

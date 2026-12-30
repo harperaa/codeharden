@@ -289,8 +289,8 @@ describe("which sessions the sweep covers", () => {
     const start = (
       launcher as unknown as { open: (...a: unknown[]) => Promise<unknown> }
     ).open.bind(launcher);
-    await start(runner, repo.get("s-codex"), undefined);
-    await start(runner, repo.get("s-claude"), undefined);
+    await start(runner, repo.get("s-codex"), undefined, {});
+    await start(runner, repo.get("s-claude"), undefined, {});
     expect(repo.find("s-codex")?.startMeta?.vendorHistory).toBe(true);
     expect(repo.find("s-claude")?.startMeta?.vendorHistory).toBeUndefined();
     // The rest of the start metadata is kept.

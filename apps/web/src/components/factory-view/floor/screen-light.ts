@@ -1,22 +1,52 @@
-import { Color, type Group, PointLight, SRGBColorSpace } from "three";
-import { canvasOf } from "./kit";
+import {
+  AdditiveBlending,
+  CanvasTexture,
+  Color,
+  type Group,
+  Mesh,
+  MeshBasicMaterial,
+  PlaneGeometry,
+  SRGBColorSpace,
+} from "three";
+import { canvasOf, type Kit } from "./kit";
+import { glowCanvas } from "./station-lights";
 
-/** Two pools of indirect light from the display. Sample a tiny copy, never read pixels
- * back from the renderer. The small, unshadowed lights only reach nearby surfaces. */
+/**
+ * The light the big screen throws on the floor under it: two soft pools, each in the average
+ * colour of its half of the page. It samples a tiny copy of the image and never reads pixels back
+ * from the renderer; the pools are painted light added over the floor, not lamps every material
+ * in the scene would have to work out.
+ */
 export class ScreenLight {
   private readonly sample = canvasOf(16, 8).getContext("2d", { willReadFrequently: true });
-  private readonly lamps = [-2.15, 2.15].map((x) => {
-    const lamp = new PointLight(0x000000, 1, 7.5, 2);
-    lamp.position.set(x, 3.2, 1.25);
-    return { lamp, goal: new Color(0), current: new Color(0) };
-  });
+  private readonly pools;
   private nextSample = 0;
   private last = 0;
   private live = false;
   settling = false;
 
-  constructor(root: Group) {
-    for (const { lamp } of this.lamps) root.add(lamp);
+  /** `depth` is how far the pools reach from the wall; `at` gives each one's middle. */
+  constructor(root: Group, kit: Kit, at: readonly number[], depth: number) {
+    const map = kit.own(new CanvasTexture(glowCanvas(false)));
+    map.colorSpace = SRGBColorSpace;
+    const flat = kit.own(new PlaneGeometry(4.6, depth).rotateX(-Math.PI / 2));
+    this.pools = at.map((x) => {
+      const material = kit.own(
+        new MeshBasicMaterial({
+          map,
+          color: 0x000000,
+          transparent: true,
+          blending: AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      );
+      const pool = new Mesh(flat, material);
+      pool.position.set(x, 0.01, depth / 2);
+      pool.renderOrder = 1;
+      root.add(pool);
+      return { material, goal: new Color(0), current: new Color(0) };
+    });
   }
 
   read(image: HTMLImageElement | null, live: boolean) {
@@ -26,7 +56,7 @@ export class ScreenLight {
     this.nextSample = now + 300;
     const ctx = this.sample;
     if (!image || !ctx) {
-      for (const { goal } of this.lamps) goal.set(0);
+      for (const { goal } of this.pools) goal.set(0);
       return;
     }
     ctx.clearRect(0, 0, 16, 8);
@@ -34,7 +64,7 @@ export class ScreenLight {
     // One average per half, in linear colour space, including the page's brightness.
     const pixel = new Color();
     const pixels = ctx.getImageData(0, 0, 16, 8).data;
-    for (const [side, { goal }] of this.lamps.entries()) {
+    for (const [side, { goal }] of this.pools.entries()) {
       goal.set(0);
       for (let y = 0; y < 8; y++)
         for (let x = side * 8; x < (side + 1) * 8; x++) {
@@ -54,7 +84,8 @@ export class ScreenLight {
     const amount = reduced ? 1 : 1 - Math.exp(-Math.min(0.1, Math.max(0, t - this.last)) * 3.8);
     this.last = t;
     this.settling = false;
-    for (const { lamp, current, goal } of this.lamps) {
+    const strength = (dark ? 0.028 : 0.005) * (stopped ? 0.4 : 1);
+    for (const { material, current, goal } of this.pools) {
       current.lerp(goal, amount);
       if (
         Math.abs(current.r - goal.r) + Math.abs(current.g - goal.g) + Math.abs(current.b - goal.b) >
@@ -62,8 +93,7 @@ export class ScreenLight {
       )
         this.settling = true;
       else current.copy(goal);
-      lamp.color.copy(current);
-      lamp.intensity = (dark ? 12 : 5) * (stopped ? 0.4 : 1);
+      material.color.copy(current).multiplyScalar(strength);
     }
   }
 }

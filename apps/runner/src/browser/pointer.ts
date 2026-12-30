@@ -1,9 +1,15 @@
 import type { BrowserModifierKey, BrowserMouseAction } from "@codeden/contracts";
 import type { Page } from "playwright-core";
 import { CommandError } from "../errors";
-import { type ActionResult, target } from "./agent";
+import { type ActionResult, act } from "./action";
+import { inputTarget } from "./agent";
 import { indicate } from "./agent-pointer";
+import type { Delivery } from "./delivery";
+import type { Doc } from "./documents";
+import { failureReason } from "./failure";
 import type { ViewportSize } from "./input";
+import type { By } from "./looks";
+import { siteOf } from "./refusals";
 import type { BrowserSession } from "./session";
 
 /**
@@ -124,38 +130,6 @@ async function withModifiers(
   }
 }
 
-/**
- * Run steps that press `button`, releasing it if any of them fails, the press included (like
- * keys, Playwright marks a button held before the press is dispatched). The error is kept.
- */
-async function releasingOnFailure(
-  page: PointerPage,
-  button: MouseCommand["button"],
-  steps: () => Promise<void>,
-): Promise<void> {
-  try {
-    await steps();
-  } catch (error) {
-    await page.mouse.up({ button }).catch(() => undefined);
-    throw error;
-  }
-}
-
-async function drag(
-  page: PointerPage,
-  from: Point,
-  to: Point,
-  button: MouseCommand["button"],
-  show?: (point: Point) => Promise<void>,
-) {
-  await page.mouse.move(from.x, from.y);
-  await releasingOnFailure(page, button, async () => {
-    await page.mouse.down({ button });
-    await Promise.all([show?.(to), page.mouse.move(to.x, to.y, { steps: dragSteps(from, to) })]);
-  });
-  await page.mouse.up({ button });
-}
-
 /** Wait until a scroll has been rendered, bounded; a page that never answers is not an error. */
 async function scrollSettled(page: PointerPage): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
@@ -169,65 +143,52 @@ async function scrollSettled(page: PointerPage): Promise<void> {
   }
 }
 
-/** Run one pointer action on a page whose viewport is `viewport` (CSS pixels). */
-export async function mouseAction(
-  page: PointerPage,
-  command: MouseCommand,
-  viewport: ViewportSize,
-  show?: (point: Point) => Promise<void>,
-): Promise<void> {
-  const points = pointsOf(command);
-  for (const point of points) assertInViewport(point, viewport);
-  const [at, end] = points as [Point, Point | undefined];
-  await show?.(at);
-  try {
-    await withModifiers(page, command.modifiers ?? [], async () => {
-      switch (command.action) {
-        case "click":
-          await releasingOnFailure(page, command.button, () =>
-            page.mouse.click(at.x, at.y, {
-              button: command.button,
-              clickCount: command.clickCount ?? 1,
-            }),
-          );
-          return;
-        case "hover":
-          await page.mouse.move(at.x, at.y);
-          return;
-        case "drag":
-          await drag(page, at, end ?? at, command.button, show);
-          return;
-        case "scroll":
-          await page.mouse.move(at.x, at.y);
-          await page.mouse.wheel(command.deltaX ?? 0, command.deltaY ?? 0);
-          return;
-      }
-    });
-  } catch (error) {
-    if (error instanceof CommandError) throw error;
-    const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
-    throw new CommandError(
-      "action_failed",
-      `Mouse ${command.action} at (${fmt(at.x)}, ${fmt(at.y)}) failed: ${message}`,
-    );
-  }
-  if (command.action === "scroll") await scrollSettled(page);
-}
-
 /**
- * `browser.mouse`: act at coordinates in a session's tab, checked against its current viewport.
- * Returns as soon as the action opens a page dialog.
+ * `browser.mouse`: act at coordinates in a session's tab, checked against its current viewport,
+ * and only in a document the agent knows: the pointer moves there first, the document at that
+ * point says so, and says again that it got the press (`Looks.point`). Returns as soon as the
+ * action opens a page dialog.
  */
 export async function mouse(
   session: BrowserSession,
+  by: By,
   command: MouseCommand & { tabId?: string },
-): Promise<ActionResult> {
-  const { tabId, page } = target(session, command.tabId);
+): Promise<ActionResult & { frame?: string }> {
+  const { tabId, page } = await inputTarget(session, by, command.tabId);
   // The bounds are the target tab's own: a native view in the background may differ in size.
   const viewport = await session.currentViewport(tabId);
-  return session.dialogs.race(tabId, () =>
-    mouseAction(page, command, viewport, (point) =>
-      indicate(session, tabId, point, command.action),
-    ),
-  );
+  const points = pointsOf(command);
+  for (const point of points) assertInViewport(point, viewport);
+  const [at, end] = points as [Point, Point | undefined];
+  const { action, button } = command;
+  const show = (point: Point) => indicate(session, tabId, point, action);
+  const input = async (doc: Doc, delivery: Delivery) => {
+    if (action === "click") {
+      return delivery.click(page, doc, { button, clicks: command.clickCount });
+    }
+    if (action === "scroll") return page.mouse.wheel(command.deltaX ?? 0, command.deltaY ?? 0);
+    const to = end ?? at;
+    if (!(await delivery.press(page, doc, { button }))) return;
+    await Promise.all([show(to), page.mouse.move(to.x, to.y, { steps: dragSteps(at, to) })]);
+    await delivery.release(page, doc, button);
+  };
+  let frame: string | undefined;
+  const result = await act(session, by, tabId, async () => {
+    await show(at);
+    try {
+      await withModifiers(page, command.modifiers ?? [], async () => {
+        const send = action === "hover" ? undefined : input;
+        const doc = await session.acting.point(by, tabId, at, send, end);
+        if (doc.embedded) frame = siteOf(doc.url);
+      });
+    } catch (error) {
+      if (error instanceof CommandError) throw error;
+      throw new CommandError(
+        "action_failed",
+        `Mouse ${action} at (${fmt(at.x)}, ${fmt(at.y)}) failed: ${failureReason(error)}`,
+      );
+    }
+    if (action === "scroll") await scrollSettled(page);
+  });
+  return { ...result, ...(frame ? { frame } : {}) };
 }

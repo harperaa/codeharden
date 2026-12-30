@@ -97,6 +97,46 @@ export interface LimitsProps {
   projectId?: string;
 }
 
+type LimitsRowProps = Pick<LimitsProps, "limits" | "onChange">;
+
+/** How many agents the factory may run at the same time. */
+export function AgentsAtOnceRow({ limits, onChange }: LimitsRowProps) {
+  const id = useId();
+  return (
+    <FactoryRow
+      label="Agents at once"
+      htmlFor={id}
+      help="How many agents work at the same time."
+      hint="The pool that builders, reviewers and the scout share."
+    >
+      <NumberField
+        id={id}
+        min={1}
+        value={limits.maxConcurrentSessions}
+        onChange={(maxConcurrentSessions) => onChange({ ...limits, maxConcurrentSessions })}
+        className="h-8 text-[13px]"
+      />
+    </FactoryRow>
+  );
+}
+
+/** Whether the factory merges by itself, or every pull request waits for a person. */
+export function AutoMergeRow({ limits, onChange }: LimitsRowProps) {
+  return (
+    <SwitchRow
+      label="Merge automatically"
+      help={
+        limits.autoMerge
+          ? "Merges a pull request once every check passes."
+          : "Off: every pull request waits for you. Best to start."
+      }
+      hint="With it on, the factory merges a pull request by itself once every check passes. Work let in from an untrusted author always waits for you."
+      checked={limits.autoMerge}
+      onChange={(autoMerge) => onChange({ ...limits, autoMerge })}
+    />
+  );
+}
+
 /**
  * Factory settings (§10.1), enforced by the server rather than left to agents, in plain groups:
  * the basics most projects change (the daily budget, agents at once, auto-merge, spec approval
@@ -116,37 +156,16 @@ export function LimitsEditor({
   githubLogin?: string | null;
 }) {
   const id = useId();
+  // As typed: read back from the parsed lists, a new line would vanish under the cursor.
   const [authors, setAuthors] = useState(() => limits.trustedAuthors.join("\n"));
+  const [paths, setPaths] = useState(() => limits.protectedPaths.join("\n"));
   const [advanced, setAdvanced] = useState(false);
   return (
     <div className="space-y-5" data-testid="limits-editor">
       <FactoryGroup title="Basics" description="Most projects only need these.">
         <DailyBudgetRow limits={limits} onChange={onChange} />
-        <FactoryRow
-          label="Agents at once"
-          htmlFor={`${id}-conc`}
-          help="How many agents work at the same time."
-          hint="The pool that builders, reviewers and the scout share."
-        >
-          <NumberField
-            id={`${id}-conc`}
-            min={1}
-            value={limits.maxConcurrentSessions}
-            onChange={(maxConcurrentSessions) => onChange({ ...limits, maxConcurrentSessions })}
-            className="h-8 text-[13px]"
-          />
-        </FactoryRow>
-        <SwitchRow
-          label="Merge automatically"
-          help={
-            limits.autoMerge
-              ? "Merges a pull request once every check passes."
-              : "Off: every pull request waits for you. Best to start."
-          }
-          hint="With it on, the factory merges a pull request by itself once every check passes. Work let in from an untrusted author always waits for you."
-          checked={limits.autoMerge}
-          onChange={(autoMerge) => onChange({ ...limits, autoMerge })}
-        />
+        <AgentsAtOnceRow limits={limits} onChange={onChange} />
+        <AutoMergeRow limits={limits} onChange={onChange} />
         {!dark && tuning && onTuningChange && (
           <SwitchRow
             label="Approve specs before building"
@@ -186,17 +205,18 @@ export function LimitsEditor({
         >
           <Textarea
             id={`${id}-paths`}
-            value={limits.protectedPaths.join("\n")}
+            value={paths}
             placeholder={"**/auth/**\ninfra/**"}
-            onChange={(e) =>
+            onChange={(e) => {
+              setPaths(e.target.value);
               onChange({
                 ...limits,
                 protectedPaths: e.target.value
                   .split("\n")
                   .map((l) => l.trim())
                   .filter(Boolean),
-              })
-            }
+              });
+            }}
             className="min-h-14 font-mono text-[12.5px]"
           />
         </FactoryRow>

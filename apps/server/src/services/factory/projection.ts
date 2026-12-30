@@ -4,6 +4,8 @@ import {
   factoryItems,
   factoryLessons,
   factoryLoops,
+  factoryRepositories,
+  factoryRequests,
 } from "../../db/schema-factory";
 import type { Tx } from "../../events/projection-db";
 import { applyStepSpan } from "./step-spans";
@@ -13,6 +15,8 @@ type FactoryEvent = EventOf<
   | "factory.item.updated"
   | "factory.digest.created"
   | "factory.lesson.updated"
+  | "factory.request.recorded"
+  | "factory.repository.updated"
 >;
 
 /** Project factory events (§10.1) inside the append transaction, so they can be rebuilt. */
@@ -72,6 +76,27 @@ export function applyFactoryProjection(tx: Tx, e: FactoryEvent): void {
       tx.insert(factoryLessons)
         .values(row)
         .onConflictDoUpdate({ target: factoryLessons.id, set: row })
+        .run();
+      return;
+    }
+    case "factory.request.recorded": {
+      const { projectId, issueNumber, askedFor } = e.payload.request;
+      const row = { projectId, issueNumber, askedFor };
+      tx.insert(factoryRequests)
+        .values(row)
+        .onConflictDoUpdate({
+          target: [factoryRequests.projectId, factoryRequests.issueNumber],
+          set: row,
+        })
+        .run();
+      return;
+    }
+    case "factory.repository.updated": {
+      const { repository } = e.payload;
+      const row = { projectId: repository.projectId, repository };
+      tx.insert(factoryRepositories)
+        .values(row)
+        .onConflictDoUpdate({ target: factoryRepositories.projectId, set: row })
         .run();
       return;
     }

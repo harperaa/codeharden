@@ -1,6 +1,6 @@
 import type { FactoryItem, FactoryLoop, Project, Session } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import { type AgentChoice, type AgentWait, builderWanted, chooseAgent } from "./agent-choice";
+import { type AgentChoice, type AgentWait, builderFor, chooseAgent } from "./agent-choice";
 import { baseBranchOf, type FactoryContext } from "./context";
 import { revertBlocked, revertedName } from "./revert-blocked";
 import { claimSlot } from "./slots";
@@ -50,7 +50,12 @@ export function revertAgent(
   project: Project,
   loop: FactoryLoop,
 ): AgentChoice | AgentWait {
-  return chooseAgent(ctx, project, builderWanted({ type: "bug" }, loop.tuning), "revert");
+  return chooseAgent(
+    ctx,
+    project,
+    builderFor(ctx, project, { type: "bug" }, loop.tuning),
+    "revert",
+  );
 }
 
 /** A started revert agent: its session and the provider it runs on (null: not known). */

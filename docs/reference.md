@@ -8,7 +8,7 @@ The technical details behind CodeDen: where it keeps its data, how to configure 
 |---|---|
 | Data directory | `~/.codeden/`, or `CODEDEN_HOME`, or `--home <dir>` |
 | Port | `4317` by default, or `--port <n>`. The runner picks a free loopback port itself |
-| Settings | **Settings** in the UI, stored in `<home>/settings.json` (non-secret) |
+| Settings | **Settings** in the UI, stored in `<home>/settings.json` (non-secret). It holds which view opens first and [the Den's](den.md) world too, so every device agrees |
 | Usage prices and budgets | **Usage** in the UI, stored in `<home>/usage-settings.json` |
 | API keys | Settings, stored in the OS keychain |
 | Per-project setup | `.codeden/project.json` in the repo: worktree setup commands, the dev server and the project's checks |

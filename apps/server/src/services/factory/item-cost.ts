@@ -27,6 +27,8 @@ export interface LedgerTurn {
   cacheWriteTokens: number;
   costUsd: number;
   costSource: CostSource;
+  /** Some of its tokens have no price: `costUsd` leaves them out. */
+  unpriced?: boolean;
 }
 
 const tokensOf = (t: LedgerTurn) =>
@@ -121,7 +123,7 @@ export function costOf(
     usd += t.costUsd;
     tokens += tokensOf(t);
     if (t.costSource === "estimated") estimatedUsd += t.costUsd;
-    if (t.costSource === "unpriced" && tokensOf(t) > 0) unpricedTurns++;
+    if (t.unpriced ?? (t.costSource === "unpriced" && tokensOf(t) > 0)) unpricedTurns++;
     sessions.add(t.sessionId);
     providers.add(t.provider);
   }

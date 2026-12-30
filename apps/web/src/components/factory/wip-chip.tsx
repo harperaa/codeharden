@@ -4,8 +4,7 @@ import { InfoHint } from "@/components/common/info-hint";
 import { cn } from "@/lib/utils";
 import { PROVIDER_WAIT_HELP, WIP_HELP, wipLabel } from "./meta";
 
-const CHIP =
-  "inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-status-waiting/12 px-2 py-0.5 text-2xs font-medium text-status-waiting";
+const CHIP = "inline-flex max-w-full min-w-0 items-center gap-1.5 text-xs text-status-waiting";
 
 /**
  * The work-in-progress limit on the factory panel and the Factory view (`FactoryStatus.wip`):

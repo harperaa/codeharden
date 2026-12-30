@@ -20,6 +20,7 @@ import { useClient } from "@/lib/api";
 import { automationKeys, toastRunResult, useAutomationTemplates } from "@/lib/automations";
 import { localTimezone } from "@/lib/cron";
 import { useProject, useSnapshotData } from "@/lib/queries";
+import { useUnsaved } from "@/stores/unsaved";
 import { PageHeader } from "./page-header";
 
 /**
@@ -57,22 +58,26 @@ export function NewAutomationPage({
     gcTime: 0,
   });
   const fromSession = source.data?.session;
-  const [draft, setDraft] = useState<AutomationDraft | null>(
+  /** What the editor opens with. */
+  const [start, setStart] = useState<AutomationDraft | null>(
     templateId || sessionId ? null : blankDraft(defaultAutonomy),
   );
+  const origin = sessionId ? `session:${sessionId}` : (templateId ?? "blank");
+  const unsaved = useUnsaved(`automation:new:${projectId}:${origin}`, start);
+  const draft = start && unsaved.value;
   const [enabled, setEnabled] = useState(false);
   useEffect(() => {
-    if (draft) return;
+    if (start) return;
     if (sessionId) {
-      if (source.data) setDraft(draftFromSession(source.data.session, source.data.items));
+      if (source.data) setStart(draftFromSession(source.data.session, source.data.items));
       else if (source.error) {
         toast.error("Couldn't read that session", { description: source.error.message });
-        setDraft(blankDraft(defaultAutonomy));
+        setStart(blankDraft(defaultAutonomy));
       }
       return;
     }
-    if (templateId && template) setDraft(draftFromTemplate(template, defaultAutonomy));
-    else if (templateId && templates.isSuccess) setDraft(blankDraft(defaultAutonomy));
+    if (templateId && template) setStart(draftFromTemplate(template, defaultAutonomy));
+    else if (templateId && templates.isSuccess) setStart(blankDraft(defaultAutonomy));
   }, [
     sessionId,
     source.data,
@@ -80,7 +85,7 @@ export function NewAutomationPage({
     templateId,
     template,
     templates.isSuccess,
-    draft,
+    start,
     defaultAutonomy,
   ]);
 
@@ -93,6 +98,7 @@ export function NewAutomationPage({
       return { item, run };
     },
     onSuccess: ({ item, run }) => {
+      unsaved.drop();
       void queryClient.invalidateQueries({ queryKey: automationKeys.all });
       toast.success(
         `${item.automation.name} saved${item.automation.enabled ? " and on" : ", off"}`,
@@ -144,6 +150,11 @@ export function NewAutomationPage({
               <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Start enabled" />
               {enabled ? "Starts on" : "Starts off"}
             </span>
+            {unsaved.dirty && (
+              <Button size="sm" variant="ghost" onClick={unsaved.drop} disabled={create.isPending}>
+                Start over
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -169,10 +180,10 @@ export function NewAutomationPage({
             <>
               <AutomationForm
                 draft={draft}
-                onChange={setDraft}
+                onChange={(next) => unsaved.set(next)}
                 projectTimezone={tz}
                 defaultAutonomy={defaultAutonomy}
-                docKey={`new:${sessionId ? `session:${sessionId}` : (templateId ?? "blank")}`}
+                docKey={`new:${origin}`}
                 defaultWorkKey="automation:<name>"
               />
               {problems.length > 0 && (

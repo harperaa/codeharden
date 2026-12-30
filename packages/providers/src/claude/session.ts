@@ -6,18 +6,20 @@ import type {
   Query,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  AgentEvent,
-  AutonomyLevel,
-  ItemOf,
-  RuntimeResponse,
-  SessionOptions,
-  UserInput,
+import {
+  type AgentEvent,
+  type AutonomyLevel,
+  type ItemOf,
+  type RuntimeResponse,
+  redactSecrets,
+  type SessionOptions,
+  type UserInput,
 } from "@codeden/contracts";
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import { sessionTempContext } from "../harden/session-temp";
+import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
@@ -33,6 +35,7 @@ import { carriesToolResult, planApprovalItem, planDecision, planText } from "./p
 import { PlanUsageReader } from "./plan-usage";
 import { askQuestion } from "./questions";
 import type { ClaudeSdkModule } from "./sdk";
+import { spawnClaude } from "./spawn";
 import { approvalTitle, PLAN_TOOL, QUESTION_TOOL } from "./tools";
 
 /**
@@ -46,6 +49,12 @@ type InterruptibleQuery = {
   }): Promise<{ still_queued: string[]; cancelled?: string[] } | undefined>;
 };
 
+/**
+ * How often a working subagent's transcript is read for its final output counts: about once per
+ * pass of the factory loop, whose spend caps go by them.
+ */
+const TRANSCRIPT_EVERY_MS = 30_000;
+
 /** Claude Code's built-in command that compacts the conversation. */
 const COMPACT_COMMAND = "/compact";
 
@@ -53,6 +62,8 @@ export interface ClaudeSessionConfig {
   executable: ResolvedCommand;
   /** Called with the CLI's model list once a session is initialized. */
   onModels?: (models: Awaited<ReturnType<Query["supportedModels"]>>) => void;
+  /** Where the processes it starts are followed (`ProviderAdapter.openSession`). */
+  processes?: AgentProcesses;
   /** The SDK's `query()`, loaded by the adapter (installed on demand in the published build). */
   query: ClaudeSdkModule["query"];
   /** The SDK's transcript reader for subagents, for their final token counts (§7.3). */
@@ -98,6 +109,8 @@ export class ClaudeSession implements ProviderSession {
   private planExitToolUseId: string | undefined;
   /** Uuids of messages steered into the running turn, so a Stop can tell which it cancelled. */
   private readonly steered = new Set<string>();
+  /** When each working subagent's transcript was last read (or its first response came). */
+  private readonly transcriptReads = new Map<string, number>();
   /** The subscription's usage windows, read when a query starts and after each turn. */
   private readonly planUsage = new PlanUsageReader();
   /** The session's MCP servers as a private file for `--mcp-config`, removed on close. */
@@ -117,8 +130,9 @@ export class ClaudeSession implements ProviderSession {
       sessionId: opts.sessionId,
       cwd: opts.cwd,
       emit,
-      onSubagentFinished: (toolUseId, agentId) => {
-        void this.correctSubagentUsage(toolUseId, agentId);
+      onSubagentUsage: (toolUseId, agentId, ended) => {
+        if (this.transcriptDue(toolUseId, ended))
+          void this.correctSubagentUsage(toolUseId, agentId);
       },
     });
     this.broker = new ApprovalBroker(emit);
@@ -149,10 +163,23 @@ export class ClaudeSession implements ProviderSession {
     return this.mapper.resumeToken ?? this.opts.resumeToken;
   }
 
+  /** Read a subagent's transcript when it ended, and now and then while it works. */
+  private transcriptDue(toolUseId: string, ended: boolean): boolean {
+    if (ended) {
+      this.transcriptReads.delete(toolUseId);
+      return true;
+    }
+    const now = Date.now();
+    const last = this.transcriptReads.get(toolUseId);
+    if (last !== undefined && now - last < TRANSCRIPT_EVERY_MS) return false;
+    this.transcriptReads.set(toolUseId, now);
+    return last !== undefined;
+  }
+
   /**
-   * A subagent's streamed messages don't carry their calls' final output counts; its
-   * transcript does. Read it once the run finished and let the card take the final figures.
-   * If it can't be read (another config folder, not written yet), the streamed ones stay.
+   * A subagent's streamed messages don't carry their calls' final output counts; its transcript
+   * does. Read it and let the turn's usage and the subagent's card take the final figures. If it
+   * can't be read (another config folder, not written yet), the streamed ones stay.
    */
   private async correctSubagentUsage(toolUseId: string, agentId: string): Promise<void> {
     const read = this.config.getSubagentMessages;
@@ -388,9 +415,17 @@ export class ClaudeSession implements ProviderSession {
           abortController: abort,
           resume: this.resumeToken(),
           mcpConfigFile: this.mcpConfig.file(),
-          stderr: (data) => {
-            this.stderrTail = (this.stderrTail + data).slice(-4000);
-          },
+          spawn: (options) =>
+            spawnClaude(options, {
+              started: (child) => {
+                // What an earlier process wrote before it ended is that one's.
+                this.stderrTail = "";
+                this.config.processes?.watch(child);
+              },
+              stderr: (data) => {
+                this.stderrTail = (this.stderrTail + data).slice(-4000);
+              },
+            }),
         }),
       });
     } catch (error) {
@@ -400,6 +435,7 @@ export class ClaudeSession implements ProviderSession {
     this.q = q;
     this.prompts = prompts;
     this.abort = abort;
+    this.mapper.usage.queryStarted(this.resumeToken() !== undefined);
     void this.pump(q);
     // The composer's `/` menu lists what Claude Code would run (built-in commands included).
     q.supportedCommands().then(
@@ -409,17 +445,21 @@ export class ClaudeSession implements ProviderSession {
     if (this.config.onModels) {
       q.supportedModels().then(this.config.onModels, () => {});
     }
-    this.reportPlanUsage(q);
+    this.reportPlanUsage(q, false);
     return prompts;
   }
 
   /**
    * Report the subscription's usage windows (with percentages) for the Usage page: once when
-   * the query starts and after each turn, since `rate_limit_event`s rarely carry a figure.
+   * the query starts and after each turn, since `rate_limit_event`s rarely carry a figure. The
+   * same answer says where a resumed conversation's running totals stand, which keeps earlier
+   * turns out of the first turn's usage (`loaded`: the conversation had been loaded when asked).
    */
-  private reportPlanUsage(q: Query): void {
-    void this.planUsage.read(q).then((usage) => {
-      if (usage && !this.closed) {
+  private reportPlanUsage(q: Query, loaded = true): void {
+    void this.planUsage.read(q).then(({ usage, totals }) => {
+      if (this.closed) return;
+      if (totals && this.q === q) this.mapper.usage.noteTotals(totals, loaded);
+      if (usage) {
         this.events.push({ type: "usage.updated", threadId: this.mapper.rootThreadId, usage });
       }
     });
@@ -434,10 +474,12 @@ export class ClaudeSession implements ProviderSession {
         const type = str(message, "type");
         if (type === "rate_limit_event") this.planUsage.noteEvent(message);
         if (type === "result") this.reportPlanUsage(q);
+        const init = type === "system" && str(message, "subtype") === "init";
+        // The first turn of a resumed conversation begins (it is loaded now), or it was cleared.
+        if ((init || type === "conversation_reset") && this.mapper.usage.needsTotals)
+          this.reportPlanUsage(q);
         // Init lists the servers without errors, often while some still connect.
-        if (type === "result" || (type === "system" && str(message, "subtype") === "init")) {
-          this.mcpStatus.refresh();
-        }
+        if (type === "result" || init) this.mcpStatus.refresh();
       }
     } catch (error) {
       failure = error;
@@ -449,8 +491,11 @@ export class ClaudeSession implements ProviderSession {
     if (this.closed) return;
     this.broker.cancelAll();
     if (this.mapper.turnId) {
+      const said = redactSecrets(this.stderrTail.slice(-2048)).trim();
       const message =
-        failure instanceof Error ? failure.message : "Claude Code exited unexpectedly";
+        failure instanceof Error
+          ? `${failure.message}${said ? `. stderr: ${said}` : ""}`
+          : "Claude Code exited unexpectedly";
       this.mapper.endTurn({
         type: "failed",
         error: {

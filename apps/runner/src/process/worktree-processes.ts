@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { endsWithCommand } from "./belongs";
+import { endThenList, type Started } from "./end";
 import {
   endableForRemoval,
   type ProcessRow,
@@ -10,7 +12,6 @@ import {
   withDescendants,
 } from "./inside";
 import { processTable } from "./table";
-import { killTree } from "./tree";
 
 export interface EndProcessesOptions {
   /** The CodeDen home: its `server.json` names the server process, which is never ended. */
@@ -31,48 +32,20 @@ export interface EndProcessesOptions {
    * a worktree recreated at the same path is touched, even when an old launcher started it.
    */
   startedBefore?: number;
-  /** Also allowed: processes seen as the runner's descendants earlier (`runnerDescendants`). */
-  seen?: ReadonlySet<number>;
-  /**
-   * Processes known to run in the folder whatever their paths say, given the table just read:
-   * on Windows, what a session's stop cut off from the runner's tree (`cutOffByStop`). They are
-   * allowed like the runner's descendants; the other rules still apply to them.
-   */
-  inside?: (rows: readonly ProcessRow[]) => ReadonlySet<number>;
-  /** Processes never ended, with everything they started (the user's terminals). */
-  spare?: readonly number[];
   log?: (message: string) => void;
-  /** Reads the process table (tests). */
-  table?: () => Promise<ProcessRow[]>;
-  /** Ends a process tree (tests). */
-  kill?: (pid: number) => Promise<void>;
 }
 
 /** When this runner process started (ms since the epoch). */
 const RUNNER_STARTED_AT = Date.now() - process.uptime() * 1000;
 
 /** The server's pid from `<home>/server.json`, when it is there. */
-function serverPid(home: string): number | undefined {
+export function serverPid(home: string): number | undefined {
   try {
     const lock = JSON.parse(readFileSync(join(home, "server.json"), "utf8")) as { pid?: unknown };
     return typeof lock.pid === "number" ? lock.pid : undefined;
   } catch {
     return undefined;
   }
-}
-
-/**
- * The runner's descendants right now, by pid. Taken before a session stops, so what its agent
- * started still counts as the agent's once the agent has exited (where a process that lost its
- * parent is adopted by another, as on Linux and macOS).
- */
-export async function runnerDescendants(
-  table: () => Promise<ProcessRow[]> = processTable,
-): Promise<Set<number>> {
-  const rows = await table().catch(() => [] as ProcessRow[]);
-  const all = withDescendants([process.pid], rows);
-  all.delete(process.pid);
-  return all;
 }
 
 /**
@@ -90,14 +63,13 @@ function describe(row: ProcessRow): string {
  * holding a file (or its working directory) in a folder keeps the folder from being moved.
  *
  * A process counts when its executable or its working directory (Linux, macOS) is inside `dir`,
- * or its command line names something inside it, matched as whole paths, or it is known to run
- * there (`inside`: on Windows, what the session's stop cut off from the runner's tree); and it
- * was started by CodeDen's agents or terminals (`startedByAgents`), or, when `removing` on
- * Windows, by anyone but a person in an editor, terminal or file manager (`endableForRemoval`).
+ * or its command line names something inside it, matched as whole paths; and it was started by
+ * CodeDen's agents or terminals (`startedByAgents`), or, when `removing` on Windows, by anyone but a person in an editor, terminal or file manager (`endableForRemoval`).
  * CodeDen itself is never ended: not the runner, not the server, and not their ancestors (the
- * CLI, the desktop app). Each is ended with its whole tree, so nothing with one of those, or a
- * person's app, running under it is chosen (`processesToEnd`). `dir` may name several folders
- * (one moved away, by both its paths). Returns the pids it ended; never throws.
+ * CLI, the desktop app). Each is ended with what it started, so nothing with one of those, or a
+ * person's app, running under it is chosen (`processesToEnd`); a database under it stays
+ * (`endsWithCommand`). `dir` may name several folders (one moved away, by both its paths). Returns
+ * the pids it chose; never throws.
  */
 export async function endProcessesInside(
   dir: string | readonly string[],
@@ -106,7 +78,7 @@ export async function endProcessesInside(
   const dirs = typeof dir === "string" ? [dir] : dir;
   let rows: ProcessRow[];
   try {
-    rows = await (opts.table ?? processTable)();
+    rows = await endThenList([]);
   } catch (error) {
     opts.log?.(`could not list processes in ${dirs.join(", ")}: ${(error as Error).message}`);
     return [];
@@ -114,7 +86,7 @@ export async function endProcessesInside(
   const server = serverPid(opts.home);
   const windows = process.platform === "win32";
   const protect = [process.pid, ...(server !== undefined ? [server] : [])];
-  const spare = new Set(opts.spare ? withDescendants(opts.spare, rows) : []);
+  const spare = new Set<number>();
   // A folder moved away at `startedBefore`: what started since, or at an unknown time, is kept
   // like a spared terminal, so neither it nor a process it runs under (whose tree kill would
   // end it) is chosen.
@@ -124,20 +96,22 @@ export async function endProcessesInside(
   }
   // Only Windows refuses to move a folder something runs in (see `removing`).
   const removing = opts.removing === true && windows;
-  const inside = opts.inside?.(rows) ?? new Set<number>();
-  const victims = new Set<number>();
+  const chosen = new Set<number>();
+  const ends: Started[] = [];
   for (const folder of dirs) {
     const allowed = removing
       ? endableForRemoval({ rows, runnerPid: process.pid, protect, dir: folder, windows })
       : startedByAgents(rows, process.pid, RUNNER_STARTED_AT, windows);
-    for (const pid of [...(opts.seen ?? []), ...inside]) allowed.add(pid);
-    const chosen = processesToEnd({ dir: folder, rows, windows, protect, allowed, spare, inside });
-    for (const pid of chosen) victims.add(pid);
+    const inside = processesToEnd({ dir: folder, rows, windows, protect, allowed, spare });
+    for (const pid of inside) chosen.add(pid);
+    const stays = rows.filter((r) => !endsWithCommand(r, { dir: folder, windows }));
+    const under = withDescendants(inside, rows, new Set(stays.map((r) => r.pid)));
+    for (const { pid, startedAt } of rows)
+      if (under.has(pid) && startedAt !== null) ends.push({ pid, startedAt });
   }
-  if (victims.size === 0) return [];
-  const ended = [...victims];
-  const kill = opts.kill ?? ((pid: number) => killTree(pid, 500));
-  await Promise.all(ended.map((pid) => kill(pid).catch(() => undefined)));
+  if (chosen.size === 0) return [];
+  const ended = [...chosen];
+  await endThenList(ends).catch(() => undefined);
   const names = ended.map((pid) => {
     const row = rows.find((r) => r.pid === pid);
     return row ? describe(row) : `? (${pid})`;

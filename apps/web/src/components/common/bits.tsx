@@ -4,19 +4,55 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { providerHue, providerLogo } from "./provider-logos";
 
-/** Small uppercase section label used in sidebars and panels. */
+/** Names a small group in a sidebar or panel. */
 export function SectionLabel({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div
-      className={cn(
-        "text-2xs font-medium tracking-[0.08em] text-muted-foreground/80 uppercase",
-        className,
+    <div className={cn("text-xs font-medium text-muted-foreground", className)}>{children}</div>
+  );
+}
+
+/** Heads a section of a page: its name, how many things are in it and what you can do with them. */
+export function SectionHeading({
+  children,
+  count,
+  attention,
+  action,
+  className,
+}: {
+  children: ReactNode;
+  count?: number;
+  /** The count is things that wait on you. */
+  attention?: boolean;
+  action?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("mb-1 flex min-h-8 items-center gap-2", className)}>
+      <h2 className="shrink-0 text-sm font-semibold">{children}</h2>
+      {count !== undefined && count > 0 && (
+        <span
+          className={cn(
+            "text-sm tabular-nums",
+            attention ? "text-status-waiting" : "text-muted-foreground",
+          )}
+        >
+          {count}
+        </span>
       )}
-    >
-      {children}
+      {action && (
+        <div className="ml-auto flex min-w-0 items-center gap-1 text-[13px]">{action}</div>
+      )}
     </div>
   );
 }
+
+/**
+ * Rows of a flat list. The hairlines keep to the column, so text lines up with the heading above;
+ * the highlight under the pointer reaches a little past it.
+ */
+export const rowList = "divide-y divide-border/70 border-t border-border/70";
+export const listRow =
+  "relative -mx-2 flex min-h-13 min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-[13.5px] transition-colors outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 
 /** Centered empty state with an icon tile. */
 export function EmptyState({

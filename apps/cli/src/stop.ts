@@ -36,9 +36,15 @@ export async function stop(home: string): Promise<number> {
     );
   }
   if (runner) {
-    // The server asks the runner to exit; otherwise ask it directly, then kill its process tree.
-    if (!(await waitForExit(runner.pid, 5_000))) await stopRunner(paths.runnerLock);
-    console.log(`Stopped runner (pid ${runner.pid}).`);
+    // The server asks the runner to exit; otherwise ask it directly, then end it. Its agents are
+    // stopped first, which takes a moment.
+    if (!(await waitForExit(runner.pid, 5_000)))
+      await stopRunner(paths.runnerLock, { lock: runner });
+    console.log(
+      isProcessAlive(runner.pid)
+        ? `Runner (pid ${runner.pid}) did not exit.`
+        : `Stopped runner (pid ${runner.pid}).`,
+    );
   }
   // A server stopped while it was replacing its runner (an upgrade drain, a reconnect) may
   // have spawned a new one that it never connected to: that one is detached and would

@@ -19,8 +19,10 @@ import { BUILDER_FAILED_REASON } from "./turn-race";
  * The per-item spend cap (`FactoryLimits.itemBudget`, §10.1). The daily budget only stops new
  * work, and work in flight moves on even while the loop is paused, so this is what keeps one
  * item from spending the day's budget by itself. Spend counts every session of the item since
- * it was last retried (`FactoryItem.itemBudgetSince`), from the usage ledger. It is checked as
- * the loop ticks, so an item can go over by what its sessions spend between two ticks.
+ * it was last retried (`FactoryItem.itemBudgetSince`), from the usage ledger, which counts a
+ * running turn as its model responses finish (§12.6). It is checked as the loop ticks, so an
+ * item can go over by what its sessions spend between two ticks, and by a whole turn on an agent
+ * that reports its tokens only when the turn ends (ACP).
  *
  * The cap stops agent turns, not the steps that cost nothing. Verification also holds work no
  * agent touches any more (an approved PR waiting on CI, queued to merge, brought up to date by

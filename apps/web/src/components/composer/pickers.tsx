@@ -66,8 +66,8 @@ export function PlanToggle({
           onClick={() => onChange(!value)}
         >
           <ClipboardList className="size-3.5" />
-          {/* The word shows while it's on, so a planning session says so at a glance. */}
-          {value && "Plan"}
+          {/* Named like its neighbours; a phone has room for the word only while it's on. */}
+          <span className={cn(!value && "max-sm:hidden")}>Plan</span>
         </Button>
       </TooltipTrigger>
       <TooltipContent className="max-w-64">

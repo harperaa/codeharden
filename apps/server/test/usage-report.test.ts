@@ -1,7 +1,13 @@
 import type { GitHubPrRef, UsageQuery } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import type { PricedRow } from "../src/services/usage/aggregate";
-import { buildReport, type ReportNames, toCsv } from "../src/services/usage/report";
+import * as report from "../src/services/usage/report";
+import { atOnce } from "../src/services/usage/slices";
+
+type ReportNames = report.ReportNames;
+const buildReport = (...args: Parameters<typeof report.buildReport>) =>
+  atOnce(report.buildReport(...args));
+const toCsv = (...args: Parameters<typeof report.toCsv>) => atOnce(report.toCsv(...args)).join("");
 
 let turn = 0;
 function row(over: Partial<PricedRow>): PricedRow {
@@ -23,6 +29,7 @@ function row(over: Partial<PricedRow>): PricedRow {
     reportedCostUsd: null,
     costUsd: 1,
     costSource: "estimated",
+    unpriced: false,
     ts: "2026-12-10T12:00:00.000Z",
     day: "2026-12-10",
     ...over,

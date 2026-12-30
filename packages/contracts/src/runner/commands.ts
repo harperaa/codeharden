@@ -257,8 +257,14 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     requestId: Id,
     response: RuntimeResponse,
   }),
-  /** Close the provider session (resumable later via its resume token). */
-  z.object({ name: z.literal("session.stop"), sessionId: Id }),
+  /**
+   * Close the provider session (resumable later via its resume token). Answered once its agent is
+   * gone; `still_running` when it isn't, and asking again tries again. `force` ends the agent's
+   * process without waiting for the provider to close it. What ends with the agent is the same
+   * either way (docs/DESIGN.md §9, *Stopping an agent*); the transcript says when something of it
+   * may still run. A session that is still being opened is closed as soon as it is.
+   */
+  z.object({ name: z.literal("session.stop"), sessionId: Id, force: z.boolean().optional() }),
   /**
    * Change model/effort for the next turn, and/or the autonomy level (§11.2): from the next
    * tool call when the provider reports `liveAutonomy`, otherwise from the next turn. `planMode`

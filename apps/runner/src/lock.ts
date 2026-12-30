@@ -1,8 +1,10 @@
 import { readFileSync, rmSync } from "node:fs";
 import { RunnerLock } from "@codeden/contracts";
+import { readAgentRecords } from "./agent-records";
+import { endThenList, type Round } from "./process/end";
+import { endRunner } from "./process/end-runner";
 import type { ProcessRow } from "./process/inside";
-import { processTable } from "./process/table";
-import { isAlive, killTreeAndOrphans, type TreeOps, waitForExit } from "./process/tree";
+import { isAlive, waitForExit } from "./process/tree";
 
 /** Lock files owned by runners in this process (several embedded runners in tests). */
 const activeLocks = new Set<string>();
@@ -63,23 +65,23 @@ export interface SingleInstanceOptions {
   log?: (message: string) => void;
   /** Tests: whether the lock's runner answers (default: its `/health`, 10 s). */
   probe?: (lock: RunnerLock) => Promise<boolean>;
-  /** Tests: the process table (default: the system's). */
-  table?: () => Promise<ProcessRow[]>;
-  /** Tests: how processes are checked and ended (default: the system's). */
-  ops?: TreeOps;
+  /** Tests: how processes are listed, ended and checked (default: the system's). */
+  round?: Round;
+  isAlive?: (pid: number) => boolean;
 }
 
 /**
  * Throw when another live runner owns this home; claim the lock for this process. A runner that
- * holds the lock but doesn't answer (hung or stuck busy, #588) is stopped with its process tree
- * first, so two runners never host the same sessions and worktrees.
+ * holds the lock but doesn't answer (hung or stuck busy, #588) is stopped with its agents first
+ * (`endRunner`), so two runners never host the same sessions and worktrees.
  */
 export async function assertSingleInstance(
   lockFile: string,
   opts: SingleInstanceOptions,
 ): Promise<void> {
   if (activeLocks.has(lockFile)) throw new Error("Another runner is already running for this home");
-  const alive = opts.ops?.isAlive ?? isAlive;
+  const { round = endThenList } = opts;
+  const alive = opts.isAlive ?? isAlive;
   const lock = readLock(lockFile);
   if (lock && lock.pid !== process.pid && alive(lock.pid)) {
     // Longer than the server's probe: a runner that is only slow keeps its sessions.
@@ -87,17 +89,11 @@ export async function assertSingleInstance(
     if (answers) {
       throw new Error(`Another runner (pid ${lock.pid}) is already running for this home`);
     }
-    const rows = await (opts.table ?? processTable)().catch(() => [] as ProcessRow[]);
+    const rows = await round([]).catch(() => [] as ProcessRow[]);
     const row = rows.find((r) => r.pid === lock.pid);
-    if (row && row.startedAt !== null && isLockOwner(row, lock, opts.home)) {
+    if (row && isLockOwner(row, lock, opts.home)) {
       opts.log?.(`runner pid ${lock.pid} holds the lock but does not answer; stopping it`);
-      // Its own start time tells its processes from those an earlier owner of the pid started
-      // (Windows keeps a dead parent's pid on its children, and reuses pids; #615).
-      await killTreeAndOrphans(
-        lock.pid,
-        { startedAt: row.startedAt },
-        { graceMs: 5_000, ops: opts.ops },
-      );
+      await endRunner(row, readAgentRecords(opts.home), round);
       await waitForExit(lock.pid, 5_000, alive);
     }
   }

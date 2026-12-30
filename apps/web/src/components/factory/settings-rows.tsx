@@ -126,7 +126,7 @@ export function AdvancedToggle({
     >
       <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
       Advanced settings
-      <span className="font-normal text-muted-foreground/70">{open ? "" : `· ${summary}`}</span>
+      <span className="font-normal text-muted-foreground">{open ? "" : `· ${summary}`}</span>
     </button>
   );
 }

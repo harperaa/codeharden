@@ -185,7 +185,7 @@ describe("transcript export: header", () => {
       "≈ $1.23 API-equivalent (estimated from list prices) · 48k tokens · 2 turns",
     );
     expect(costFact(usage({ unpricedTurns: 1 }))).toBe(
-      "$1.23 · 1 not priced · 48k tokens · 2 turns",
+      "$1.23 · 1 not fully priced · 48k tokens · 2 turns",
     );
     expect(costFact(usage({ unpricedTurns: 2, costUsd: 0 }))).toMatch(/^Not priced \(/);
     expect(costFact(usage({ turns: 0 }))).toBe("no usage recorded yet");

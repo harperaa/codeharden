@@ -13,7 +13,8 @@
 //   { "request": "<method>", "params" }   an agent request, waiting for the client's answer
 //                                         (`params.sessionId` sends it from a child session)
 //   { "notify": "<method>", "params" }    an agent notification
-//   { "hang": true }                      wait for session/cancel (the prompt then ends cancelled)
+//   { "hang": true, "usage"?: {} }        wait for session/cancel (the prompt then ends cancelled,
+//                                         with these token counts)
 //   { "stopReason": "...", "usage": {} }  how the prompt ends (default end_turn)
 // FAKE_ACP_LOAD=fail makes session/load fail; otherwise it replays a short history first,
 // a subagent's child session included.
@@ -103,15 +104,20 @@ async function prompt(msg) {
     };
   });
   let end = { stopReason: "end_turn" };
+  let cancelUsage;
   for (const step of script) {
     if (cancelled) break;
     if (step.update) update(step.update, step.session);
     else if (step.notify) send({ method: step.notify, params: { sessionId: session, ...step.params } });
     else if (step.request) await ask(step.request, step.params ?? {});
-    else if (step.hang) await hang;
+    else if (step.hang) {
+      cancelUsage = step.usage;
+      await hang;
+    }
     else if (step.stopReason) end = { stopReason: step.stopReason, ...(step.usage ? { usage: step.usage } : {}) };
   }
-  send({ id: msg.id, result: cancelled ? { stopReason: "cancelled" } : end });
+  const cut = { stopReason: "cancelled", ...(cancelUsage ? { usage: cancelUsage } : {}) };
+  send({ id: msg.id, result: cancelled ? cut : end });
 }
 
 createInterface({ input: process.stdin }).on("line", (line) => {

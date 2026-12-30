@@ -1,46 +1,29 @@
-import type { BrowserAgentAction } from "@codeden/contracts";
-import { useQuery } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Bot,
-  Code2,
-  Monitor,
-  MoreHorizontal,
-  Plus,
-  RotateCw,
-  Server,
-  X,
-} from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { type BrowserAgentAction, completeBrowserUrl } from "@codeden/contracts";
+import { ArrowLeft, ArrowRight, Bot, Camera, Plus, RotateCw, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { IconAction } from "@/components/common/icon-action";
 import { useClient } from "@/lib/api";
 import { ACTION_LABEL } from "@/lib/browser-action";
-import { VIEWPORTS } from "@/lib/browser-input";
-import { platform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { BrowserMenu } from "./browser-menu";
+import { DevServerMenu } from "./dev-servers";
 import type { ViewportMode } from "./use-panel-viewport";
 import type { SessionBrowser } from "./use-session-browser";
+import {
+  isBlankTab,
+  shortAddress,
+  useSendScreenshot,
+  useShownLoading,
+  useToolbarRoom,
+} from "./use-toolbar";
 
-/** Ports probed for dev servers besides the runner's own child processes. */
-export const PROBE_PORTS = [3000, 3001, 4173, 4321, 5173, 5174, 8000, 8080];
-
-const iconBtn = "text-muted-foreground";
+/** Toolbar buttons are 40px on touch screens. */
+const touch = "touch:size-10";
 
 /**
- * Back / forward / reload, the address bar, the "Agent is acting" chip, and the viewport and
- * dev-server menus. With a native view (`native`) the page has the panel's size and the menu
- * offers DevTools instead of device sizes.
+ * Back, forward, reload (stop while the page loads) and the address bar, then a screenshot for the
+ * chat, a new tab and the menu. The line under it moves while the page loads. In a narrow panel
+ * and on touch screens the address bar keeps the room, and the optional buttons are in the menu.
  */
 export function BrowserToolbar({
   sessionId,
@@ -56,247 +39,190 @@ export function BrowserToolbar({
   onViewportMode: (mode: ViewportMode) => void;
 }) {
   const client = useClient();
+  const form = useRef<HTMLFormElement>(null);
+  const room = useToolbarRoom(form);
+  const compact = room === "compact";
   const tab = browser.activeTab;
-  const [url, setUrl] = useState(tab?.url ?? "");
-  const editing = useRef(false);
+  const loading = useShownLoading(tab?.loading ?? false);
+  const screenshot = useSendScreenshot(sessionId, browser, native);
 
-  useEffect(() => {
-    if (!editing.current) setUrl(tab?.url ?? "");
-  }, [tab?.url]);
-
-  const history = (action: "back" | "forward" | "reload") =>
+  const history = (action: "back" | "forward" | "reload" | "stop") =>
     void browser.run("Navigation failed", () =>
       client.browser.history(sessionId, action, tab?.tabId),
     );
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    editing.current = false;
-    const target = url.trim();
-    if (!target) return;
-    void browser.run("Navigation failed", () =>
-      client.browser.navigate(sessionId, target, tab?.tabId),
-    );
-  };
-  const setSize = (id: string) => {
-    if (id === "fit" || VIEWPORTS.some((v) => v.id === id)) onViewportMode(id as ViewportMode);
-  };
-  const applied = browser.viewport;
+  const newTab = () =>
+    void browser.run("Couldn't open a tab", () => client.browser.newTab(sessionId));
 
   return (
     <form
-      onSubmit={submit}
-      className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border px-2"
+      ref={form}
+      onSubmit={(e) => e.preventDefault()}
+      className="relative flex h-10 shrink-0 items-center gap-0.5 border-b border-border px-2 touch:h-12"
     >
-      <Button
+      <IconAction
         type="button"
-        variant="ghost"
-        size="icon-xs"
-        className={iconBtn}
+        label="Back"
+        className={touch}
+        disabled={tab?.canGoBack === false}
         onClick={() => history("back")}
-        aria-label="Back"
       >
         <ArrowLeft />
-      </Button>
-      <Button
+      </IconAction>
+      {/* Without room to spare it shows only when there is a page to go forward to. */}
+      {!(compact && tab?.canGoForward === false) && (
+        <IconAction
+          type="button"
+          label="Forward"
+          className={touch}
+          disabled={tab?.canGoForward === false}
+          onClick={() => history("forward")}
+        >
+          <ArrowRight />
+        </IconAction>
+      )}
+      <IconAction
         type="button"
-        variant="ghost"
-        size="icon-xs"
-        className={iconBtn}
-        onClick={() => history("forward")}
-        aria-label="Forward"
+        label={loading ? "Stop loading" : "Reload"}
+        className={touch}
+        onClick={() => history(loading ? "stop" : "reload")}
       >
-        <ArrowRight />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        className={iconBtn}
-        onClick={() => history("reload")}
-        aria-label="Reload"
-      >
-        <RotateCw />
-      </Button>
-      <input
-        value={url}
-        onFocus={(e) => {
-          editing.current = true;
-          e.currentTarget.select();
-        }}
-        onBlur={() => (editing.current = false)}
-        onChange={(e) => setUrl(e.target.value)}
-        aria-label="Address"
-        placeholder="Enter a URL or localhost:5173"
-        className="mx-1 h-7 min-w-0 flex-1 rounded-md border border-border bg-background/60 px-2 font-mono text-2xs outline-none focus:border-ring"
-      />
-      {browser.agentActing && <AgentActingChip action={browser.agentAction} />}
-      <DevServerMenu sessionId={sessionId} browser={browser} />
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
+        {loading ? <X /> : <RotateCw />}
+      </IconAction>
+      <AddressBar key={tab?.tabId} sessionId={sessionId} browser={browser} devServers={!compact} />
+      {browser.agentActing && (
+        <AgentActingChip action={browser.agentAction} words={room === "roomy"} />
+      )}
+      {!compact && (
+        <>
+          <IconAction
             type="button"
-            variant="ghost"
-            size="icon-xs"
-            className={iconBtn}
-            aria-label="Browser options"
+            label="Add screenshot to message"
+            disabled={screenshot.sending}
+            onClick={() => void screenshot.send()}
           >
-            <MoreHorizontal />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-52">
-          {native ? (
-            <DropdownMenuItem
-              className="text-xs"
-              onSelect={() => platform.nativeBrowser?.inspect(sessionId)}
-            >
-              <Code2 /> Inspect
-            </DropdownMenuItem>
-          ) : (
-            <ViewportItems
-              mode={viewportMode}
-              onMode={setSize}
-              applied={applied?.mine ? applied : null}
-            />
+            <Camera />
+          </IconAction>
+          {/* With more tabs open, the tab strip has it. */}
+          {browser.tabs.length < 2 && (
+            <IconAction type="button" label="New tab" onClick={newTab}>
+              <Plus />
+            </IconAction>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="text-xs"
-            onSelect={() =>
-              void browser.run("Couldn't open a tab", () => client.browser.newTab(sessionId))
-            }
-          >
-            <Plus /> New tab
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            className="text-xs"
-            variant="destructive"
-            onSelect={() => void browser.closeBrowser()}
-          >
-            <X /> Close browser
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </>
+      )}
+      <BrowserMenu
+        sessionId={sessionId}
+        browser={browser}
+        native={native}
+        compact={compact}
+        viewportMode={viewportMode}
+        onViewportMode={onViewportMode}
+        onNewTab={newTab}
+        onScreenshot={() => void screenshot.send()}
+        className={touch}
+      />
+      {loading && (
+        <span
+          role="progressbar"
+          aria-label="Loading the page"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 animate-pulse bg-muted-foreground/60 motion-reduce:animate-none"
+        />
+      )}
     </form>
   );
 }
 
-/** Fit to panel, or a fixed device size (screencast only: a native view has the panel's size). */
-function ViewportItems({
-  mode,
-  onMode,
-  applied,
+/** The page's address, to read or replace. Enter opens it, Escape puts the page's own back. */
+function AddressBar({
+  sessionId,
+  browser,
+  devServers,
 }: {
-  mode: ViewportMode;
-  onMode: (id: string) => void;
-  /** The applied size when the page follows this panel. */
-  applied: { width: number; height: number } | null;
+  sessionId: string;
+  browser: SessionBrowser;
+  devServers: boolean;
 }) {
+  const client = useClient();
+  const tab = browser.activeTab;
+  // A new tab is empty, not "about:blank".
+  const current = !tab || isBlankTab(tab) ? "" : tab.url;
+  /** What is being typed; null at rest, when the page's own address shows. */
+  const [draft, setDraft] = useState<string | null>(null);
+  /** The address on its way, shown until the tab is somewhere else: there, or redirected. */
+  const [opening, setOpening] = useState<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new address ends it.
+  useEffect(() => setOpening(null), [current]);
+  const input = useRef<HTMLInputElement>(null);
+
+  // Focusing shows the whole address, all of it selected, ready to replace or copy.
+  const editing = draft !== null;
+  useEffect(() => {
+    if (editing) input.current?.select();
+  }, [editing]);
+
+  const open = () => {
+    const target = draft?.trim();
+    input.current?.blur();
+    if (!target) return;
+    // As it will be asked for: `bank.com` opens without encryption, and says so while it loads.
+    const address = completeBrowserUrl(target);
+    setOpening(address);
+    void browser
+      .run("Couldn't open the page", () => client.browser.navigate(sessionId, target, tab?.tabId))
+      .then(() => setOpening((now) => (now === address ? null : now)));
+  };
+
   return (
-    <>
-      <DropdownMenuLabel className="flex items-center gap-2 text-2xs">
-        <Monitor className="size-3.5" /> Viewport
-      </DropdownMenuLabel>
-      <DropdownMenuRadioGroup value={mode} onValueChange={onMode}>
-        <DropdownMenuRadioItem value="fit" className="text-xs">
-          Fit to panel
-          {mode === "fit" && applied && (
-            <span className="ml-auto font-mono text-3xs text-muted-foreground">
-              {applied.width}×{applied.height}
-            </span>
-          )}
-        </DropdownMenuRadioItem>
-        {VIEWPORTS.map((v) => (
-          <DropdownMenuRadioItem key={v.id} value={v.id} className="text-xs">
-            {v.label}
-            <span className="ml-auto font-mono text-3xs text-muted-foreground">
-              {v.width}×{v.height}
-            </span>
-          </DropdownMenuRadioItem>
-        ))}
-      </DropdownMenuRadioGroup>
-    </>
+    <div className="relative mx-1 min-w-0 flex-1">
+      <input
+        ref={input}
+        value={draft ?? shortAddress(opening ?? current)}
+        onFocus={() => setDraft(current)}
+        onBlur={() => setDraft(null)}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) open();
+          else if (e.key === "Escape") e.currentTarget.blur();
+        }}
+        title={editing ? undefined : current || undefined}
+        aria-label="Address"
+        inputMode="url"
+        enterKeyHint="go"
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        placeholder="Enter an address, like localhost:5173"
+        className={cn(
+          "h-7 w-full rounded-md border border-border bg-background/60 pl-2 font-mono text-2xs outline-none focus:border-ring touch:h-10 touch:font-sans",
+          devServers ? "pr-7" : "pr-2",
+        )}
+      />
+      {devServers && (
+        <DevServerMenu
+          sessionId={sessionId}
+          browser={browser}
+          className="absolute inset-y-0.5 right-0.5 size-6 [&_svg]:size-3.5"
+        />
+      )}
+    </div>
   );
 }
 
 /** Shown while an agent drives the browser; your own input still goes straight to the page. */
-function AgentActingChip({ action }: { action?: BrowserAgentAction }) {
+function AgentActingChip({ action, words }: { action?: BrowserAgentAction; words: boolean }) {
+  const doing = action ? ACTION_LABEL[action] : "Agent active";
   return (
     <span
       data-testid="browser-agent-acting"
       role="status"
-      title="An agent is using this browser. You can still click and type; both go to the page."
-      className="mr-1 flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-status-running/40 bg-status-running/10 px-2 text-3xs font-medium text-status-running"
+      title={`${doing}. An agent is using this browser. You can still click and type; both go to the page.`}
+      className={cn(
+        "mr-1 flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-status-running/40 bg-status-running/10 text-3xs font-medium text-status-running",
+        words ? "px-2" : "w-6 justify-center",
+      )}
     >
       <Bot className="size-3" />
-      <span className="max-[380px]:sr-only">{action ? ACTION_LABEL[action] : "Agent active"}</span>
+      <span className={words ? undefined : "sr-only"}>{doing}</span>
     </span>
-  );
-}
-
-/** Running dev servers, opened in a new tab (or the first tab when the browser is closed). */
-export function DevServerMenu({
-  sessionId,
-  browser,
-  variant = "icon",
-}: {
-  sessionId: string;
-  browser: SessionBrowser;
-  variant?: "icon" | "button";
-}) {
-  const client = useClient();
-  const [open, setOpen] = useState(false);
-  const servers = useQuery({
-    queryKey: ["dev-servers"],
-    queryFn: () => client.browser.devServers(PROBE_PORTS),
-    enabled: open,
-    staleTime: 5_000,
-  });
-  const launch = (port: number, url: string) => {
-    if (browser.open)
-      void browser.run("Couldn't open the dev server", () =>
-        client.browser.openDevServer(sessionId, port),
-      );
-    else void browser.openBrowser(url);
-  };
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        {variant === "icon" ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            className={iconBtn}
-            aria-label="Dev servers"
-          >
-            <Server />
-          </Button>
-        ) : (
-          <Button type="button" size="sm" variant="outline">
-            <Server /> Dev servers
-          </Button>
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuLabel className="text-2xs">Running dev servers</DropdownMenuLabel>
-        {servers.isLoading && (
-          <div className="px-2 py-1.5 text-2xs text-muted-foreground">Looking…</div>
-        )}
-        {servers.data?.servers.length === 0 && (
-          <div className="px-2 py-1.5 text-2xs text-muted-foreground">
-            None found. Start one in the terminal, then check again.
-          </div>
-        )}
-        {servers.data?.servers.map((s) => (
-          <DropdownMenuItem key={s.port} className="text-xs" onSelect={() => launch(s.port, s.url)}>
-            <span className={cn("size-1.5 rounded-full bg-status-done")} />
-            <span className="font-mono">{s.url.replace(/^https?:\/\//, "")}</span>
-            {s.pid !== null && (
-              <span className="ml-auto text-3xs text-muted-foreground">pid {s.pid}</span>
-            )}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }

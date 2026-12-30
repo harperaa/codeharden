@@ -63,6 +63,8 @@ npx codeharden doctor
 
 CodeDen also re-checks silently on every launch and warns when something changes, such as an expiring Claude login or a CLI version that's too old.
 
+**Who does what** comes next: an agent and a model for each job (orchestrator, project managers, coding agents, documentation writers, reviewers and scouts). CodeDen suggests one for all of them from what you have set up: the newest Opus in Claude Code, else the newest Astra in Codex, else the newest Neon in Antigravity CLI, each on high effort. One subscription is enough, so just press **Continue**, or change any job, or all at once. With none of the three, you pick from the agents and models you have. You find the same list later in **Settings → Providers → Defaults per role**, and a project can always choose its own.
+
 ## 4. Add a project
 
 Click **+** next to **Projects** in the sidebar and choose:
@@ -70,7 +72,7 @@ Click **+** next to **Projects** in the sidebar and choose:
 - **Local folder.** Browse your disk with the built-in folder picker. Any folder works; GitHub features switch on when it has a GitHub remote, including one added later (by you or an agent, see [GitHub](github.md#when-a-folder-gets-a-github-remote-later)). Use **New folder** in the CodeDen folder browser to create and select a child folder before adding the project.
 - **Clone from GitHub.** Paste a repository URL or `owner/repo` and CodeDen clones it.
 
-CodeDen then opens the new project's **New session** view, ready for your first task (the last step of first-run setup lands there too).
+CodeDen then opens the new project's **New session** view, ready for your first task. During first-run setup it first asks how you would like to work (next step).
 
 To take a project off the list again, open its menu in the sidebar (right-click the project, or the **⋯** button that shows on hover) and choose **Archive project**. Its automations and factory stop and the worktrees of its sessions are cleaned up; your folder isn't touched. A project can't be archived while one of its sessions is working or waiting to start (created, queued, starting, running or waiting): stop those first, or archive a session that hasn't started yet. The server refuses the archive until then. While it is archived its sessions are read-only: you can still open them and read their transcripts, but nothing sends them a message (the composer says the project is archived, and the server refuses messages from anyone, the PM, automations and the factory included). Adding the same folder again brings the project back, with its sessions.
 
@@ -96,9 +98,20 @@ Commit this file to tell CodeDen how to prepare a fresh worktree:
 
 Every key is optional. A key CodeDen doesn't know is ignored, and a value of the wrong type (such as `checks` as a string instead of a list) makes CodeDen ignore the whole file, setup and checks included. The New session view says so above the message box, for example "`.codeden/project.json`: check: unknown key, ignored; did you mean `checks`?", so a typo can't switch your checks off unnoticed. The project manager knows the format and passes it on when it asks an agent to write the file.
 
-## 5. Start your first session
+## 5. Choose your first view
 
-When you add a project, CodeDen opens a draft. Later, click **New session** in the sidebar and choose a project, or use the **+** beside its name.
+The last step of first-run setup shows two views of the same work, side by side, and asks which one opens first:
+
+- **The full app,** for when you like to steer: every session, diff and terminal within reach. **Start in the full app** opens your new project, ready for your first task.
+- **The Den,** for when you'd rather hand it over: you talk to one orchestrator, and factories do the work. **Start in the Den** opens it with a short example, and offers to build a small factory with you if you have none yet. See [The Den](den.md).
+
+Not sure? Choose **Decide later** and you start in the full app. You can switch at any time with **Den** at the top of the sidebar or **Alt+Shift+D**, and change which one opens first in **Settings → General → First view**.
+
+If you used CodeDen before the Den existed, nothing changes for you: the full app still opens first, and **Home** shows you the Den once.
+
+## 6. Start your first session
+
+When you add a project, CodeDen opens a draft. Later, describe a task on **Home**, or click **New session** in the sidebar: it opens in the project you were in, and you can switch the project above the message box. The **+** beside a project's name starts one there directly.
 
 Try a suggestion such as **Fix a test** to add a starting point to your draft. Edit the request, attach screenshots or files, then choose the provider, model, effort, permissions or **Plan** below the message box. CodeDen keeps the draft in this browser until you send it. Sending the first message starts the session.
 
@@ -110,28 +123,28 @@ What happens next:
 2. The agent works. Tool calls are grouped into collapsible blocks with live output; plans, todos and subagents get their own cards.
 3. **Risky actions ask.** With the default autonomy level the agent edits files and runs normal commands freely, but writes outside the worktree, force pushes, global installs and the like arrive as approval cards (in the chat and in the inbox).
 4. When the turn ends you'll see the summary, the cost, and **follow-up chips** with suggested next prompts.
-5. Open the right panel (**Ctrl/Cmd+\\**) to review the **Diff**, browse **Files**, use the **Terminal** or watch the **Browser**. Commit and push from the git bar. In a GitHub project, **Open PR** in the git bar (or in the **Issue / PR** tab) asks the agent to open a pull request: it commits what's left, pushes and writes the description, and the PR then shows in the Issue / PR tab.
+5. Open the right panel (**Ctrl/Cmd+\\**) to review the **Changes**, browse **Files**, use the **Terminal** or watch the **Browser**. Commit and push from the git bar. In a GitHub project, **Open PR** in the git bar (or in the **GitHub** tab) asks the agent to open a pull request: it commits what's left, pushes and writes the description, and the PR then shows in the Issue / PR tab.
 
 ![A finished turn in a sample project: the reply and its to-do list, follow-up chips above the message box, and the Diff panel with the changed files](images/readme/session.png)
 
-## 6. Talk to the orchestrator and your PM
+## 7. Talk to the orchestrator and your PM
 
-- **Orchestrator** (top of the sidebar): ask "What's going on across my projects?", "Create a project for ~/code/api", or "Ask the storefront PM to fix issue 12".
+- **Orchestrator** (in the sidebar): ask "What's going on across my projects?", "Create a project for ~/code/api", "Ask the storefront PM to fix issue 12", or "Set up a software factory for the storefront" (it [walks you through it](software-factory.md#set-one-up-with-the-orchestrator)).
 - **Project manager** (under each project): it can triage issues, start sessions for you, follow them and report back.
 
-Expand **Needs you**, **In progress**, **Completed** or **Coming up** above the Orchestrator chat to see pending decisions, live sessions, recent completions or scheduled runs. Select an item to open it.
+**Home** shows where everything stands: what needs you, which agents are working, the next scheduled run and how busy each project is. Select an item to open it.
 
 ![The orchestrator's start screen with sample projects: the Needs you, In progress, Completed and Coming up counts on top, suggested questions about all your projects, and the projects listed underneath](images/readme/orchestrator.png)
 
 See [Orchestration](orchestration.md).
 
-## 7. Tune the defaults
+## 8. Tune the defaults
 
 Open **Settings** (**Ctrl/Cmd+,**):
 
 | Section | What's there |
 |---|---|
-| General | Theme, display density, follow-up chips, the automations master switch, the global factory kill switch, updates, worktree cleanup |
+| General | Theme, display density, which view opens first and the Den's world, follow-up chips, the automations master switch, the global factory kill switch, updates, worktree cleanup |
 | Providers | Provider status and [CLI updates](troubleshooting.md#a-new-model-is-missing), default provider, model and effort for the orchestrator, PMs and agents, and [hiding older sessions from the Codex app](troubleshooting.md#codedens-sessions-show-up-in-the-codex-app) |
 | Autonomy | The default autonomy level for new sessions |
 | GitHub | Connection status |
@@ -151,6 +164,8 @@ A project can override these for its own new sessions: open the project and its 
 ## Next steps
 
 - [Workbench](workbench.md): diffs, checkpoints, terminal and browser.
+- [The Den](den.md): one conversation, with your factories around it.
+- [The software factory and the dark factory](software-factory.md): turn issues into reviewed pull requests.
 - [GitHub](github.md): issues, PRs and evidence.
 - [Automations](automations.md): put routine work on a schedule.
 - [Phones, tablets and network access](remote-access.md): open CodeDen from your phone.

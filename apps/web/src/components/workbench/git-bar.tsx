@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
 import { isNotGitRepo } from "@/lib/session-workspace";
 import { useLayoutStore } from "@/stores/layout";
+import { useUnsaved } from "@/stores/unsaved";
 import { useAskForPullRequest, usePullRequestOffer } from "./open-pr";
 import { PrRequestedButton, PushToastPrAction } from "./open-pr-controls";
 
@@ -42,7 +43,7 @@ export function GitBar({ sessionId, title }: { sessionId: string; title: string 
   const client = useClient();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [message, setMessage] = useState("");
+  const { value: message, set: setMessage, drop } = useUnsaved(`commit:${sessionId}`, "");
   const offer = usePullRequestOffer(sessionId);
   const askForPr = useAskForPullRequest(sessionId);
   const openTab = useLayoutStore((s) => s.openRightTab);
@@ -55,7 +56,7 @@ export function GitBar({ sessionId, title }: { sessionId: string; title: string 
     mutationFn: () => client.gitCommit(sessionId, { message: message.trim() }),
     onSuccess: (r) => {
       setOpen(false);
-      setMessage("");
+      drop();
       toast.success(r.commit ? `Committed ${r.commit.slice(0, 7)}` : "Nothing to commit");
       refresh();
     },

@@ -6,6 +6,130 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.15.0] - 2026-12-25
+
+### Added
+
+- **Choose who does what.** First-run setup now asks which agent and model does each job: orchestrator, project managers, coding agents, documentation writers, reviewers and scouts. It suggests one for all of them from what you have set up: the newest Opus in Claude Code, else the newest Astra in Codex, else the newest Neon in Antigravity CLI, on high effort. Take it, change every job at once, or change single ones. The same list is in **Settings → Providers → Defaults per role**, and a project can still choose its own.
+- **The tutorial and the factory setup say who works for you.** Both name the agent that builds and the one that reviews before you say yes. In the tutorial, **Choose the agents** changes them on the spot.
+- **Antigravity CLI's models are listed from the start.** CodeDen asks the CLI for them, so you can pick one before your first session.
+
+### Changed
+
+- **One subscription is enough for a factory.** With the reviewer on Automatic, the agent that built a change now also reviews it, in a fresh session. Before, CodeDen looked for a second provider first. If you have one, choose it for **Reviewers** in **Settings → Providers → Defaults per role**, or for one project in its factory settings.
+- **Automatic takes an agent that is ready.** Where nothing is chosen, new sessions start on the first provider that is installed and signed in, instead of the first one by name.
+
+### Fixed
+
+- **Lights out can be heard.** Its sound was so quiet that it got lost on ordinary speakers. The hall now has a deeper, moving air, and every sound in it is much louder.
+- **A review no longer gets stuck when the reviewing agent can't work.** If the agent you chose for reviews is at its usage limit, the agent that built the change reviews it in a fresh session, instead of any other agent that happens to be installed. An agent that keeps failing for another reason is tried twice, then skipped for that review. When nothing helps, the work stops and waits for your **Retry**, instead of starting reviewer after reviewer.
+- **An empty balance counts as a limit.** An agent whose account has no credit left is now recognised and passed over. A usage limit from Codex is also remembered until the time Codex gives.
+- **A failed review says why.** It names the agent and gives the reason in the provider's own words, instead of only "The reviewer session failed 4 times". The Den says that a piece of work is tried again, or which agent it waits for and until when.
+- **Reviewers and scouts run on their own model.** One left on its provider's default no longer takes the model and effort chosen for coding agents.
+
+## [0.14.1] - 2026-12-25
+
+### Changed
+
+- **The Den's first tour shows what it means.** Whatever it talks about lights up: the edges of the screen when it asks you to go there, then the switch that stops the factory, then the cog. It takes one thing at a time, and nothing else happens in the example meanwhile. At the end it offers to turn the sound on.
+- **The tutorial explains what is going on.** Each message says what just happened, what it means and what comes next. After your first change you get time to look at it in your app. Then you switch the project to a dark factory yourself, in the settings, and only after that the tutorial introduces the scout.
+- **In Exposure, work travels.** The star of each piece of work moves along its arc as the work is planned, built, reviewed and merged. It used to move with the time of day, which looked like standing still.
+- **One sound switch for the whole Den.** Turning it on counts for both worlds that can be heard, and in the other two the settings say that they are silent.
+- **Open full app** is now always in view, at the top of the Den's settings.
+
+### Fixed
+
+- **Long questions in the Den show their answers.** In Exposure and Strings, the buttons under a long question could be out of view on a phone or in a small window.
+- **Notices no longer cover the Den's controls** in the bottom corner.
+- **In the Den's example, typing what a button says presses it.** It used to become a new request.
+
+## [0.14.0] - 2026-12-24
+
+### Added
+
+- **The Den: one conversation, with your factories around it.** A full-screen view for when you'd rather hand work over than steer it. You talk to the orchestrator, and see what you asked for being built, checked and shipped around your words. Open it with **Den** at the top of the sidebar, or with **Alt+Shift+D**, which also takes you back.
+  - **Four worlds to choose from.** **Lights out** is a factory hall in the dark, lit only by its own work. **Exposure** is the day as one long photograph of the night sky. **The sentence** says everything that is happening in one line. **Strings** is an instrument your factories play. All four show the same facts, and look different for a software factory and a dark factory.
+  - **Everything that moves really happened.** An agent used a tool, a check passed, a change merged. When nothing happens, nothing moves.
+  - **What needs you comes to you.** Questions, approvals and pull requests to merge come into the conversation one at a time, and you answer them there, with a click or in your own words.
+  - **Stop in two steps.** Press the stop, or type "stop", then choose to finish the work in progress first or to stop right now. "Go" starts your factories again.
+  - **Almost nothing on screen.** The stop and one settings cog appear when you reach for them. The cog has the world, sound, and each factory's mode, budget and limits.
+- **Choose which view opens first.** First-run setup ends with one question: the full app or the Den, each shown live. Change it at any time in **Settings → General → First view**. If you already use CodeDen nothing changes, and **Home** shows you the Den once.
+- **The orchestrator sets a factory up with you.** Ask it for a software or dark factory, for a project you have or for a new app, and it walks you through it one question at a time: the vision, the first commit, signing in to GitHub, the repository and the daily budget. A project's manager can do the same for its project.
+  - **Nothing happens without you.** These steps run only in answer to your own message. A GitHub repository is created only after your yes to a card with its exact name, who can see it and what is pushed, and it's private unless you choose otherwise. Taking a project out of manual mode, turning a factory on, auto-merge, a bigger budget and protecting less in your vision wait for your yes to a card too.
+  - **Files that look like secrets stay on your computer.** A commit or push is refused while there are any, by their name or by the keys in them, also when a later commit deleted them. A project with files in Git LFS you commit and push yourself, and the setup goes on from there.
+- **The orchestrator and project managers know how factories work.** Ask them what a dark factory does, what it costs, what needs you or how to stop it.
+- **Build your first factory, with a real little app.** The Den offers it when you have no factory yet, and it's behind the cog after that. You get a to-do app on your computer and a private repository on your GitHub, ask for a change in your own words, and see it built, reviewed, merged and running. Then you turn the lights off and a scout finds something to improve by itself. Plan for 20 to 30 minutes; it depends on your agents. Nothing is made before you say yes. It starts nothing new after $5 or 10 million tokens in a day, and finishing what is under way can cost up to about $3 more. You can put it aside and carry on later, or start over.
+- **Agents read and drive the session browser in fewer, smaller steps.** `browser_find` looks for elements by text or role instead of reading the whole page, `browser_batch` runs several steps in one call (a form filled in and submitted) and stops at the first that fails, `browser_tabs` opens, switches and closes tabs and goes back, forward and reloads, and `browser_hover` opens hover menus. `browser_snapshot` can read one part of a page, and folds the biggest parts of a very big one instead of filling the agent's context. `browser_logs` can return only errors and failed requests.
+- **The browser panel's toolbar tells you more.** Back and Forward are dimmed when there is nowhere to go, Reload turns into Stop while a page loads, and the address bar leaves out `https://` (and `http://` on your own machine) until you click it. New buttons add a screenshot of the page to your message and open a new tab, and **Open in my browser** in the ⋯ menu opens the page in your own browser. In a narrow panel and on phones the address keeps the room, and the extra buttons are in the menu.
+
+### Changed
+
+- **A clearer, calmer CodeDen.** The app is redesigned so that it's plain where to go and what needs you.
+  - **Home** is new: describe a task and pick its project, then see what needs you, which agents are working and how busy each project is. The orchestrator's chat has its own place in the sidebar (**Alt+O**; Home is **Alt+H**).
+  - **The sidebar** has names instead of a row of icons. A project's name opens the project, and only its active sessions are listed under it.
+  - **Projects** have the same tabs on every page: Factory, Sessions, Project manager, Automations, GitHub, Instructions (memory files and vision) and Settings. The project's mode is a menu in its header.
+  - **Sessions** are grouped by what they need: needs you, working, stopped early, done.
+  - **New session** opens straight away in the project you're in. Switch the project above the message box and your text comes along.
+- **The factory's pipeline is easier to follow.** It's drawn as lines that branch by type of work and join again at the merge, with each item's title at its step. Colour shows only where an agent works or something needs you. The Factory tab splits into **Now**, **Pull requests** and **Results**, and the full-screen board drops its badges and borders.
+- **Dark mode is easier to read in bright rooms.** It's a lighter slate with clear steps between surfaces, stronger secondary text and visible field outlines. The accent is now exactly the logo's amber in both themes, and buttons in light mode have readable text.
+- **Setup says when you're ready.** One signed-in agent is enough, so others you don't use no longer look like errors, and **Continue** stays in view.
+- **Names that say what they hold.** Settings are grouped, **Autonomy** is now **Permissions**, **Agent configuration** is **Skills and tools**, and the session panel's tabs show their names.
+- **In a factory project, a change you ask for in chat goes through the factory.** The project manager files it as a GitHub issue, one per change, and the factory builds and reviews it like any other. If you'd rather work on something with an agent yourself, say so.
+- **The factory Floor looks and reads like a real place.** The 3D view of your factory is rebuilt: a lit model of a building on a base, with a proper workplace at every station.
+  - **You see at once who needs you.** Those agents carry an amber **Needs you** label and stand in amber light. If one is out of view, its label waits at the edge with an arrow; click it to go there.
+  - **Labels stay readable.** Each agent has one label with its issue, step and what it's doing. Labels no longer cover each other, and they get shorter as you zoom out.
+  - **Lamps show where the work is.** A station lights up while an agent works there and dims when it's empty. The merge belt runs only while a merged pull request leaves, and the shipping rack holds a crate for each of today's merges.
+  - **The numbers are easy to read.** Merges today, agents working and items that need you sit in one row under the big screen, which no longer dwarfs the factory.
+  - **The view fits your screen.** The factory fills more of it, faces turn toward you, and the camera glides and can be stopped at any moment. It keeps clear of the crew list and, from 1024 pixels wide, of the PM chat. On a phone it opens close up on the agents that need you.
+  - **Working agents show a blue light** instead of green, the same colour as everywhere else in CodeDen.
+
+### Fixed
+
+- **The desktop app rests when you can't see it.** The Factory view's floor kept drawing at full speed, and playing its sound, while the window was minimised or closed to the tray. Agents, notifications and live updates carry on as before.
+- **Open at login** starts CodeDen in the tray again. It showed the window if that was maximised when you last used it.
+- When CodeDen can't be reached, a panel you open for the first time says so and opens by itself once CodeDen is back. It said that CodeDen may have been updated, and offered a reload that couldn't work.
+- **The daily budget counts all of a busy factory's spend.** In a project with more than 1,000 agent sessions, today's total left out what older ones still spent, such as a scout that has been running for weeks.
+- **Agents on the factory Floor show the right provider colour.** When an item's next session ran on another provider, its figure kept the colour of the one before.
+- **"Stopped" means that no agent works any more, and it takes seconds.** All agents are stopped at the same time, in every project with the global kill switch: twenty in three to seven seconds, where it took half a minute. CodeDen waits until each agent's process has really ended, and ends one that doesn't, with the servers and shells it started in its worktree. If one still runs, CodeDen says which, keeps trying, and starts no other agent on the same work, also after you start the factory again. Before, the factory was called stopped while agents went on writing files for seconds, and what they had started could stay for good.
+- **Finish current work, then stop** is no longer forgotten when CodeDen restarts right after you chose it, and releasing the global kill switch while it is off no longer cancels it.
+- **Stopping and starting a factory always does what you said last.** Resuming right after **Finish current work, then stop** could still stop the factory a moment later, and **Stop now** could let a few more agents start. Releasing the kill switch also no longer ends a pause: a factory that was paused, say after repeated failures, is paused again until you resume it.
+- **The app you test from the factory never outlives CodeDen.** It ends with what it started, also when CodeDen is killed from the task manager, and what is left after a crash is ended at the next start.
+- **Stopping that app leaves your own programs alone.** An editor or browser it opened, other programs with a window, and databases keep running. If CodeDen can't tell whether something belongs to the app, it leaves it running and tells you in the app panel.
+- **Stopping the app works on a busy Windows computer.** It gave up after two and a half seconds, which could leave the app running with nothing to stop it.
+- **Agents no longer act on a page before it has reacted.** A click, a typed text or a navigation in the session browser now returns once the page has settled, and says what else changed: a new address, a new tab, console errors, failed requests or a download. Before, it returned at once, so an agent's next look often showed the page as it was before the click.
+- **Agents learn why a browser action failed, and sooner.** A click on a button under a cookie banner waited 30 seconds and said only that it timed out. It now gives up after 5 seconds and names what is in the way, or that the element is disabled, hidden or read-only.
+- **Agents can look at very long pages.** A full-page screenshot could be too tall for a model to accept or to read. The agent now sees the top 3,000 pixels, and the saved file still has the whole page.
+- **The session browser stays quick after a page opens another tab.** The new tab could push the one in use into the background, where each click took over a second longer. Edge's own downloads page no longer turns up as a tab either.
+- **The address bar shows the address that failed.** When a page couldn't be reached it showed the browser's internal error address instead.
+- **Closing the last browser tab closes the browser.** It used to leave a browser without tabs, where opening an address failed. Opening an address now starts a new tab.
+- **Interrupting an agent stops its running CodeDen tool.** A cancellation an agent sent didn't reach a call already running, such as an image being generated, so it ran on.
+- **Agents can click small controls they couldn't before.** A checkbox drawn as a switch, with its label on top, was reported as covered. In an embedded page from another site with a border around it, clicks landed beside small controls.
+- **Stopping an agent leaves your own programs alone.** In a session's own worktree, stopping it also ended a browser, an app or a database that the agent had opened. A stop now ends the agent, its MCP servers and what runs from its worktree, and nothing else. In your project's own folder it ends the agent and its MCP servers, and no more. Closing CodeDen follows the same rule.
+- **An agent ends the command it is running before it stops.** CodeDen interrupts its turn first, so a long `npm test` no longer goes on after the agent is gone. If a command may still be running, the session's transcript names it.
+- **A message sent right after a stop starts the session again, and it shows.** The session could stay "stopped" on screen while a new agent worked on the message, without CodeDen's tools. Stopping a session while a message is on its way now really stops it.
+- A session that was started again right after a stop could lose its new agent on Linux and macOS.
+- When a program that should have ended with an agent may still run, the session's transcript says so, and CodeDen looks again.
+- **Spend counts while agents work.** A Claude Code turn only counted once it ended, so a long one could run past the factory's daily budget and an item's spend cap, and one that was stopped or crashed never counted at all: not in limits, costs or reports. Now every finished model response counts, subagents included, and the cap stops an item in the middle of a turn. When the turn ends, Claude's own figures replace the count.
+- **Usage after a restart.** The first Claude Code turn of a resumed or forked conversation could count its earlier turns again. A Codex turn from before a restart could shrink to its last response in reports, or count again in a fork. Turns on Cursor and Antigravity CLI now count when they are stopped, if the agent reports their tokens. What each agent reports, and when, is in [Usage and costs](docs/usage-and-costs.md#while-an-agent-works).
+- **Estimated costs of new and small models.** A new Claude version took the price of an older one whose name it starts with, so Opus 5.6 was priced as Opus 5. An unknown version now takes the newest price of its family. Haiku 5.5's higher price for prompts over 100,000 tokens is counted too.
+- **Work past midnight counts on both days.** A turn that ran past midnight counted on one day only. Now each day gets what was used on it, in reports, budgets and the factory's daily budget, and the turn keeps one total.
+- **Budget alerts don't get lost.** A budget crossed just before midnight, or just before CodeDen stopped, now still raises its alert. Checking a monthly budget no longer holds up the server when the month has many turns.
+- **Partly priced turns say so.** A turn that used one model with a price and one without showed only the first one's cost. It now says that a part isn't priced.
+- **The factory Floor no longer uses more and more memory in a tab you aren't looking at.** It kept every old part of the scene until the tab was shown again.
+- **Shortcuts with Option work on a Mac.** Option+O, Option+I and the others did nothing there. While you type in a text field, Option still writes accents and characters such as `é` and `#`, also on keyboards where that used to open a panel tab.
+- **Closing a dialog puts you back where you were.** After the command palette, a dialog or a side sheet closed, the keyboard started again at the top of the page. It now returns to what opened it, and after archiving a project to the one below it.
+- **What you typed isn't lost when you look at something else.** Memory files, the vision, automations, factory settings, answers to an agent's question, feedback on a plan or spec, commit messages and notes for another agent stay until you save, send or discard them, also after a reload. Files with unsaved changes are marked in the list.
+- **Saving never silently replaces someone else's change.** When a file, an automation or the factory settings changed while you were editing, CodeDen says so first and keeps your text.
+- **New lines work in the factory's protected paths.** Pressing Enter in that field did nothing.
+- **Screen readers name every switch in Settings.**
+- **Local tags are kept.** With git's `fetch.pruneTags` turned on, preparing a worktree deleted tags that existed only on your computer.
+
+### Security
+
+- **Agents can't open files from your disk in the session browser.** Agents use the browser without asking for approval, and in the browser CodeDen runs itself (a browser tab, a phone, or the desktop app with **Native browser** off) an address like `file:///...` opened any file your account can read, past the permission level's rules. Both browsers now refuse local files, for agents and in the address bar, and say to serve the folder instead. The desktop app's native views already refused them.
+- **Secrets in a page's console stay out of transcripts.** `browser_logs` hides values that look like tokens, passwords and keys in console messages and request addresses.
+- **An agent's typing can't land on a site it hasn't seen.** When a page redirected, closed itself, reused a popup or let an embedded frame take the keyboard between two of an agent's steps, what the agent typed next went to the page that was there instead. Agents now only type, click, press keys or run scripts in the page they last looked at. After a change to another site nothing is sent, and the agent is told what happened and to read the page first. The page has to confirm every click and key, so one that went elsewhere is reported instead of passing as done, and a click isn't finished there. Moving on within the same site works as before. Helpers that share a session's browser each have their own view.
+
 ## [0.13.4] - 2026-12-18
 
 ### Added

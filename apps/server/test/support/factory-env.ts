@@ -338,8 +338,9 @@ export function createFactoryEnv(
       sessions,
       runner,
       usage: {
-        spendSince: (_day: string, _projectId?: string, ids?: ReadonlySet<string>) => {
-          env.spendFilters.push(ids ? [...ids] : null);
+        spendSince: (_day, projectId, which) => {
+          const spent = repo.list({ projectId }).map((s) => s.id);
+          env.spendFilters.push(which ? [...which(spent)] : null);
           return env.spend;
         },
         rateLimitWindows: () => env.rateLimits,

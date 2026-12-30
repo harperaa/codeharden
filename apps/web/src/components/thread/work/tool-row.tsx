@@ -156,16 +156,13 @@ function ToolRowView({ sessionId, entry, paused, defaultOpen = false }: ToolRowP
           </span>
         )}
         {meta && (
-          <span
-            title={meta}
-            className="col-start-4 ml-2 truncate text-2xs text-muted-foreground/70"
-          >
+          <span title={meta} className="col-start-4 ml-2 truncate text-2xs text-muted-foreground">
             {meta}
           </span>
         )}
         <span className="col-start-6 flex items-center gap-1.5 pl-2">
           {ms !== undefined && !running && (
-            <span className="text-3xs text-muted-foreground/60 tabular-nums">{duration(ms)}</span>
+            <span className="text-3xs text-muted-foreground tabular-nums">{duration(ms)}</span>
           )}
           <ChevronRight
             className={cn(

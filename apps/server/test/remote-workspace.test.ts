@@ -65,6 +65,7 @@ function fakeBrowser() {
     tabId: () => "t1",
     dialogs: { assertNone: () => undefined },
     page: () => ({ screenshot: async () => PNG }),
+    looks: { picture: (_by: unknown, _tab: unknown, take: () => Promise<Buffer>) => take() },
   };
   const engine: Record<string, unknown> = { get: () => session };
   return new Proxy(engine, {

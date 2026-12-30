@@ -57,7 +57,7 @@ export function HeldFollowUps({
         <button
           type="button"
           className={cn(
-            "text-[10px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-primary",
+            "text-2xs text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-primary",
             className,
           )}
           data-testid="held-follow-ups"
@@ -96,7 +96,7 @@ export function HeldFollowUps({
                   {h.pr ? (
                     <button
                       type="button"
-                      className="truncate text-primary hover:underline"
+                      className="truncate link"
                       title={h.itemTitle}
                       onClick={() => h.pr && platform.openExternal(h.pr.url)}
                     >

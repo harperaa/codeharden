@@ -1,37 +1,33 @@
 import {
-  AdditiveBlending,
   type BufferGeometry,
-  Euler,
   Group,
   type Material,
   Matrix4,
-  MeshBasicMaterial,
   MeshStandardMaterial,
+  type Quaternion,
   Vector3,
 } from "three";
 import { providerHue, providerTone, type Tone } from "@/components/common/provider-logos";
 import { oklchToSrgb, type Rgb } from "@/lib/oklch";
-import type { AgentRole } from "../scene/agents";
 import { BodyMotion } from "./body-motion";
-import { crewGeometry, EYE_Y, type Part, TIP_Y } from "./crew-geometry";
-import { CONFETTI_S, confettiAt, smokeAt } from "./crew-moments";
+import { drawExtras, drawGlows, type Painter } from "./crew-extras";
+import { crewGeometry, EYE_Y, FIGURE_SCALE, type Part } from "./crew-geometry";
+import { crewMaterials } from "./crew-materials";
+import { type AccentColour, HELD, WORN } from "./crew-outfits";
 import {
   BLINK_OPEN,
-  beaconRing,
   blendPose,
-  blockedIcon,
   type FigurePose,
   type FigureStatus,
   POSE_EASE_S,
-  phaseOf,
   poseAt,
   seeded,
   type Vec3,
 } from "./figure-look";
 import type { FigureFrame } from "./frames";
-import { colour, Kit, Pool } from "./kit";
+import { Kit, Pool } from "./kit";
 import type { FloorPalette } from "./palette";
-import { badgeCanvas, shadowCanvas } from "./textures";
+import { badgeCanvas } from "./textures";
 
 /**
  * Floor mode's crew (#420, #476): every agent is the same small figure, toned by its provider,
@@ -41,42 +37,30 @@ import { badgeCanvas, shadowCanvas } from "./textures";
  * costs the same few draw calls however many agents there are.
  */
 
-/** Agents without a session yet: a neutral clay. */
-const NO_PROVIDER: Tone = { l: 0.76, c: 0.01, h: 260 };
+/** Agents without a session yet: a dark, unpainted clay, so nobody takes them for a provider's. */
+const NO_PROVIDER: Tone = { l: 0.58, c: 0.014, h: 262 };
 /** A tip that's off: dull glass. */
 const TIP_OFF = oklchToSrgb(0.5, 0.01, 260);
-const CONFETTI: Rgb[] = [
-  oklchToSrgb(0.8, 0.16, 70),
-  oklchToSrgb(0.68, 0.15, 240),
-  oklchToSrgb(0.66, 0.2, 25),
-  oklchToSrgb(0.72, 0.17, 155),
-];
 
 const toneRgb = (t: Tone, dl = 0): Rgb => oklchToSrgb(Math.min(1, Math.max(0, t.l + dl)), t.c, t.h);
+/** A tone under its station's lamp: a little warmer and brighter where the lamp is on. */
+const lamplit = ([r, g, b]: Rgb, k: number): Rgb => [
+  r * (0.86 + 0.16 * k),
+  g * (0.88 + 0.12 * k),
+  b * (0.95 + 0.02 * k),
+];
 const mixRgb = (a: Rgb, b: Rgb, k: number): Rgb => [
   a[0] + (b[0] - a[0]) * k,
   a[1] + (b[1] - a[1]) * k,
   a[2] + (b[2] - a[2]) * k,
 ];
 
-type AccentColour = "accent" | "steel" | "ink";
-/** Accessories worn on the body, and ones held in the right hand. */
-const WORN: Partial<Record<AgentRole, { part: Part; colour: AccentColour }[]>> = {
-  builder: [{ part: "neckerchief", colour: "accent" }],
-  reviewer: [{ part: "glasses", colour: "accent" }],
-  rebaser: [{ part: "collar", colour: "accent" }],
-  integrator: [{ part: "collar", colour: "accent" }],
-  pm: [
-    { part: "headset", colour: "accent" },
-    { part: "mic", colour: "ink" },
-  ],
-};
-const HELD: Partial<Record<AgentRole, { part: Part; colour: AccentColour }[]>> = {
-  rebaser: [{ part: "wrench", colour: "steel" }],
-  integrator: [{ part: "wrench", colour: "steel" }],
-  scout: [{ part: "spyglass", colour: "accent" }],
-  area: [{ part: "magnifier", colour: "accent" }],
-};
+/** A figure's body and feet: its provider's tone, a shade of its own. */
+function tonesOf(providerId: string | null, seed: string): { tone: Rgb; feet: Rgb } {
+  const tone = providerId ? providerTone(providerId) : NO_PROVIDER;
+  const dl = (seeded(seed, 3) - 0.5) * 0.08;
+  return { tone: toneRgb(tone, dl), feet: toneRgb(tone, dl - 0.12) };
+}
 
 /** What the crew remembers per figure between frames. */
 interface Memory {
@@ -87,6 +71,7 @@ interface Memory {
   /** The pose at the change, to ease from. */
   from: FigurePose | null;
   last: FigurePose | null;
+  providerId: string | null;
   tone: Rgb;
   feet: Rgb;
   size: number;
@@ -103,9 +88,13 @@ export interface CrewFrame {
   selected: string | null;
   /** Crates riding out of the dock door. */
   crates: readonly { x: number; y: number; z: number; scale: number }[];
+  /** The camera's turn, which glows face. */
+  view: Quaternion;
+  /** How strongly the station's lamp shines on a figure, 0 to 1. */
+  lamp: (f: FigureFrame) => number;
 }
 
-export class Crew {
+export class Crew implements Painter {
   readonly group = new Group();
   private readonly kit = new Kit();
   private readonly geo = crewGeometry();
@@ -115,43 +104,14 @@ export class Crew {
   private readonly anchors = new Map<string, Vector3>();
   private primed = false;
   private palette: FloorPalette | null = null;
-  private readonly m = {
-    clay: this.kit.matte(null),
-    ink: this.kit.matte(null, { roughness: 0.5 }),
-    tip: this.kit.own(new MeshBasicMaterial()),
-    white: this.kit.own(new MeshBasicMaterial({ color: 0xffffff })),
-    halo: this.kit.own(
-      new MeshBasicMaterial({ transparent: true, blending: AdditiveBlending, depthWrite: false }),
-    ),
-    smoke: this.kit.matte(null, { transparent: true, opacity: 0.8, roughness: 1 }),
-    ring: this.kit.own(
-      new MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false }),
-    ),
-    lens: this.kit.own(
-      new MeshStandardMaterial({
-        transparent: true,
-        opacity: 0.4,
-        roughness: 0.1,
-        depthWrite: false,
-      }),
-    ),
-    shadow: this.kit.own(
-      new MeshBasicMaterial({
-        color: 0x000000,
-        map: this.kit.canvasTexture(shadowCanvas()),
-        transparent: true,
-        opacity: 0.25,
-        depthWrite: false,
-      }),
-    ),
-  };
+  readonly m = crewMaterials(this.kit);
 
   constructor() {
     for (const g of Object.values(this.geo)) this.kit.own(g as BufferGeometry);
   }
 
   /** The pool for a part in a material; made on first use. */
-  private pool(
+  pool(
     part: Part,
     material: Material,
     opts: { colours?: boolean; cast?: boolean; order?: number } = {},
@@ -167,10 +127,7 @@ export class Crew {
 
   setPalette(p: FloorPalette): void {
     this.palette = p;
-    this.m.ink.color = colour(p.ink);
-    this.m.ring.color = colour(p.lane);
-    this.m.smoke.color = colour(p.dark ? [0.62, 0.64, 0.68] : [0.55, 0.56, 0.6]);
-    this.m.lens.color = colour(p.glass);
+    this.m.setPalette(p);
   }
 
   /** Marks `key` selected now: it hops. */
@@ -186,10 +143,8 @@ export class Crew {
 
   private remember(f: FigureFrame, t: number): Memory {
     let mem = this.memory.get(f.key);
+    const { seed, providerId } = f.agent;
     if (!mem) {
-      const seed = f.agent.seed;
-      const tone = f.agent.providerId ? providerTone(f.agent.providerId) : NO_PROVIDER;
-      const dl = (seeded(seed, 3) - 0.5) * 0.08;
       mem = {
         motion: new BodyMotion(f, t),
         status: f.status,
@@ -197,9 +152,9 @@ export class Crew {
         selectedAt: Number.NEGATIVE_INFINITY,
         from: null,
         last: null,
-        tone: toneRgb(tone, dl),
-        feet: toneRgb(tone, dl - 0.12),
-        size: 0.96 + seeded(seed, 1) * 0.08,
+        providerId,
+        ...tonesOf(providerId, seed),
+        size: FIGURE_SCALE * (0.96 + seeded(seed, 1) * 0.08),
         tilt: ((seeded(seed, 2) - 0.5) * 8 * Math.PI) / 180,
       };
       this.memory.set(f.key, mem);
@@ -208,11 +163,14 @@ export class Crew {
       mem.status = f.status;
       mem.since = t;
     }
+    // Its next session may run on another provider.
+    if (mem.providerId !== providerId)
+      Object.assign(mem, { providerId, ...tonesOf(providerId, seed) });
     return mem;
   }
 
   /** Whether anything moves at `t`: loops while not reduced or stopped, and moments. */
-  animating(frames: readonly FigureFrame[], ctx: CrewFrame): boolean {
+  animating(frames: readonly FigureFrame[], ctx: Pick<CrewFrame, "reduced" | "still">): boolean {
     return frames.length > 0 && !ctx.reduced && !ctx.still;
   }
 
@@ -234,6 +192,12 @@ export class Crew {
         new Matrix4().makeTranslation(c.x, c.y, c.z).multiply(new Matrix4().makeScale(s, s, s)),
         p.wood,
       );
+      // Off the belt it rides a cart.
+      if (c.y < 0.25)
+        this.pool("cart", this.m.clay, { colours: true, cast: true }).push(
+          new Matrix4().makeTranslation(c.x, 0, c.z).multiply(new Matrix4().makeScale(s, 1, s)),
+          p.steel,
+        );
     }
     for (const pool of this.pools.values()) pool.end();
     for (const key of this.memory.keys()) if (!keys.has(key)) this.memory.delete(key);
@@ -294,17 +258,20 @@ export class Crew {
     this.pool("shadow", this.m.shadow).push(
       base.clone().multiply(new Matrix4().makeScale(s * shrink, 1, s * shrink)),
     );
-    const feet = this.pool("foot", this.m.clay, { colours: true, cast: true });
+    const lit = ctx.lamp(f);
+    const tone = lamplit(mem.tone, lit);
+    const feet = this.pool("foot", this.m.skin, { colours: true });
     pose.feet.forEach((lift, i) => {
       feet.push(
         atLocal(lower, [i === 0 ? -0.1 : 0.1, 0.035 + lift, 0.04 + (i === 0 ? -reach : reach)]),
-        mem.feet,
+        lamplit(mem.feet, lit),
       );
     });
-    this.pool("body", this.m.clay, { colours: true, cast: true }).push(upper, mem.tone);
-    const hands = this.pool("hand", this.m.clay, { colours: true, cast: true });
-    hands.push(atLocal(upper, pose.handL), mem.tone);
-    hands.push(atLocal(upper, pose.handR), mem.tone);
+    // The body's shadow speaks for its hands, feet and outfit, which it all but covers.
+    this.pool("body", this.m.skin, { colours: true, cast: true }).push(upper, tone);
+    const hands = this.pool("hand", this.m.skin, { colours: true });
+    hands.push(atLocal(upper, pose.handL), tone);
+    hands.push(atLocal(upper, pose.handR), tone);
 
     // The face: eyes squash toward their centre to blink; the catchlights hide meanwhile.
     const eyes = atLocal(upper, [0, EYE_Y + pose.eyes.up, 0])
@@ -332,15 +299,16 @@ export class Crew {
 
     const tint = (c: AccentColour) => (c === "accent" ? accent : c === "steel" ? p.steel : p.ink);
     for (const a of WORN[f.agent.role] ?? [])
-      this.pool(a.part, this.m.clay, { colours: true, cast: true }).push(upper, tint(a.colour));
+      this.pool(a.part, this.m.clay, { colours: true }).push(upper, tint(a.colour));
     const inHand = atLocal(upper, pose.handR);
     if (!f.carry)
       for (const a of HELD[f.agent.role] ?? []) {
-        this.pool(a.part, this.m.clay, { colours: true, cast: true }).push(inHand, tint(a.colour));
+        this.pool(a.part, this.m.clay, { colours: true }).push(inHand, tint(a.colour));
         if (a.part === "magnifier") this.pool("lens", this.m.lens, { order: 2 }).push(inHand);
       }
 
-    this.extras(f, status, since, pose, upper, ctx, p);
+    drawGlows(this, f, status, pose, base, upper, ctx);
+    drawExtras(this, f, status, since, pose, upper, ctx, p);
   }
 
   /** Walking, carrying and stamping change the pose a figure's status gives it. */
@@ -365,84 +333,6 @@ export class Crew {
     return out;
   }
 
-  /** The status extras around a figure and its moments. */
-  private extras(
-    f: FigureFrame,
-    status: FigureStatus,
-    since: number,
-    pose: FigurePose,
-    upper: Matrix4,
-    ctx: CrewFrame,
-    p: FloorPalette,
-  ): void {
-    const { t } = ctx;
-    const loops = !ctx.reduced && !ctx.still;
-    const phase = phaseOf(f.agent.seed);
-    const tip = upper.clone().multiply(new Matrix4().makeTranslation(0, TIP_Y, 0));
-    const at = (m: Matrix4, v: Vec3) => m.clone().multiply(new Matrix4().makeTranslation(...v));
-    const age = t - since;
-    const carried = f.carry ?? (f.stamping ? "crate" : null);
-    if (carried)
-      this.pool(carried, this.m.clay, { colours: true, cast: true }).push(
-        at(upper, carried === "crate" ? [0, 0.32, 0.27] : [0, 0.31, 0.24]),
-        carried === "crate" ? p.wood : p.paper,
-      );
-    switch (status) {
-      case "thinking": {
-        const spin = loops ? ((t / 2.4 + phase) % 1) * Math.PI * 2 : 0;
-        this.pool("dots", this.m.ink).push(tip.clone().multiply(new Matrix4().makeRotationY(spin)));
-        break;
-      }
-      case "approval": {
-        if (!loops) break;
-        const k = beaconRing(t, phase);
-        this.pool("halo", this.m.halo, { colours: true, order: 3 }).push(
-          tip.clone().multiply(new Matrix4().makeScale(1 + 1.8 * k, 1, 1 + 1.8 * k)),
-          mixRgb([0, 0, 0], pose.tip.colour, (1 - k) * 0.9),
-        );
-        break;
-      }
-      case "blocked": {
-        const icon = blockedIcon(f.agent.blockedOn);
-        if (icon)
-          this.pool(`icon:${icon}`, this.m.clay, { colours: true }).push(
-            at(upper, [0.17, TIP_Y - 0.02, 0.04]),
-            p.dark ? p.paper : p.ink,
-          );
-        break;
-      }
-      case "failed":
-        if (loops)
-          for (const puff of smokeAt(f.agent.seed, age, phase))
-            if (puff.scale > 0)
-              this.pool("puff", this.m.smoke).push(
-                at(tip, puff.at).multiply(
-                  new Matrix4().makeScale(puff.scale, puff.scale, puff.scale),
-                ),
-              );
-        break;
-      case "done":
-        if (loops && age < CONFETTI_S)
-          for (const piece of confettiAt(f.agent.seed, age))
-            this.pool("confetti", this.m.clay, { colours: true }).push(
-              at(tip, piece.at)
-                .multiply(new Matrix4().makeRotationFromEuler(eulerOf(piece.spin)))
-                .multiply(new Matrix4().makeScale(piece.scale, piece.scale, piece.scale)),
-              CONFETTI[piece.colour],
-            );
-        break;
-      case "idle":
-        if (!carried)
-          this.pool("mug", this.m.clay, { colours: true, cast: true }).push(
-            at(upper, pose.handR),
-            p.paper,
-          );
-        break;
-      default:
-        break;
-    }
-  }
-
   private badge(providerId: string, name: string | null): Material {
     const cached = this.badges.get(providerId);
     if (cached) return cached;
@@ -463,6 +353,3 @@ export class Crew {
     this.memory.clear();
   }
 }
-
-const spinEuler = new Euler();
-const eulerOf = (spin: number) => spinEuler.set(spin, spin * 0.7, spin * 0.3);

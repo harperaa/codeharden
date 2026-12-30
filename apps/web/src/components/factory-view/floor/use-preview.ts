@@ -2,6 +2,7 @@ import type { BrowserAgentAction, FactoryScreenshots } from "@codeden/contracts"
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useClient } from "@/lib/api";
+import { usePageHidden } from "@/lib/page-hidden";
 import { onAgentBrowser, onLiveEvent } from "@/lib/realtime";
 import type { SceneAgent } from "../scene/agents";
 import { cardNumber } from "../stages";
@@ -21,7 +22,7 @@ export function usePreview(
   const queries = useQueryClient();
   const [choice, choose] = useState<Choice>(null);
   const [latest, follow] = useState<string>();
-  const [visible, setVisible] = useState(!document.hidden);
+  const visible = !usePageHidden();
   const captures = useQuery({
     queryKey: captureKey(projectId),
     queryFn: () => client.factory.screenshots(projectId),
@@ -51,8 +52,6 @@ export function usePreview(
   const opened = ids.filter((_, index) => status[index]?.data);
   const key = JSON.stringify(ids);
   useEffect(() => {
-    const change = () => setVisible(!document.hidden);
-    document.addEventListener("visibilitychange", change);
     const watched = new Set<string>(JSON.parse(key));
     const off = onAgentBrowser((id, acting) => {
       if (!watched.has(id)) return;
@@ -70,7 +69,6 @@ export function usePreview(
     return () => {
       off();
       unlisten();
-      document.removeEventListener("visibilitychange", change);
     };
   }, [key, projectId, queries]);
 

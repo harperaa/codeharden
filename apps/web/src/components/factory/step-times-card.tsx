@@ -67,38 +67,38 @@ export function StepTimesCard({ projectId }: { projectId: string }) {
 
   return (
     <details
-      className="group rounded-lg border border-border bg-surface text-2xs"
+      className="group border-b border-border/70 text-xs"
       data-testid="factory-step-times"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 font-medium text-muted-foreground">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-2 text-[13.5px] font-medium transition-colors hover:bg-accent/50 [&>svg]:text-muted-foreground">
         <Timer className="size-3.5" aria-hidden />
         Time per step
-        <span className="min-w-0 truncate font-normal text-muted-foreground/80">
-          · where the time goes in each pipeline, from waiting for an agent to the merge
+        <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">
+          where the time goes in each pipeline, from waiting for an agent to the merge
         </span>
       </summary>
       {open && (
-        <div className="space-y-2 border-t border-border p-2">
+        <div className="space-y-2 px-2 pt-1 pb-4">
           <div className="flex flex-wrap items-center gap-2">
             <Segmented label="Pipeline" value={type} options={PIPELINES} onChange={setType} />
             <Segmented label="Range" value={range} options={RANGES} onChange={setRange} />
             <Segmented label="Time" value={measure} options={MEASURES} onChange={setMeasure} />
           </div>
           {error ? (
-            <p className="py-4 text-center text-3xs text-status-failed">
+            <p className="py-4 text-center text-xs text-status-failed">
               Couldn't load the time per step: {error.message}
             </p>
           ) : !data || data.range !== range || !pipeline ? (
             <Skeleton className="h-24 w-full rounded-md" />
           ) : pipeline.items === 0 ? (
-            <p className="py-4 text-center text-3xs text-muted-foreground/70">
+            <p className="py-4 text-center text-xs text-muted-foreground">
               No {TYPE_LABEL[type].toLowerCase()} work {RANGE_TEXT[range]}.
             </p>
           ) : (
             <StepTimesTable pipeline={pipeline} measure={measure} />
           )}
-          <p className="px-1 text-3xs text-muted-foreground/80">
+          <p className="px-1 text-xs text-muted-foreground">
             Elapsed is the time from entering a step to leaving it; agent time is the time the
             item's agents were working during it. Each item counts once per step, however often it
             came back. Time before the range isn't counted, and a step still under way counts until

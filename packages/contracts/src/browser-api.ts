@@ -67,9 +67,9 @@ export type BrowserNavigateRequest = z.infer<typeof BrowserNavigateRequest>;
 export const BrowserNavigateResponse = BrowserCommandResults["browser.navigate"];
 export type BrowserNavigateResponse = z.infer<typeof BrowserNavigateResponse>;
 
-/** `POST /api/sessions/:id/browser/history`. Response: `{ url }`. */
+/** `POST /api/sessions/:id/browser/history` (`stop`: stop loading). Response: `{ url }`. */
 export const BrowserHistoryRequest = z.object({
-  action: z.enum(["back", "forward", "reload"]),
+  action: z.enum(["back", "forward", "reload", "stop"]),
   tabId: BrowserTabId.optional(),
 });
 export type BrowserHistoryRequest = z.infer<typeof BrowserHistoryRequest>;
@@ -181,7 +181,10 @@ export type BrowserClientMessage = z.infer<typeof BrowserClientMessage>;
 /** The last agent action in the browser panel. Never include keystrokes, paths or tool inputs. */
 export const BrowserAgentAction = z.enum([
   "navigate",
+  "history",
+  "tabs",
   "snapshot",
+  "find",
   "screenshot",
   "click",
   "hover",

@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { SlidersHorizontal } from "lucide-react";
+import { Blocks } from "lucide-react";
 import { SkillsView, SubagentsView } from "@/components/agents/config-views";
 import { HooksList } from "@/components/agents/hooks-list";
 import { McpServers } from "@/components/agents/mcp-servers";
@@ -50,9 +50,9 @@ export function AgentsPage({ tab, projectId }: { tab: AgentTab; projectId: strin
   return (
     <>
       <PageHeader
-        icon={<SlidersHorizontal />}
-        title="Agent configuration"
-        meta="Native files are the source of truth — edits show up in the CLI too"
+        icon={<Blocks />}
+        title="Skills and tools"
+        meta="What your agents can use. Changes are saved to each agent's own files."
         actions={
           <Select
             value={scope ?? "global"}

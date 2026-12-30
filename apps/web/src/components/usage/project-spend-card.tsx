@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Coins } from "lucide-react";
+import { SectionHeading } from "@/components/common/bits";
 import { cn } from "@/lib/utils";
 import { useProjectSpend } from "./api";
 import { isApiEquivalent, localToday, longDay, money, shiftDay } from "./format";
 
-/** Project home spend card: today, 7 days and month to date, a 14-day trend and budgets. */
+/** What a project spends: today, 7 days and month to date, a 14-day trend and its budgets. */
 export function ProjectSpendCard({ projectId }: { projectId: string }) {
   const { data } = useProjectSpend(projectId);
   if (!data) return null;
@@ -16,60 +16,54 @@ export function ProjectSpendCard({ projectId }: { projectId: string }) {
     { label: "This month", value: data.monthUsd },
   ];
   return (
-    <section
-      className="rounded-xl border border-border bg-card px-4 py-3"
-      data-testid="project-spend"
-    >
-      <div className="flex items-center gap-2">
-        <Coins className="size-4 text-muted-foreground" />
-        <h2 className="text-sm font-medium">
-          {isApiEquivalent(data.billing) ? "API-equivalent spend" : "Spend"}
-        </h2>
-        {data.topModel && (
-          <span className="text-2xs text-muted-foreground">
-            mostly <span className="font-mono">{data.topModel}</span>
-          </span>
-        )}
-        <Link
-          to="/reports"
-          search={{ project: projectId }}
-          className="ml-auto inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
-        >
-          Full report <ArrowRight className="size-3" />
-        </Link>
-      </div>
-      <div className="mt-3 flex flex-wrap items-end gap-x-8 gap-y-3">
+    <section data-testid="project-spend">
+      <SectionHeading
+        action={
+          <Link
+            to="/reports"
+            search={{ project: projectId }}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            Report
+          </Link>
+        }
+      >
+        Spend
+      </SectionHeading>
+      <dl className="flex justify-between gap-4">
         {stats.map((s) => (
           <div key={s.label}>
-            <div className="text-2xs text-muted-foreground">{s.label}</div>
-            <div className="text-lg font-semibold tabular-nums">
+            <dt className="text-xs text-muted-foreground">{s.label}</dt>
+            <dd className="text-[15px] font-semibold tabular-nums">
               {money(s.value, data.estimated)}
-            </div>
+            </dd>
           </div>
         ))}
-        <div
-          className="ml-auto flex h-10 min-w-40 flex-1 items-end gap-0.5 sm:max-w-72"
-          role="img"
-          aria-label="Daily spend over the last 14 days"
-        >
-          {data.dailyUsd.map((v, i) => {
-            const day = shiftDay(first, i);
-            return (
-              <div
-                key={day}
-                title={`${longDay(day)}: ${money(v)}`}
-                className={cn(
-                  "flex-1 rounded-t-[3px] bg-primary/70 hover:bg-primary",
-                  v === 0 && "bg-muted",
-                )}
-                style={{ height: `${v === 0 ? 6 : Math.max(10, (v / max) * 100)}%` }}
-              />
-            );
-          })}
-        </div>
+      </dl>
+      <div
+        className="mt-3 flex h-10 items-end gap-[3px]"
+        role="img"
+        aria-label="Daily spend over the last 14 days"
+      >
+        {data.dailyUsd.map((v, i) => {
+          const day = shiftDay(first, i);
+          return (
+            <div
+              key={day}
+              title={`${longDay(day)}: ${money(v)}`}
+              className="flex-1 rounded-[2px] bg-muted-foreground/45 transition-colors last:bg-primary hover:bg-foreground"
+              style={{ height: `${v === 0 ? 4 : Math.max(10, (v / max) * 100)}%` }}
+            />
+          );
+        })}
       </div>
+      {isApiEquivalent(data.billing) && (
+        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+          What this work would cost at API prices, not what you're billed.
+        </p>
+      )}
       {data.budgets.length > 0 && (
-        <div className="mt-3 space-y-1 border-t border-border pt-2 text-2xs text-muted-foreground">
+        <div className="mt-3 space-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
           {data.budgets.map((b) => (
             <div key={b.budget.id} className="flex items-center gap-2 tabular-nums">
               <span>{b.budget.period === "daily" ? "Daily" : "Monthly"} budget</span>

@@ -1,6 +1,6 @@
 import type { AgentEvent, ErrorKind, Item, ItemOf } from "@codeden/contracts";
 import type { AgentNames } from "./collab";
-import { classifyCodexError, codexErrorCode, usageLimitResetsAt } from "./errors";
+import { classifyCodexError, codexErrorCode, resetInMessage, usageLimitResetsAt } from "./errors";
 import { CodexHookRuns } from "./hook-runs";
 import { mapThreadItem, startedItem } from "./items";
 import type { ServerNotification } from "./protocol";
@@ -81,6 +81,10 @@ export class CodexThreadMapper {
   private readonly open = new Map<string, Item>();
   private plan: { id: string; todos: Todo[] } | undefined;
   private readonly turnUsage = new CodexTurnUsage();
+  /** Every turn that started here: reports on others (the root thread's history) don't count. */
+  private readonly started = new Set<string>();
+  /** The usage last reported, so a repeat (Codex sends one on every resume) isn't sent again. */
+  private sentUsage: string | undefined;
   private readonly hookRuns: CodexHookRuns;
 
   constructor(private readonly o: ThreadMapperOptions) {
@@ -105,6 +109,7 @@ export class CodexThreadMapper {
     if (this.current === turnId) return;
     if (this.current) this.endTurn({ type: "interrupted" }, this.current);
     this.current = turnId;
+    this.started.add(turnId);
     this.o.emit({ type: "turn.started", threadId: this.threadId, turnId });
     // Codex reporting on a turn CodeDen already closed (it confirms a stop after the deadline)
     // reopens that turn only to end it as Codex says: that is not new work.
@@ -170,14 +175,22 @@ export class CodexThreadMapper {
         this.updatePlan(n.params.turnId, n.params.plan);
         return;
       case "thread/tokenUsage/updated": {
-        this.o.onTokens?.(n.params.tokenUsage);
-        const usage = this.turnUsage.add(n.params.turnId, n.params.tokenUsage);
+        const { turnId, tokenUsage } = n.params;
+        this.o.onTokens?.(tokenUsage);
+        if (this.o.root && !this.started.has(turnId)) {
+          this.turnUsage.resumeAt(tokenUsage);
+          return;
+        }
+        const usage = this.turnUsage.add(turnId, tokenUsage);
         // The context meter is the session's own agent's: a sub-agent's context is not it.
         if (!this.o.root) {
           delete usage.contextTokens;
           delete usage.contextWindow;
         }
-        this.o.emit({ type: "usage.updated", ...this.ctx(n.params.turnId), usage });
+        const sent = JSON.stringify([turnId, usage]);
+        if (sent === this.sentUsage) return;
+        this.sentUsage = sent;
+        this.o.emit({ type: "usage.updated", ...this.ctx(turnId), usage });
         return;
       }
       case "model/rerouted":
@@ -284,7 +297,10 @@ export class CodexThreadMapper {
     else {
       const info = turn.error?.codexErrorInfo;
       const kind = classifyCodexError(info);
-      const retryAt = kind === "usage_limit" ? usageLimitResetsAt(this.o.limits()) : undefined;
+      const retryAt =
+        kind === "usage_limit"
+          ? (usageLimitResetsAt(this.o.limits()) ?? resetInMessage(turn.error?.message ?? ""))
+          : undefined;
       this.close(
         {
           type: "failed",

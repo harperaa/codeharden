@@ -23,6 +23,8 @@ interface NewSessionState {
   firstMessages: Record<string, UserInputInit>;
   setChoice: (projectId: string, choice: Partial<DraftChoice>) => void;
   setWorkKey: (projectId: string, workKey: string) => void;
+  /** Take a draft's options and work key along to another project. */
+  move: (from: string, to: string) => void;
   /** Forget a project's draft options and work key (after its session started). */
   reset: (projectId: string) => void;
   setFirstMessage: (sessionId: string, input: UserInputInit) => void;
@@ -52,6 +54,11 @@ export const useNewSessionStore = create<NewSessionState>()(
         set((s) => ({
           drafts: { ...s.drafts, [projectId]: { ...getNewSessionDraft(s, projectId), workKey } },
         })),
+      move: (from, to) =>
+        set((s) => {
+          const { [from]: draft, ...rest } = s.drafts;
+          return draft && from !== to ? { drafts: { ...rest, [to]: draft } } : s;
+        }),
       reset: (projectId) =>
         set((s) => {
           const { [projectId]: _gone, ...rest } = s.drafts;

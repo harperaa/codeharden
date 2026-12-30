@@ -30,5 +30,8 @@ export function resetBudget(ctx: FactoryContext, project: Project, loop: Factory
     },
   };
   ctx.log?.(`factory: ${project.id}: today's budget reset at $${spend.usd.toFixed(2)} spent`);
+  // While stopped too, or starting again would bring the pause back.
+  if (loop.state === "stopped" && isBudgetPause(loop.pausedReason))
+    return { ...next, pausedReason: null };
   return budgetPaused(loop) ? { ...next, state: "idle", pausedReason: null } : next;
 }

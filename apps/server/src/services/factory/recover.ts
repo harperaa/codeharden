@@ -13,6 +13,7 @@ import type { FactoryContext } from "./context";
 import { legacyCiWait } from "./legacy-ci";
 import { closeInboxFor } from "./merge";
 import { continuePrompt } from "./prompts-integration";
+import { STAYS_FAILED } from "./provider-failure";
 import { awaitedProvider, noteProviderWaits, type ProviderWait } from "./provider-wait";
 import { backOffRefused, letGoPrAgent, prAgent } from "./rebase";
 import { isRecheckObligation } from "./recheck";
@@ -65,7 +66,7 @@ export function recoveries(item: FactoryItem): number {
 
 /** An infrastructure failure the loop will still put back by itself. */
 export function recoverable(item: FactoryItem): boolean {
-  return isInfraFailure(item) && recoveries(item) < MAX_RECOVERIES;
+  return isInfraFailure(item) && !item.nudges[STAYS_FAILED] && recoveries(item) < MAX_RECOVERIES;
 }
 
 /**
@@ -157,7 +158,13 @@ export async function recoverInfraFailures(
     }
   }
   // Once per tick (the pass that only moves items): how long work waited, and the PM's notice.
-  if (!opts.resume) noteProviderWaits(ctx, project, waits);
+  if (!opts.resume) {
+    for (const item of ctx.store.items(project.id, ["verifying"])) {
+      const provider = awaitedProvider(ctx, item, providers);
+      if (provider !== undefined) waits.push({ item, provider });
+    }
+    noteProviderWaits(ctx, project, waits);
+  }
   return next;
 }
 

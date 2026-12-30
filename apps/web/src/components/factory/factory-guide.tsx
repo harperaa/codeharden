@@ -101,7 +101,7 @@ function Contents({ sections, className }: { sections: GuideSection[]; className
             }}
             className="flex gap-2 rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            <span className="w-4 shrink-0 text-right tabular-nums text-muted-foreground/60">
+            <span className="w-4 shrink-0 text-right tabular-nums text-muted-foreground">
               {i + 1}
             </span>
             <span className="min-w-0">{s.title}</span>
@@ -139,7 +139,7 @@ export function FactoryGuideSheet() {
       >
         <SheetHeader className="shrink-0 border-b border-border pr-12">
           <SheetTitle className="flex items-center gap-2 text-[15px]">
-            <BookOpen className="size-4 shrink-0 text-primary" aria-hidden />
+            <BookOpen className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             {guide.title}
           </SheetTitle>
           <SheetDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs">
@@ -148,13 +148,13 @@ export function FactoryGuideSheet() {
               href={`${DOCS_URL}factory-loop.md`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-primary hover:underline"
+              className="inline-flex items-center gap-1 link"
             >
               <ExternalLink className="size-3" aria-hidden /> In the docs
             </a>
             <button
               type="button"
-              className="inline-flex items-center gap-1 text-primary hover:underline md:hidden"
+              className="inline-flex items-center gap-1 link md:hidden"
               onClick={() => scrollToAnchor(MOBILE_TOC)}
             >
               <ListTree className="size-3" aria-hidden /> Contents
@@ -182,9 +182,7 @@ export function FactoryGuideSheet() {
               aria-label="Contents"
               className="mt-4 scroll-mt-3 rounded-lg border border-border bg-surface p-2 md:hidden"
             >
-              <div className="px-2 pb-1 text-3xs tracking-wider text-muted-foreground uppercase">
-                Contents
-              </div>
+              <div className="px-2 pb-1 text-2xs text-muted-foreground">Contents</div>
               <Contents sections={guide.sections} />
             </nav>
             {guide.sections.map((s) => (

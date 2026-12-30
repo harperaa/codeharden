@@ -45,7 +45,10 @@ describe("findPrice", () => {
   });
 
   it("never matches a prefix that isn't followed by a dash", () => {
-    expect(findPrice("claude", "claude-opus-40")).toBeNull();
+    // Not Opus 4's entry: an unknown version takes the family's newest price, without its label.
+    const unknown = findPrice("claude", "claude-opus-40");
+    expect(unknown?.model).not.toBe("claude-opus-4");
+    expect(unknown?.label).toBeUndefined();
     expect(findPrice("codex", "gpt-5x")).toBeNull();
   });
 
@@ -118,18 +121,25 @@ describe("priceTokens and costOf", () => {
     expect(costOf({ ...row, reportedCostUsd: 1.23 })).toEqual({
       costUsd: 1.23,
       costSource: "reported",
+      unpriced: false,
     });
-    expect(costOf({ ...row, reportedCostUsd: 0 })).toEqual({ costUsd: 0, costSource: "reported" });
+    expect(costOf({ ...row, reportedCostUsd: 0 })).toEqual({
+      costUsd: 0,
+      costSource: "reported",
+      unpriced: false,
+    });
     expect(costOf({ ...row, reportedCostUsd: null })).toEqual({
       costUsd: 4,
       costSource: "estimated",
+      unpriced: false,
     });
     expect(
       costOf({ ...row, reportedCostUsd: null }, [price("claude", "claude-opus-5-5", 10)]),
-    ).toEqual({ costUsd: 10, costSource: "estimated" });
+    ).toEqual({ costUsd: 10, costSource: "estimated", unpriced: false });
     expect(costOf({ ...row, model: "nobody-knows", reportedCostUsd: null })).toEqual({
       costUsd: 0,
       costSource: "unpriced",
+      unpriced: true,
     });
   });
 });
@@ -187,12 +197,12 @@ describe("budgetAlerts", () => {
   const names = (id: string) => (id === "p1" ? "Shop" : "?");
 
   it("raises nothing for ok or disabled budgets", () => {
-    expect(budgetAlerts([status(budget(), 1)], names)).toEqual([]);
-    expect(budgetAlerts([status(budget({ enabled: false }), 50)], names)).toEqual([]);
+    expect(budgetAlerts([status(budget(), 1)], names, "2026-12-17")).toEqual([]);
+    expect(budgetAlerts([status(budget({ enabled: false }), 50)], names, "2026-12-17")).toEqual([]);
   });
 
   it("raises a normal warning and a high exceeded alert, with ids per budget, period and level", () => {
-    const [warn] = budgetAlerts([status(budget(), 8.5)], names);
+    const [warn] = budgetAlerts([status(budget(), 8.5)], names, "2026-12-17");
     expect(warn).toEqual({
       id: "inbox:usage:budget:b1:2026-12-17:warning",
       title: "Daily budget at 85%: All projects spent $8.50 of $10.00",
@@ -201,7 +211,7 @@ describe("budgetAlerts", () => {
       projectId: null,
     });
     const monthly = budget({ id: "b2", period: "monthly", projectId: "p1", limitUsd: 100 });
-    const [over] = budgetAlerts([status(monthly, 120.5, "2026-12-01")], names);
+    const [over] = budgetAlerts([status(monthly, 120.5, "2026-12-01")], names, "2026-12-17");
     expect(over).toMatchObject({
       id: "inbox:usage:budget:b2:2026-12-01:exceeded",
       title: "Monthly budget exceeded: Shop spent $120.50 of $100.00",
@@ -211,13 +221,13 @@ describe("budgetAlerts", () => {
   });
 
   it("gives the next period's alert a new id, so it is raised again", () => {
-    const a = budgetAlerts([status(budget(), 9, "2026-12-17")], names)[0]?.id;
-    const b = budgetAlerts([status(budget(), 9, "2026-12-18")], names)[0]?.id;
+    const a = budgetAlerts([status(budget(), 9, "2026-12-17")], names, "2026-12-17")[0]?.id;
+    const b = budgetAlerts([status(budget(), 9, "2026-12-18")], names, "2026-12-18")[0]?.id;
     expect(a).not.toBe(b);
   });
 
   it("floors the shown percentage, never claiming a share not reached", () => {
-    const [warn] = budgetAlerts([status(budget(), 8.99)], names);
+    const [warn] = budgetAlerts([status(budget(), 8.99)], names, "2026-12-17");
     expect(warn?.title).toContain("at 89%");
   });
 });

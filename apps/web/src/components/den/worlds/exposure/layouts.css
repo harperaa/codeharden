@@ -1,0 +1,141 @@
+/* Exposure on a phone, upright and held sideways. Loaded last, so it wins over the wide layout. */
+[data-world="exposure"] {
+  /* ---- a phone: the sky above, the conversation in the dark ground under it ------------------- */
+
+  &[data-layout="phone"] {
+    .log {
+      left: 0;
+      top: calc(var(--plate-horizon) + 26px);
+      width: 100%;
+      height: calc(
+        var(--plate-height) -
+        var(--plate-horizon) -
+        104px -
+        env(safe-area-inset-bottom)
+      );
+      border-radius: 0;
+      mask-image: linear-gradient(transparent, #000 9%, #000 95%, transparent);
+    }
+    /* The conversation makes room for a longer notice, so that it never covers an answer. */
+    &:where(:has(.notice.on[data-stays]):not([data-short="true"])) .log {
+      height: calc(
+        var(--plate-height) -
+        var(--plate-horizon) -
+        216px -
+        env(safe-area-inset-bottom)
+      );
+    }
+    .turn {
+      padding: 26px 22px 6px;
+    }
+    .den[data-size="spoken"] {
+      font-size: 19.5px;
+    }
+    .den[data-size="smaller"] {
+      font-size: 17.5px;
+    }
+    .you {
+      margin-bottom: 12px;
+      font-size: 15px;
+    }
+    .options {
+      margin-top: 16px;
+    }
+    .say {
+      /* A longer draft grows upwards, away from the row under it. */
+      top: calc(var(--plate-height) - 49px - env(safe-area-inset-bottom));
+      width: calc(100% - 32px);
+      transform: translate(-50%, -100%);
+    }
+    .field {
+      max-width: calc(100% - 100px);
+    }
+    /* A row of their own, so they never lie under the send button. */
+    .controls {
+      right: 10px;
+      top: calc(var(--plate-height) - 26px - env(safe-area-inset-bottom));
+    }
+    .notice {
+      top: calc(var(--plate-height) - 122px - env(safe-area-inset-bottom));
+    }
+    .notice[data-stays] {
+      top: auto;
+      bottom: calc(100% - var(--plate-height) + 98px + env(safe-area-inset-bottom));
+    }
+    .opening-clock {
+      top: calc(var(--plate-horizon) + (var(--plate-height) - var(--plate-horizon) - 80px) / 2);
+      font-size: 64px;
+    }
+    .label.born b {
+      font-size: 19px;
+    }
+    .label.shipped b,
+    .label.day b {
+      font-size: 24px;
+    }
+    .label.shipped span,
+    .label.day span {
+      margin-top: 5px;
+      font-size: 14px;
+    }
+    .label.long b {
+      font-size: 17px;
+      -webkit-line-clamp: 2;
+    }
+  }
+
+  /* With the keyboard up there is no room for a second row. */
+  &[data-short="true"] {
+    .log {
+      height: calc(var(--plate-height) - var(--plate-horizon) - 82px);
+    }
+    .say {
+      top: calc(var(--plate-height) - 8px);
+    }
+    .controls {
+      top: 26px;
+    }
+    .notice {
+      top: calc(var(--plate-height) - 76px);
+    }
+  }
+
+  /* ---- a phone held sideways: the sky on the left, the conversation beside it ----------------- */
+
+  &[data-layout="sideways"] {
+    .log {
+      left: calc(var(--plate-pole-x) * 2);
+      top: 6px;
+      width: calc(100% - var(--plate-pole-x) * 2 - env(safe-area-inset-right));
+      height: calc(var(--plate-horizon) - 10px);
+      border-radius: 0;
+      mask-image: linear-gradient(transparent, #000 8%, #000 94%, transparent);
+    }
+    .turn {
+      padding: 34px 26px 8px 40px;
+    }
+    .den[data-size="spoken"] {
+      font-size: 19px;
+    }
+    .den[data-size="smaller"] {
+      font-size: 17px;
+    }
+    .options {
+      margin-top: 14px;
+    }
+    .opening-clock {
+      left: calc(var(--plate-pole-x) * 2 + (100% - var(--plate-pole-x) * 2) / 2);
+      font-size: 60px;
+    }
+    .label.born b,
+    .label.shipped b,
+    .label.day b {
+      font-size: 20px;
+    }
+    .label.shipped span,
+    .label.day span {
+      margin-top: 4px;
+      font-size: 13.5px;
+    }
+  }
+}

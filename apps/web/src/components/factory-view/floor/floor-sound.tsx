@@ -1,6 +1,7 @@
 import { Volume2, VolumeX } from "lucide-react";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { onPageHidden, pageHidden } from "@/lib/page-hidden";
 import { placesOf, type ViewPipeline, type ViewPlace } from "../stages";
 
 import { CrewSound } from "./crew-sound";
@@ -69,11 +70,11 @@ export function FloorSound({
 
   useImperativeHandle(ref, () => ({
     sync(figures, width, t) {
-      if (active && !reduced && !document.hidden && room.current?.ctx.state === "running")
+      if (active && !reduced && !pageHidden() && room.current?.ctx.state === "running")
         room.current.sync(figures, width, t);
     },
     greet(seed) {
-      if (active && !document.hidden && room.current?.ctx.state === "running")
+      if (active && !pageHidden() && room.current?.ctx.state === "running")
         room.current.greet(seed);
     },
   }));
@@ -87,7 +88,7 @@ export function FloorSound({
       room.current = null;
     }
     function unlock() {
-      if (document.hidden) return;
+      if (pageHidden()) return;
       try {
         room.current ??= new CrewSound(new AudioContext());
         const { ctx } = room.current;
@@ -97,15 +98,15 @@ export function FloorSound({
       }
     }
     function visibility() {
-      if (document.hidden) close();
+      if (pageHidden()) close();
       else if (navigator.userActivation?.hasBeenActive) unlock();
     }
     visibility();
-    document.addEventListener("visibilitychange", visibility);
+    const offHidden = onPageHidden(visibility);
     window.addEventListener("pointerup", unlock);
     window.addEventListener("keydown", unlock);
     return () => {
-      document.removeEventListener("visibilitychange", visibility);
+      offHidden();
       window.removeEventListener("pointerup", unlock);
       window.removeEventListener("keydown", unlock);
       close();
@@ -117,7 +118,7 @@ export function FloorSound({
     const after = placesOf(pipeline);
     previous.current = after;
     const ctx = room.current?.ctx;
-    if (!enabled || !before || document.hidden || stopped || ctx?.state !== "running") return;
+    if (!enabled || !before || pageHidden() || stopped || ctx?.state !== "running") return;
     const cue = cueFor(before, after);
     const now = performance.now();
     if (cue && now - last.current > 1200) {
@@ -127,7 +128,7 @@ export function FloorSound({
   }, [enabled, pipeline, stopped]);
 
   function toggle() {
-    if (!enabled && !stopped && !document.hidden) {
+    if (!enabled && !stopped && !pageHidden()) {
       try {
         const ctx = new AudioContext();
         room.current = new CrewSound(ctx);

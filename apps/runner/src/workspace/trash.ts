@@ -1,7 +1,7 @@
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { CommandError } from "../errors";
-import { type EndProcessesOptions, endProcessesInside } from "../process/worktree-processes";
+import { endProcessesInside } from "../process/worktree-processes";
 import { deleteFailed, deleteTree, errorCode, retry } from "./delete-tree";
 
 /**
@@ -68,8 +68,6 @@ async function moveToTrash(home: string, path: string): Promise<string | null> {
 
 export interface TrashOptions {
   log?: (message: string) => void;
-  /** Reads the process table and ends process trees (tests). */
-  processes?: Pick<EndProcessesOptions, "table" | "kill">;
   /** Deletes a trashed folder (tests; default `deleteTree`). */
   remove?: (path: string) => Promise<void>;
 }
@@ -97,7 +95,6 @@ async function deleteTrashed(home: string, name: string, opts: TrashOptions): Pr
       removing: true,
       startedBefore: origin.trashedAt,
       log: opts.log,
-      ...opts.processes,
     });
     if (ended.length === 0) throw error;
   }

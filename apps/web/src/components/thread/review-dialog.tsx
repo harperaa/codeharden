@@ -33,6 +33,7 @@ import { useClient } from "@/lib/api";
 import { useRecheckSetup, useSession, useSetupStatus, useSnapshotData } from "@/lib/queries";
 import { useReviewBlocked } from "@/lib/session-actions";
 import { useUiStore } from "@/stores/ui";
+import { useUnsaved } from "@/stores/unsaved";
 import { initialHandoffChoice } from "./handoff-dialog";
 
 /**
@@ -135,7 +136,7 @@ function ReviewForm({
   // Until the user picks, the default follows the setup checks as they arrive.
   const [picked, setPicked] = useState<ModelChoice | null>(null);
   const choice = picked ?? initialReviewChoice(session, providers, asked, checks);
-  const [focus, setFocus] = useState("");
+  const { value: focus, set: setFocus, drop } = useUnsaved(`review:${session.id}`, "");
   const review = useReviewSession(session);
   const blocked = useReviewBlocked(session);
   const recheck = useRecheckSetup();
@@ -154,7 +155,12 @@ function ReviewForm({
         ...(choice.effort ? { effort: choice.effort } : {}),
         ...(focus.trim() ? { focus: focus.trim() } : {}),
       },
-      { onSuccess: onDone },
+      {
+        onSuccess: () => {
+          drop();
+          onDone();
+        },
+      },
     );
   };
 

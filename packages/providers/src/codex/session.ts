@@ -11,6 +11,7 @@ import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import { hardenCodexConfig, hardenCodexSandbox } from "../harden/codex-temp";
 import { sessionTempContext } from "../harden/session-temp";
+import { type AgentProcesses, CLOSE_KILL_MS } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
@@ -27,6 +28,8 @@ import { TurnStartWatch } from "./turn-start-watch";
 
 export interface CodexSessionConfig {
   executable: ResolvedCommand;
+  /** Where the processes it starts are followed (`ProviderAdapter.openSession`). */
+  processes?: AgentProcesses;
   onModels?: (models: Model[]) => void;
   /** Reasoning efforts a model lists (from `model/list`), when known. */
   modelEfforts?: (model: string) => readonly ReasoningEffort[] | undefined;
@@ -301,7 +304,7 @@ export class CodexSession implements ProviderSession {
     else if (rpc && !rpc.isClosed && threadId) {
       await archiveThread(rpc, threadId, this.config.archiveTimeoutMs);
     }
-    await rpc?.close();
+    await rpc?.close(CLOSE_KILL_MS);
   }
 
   // ---------------------------------------------------------------- internals
@@ -388,7 +391,7 @@ export class CodexSession implements ProviderSession {
           }),
         onExit: (code, stderr) => this.onExit(code, stderr, started),
       },
-      { env: this.opts.env, cwd: this.opts.cwd },
+      { env: this.opts.env, cwd: this.opts.cwd, processes: this.config.processes },
     );
     started = rpc;
     this.rpc = rpc;

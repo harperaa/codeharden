@@ -1,336 +1,238 @@
-import { isBudgetPause, type Project } from "@codeden/contracts";
+import { type FactoryStatus, isBudgetPause, type Project } from "@codeden/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "@tanstack/react-router";
-import { AlertTriangle, Factory, FileText, Newspaper, Play, SlidersHorizontal } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { AlertTriangle, Play } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
-import { IconAction } from "@/components/common/icon-action";
+import { Segmented } from "@/components/common/segmented";
 import { AppPreviewButton } from "@/components/factory/app-preview";
+import { SectionBar } from "@/components/project/project-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import { factoryKeys, useFactoryStatus } from "@/lib/factory";
-import { ago, clockTime, compact, usd } from "@/lib/format";
-import { cn } from "@/lib/utils";
-import { AutonomyDialog, ExperimentalBadge } from "./autonomy-dialog";
+import { ago, compact } from "@/lib/format";
+import { AutonomyDialog } from "./autonomy-dialog";
 import { ResetBudgetButton } from "./budget-reset";
-import { DrainChip } from "./drain-chip";
-import { FactoryRunButtons, OpenFactoryViewButton } from "./factory-actions";
+import { OpenFactoryViewButton } from "./factory-actions";
 import { ChecksColumn, IgnoredColumn, RecentColumn } from "./factory-columns";
-import { FactoryGuideButton } from "./factory-guide";
+import { FactoryMenu } from "./factory-menu";
+import { FactorySummary } from "./factory-summary";
 import { KillSwitchButton } from "./kill-switch";
 import { LessonsCard } from "./lessons-card";
-import { LOOP_LABEL, MODE_LABEL } from "./meta";
 import { PipelineDiagram } from "./pipeline-diagram";
 import { PullRequestsCard } from "./pull-requests-card";
 import { ScorecardCard } from "./scorecard-card";
 import { SPOT_CHECKS_ANCHOR } from "./spot-checks";
 import { SpotChecksCard } from "./spot-checks-card";
 import { StepTimesCard } from "./step-times-card";
-import { WipChip } from "./wip-chip";
 
-function Meter(props: {
-  label: string;
-  value: number;
-  max: number;
-  display: string;
-  warn?: boolean;
-  /** A small action beside the label. */
-  action?: ReactNode;
-  /** A line under the bar. */
-  note?: ReactNode;
-}) {
-  const { label, value, max, display, warn = true, action, note } = props;
-  const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
-  const bar = !warn
-    ? "bg-status-running"
-    : pct > 85
-      ? "bg-status-failed"
-      : pct > 60
-        ? "bg-status-waiting"
-        : "bg-primary";
+/** The panel's views; Now is the default and stays out of the address. */
+export type FactoryPanelView = "now" | "prs" | "results";
+
+/** Why the factory isn't running, or needs you, with the way out where there is one. */
+function Notices({ f }: { f: FactoryStatus }) {
+  const budgetPaused = f.loopState === "paused" && isBudgetPause(f.pausedReason);
+  const blocked = f.globalKillSwitch
+    ? "The global kill switch is on: no project's factory runs."
+    : !f.visionExists
+      ? "The vision file is missing. The factory won't start work without it: add it under Instructions."
+      : f.pausedReason
+        ? `Paused: ${f.pausedReason}`
+        : null;
+  if (!blocked && !f.stallReason) return null;
   return (
-    <div className="min-w-[9rem] flex-1 rounded-lg border border-border bg-surface px-3 py-2">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="flex items-baseline gap-1.5">
-          <span className="text-3xs tracking-wider text-muted-foreground uppercase">{label}</span>
-          {action}
-        </span>
-        <span className="text-[13px] font-medium whitespace-nowrap tabular-nums">{display}</span>
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-3 rounded-lg bg-status-waiting/10 px-3.5 py-2.5 text-[13px]"
+    >
+      <AlertTriangle className="size-4 shrink-0 text-status-waiting" />
+      <div className="min-w-0 flex-1 space-y-0.5">
+        {f.stallReason && <p>{f.stallReason}</p>}
+        {blocked && <p>{blocked}</p>}
       </div>
-      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
-        <div className={cn("h-full rounded-full", bar)} style={{ width: `${pct}%` }} />
-      </div>
-      {note && <div className="mt-1 text-3xs text-muted-foreground">{note}</div>}
+      {f.globalKillSwitch && <KillSwitchButton scope="global" on size="xs" />}
+      {!f.globalKillSwitch && f.visionExists && budgetPaused && (
+        <ResetBudgetButton projectId={f.projectId} />
+      )}
     </div>
   );
 }
 
-function LoopState({ state, stopped }: { state: keyof typeof LOOP_LABEL; stopped: boolean }) {
-  const loop = LOOP_LABEL[stopped ? "stopped" : state];
+/** The rules the factory runs under, in a line, and when it last looked. */
+function Rules({ f }: { f: FactoryStatus }) {
+  const trusted = [f.githubLogin, ...f.limits.trustedAuthors].filter(Boolean).map((l) => `@${l}`);
+  const facts = [
+    ["Trusted authors", trusted.join(", ") || "the GitHub account"],
+    ["Auto-merge", f.limits.autoMerge ? "on" : "off"],
+    ["Protected areas", f.limits.protectedPaths.join(", ") || "from the vision"],
+    ["Deploys", f.limits.allowDeploys ? "allowed" : "off"],
+    ["CI", f.tuning.requireCi ? "required when found" : "optional"],
+    [
+      "Largest change",
+      f.tuning.maxChangedLines !== null
+        ? `${f.tuning.maxChangedLines.toLocaleString()} lines`
+        : "no limit",
+    ],
+    ["Tokens today", compact(f.spendToday.tokens)],
+    ...(f.lastTickAt ? [["Last check", ago(f.lastTickAt)]] : []),
+  ];
   return (
-    <span
-      className={cn(
-        "shrink-0 rounded-full px-2 py-0.5 text-3xs font-medium",
-        loop.tone === "failed" && "bg-status-failed/12 text-status-failed",
-        loop.tone === "waiting" && "bg-status-waiting/12 text-status-waiting",
-        loop.tone === "running" && "bg-status-running/12 text-status-running",
-        loop.tone === "idle" && "bg-muted text-muted-foreground",
-      )}
-      data-testid="factory-loop-state"
-    >
-      Loop {loop.label.toLowerCase()}
-    </span>
+    <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
+      {facts.map(([label, value]) => (
+        <div key={label} className="flex min-w-0 gap-1.5">
+          <dt>{label}</dt>
+          <dd className="truncate text-foreground/85">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Digest({ f }: { f: FactoryStatus }) {
+  if (!f.lastDigest) return null;
+  const { day, shipped, rejected, waiting, text } = f.lastDigest;
+  return (
+    <details className="border-b border-border/70 text-xs">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-2 text-[13.5px] font-medium hover:bg-accent/50">
+        Digest for {day}
+        <span className="text-xs font-normal text-muted-foreground">
+          {shipped.length} shipped, {rejected.length} rejected, {waiting.length} waiting on you
+        </span>
+      </summary>
+      <pre className="px-2 pb-4 font-sans text-[13px] leading-relaxed whitespace-pre-wrap text-foreground/85">
+        {text}
+      </pre>
+    </details>
   );
 }
 
 /**
- * The software / dark factory panel (§10.1, experimental): the live pipeline diagram, the
- * agent pool and budget, merge checks, recent results and the issues ignored for their author.
+ * A project's software or dark factory (§10.1): what it is doing now (its state, its figures and
+ * the live pipelines), its pull requests, and what came of the work.
  */
-export function FactoryPanel({ project }: { project: Project }) {
+export function FactoryPanel({
+  project,
+  view: asked,
+}: {
+  project: Project;
+  view?: FactoryPanelView;
+}) {
   const projectId = project.id;
   const client = useClient();
   const queryClient = useQueryClient();
   const { data: f } = useFactoryStatus(projectId);
   // `#spot-checks`: opened from the inbox's spot-check item.
-  const hash = useLocation({ select: (l) => l.hash });
-  const [limitsOpen, setLimitsOpen] = useState(false);
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: factoryKeys.all });
-  const fail = (title: string) => (e: Error) => toast.error(title, { description: e.message });
+  const focusChecks = useLocation({ select: (l) => l.hash }) === SPOT_CHECKS_ANCHOR;
+  const view = asked ?? (focusChecks ? "results" : "now");
+  const navigate = useNavigate();
+  // In the address, so going back from an item returns to the view it was opened from.
+  const setView = (next: FactoryPanelView) =>
+    void navigate({
+      to: "/projects/$projectId",
+      params: { projectId },
+      search: { view: next },
+      replace: true,
+    });
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const resume = useMutation({
     mutationFn: () => client.factory.resume(projectId),
     onSuccess: () => {
-      toast.success("Loop resumed");
-      refresh();
+      toast.success("Factory resumed");
+      void queryClient.invalidateQueries({ queryKey: factoryKeys.all });
     },
-    onError: fail("Couldn't resume"),
-  });
-  const digest = useMutation({
-    mutationFn: () => client.factory.digest(projectId),
-    onSuccess: (d) => {
-      toast.success("Digest ready in your inbox", {
-        description: `${d.shipped.length} shipped, ${d.rejected.length} rejected, ${d.waiting.length} waiting`,
-      });
-      refresh();
-    },
-    onError: fail("Couldn't build the digest"),
+    onError: (e: Error) => toast.error("Couldn't resume", { description: e.message }),
   });
 
-  if (!f) return <Skeleton className="h-72 w-full rounded-xl" />;
+  if (!f) {
+    return (
+      <div className="space-y-6 px-6 py-6">
+        <Skeleton className="h-8 w-72" />
+        <Skeleton className="h-72 w-full rounded-xl" />
+      </div>
+    );
+  }
   const stopped = f.killSwitch || f.globalKillSwitch || f.loopState === "stopped";
-  const readyCount = f.inProgress.filter(
-    (w) => w.step === "merge" && w.stage === "verifying",
-  ).length;
-  const budgetUsd = f.limits.dailyBudget.usd;
-  const budgetTokens = f.limits.dailyBudget.tokens;
-  const budgetPaused = f.loopState === "paused" && isBudgetPause(f.pausedReason);
-  const spent = budgetUsd ? f.spendToday.usd : f.spendToday.tokens;
-
+  const paused = f.loopState === "paused";
   return (
-    <section
-      className="overflow-hidden rounded-xl border border-border bg-card"
-      data-testid="factory-panel"
-    >
-      <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-primary/12 text-primary">
-          <Factory className="size-4" />
-        </span>
-        <div>
-          <div className="flex items-center gap-2 text-[14px] font-medium">
-            {MODE_LABEL[f.mode]}
-            {f.experimental && <ExperimentalBadge />}
-          </div>
-          <div className="text-2xs text-muted-foreground">
-            {f.mode === "dark_factory"
-              ? "The scout and trusted issues feed the pipelines; "
-              : "Trusted GitHub issues feed the pipelines; "}
-            {f.limits.autoMerge
-              ? "CodeDen merges when every check passes."
-              : "you merge the pull requests."}
-          </div>
-        </div>
-        <div className="ml-auto flex flex-wrap items-center gap-1">
-          <AppPreviewButton projectId={projectId} />
-          <OpenFactoryViewButton projectId={projectId} variant="outline" />
-          {f.loopState === "paused" && !f.drain && (
-            <Button size="sm" onClick={() => resume.mutate()} disabled={resume.isPending}>
-              <Play /> Resume
-            </Button>
-          )}
-          <FactoryRunButtons f={f} stopped={stopped} />
-          <IconAction
-            label="Digest"
-            hint="Write today's digest to your inbox: what shipped, what was rejected, what waits on you."
-            onClick={() => digest.mutate()}
-            disabled={digest.isPending}
-          >
-            <Newspaper />
-          </IconAction>
-          <IconAction label="Factory settings" onClick={() => setLimitsOpen(true)}>
-            <SlidersHorizontal />
-          </IconAction>
-          <IconAction label="Vision" hint="The vision the factory builds toward" asChild>
-            <Link to="/projects/$projectId/vision" params={{ projectId }}>
-              <FileText />
-            </Link>
-          </IconAction>
-          <FactoryGuideButton />
-          <KillSwitchButton
-            scope={{ projectId }}
-            on={f.killSwitch}
-            drain={f.drain}
-            paused={f.loopState === "paused"}
-          />
-        </div>
-      </div>
-
-      <div className="space-y-4 px-4 py-4">
-        {f.stallReason && (
-          <p
-            role="status"
-            className="rounded-lg border border-status-waiting/30 bg-status-waiting/[0.06] px-3 py-2 text-xs"
-          >
-            <strong>Factory needs attention</strong> · {f.stallReason}
-          </p>
-        )}
-        {(f.globalKillSwitch || f.pausedReason || !f.visionExists) && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-status-waiting/30 bg-status-waiting/[0.06] px-3 py-2 text-2xs">
-            <AlertTriangle className="size-3.5 text-status-waiting" />
-            <span className="min-w-0 flex-1">
-              {f.globalKillSwitch
-                ? "The global kill switch is on: no project's factory runs."
-                : !f.visionExists
-                  ? "The vision file is missing; the loop will not start work without it."
-                  : `Paused: ${f.pausedReason}`}
-            </span>
-            {f.globalKillSwitch && <KillSwitchButton scope="global" on size="xs" />}
-            {!f.globalKillSwitch && f.visionExists && budgetPaused && (
-              <ResetBudgetButton projectId={projectId} />
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="factory-panel">
+      <SectionBar
+        actions={
+          <>
+            <AppPreviewButton projectId={projectId} />
+            <OpenFactoryViewButton projectId={projectId} />
+            {paused && !f.drain && (
+              <Button size="sm" onClick={() => resume.mutate()} disabled={resume.isPending}>
+                <Play /> Resume
+              </Button>
             )}
-          </div>
-        )}
-        <div>
-          <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-2xs font-medium text-muted-foreground">Pipelines</span>
-            {/* On a phone the chips need the row; the hint is in each chip's tooltip too. */}
-            <span className="hidden text-3xs text-muted-foreground/80 sm:inline">
-              Click an issue to open the agent working on it
-            </span>
-            <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-              <WipChip f={f} />
-              {f.drain && !stopped ? (
-                <DrainChip f={f} />
-              ) : (
-                <LoopState state={f.loopState} stopped={stopped} />
-              )}
-            </span>
-          </div>
-          <PipelineDiagram f={f} />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Meter
-            label="Spend today"
-            value={spent}
-            max={budgetUsd ?? budgetTokens ?? 0}
-            display={
-              budgetUsd
-                ? `${usd(f.spendToday.usd)} / ${usd(budgetUsd)}`
-                : `${compact(f.spendToday.tokens)} / ${compact(budgetTokens ?? 0)}`
-            }
-            action={
-              (budgetUsd || budgetTokens) && spent > 0 && !budgetPaused ? (
-                <ResetBudgetButton projectId={projectId} link />
-              ) : undefined
-            }
-            note={f.budgetResetAt && `since ${clockTime(f.budgetResetAt)}`}
-          />
-          <Meter
-            label="Agents working"
-            value={f.activeSessions}
-            max={f.limits.maxConcurrentSessions}
-            display={`${f.activeSessions} / ${f.limits.maxConcurrentSessions}`}
-            warn={false}
-          />
-          <Meter
-            label="PRs in progress"
-            value={f.wip.openPrs}
-            max={f.wip.limit}
-            display={`${f.wip.openPrs} / ${f.wip.limit}`}
-            warn={false}
-          />
-          {f.limits.autoMerge ? (
-            <Meter
-              label="Merges today"
-              value={f.mergesToday}
-              max={f.limits.maxMergesPerDay}
-              display={`${f.mergesToday} / ${f.limits.maxMergesPerDay}`}
-              warn={false}
+            <KillSwitchButton
+              scope={{ projectId }}
+              on={f.killSwitch}
+              drain={f.drain}
+              paused={paused}
             />
+            <FactoryMenu f={f} stopped={stopped} onSettings={() => setSettingsOpen(true)} />
+          </>
+        }
+      >
+        <Segmented
+          label="Factory view"
+          value={view}
+          onChange={setView}
+          segments={[
+            { id: "now", label: "Now" },
+            { id: "prs", label: "Pull requests", count: f.pullRequests.length },
+            {
+              id: "results",
+              label: "Results",
+              ...(f.spotChecks.outstanding > 0
+                ? { count: f.spotChecks.outstanding, attention: true }
+                : {}),
+            },
+          ]}
+        />
+      </SectionBar>
+      <div key={view} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+        <div className="@container w-full max-w-[100rem] space-y-9 px-4 pt-3 pb-10 sm:px-6">
+          {view === "now" ? (
+            <>
+              <Notices f={f} />
+              <FactorySummary f={f} stopped={stopped} />
+              <PipelineDiagram f={f} />
+              <Rules f={f} />
+            </>
+          ) : view === "prs" ? (
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-10 @[64rem]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              <PullRequestsCard projectId={projectId} pullRequests={f.pullRequests} />
+              <ChecksColumn projectId={projectId} checks={f.mergeChecks} />
+            </div>
           ) : (
-            <Meter
-              label="Ready for you"
-              value={readyCount}
-              max={Math.max(readyCount, 1)}
-              display={`${readyCount} PR${readyCount === 1 ? "" : "s"}`}
-              warn={false}
-            />
+            <>
+              <div>
+                <SpotChecksCard
+                  projectId={projectId}
+                  spotChecks={f.spotChecks}
+                  focus={focusChecks}
+                />
+                <LessonsCard
+                  projectId={projectId}
+                  lessons={f.lessons}
+                  learning={f.tuning.learnFromReviews}
+                />
+                <ScorecardCard projectId={projectId} />
+                <StepTimesCard projectId={projectId} />
+                <Digest f={f} />
+              </div>
+              <div className="grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-10 @[64rem]:grid-cols-2">
+                <RecentColumn projectId={projectId} recent={f.recent} />
+                <IgnoredColumn projectId={projectId} ignored={f.ignored} />
+              </div>
+            </>
           )}
-          <Meter
-            label="Failures in a row"
-            value={f.consecutiveFailures}
-            max={f.limits.pauseAfterConsecutiveFailures}
-            display={`${f.consecutiveFailures} / ${f.limits.pauseAfterConsecutiveFailures}`}
-          />
         </div>
-        <PullRequestsCard projectId={projectId} pullRequests={f.pullRequests} />
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-3">
-          <ChecksColumn projectId={projectId} checks={f.mergeChecks} />
-          <RecentColumn projectId={projectId} recent={f.recent} />
-          <IgnoredColumn projectId={projectId} ignored={f.ignored} />
-        </div>
-        <SpotChecksCard
-          projectId={projectId}
-          spotChecks={f.spotChecks}
-          focus={hash === SPOT_CHECKS_ANCHOR}
-        />
-        <LessonsCard
-          projectId={projectId}
-          lessons={f.lessons}
-          learning={f.tuning.learnFromReviews}
-        />
-        <ScorecardCard projectId={projectId} />
-        <StepTimesCard projectId={projectId} />
-        {f.lastDigest && (
-          <details className="rounded-lg border border-border bg-surface px-3 py-2 text-2xs">
-            <summary className="cursor-pointer text-muted-foreground">
-              Digest {f.lastDigest.day}: {f.lastDigest.shipped.length} shipped,{" "}
-              {f.lastDigest.rejected.length} rejected, {f.lastDigest.waiting.length} waiting on you
-            </summary>
-            <pre className="mt-2 font-sans text-2xs leading-relaxed whitespace-pre-wrap text-foreground/85">
-              {f.lastDigest.text}
-            </pre>
-          </details>
-        )}
-        <p className="text-3xs text-muted-foreground/80">
-          {compact(f.spendToday.tokens)} tokens today · trusted:{" "}
-          {[f.githubLogin, ...f.limits.trustedAuthors]
-            .filter(Boolean)
-            .map((l) => `@${l}`)
-            .join(", ") || "the GitHub account"}{" "}
-          · auto-merge {f.limits.autoMerge ? "on" : "off"} · protected:{" "}
-          {f.limits.protectedPaths.join(", ") || "from the vision"} · deploys{" "}
-          {f.limits.allowDeploys ? "allowed" : "off"} · CI{" "}
-          {f.tuning.requireCi ? "auto-detected" : "optional"} ·{" "}
-          {f.tuning.maxChangedLines !== null
-            ? `up to ${f.tuning.maxChangedLines.toLocaleString()} changed lines`
-            : "no size limit"}
-          {/* As of the panel's last refresh: on factory events, every 30 s while work is in
-              flight, every 5 min while idle (`useFactoryStatus`). */}
-          {f.lastTickAt && ` · last check ${ago(f.lastTickAt)}`}
-        </p>
       </div>
-      <AutonomyDialog project={project} open={limitsOpen} onOpenChange={setLimitsOpen} />
-    </section>
+      <AutonomyDialog project={project} open={settingsOpen} onOpenChange={setSettingsOpen} />
+    </div>
   );
 }

@@ -5,8 +5,11 @@ import { EmptyState } from "@/components/common/bits";
 import { SessionComposer } from "@/components/composer/composer";
 import { DevPreviewBar } from "@/components/harden/dev-preview/bar";
 import { HardenComposerLock } from "@/components/harden/sandboxes/composer-lock";
+import { ReadOnlyBadge } from "@/components/orchestration/role-badge";
 import { ArchivedRoleNotice, isArchivedRole } from "@/components/orchestration/start-fresh";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SessionCostChip } from "@/components/usage/session-cost";
+import { statusLabel } from "@/lib/format";
 import {
   useEarlierTurns,
   useProjectArchived,
@@ -16,12 +19,14 @@ import {
 import { checksRunning } from "@/lib/transcript/checks";
 import { activeTurn } from "@/lib/transcript/reducer";
 import { openFollowups } from "@/lib/transcript/timeline";
+import { cn } from "@/lib/utils";
 import { useFollowupsStore } from "@/stores/followups";
 import { useNewSessionStore } from "@/stores/new-session";
 import { FirstMessage } from "./first-message";
 import { FollowupChips } from "./followup-chips";
 import { McpNotice } from "./mcp-notice";
 import { QueuedMessages } from "./queued-messages";
+import { ThreadActions } from "./thread-actions";
 import { ThreadHeader } from "./thread-header";
 import { Transcript } from "./transcript";
 
@@ -43,12 +48,13 @@ function TranscriptSkeleton() {
 export function ThreadView({
   sessionId,
   empty,
-  overview,
+  header,
   focusItemId,
 }: {
   sessionId: string;
   empty?: React.ReactNode;
-  overview?: React.ReactNode;
+  /** Replaces the thread's own header; gets its cost and actions (stop, panels, the ⋯ menu). */
+  header?: (actions: React.ReactNode) => React.ReactNode;
   focusItemId?: string;
 }) {
   // An older archived session isn't in the snapshot: it is fetched by id.
@@ -80,7 +86,7 @@ export function ThreadView({
     if (firstMessage) {
       return (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="h-12 shrink-0 border-b border-border" />
+          <div className="h-[var(--page-bar)] shrink-0 border-b border-border" />
           <FirstMessage input={firstMessage} status="starting" />
         </div>
       );
@@ -88,7 +94,7 @@ export function ThreadView({
     if (loading) {
       return (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="h-12 shrink-0 border-b border-border" />
+          <div className="h-[var(--page-bar)] shrink-0 border-b border-border" />
           <TranscriptSkeleton />
         </div>
       );
@@ -102,7 +108,27 @@ export function ThreadView({
 
   return (
     <div key={session.id} className="workspace-enter flex min-h-0 flex-1 flex-col">
-      <ThreadHeader session={session} running={running} />
+      {header ? (
+        header(
+          <>
+            {(session.status === "waiting" || session.status === "failed") && (
+              <span
+                className={cn(
+                  "text-xs font-medium",
+                  session.status === "failed" ? "text-status-failed" : "text-status-waiting",
+                )}
+              >
+                {statusLabel[session.status]}
+              </span>
+            )}
+            <ReadOnlyBadge className="hidden lg:inline-flex" />
+            <SessionCostChip sessionId={session.id} className="hidden sm:inline-flex" />
+            <ThreadActions session={session} running={running} />
+          </>,
+        )
+      ) : (
+        <ThreadHeader session={session} running={running} />
+      )}
       <DevPreviewBar session={session} />
       {session.workspace?.waiting?.login && !session.workspace.paused && (
         <div className="border-b bg-muted/40 p-3">
@@ -112,7 +138,6 @@ export function ThreadView({
           />
         </div>
       )}
-      {overview}
       <McpNotice session={session} />
       {error ? (
         <EmptyState icon={<Sparkles />} title="Couldn't load this session" className="flex-1">

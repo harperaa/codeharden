@@ -97,7 +97,8 @@ for (const size of SIZES) {
     const { context, page } = await openContext(browser, size);
     try {
       const screens: [string, string][] = [
-        ["orchestrator", "/"],
+        ["home", "/"],
+        ["orchestrator", "/orchestrator"],
         ["session", `/sessions/${sessionId}`],
         ["inbox", "/inbox"],
         ["project home", `/projects/${project}`],
@@ -125,7 +126,7 @@ for (const size of SIZES) {
       await expect(drawer).toBeVisible();
       await drawer.getByRole("link", { name: /Orchestrator/ }).click();
       await expect(drawer).toBeHidden();
-      await expect(page).toHaveURL(/\/$/);
+      await expect(page).toHaveURL(/\/orchestrator$/);
 
       // The right panel opens over the transcript as a sheet, then closes.
       await page.goto(`${env("CODEDEN_E2E_URL")}/sessions/${sessionId}`);
@@ -146,11 +147,11 @@ for (const size of SIZES) {
       // Row actions are visible without hover on touch screens.
       if (size.nav === "drawer") {
         await page.getByTestId("mobile-nav-button").click();
-        const home = page.getByTestId("mobile-nav").locator('a[title="Project home"]').first();
-        await expect(home).toBeVisible();
-        const opacity = await home.evaluate(
-          (el) => getComputedStyle(el.parentElement as Element).opacity,
-        );
+        const add = page.getByTestId("mobile-nav").getByRole("link", { name: /^New session in/ });
+        await expect(add.first()).toBeVisible();
+        const opacity = await add
+          .first()
+          .evaluate((el) => getComputedStyle(el.parentElement as Element).opacity);
         expect(opacity).toBe("1");
       }
     } finally {

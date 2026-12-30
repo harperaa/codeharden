@@ -1,7 +1,12 @@
 import { CODEDEN_VERSION, type McpTokenClaims } from "@codeden/contracts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  CancelledNotificationSchema,
+  ListToolsRequestSchema,
+  type RequestId,
+} from "@modelcontextprotocol/sdk/types.js";
 import type { ToolRegistry } from "./registry";
 import type { McpTokenStore } from "./tokens";
 
@@ -36,6 +41,51 @@ export interface McpRequestOptions {
 export type McpHandler = (request: Request, opts?: McpRequestOptions) => Promise<Response>;
 
 /**
+ * The tool calls running now, so a client's `notifications/cancelled` reaches its call: the
+ * endpoint is stateless, so the two arrive as separate requests with nothing else in common.
+ *
+ * A call is found by its token and request id together. Request ids are only unique within a
+ * client (most count from 0), so by id alone one session could stop another's call. Several
+ * clients can share a session's token, too: when two of their calls run under one id, neither is
+ * cancelled, because stopping the wrong one is worse than letting one finish.
+ */
+export class RunningCalls {
+  private readonly byToken = new Map<string, Map<RequestId, Set<AbortController>>>();
+
+  /** Run `call` with a signal that `cancel` can abort (as can `signal`, its own request's). */
+  async run<T>(
+    token: string,
+    id: RequestId,
+    signal: AbortSignal,
+    call: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    const controller = new AbortController();
+    const calls = this.byToken.get(token) ?? new Map<RequestId, Set<AbortController>>();
+    this.byToken.set(token, calls);
+    const same = calls.get(id) ?? new Set();
+    calls.set(id, same);
+    same.add(controller);
+    try {
+      return await call(AbortSignal.any([signal, controller.signal]));
+    } finally {
+      same.delete(controller);
+      if (same.size === 0) calls.delete(id);
+      if (calls.size === 0) this.byToken.delete(token);
+    }
+  }
+
+  cancel(token: string, id: RequestId): void {
+    const same = this.byToken.get(token)?.get(id);
+    if (same?.size === 1) for (const controller of same) controller.abort();
+  }
+
+  /** Tokens with a call running (tests: nothing is left behind). */
+  get size(): number {
+    return this.byToken.size;
+  }
+}
+
+/**
  * The internal MCP endpoint (`/mcp`, §4.4, §8.3): Streamable HTTP in stateless mode, one MCP
  * server and transport per request. Every request needs a live per-session bearer token,
  * whose role decides which tools are listed and callable. Responses stream as SSE, so a
@@ -43,8 +93,10 @@ export type McpHandler = (request: Request, opts?: McpRequestOptions) => Promise
  * remote runner's proxy arrive over its link and are answered here too (`runner/mcp-link.ts`).
  */
 export function createMcpHandler(deps: McpEndpointDeps): McpHandler {
+  const running = new RunningCalls();
   return async (request, opts = {}) => {
-    const verified = deps.tokens.verify(bearerOf(request));
+    const token = bearerOf(request) ?? "";
+    const verified = deps.tokens.verify(token);
     const claims = verified && (opts.accept?.(verified) ?? true) ? verified : undefined;
     if (!claims) {
       return jsonRpcError(401, "Missing or invalid CodeDen session token", {
@@ -69,14 +121,20 @@ export function createMcpHandler(deps: McpEndpointDeps): McpHandler {
         sessionId: claims.sessionId,
       }),
     }));
+    server.setNotificationHandler(CancelledNotificationSchema, ({ params }) => {
+      if (params.requestId !== undefined) running.cancel(token, params.requestId);
+    });
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
-      const result = await deps.registry.call(req.params.name, req.params.arguments, {
-        role: claims.role,
-        sessionId: claims.sessionId,
-        projectId: claims.projectId,
-        caller: "mcp",
-        signal: extra.signal,
-      });
+      const result = await running.run(token, extra.requestId, extra.signal, (signal) =>
+        deps.registry.call(req.params.name, req.params.arguments, {
+          role: claims.role,
+          sessionId: claims.sessionId,
+          projectId: claims.projectId,
+          caller: "mcp",
+          signal,
+          meta: req.params._meta,
+        }),
+      );
       const images = (result.images ?? []).map((image) => ({
         type: "image" as const,
         data: image.data,

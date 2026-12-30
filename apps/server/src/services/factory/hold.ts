@@ -24,7 +24,9 @@ import { ACTIVE_STAGES, WAITING_STAGES } from "./store";
  */
 
 /** Whether a synced issue is held: open, with the hold label. */
-export function issueHeld(issue: GithubIssue | null | undefined): boolean {
+export function issueHeld(
+  issue: { state: string; labels: readonly string[] } | null | undefined,
+): boolean {
   return issue?.state === "open" && issue.labels.includes(FACTORY_HOLD_LABEL);
 }
 

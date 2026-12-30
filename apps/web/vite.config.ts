@@ -49,9 +49,16 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          // Icons in one chunk: split by page they'd be dozens of tiny requests on a first load,
-          // which costs a phone on plain http over the LAN or a VPN more than the bytes.
           groups: [
+            // zod and its setting (`src/lib/zod-jitless.ts`) run before any schema is made: a chunk
+            // runs after the ones it imports, so in the entry the setting would come too late.
+            {
+              name: "zod",
+              test: /[\\/]node_modules[\\/]zod[\\/]|[\\/]src[\\/]lib[\\/]zod-jitless\.ts$/,
+              includeDependenciesRecursively: false,
+            },
+            // Icons in one chunk: split by page they'd be dozens of tiny requests on a first load,
+            // which costs a phone on plain http over the LAN or a VPN more than the bytes.
             {
               name: "icons",
               test: /[\\/]lucide-react[\\/]/,

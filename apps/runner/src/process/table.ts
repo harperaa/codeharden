@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { readdir, readFile, readlink } from "node:fs/promises";
+import { uptime } from "node:os";
 import type { ProcessRow } from "./inside";
 
 /** Run a command for its output. With `partial`, a non-zero exit still returns what it printed. */
@@ -22,10 +23,15 @@ function run(file: string, args: string[], timeoutMs = 30_000, partial = false):
   });
 }
 
-/** PowerShell: every process with its parent, executable, command line and start time. */
+/**
+ * PowerShell: every process with its parent, executable, command line, start time and whether it
+ * has a window of its own.
+ */
 const WINDOWS_QUERY = [
   "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
-  "@(Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ p = $_.ProcessId; pp = $_.ParentProcessId; e = $_.ExecutablePath; c = $_.CommandLine; t = if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { $null } } }) | ConvertTo-Json -Compress",
+  "$w = @{}",
+  "foreach ($q in [Diagnostics.Process]::GetProcesses()) { try { if ($q.MainWindowHandle -ne 0) { $w[$q.Id] = 1 } } catch {} }",
+  "@(Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ p = $_.ProcessId; pp = $_.ParentProcessId; e = $_.ExecutablePath; c = $_.CommandLine; w = $w[[int]$_.ProcessId]; t = if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { $null } } }) | ConvertTo-Json -Compress",
 ].join("; ");
 
 const text = (v: unknown) => (typeof v === "string" && v ? v : null);
@@ -41,7 +47,7 @@ export function parseWindowsTable(json: string): ProcessRow[] {
   const parsed = JSON.parse(trimmed) as unknown;
   const list = Array.isArray(parsed) ? parsed : [parsed];
   return list.flatMap((raw) => {
-    const r = raw as { p?: unknown; pp?: unknown; e?: unknown; c?: unknown; t?: unknown };
+    const r = raw as Record<"p" | "pp" | "e" | "c" | "t" | "w", unknown>;
     if (typeof r.p !== "number") return [];
     return [
       {
@@ -51,6 +57,7 @@ export function parseWindowsTable(json: string): ProcessRow[] {
         commandLine: text(r.c),
         cwd: null,
         startedAt: time(r.t),
+        ...(r.w ? { hasWindow: true as const } : {}),
       },
     ];
   });
@@ -61,39 +68,58 @@ export function parseWindowsTable(json: string): ProcessRow[] {
  * process's working directory; the only way to get it is to read that process's memory, which
  * CodeDen never does (it needs code compiled at runtime, and antivirus rightly flags both, #608).
  * Processes are matched by executable and command line instead, and, when a session stops, by
- * the process tree (`cutOffByStop`).
+ * the process tree (`AgentTree`). `first` runs before, in the same PowerShell.
  */
-async function windowsTable(): Promise<ProcessRow[]> {
-  const args = ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_QUERY];
+export async function windowsTable(first = ""): Promise<ProcessRow[]> {
+  const args = ["-NoProfile", "-NonInteractive", "-Command", first + WINDOWS_QUERY];
   return parseWindowsTable(await run("powershell.exe", args));
+}
+
+/** When this computer started, in seconds since the epoch (Linux). */
+async function linuxBoot(): Promise<number> {
+  const stat = await readFile("/proc/stat", "utf8").catch(() => "");
+  const rounded = Number(/^btime (\d+)$/m.exec(stat)?.[1] ?? Number.NaN);
+  const exact = Date.now() / 1000 - uptime();
+  // Some containers tell their own uptime, and not when the computer started.
+  return Math.abs(exact - rounded) < 2 ? exact : rounded;
+}
+
+/** A process's parent and start from `/proc/<pid>/stat`; null when there is none any more. */
+async function linuxStat(
+  pid: number,
+  bootSeconds: number,
+): Promise<{ ppid: number; startedAt: number | null } | null> {
+  const line = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "");
+  // `pid (comm) state ppid ... starttime ...`; comm may contain spaces and parentheses.
+  const fields = line.slice(line.lastIndexOf(")") + 2).split(" ");
+  const ppid = Number(fields[1]);
+  if (!line || !Number.isFinite(ppid)) return null;
+  // One that has ended and that nobody has collected: common in a container without an init.
+  if (fields[0] === "Z") return null;
+  // Clock ticks after boot; USER_HZ is 100 on every mainstream Linux.
+  const ticks = Number(fields[19]);
+  const startedAt = Number.isFinite(bootSeconds + ticks)
+    ? (bootSeconds + ticks / 100) * 1000
+    : null;
+  return { ppid, startedAt };
 }
 
 /** Linux: everything from /proc (entries of other users' processes may be unreadable). */
 async function linuxTable(): Promise<ProcessRow[]> {
-  const stat = await readFile("/proc/stat", "utf8").catch(() => "");
-  const bootSeconds = Number(/^btime (\d+)$/m.exec(stat)?.[1] ?? Number.NaN);
+  const bootSeconds = await linuxBoot();
   const pids = (await readdir("/proc")).filter((name) => /^\d+$/.test(name));
   const rows = await Promise.all(
     pids.map(async (name): Promise<ProcessRow | null> => {
       const dir = `/proc/${name}`;
-      const line = await readFile(`${dir}/stat`, "utf8").catch(() => "");
-      // `pid (comm) state ppid ... starttime ...`; comm may contain spaces and parentheses.
-      const fields = line.slice(line.lastIndexOf(")") + 2).split(" ");
-      const ppid = Number(fields[1]);
-      if (!line || !Number.isFinite(ppid)) return null;
-      // Clock ticks after boot; USER_HZ is 100 on every mainstream Linux.
-      const ticks = Number(fields[19]);
-      const startedAt = Number.isFinite(bootSeconds + ticks)
-        ? (bootSeconds + ticks / 100) * 1000
-        : null;
+      const stat = await linuxStat(Number(name), bootSeconds);
+      if (!stat) return null;
       const cmdline = await readFile(`${dir}/cmdline`, "utf8").catch(() => "");
       return {
         pid: Number(name),
-        ppid,
+        ...stat,
         exe: await readlink(`${dir}/exe`).catch(() => null),
         commandLine: cmdline ? cmdline.replace(/\0+$/, "").replace(/\0/g, " ") : null,
         cwd: await readlink(`${dir}/cwd`).catch(() => null),
-        startedAt,
       };
     }),
   );
@@ -137,6 +163,14 @@ async function psTable(): Promise<ProcessRow[]> {
     .then(parseLsofCwds)
     .catch(() => new Map<number, string>());
   return rows.map((r) => ({ ...r, cwd: cwds.get(r.pid) ?? null }));
+}
+
+/** When the process with this id started, right now; null when that can't be told. Not on Windows. */
+export async function startOf(pid: number): Promise<number | null> {
+  if (process.platform === "linux")
+    return (await linuxStat(pid, await linuxBoot()))?.startedAt ?? null;
+  const line = await run("ps", ["-o", "lstart=", "-p", String(pid)]).catch(() => "");
+  return time(line.trim());
 }
 
 /**

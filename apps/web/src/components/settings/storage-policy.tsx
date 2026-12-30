@@ -1,10 +1,9 @@
 import type { Settings } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { NumberField } from "@/components/common/number-field";
-import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { SettingRow, SettingsSection, useSettings } from "./settings-ui";
+import { RowSwitch, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 
 const control = "rounded-lg border bg-background text-xs px-2 h-8";
 const fields = [
@@ -40,7 +39,7 @@ export function Policy() {
         label="Release inactive workspaces"
         help="Archiving still attempts an immediate safe release."
       >
-        <Switch checked={p.cleanup} onCheckedChange={(cleanup) => patch({ cleanup })} />
+        <RowSwitch checked={p.cleanup} onCheckedChange={(cleanup) => patch({ cleanup })} />
       </SettingRow>
       {fields.map(([key, label, min, max]) => (
         <SettingRow key={key} label={label}>
@@ -79,7 +78,7 @@ export function Policy() {
           " days, only CodeDen-created branches with a verified recovery reference qualify."
         }
       >
-        <Switch
+        <RowSwitch
           checked={p.retireBranches}
           onCheckedChange={(retireBranches) => patch({ retireBranches })}
         />
@@ -88,7 +87,7 @@ export function Policy() {
         label="Allow device sign-in on a private Box"
         help="For manually started Codex tasks without a delegated key. Use Sign in in the task or under Private Boxes. The login remains on that Box until logout or deletion. Anyone with Box access can use it. Each new Box needs its own sign-in."
       >
-        <Switch
+        <RowSwitch
           checked={p.boxDeviceLogin}
           onCheckedChange={(boxDeviceLogin) => patch({ boxDeviceLogin })}
         />
@@ -97,7 +96,7 @@ export function Policy() {
         label="Back up and delete clean factory Boxes"
         help="With cleanup enabled, archive finished factory tasks to the server and delete their Box after a verified restore rehearsal. Files outside Git and provider sessions are lost. Other idle Boxes pause and keep their disks."
       >
-        <Switch
+        <RowSwitch
           checked={p.factoryBoxBackups}
           onCheckedChange={(factoryBoxBackups) => patch({ factoryBoxBackups })}
         />

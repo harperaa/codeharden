@@ -33,9 +33,7 @@ function Section({
   return (
     <section className="space-y-2">
       <div className="flex min-h-5 items-center gap-2">
-        <h3 className="flex-1 text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-          {title}
-        </h3>
+        <h3 className="flex-1 text-2xs font-medium text-muted-foreground">{title}</h3>
         {action}
       </div>
       {children}
@@ -88,7 +86,7 @@ function LinkedSession({ sessionId }: { sessionId: string }) {
     <Link
       to="/sessions/$sessionId"
       params={{ sessionId }}
-      className="inline-flex items-center gap-1 text-2xs text-primary hover:underline"
+      className="inline-flex items-center gap-1 text-2xs link"
     >
       Session: {session?.title ?? session?.purpose ?? sessionId.slice(0, 8)}
       <ArrowUpRight className="size-3" />

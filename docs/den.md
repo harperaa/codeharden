@@ -1,0 +1,124 @@
+# The Den
+
+The Den is a second way to use CodeDen, for people who would rather hand work over than steer it. You talk to the orchestrator, and your factories work around that one conversation, full screen. Say what you want, and you see it become a piece of work, get built, get checked and ship.
+
+It shows your **factory** projects: the ones in **Software factory** or **Dark factory** mode (see [The software factory and the dark factory](software-factory.md)). Sessions you run yourself, and every other page of CodeDen, stay in the full app. Both views show the same projects and the same orchestrator, and you can switch whenever you like.
+
+Everything that moves in the Den is something that happened: an agent used a tool, a check passed, a change merged. When nothing happens, nothing moves.
+
+## Open it
+
+- Click **Den**, with the lamp, at the top of the sidebar.
+- Press **Alt+Shift+D**. Press it again to go back.
+- Search for "Den" in the command palette (**Ctrl/Cmd+K**).
+
+The first time, a short example shows you how it works: you ask for something, answer a question, find the controls, stop the factory, start it again and look at another world. Whatever it is talking about lights up. The example is labelled, and nothing in it is real. Press **Esc** or **Skip the example** to leave it.
+
+**No factory yet?** The Den offers to [build a small one with you](#build-a-small-factory-together), or takes you to the setup of your project.
+
+**To open CodeDen on the Den every time,** choose **The Den** under **Settings → General → First view**. A link to a page of the full app still opens that page.
+
+## Talk to it
+
+Just type. Your message goes to the orchestrator, the same one as in the full app, with the same history.
+
+- **Ask for a change:** "Add a wish list to the storefront". The orchestrator passes it to that project's manager, who files it as an issue, and the factory takes it on. What you asked for yourself gets the bigger moment when it ships.
+- **Ask how things are:** "What are you working on?" or "Why did that one stop?".
+- **Look closer:** point at a piece of work, tap it, or reach it with **Tab**, and it says what it is and what is happening to it.
+- **Read back:** scroll up for what was said earlier.
+
+Links to your own repositories open at once. Any other address in a reply is shown to you before it opens.
+
+If the orchestrator can't answer, the Den says why and what helps: its agent has reached a usage limit, is signed out, or lost its connection.
+
+## The four worlds
+
+The Den can look four ways. They show the same facts and do the same things, so pick the one you like. Each looks different for a software factory, where people are part of it, and a dark factory, where nobody has to be there.
+
+| World | What you see | Something needs you | A change ships |
+|---|---|---|---|
+| **Lights out** (the first one you see) | A huge factory hall in the dark, lit only by the work itself. Work rolls down the line towards a great door | It rolls back to you, under an amber lamp | The door opens, with its name in the light |
+| **Exposure** | The day as one long photograph of the night sky. Every piece of work is a star that travels along its own arc: the further it is, the closer the work is to done | A star comes down to its question | The arc ends in a fixed star |
+| **The sentence** | No picture, only one sentence that says what is happening right now. Press a part of it to read more | The question takes the page | Its title stands in green, then joins the count |
+| **Strings** | An instrument with a string for every piece of work, plucked when its agent does something | A string turns amber and bends to its answers | It rings, green, and says what it was |
+
+Change it with the cog, under **World**, or in **Settings → General → First view**. What you were typing comes along.
+
+**Sound.** Lights out and Strings can be heard. Sound is off until you turn it on with the cog, once for both. Your browser remembers it, and stays silent on a later visit until your first click or key. Exposure and The sentence are silent.
+
+**If a world can't run** in your browser (three of them need WebGL 2), the Den shows The sentence instead and tells you why. The cog says it too, with a way to try your world again. A browser whose graphics stopped twice in a row switches them off for a few minutes; reloading the page brings them back at once.
+
+## When something needs you
+
+Questions, approvals, pull requests to merge and work that got stuck come into the conversation, one at a time, with their answers. Whatever waits for you is amber, and nothing else is.
+
+- **Pick an answer,** or type it. If the field says "Or in your own words", what you type is the answer. If the question is settled while you type, or another one takes its place, your words stay in the field and nothing is answered.
+- **Ask something first.** A sentence that ends in a question mark goes to the orchestrator. The open question comes back after the reply.
+- **Later** puts it off for half an hour when other things wait behind it.
+- **Approvals** take the button or its exact words, never just "yes". You see exactly what would run, change or be reached, and last, in quotes, the reason that was given for it. Anything that can't be shown in full, such as a long command, a plan or a change that only names its files, opens on its own page.
+
+**A factory that paused by itself,** after several failures for example, waits until you resume it. The Den says which one and why, with a link to its page. One that has used up its budget for the day goes on by itself tomorrow, and the Den says that too.
+
+What one of **your own sessions** asks is answered in the full app. The Den tells you that it waits, with a link to it.
+
+In a dark factory, agents don't wait for you. They decide from your vision, and you find those decisions in the inbox and the daily digest. Some things still come to you, such as changes to protected areas.
+
+## Stop and start
+
+You can stop your factories at any moment:
+
+1. Move the pointer near an edge of the screen (or tap an empty spot) and press the stop. In The sentence, that is the full stop at the end. Or just type **stop**. That always means your factories, also while an agent asks something and offers "Stop" as an answer; to give that answer, press it.
+2. Choose how:
+   - **Finish, then stop** starts nothing new and stops once the work in progress is done.
+   - **Stop now** stops every agent at once. Work without a pull request goes back in the queue, and open pull requests stay open. If an agent can't be stopped, the Den says which one, with a link to it, and CodeDen keeps trying. Until it is gone nothing else starts on its work, and the Den doesn't say that everything has stopped.
+
+This stops every factory the Den shows. Type **go**, or press the same control, to start again. That starts what the Den stopped, from any device. A factory you stopped in the full app, before or after, stays stopped until you start it there, and the Den says so. The same goes for the global kill switch. If you change your mind quickly, or on another device, the last thing you said counts. To stop just one, use its [kill switch](software-factory.md#the-kill-switch) in the full app.
+
+## Settings
+
+The controls stay out of sight until you reach for them: move the pointer to an edge, tap an empty spot or press **Tab**. The **cog** then opens a panel beside the world:
+
+- **World,** and the sound of worlds that have one.
+- **Your factories.** For each: its mode, the daily budget, how many agents work at once, whether it merges by itself and, in a dark factory, whether it looks for work by itself. **All settings** has the rest. The mode is confirmed in its own window; the rest changes when you press **Save**, and what you haven't saved is still there when you open the panel again.
+- **Vision,** and the project's page in the full app.
+- The tutorial, and **Show the introduction again**.
+
+**Open full app** is at the top of the panel.
+
+Your choice of first view and world is kept on your CodeDen server, so your phone shows the same as your desk.
+
+## Go back to the full app
+
+Press **Alt+Shift+D**, or choose **Open full app** behind the cog. Your work carries on whichever view you are in, and also when you close both.
+
+## Build a small factory together
+
+If you have never run a factory, let the Den show you one with a real little app. Plan for 20 to 30 minutes; it depends on your agents. Choose **Show me with a small app** in the Den, or behind the cog.
+
+Before you start, turn on **Settings → General → Factory app preview**: CodeHarden keeps it off by default, and the tutorial runs its app through it. While it is off, the tutorial stops with a message before it makes anything; turn it on and choose **Try again**.
+
+First it tells you exactly what it will make, and nothing exists until you say yes:
+
+- a small to-do app in a new folder on your computer,
+- a private repository for it on your GitHub, which you confirm separately,
+- a software factory on that repository, run by your own coding agents, which merges what passes review by itself. It names who builds and who reviews; **Choose the agents** lets you pick another agent or model for each job, for all your projects. The factory works with a budget of $5 or 10 million tokens a day, whichever comes first. After that it starts nothing new; finishing what is under way can cost up to about $3 more. The tokens are there for agents whose price CodeDen doesn't know.
+
+If something is missing, such as a GitHub sign-in, it helps you with that first.
+
+If your agent reaches its usage limit on the way, the Den says until when, and the tutorial goes on by itself after that. If you chose another agent for reviews and only that one is out, the agent that built the change reviews it.
+
+Then you ask for one small change in your own words, such as "Make it green". You see it become an issue, get planned, built and reviewed, and merge. Then you look at it in your running app. Until here you have a software factory, which builds what you ask for. Next you switch it to a dark factory in the settings, or skip that part. A dark factory has a scout, which compares the app with its vision and finds something to improve by itself. You stop the factory and start it again, and see how to get to the full app and back.
+
+At the end you decide what happens to it: keep it running, stop it, remove it from CodeDen, or set up a project of your own. The folder and the repository stay yours whatever you choose.
+
+You can leave at any time (type "leave the tutorial", or use the cog) and carry on later where you were. Leaving doesn't stop the factory. Say **stop** if you want that too.
+
+If something goes wrong, you can also choose **Start over**. You get a new app in a new folder. What was made before stays where it is, with its factory switched off.
+
+## On a phone
+
+The Den works on a phone over [your own network](remote-access.md): same conversation, same questions, same stop. Tap an empty spot for the controls. The tutorial works only on the computer CodeDen is on, where its app runs.
+
+## Keyboard and screen readers
+
+The message field has the keyboard when the Den opens. **Tab** goes through the work, the answers and the controls, which show themselves while they have the focus. For screen readers the conversation is read out as it arrives, and the work in progress is there as a list of plain sentences. If your system asks for less motion, changes fade instead of moving.

@@ -30,6 +30,7 @@
   --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
+  --color-field: var(--field);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--accent-foreground);
@@ -40,6 +41,11 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --text-color-primary: var(--primary-text);
+  --text-color-status-waiting: var(--status-waiting-text);
+  --text-color-chart-2: var(--chart-2-text);
+  --text-color-chart-4: var(--chart-4-text);
+  --text-color-chart-5: var(--chart-5-text);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -73,7 +79,15 @@
 
 /*
  * CodeDen design tokens. Dark is the primary theme; light mirrors it.
- * Neutrals are a cool slate; the accent is a warm ember amber.
+ *
+ * - Neutrals are a cool slate. The one accent is the logo's amber (#f59e0b), the same in both
+ *   themes. It marks where you are, the main action and what waits on you, and nothing else.
+ * - `--primary` fills (buttons, switches); `--primary-text` is the same amber as text, darkened
+ *   on light so it reads (5:1 or more). Text on an amber fill is always dark.
+ * - Surfaces step up from the sidebar to the page, cards and popovers. Prefer space and type over
+ *   another border. Dark is a slate, not near-black, so it reads in a bright room (#661).
+ * - Contrast, on every surface: text and status colours at least 4.5:1, `--input` (the outline of
+ *   fields and switches) at least 3:1. `--field` is the fill inside a field.
  */
 :root {
   --radius: 0.68rem;
@@ -84,39 +98,46 @@
   --card-foreground: oklch(0.21 0.012 262);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.21 0.012 262);
-  --primary: oklch(0.66 0.165 58);
-  --primary-foreground: oklch(0.99 0.01 80);
+  --primary: oklch(0.769 0.165 70);
+  --primary-foreground: oklch(0.21 0.04 60);
+  --primary-text: oklch(0.505 0.12 58);
   --secondary: oklch(0.955 0.004 260);
   --secondary-foreground: oklch(0.27 0.012 262);
   --muted: oklch(0.955 0.004 260);
-  --muted-foreground: oklch(0.49 0.014 262);
-  --accent: oklch(0.945 0.006 260);
+  --muted-foreground: oklch(0.47 0.014 262);
+  --accent: oklch(0.935 0.006 260);
   --accent-foreground: oklch(0.21 0.012 262);
-  --destructive: oklch(0.58 0.22 27);
+  --destructive: oklch(0.52 0.2 25);
   --border: oklch(0.905 0.006 260);
-  --input: oklch(0.89 0.006 260);
-  --ring: oklch(0.66 0.165 58 / 55%);
+  --input: oklch(0.63 0.012 260);
+  --field: oklch(1 0 0);
+  --ring: oklch(0.66 0.15 64 / 60%);
 
-  --chart-1: oklch(0.66 0.165 58);
+  --chart-1: oklch(0.769 0.165 70);
   --chart-2: oklch(0.6 0.13 230);
   --chart-3: oklch(0.62 0.14 155);
   --chart-4: oklch(0.6 0.17 300);
   --chart-5: oklch(0.6 0.19 25);
+  /* The chart colours as text, where a chart mark is paler than text may be. */
+  --chart-2-text: oklch(0.48 0.12 230);
+  --chart-4-text: oklch(0.5 0.18 300);
+  --chart-5-text: oklch(0.52 0.19 25);
 
-  --sidebar: oklch(0.97 0.003 260);
+  --sidebar: oklch(0.965 0.004 260);
   --sidebar-foreground: oklch(0.27 0.012 262);
-  --sidebar-primary: oklch(0.66 0.165 58);
-  --sidebar-primary-foreground: oklch(0.99 0.01 80);
-  --sidebar-accent: oklch(0.93 0.006 260);
+  --sidebar-primary: oklch(0.769 0.165 70);
+  --sidebar-primary-foreground: oklch(0.21 0.04 60);
+  --sidebar-accent: oklch(0.92 0.007 260);
   --sidebar-accent-foreground: oklch(0.21 0.012 262);
   --sidebar-border: oklch(0.91 0.006 260);
-  --sidebar-ring: oklch(0.66 0.165 58 / 55%);
+  --sidebar-ring: oklch(0.66 0.15 64 / 60%);
 
   /* Session status colours (sidebar dots, badges). */
   --status-running: oklch(0.5 0.13 235);
-  --status-waiting: oklch(0.5 0.135 56);
-  --status-done: oklch(0.49 0.125 155);
-  --status-failed: oklch(0.6 0.21 25);
+  --status-waiting: oklch(0.67 0.16 62);
+  --status-waiting-text: oklch(0.505 0.12 58);
+  --status-done: oklch(0.47 0.12 155);
+  --status-failed: oklch(0.52 0.2 25);
   --status-idle: oklch(0.7 0.01 260);
 
   /* Surfaces used by the shell. */
@@ -124,55 +145,61 @@
   --glow: oklch(0.75 0.16 65 / 18%);
   --message: oklch(0.955 0.005 260);
   --surface: oklch(0.975 0.003 260);
-  --diff-add: oklch(0.6 0.15 150);
-  --diff-del: oklch(0.6 0.2 25);
+  --diff-add: oklch(0.49 0.13 150);
+  --diff-del: oklch(0.52 0.2 25);
 }
 
 .dark {
-  --background: oklch(0.177 0.009 264);
-  --foreground: oklch(0.94 0.006 264);
-  --card: oklch(0.218 0.011 264);
-  --card-foreground: oklch(0.94 0.006 264);
-  --popover: oklch(0.21 0.01 264);
-  --popover-foreground: oklch(0.94 0.006 264);
-  --primary: oklch(0.8 0.15 70);
+  --background: oklch(0.23 0.012 264);
+  --foreground: oklch(0.955 0.005 264);
+  --card: oklch(0.268 0.013 264);
+  --card-foreground: oklch(0.955 0.005 264);
+  --popover: oklch(0.285 0.014 264);
+  --popover-foreground: oklch(0.955 0.005 264);
+  --primary: oklch(0.769 0.165 70);
   --primary-foreground: oklch(0.21 0.04 60);
-  --secondary: oklch(0.235 0.01 264);
-  --secondary-foreground: oklch(0.9 0.006 264);
-  --muted: oklch(0.225 0.009 264);
-  --muted-foreground: oklch(0.72 0.014 264);
-  --accent: oklch(0.255 0.011 264);
-  --accent-foreground: oklch(0.96 0.006 264);
-  --destructive: oklch(0.68 0.19 24);
-  --border: oklch(1 0 0 / 7.5%);
-  --input: oklch(1 0 0 / 11%);
-  --ring: oklch(0.8 0.15 70 / 50%);
+  --primary-text: oklch(0.769 0.165 70);
+  --secondary: oklch(0.3 0.013 264);
+  --secondary-foreground: oklch(0.93 0.005 264);
+  --muted: oklch(0.285 0.013 264);
+  --muted-foreground: oklch(0.765 0.014 264);
+  --accent: oklch(0.315 0.014 264);
+  --accent-foreground: oklch(0.97 0.005 264);
+  --destructive: oklch(0.71 0.17 24);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(0.54 0.014 264);
+  --field: oklch(0.25 0.012 264);
+  --ring: oklch(0.769 0.165 70 / 55%);
 
-  --chart-1: oklch(0.8 0.15 70);
+  --chart-1: oklch(0.769 0.165 70);
   --chart-2: oklch(0.7 0.12 230);
   --chart-3: oklch(0.72 0.14 155);
   --chart-4: oklch(0.7 0.15 300);
   --chart-5: oklch(0.7 0.17 25);
+  --chart-2-text: var(--chart-2);
+  --chart-4-text: oklch(0.75 0.13 300);
+  --chart-5-text: oklch(0.74 0.15 25);
 
-  --sidebar: oklch(0.151 0.008 264);
-  --sidebar-foreground: oklch(0.86 0.008 264);
-  --sidebar-primary: oklch(0.8 0.15 70);
+  --sidebar: oklch(0.2 0.011 264);
+  --sidebar-foreground: oklch(0.9 0.007 264);
+  --sidebar-primary: oklch(0.769 0.165 70);
   --sidebar-primary-foreground: oklch(0.21 0.04 60);
-  --sidebar-accent: oklch(0.215 0.01 264);
-  --sidebar-accent-foreground: oklch(0.96 0.006 264);
-  --sidebar-border: oklch(1 0 0 / 6%);
-  --sidebar-ring: oklch(0.8 0.15 70 / 50%);
+  --sidebar-accent: oklch(0.285 0.014 264);
+  --sidebar-accent-foreground: oklch(0.97 0.005 264);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-ring: oklch(0.769 0.165 70 / 55%);
 
-  --status-running: oklch(0.72 0.13 235);
-  --status-waiting: oklch(0.8 0.15 75);
-  --status-done: oklch(0.74 0.14 155);
-  --status-failed: oklch(0.68 0.19 24);
-  --status-idle: oklch(0.55 0.012 264);
+  --status-running: oklch(0.75 0.12 235);
+  --status-waiting: oklch(0.769 0.165 70);
+  --status-waiting-text: oklch(0.769 0.165 70);
+  --status-done: oklch(0.77 0.14 155);
+  --status-failed: oklch(0.71 0.17 24);
+  --status-idle: oklch(0.62 0.012 264);
 
-  --panel: oklch(0.155 0.008 264);
-  --glow: oklch(0.8 0.15 70 / 10%);
-  --message: oklch(0.235 0.01 264);
-  --surface: oklch(0.185 0.009 264);
+  --panel: oklch(0.215 0.011 264);
+  --glow: oklch(0.769 0.165 70 / 9%);
+  --message: oklch(0.3 0.013 264);
+  --surface: oklch(0.25 0.012 264);
   --diff-add: oklch(0.74 0.15 150);
   --diff-del: oklch(0.7 0.18 25);
 }
@@ -192,7 +219,7 @@
     @apply bg-background text-foreground;
   }
   ::selection {
-    background: oklch(0.8 0.15 70 / 30%);
+    background: oklch(0.769 0.165 70 / 30%);
   }
   /* A lighter icon stroke reads calmer next to 13px text. */
   svg.lucide {
@@ -317,6 +344,16 @@
     background-position: 0% 0;
   }
 }
+/* A link inside text or a panel. Underlined rather than coloured: amber is for what matters now. */
+@utility link {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--foreground) 35%, transparent);
+  text-underline-offset: 3px;
+  &:hover {
+    text-decoration-color: currentColor;
+  }
+}
 @utility border-shimmer {
   position: relative;
   isolation: isolate;
@@ -330,9 +367,9 @@
     background:
       linear-gradient(
         100deg,
-        color-mix(in oklch, var(--primary) 38%, transparent) 0 40%,
-        var(--primary) 50%,
-        color-mix(in oklch, var(--primary) 38%, transparent) 60% 100%
+        color-mix(in oklch, var(--foreground) 16%, transparent) 0 40%,
+        color-mix(in oklch, var(--foreground) 45%, transparent) 50%,
+        color-mix(in oklch, var(--foreground) 16%, transparent) 60% 100%
       )
       100% 0 / 300% 100%;
     -webkit-mask:

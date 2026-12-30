@@ -84,7 +84,8 @@ export async function prepareClone(
     }
     if (isReady(path)) {
       if (cmd.fetch) {
-        await git(path, [...SAFE, "fetch", "--prune", "origin"], auth).catch(() => undefined);
+        const args = [...SAFE, "fetch", "--prune", "--no-prune-tags", "origin"];
+        await git(path, args, auth).catch(() => undefined);
       }
       return { cwd: path, branch: await currentBranch(path), created: false };
     }

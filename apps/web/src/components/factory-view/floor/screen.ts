@@ -45,7 +45,7 @@ export interface PickTarget {
 
 /** Half the pick box's width and depth, and its height; coarse pointers get a bigger one. */
 export function pickBox(coarse: boolean): { half: number; height: number } {
-  return coarse ? { half: 0.42, height: 1 } : { half: 0.28, height: 0.82 };
+  return coarse ? { half: 0.46, height: 1.1 } : { half: 0.31, height: 0.93 };
 }
 
 const box = new Box3();

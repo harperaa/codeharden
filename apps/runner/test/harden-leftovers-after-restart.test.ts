@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { CommandError } from "../src/errors";
 import { type ProcessRow, withDescendants } from "../src/process/inside";
 import { endProcessesInside } from "../src/process/worktree-processes";
@@ -8,6 +8,23 @@ import { deleteTree } from "../src/workspace/delete-tree";
 import { removeWithLeftovers } from "../src/workspace/leftover-processes";
 import { emptyTrash, trashDir, trashOrigin } from "../src/workspace/trash";
 import { makeRepo, removeDir, setPlatform, sh, tempDir } from "./helpers";
+
+/**
+ * The process table and the ending of processes, scripted: the runner does both in one step
+ * (`endThenList`), which gets every process to end by itself, never a tree.
+ */
+const scripted = vi.hoisted(() => ({
+  table: undefined as (() => ProcessRow[]) | undefined,
+  kill: (_pid: number) => {},
+}));
+vi.mock("../src/process/end", async (original) => ({
+  ...(await original<typeof import("../src/process/end")>()),
+  endThenList: async (ends: readonly { pid: number }[]) => {
+    if (!scripted.table) throw new Error("no process table scripted");
+    for (const { pid } of ends) scripted.kill(pid);
+    return scripted.table();
+  },
+}));
 
 /**
  * Issue #99: on Windows, finished factory items ended with "Couldn't remove the worktree: The
@@ -147,14 +164,9 @@ const USERS_OWN = [5100, 6000, 6001, 6002].map(fx);
 
 async function endInside(dir: string, table: ProcessRow[], removing = true): Promise<number[]> {
   const killed: number[] = [];
-  await endProcessesInside(dir, {
-    home: HOME,
-    removing,
-    table: async () => table,
-    kill: async (pid) => {
-      killed.push(pid);
-    },
-  });
+  scripted.table = () => table;
+  scripted.kill = (pid) => killed.push(pid);
+  await endProcessesInside(dir, { home: HOME, removing });
   return killed;
 }
 
@@ -227,18 +239,14 @@ describe("the runner's workspace.remove after a restart (#99)", () => {
     mkdirSync(join(home, "wt", "demo"), { recursive: true });
     sh(repo, "worktree", "add", "-q", "-b", "codeden/abcd1234", wt);
     const killed: number[] = [];
+    scripted.table = () => [...codeden, ...devServer(wt), ...usersOwn(wt)];
+    scripted.kill = (pid) => killed.push(pid);
     const result = await removeWithLeftovers(
       { name: "workspace.remove", repoPath: repo, path: wt, force: false },
       {
         home,
         supervisor: { killUnder: async () => undefined },
         terminals: { closeUnder: async () => undefined },
-        processes: {
-          table: async () => [...codeden, ...devServer(wt), ...usersOwn(wt)],
-          kill: async (pid) => {
-            killed.push(pid);
-          },
-        },
       },
     );
     expect(killed.sort((a, b) => a - b)).toEqual([...DEV_SERVER].sort((a, b) => a - b));
@@ -326,14 +334,12 @@ describe("a worktree moved to the trash before the restart (#99, P2 review)", ()
     ];
     const alive = new Set(table.map((r) => r.pid));
     const killed: number[] = [];
+    scripted.table = () => table.filter((r) => alive.has(r.pid));
+    scripted.kill = (pid) => {
+      killed.push(pid);
+      alive.delete(pid);
+    };
     await emptyTrash(home, {
-      processes: {
-        table: async () => table.filter((r) => alive.has(r.pid)),
-        kill: async (pid) => {
-          killed.push(pid);
-          for (const gone of withDescendants([pid], table)) alive.delete(gone);
-        },
-      },
       // As on Windows: the trashed esbuild.exe can't be deleted while it runs.
       remove: async (path) => {
         if (alive.has(fx(84536))) {
@@ -376,14 +382,12 @@ describe("ending what holds a trashed worktree, by age (#99, second review)", ()
   /** What `endProcessesInside` ends, as its tree kills would (`taskkill /T`). */
   async function ended(rows: ProcessRow[]): Promise<number[]> {
     const killed: number[] = [];
+    scripted.table = () => rows;
+    scripted.kill = (pid) => killed.push(pid);
     await endProcessesInside([original, entry], {
       home: HOME,
       removing: true,
       startedBefore: MOVED_AT,
-      table: async () => rows,
-      kill: async (pid) => {
-        killed.push(pid);
-      },
     });
     return [...withDescendants(killed, rows)].sort((a, b) => a - b);
   }

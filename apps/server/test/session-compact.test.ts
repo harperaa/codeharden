@@ -132,6 +132,7 @@ function compactEnv(answers: Array<Error | null>) {
         return {};
       },
     }),
+    isStopped: () => false,
   } as unknown as CompactContext;
   return { ctx, requests, resumed, session: () => session };
 }

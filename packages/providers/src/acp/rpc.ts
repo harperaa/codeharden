@@ -78,11 +78,11 @@ export class AcpRpc {
   }
 
   /** Stop the agent: close stdin, then kill the process tree if it lingers. */
-  close(): Promise<void> {
+  close(killAfterMs = 1_500): Promise<void> {
     if (this.exited) return Promise.resolve();
     const exited = new Promise<void>((resolve) => {
       this.child.once("exit", () => resolve());
-      setTimeout(() => resolve(), 5000).unref();
+      setTimeout(() => resolve(), killAfterMs + 3_500).unref();
     });
     try {
       this.child.stdin?.end();
@@ -91,7 +91,7 @@ export class AcpRpc {
     }
     setTimeout(() => {
       if (!this.exited) killTree(this.child);
-    }, 1500).unref();
+    }, killAfterMs).unref();
     return exited;
   }
 

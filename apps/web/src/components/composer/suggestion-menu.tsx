@@ -75,7 +75,7 @@ export function SuggestionMenu({
     <div className="absolute inset-x-0 bottom-full z-30 mb-2 overflow-hidden rounded-xl border border-border bg-popover shadow-xl animate-rise">
       <div
         id={`${id}-title`}
-        className="border-b border-border px-3 py-1.5 text-3xs font-medium tracking-wider text-muted-foreground uppercase"
+        className="border-b border-border px-3 py-1.5 text-2xs font-medium text-muted-foreground"
       >
         {title}
       </div>
@@ -112,12 +112,7 @@ export function SuggestionMenu({
                 i === active && "bg-accent",
               )}
             >
-              <Icon
-                className={cn(
-                  "size-3.5 shrink-0",
-                  s.icon === "skill" ? "text-primary" : "text-muted-foreground",
-                )}
-              />
+              <Icon className={cn("size-3.5 shrink-0", "text-muted-foreground")} />
               {/* The name keeps its width (up to most of the row); a long description is cut. */}
               <span
                 className={cn(

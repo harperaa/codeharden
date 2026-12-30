@@ -1,8 +1,9 @@
 import type { FactoryPrEntry } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
-import { GitPullRequest } from "lucide-react";
+import { listRow } from "@/components/common/bits";
 import { StatusDot } from "@/components/common/status-dot";
 import { cn } from "@/lib/utils";
+import { FactorySection } from "./factory-columns";
 import { PR_STATE_LABEL } from "./meta";
 
 /**
@@ -19,33 +20,23 @@ export function PullRequestsCard({
 }) {
   const queued = pullRequests.filter((p) => p.queuePosition !== null).length;
   return (
-    <section
-      className="min-w-0 rounded-lg border border-border bg-surface"
+    <FactorySection
+      title="Pull requests"
+      count={pullRequests.length}
+      hint={
+        queued > 0
+          ? `${queued} in the merge queue, merged in this order. The rest are on their way to it, or wait for you.`
+          : "Nothing is in the merge queue."
+      }
+      empty="No open factory pull requests."
       data-testid="factory-pull-requests"
     >
-      <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-2xs font-medium text-muted-foreground">
-        <GitPullRequest className="size-3.5" />
-        Pull requests
-        <span
-          className="font-normal text-muted-foreground/80"
-          title="With auto-merge on, the factory merges every pull request that passed its checks, oldest approved first. One that is behind the default branch merges on its own CI unless it has to be re-tested first."
-        >
-          · merge queue {queued > 0 ? `${queued} waiting` : "empty"}
-        </span>
-        <span className="ml-auto tabular-nums">{pullRequests.length}</span>
-      </div>
-      {pullRequests.length === 0 ? (
-        <p className="px-2 py-3 text-center text-3xs text-muted-foreground/70">
-          No open factory pull requests
-        </p>
-      ) : (
-        <ol className="space-y-0.5 p-1.5">
-          {pullRequests.map((p) => (
-            <PrRow key={`${p.itemId}:${p.pr.number}`} projectId={projectId} entry={p} />
-          ))}
-        </ol>
-      )}
-    </section>
+      <ol className="divide-y divide-border/70">
+        {pullRequests.map((p) => (
+          <PrRow key={`${p.itemId}:${p.pr.number}`} projectId={projectId} entry={p} />
+        ))}
+      </ol>
+    </FactorySection>
   );
 }
 
@@ -56,14 +47,14 @@ function PrRow({ projectId, entry }: { projectId: string; entry: FactoryPrEntry 
       <Link
         to="/projects/$projectId/factory/$itemId"
         params={{ projectId, itemId: entry.itemId }}
-        className="flex min-w-0 items-start gap-2 rounded-md px-2 py-1.5 text-[12.5px] transition-colors hover:bg-accent/60"
+        className={listRow}
       >
         <span
           className={cn(
-            "mt-px inline-flex h-5 w-6 shrink-0 items-center justify-center rounded-md text-3xs tabular-nums",
+            "inline-flex w-4 shrink-0 justify-center text-[13px] tabular-nums",
             entry.queuePosition !== null
-              ? "bg-status-waiting/15 font-medium text-status-waiting"
-              : "text-muted-foreground/60",
+              ? "font-semibold text-foreground"
+              : "text-muted-foreground",
           )}
           title={
             entry.queuePosition !== null
@@ -72,28 +63,26 @@ function PrRow({ projectId, entry }: { projectId: string; entry: FactoryPrEntry 
           }
           data-testid="factory-pr-position"
         >
-          {entry.queuePosition ?? "·"}
+          {entry.queuePosition}
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-              #{entry.pr.number}
-            </span>
-            <span className="truncate" title={entry.title}>
+            <span className="shrink-0 text-muted-foreground tabular-nums">#{entry.pr.number}</span>
+            <span className="truncate font-medium" title={entry.title}>
               {entry.title}
             </span>
           </span>
           {entry.note && (
-            <span className="block truncate text-3xs text-muted-foreground/80" title={entry.note}>
+            <span className="block truncate text-xs text-muted-foreground" title={entry.note}>
               {entry.note}
             </span>
           )}
         </span>
         <span
-          className="mt-0.5 inline-flex shrink-0 items-center gap-1.5 text-3xs text-muted-foreground"
+          className="inline-flex w-32 shrink-0 items-center gap-2 text-xs text-muted-foreground"
           title={state.help}
         >
-          <StatusDot tone={state.tone} className="size-1.5 [&>span]:size-1.5" />
+          <StatusDot tone={state.tone} />
           {state.label}
         </span>
       </Link>

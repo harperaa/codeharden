@@ -1,0 +1,326 @@
+/*
+ * One page of type. Dark theme: light on deep ink; light theme: the same ink on paper. In a
+ * software factory someone is in the room and the light is on; in a dark factory it is off.
+ * Everything is scoped to this world, because its stylesheet stays loaded after another is chosen.
+ */
+[data-world="sentence"] {
+  --sentence-ground: oklch(0.135 0.012 268);
+  --sentence-ink: oklch(0.955 0.006 250);
+  --sentence-soft: oklch(0.7 0.012 262);
+  --sentence-margin: clamp(22px, 5.2vw, 118px);
+
+  &[data-factory="software"] {
+    --sentence-ground: oklch(0.225 0.012 62);
+    --sentence-ink: oklch(0.965 0.014 85);
+    --sentence-soft: oklch(0.76 0.018 75);
+  }
+  &[data-theme="light"] {
+    --sentence-ground: oklch(0.95 0.003 250);
+    --sentence-ink: oklch(0.175 0.018 268);
+    --sentence-soft: oklch(0.42 0.014 266);
+  }
+  &[data-theme="light"][data-factory="software"] {
+    --sentence-ground: oklch(0.972 0.02 86);
+    --sentence-ink: oklch(0.19 0.012 60);
+    --sentence-soft: oklch(0.45 0.018 65);
+  }
+
+  .sentence-page {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    font-family: "Geist Variable", "Geist", system-ui, sans-serif;
+    color: var(--sentence-ink);
+    background: var(--sentence-ground);
+    cursor: text;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background-color 1.4s ease,
+      color 1.4s ease;
+  }
+  /* The last person leaves first; then the light goes. */
+  &[data-factory="dark"] .sentence-page {
+    transition:
+      background-color 2.8s ease 0.5s,
+      color 2.8s ease 0.5s;
+  }
+
+  .sentence-words,
+  .sentence-rules,
+  .sentence-hits {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .sentence-word {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    line-height: 1;
+    white-space: pre;
+    transform-origin: 0 0;
+    font-variant-ligatures: none;
+    text-rendering: geometricPrecision;
+    transition: color 0.9s ease;
+
+    i {
+      position: absolute;
+      font-style: normal;
+      transform: translateX(-50%);
+    }
+    &[data-tone="soft"] {
+      color: var(--sentence-soft);
+    }
+    &[data-tone="needs"] {
+      color: var(--primary-text);
+    }
+    &[data-tone="done"] {
+      color: var(--status-done);
+      transition-duration: 0.12s;
+    }
+    &[data-tone="failed"] {
+      color: var(--status-failed);
+      transition-duration: 0.2s;
+    }
+  }
+  /* Without a connection the sentence is only how it was. */
+  [data-offline="true"] .sentence-word:not([data-tone]) {
+    color: var(--sentence-soft);
+  }
+
+  .sentence-rules i {
+    position: absolute;
+    border-radius: 1px;
+    background: var(--primary);
+    transform-origin: 0 50%;
+    transition: opacity 0.24s;
+
+    &[data-kind="strike"] {
+      background: var(--status-failed);
+    }
+    &[data-kind="link"] {
+      background: currentColor;
+      opacity: 0.55;
+    }
+    &[data-kind="picked"] {
+      background: currentColor;
+      opacity: 0.16;
+      transition: none;
+    }
+    &.is-gone {
+      opacity: 0;
+    }
+  }
+
+  .sentence-hits button {
+    position: absolute;
+    border-radius: 6px;
+    cursor: pointer;
+    pointer-events: auto;
+
+    span {
+      position: absolute;
+      border-radius: 6px;
+    }
+    &:focus-visible,
+    &:focus-visible span {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+  }
+
+  /* The full stop. In Geist it is a square, which is also what a stop button looks like. */
+  .sentence-stop {
+    --side: 18px;
+    --drop: 12px;
+    /* The guide's ring (`pointing.css`): close around the stop, clear of the words. */
+    --around: 4px;
+    position: absolute;
+    top: -26px;
+    left: -26px;
+    z-index: 3;
+    width: 52px;
+    height: 52px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: opacity 0.3s;
+
+    i {
+      position: absolute;
+      top: calc(26px - var(--side) / 2);
+      left: calc(26px - var(--side) / 2);
+      width: var(--side);
+      height: var(--side);
+      background: currentColor;
+      transition: scale 0.28s cubic-bezier(0.3, 1.6, 0.5, 1);
+    }
+    &:hover i,
+    &:focus-visible i {
+      scale: 1.35;
+    }
+    &:focus-visible {
+      outline: 2px solid var(--primary);
+    }
+  }
+  .sentence-stop-label {
+    position: absolute;
+    top: 26px;
+    left: 26px;
+    font-size: 15px;
+    font-weight: 440;
+    line-height: 1;
+    color: var(--sentence-soft);
+    opacity: 0;
+    transform: translate(calc(var(--side) / -2), calc(var(--side) / 2 + var(--drop)));
+    transition: opacity 0.25s;
+  }
+  .sentence-stop[data-at="edge"] .sentence-stop-label,
+  .sentence-stop[data-at="foot"] .sentence-stop-label {
+    transform: translate(calc(var(--side) / 2 + 9px), -50%);
+  }
+  .sentence-stop:hover .sentence-stop-label,
+  .sentence-stop:focus-visible .sentence-stop-label,
+  [data-stopped="true"] .sentence-stop .sentence-stop-label,
+  &[data-awake="true"] .sentence-stop .sentence-stop-label {
+    opacity: 1;
+  }
+
+  .sentence-caret {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 10px;
+    height: 100px;
+    background: var(--primary);
+    pointer-events: none;
+    transform-origin: 0 0;
+    transition: opacity 0.2s;
+
+    /* It blinks a few times when it arrives, then simply stands there. */
+    &.is-new:not(.is-off) {
+      animation: sentence-caret 1.1s steps(1) 1s 4;
+    }
+    &.is-off {
+      opacity: 0;
+    }
+  }
+
+  .sentence-field {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    outline: none;
+    resize: none;
+    font-size: 16px;
+    background: none;
+    opacity: 0;
+    pointer-events: none;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  /* A draft too long for the page is written at a reading size. */
+  [data-page="field"] .sentence-field {
+    top: var(--sentence-top, 76px);
+    bottom: 100px;
+    left: var(--sentence-margin);
+    width: min(34em, 100% - 2 * var(--sentence-margin));
+    height: auto;
+    font-size: clamp(20px, 1.9vw, 27px);
+    font-weight: 420;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+    caret-color: var(--primary);
+    opacity: 1;
+    pointer-events: auto;
+    touch-action: pan-y;
+  }
+
+  .sentence-notice {
+    position: absolute;
+    right: 160px;
+    bottom: 34px;
+    left: calc(var(--sentence-margin) + 40px);
+    font-size: 15px;
+    line-height: 1.4;
+    color: var(--sentence-soft);
+    pointer-events: none;
+
+    .instead {
+      min-height: 40px;
+      color: var(--sentence-ink);
+      text-decoration: underline var(--primary);
+      text-underline-offset: 0.24em;
+      cursor: pointer;
+      pointer-events: auto;
+    }
+  }
+
+  .sentence-controls {
+    position: absolute;
+    right: var(--sentence-margin);
+    bottom: 22px;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    opacity: 0;
+    transition: opacity 0.35s;
+    cursor: auto;
+  }
+  &[data-awake="true"] .sentence-controls,
+  .sentence-controls:focus-within {
+    opacity: 1;
+  }
+  .sentence-earlier {
+    min-height: 44px;
+    font-size: 15px;
+    color: var(--sentence-soft);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--sentence-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 4px;
+      border-radius: 4px;
+    }
+  }
+
+  @media (max-width: 620px) {
+    .sentence-notice {
+      right: var(--sentence-margin);
+      bottom: 72px;
+      left: var(--sentence-margin);
+    }
+  }
+
+  &[data-motion="reduced"] {
+    .sentence-page {
+      transition-delay: 0s;
+      transition-duration: 0.18s;
+    }
+    .sentence-caret.is-new:not(.is-off) {
+      animation: none;
+    }
+  }
+}
+
+@keyframes sentence-caret {
+  0% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}

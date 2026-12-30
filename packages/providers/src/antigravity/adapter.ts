@@ -12,6 +12,7 @@ import { AcpSession } from "../acp/session";
 import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
 import { hardenCheckWorkspaceConfig } from "../harden/workspace-config";
 import { ModelCatalog } from "../models";
+import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { findExecutable, type LocateOptions } from "../util/locate";
 import {
@@ -21,7 +22,7 @@ import {
   detectAntigravity,
   isSupportedAntigravityVersion,
 } from "./detect";
-import { antigravityModelInfos } from "./models";
+import { antigravityModelInfos, offeredModel } from "./models";
 import { checkAntigravityPermissions } from "./permissions";
 import { ANTIGRAVITY_ACP_ARGS, type AntigravityProbe, probeAntigravity } from "./probe";
 
@@ -33,6 +34,7 @@ export const ANTIGRAVITY_AGENT: AcpAgentSpec = {
   args: ANTIGRAVITY_ACP_ARGS,
   modes: { agent: "default", plan: "plan" },
   effortOption: "thought_level",
+  offeredModel,
   requireMode: true,
 };
 
@@ -74,6 +76,8 @@ export class AntigravityAdapter implements ProviderAdapter {
   /** Whether the last session listed a `plan` mode; unknown until one has. */
   private planListed: boolean | undefined;
   private found: { command: ResolvedCommand; version: string | null } | undefined;
+  /** A session reported its models, which says more than the CLI's own list. */
+  private reported = false;
 
   constructor(private readonly options: AntigravityAdapterOptions = {}) {}
 
@@ -123,12 +127,12 @@ export class AntigravityAdapter implements ProviderAdapter {
     return this.catalog.list();
   }
 
-  /** The session supplies account-specific models and thinking levels. */
+  /** The CLI's list at detection, then what a session says about models and thinking levels. */
   onModelsChanged(listener: () => void): () => void {
     return this.catalog.subscribe(listener);
   }
 
-  async openSession(opts: SessionOptions): Promise<ProviderSession> {
+  async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     const { command, version } = await this.executable();
     if (version && !isSupportedAntigravityVersion(version)) {
       throw new ProviderSessionError(
@@ -142,6 +146,7 @@ export class AntigravityAdapter implements ProviderAdapter {
     const session = new AcpSession(opts, {
       executable: command,
       spec: ANTIGRAVITY_AGENT,
+      ...(processes ? { processes } : {}),
       onSetup: (setup, info) => this.onSetup(setup, info),
       ...(this.options.startTimeoutMs ? { startTimeoutMs: this.options.startTimeoutMs } : {}),
       ...(this.options.interruptTimeoutMs
@@ -163,8 +168,10 @@ export class AntigravityAdapter implements ProviderAdapter {
     const modes = modeIds(setup);
     if (modes.length) this.planListed = modes.includes(ANTIGRAVITY_AGENT.modes.plan ?? "plan");
     const reported = modelsOf(setup);
-    if (reported?.models.length)
+    if (reported?.models.length) {
+      this.reported = true;
       this.catalog.set(antigravityModelInfos(setup, this.catalog.list()));
+    }
   }
 
   /** Detection found a supported copy: sessions run it, after the handshake shows its flags. */
@@ -174,6 +181,7 @@ export class AntigravityAdapter implements ProviderAdapter {
       ...(this.options.probeTimeoutMs ? { timeoutMs: this.options.probeTimeoutMs } : {}),
     });
     if (result.info) this.info = result.info;
+    if (result.models?.length && !this.reported) this.catalog.set(result.models);
     return result;
   }
 }

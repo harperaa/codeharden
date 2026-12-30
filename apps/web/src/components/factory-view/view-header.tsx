@@ -13,14 +13,17 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { StatusDot } from "@/components/common/status-dot";
 import { AppPreviewButton } from "@/components/factory/app-preview";
 import { ExperimentalBadge } from "@/components/factory/autonomy-dialog";
 import { ResetBudgetButton } from "@/components/factory/budget-reset";
 import { DrainChip } from "@/components/factory/drain-chip";
 import { FactoryRunButtons } from "@/components/factory/factory-actions";
 import { FactoryGuideButton } from "@/components/factory/factory-guide";
+import { FactoryMenu } from "@/components/factory/factory-menu";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
-import { LOOP_LABEL, MODE_LABEL } from "@/components/factory/meta";
+import { LOOP_LABEL, MODE_LABEL, stopProgress } from "@/components/factory/meta";
+import { useStopStuck } from "@/components/factory/use-stop-stuck";
 import { WipChip } from "@/components/factory/wip-chip";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -51,28 +54,30 @@ function useFullscreen() {
 function LoopChip({ f }: { f: FactoryStatus }) {
   const stopped = f.killSwitch || f.globalKillSwitch || f.loopState === "stopped";
   const loop = LOOP_LABEL[stopped ? "stopped" : f.loopState];
-  const why = f.globalKillSwitch
-    ? "global kill switch"
-    : f.killSwitch
-      ? "kill switch"
-      : f.loopState === "paused"
-        ? f.pausedReason
-        : null;
+  const stopping = stopProgress(f, useStopStuck(f.projectId));
+  const why = stopping
+    ? stopping.detail
+    : f.globalKillSwitch
+      ? "global kill switch"
+      : f.killSwitch
+        ? "kill switch"
+        : f.loopState === "paused"
+          ? f.pausedReason
+          : null;
   if (f.drain && !stopped) return <DrainChip f={f} />;
   return (
     <span
       className={cn(
-        "inline-flex max-w-full min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium",
-        loop.tone === "failed" && "bg-status-failed/12 text-status-failed",
-        loop.tone === "waiting" && "bg-status-waiting/12 text-status-waiting",
-        loop.tone === "running" && "bg-status-running/12 text-status-running",
-        loop.tone === "idle" && "bg-muted text-muted-foreground",
+        "inline-flex max-w-full min-w-0 items-center gap-2 text-[13px] font-medium",
+        loop.tone === "failed" && "text-status-failed",
+        loop.tone === "waiting" && "text-status-waiting",
       )}
       data-testid="factory-view-loop"
       title={why ?? undefined}
     >
-      <span className="shrink-0">Loop {loop.label.toLowerCase()}</span>
-      {why && <span className="truncate font-normal">· {why}</span>}
+      <StatusDot tone={loop.tone} />
+      <span className="shrink-0">{stopping?.label ?? loop.label}</span>
+      {why && <span className="truncate font-normal">{why}</span>}
     </span>
   );
 }
@@ -131,6 +136,7 @@ export function ViewHeader({
   const queryClient = useQueryClient();
   const full = useFullscreen();
   const stopped = f.killSwitch || f.globalKillSwitch || f.loopState === "stopped";
+  const stopping = stopProgress(f, useStopStuck(f.projectId));
   const resume = useMutation({
     mutationFn: () => client.factory.resume(f.projectId),
     onSuccess: () => {
@@ -179,7 +185,7 @@ export function ViewHeader({
     />
   );
   const exitView = (
-    <Button size={floor ? "icon-sm" : "sm"} variant="ghost" asChild>
+    <Button size="icon-sm" variant="ghost" asChild>
       <Link
         to="/projects/$projectId"
         params={{ projectId: f.projectId }}
@@ -189,23 +195,22 @@ export function ViewHeader({
         title="Exit the factory view"
         data-testid="factory-view-exit"
       >
-        <X /> <span className={floor ? "sr-only" : "hidden sm:inline"}>Exit</span>
+        <X />
       </Link>
     </Button>
   );
   const fullScreen = full.supported && (
     <Button
-      size="sm"
+      size={floor ? "sm" : "icon-sm"}
       variant="ghost"
       onClick={full.toggle}
+      title={full.on ? "Exit full screen" : "Full screen"}
       // The accessible name stays even on small screens.
       aria-label={full.on ? "Exit full screen" : "Full screen"}
       data-testid="factory-view-fullscreen"
     >
       {full.on ? <Minimize /> : <Maximize />}
-      <span className={floor ? "" : "hidden sm:inline"}>
-        {full.on ? "Exit full screen" : "Full screen"}
-      </span>
+      {floor && (full.on ? "Exit full screen" : "Full screen")}
     </Button>
   );
   if (floor) {
@@ -215,7 +220,7 @@ export function ViewHeader({
         data-testid="factory-view-header"
         className="flex min-h-12 shrink-0 items-center gap-2 border-b px-2 py-1.5 sm:gap-3 sm:px-4"
       >
-        <Factory className="hidden size-4 shrink-0 text-primary sm:block" aria-hidden />
+        <Factory className="hidden size-4 shrink-0 text-muted-foreground sm:block" aria-hidden />
         <div className="min-w-0" title={project.name}>
           <h1 className="truncate text-sm font-semibold">{project.name}</h1>
           <div
@@ -224,7 +229,13 @@ export function ViewHeader({
               warning ? "text-status-waiting" : "text-muted-foreground",
             )}
           >
-            {stopped ? "Stopped" : f.drain ? "Finishing work" : LOOP_LABEL[f.loopState].label}
+            {stopped
+              ? stopping
+                ? `${stopping.label}, ${stopping.detail}`
+                : "Stopped"
+              : f.drain
+                ? "Finishing work"
+                : LOOP_LABEL[f.loopState].label}
           </div>
         </div>
         {(needsPerson > 0 || failed > 0) && (
@@ -291,34 +302,24 @@ export function ViewHeader({
   }
   return (
     <header
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5"
+      className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border px-4 py-1.5"
       data-testid="factory-view-header"
     >
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
-          <Factory className="size-4" aria-hidden />
-        </span>
-        <div className="min-w-0">
-          <h1 className="truncate text-base tracking-tight leading-tight font-semibold">
-            {project.name}
-          </h1>
-          <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-            <span className="shrink-0">{MODE_LABEL[f.mode]}</span>
-            {f.experimental && <ExperimentalBadge />}
-          </div>
-        </div>
+      <div className="min-w-0">
+        <h1 className="truncate text-[15px] leading-5 font-semibold tracking-tight">
+          {project.name}
+        </h1>
+        <p className="truncate text-xs text-muted-foreground">{MODE_LABEL[f.mode]}</p>
       </div>
       <LoopChip f={f} />
       <WipChip f={f} />
-      {counts}
       <div className="ml-auto flex flex-wrap items-center gap-1">
         {resumeControls}
-        <FactoryRunButtons f={f} stopped={stopped} />
-        {killSwitch}
-        <FactoryGuideButton />
-        <AppPreviewButton projectId={project.id} />
-        {boardAction}
         {view.available && <ViewModeToggle view={view} />}
+        <AppPreviewButton projectId={project.id} />
+        {killSwitch}
+        {boardAction}
+        <FactoryMenu f={f} stopped={stopped} />
         {fullScreen}
         {exitView}
       </div>

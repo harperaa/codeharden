@@ -73,9 +73,7 @@ export function LoadedConfig({ session }: { session: Session }) {
   return (
     <section className="space-y-2" data-testid="loaded-config">
       <div className="flex items-baseline justify-between">
-        <h3 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-          What's loaded
-        </h3>
+        <h3 className="text-2xs font-medium text-muted-foreground">What's loaded</h3>
         {session.projectId ? (
           <Link
             to="/projects/$projectId/memory"

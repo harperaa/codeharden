@@ -3,6 +3,8 @@ import type { OcError } from "./protocol";
 
 const CONTEXT = /context (window|length)|too long|maximum context|prompt is too long|token limit/i;
 const QUOTA = /quota|usage limit|insufficient|billing|credit|exceeded your/i;
+/** OpenCode's error type when the account behind the model is used up: no balance, no plan left. */
+const NO_QUOTA = "provider.quota";
 const TRANSIENT =
   /overload|unavailable|timeout|timed out|econnreset|connection|network|socket|stream|temporar/i;
 /** OpenCode's error type when it has no usable model for the session. */
@@ -26,14 +28,18 @@ export function classifyOpenCodeError(
   if (error.type === NO_ROUTE) return { kind: "fatal" };
   const status = error.status ?? Number(STATUS_IN_MESSAGE.exec(error.message)?.[1] ?? 0);
   const text = `${error.type} ${error.message}`;
-  if (status === 401 || status === 403 || /\bauth|unauthori[sz]ed|api key|credential/i.test(text)) {
-    return { kind: "auth" };
-  }
-  if (CONTEXT.test(text)) return { kind: "context_full" };
   const retryAt =
     typeof error.retryAfterMs === "number" && error.retryAfterMs > 0
       ? new Date(now + error.retryAfterMs).toISOString()
       : undefined;
+  // First: its message may speak of an account and where to top it up, which is no sign-in.
+  if (status === 402 || error.type === NO_QUOTA) {
+    return { kind: "usage_limit", ...(retryAt ? { retryAt } : {}) };
+  }
+  if (status === 401 || status === 403 || /\bauth|unauthori[sz]ed|api key|credential/i.test(text)) {
+    return { kind: "auth" };
+  }
+  if (CONTEXT.test(text)) return { kind: "context_full" };
   if (status === 429 && QUOTA.test(text)) {
     return { kind: "usage_limit", ...(retryAt ? { retryAt } : {}) };
   }

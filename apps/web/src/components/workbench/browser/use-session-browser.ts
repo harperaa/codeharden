@@ -62,6 +62,10 @@ export function isBrowserNotOpen(error: unknown): boolean {
   return error instanceof ApiRequestError && error.code === "browser_not_open";
 }
 
+/** A navigation somebody stopped, or replaced with the next one: nothing went wrong. */
+const wasAborted = (error: unknown) =>
+  error instanceof ApiRequestError && error.code === "navigation_aborted";
+
 /**
  * Live state of a session's browser (§12.2): one `/ws/browser` viewer socket for frames,
  * tabs and open/close state, plus the REST commands, with `409 browser_not_open` handled.
@@ -154,7 +158,7 @@ export function useSessionBrowser(sessionId: string, native = false): SessionBro
         return await action();
       } catch (error) {
         if (isBrowserNotOpen(error)) setOpen(false);
-        else
+        else if (!wasAborted(error))
           toast.error(label, {
             description: error instanceof Error ? error.message : String(error),
           });

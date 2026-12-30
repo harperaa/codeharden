@@ -1,0 +1,238 @@
+/* Exposure: the conversation at the still point. */
+[data-world="exposure"] {
+  /* ---- the conversation, at the still point ------------------------------------------------- */
+
+  .log {
+    position: absolute;
+    left: calc(var(--plate-pole-x) - var(--plate-hub));
+    top: calc(var(--plate-pole-y) - var(--plate-hub));
+    width: calc(var(--plate-hub) * 2);
+    height: calc(var(--plate-hub) * 2);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    /* What is read keeps its place when older messages come in above it (`conversation.ts`). */
+    overflow-anchor: none;
+    mask-image: linear-gradient(transparent 2%, #000 17%, #000 87%, transparent 99%);
+    transition: opacity 0.7s;
+    user-select: text;
+    -webkit-user-select: text;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+    &:focus-visible {
+      outline-offset: -2px;
+      border-radius: 50%;
+    }
+    &.resting {
+      opacity: 0.72;
+      transition: opacity 4s;
+    }
+  }
+
+  .turn {
+    display: grid;
+    /* Never wider than the conversation, whatever an older message holds. */
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+    min-height: 100%;
+    padding: 34px 26px;
+    opacity: 0;
+    transition: opacity 0.5s;
+  }
+  .turn.here,
+  .log:hover .turn,
+  .log:focus-within .turn {
+    opacity: 1;
+  }
+  /* The exchanges that are not on screen take no clicks meant for the one that is. */
+  .turn:not(.here) :is(button, a) {
+    pointer-events: none;
+  }
+
+  .exchange {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    width: 100%;
+    text-align: center;
+  }
+
+  .den {
+    max-width: calc(440px * var(--plate-scale));
+    font-weight: 370;
+    font-size: calc(21.5px * var(--plate-scale));
+    letter-spacing: -0.011em;
+    line-height: 1.36;
+    overflow-wrap: anywhere;
+
+    & > * + * {
+      margin-top: 0.7em;
+    }
+    &[data-size="smaller"] {
+      font-size: calc(18px * var(--plate-scale));
+      letter-spacing: -0.005em;
+      line-height: 1.44;
+    }
+    &[data-size="letter"] {
+      width: 100%;
+      font-size: calc(15.5px * var(--plate-scale));
+      letter-spacing: 0;
+      line-height: 1.55;
+      text-align: left;
+      font-weight: 400;
+    }
+    .item {
+      position: relative;
+      padding-left: 1.5em;
+      text-align: left;
+    }
+    .item + .item {
+      margin-top: 0.3em;
+    }
+    .marker {
+      position: absolute;
+      left: 0;
+      color: var(--plate-ink-soft);
+    }
+    pre {
+      overflow-x: auto;
+      font: inherit;
+      white-space: pre;
+    }
+    pre + pre {
+      margin-top: 0;
+    }
+    .code {
+      font-family: "Geist Mono Variable", ui-monospace, monospace;
+      font-size: 0.88em;
+    }
+    .strong {
+      font-weight: 600;
+    }
+    a,
+    .number {
+      color: inherit;
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-decoration-color: var(--plate-line);
+      text-underline-offset: 0.22em;
+      cursor: pointer;
+    }
+    a:hover,
+    .number:hover {
+      text-decoration-color: currentColor;
+    }
+  }
+
+  /* Words develop, as a print does in its tray. */
+  .word {
+    opacity: 0;
+    filter: blur(3px);
+    transition:
+      opacity 0.55s,
+      filter 0.55s;
+  }
+  .word.on {
+    opacity: 1;
+    filter: none;
+  }
+  .still .word {
+    transition: none;
+  }
+  /* Only for a message that is complete: while words still arrive, their lines must stay put. */
+  .still[data-size="spoken"] {
+    text-wrap: balance;
+  }
+
+  .you {
+    max-width: calc(360px * var(--plate-scale));
+    margin-bottom: 16px;
+    color: var(--plate-ink-soft);
+    font-weight: 420;
+    font-size: calc(15.5px * var(--plate-scale));
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    white-space: pre-line;
+
+    /* Room for the reply that is on its way, so the line hardly moves when it comes. */
+    &:last-child {
+      margin-bottom: 72px;
+    }
+    &.away {
+      visibility: hidden;
+    }
+    &.spent {
+      animation: exposure-spent 1.5s both;
+    }
+  }
+
+  .thinking {
+    min-height: 56px;
+    color: var(--plate-ink-soft);
+    font-size: calc(17px * var(--plate-scale));
+    /* A quick reply never shows it. */
+    animation:
+      exposure-appear 0.5s 0.9s backwards,
+      exposure-thinking 2.4s 1.4s ease-in-out infinite;
+  }
+  /* Nobody can see the page: nothing in it moves by itself. */
+  &.unseen .thinking {
+    animation-play-state: paused;
+  }
+  .note {
+    max-width: calc(380px * var(--plate-scale));
+    color: var(--plate-ink-soft);
+    font-size: calc(19px * var(--plate-scale));
+    line-height: 1.45;
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  /* The letters of your sentence on their way up. */
+  .lift {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+
+    b,
+    .ghost {
+      position: absolute;
+      font-weight: 420;
+      white-space: pre;
+      transform-origin: 0 0;
+    }
+    .ghost {
+      left: 0;
+      top: 0;
+      font-weight: 400;
+      font-size: 18px;
+      visibility: hidden;
+    }
+  }
+}
+
+@keyframes exposure-spent {
+  0% {
+    opacity: 1;
+  }
+  35% {
+    opacity: 0.1;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes exposure-appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes exposure-thinking {
+  50% {
+    opacity: 0.45;
+  }
+}

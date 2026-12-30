@@ -8,8 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isAlive, Journal, type RunningRunner, readLock, startRunner } from "../src";
 import { assertSingleInstance, isLockOwner, removeOwnLock } from "../src/lock";
 import type { ProcessRow } from "../src/process/inside";
-import type { TreeOps } from "../src/process/tree";
-import { removeDir, TestServer, tempDir, waitUntil } from "./helpers";
+import { removeDir, setPlatform, TestServer, tempDir, waitUntil } from "./helpers";
 
 let home: string;
 let runner: RunningRunner | undefined;
@@ -260,49 +259,48 @@ describe("starting beside a runner that does not answer (#588)", () => {
     const started = Date.parse("2026-11-21T10:00:00.000Z");
     writeLockFile(lockOf({ pid: 100, startedAt: new Date(started + 500).toISOString() }));
     let alive = true;
-    const killed: number[] = [];
-    const ops: TreeOps = {
-      platform: "win32",
-      table: async () => [
-        { pid: 100, ppid: 1, startedAt: started },
-        // An agent it started, and what that started.
-        { pid: 101, ppid: 100, startedAt: started + 1_000 },
-        { pid: 102, ppid: 101, startedAt: started + 2_000 },
-        // Started by an earlier process that had pid 100: Windows keeps the dead parent's pid.
-        { pid: 200, ppid: 100, startedAt: started - 3_600_000 },
-        { pid: 201, ppid: 200, startedAt: started + 5_000 },
-      ],
-      isAlive: (pid) => pid === 100 && alive,
-      now: () => started + 60_000,
-      killTree: async () => {
-        throw new Error("never taskkill /T on Windows");
-      },
-      killProcess: (pid) => {
-        killed.push(pid);
-        if (pid === 100) alive = false;
-      },
-      killGroup: () => {
-        throw new Error("no process groups on Windows");
-      },
-    };
-    const lockFile = runnerFile("runner.json");
-    await assertSingleInstance(lockFile, {
-      home,
-      probe: async () => false,
-      table: async () => [
-        {
-          pid: 100,
-          ppid: 1,
-          exe: null,
-          commandLine: `node runner.js --home "${home}"`,
-          cwd: null,
-          startedAt: started,
-        },
-      ],
-      ops,
+    const process = (pid: number, ppid: number, after: number, commandLine: string) => ({
+      ...{ pid, ppid, exe: null, commandLine, cwd: null, startedAt: started + after },
     });
+    const rows = [
+      process(100, 1, 0, `node runner.js --home "${home}"`),
+      // An agent in the project's own folder, one in a worktree, each with a server, and a terminal.
+      process(101, 100, 1_000, "claude.exe"),
+      process(102, 101, 2_000, "node server.js"),
+      process(103, 100, 1_000, "claude.exe"),
+      process(104, 103, 2_000, "node server.js"),
+      process(105, 100, 1_000, "pwsh.exe"),
+      process(106, 105, 2_000, "node server.js"),
+      // An id that is another program's by now.
+      process(107, 1, 900_000, "node server.js"),
+      // Started by an earlier process that had pid 100: Windows keeps the dead parent's pid.
+      process(200, 100, -3_600_000, "node old.js"),
+      process(201, 200, 5_000, "node old.js"),
+    ];
+    const agents = [101, 103, 107].map((pid) => ({
+      ...{ cwd: join(home, "wt", "demo", String(pid)), isInWorktree: pid === 103 },
+      processes: [{ pid, startedAt: started + 1_050 }],
+    }));
+    writeFileSync(runnerFile("agents.json"), JSON.stringify(agents));
+    const killed: number[] = [];
+    const lockFile = runnerFile("runner.json");
+    const undo = setPlatform("win32");
+    try {
+      await assertSingleInstance(lockFile, {
+        home,
+        probe: async () => false,
+        isAlive: (pid) => pid === 100 && alive,
+        round: async (ends) => {
+          killed.push(...ends.map((end) => end.pid));
+          if (killed.includes(100)) alive = false;
+          return rows.filter((row) => !killed.includes(row.pid));
+        },
+      });
+    } finally {
+      undo();
+    }
     removeOwnLock(lockFile);
-    expect(killed).toEqual([100, 101, 102]);
+    expect(killed).toEqual([100, 101, 103, 104]);
   });
 
   it("leaves a process alone that only reused the lock's pid", async () => {

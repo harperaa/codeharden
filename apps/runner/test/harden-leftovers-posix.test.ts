@@ -1,11 +1,29 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { isUserApp, type ProcessRow, withDescendants } from "../src/process/inside";
+import { isUserApp } from "@codeden/providers/processes";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { type ProcessRow, withDescendants } from "../src/process/inside";
 import { endProcessesInside } from "../src/process/worktree-processes";
 import { removeWithLeftovers } from "../src/workspace/leftover-processes";
 import { emptyTrash } from "../src/workspace/trash";
 import { makeRepo, removeDir, setPlatform, sh, tempDir } from "./helpers";
+
+/**
+ * The process table and the ending of processes, scripted: the runner does both in one step
+ * (`endThenList`), which gets every process to end by itself, never a tree.
+ */
+const scripted = vi.hoisted(() => ({
+  table: undefined as (() => ProcessRow[]) | undefined,
+  kill: (_pid: number) => {},
+}));
+vi.mock("../src/process/end", async (original) => ({
+  ...(await original<typeof import("../src/process/end")>()),
+  endThenList: async (ends: readonly { pid: number }[]) => {
+    if (!scripted.table) throw new Error("no process table scripted");
+    for (const { pid } of ends) scripted.kill(pid);
+    return scripted.table();
+  },
+}));
 
 /**
  * Issue #109: archiving a session removes its worktree, and the removal ended what runs there
@@ -240,6 +258,8 @@ describe("removing a worktree on Linux and macOS (#109)", () => {
     sh(repo, "worktree", "add", "-q", "-b", `codeden/${short}`, wt);
     const rows = table(wt);
     const killed: number[] = [];
+    scripted.table = () => rows;
+    scripted.kill = (pid) => killed.push(pid);
     realPlatform = setPlatform(platform);
     const result = await removeWithLeftovers(
       { name: "workspace.remove", repoPath: repo, path: wt, force: false },
@@ -247,12 +267,6 @@ describe("removing a worktree on Linux and macOS (#109)", () => {
         home,
         supervisor: { killUnder: async () => undefined },
         terminals: { closeUnder: async () => undefined },
-        processes: {
-          table: async () => rows,
-          kill: async (pid) => {
-            killed.push(pid);
-          },
-        },
       },
     );
     expect(result).toEqual({ removed: true });
@@ -283,29 +297,21 @@ describe("a session stopping on Linux (#109)", () => {
     row(3101, 1, { commandLine: `node ${wt}/server.js`, cwd: wt, startedAt: AFTER }),
     row(3102, 3101, { commandLine: "node vite", cwd: wt, startedAt: AFTER }),
   ];
-  async function stop(seen: number[]): Promise<number[]> {
+  async function stop(): Promise<number[]> {
     const rows = [...linux(wt, true), ...orphan];
     const killed: number[] = [];
+    scripted.table = () => rows;
+    scripted.kill = (pid) => killed.push(pid);
     realPlatform = setPlatform("linux");
-    await endProcessesInside(wt, {
-      home: "/home/leon/.codeden",
-      seen: new Set(seen),
-      table: async () => rows,
-      kill: async (pid) => {
-        killed.push(pid);
-      },
-    });
+    await endProcessesInside(wt, { home: "/home/leon/.codeden" });
     return [...withDescendants(killed, rows)].sort((a, b) => a - b);
   }
 
-  it("ends what its agent started, seen before it stopped, never a person's", async () => {
-    const orphans = [3101, 3102].map(fx);
-    expect(await stop(orphans)).toEqual([...AGENTS, ...orphans]);
+  // What an agent started and is remembered from before it stopped is `AgentTree`'s
+  // (`leftovers-windows-tree.test.ts`, "what an agent started, elsewhere").
+  it("ends what its agent started, never a person's", async () => {
     // A parent missing from the table is one the runner can't see, not one that exited.
-    expect(await stop([])).toEqual(AGENTS);
-    // What runs in an app the agent opened stays, also when it was seen as the agent's.
-    const inApp = [3010, 3011, 3012, 3013].map(fx);
-    expect(await stop([...inApp, ...orphans])).toEqual([...AGENTS, ...orphans]);
+    expect(await stop()).toEqual(AGENTS);
   });
 });
 

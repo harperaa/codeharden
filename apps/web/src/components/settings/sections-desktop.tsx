@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Switch } from "@/components/ui/switch";
 import { platform } from "@/lib/platform";
-import { SettingRow, SettingsSection, useSettings } from "./settings-ui";
+import { RowSwitch, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 
 /**
  * Settings > App (§17): OS integration offered by the desktop app. Shown only when the
@@ -25,7 +24,7 @@ export function DesktopSettings() {
             : "Not available for this kind of install."
         }
       >
-        <Switch
+        <RowSwitch
           data-testid="launch-at-login"
           checked={desktop.launchAtLogin}
           disabled={!loginSupported}
@@ -36,7 +35,7 @@ export function DesktopSettings() {
         label="Keep running in the tray"
         help="Closing the window leaves CodeDen in the tray (menu bar on macOS). Quit from its menu."
       >
-        <Switch
+        <RowSwitch
           checked={desktop.closeToTray}
           onCheckedChange={(closeToTray) => update({ desktop: { closeToTray } })}
         />
@@ -45,7 +44,7 @@ export function DesktopSettings() {
         label="Keep the computer awake"
         help="Prevent sleep while an agent is running. The display can still turn off."
       >
-        <Switch
+        <RowSwitch
           checked={desktop.keepAwake}
           onCheckedChange={(keepAwake) => update({ desktop: { keepAwake } })}
         />
@@ -55,7 +54,7 @@ export function DesktopSettings() {
           label="Native browser"
           help="Show session browsers as real browser views in the panel: native scrolling, text selection and DevTools. Off uses the streamed view. Applies to browsers opened from now on."
         >
-          <Switch
+          <RowSwitch
             data-testid="native-browser"
             checked={desktop.nativeBrowser}
             onCheckedChange={(nativeBrowser) => update({ desktop: { nativeBrowser } })}

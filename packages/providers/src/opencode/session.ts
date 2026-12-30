@@ -11,6 +11,7 @@ import { type ProviderSession, ProviderSessionError, type SessionConfigChange } 
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
 import { sessionTempContext } from "../harden/session-temp";
+import { type AgentProcesses, CLOSE_KILL_MS } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { type ApprovalDeps, handleForm, handlePermission } from "./approvals";
 import { seg } from "./client";
@@ -28,6 +29,8 @@ import { mcpServerNames, OpenCodeModelChoice, openOrResume } from "./session-ope
 
 export interface OpenCodeSessionConfig {
   executable: ResolvedCommand;
+  /** Where the processes it starts are followed (`ProviderAdapter.openSession`). */
+  processes?: AgentProcesses;
   /** Directory of the env-guard plugin (`guardPluginDir()`); none in some tests. */
   pluginDir?: string;
   /** Reasoning efforts a model (CodeDen id) offers, from the model list. */
@@ -236,7 +239,7 @@ export class OpenCodeSession implements ProviderSession {
     this.mapper.endTurn({ type: "interrupted" });
     this.events.close();
     this.stream?.abort();
-    await this.server?.close();
+    await this.server?.close(CLOSE_KILL_MS);
   }
 
   // ---------------------------------------------------------------- internals
@@ -286,6 +289,7 @@ export class OpenCodeSession implements ProviderSession {
     for (const message of project?.warnings ?? []) this.notice("project_config_skipped", message);
     const server = await OpenCodeServer.start(this.config.executable, {
       cwd: this.opts.cwd,
+      processes: this.config.processes,
       ...(this.opts.env ? { env: this.opts.env } : {}),
       config: openCodeConfig({
         mcpServers: this.opts.mcpServers,

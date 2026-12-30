@@ -125,7 +125,7 @@ test("a pasted image shows as a thumbnail in a project session, also after a rel
 test("a pasted image shows as a thumbnail in the orchestrator chat, also after a reload", async ({
   page,
 }) => {
-  await page.goto(`${env("CODEDEN_E2E_URL")}/`);
+  await page.goto(`${env("CODEDEN_E2E_URL")}/orchestrator`);
   const composer = page.getByLabel("Message", { exact: true });
   await composer.fill("Hello orchestrator");
   await composer.press("Enter");

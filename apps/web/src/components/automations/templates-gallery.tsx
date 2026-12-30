@@ -43,7 +43,7 @@ function TemplateCard({
           <p className="text-3xs text-muted-foreground">{describeTrigger(template.trigger)}</p>
         </div>
         {template.starter && (
-          <span className="rounded-full bg-primary/10 px-1.5 py-px text-3xs font-medium text-primary">
+          <span className="rounded-full bg-muted px-2 py-px text-2xs font-medium text-foreground/85">
             Starter
           </span>
         )}
@@ -141,8 +141,8 @@ export function TemplatesGallery({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/20 bg-primary/[0.04] px-4 py-3">
-        <Sparkles className="size-4 text-primary" />
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3">
+        <Sparkles className="size-4 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium">Starter set</p>
           <p className="text-2xs text-muted-foreground">

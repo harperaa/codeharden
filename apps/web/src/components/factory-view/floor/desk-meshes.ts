@@ -221,7 +221,7 @@ export function buildDeskProps(
       BUILD[prop](parts, top, p, deskRgb);
   }
 
-  const matte = kit.matte(null, { roughness: 0.55 });
+  const matte = kit.matte(null);
   const solid = [
     kit.instanced(unit, matte, parts.boxes, parts.boxColours),
     parts.cylinders.length > 0
@@ -262,7 +262,7 @@ export function buildDeskProps(
   }
 
   if (parts.boards.length > 0) {
-    const face = kit.matte(null, { map: kit.canvasTexture(whiteboardCanvas(p)), roughness: 0.4 });
+    const face = kit.matte(null, { map: kit.canvasTexture(whiteboardCanvas(p)) });
     const boards = kit.instanced(
       kit.own(new PlaneGeometry(BOARD.w, BOARD.h)),
       face,

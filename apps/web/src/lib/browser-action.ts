@@ -2,7 +2,10 @@ import type { BrowserAgentAction } from "@codeden/contracts";
 
 export const ACTION_LABEL: Record<BrowserAgentAction, string> = {
   navigate: "Navigating",
+  history: "Navigating",
+  tabs: "Managing tabs",
   snapshot: "Reading page",
+  find: "Searching page",
   screenshot: "Taking screenshot",
   click: "Clicking",
   hover: "Hovering",

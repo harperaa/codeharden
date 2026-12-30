@@ -11,20 +11,24 @@ import type { Rgb } from "@/lib/oklch";
 import type { WorkshopLayout } from "../scene/layout";
 import type { BayCrate } from "../scene/repair-bay";
 import type { Scene } from "../scene/scene-model";
+import { VIEW_YAW } from "./camera";
+import { BELT_TOP } from "./conveyor";
+import { RACK } from "./decor";
 import { buildDeskProps } from "./desk-meshes";
 import { type SeatUse, seatKey } from "./desk-props";
-import { colour, type Kit } from "./kit";
+import { crate as crateGeometry } from "./furniture";
+import { at, colour, type Kit } from "./kit";
 import type { FloorPalette } from "./palette";
-import { boardCanvas, closedCanvas, dialCanvas, displayCanvas } from "./textures";
-import { BELT_TOP, type BoxSpec, boxes } from "./workshop";
+import { type BoxSpec, boxes } from "./specs";
+import { closedCanvas, dialCanvas, displayCanvas } from "./textures";
 
 /**
  * Floor mode's live props (#420): what follows the factory's state rather than the layout. The
  * tickets on intake's pallet (at most 8 drawn) and the sign with the full count, the signal
- * tower (amber while CI runs), a crate on the belt for each agent merging, the status board over
- * the dock door (merges today, agents working, items waiting on you), the repair bay's crates
- * (at most 3, by kind), the budget dial (hidden without a budget) and, on each occupied desk, the
- * prop for its agent's step (`desk-props.ts`). Rebuilt when any of it changes.
+ * tower (amber while CI runs), a crate on the belt for each agent merging, today's merged crates
+ * on the shipping rack, the repair bay's crates (at most 3, by kind), the budget dial (hidden
+ * without a budget) and, on each occupied desk, the prop for its agent's step (`desk-props.ts`).
+ * Rebuilt when any of it changes.
  */
 
 /** What the props show, to tell whether they need rebuilding. */
@@ -39,7 +43,6 @@ export function propsKey(
     scene.tickets.items.length,
     scene.ciRunning,
     scene.shipped,
-    scene.board,
     scene.gauge === null ? null : Math.round(scene.gauge * 100),
     scene.bay.map((c) => [c.kind, c.entries.length]),
     scene.draining !== null,
@@ -49,7 +52,7 @@ export function propsKey(
   ]);
 }
 
-/** A sign facing the camera: a plane with a canvas, turned 45° toward the viewer. */
+/** A sign facing the camera: a plane with a canvas, turned toward the viewer. */
 function display(
   kit: Kit,
   canvas: HTMLCanvasElement,
@@ -58,7 +61,7 @@ function display(
   x: number,
   y: number,
   z: number,
-  turn = Math.PI / 4,
+  turn = VIEW_YAW,
 ) {
   const mesh = new Mesh(
     kit.own(new PlaneGeometry(w, h)),
@@ -67,7 +70,7 @@ function display(
         map: kit.canvasTexture(canvas),
         roughness: 0.5,
         emissive: 0xffffff,
-        emissiveIntensity: 0.12,
+        emissiveIntensity: 0.55,
       }),
     ),
   );
@@ -80,7 +83,7 @@ function display(
 
 const CRATE_SIZE = 0.3;
 /** A repair bay crate's size. */
-export const BAY_CRATE = { w: 0.42, h: 0.34, d: 0.42 };
+export const BAY_CRATE = { w: 0.44, h: 0.36, d: 0.42 };
 
 /** Where the repair bay's crates stand (at most three), in the bay's order. */
 export function bayCrateSpots(layout: WorkshopLayout, n: number): { x: number; z: number }[] {
@@ -89,6 +92,23 @@ export function bayCrateSpots(layout: WorkshopLayout, n: number): { x: number; z
     x: bay.x0 + 0.55 + i * 0.7,
     z: bay.z0 + 0.75 + (i % 2) * 0.35,
   }));
+}
+
+/** Where today's merged crates stand on the shipping rack, from its lower left. */
+function shipped(scene: Scene, layout: WorkshopLayout) {
+  const zone = layout.zones.find((z) => z.id === "ship");
+  if (!zone) return [];
+  const { x0, x1 } = zone;
+  const z = layout.bounds.z0 + 0.04 + RACK.d / 2;
+  const slots = Math.floor((x1 - x0 - 0.2) / 0.31);
+  const pitch = (x1 - x0 - 0.2) / slots;
+  const n = Math.min(scene.shipped, slots * RACK.shelves.length);
+  return Array.from({ length: n }, (_, i) => {
+    const shelf = RACK.shelves[Math.floor(i / slots)] as number;
+    const h = 0.19 + ((i * 5) % 3) * 0.02;
+    const turn = (((i * 7) % 5) - 2) * 0.03;
+    return at(x0 + 0.1 + ((i % slots) + 0.5) * pitch, shelf + h / 2, z, turn, [0.25, h, 0.26]);
+  });
 }
 
 export function buildProps(
@@ -119,7 +139,7 @@ export function buildProps(
       turn: ((t.slot * 37) % 11) * 0.02 - 0.1,
     };
   });
-  add(boxes(kit, unit, kit.matte(p.paper, { roughness: 0.9 }), tickets));
+  add(boxes(kit, unit, kit.matte(p.paper), tickets));
   add(
     display(
       kit,
@@ -156,44 +176,27 @@ export function buildProps(
   cap.position.set(tower.x, 1.03 + 3 * 0.105 - 0.035, tower.z);
   group.add(cap);
 
-  // A crate on the belt in front of each agent merging.
-  const crates: BoxSpec[] = [];
-  for (const seat of layout.seats.merge) {
-    if (!seat.desk || !occupied.has(seatKey(seat))) continue;
-    crates.push({
-      x: seat.desk.x,
-      y: BELT_TOP + CRATE_SIZE / 2,
-      z: seat.desk.z,
-      w: CRATE_SIZE,
-      h: CRATE_SIZE * 0.8,
-      d: CRATE_SIZE,
+  // A crate on the belt in front of each agent merging, and one on the shipping rack for each of
+  // today's merges, as many as it holds.
+  const box = kit.own(crateGeometry());
+  const crates = layout.seats.merge
+    .filter((seat) => seat.desk && occupied.has(seatKey(seat)))
+    .map((seat) => {
+      const { x, z } = seat.desk as { x: number; z: number };
+      const h = CRATE_SIZE * 0.8;
+      return at(x, BELT_TOP + h / 2, z, 0, [CRATE_SIZE, h, CRATE_SIZE]);
     });
-  }
-  add(boxes(kit, unit, kit.matte(p.wood), crates));
-
-  // The status board over the dock door: today's merges, agents working, items waiting on you.
-  const door = layout.shipDoor;
-  add(
-    display(
-      kit,
-      boardCanvas(scene.shipped, scene.board.working, scene.board.waiting, p),
-      1.8,
-      0.55,
-      layout.bounds.x1 + 0.15,
-      1.62,
-      door.z + 0.2,
-    ),
-  );
+  add(kit.instanced(box, kit.matte(p.wood), [...crates, ...shipped(scene, layout)]));
 
   // The repair bay's crates, one per kind, with their counts.
   const spots = bayCrateSpots(layout, scene.bay.length);
   scene.bay.slice(0, 3).forEach((crate: BayCrate, i) => {
     const { x, z } = spots[i] as { x: number; z: number };
-    const box = new Mesh(unit, kit.matte(p.crate[crate.kind], { roughness: 0.7 }));
-    box.scale.set(BAY_CRATE.w, BAY_CRATE.h, BAY_CRATE.d);
-    box.position.set(x, BAY_CRATE.h / 2, z);
-    box.castShadow = true;
-    group.add(box);
+    const held = new Mesh(box, kit.matte(p.crate[crate.kind]));
+    held.scale.set(BAY_CRATE.w, BAY_CRATE.h, BAY_CRATE.d);
+    held.position.set(x, BAY_CRATE.h / 2, z);
+    held.castShadow = true;
+    group.add(held);
     group.add(
       display(
         kit,

@@ -41,11 +41,12 @@ export interface StatusLook {
   pose: PoseName;
 }
 
-/** The table in #476, one row per status. */
+/** One row per status. The lights are the app's own status colours: blue runs, amber needs you,
+ * green is done, red failed. */
 export const STATUS_LOOK: Record<FigureStatus, StatusLook> = {
-  working: { tip: { l: 0.72, c: 0.17, h: 155 }, tipMode: "pulse", mouth: "smile", pose: "type" },
+  working: { tip: { l: 0.76, c: 0.14, h: 235 }, tipMode: "pulse", mouth: "smile", pose: "type" },
   thinking: {
-    tip: { l: 0.72, c: 0.13, h: 230 },
+    tip: { l: 0.78, c: 0.1, h: 240 },
     tipMode: "breathe",
     mouth: "flat-short",
     pose: "chin",
@@ -256,6 +257,17 @@ const POSE: Record<PoseName, { lean: number; handL: Vec3; handR: Vec3 }> = {
   mug: { lean: 0, handL: REST_L, handR: [0.15, 0.27, 0.17] },
 };
 
+/** How wide each status's eyes are: wide while it calls for you, drowsy while it has no work. */
+const EYES_OPEN: Record<FigureStatus, number> = {
+  working: 1,
+  thinking: 1,
+  approval: 1.16,
+  blocked: 0.8,
+  failed: 0.72,
+  done: 1,
+  idle: 0.58,
+};
+
 /** Hands thrown up in a cheer (a merge's hop). */
 const CHEER_L: Vec3 = [-0.24, 0.62, 0.04];
 const CHEER_R: Vec3 = [0.24, 0.62, 0.04];
@@ -366,6 +378,7 @@ export function poseAt(i: PoseInput): FigurePose {
     lift = Math.max(lift, hopAt(t - i.selectedAt, SELECT_HOP));
   }
   const blink = moving && blinkAt(i.seed, t);
+  const open = EYES_OPEN[i.status];
   return {
     lift,
     lean,
@@ -376,7 +389,7 @@ export function poseAt(i: PoseInput): FigurePose {
     handL,
     handR,
     feet: [0, 0],
-    eyes: { open: blink ? BLINK_OPEN : 1, up: look.pose === "chin" ? 0.01 : 0 },
+    eyes: { open: blink ? BLINK_OPEN : open, up: look.pose === "chin" ? 0.01 : 0 },
     mouth: look.mouth,
     tip: { colour: tipColour(i.status), glow: tipGlow(i.status, t, i.since, phase, i.reduced) },
   };
@@ -405,15 +418,4 @@ export function blendPose(from: FigurePose, to: FigurePose, k: number): FigurePo
     handL: mixV(from.handL, to.handL, e),
     handR: mixV(from.handR, to.handR, e),
   };
-}
-
-/** Name tags show from this zoom up (CSS pixels per world unit), where neighbours' don't touch. */
-export const TAG_MIN_PX = 78;
-
-/**
- * Whether a figure's name tag shows: when zoomed in far enough for tags not to crowd, and
- * always on agents that wait on a person's approval or have failed.
- */
-export function tagVisible(status: FigureStatus, pxPerUnit: number): boolean {
-  return status === "approval" || status === "failed" || pxPerUnit >= TAG_MIN_PX;
 }

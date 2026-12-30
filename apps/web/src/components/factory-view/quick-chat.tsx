@@ -83,7 +83,7 @@ export function QuickChat({
           header ? "flex h-10 shrink-0 items-center gap-2 border-b border-border px-3" : "hidden"
         }
       >
-        <Bot className="size-4 text-primary" aria-hidden />
+        <Bot className="size-4 text-muted-foreground" aria-hidden />
         <h2 className="text-[13px] font-medium">Project manager</h2>
         {session && (
           <span className="text-3xs text-muted-foreground">
@@ -93,7 +93,7 @@ export function QuickChat({
         <Link
           to="/projects/$projectId/pm"
           params={{ projectId }}
-          className="ml-auto inline-flex items-center gap-0.5 text-2xs text-primary hover:underline"
+          className="ml-auto inline-flex items-center gap-0.5 text-2xs link"
         >
           Open full chat <ArrowUpRight className="size-3" aria-hidden />
         </Link>

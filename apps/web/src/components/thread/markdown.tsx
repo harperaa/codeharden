@@ -15,10 +15,17 @@ let loading: Promise<Renderer> | null = null;
  * shows its text plainly for that moment.
  */
 export function preloadMarkdown(): Promise<Renderer> {
-  loading ??= import("./markdown-renderer").then((m) => {
-    renderer = m.MarkdownRenderer;
-    return renderer;
-  });
+  loading ??= import("./markdown-renderer").then(
+    (m) => {
+      renderer = m.MarkdownRenderer;
+      return renderer;
+    },
+    (error: unknown) => {
+      // The next text that is shown asks again.
+      loading = null;
+      throw error;
+    },
+  );
   return loading;
 }
 

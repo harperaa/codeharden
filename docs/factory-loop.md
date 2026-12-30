@@ -38,7 +38,7 @@ One pass, in order:
 4. **Per-item cap.** With a per-item cap set, work that has spent it stops: its running sessions are stopped and it waits for you (see [Spend per item](#spend-per-item)).
 5. **Move every item one step:** CI watched on the default branch after a merge, builds, reviews and merge checks, then **the merge queue**: every pull request that is ready merges.
 6. **Clean up.** Pull requests replaced by newer ones are closed, and finished work's sessions are archived.
-7. **Budget.** If today's spend reached the daily budget (counted from your last **Reset budget** today, if any), the loop pauses.
+7. **Budget.** If today's spend reached the daily budget (counted from your last **Reset budget** today, if any), the loop pauses. Work that runs past midnight counts on each day for what it used that day.
 8. **Intake.** New issues become work items, and up to 3 per pass are sorted into a pipeline.
 9. **Free agents** get work (see [Agent slots and priority](#agent-slots-and-priority)).
 10. **The scout** (dark factory only) starts a round if one is due.
@@ -86,7 +86,7 @@ Every pull request carries its test results, and screenshots when UI files chang
 
 ### Review
 
-- **The independent reviewer** is a separate agent session, on a different provider from the builder when one is available (see [Reviewers and providers](#reviewers-and-providers)). It checks the pull request against the issue, the spec and the vision. A docs change that touches only documentation (prose and images) skips it; one that also touches config, manifests, lock files, workflows, tests or code does not.
+- **The independent reviewer** is a separate agent session, on a different provider from the builder's when one is available, unless you chose one for reviews (see [Reviewers and providers](#reviewers-and-providers)). It checks the pull request against the issue, the spec and the vision. A docs change that touches only documentation (prose and images) skips it; one that also touches config, manifests, lock files, workflows, tests or code does not.
 - **The merge checks** run beside it: protected areas, size, CI, review, tests, test results, security and screenshots. CI on the pull request is the authority for the full test suite.
 - **Revise rounds.** A review that asks for changes, or a failed check, sends the work back to the same builder to fix in the same branch. The reviewer may review up to **3 times** (**Review rounds**), and a failed check gets up to **2 revise rounds** (**Fix rounds**). After that the item stops (see [When things go wrong](#when-things-go-wrong)).
 - **Reviews are optional.** With **Review pull requests** off in the settings, or **Review rounds** at 0, pull requests go to the merge checks without an agent review. CI and the automatic checks still apply, fix rounds still run, and work from an untrusted author still waits for you. Work already in review finishes its review. The diagram greys out the review steps: "Reviews have been disabled in the settings." (see [Turning reviews off](software-factory.md#turning-reviews-off)).
@@ -186,14 +186,14 @@ Within each, what waited longest goes first. **Reviews, fixes and rebases come b
 
 ## Reviewers and providers
 
-**Who reviews.** With the reviewer provider on **Automatic** (the default), the review runs on a different provider from the builder's: Codex reviews Claude Code's work and Claude Code reviews Codex's, or any other available provider. With only one provider installed, the review runs on it and the item notes that. You can pick a provider, model and effort in the factory **Settings**, under **Agents**.
+**Who reviews.** With the reviewer provider on **Automatic** (the default), the review runs on the agent you chose for **Reviewers** in **Settings → Providers → Defaults per role**. If that is on Automatic too, the review runs on a different provider from the builder's: Codex reviews Claude Code's work and Claude Code reviews Codex's, or any other available provider. With only one provider, the agent that built the change reviews it, in a fresh session that knows nothing of the first. So one provider is enough. For one project, pick a provider, model and effort in the factory **Settings**, under **Agents**.
 
 **Available** means a provider can take new work now. It isn't when:
 
 - it isn't installed, or the runner doesn't offer it;
 - its CLI is older than CodeDen needs;
 - it's signed out;
-- it's at its usage limit (until the reset, or an hour when the reset time isn't known);
+- it's at its usage limit, or its account has no credit left (until the reset, or 30 minutes when the reset time isn't known);
 - a factory session failed on it because of the provider:
   - **it couldn't sign in** (an expired or revoked login, such as OpenCode's `Request failed: 401`): it's skipped until its login changes. That's when a later check sees a different login (it was signed out and in again, another account, a new expiry), when you press **Check now** on the factory panel or **Retry** a failed run on that provider, or after 6 hours, in case the change can't be seen (an expired token can look the same as a fresh one);
   - its CLI is too old, or the session couldn't start: it's skipped for 30 minutes, then tried again.
@@ -207,6 +207,10 @@ Providers are checked again every few minutes. These skips are kept across a res
 - **Review on the builder's provider and model** (the default), in a fresh session;
 - **Review on any available provider**;
 - **Wait until it is available again**.
+
+With the first setting, a review whose chosen provider is out never goes to another agent that merely happens to be installed: when the builder's is out of action too, it waits for either. Other work goes on meanwhile: that pull request doesn't count toward **PRs open at most**.
+
+A reviewer that fails for another reason is tried once more. If it fails again, that review skips its provider and the same setting decides who takes over. When a review fails for good, the item says on which provider and why, in the provider's own words. **Retry** starts it afresh.
 
 With no provider available at all, the review waits, and the item says until when.
 
@@ -240,14 +244,23 @@ Failures outside the work's code never count toward the pause. The factory puts 
 
 Every item shows what it **cost so far** on its Factory view card, its side sheet and its page. The figure covers every session that worked on it (builders, reviewers, integrators, earlier attempts) since it started, from the same ledger and with the same labels as the [usage reports](usage-and-costs.md): "≈" for estimates, "API-equivalent" for a subscription login.
 
-The daily budget only stops new work: work in flight carries on even while the loop is paused. To stop one item from spending the day's budget by itself, set a **per-item cap** (USD and/or tokens) in the factory settings. The cap stops agent turns, not the steps that cost nothing. Each pass, an item in the queue, building or verifying that has spent its cap:
+The daily budget only stops new work: it sees what agents spend while they work, but work in flight carries on even while the loop is paused, so a day can cost more. To stop one item from spending the day's budget by itself, set a **per-item cap** (USD and/or tokens) in the factory settings. The cap stops agent turns, not the steps that cost nothing. Each pass, an item in the queue, building or verifying that has spent its cap:
 
 - has its running sessions stopped;
 - in the queue or building, stops as **stuck** ("Spend cap reached: $5.10 of $5.00 for this item"), in your inbox (a recorded decision in a dark factory). It doesn't count toward the pause;
 - in verification, keeps moving through the steps that start no agent turn: an approved pull request still waits on CI, joins the merge queue, is brought up to date by GitHub and merges. The review is often the turn that goes over, so finished work isn't thrown away. It stops as stuck only before a step that would start an agent turn: a revise round, a review or re-review, a rebase or an integrator;
 - once stopped, gets no more agent turns while it waits: no rebases, integrators or automatic re-reviews. Its note says why.
 
-**Retry** gives it a fresh allowance: the cap counts again from the retry, while its cost still shows everything it spent. The cap is checked each pass, so an item can go over it by what its sessions spend in one pass. The cards turn amber from 80% of the cap.
+**Retry** gives it a fresh allowance: the cap counts again from the retry, while its cost still shows everything it spent. The cards turn amber from 80% of the cap.
+
+What the cap can and can't do:
+
+- **It works in the middle of a turn.** Claude Code, Codex and OpenCode report every finished model response, subagents included, and each pass compares the total with the cap. A long turn is stopped within a pass, about 30 seconds.
+- **An item can end up over it**, by what its agents spend in one pass, plus the response each was in the middle of.
+- **Cursor and Antigravity CLI report tokens only when a turn ends.** The cap can't see such a turn while it runs, so it stops the item after it. Choose another builder and reviewer if you need the cap to act sooner.
+- **A cap in USD only sees work that has a price.** Agents on a model without one count as $0; add a price on the Usage page, or set a cap in tokens. While a Claude turn runs its cost is an estimate, which its final cost replaces.
+
+[While an agent works](usage-and-costs.md#while-an-agent-works) has the details for each agent.
 
 ### Resetting today's budget
 

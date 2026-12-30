@@ -33,6 +33,34 @@ export const FloorScene = lazyComponent(() =>
   import("@/components/factory-view/floor/floor-scene").then((m) => m.FloorScene),
 );
 
+/** What the Den's settings cog opens: the world, and every factory's settings. */
+export const DenSettings = lazyComponent(() =>
+  import("@/components/den/settings/den-settings").then((m) => m.DenSettings),
+);
+
+/** Who does what, beside the tutorial. */
+export const AgentDefaultsDialog = lazyComponent(() =>
+  import("@/components/settings/agent-defaults").then((m) => m.AgentDefaultsDialog),
+);
+
+/** The Den's introduction, on the scripted engine: once, and when it is asked for again. */
+export const DenIntroduction = lazyComponent(
+  () => import("@/components/den/welcome/introduction").then((m) => m.Introduction),
+  null,
+);
+
+/** The one-time invitation to the Den on Home, in the place it will fill. */
+export const DenInvitation = lazyComponent(
+  () => import("@/components/den/welcome/invitation").then((m) => m.Invitation),
+  <div className="h-[25rem] sm:h-[17.5rem]" />,
+);
+
+/** Setup's last question, with a living picture of each view. */
+export const FirstView = lazyComponent(
+  () => import("@/components/den/welcome/first-view").then((m) => m.FirstView),
+  <Skeleton className="h-96 w-full rounded-xl" />,
+);
+
 /** One file's diff from a patch (`@pierre/diffs`), such as a pull request's changed file. */
 export const PatchDiff = lazyComponent(
   () => import("@pierre/diffs/react").then((m) => m.PatchDiff),

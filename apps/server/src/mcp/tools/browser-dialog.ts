@@ -5,7 +5,9 @@ import {
   MAX_DIALOG_TEXT,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { browserAgent } from "../browser-agent";
 import { defineTool } from "../define";
+import { actionReply, describeDialog } from "./browser-result";
 
 /**
  * `browser_dialog` (§12.2): answer the alert, confirm or prompt a page opened. The page is paused
@@ -14,29 +16,10 @@ import { defineTool } from "../define";
 
 const minutes = Math.round(DIALOG_TIMEOUT_MS / 60_000);
 
-function describe(dialog: BrowserDialog): string {
-  const kind = dialog.type === "beforeunload" ? '"Leave this page?" (beforeunload)' : dialog.type;
-  return dialog.message ? `${kind} dialog "${dialog.message}"` : `${kind} dialog`;
-}
-
-/** What an agent reads when a page dialog is open: what it says, and how to answer it. */
-export function dialogNote(dialog: BrowserDialog): string {
-  const choices =
-    dialog.type === "beforeunload"
-      ? "accept: true to leave the page, false to stay"
-      : dialog.type === "alert"
-        ? "accept: true to close it"
-        : "accept: true for OK, false for Cancel";
-  const prompt =
-    dialog.type === "prompt"
-      ? `; promptText is what the prompt returns (default "${dialog.defaultValue ?? ""}")`
-      : "";
-  return `A ${describe(dialog)} is open on tab ${dialog.tabId} (dialogId "${dialog.dialogId}"). The page waits until it is answered: call browser_dialog with that dialogId and ${choices}${prompt}. Unanswered, it is dismissed after ${minutes} minutes.`;
-}
-
-/** `text`, plus the note on a dialog the action opened. */
-export function withDialogNote(text: string, dialog: BrowserDialog | undefined): string {
-  return dialog ? `${text}\n${dialogNote(dialog)}` : text;
+function answered(dialog: BrowserDialog, input: { accept: boolean; promptText?: string }): string {
+  if (!input.accept) return `Dismissed the ${describeDialog(dialog)} (Cancel).`;
+  if (dialog.type !== "prompt") return `Accepted the ${describeDialog(dialog)}.`;
+  return `Accepted the ${describeDialog(dialog)} with "${input.promptText ?? dialog.defaultValue ?? ""}".`;
 }
 
 export const browserDialog = defineTool({
@@ -55,18 +38,15 @@ export const browserDialog = defineTool({
       .optional()
       .describe("prompt only: the text it returns"),
   }),
-  handler: async (input, { services, sessionId }) => {
-    const { dialog } = await services.browser.agentCommand({
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
+    const { dialog, next, changes } = await services.browser.agentCommand({
       name: "browser.dialog",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
       by: "agent",
     });
-    if (!input.accept) return `Dismissed the ${describe(dialog)} (Cancel).`;
-    if (dialog.type === "prompt") {
-      const text = input.promptText ?? dialog.defaultValue ?? "";
-      return `Accepted the ${describe(dialog)} with "${text}".`;
-    }
-    return `Accepted the ${describe(dialog)}.`;
+    return actionReply(answered(dialog, input), { dialog: next, changes });
   },
 });

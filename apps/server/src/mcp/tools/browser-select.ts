@@ -1,8 +1,9 @@
 import { type BrowserSelectedOption, MAX_SELECT_VALUES } from "@codeden/contracts";
 import { z } from "zod";
+import { browserAgent } from "../browser-agent";
 import { defineTool } from "../define";
-import { ref, tabId } from "./browser";
-import { withDialogNote } from "./browser-dialog";
+import { ref, refTabId } from "./browser";
+import { actionReply } from "./browser-result";
 
 /**
  * `browser_select` (§12.2, computer use step 2): choose options of a native `<select>` menu by
@@ -34,12 +35,14 @@ export const browserSelect = defineTool({
       .min(1)
       .max(MAX_SELECT_VALUES)
       .describe('Option labels (as the snapshot shows them) or values, e.g. ["Netherlands"]'),
-    tabId,
+    tabId: refTabId,
   }),
-  handler: async (input, { services, sessionId }) => {
-    const { dialog, selected, detached } = await services.browser.agentCommand({
+  handler: async (input, ctx) => {
+    const { services, sessionId } = ctx;
+    const { selected, detached, ...result } = await services.browser.agentCommand({
       name: "browser.select",
       sessionId,
+      ...(await browserAgent(ctx)),
       ...input,
     });
     const text = !selected
@@ -49,6 +52,6 @@ export const browserSelect = defineTool({
         : selected.length
           ? `Selected ${describeSelected(selected)} in ${input.ref}.`
           : `${input.ref} has no option selected now.`;
-    return withDialogNote(text, dialog);
+    return actionReply(text, result);
   },
 });

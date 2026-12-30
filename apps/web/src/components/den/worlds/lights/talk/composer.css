@@ -1,0 +1,177 @@
+/* Lights out: the message field, which is only a caret, and the controls under it. */
+[data-world="lights"] {
+  .composer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0 14px;
+    margin-top: 30px;
+  }
+  .field {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+  .field textarea,
+  .mirror {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 6px 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: var(--size);
+    line-height: 1.36;
+    letter-spacing: -0.017em;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .field textarea {
+    min-height: 44px;
+    max-height: 40vh;
+    overflow-y: auto;
+    color: var(--ink);
+    caret-color: transparent;
+    outline: none;
+    resize: none;
+    scrollbar-width: none;
+  }
+  .field textarea::placeholder {
+    color: var(--ink-soft);
+    opacity: 1;
+    text-indent: 24px;
+  }
+  .mirror {
+    position: absolute;
+    inset: 0 0 auto;
+    visibility: hidden;
+  }
+  .mirror i {
+    display: inline-block;
+    width: 0;
+    height: 1em;
+    vertical-align: baseline;
+  }
+  .caret {
+    position: absolute;
+    top: 0.12em;
+    left: -1px;
+    width: 3px;
+    height: 1.12em;
+    border-radius: 1px;
+    background: var(--primary);
+    font-size: var(--size);
+    pointer-events: none;
+    animation: den-lights-blink 1.15s steps(1) infinite;
+  }
+  &[data-theme="dark"] .caret {
+    box-shadow: 0 0 18px 1px color-mix(in oklab, var(--primary) 42%, transparent);
+  }
+  &[data-motion="reduced"] .caret {
+    animation: none;
+  }
+  .caret.calm,
+  .composer[data-focused="false"] .caret {
+    animation: none;
+  }
+  .composer[data-focused="false"] .caret {
+    opacity: 0.55;
+  }
+  .send {
+    min-height: 44px;
+    padding: 0 2px;
+    color: var(--primary-text);
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    visibility: hidden;
+  }
+  .composer[data-written="true"] .send {
+    visibility: visible;
+  }
+
+  /* ---- the controls: only while somebody reaches for them ------------------------------------- */
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    min-height: 44px;
+    margin-top: 14px;
+    color: var(--ink-soft);
+    font-size: 17px;
+    opacity: 0;
+    transition: opacity 0.7s ease;
+  }
+  .controls[data-awake="true"],
+  .controls[data-stopped="true"],
+  .controls:focus-within {
+    opacity: 1;
+    transition-duration: 0.25s;
+  }
+  .breaker {
+    display: inline-flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 44px;
+    white-space: nowrap;
+    transition: color 0.15s;
+  }
+  .breaker:hover {
+    color: var(--ink);
+  }
+  /* It has only just come to start the factory: it takes a press in a moment. */
+  .breaker[data-arriving] {
+    opacity: 0.5;
+  }
+  .breaker i {
+    position: relative;
+    width: 10px;
+    height: 20px;
+    border: 1.5px solid currentcolor;
+    border-radius: 2px;
+  }
+  .breaker i::after {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    left: 1px;
+    height: 7px;
+    background: currentcolor;
+    content: "";
+    transition: transform 0.12s ease-in;
+  }
+  .breaker.off i::after {
+    transform: translateY(8px);
+  }
+
+  @media (max-width: 699px), (max-height: 720px) {
+    .composer {
+      margin-top: 14px;
+    }
+    .controls {
+      margin-top: 4px;
+    }
+  }
+  @media (max-width: 699px) {
+    .controls {
+      font-size: 16px;
+    }
+  }
+
+  &[data-motion="reduced"] :is(.controls, .breaker i::after) {
+    transition-duration: 0.2s;
+  }
+}
+
+@keyframes den-lights-blink {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  56%,
+  100% {
+    opacity: 0.12;
+  }
+}

@@ -1,0 +1,111 @@
+/* Exposure: your line, on the ground, and what is said about it. */
+[data-world="exposure"] {
+  .say {
+    position: absolute;
+    left: 50%;
+    top: calc((var(--plate-horizon) + var(--plate-height)) / 2 + 14px);
+    display: flex;
+    justify-content: center;
+    width: min(640px, 100% - 300px);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  .field {
+    field-sizing: content;
+    min-width: 2px;
+    max-width: calc(100% - 104px);
+    max-height: 84px;
+    padding: 9px 4px;
+    background: none;
+    color: inherit;
+    caret-color: var(--primary);
+    font-size: 18px;
+    letter-spacing: -0.005em;
+    line-height: 1.4;
+    outline: none;
+    resize: none;
+    pointer-events: auto;
+
+    &::placeholder {
+      color: var(--plate-ink-soft);
+      opacity: 1;
+      transition: opacity 0.5s;
+    }
+  }
+  .sent .field::placeholder {
+    opacity: 0;
+    transition: none;
+  }
+  /* A bare caret is a thin thing to hit: the ground around it takes the click as well. */
+  .bare.empty .field {
+    padding-inline: 90px;
+    margin-inline: -86px;
+    box-sizing: content-box;
+  }
+  /* Without the keyboard there is no caret to see, so a still one marks the place. */
+  .bare.empty:not(:focus-within)::before {
+    position: absolute;
+    top: 50%;
+    width: 1.5px;
+    height: 22px;
+    background: var(--primary);
+    opacity: 0.7;
+    transform: translateY(-50%);
+    content: "";
+  }
+  .send {
+    position: absolute;
+    right: 0;
+    bottom: 1px;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    cursor: pointer;
+    pointer-events: auto;
+
+    &[hidden] {
+      display: none;
+    }
+  }
+  .notice {
+    position: absolute;
+    left: 50%;
+    top: calc(var(--plate-horizon) + 24px);
+    width: min(560px, 100% - 32px);
+    color: var(--plate-ink-soft);
+    font-size: 13.5px;
+    line-height: 1.4;
+    text-align: center;
+    opacity: 0;
+    transform: translateX(-50%);
+    pointer-events: none;
+    transition: opacity 0.3s;
+
+    &.on {
+      opacity: 1;
+    }
+    /* Whom the draft is for has changed: longer, and right above the line it is about. */
+    &[data-stays] {
+      top: auto;
+      bottom: calc(100% - (var(--plate-horizon) + var(--plate-height)) / 2 + 14px);
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: color-mix(in oklab, var(--plate-ground) 88%, transparent);
+      box-shadow: 0 0 18px 10px color-mix(in oklab, var(--plate-ground) 88%, transparent);
+      color: var(--plate-ink);
+      font-size: 14.5px;
+    }
+    &.on .instead {
+      min-height: 40px;
+      color: var(--plate-ink);
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
+      cursor: pointer;
+      pointer-events: auto;
+    }
+  }
+}

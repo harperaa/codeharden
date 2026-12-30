@@ -45,7 +45,7 @@ function SenderBadge({ from }: { from: Sender }) {
 
 /**
  * A message from a PM, the orchestrator, the factory, an automation or CodeDen (a session's
- * opening brief included): rendered Markdown in a card headed by its sender, with a thin primary
+ * opening brief included): rendered Markdown in a card headed by its sender, with a thin
  * border and a slow light along it (still under reduced motion). A long one is collapsed after
  * about 12 lines, so the transcript leads with the agent's work.
  */
@@ -61,7 +61,7 @@ export function SenderMessage({ from, text }: { from: Sender; text: string }) {
       data-testid="sender-message"
       data-sender={from}
       className={cn(
-        "border-shimmer max-w-[80%] min-w-0 rounded-2xl rounded-br-md bg-primary/[0.035] px-3.5 pt-2 pb-2.5",
+        "border-shimmer max-w-[80%] min-w-0 rounded-2xl rounded-br-md bg-card px-3.5 pt-2 pb-2.5",
         !reducedMotion && "animate-border-shimmer",
       )}
     >

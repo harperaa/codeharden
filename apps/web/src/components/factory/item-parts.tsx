@@ -33,11 +33,7 @@ export function SessionLink({ id, label }: { id: string | null; label: string })
   if (!id)
     return <span className="text-muted-foreground">{label === "session" ? "—" : label}</span>;
   return (
-    <Link
-      to="/sessions/$sessionId"
-      params={{ sessionId: id }}
-      className="text-primary hover:underline"
-    >
+    <Link to="/sessions/$sessionId" params={{ sessionId: id }} className="link">
       {label}
     </Link>
   );

@@ -1,0 +1,259 @@
+/*
+ * Exposure: the page around the sky. Everything is scoped to its own world, because the stylesheet
+ * stays loaded after switching to another. `index.ts` writes the sky's measures into `--plate-*`.
+ */
+[data-world="exposure"] {
+  --plate-ground: #06080b;
+  --plate-ink: #eceff2;
+  --plate-ink-soft: #a9b0b8;
+  --plate-line: rgb(236 239 242 / 0.3);
+
+  overflow: hidden;
+  background: var(--plate-ground);
+  color: var(--plate-ink);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+
+  &[data-theme="light"] {
+    --plate-ground: #d4d6d2;
+    --plate-ink: #1d2024;
+    --plate-ink-soft: #343940;
+    --plate-line: rgb(29 32 36 / 0.4);
+  }
+
+  &.pointing {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+
+  .plate {
+    position: absolute;
+    inset: 0 auto auto 0;
+    display: block;
+    width: 100%;
+    height: var(--plate-height);
+  }
+
+  /* ---- only when somebody reaches for them --------------------------------------------------- */
+
+  .controls {
+    position: absolute;
+    right: max(18px, env(safe-area-inset-right));
+    top: calc((var(--plate-horizon) + var(--plate-height)) / 2 + 14px);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--plate-ink-soft);
+    font-size: 13.5px;
+    transform: translateY(-50%);
+
+    & > * {
+      opacity: 0;
+      transition: opacity 0.8s;
+    }
+    /* Unseen controls take no clicks, but the keyboard still finds them and brings them back. */
+    &:not(:focus-within) > * {
+      pointer-events: none;
+    }
+    &:focus-within > * {
+      opacity: 1;
+      transition-duration: 0.15s;
+    }
+  }
+  &.awake .controls > * {
+    opacity: 1;
+    pointer-events: auto;
+    transition-duration: 0.25s;
+  }
+  .stop {
+    display: flex;
+
+    button {
+      min-width: 40px;
+      min-height: 44px;
+      padding: 0 10px;
+      cursor: pointer;
+      transition: color 0.2s;
+    }
+    button:hover {
+      color: var(--plate-ink);
+    }
+    .start {
+      color: var(--primary-text);
+      font-weight: 550;
+    }
+    /* It has only just come to start the factory: it takes a press in a moment. */
+    [data-arriving] {
+      opacity: 0.5;
+    }
+  }
+  .controls.held > .stop {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* ---- small print on the plate --------------------------------------------------------------- */
+
+  .clock,
+  .label {
+    position: absolute;
+    left: 0;
+    top: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .clock {
+    color: var(--plate-ink-soft);
+    font-weight: 450;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    transition: opacity 0.8s;
+  }
+  /* The time is there when somebody looks for it: reaching for the controls, or at an arc. */
+  &.awake .clock,
+  .label.pointed.on ~ .clock,
+  &:has(.label.pointed.on) .clock {
+    opacity: 1;
+    transition-duration: 0.25s;
+  }
+
+  .label {
+    width: max-content;
+    max-width: min(300px, 100% - 36px);
+    color: var(--plate-ink-soft);
+    text-shadow:
+      0 0 2px var(--plate-ground),
+      0 0 5px var(--plate-ground),
+      0 0 10px var(--plate-ground),
+      0 0 18px var(--plate-ground);
+    transition: opacity 0.25s;
+
+    &.on {
+      opacity: 1;
+    }
+    b {
+      display: -webkit-box;
+      overflow: hidden;
+      color: var(--plate-ink);
+      font-weight: 520;
+      font-size: 17px;
+      letter-spacing: -0.01em;
+      line-height: 1.25;
+      overflow-wrap: anywhere;
+      text-wrap: balance;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+    }
+    span {
+      display: block;
+      margin-top: 4px;
+      font-size: 13.5px;
+      line-height: 1.35;
+    }
+
+    &.born,
+    &.shipped,
+    &.day {
+      transition-duration: 0.7s;
+    }
+    &.born {
+      max-width: min(440px, 100% - 36px);
+    }
+    &.born b {
+      font-size: 25px;
+      letter-spacing: -0.018em;
+    }
+    &.born span {
+      font-size: 15px;
+    }
+    &.shipped,
+    &.day {
+      max-width: min(520px, 100% - 36px);
+    }
+    &.shipped b,
+    &.day b {
+      font-weight: 480;
+      font-size: 38px;
+      letter-spacing: -0.028em;
+      line-height: 1.12;
+    }
+    &.shipped span,
+    &.day span {
+      margin-top: 10px;
+      font-size: 17px;
+    }
+    &.long.born b {
+      font-size: 20px;
+    }
+    &.long.shipped b {
+      font-size: 26px;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+  }
+
+  .opening-clock {
+    position: absolute;
+    left: var(--plate-pole-x);
+    top: var(--plate-pole-y);
+    font-weight: 250;
+    font-size: calc(76px * var(--plate-scale));
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.045em;
+    line-height: 1;
+    opacity: 0;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    transition: opacity 0.6s;
+  }
+  &.opening {
+    .opening-clock {
+      opacity: 1;
+      transition: none;
+    }
+    /* biome-ignore lint/style/noDescendingSpecificity: the opening hides the clock, also while the controls are awake. */
+    .clock,
+    .log,
+    .label {
+      opacity: 0;
+      transition: none;
+    }
+  }
+
+  .walk button {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 40px;
+    height: 40px;
+    opacity: 0;
+    pointer-events: none;
+
+    &:focus-visible {
+      border-radius: 50%;
+      outline-offset: -4px;
+      opacity: 1;
+    }
+  }
+
+  /* ---- without movement, things only fade ------------------------------------------------------ */
+
+  &[data-motion="reduced"] {
+    .word {
+      filter: none;
+    }
+    .options {
+      transform: none;
+    }
+    .thinking,
+    .you.spent {
+      animation: none;
+    }
+  }
+}

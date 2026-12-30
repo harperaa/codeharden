@@ -5,6 +5,7 @@ import {
 } from "@codeden/contracts";
 import { type Browser, type BrowserContext, chromium } from "playwright-core";
 import { CommandError } from "../errors";
+import { openWorld } from "./page-world";
 
 export interface RelayConnection {
   browser: Browser;
@@ -33,6 +34,11 @@ export async function connectRelay(
     throw new CommandError("browser_unavailable", `The desktop app's browser: ${message}`);
   }
   const context = browser.contexts()[0];
+  // Lost in the meantime: said here, because nobody listens for it yet.
+  if (context) await openWorld(context).catch(() => undefined);
+  if (!browser.isConnected()) {
+    throw new CommandError("browser_unavailable", "The desktop app's browser went away");
+  }
   if (!context) {
     await browser.close().catch(() => undefined);
     throw new CommandError("browser_unavailable", "The desktop app's browser has no context");

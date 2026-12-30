@@ -130,7 +130,7 @@ function PreviewRow({
               )}
             </span>
             {text && (
-              <span className="line-clamp-3 block font-mono text-3xs leading-relaxed whitespace-pre-wrap text-muted-foreground/90">
+              <span className="line-clamp-3 block font-mono text-3xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
                 {text.split("\n").slice(0, 3).join("\n")}
               </span>
             )}
@@ -243,7 +243,7 @@ export function ImportDialog({ projectId }: { projectId: string }) {
       }}
     >
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline">
+        <Button size="sm" variant="ghost">
           <Import /> Import
         </Button>
       </DialogTrigger>

@@ -170,6 +170,8 @@ describe("migrations", { timeout: 30_000 }, () => {
    * change their tables).
    */
   const trio = (n: string) => n.slice(0, 14) <= "20261107120509";
+  /** Likewise without the factory loop: only until it merged, right after automations. */
+  const first = (n: string) => n.slice(0, 14) <= "20261107130421";
 
   it.each([
     ["orchestration only", (n: string) => trio(n) && !/_(github_sync|usage_ledger)$/.test(n)],
@@ -178,13 +180,15 @@ describe("migrations", { timeout: 30_000 }, () => {
     [
       "everything before the usage ledger",
       // Only migrations that existed then: later ones (e.g. `rate_limit_percent_at`) alter its tables.
-      (n: string) =>
-        n.slice(0, 14) <= "20261107130421" && !/_(usage_ledger|factory_loop|automations)$/.test(n),
+      (n: string) => first(n) && !/_(usage_ledger|factory_loop|automations)$/.test(n),
     ],
     // The previous main: automations shipped first, so factory_loop arrives with an older timestamp.
-    ["everything but the factory loop", (n: string) => !n.endsWith("_factory_loop")],
+    ["everything but the factory loop", (n: string) => first(n) && !n.endsWith("_factory_loop")],
     ["everything but automations", (n: string) => !n.endsWith("_automations")],
-    ["everything before the factory loop", (n: string) => !/_(factory_loop|automations)$/.test(n)],
+    [
+      "everything before the factory loop",
+      (n: string) => first(n) && !/_(factory_loop|automations)$/.test(n),
+    ],
   ])("upgrade a database that applied %s", (_label, keep) => {
     const file = join(tempDir(), "old.db");
     openDatabase(file, partialMigrations(keep)).close();

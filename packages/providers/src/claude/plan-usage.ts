@@ -1,6 +1,6 @@
 import type { Query } from "@anthropic-ai/claude-agent-sdk";
 import type { Usage } from "@codeden/contracts";
-import { usageFromPlanUsage, usageFromRateLimit } from "./usage";
+import { totalsFromPlanUsage, usageFromPlanUsage, usageFromRateLimit } from "./usage";
 
 /**
  * The SDK method behind Claude Code's `/usage`: plan rate-limit utilization per window. The SDK
@@ -16,19 +16,30 @@ type RateLimit = NonNullable<Usage["rateLimits"]>[number];
 /** Reset times this close belong to the same window (both sources round to the minute). */
 const SAME_RESET_MS = 2 * 60_000;
 
+/** What one read answered: each part is undefined when the answer had none. */
+export interface PlanUsageReading {
+  /** The subscription's usage windows (none for API keys and cloud providers). */
+  usage?: Usage;
+  /** The process's running totals of tokens and cost, as its `result` messages carry them. */
+  totals?: Usage;
+}
+
 /**
- * Read the subscription's usage windows (5-hour, weekly, weekly per model) from a running
- * query. Undefined for API keys and cloud providers, SDKs without the method, or on failure.
+ * Read the subscription's usage windows (5-hour, weekly, weekly per model) and the process's
+ * running totals from a running query. Empty for SDKs without the method, or on failure.
  * `skipBehaviors` skips the SDK's scan of local transcripts, which only the `/usage` dialog
  * needs.
  */
-export async function readPlanUsage(q: Query): Promise<Usage | undefined> {
+export async function readPlanUsage(q: Query): Promise<PlanUsageReading> {
   const read = (q as Partial<Query>)[PLAN_USAGE_METHOD];
-  if (typeof read !== "function") return undefined;
+  if (typeof read !== "function") return {};
   try {
-    return usageFromPlanUsage(await read.call(q, { skipBehaviors: true }));
+    const answer = await read.call(q, { skipBehaviors: true });
+    const usage = usageFromPlanUsage(answer);
+    const totals = totalsFromPlanUsage(answer);
+    return { ...(usage ? { usage } : {}), ...(totals ? { totals } : {}) };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -47,10 +58,13 @@ export class PlanUsageReader {
     }
   }
 
-  async read(q: Query): Promise<Usage | undefined> {
-    const usage = await readPlanUsage(q);
-    if (!usage?.rateLimits) return usage;
-    return { rateLimits: usage.rateLimits.map((w) => this.withStatus(w)) };
+  async read(q: Query): Promise<PlanUsageReading> {
+    const { usage, totals } = await readPlanUsage(q);
+    const windows = usage?.rateLimits?.map((w) => this.withStatus(w));
+    return {
+      ...(windows ? { usage: { rateLimits: windows } } : {}),
+      ...(totals ? { totals } : {}),
+    };
   }
 
   private withStatus(w: RateLimit): RateLimit {

@@ -24,80 +24,185 @@
   color: var(--foreground);
 }
 
-.pipeline-flow [data-lane="bug"] {
-  --flow-tint: var(--chart-5);
+/*
+ * The pipeline diagram's rails (pipeline-parts.tsx). A rail is a line through its cells at a fixed
+ * offset, so the pieces meet whatever height the work under them takes. Narrow: it runs down the
+ * left edge. Wide (56rem): it runs along the top, and lanes branch off the first one and back.
+ */
+.pipeline-flow {
+  --rail: color-mix(in oklab, var(--foreground) 22%, var(--background));
+  --rail-w: 2px;
+  --mark: 13px;
+  /* The middle of a marker: where every rail runs. */
+  --rail-at: 7px;
+  --bend: 14px;
 }
-.pipeline-flow [data-lane="feature"],
-.pipeline-flow [data-column="building"] {
-  --flow-tint: var(--status-running);
+.rail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
-.pipeline-flow [data-lane="docs"],
-.pipeline-flow [data-column="reviewing"] {
-  --flow-tint: var(--chart-4);
+.rail-station,
+.rail-lane {
+  position: relative;
+  padding: 0 0 1.25rem 1.75rem;
 }
-.pipeline-flow [data-column="type"] {
-  --flow-tint: var(--chart-2);
+.rail-lane {
+  padding-block: 0.5rem 0.75rem;
 }
-.pipeline-flow [data-column="intake"],
-.pipeline-flow [data-column="merge"],
-.pipeline-flow [data-transfer="needs_you"] {
-  --flow-tint: var(--primary);
+.rail-station::before,
+.rail-lane::before,
+.rail-through::before {
+  content: "";
+  position: absolute;
+  background: var(--rail);
+  left: calc(var(--rail-at) - var(--rail-w) / 2);
+  top: 0;
+  bottom: 0;
+  width: var(--rail-w);
 }
-.pipeline-flow [data-transfer="merge"],
-.pipeline-flow [data-column="merged"] {
-  --flow-tint: var(--chart-3);
+.rail-station[data-end]::before {
+  bottom: auto;
+  height: var(--rail-at);
+}
+.rail-marker {
+  position: absolute;
+  top: calc(0.625rem - var(--mark) / 2);
+  left: calc(var(--rail-at) - var(--mark) / 2);
+  width: var(--mark);
+  height: var(--mark);
+  border-radius: 999px;
+  border: 2px solid var(--rail);
+  background: var(--background);
+}
+.rail-station[data-state="held"] .rail-marker {
+  border-color: var(--muted-foreground);
+}
+.rail-station[data-state="off"] .rail-marker {
+  border-style: dashed;
+}
+.rail-station[data-state="working"] .rail-marker {
+  border-color: var(--status-running);
+  background: radial-gradient(circle, var(--status-running) 0 2.5px, var(--background) 3px);
+}
+.rail-station[data-state="attention"] .rail-marker {
+  border-color: var(--status-waiting);
+  background: var(--status-waiting);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--status-waiting) 20%, transparent);
 }
 
-.flow-lane {
-  background: linear-gradient(
-    108deg,
-    color-mix(in oklab, var(--flow-tint) 8%, var(--surface)),
-    var(--surface)
-  );
-  border-color: color-mix(in oklab, var(--flow-tint) 24%, var(--border));
+@container (min-width: 56rem) {
+  .rail-grid {
+    grid-template-columns: minmax(11rem, 1.1fr) 2.5rem auto repeat(3, minmax(0, 1fr)) 2.5rem minmax(
+        10rem,
+        1.1fr
+      );
+  }
+  .rail-intake,
+  .rail-merge {
+    grid-row: 1 / span 3;
+  }
+  .rail-intake {
+    grid-column: 1;
+  }
+  .rail-merge {
+    grid-column: 8;
+  }
+  .rail-station,
+  .rail-lane,
+  .rail-through,
+  .rail-junction {
+    position: relative;
+    min-height: 5.75rem;
+    padding: 1.5rem 1.25rem 1.5rem 0;
+  }
+  .rail-merge {
+    padding-right: 0;
+  }
+  .rail-station::before,
+  .rail-station[data-end]::before,
+  .rail-lane::before,
+  .rail-through::before {
+    left: 0;
+    right: 0;
+    bottom: auto;
+    width: auto;
+    top: calc(var(--rail-at) - var(--rail-w) / 2);
+    height: var(--rail-w);
+  }
+  .rail-station[data-end]::before {
+    right: auto;
+    width: var(--rail-at);
+  }
+  .rail-marker {
+    top: calc(var(--rail-at) - var(--mark) / 2);
+    left: 0;
+  }
+
+  /* A lane joins the first lane's rail: straight through on the first row, a bend on the others. */
+  .rail-junction {
+    padding: 0;
+  }
+  .rail-junction::before,
+  .rail-junction::after {
+    content: "";
+    position: absolute;
+    border: 0 solid var(--rail);
+    box-sizing: border-box;
+  }
+  .rail-junction[data-row="first"]::before {
+    inset: calc(var(--rail-at) - var(--rail-w) / 2) 0 auto;
+    border-top-width: var(--rail-w);
+  }
+  .rail-junction[data-row="first"]::after {
+    top: calc(var(--rail-at) - var(--rail-w) / 2);
+    bottom: 0;
+    width: calc(50% + var(--rail-w) / 2);
+    border-top-width: var(--rail-w);
+  }
+  .rail-junction:not([data-row="first"])::before {
+    top: 0;
+    height: calc(var(--rail-at) + var(--rail-w) / 2);
+    width: calc(50% + var(--rail-w) / 2);
+    border-bottom-width: var(--rail-w);
+  }
+  .rail-junction[data-row="middle"]::after {
+    inset-block: 0;
+    left: calc(50% - var(--rail-w) / 2);
+    border-left-width: var(--rail-w);
+  }
+  .rail-junction[data-side="out"][data-row="first"]::after {
+    left: 0;
+    border-right-width: var(--rail-w);
+    border-top-right-radius: var(--bend);
+  }
+  .rail-junction[data-side="in"][data-row="first"]::after {
+    right: 0;
+    border-left-width: var(--rail-w);
+    border-top-left-radius: var(--bend);
+  }
+  .rail-junction[data-side="out"]:not([data-row="first"])::before {
+    right: 0;
+    border-left-width: var(--rail-w);
+    border-bottom-left-radius: var(--bend);
+  }
+  .rail-junction[data-side="in"]:not([data-row="first"])::before {
+    left: 0;
+    border-right-width: var(--rail-w);
+    border-bottom-right-radius: var(--bend);
+  }
 }
-.flow-label {
-  color: color-mix(in oklab, var(--flow-tint) 72%, var(--foreground));
-}
-.flow-icon {
-  color: color-mix(in oklab, var(--flow-tint) 78%, var(--foreground));
-  background: color-mix(in oklab, var(--flow-tint) 12%, var(--card));
-}
-.flow-node {
-  background: var(--card);
-  box-shadow: 0 2px 4px #0000000a;
-}
-.flow-node[data-busy],
-.flow-column[data-busy],
-.flow-column [data-state="running"] {
-  border-color: color-mix(in oklab, var(--status-running) 55%, var(--border));
-  background-image: linear-gradient(
-    140deg,
-    color-mix(in oklab, var(--status-running) 9%, transparent),
-    transparent 85%
-  );
-  box-shadow: inset 0 0 12px color-mix(in oklab, var(--status-running) 4%, transparent);
-}
-.flow-node[data-attention] {
-  border-color: color-mix(in oklab, var(--status-waiting) 58%, var(--border));
-}
+
+/* A stage of the full-screen board: a quiet column; a line of light under its name while busy. */
 .flow-column {
-  background-color: var(--surface);
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--flow-tint) 7%, transparent),
-    transparent 12rem
-  );
+  background: color-mix(in oklab, var(--foreground) 3.5%, var(--background));
 }
 .flow-rail {
-  overflow: hidden;
-  background: color-mix(in oklab, var(--flow-tint) 33%, var(--border));
-  height: 2px;
   position: relative;
+  overflow: hidden;
+  height: 1px;
 }
-.flow-column[data-busy] .flow-rail,
-.flow-node[data-busy] .flow-rail {
-  background: color-mix(in oklab, var(--status-running) 45%, var(--border));
+.flow-column[data-busy] .flow-rail {
+  background: color-mix(in oklab, var(--status-running) 40%, transparent);
 }
 .flow-signal {
   display: inline-flex;
@@ -122,11 +227,30 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* Work in progress travels down the rail from the station where the agent is. */
+  .rail-station[data-flowing]:not([data-end])::before {
+    background:
+      linear-gradient(
+        90deg,
+        transparent,
+        color-mix(in oklab, var(--status-running) 85%, transparent),
+        transparent
+      )
+      0 0 / 40% 100% no-repeat var(--rail);
+    animation: rail-flow 2.6s linear infinite;
+  }
+  @keyframes rail-flow {
+    from {
+      background-position: -70% 0;
+    }
+    to {
+      background-position: 170% 0;
+    }
+  }
   .flow-signal i {
     animation: flow-level 1.15s ease-in-out infinite alternate;
   }
-  .flow-column[data-busy] .flow-rail::after,
-  .flow-node[data-busy] .flow-rail::after {
+  .flow-column[data-busy] .flow-rail::after {
     content: "";
     position: absolute;
     inset: 0;

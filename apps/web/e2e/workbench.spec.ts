@@ -80,7 +80,7 @@ test("the browser panel streams a page the session's browser opened", async ({ p
     await expect(page.getByTestId("browser-canvas")).toHaveAttribute("data-has-frame", "1", {
       timeout: 30_000,
     });
-    await expect(page.getByLabel("Address")).toHaveValue(siteUrl);
+    await expect(page.getByLabel("Address")).toHaveAttribute("title", siteUrl);
     // The canvas really has pixels: the fixture page is blue.
     const blue = await page.getByTestId("browser-canvas").evaluate((el) => {
       const c = el as HTMLCanvasElement;

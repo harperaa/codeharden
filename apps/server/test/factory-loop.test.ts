@@ -301,14 +301,6 @@ describe("factory loop state machine (§10.1)", () => {
     expect(item(it1.id)).toMatchObject({ stage: "merged", note: "Merged on GitHub" });
   });
 
-  it("falls back to the author's provider for the review when it is the only one", async () => {
-    env = createFactoryEnv({ providers: ["claude"] });
-    enable();
-    const verifying = await toVerifying(backlogItem());
-    expect(verifying.reviewerProvider).toBe("claude");
-    expect(verifying.reviewerNote).toMatch(/same provider/);
-  });
-
   it("stops the loop and every factory session with the project and global kill switches", async () => {
     env = createFactoryEnv();
     enable();
