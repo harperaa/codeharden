@@ -19,6 +19,7 @@ import { existsSync } from "node:fs";
 import { chmod, cp, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readHardenChannel } from "../../scripts/harden/channel-define.mjs";
+import { checkMacArch, pruneMacModules } from "./scripts/harden-mac-arch.mjs";
 import { checkPackedRunnerBundle } from "./scripts/harden-runner-bundle.mjs";
 
 /**
@@ -53,8 +54,20 @@ export function keyringBinary(platform, arch) {
  *   machine, so the x64 macOS app (built on Apple silicon) had no keychain binary and kept
  *   API keys in memory only. scripts/package.mjs installs the binary for every target arch
  *   into the stage; copy the one for this arch into the app.
+ * - a Mac app carries only its own architecture's native files: the others are removed, and a
+ *   program for another system or architecture left anywhere in it fails the build (fork,
+ *   scripts/harden-mac-arch.mjs).
  */
 export async function prepareNativeModules(context) {
+  await fixNativeModules(context);
+  if (context.electronPlatformName !== "darwin") return;
+  const app = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
+  const arch = ARCH_NAMES[context.arch];
+  pruneMacModules(join(app, "Contents", "Resources", "app", "node_modules"), arch);
+  checkMacArch(app, arch);
+}
+
+async function fixNativeModules(context) {
   const platform = context.electronPlatformName === "mas" ? "darwin" : context.electronPlatformName;
   const resources =
     platform === "darwin"

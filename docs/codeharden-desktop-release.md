@@ -167,7 +167,7 @@ Every build job starts what it built, after packaging and before anything is upl
 
 | System | Started | Not started | How it is stopped |
 |---|---|---|---|
-| macOS | The app from each `.dmg`: arm64 natively, x64 under Rosetta (its slow quit there is only a warning). | The `.zip` files (the updater's): their signatures and Gatekeeper's verdict are checked, they are not started. | SIGTERM; it must exit within the limit. |
+| macOS | The app from each `.dmg`: the one for the runner's own architecture natively; x64 on an Apple silicon runner under Rosetta (its slow quit there is only a warning). An Intel runner starts x64 natively and doesn't start arm64. | The `.zip` files (the updater's): their signatures and Gatekeeper's verdict are checked, they are not started. | SIGTERM; it must exit within the limit. |
 | Linux | `linux-unpacked/<app>`, with Chromium's sandbox made setuid root as the `.deb` installs it (or `--no-sandbox` where there is no `sudo`, which the summary says). Each `.AppImage`, unpacked with its own `--appimage-extract` (GitHub's runners have no FUSE to mount it) and started through its `AppRun` with `--no-sandbox`. Both under a virtual display (Xvfb). | The `.deb`: it needs a system-wide install. | SIGTERM; it must exit within the limit. |
 | Windows | `win-unpacked/<Product>.exe`, then the installer `*Setup*.exe` run silently into a temporary folder (`/S /D=<folder>`) and the app it installed, uninstalled silently afterwards. | | Windows has no SIGTERM. The check first sends the close request (`taskkill` without `/F`); the app's window closes into the tray by design, so it then ends the app's process tree (`taskkill /T /F`) and requires every process of the app to be gone. The summary says which of the two ended it: Windows checks that the app starts and stops cleanly, not a graceful quit. |
 
@@ -179,6 +179,10 @@ The checks are `apps/desktop/scripts/check-mac-signature.sh`, `check-linux-launc
 bash apps/desktop/scripts/check-linux-launch.sh apps/desktop/release
 pwsh -NoProfile -File apps/desktop/scripts/check-windows-launch.ps1 apps/desktop/release
 ```
+
+On your own Apple silicon Mac, `bash apps/desktop/scripts/check-mac-signature.sh apps/desktop/release` checks both apps' signatures and starts only the arm64 one. An Intel app started there makes macOS tell you that this version of the app will not open in macOS 28. `ROSETTA_LAUNCH=1` starts the Intel app through Rosetta anyway; in GitHub Actions that is the default, and `ROSETTA_LAUNCH=0` turns it off there, for a build whose files an Intel runner checks as well.
+
+Packaging itself keeps each Mac app to its own architecture: `apps/desktop/scripts/harden-mac-arch.mjs`, called by electron-builder's afterPack hook in every build (`pnpm desktop:build` included), removes node-pty's and the keychain module's files for other systems and architectures, then fails the build when any file in the `.app` is a program for another one. An Intel copy on an Apple silicon Mac moves to the arm64 build with its next update: the updater picks the arm64 archive from `latest-mac.yml` by the Mac's processor, not by the running app's.
 
 On your own Windows computer the installer is not run unless you add `-Install` (it could replace an installed copy of the app); without it only the unpacked app is started, and the summary says so. `LAUNCH_LIMIT` sets the limit in seconds (90 on Linux, 120 on Windows).
 

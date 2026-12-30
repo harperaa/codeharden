@@ -24,6 +24,13 @@
 #
 #   bash apps/desktop/scripts/check-mac-signature.sh [release-dir]
 #
+# ROSETTA_LAUNCH says whether the Intel (x64) app is started on an Apple silicon Mac, through
+# Rosetta. macOS tells the person at the computer that such an app won't open in macOS 28, so
+# it is off by default and on in GitHub Actions only. ROSETTA_LAUNCH=1 turns it on here,
+# ROSETTA_LAUNCH=0 turns it off in Actions (when an Intel runner checks the same files, where
+# the Intel app starts natively and this setting changes nothing). Every other check of the
+# Intel app, its signature and Gatekeeper's verdict, always runs.
+#
 # Written for the bash 3.2 that ships with macOS.
 set -euo pipefail
 
@@ -31,9 +38,22 @@ release="${1:-apps/desktop/release}"
 require_id="${REQUIRE_DEVELOPER_ID:-}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/codeden-mac-check.XXXXXX")"
 pids=""
+rosetta_launch="${ROSETTA_LAUNCH:-}"
+if [ -z "$rosetta_launch" ]; then
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then rosetta_launch=1; else rosetta_launch=0; fi
+fi
+
+# The machine's own architecture. `uname -m` says x86_64 to a shell that itself runs in Rosetta.
+host_arch() {
+  if [ "$(sysctl -n hw.optional.arm64 2> /dev/null || true)" = 1 ]; then echo arm64; else uname -m; fi
+}
+host="$(host_arch)"
 
 cleanup() {
   for pid in $pids; do kill "$pid" 2> /dev/null || true; done
+  # The app's server and runner outlive it by design, and a check that failed or was stopped
+  # early never learned their ids. Whatever still runs from this check's own folder ends here.
+  pkill -KILL -f "$work/" 2> /dev/null || true
   for mnt in "$work"/mnt-*; do
     [ -d "$mnt" ] && hdiutil detach -quiet -force "$mnt" 2> /dev/null || true
   done
@@ -54,13 +74,12 @@ with_timeout() {
   perl -e 'alarm shift; exec @ARGV' "$secs" "$@"
 }
 
-# Rosetta runs the x64 build on an Apple silicon runner; without it, x64 launches are skipped.
+# Rosetta can run the x64 build on Apple silicon, when ROSETTA_LAUNCH allows it. The setting is
+# read first: even the probe is an Intel program.
 can_run() {
-  case "$1" in
-    arm64) [ "$(uname -m)" = "arm64" ] ;;
-    x86_64) [ "$(uname -m)" = "x86_64" ] || arch -x86_64 /usr/bin/true 2> /dev/null ;;
-    *) return 1 ;;
-  esac
+  [ "$1" = "$host" ] && return 0
+  [ "$1" = x86_64 ] && [ "$host" = arm64 ] && [ "$rosetta_launch" = 1 ] &&
+    arch -x86_64 /usr/bin/true 2> /dev/null
 }
 
 # --- 1. The signature -----------------------------------------------------------------------
@@ -148,12 +167,17 @@ check_launch() {
   local archs
   archs="$(lipo -archs "$bin")"
   if ! can_run "$archs"; then
-    echo "::warning::$label: skipping the launch check, this runner can't run $archs"
+    not_launched="$not_launched $label"
+    if [ "$archs" = x86_64 ] && [ "$host" = arm64 ] && [ "$rosetta_launch" != 1 ]; then
+      echo "$label: not started: it is the Intel app and this is an Apple silicon Mac (ROSETTA_LAUNCH=1 starts it through Rosetta)"
+    else
+      echo "::warning::$label: skipping the launch check, this $host Mac can't run $archs"
+    fi
     return
   fi
   # Under Rosetta the first start translates Electron's framework, which takes minutes.
   local limit=90
-  [ "$archs" = "$(uname -m)" ] || limit=300
+  [ "$archs" = "$host" ] || limit=300
 
   echo "--- launch: the main binary as Node.js ($label)"
   local script='
@@ -217,11 +241,11 @@ check_launch() {
   local watchdog=$! status=0
   wait "$app_pid" 2> /dev/null || status=$?
   kill "$watchdog" 2> /dev/null || true
-  if [ -f "$killed" ] && [ "$archs" = "$(uname -m)" ]; then
+  if [ -f "$killed" ] && [ "$archs" = "$host" ]; then
     fail "$label: the app did not quit within $limit s of SIGTERM"
     print_app_logs "$label" "$home"
   elif [ -f "$killed" ]; then
-    # Under Rosetta (CI has no Intel Mac) shutdown timing says little about a real Intel Mac:
+    # Under Rosetta shutdown timing says little about a real Intel Mac:
     # report it, but only the native build's quit decides the release.
     echo "::warning::$label: the app did not quit within $limit s of SIGTERM under Rosetta"
     print_app_logs "$label" "$home"
@@ -272,6 +296,7 @@ check_gatekeeper() {
 
 dmg_count=0
 zip_count=0
+not_launched=""
 for dmg in "$release"/*.dmg; do
   [ -f "$dmg" ] || continue
   dmg_count=$((dmg_count + 1))
@@ -312,3 +337,4 @@ if [ "$failures" -gt 0 ]; then
   exit 1
 fi
 echo "All macOS signing checks passed ($dmg_count dmg, $zip_count zip)."
+[ -z "$not_launched" ] || echo "Not started here:$not_launched"
