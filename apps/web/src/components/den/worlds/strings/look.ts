@@ -33,7 +33,7 @@ export interface Atmosphere {
   /** What a working string gives off by itself, and the soft edge around it. */
   own: number;
   halo: number;
-  /** How much of their glints the resting strings keep while the orchestrator is silent. */
+  /** How much of their glints the resting strings keep while nobody speaks to you. */
   glint: number;
 }
 /** The app's colours for what things mean, as numbers for the shaders. */

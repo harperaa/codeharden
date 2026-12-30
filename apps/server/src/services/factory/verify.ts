@@ -87,7 +87,7 @@ export async function advanceVerifying(
   } catch (error) {
     const at = ctx.now();
     const since = item.nudges.ci_unavailable ?? at.toISOString();
-    const detail = `Cannot read PR #${item.pr.number} or its checks from GitHub: ${errorMessage(error)}`;
+    const detail = `Cannot read PR #${item.pr.number} or its checks: ${errorMessage(error)}`;
     const waiting = ctx.store.updateItem(item.id, (i) => ({
       ...i,
       note: detail,
@@ -103,7 +103,9 @@ export async function advanceVerifying(
         loop,
         waiting,
         detail,
-        "Check GitHub connectivity and repository access, then retry the item.",
+        project.kind === "github"
+          ? "Check GitHub connectivity and repository access, then retry the item."
+          : "Check the project's folder and the commands in `.codeden/project.json`, then retry the item.",
       );
     return loop;
   }

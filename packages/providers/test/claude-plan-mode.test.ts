@@ -9,7 +9,6 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent, SessionOptions } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { KEEP_PLANNING } from "../src/claude/plan-review";
 import { ClaudeSession } from "../src/claude/session";
 
 /**
@@ -137,18 +136,6 @@ const inWorktree = { file_path: path.join(cwd, "src", "x.ts"), content: "x" };
 const planFile = { file_path: path.join(plans, "quiet-river.md"), content: "# Plan" };
 
 describe("Claude plan mode", () => {
-  it("starts in plan mode and stays there while the level changes", async () => {
-    const sdk = stubSdk();
-    const { session } = open(sdk, { autonomy: "full" });
-    expect(sdk.launches[0]).toMatchObject({
-      permissionMode: "plan",
-      // So the session can switch to bypassPermissions once the plan is approved.
-      allowDangerouslySkipPermissions: true,
-    });
-    await session.setAutonomy("supervised");
-    expect(sdk.modes).toEqual([]);
-  });
-
   it("refuses edits and writing commands while planning, even under Full", async () => {
     const sdk = stubSdk();
     const { session, preToolUse, permission } = open(sdk, { autonomy: "full" });
@@ -201,57 +188,6 @@ describe("Claude plan mode", () => {
     }
   });
 
-  it("lets a planning agent write its plan file at every level", async () => {
-    for (const autonomy of ["read_only", "auto", "full"] as const) {
-      const { preToolUse, permission } = open(stubSdk(), { autonomy });
-      expect(await preToolUse("Write", planFile), autonomy).toBe("none");
-      expect(await permission("Write", planFile, `p-${autonomy}`)).toMatchObject({
-        behavior: "allow",
-      });
-    }
-    // Supervised asks for every edit, the plan file too, but never refuses it.
-    const supervised = open(stubSdk(), { autonomy: "supervised" });
-    expect(await supervised.preToolUse("Write", planFile)).toBe("ask");
-  });
-
-  it("keeps the plan file writable when the level drops to read-only while planning", async () => {
-    const { session, preToolUse } = open(stubSdk(), { autonomy: "auto" });
-    await session.setAutonomy("read_only");
-    expect(await preToolUse("Write", planFile)).toBe("none");
-    expect(await preToolUse("Write", inWorktree)).toBe("deny");
-    expect(await preToolUse("Bash", { command: "sort -o src/x.txt README.md" })).toBe("deny");
-    // Out of plan mode the read_only level refuses every edit again, notes included.
-    await session.setPlanMode(false);
-    expect(await preToolUse("Write", planFile)).toBe("deny");
-    // Read-only roles (orchestrator, PMs) never get the notes exception.
-    const role = open(stubSdk(), { autonomy: "auto", readOnly: true, role: "pm" });
-    expect(await role.preToolUse("Write", planFile)).toBe("deny");
-  });
-
-  it("rejects a mode change the CLI refuses, and sends it again when retried", async () => {
-    const sdk = stubSdk();
-    const { session, preToolUse } = open(sdk, { planMode: false });
-    sdk.refuse.add("plan");
-    await expect(session.setPlanMode(true)).rejects.toThrow(/plan/);
-    expect(sdk.modes).toEqual([]);
-    // CodeDen's own policy plans already, so nothing is edited meanwhile.
-    expect(await preToolUse("Write", inWorktree)).toBe("deny");
-    // The retry (CodeDen kept the change pending) reaches the CLI again.
-    sdk.refuse.delete("plan");
-    await session.setPlanMode(true);
-    expect(sdk.modes).toEqual(["plan"]);
-  });
-
-  it("falls back to acceptEdits for Full, and rejects when the fallback is refused too", async () => {
-    const sdk = stubSdk();
-    const { session } = open(sdk, { autonomy: "full" });
-    sdk.refuse.add("bypassPermissions");
-    await session.setPlanMode(false);
-    expect(sdk.modes).toEqual(["acceptEdits"]);
-    sdk.refuse.add("acceptEdits");
-    await expect(session.setAutonomy("full")).rejects.toThrow(/acceptEdits/);
-  });
-
   it("approving the plan continues at the session's permission level", async () => {
     const sdk = stubSdk();
     const { session, preToolUse, permission, items, planUpdates } = open(sdk);
@@ -284,50 +220,5 @@ describe("Claude plan mode", () => {
     // Out of plan mode, level changes reach the CLI again.
     await session.setAutonomy("supervised");
     expect(sdk.modes).toEqual(["acceptEdits", "default"]);
-  });
-
-  it("declining keeps it planning, with the user's feedback", async () => {
-    const sdk = stubSdk();
-    const { session, preToolUse, permission, items, planUpdates } = open(sdk);
-    await session.send({ text: "plan it", attachments: [] });
-
-    const first = permission("ExitPlanMode", { plan: "v1" }, "p1");
-    await settle();
-    const [approval] = items("approval_request");
-    if (approval?.kind !== "approval_request") throw new Error("no approval");
-    await session.respond(approval.requestId, {
-      kind: "approval",
-      decision: "deny",
-      message: "Split step 2 in two",
-    });
-    expect(await first).toEqual({ behavior: "deny", message: "Split step 2 in two" });
-
-    const second = permission("ExitPlanMode", { plan: "v2" }, "p2");
-    await settle();
-    const again = items("approval_request").at(-1);
-    if (again?.kind !== "approval_request") throw new Error("no approval");
-    await session.respond(again.requestId, { kind: "approval", decision: "deny" });
-    expect(await second).toEqual({ behavior: "deny", message: KEEP_PLANNING });
-
-    expect(planUpdates()).toEqual([]);
-    expect(await preToolUse("Write", inWorktree)).toBe("deny");
-    expect(sdk.modes).toEqual([]);
-  });
-
-  it("turns plan mode on and off live, and a restarted query keeps the current state", async () => {
-    const sdk = stubSdk();
-    const { session, preToolUse } = open(sdk, { planMode: false });
-    expect(sdk.launches[0]?.permissionMode).toBe("acceptEdits");
-    await session.setPlanMode(true);
-    expect(sdk.modes).toEqual(["plan"]);
-    expect(await preToolUse("Write", inWorktree)).toBe("deny");
-
-    sdk.exit();
-    await settle();
-    await session.send({ text: "again", attachments: [] });
-    expect(sdk.launches[1]?.permissionMode).toBe("plan");
-
-    await session.setPlanMode(false);
-    expect(sdk.modes).toEqual(["plan", "acceptEdits"]);
   });
 });

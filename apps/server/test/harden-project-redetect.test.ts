@@ -68,7 +68,7 @@ const withGithub = (owner: string, name: string, url?: string) => {
   const gh = repo(owner, name, url);
   return detection({ remoteUrl: gh.remoteUrl, github: gh });
 };
-const facts = { now, gitDirPresent: true, ownCheckout: true };
+const facts = { now, gitDirPresent: true, ownCheckout: true, hasLocalWork: false };
 
 describe("reconcileProject", () => {
   it("upgrades a local project that gained a GitHub origin", () => {

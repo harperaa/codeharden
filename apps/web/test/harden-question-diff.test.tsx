@@ -47,7 +47,7 @@ describe("a question about changed lines", () => {
       createdAt: "2026-12-28T10:00:00Z",
     };
     const need = requestNeed(
-      { inbox: inbox as InboxItem, item: asked, failed: false },
+      { inbox: inbox as InboxItem, item: asked, plan: null, failed: false },
       { name: "The orchestrator", itself: true },
       "answer",
       null,

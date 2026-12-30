@@ -1,37 +1,49 @@
 import type { Glow } from "../gl/glows";
 import { LITTLE_DOOR } from "../gl/hall-stations";
 import { LAMP_SHAPE, type Lamp } from "../gl/lamp";
-import { EXIT, HOUSE, WHITE } from "./colours";
+import { EXIT, HOUSE, HOUSE_BY_DAY, WHITE } from "./colours";
 import type { HallContext } from "./context";
+import { Entrance } from "./entrance";
 import { ease, flicker, mix, smooth, type Vec3 } from "./math";
-import { HALL } from "./plan";
+import { BULB_BELOW, CABLES, HALL } from "./plan";
 import type { Run } from "./timeline";
 
 const { centre, columns, door } = HALL;
-const LEFT_WALK = centre - columns + 1.2;
-const RIGHT_WALK = centre + columns - 1.2;
 const CABIN: Vec3 = [centre + columns - 2.42, 12.1, -73];
 
-/** Lamps people leave on for themselves, from the front of the hall to the back. */
+/**
+ * Lamps people leave on for themselves, from the front of the hall to the back: one hangs in each
+ * of the first cables, and the cabin has its own.
+ */
 const HOUSE_LAMPS: { at: Vec3; power: number; bulb: number; cabin?: boolean }[] = [
-  { at: [LEFT_WALK, 13.4, -33], power: 52, bulb: 0.55 },
-  { at: [RIGHT_WALK, 13.4, -45], power: 60, bulb: 0.55 },
+  { at: hanging(0), power: 420, bulb: 0.5 },
+  { at: hanging(1), power: 520, bulb: 0.55 },
   { at: [centre + columns - 3.6, 12.1, -73], power: 120, bulb: 0, cabin: true },
-  { at: [LEFT_WALK, 13.4, -81], power: 130, bulb: 0.6 },
-  { at: [LEFT_WALK, 13.4, -129], power: 210, bulb: 0.7 },
-  { at: [RIGHT_WALK, 13.4, -141], power: 210, bulb: 0.7 },
-  { at: [LEFT_WALK, 13.4, -172], power: 240, bulb: 0.8 },
+  { at: hanging(2), power: 520, bulb: 0.55 },
+  { at: hanging(3), power: 700, bulb: 0.6 },
+  { at: hanging(4), power: 700, bulb: 0.65 },
+  { at: hanging(5), power: 700, bulb: 0.7 },
 ];
+function hanging(cable: 0 | 1 | 2 | 3 | 4 | 5): Vec3 {
+  const { x, y, z } = CABLES[cable];
+  return [x, y - BULB_BELOW, z];
+}
+/** What hangs has a shade: its light falls in a pool, with the dark of the hall around it. */
+const SHADED = { shape: LAMP_SHAPE.cone, width: 0.55, haze: 0.2, bounce: 0.6 };
+const OPEN = { haze: 0.16, bounce: 2.2 };
 const LITTLE_DOOR_AT: Vec3 = [
   centre + (LITTLE_DOOR.left + LITTLE_DOOR.right) / 2,
   LITTLE_DOOR.height / 2,
   door + 0.3,
 ];
 const BANKS = 6;
-/** The faint light of the place with nobody in it, and with somebody about. */
+/**
+ * The faint light of the place with nobody in it, and with somebody about. It stays faint then too:
+ * people work by their lamps, and only the dark between those lets the agents' own light glow.
+ */
 const AIR = {
-  ambient: { empty: [0.115, 0.147, 0.205], people: [0.43, 0.455, 0.49] },
-  haze: { empty: [0.0068, 0.0094, 0.0136], people: [0.018, 0.0194, 0.0212] },
+  ambient: { empty: [0.115, 0.147, 0.205], people: [0.12, 0.143, 0.187] },
+  haze: { empty: [0.0068, 0.0094, 0.0136], people: [0.0068, 0.0086, 0.0115] },
   fog: { empty: 0.0215, people: 0.0065 },
 } as const;
 
@@ -52,10 +64,12 @@ export class Power {
   private readonly exit: Glow;
   private readonly opening: Glow;
   private openingLamp: Lamp | null = null;
+  private readonly entrance: Entrance;
   private roof: (Lamp | null)[] = [];
   private breakers: Run[] = [];
 
   constructor(private readonly hall: HallContext) {
+    this.entrance = new Entrance(hall);
     const { glows } = hall.renderer;
     const [x, y, z] = LITTLE_DOOR_AT;
     // The exit lamp over the little door: the only light that is always on.
@@ -64,7 +78,7 @@ export class Power {
     this.house = HOUSE_LAMPS.map((spec) => {
       const [bx, by, bz] = spec.at;
       const window = { at: CABIN, width: 10, height: 1.8, sideways: true };
-      const bulb = { at: [bx, by + 0.2, bz] as Vec3, width: spec.bulb, round: true };
+      const bulb = { at: [bx, by, bz] as Vec3, width: spec.bulb, round: true };
       const glow = glows.add({ colour: HOUSE, ...(spec.cabin ? window : bulb) });
       return { spec, glow, lamp: null, level: 0 };
     });
@@ -85,6 +99,7 @@ export class Power {
     this.opening.power = 0;
     lamps.remove(this.openingLamp);
     this.openingLamp = null;
+    this.entrance.reset();
     this.eyes = 1;
     const inhabited = factory === "software";
     this.setPeople(inhabited ? 1 : 0);
@@ -108,15 +123,14 @@ export class Power {
   private setHouse(house: HouseLamp, level: number): void {
     const { lamps } = this.hall.renderer;
     house.level = level;
-    house.glow.power = level * (house.spec.cabin ? 1.3 : 6);
+    house.glow.power = level * (house.spec.cabin ? 1.6 : 7);
     if (level > 0)
       house.lamp ??= lamps.add({
         at: house.spec.at,
-        colour: HOUSE,
+        colour: house.glow.colour,
         size: 0.5,
         softness: 0.005,
-        bounce: 2.2,
-        haze: 0.16,
+        ...(house.spec.cabin ? OPEN : SHADED),
       });
     if (house.lamp) house.lamp.power = house.spec.power * level;
     if (level > 0) return;
@@ -124,12 +138,22 @@ export class Power {
     house.lamp = null;
   }
 
+  /** Light is pigment by day, so the lamps of the house get another colour with the theme. */
+  setTheme(isDay: boolean): void {
+    const colour = isDay ? HOUSE_BY_DAY : HOUSE;
+    this.opening.colour = colour;
+    for (const { glow, lamp } of this.house) {
+      glow.colour = colour;
+      if (lamp) lamp.colour = colour;
+    }
+  }
+
   private setPeople(level: number): void {
     this.people = level;
     this.air();
   }
 
-  /** With somebody about the air is clear and the steel plain to see. With nobody, almost nothing. */
+  /** The light that comes from nowhere in particular, and how far one can see. */
   private air(): void {
     const { uAmbient, uAir, uFog } = this.hall.renderer.shared;
     const blend = ({ empty, people }: (typeof AIR)["ambient"] | (typeof AIR)["haze"]) =>
@@ -215,7 +239,7 @@ export class Power {
       this.opening.power = open * 9;
       this.openingLamp ??= renderer.lamps.add({
         at: [x, 1.6, z + 2.1],
-        colour: HOUSE,
+        colour: this.opening.colour,
         size: 0.8,
         bounce: 1.2,
         haze: 0.6,
@@ -345,38 +369,15 @@ export class Power {
     this.hall.sound?.play("breaker", { at: [centre, 12, -14], weight: 0.6 });
   }
 
-  /**
-   * You come in: the light of your own door falls down the whole hall, narrows onto the far one,
-   * and is gone. Then your eyes get used to the dark.
-   */
+  /** You come in, and your eyes get used to the dark. */
   enter(): void {
-    const { timeline, renderer, reduced, layout } = this.hall;
-    if (reduced) return;
-    const at: Vec3 = [layout.view.x + 0.9, 7.2, layout.view.z + 12];
-    const [alongX, alongZ] = [centre - at[0], door - at[2]];
-    const length = Math.hypot(alongX, alongZ);
-    const lamp = renderer.lamps.add({
-      at,
-      colour: [0.9, 0.95, 1],
-      size: 1.2,
-      shape: LAMP_SHAPE.sheet,
-      width: 0.12,
-      direction: [-alongZ / length, 0, alongX / length],
-      haze: 0.045,
-      bounce: 0.04,
-      softness: 0.0016,
-    });
-    if (!lamp) return;
-    const close = (k: number) => {
-      lamp.width = 0.0022 + 0.115 * (1 - smooth(0.16, 1, k)) ** 1.5;
-      lamp.power = 21000 * smooth(0, 0.05, k) * smooth(1, 0.94, k);
-    };
-    timeline.run(2.9, close, { smooth: true, end: () => renderer.lamps.remove(lamp) });
+    if (this.hall.reduced) return;
+    this.entrance.open();
     const adapt = (k: number) => {
       this.eyes = smooth(0, 1, k);
       this.air();
     };
     adapt(0);
-    timeline.run(3.4, adapt, { delay: 0.7 });
+    this.hall.timeline.run(3.4, adapt, { delay: 0.7 });
   }
 }

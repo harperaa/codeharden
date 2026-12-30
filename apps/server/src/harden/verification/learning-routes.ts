@@ -13,6 +13,7 @@ import type { AppServices } from "../../services/container";
 import { badRequest, errorMessage, forbidden } from "../../services/errors";
 import { forgetLesson } from "../../services/factory/lessons";
 import { isTrustedAuthor, trustedLogins } from "../../services/factory/trust";
+import { hasGithubRepository } from "../github-project";
 import { setVerificationLessonSource } from "./brief-lessons";
 import { LearningService } from "./learning";
 import { SharedLearningService } from "./learning-shared";
@@ -121,7 +122,7 @@ export function sharedOf(s: AppServices): SharedLearningService {
       ctx.store.loopOrNew(projectId, ctx.now()).tuning.learnFromReviews,
     confirmedTools: (projectId) => verification.settings.project(projectId).outsideReviewers.names,
     prExample: async (projectId, pr) => {
-      if (!ctx.github.isGithubProject(projectId)) return null;
+      if (!hasGithubRepository(s.github, projectId)) return null;
       const raw = await s.github.getPrDetails(githubPrId(projectId, pr));
       const { owner, repo } = s.github.githubRepo(projectId);
       return {
@@ -141,7 +142,7 @@ export function sharedOf(s: AppServices): SharedLearningService {
       return true;
     },
     trustedIssues: async (projectId) => {
-      if (!ctx.github.isGithubProject(projectId)) return [];
+      if (!hasGithubRepository(s.github, projectId)) return [];
       const project = s.projects.get(projectId);
       const trusted = trustedLogins(project.factoryLimits, await ctx.github.viewerLogin());
       return [

@@ -1,6 +1,6 @@
 import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { Minimize2 } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { Hotkey } from "@/components/common/bits";
 import { useRoleSession } from "@/components/orchestration/role-chat";
 import { AddProjectDialog } from "@/components/setup/add-project-dialog";
@@ -12,6 +12,7 @@ import { RightPanel } from "@/components/workbench/right-panel";
 import { TerminalDrawer } from "@/components/workbench/terminal-drawer";
 import { useRememberProject } from "@/lib/active-project";
 import { opensDen, rememberHomeView, rememberPage } from "@/lib/home-view";
+import { useInPageWindow } from "@/lib/page-window";
 import { useSession, useSnapshot } from "@/lib/queries";
 import { hasRightPanel } from "@/lib/session-workspace";
 import { useViewport } from "@/lib/viewport";
@@ -62,12 +63,56 @@ function useRememberPage() {
   useEffect(() => rememberPage(href), [href]);
 }
 
+/** What is around every page: the full app, or nothing at all in the Den's window. */
+export function AppShell() {
+  return useInPageWindow() ? <WindowShell /> : <FullShell />;
+}
+
+/** The session's panel over the page. */
+function PanelSheet({ sessionId }: { sessionId: string }) {
+  const open = useLayoutStore((s) => s.rightSheetOpen);
+  const toggleRight = useLayoutStore((s) => s.toggleRight);
+  return (
+    <Sheet open={open} onOpenChange={toggleRight}>
+      <SheetContent
+        side="right"
+        showCloseButton={false}
+        className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none md:data-[side=right]:w-[min(42rem,85vw)]"
+        data-testid="right-sheet"
+      >
+        <SheetTitle className="sr-only">Session panel</SheetTitle>
+        <SheetDescription className="sr-only">Diff, files, browser and more</SheetDescription>
+        <RightPanel sessionId={sessionId} width="100%" />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** A page by itself in the Den's window (§13.1), with what its own buttons open. */
+function WindowShell() {
+  const sessionId = useCurrentSessionId();
+  const hasWorkbench = hasRightPanel(useSession(sessionId));
+  // As the full app was left, the panel would cover the page that was asked for.
+  useLayoutEffect(() => {
+    useLayoutStore.setState({ rightSheetOpen: false });
+  }, []);
+  return (
+    <div className="flex h-full min-h-0 flex-col text-foreground">
+      <Outlet />
+      {sessionId && hasWorkbench && <PanelSheet sessionId={sessionId} />}
+      <AddProjectDialog />
+      <HandoffDialog />
+      <ReviewDialog />
+    </div>
+  );
+}
+
 /**
  * Sidebar · centre · right panel, with resizable dividers and an optional terminal drawer
  * (§13). On phones and portrait tablets the sidebar is a drawer and the right panel a
  * full-screen sheet; touch tablets in landscape keep the icon rail and an overlay panel.
  */
-export function AppShell() {
+function FullShell() {
   const layout = useLayoutStore();
   const viewport = useViewport();
   const setNavOpen = useUiStore((s) => s.setNavOpen);
@@ -141,20 +186,7 @@ export function AppShell() {
         )}
       </main>
 
-      {panel && viewport.sheetPanels && (
-        <Sheet open={layout.rightSheetOpen} onOpenChange={(open) => layout.toggleRight(open)}>
-          <SheetContent
-            side="right"
-            showCloseButton={false}
-            className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none md:data-[side=right]:w-[min(42rem,85vw)]"
-            data-testid="right-sheet"
-          >
-            <SheetTitle className="sr-only">Session panel</SheetTitle>
-            <SheetDescription className="sr-only">Diff, files, browser and more</SheetDescription>
-            <RightPanel sessionId={panel} width="100%" />
-          </SheetContent>
-        </Sheet>
-      )}
+      {panel && viewport.sheetPanels && <PanelSheet sessionId={panel} />}
       {panel && !focused && !viewport.sheetPanels && layout.rightOpen && (
         <>
           <ResizeHandle

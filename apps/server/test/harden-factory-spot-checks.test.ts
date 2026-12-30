@@ -255,7 +255,7 @@ describe("spot-checks in the loop (#380)", () => {
     expect(env.gh.merges).toHaveLength(0);
     ext.pr.ref = { ...ext.pr.ref, state: "merged" };
     await s.tick();
-    expect(s.item(ext.id)).toMatchObject({ stage: "merged", note: "Merged on GitHub" });
+    expect(s.item(ext.id)).toMatchObject({ stage: "merged", note: "Merged by a person" });
     expect(s.item(ext.id).spotCheck).toMatchObject({
       reason: "untrusted_author",
       state: "pending",

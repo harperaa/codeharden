@@ -103,7 +103,7 @@ describe("settleHolds", () => {
     expect(settleHolds(ctx, P, loop)).toBe(loop);
   });
 
-  it("drops records whose label was removed, whose issue closed or is unknown", () => {
+  it("drops records whose label was removed or whose issue closed, and keeps an unknown issue's", () => {
     const ctx = ctxWith([
       issue(1, ["factory:hold"]),
       issue(2, []),
@@ -111,7 +111,7 @@ describe("settleHolds", () => {
     ]);
     const loop = loopWith([hold(1), hold(2), hold(3), hold(4)]);
     const settled = settleHolds(ctx, P, loop);
-    expect(settled.holds.map((h) => h.issueNumber)).toEqual([1]);
+    expect(settled.holds.map((h) => h.issueNumber)).toEqual([1, 4]);
     expect(loop.holds).toHaveLength(4);
   });
 });

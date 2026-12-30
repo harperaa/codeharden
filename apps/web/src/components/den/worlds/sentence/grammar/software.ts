@@ -1,7 +1,7 @@
 import type { DenWork } from "../../../model/engine";
 import { agentsList, mineClause, titleList } from "./lists";
 import { cardinal, plural } from "./numbers";
-import type { Group, Survey } from "./survey";
+import { type Group, isAboutYours, type Survey } from "./survey";
 import { Clause, join } from "./tokens";
 import { ids, type SentenceView } from "./view";
 
@@ -32,7 +32,7 @@ const beingDone = (subject: Subject, group: Group) =>
 
 /** The software factory: its subject is what people asked for. */
 export function softwareStatement(now: Survey, view: SentenceView): Clause {
-  if (now.mine) return mineClause(now.mine, view);
+  if (now.mine && isAboutYours(now)) return mineClause(now.mine, view);
   const subject = new Subject();
   const [only] = now.groups;
   if (only && now.groups.length === 1) return beingDone(subject, only);

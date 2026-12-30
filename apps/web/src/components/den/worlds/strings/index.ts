@@ -1,4 +1,5 @@
 import type { DenEventName, DenEvents, DenWork, MountWorld } from "../../model/engine";
+import { DoingCue } from "../../talk/doing-cue";
 import { scrollable } from "../../talk/keys";
 import { Answers } from "./answers";
 import { Composer } from "./composer";
@@ -118,15 +119,17 @@ export const mount: MountWorld = (host) => {
     onFailed: fail,
     leave: () => composer.focus(),
   });
+  const doing = new DoingCue(engine, { isStill: () => host.reduced, resized: () => wordsMoved() });
   const column = make("div", "talk");
   column.append(
     conversation.log,
     answers.element,
+    doing.element,
     composer.notice,
     composer.element,
     controls.element,
   );
-  const words = { root, column, conversation, answers, composer, controls };
+  const words = { root, column, conversation, answers, doing, composer, controls };
   root.append(column);
 
   // ---- the strings ---------------------------------------------------------------------------
@@ -147,7 +150,15 @@ export const mount: MountWorld = (host) => {
     onPicture: () => hands.follow(),
     onBroken: (reason) => host.giveUp(reason),
   });
-  const hands = new Hands({ root, engine, space, it, stage, leave: () => composer.focus() });
+  const hands = new Hands({
+    ...{ root, engine, space, it, stage },
+    leave: () => composer.focus(),
+    canAsk: ({ need }) => need !== null && need.id !== answers.need?.id,
+    ask: ({ need }) => {
+      if (need) engine.recall(need.id);
+      composer.focus();
+    },
+  });
   const tag = new Tag({ space, it, stage, place: () => measureWords(words, space) });
   it.sayBeside = tag.say;
   root.append(tag.element, hands.beads, hands.label);
@@ -235,7 +246,11 @@ export const mount: MountWorld = (host) => {
   on("answered", () => answers.refresh());
   on("earlier", ({ messages }) => conversation.putBefore(messages));
   on("filed", ({ work }) => file(work));
-  on("step", ({ work }) => moments.advance(it, work));
+  on("step", ({ work }) => {
+    // Work that had been given up and is taken up again has no string any more.
+    if (it.working.has(work.id) || weaving.has(work.id)) moments.advance(it, work);
+    else moments.file(it, work);
+  });
   on("activity", ({ work, weight }) => moments.act(it, work, weight));
   on("needs", ({ work }) => moments.ask(it, work));
   on("settled", ({ work }) => moments.settle(it, work));
@@ -272,8 +287,9 @@ export const mount: MountWorld = (host) => {
   listening.push(
     engine.subscribe(() => {
       catchingUp ||= window.setTimeout(catchUp, CATCH_UP_MS);
-      clearTimeout(reconciling);
-      reconciling = window.setTimeout(() => {
+      // Never put off again: where many agents work, something changes all the time.
+      reconciling ||= window.setTimeout(() => {
+        reconciling = 0;
         it.reconcile(weaving);
         stage.request();
       }, RECONCILE_MS);
@@ -309,6 +325,7 @@ export const mount: MountWorld = (host) => {
       ready = false;
       for (const stop of listening) stop();
       composer.destroy();
+      doing.destroy();
       window.visualViewport?.removeEventListener("resize", resize);
       observer.disconnect();
       clearTimeout(opened);

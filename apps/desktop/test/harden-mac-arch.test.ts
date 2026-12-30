@@ -135,75 +135,39 @@ describe("native files in a packed Mac app", () => {
   });
 });
 
-/**
- * can_run of check-mac-signature.sh with stub `sysctl`, `uname` and `arch`: `rosetta` lines
- * mean an Intel program was started.
- */
-function canRun(
-  program: string,
-  machine: { appleSilicon: boolean; uname: string },
-  env: Record<string, string> = {},
-): { runs: boolean; startedIntel: boolean } {
+/** The architecture check-mac-signature.sh takes for the machine's own, with stub commands. */
+function hostArch(machine: { appleSilicon: boolean; uname: string }): string {
   const dir = tmp();
   const stub = (name: string, body: string) =>
     chmodSync(write(join(dir, name), `#!/bin/sh\n${body}\n`), 0o755);
   stub("sysctl", machine.appleSilicon ? "echo 1" : "exit 1");
   stub("uname", `echo ${machine.uname}`);
-  stub("arch", `echo started > "${dir}/started"`);
   const source = readFileSync(
     join(import.meta.dirname, "..", "scripts", "check-mac-signature.sh"),
     "utf8",
   );
-  const part = (from: string, to: string) => {
-    const start = source.indexOf(from);
-    const end = source.indexOf(to, start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    return source.slice(start, end + to.length);
-  };
-  const script = [
-    "set -euo pipefail",
-    part('rosetta_launch="', 'host="$(host_arch)"'),
-    part("can_run() {", "\n}"),
-    `if can_run ${program}; then echo yes; else echo no; fi`,
-  ].join("\n");
-  const run = spawnSync("bash", ["-c", script], {
+  // Only the app for that architecture is started.
+  expect(source).toContain('if [ "$archs" != "$host" ]; then');
+  const host = source.match(/^host_arch\(\) \{\n[\s\S]*?\n\}\nhost="\$\(host_arch\)"$/m)?.[0];
+  expect(host).toBeTruthy();
+  const run = spawnSync("bash", ["-c", `set -euo pipefail\n${host}\necho "$host"`], {
     encoding: "utf8",
-    env: { PATH: `${dir}:/usr/bin:/bin`, ...env },
+    env: { PATH: `${dir}:/usr/bin:/bin` },
   });
   expect(run.stderr).toBe("");
-  return { runs: run.stdout.trim() === "yes", startedIntel: existsSync(join(dir, "started")) };
+  return run.stdout.trim();
 }
 
-describe.skipIf(process.platform === "win32")(
-  "starting the Intel app in the installer check",
-  () => {
-    const appleSilicon = { appleSilicon: true, uname: "arm64" };
-    const no = { runs: false, startedIntel: false };
-    const throughRosetta = { runs: true, startedIntel: true };
+describe.skipIf(process.platform === "win32")("the app the installer check starts", () => {
+  it("is the Apple silicon one on an Apple silicon Mac, also from a shell in Rosetta", () => {
+    expect(hostArch({ appleSilicon: true, uname: "arm64" })).toBe("arm64");
+    expect(hostArch({ appleSilicon: true, uname: "x86_64" })).toBe("arm64");
+  });
 
-    it("never starts an Intel program on an Apple silicon Mac by default", () => {
-      expect(canRun("x86_64", appleSilicon)).toEqual(no);
-      // A shell that runs in Rosetta itself is told the machine is an Intel one.
-      expect(canRun("x86_64", { appleSilicon: true, uname: "x86_64" })).toEqual(no);
-      expect(canRun("x86_64", appleSilicon, { CI: "true" })).toEqual(no);
-      expect(canRun("arm64", appleSilicon)).toEqual({ runs: true, startedIntel: false });
-    });
-
-    it("does in GitHub Actions and on request, and Actions can turn it off", () => {
-      expect(canRun("x86_64", appleSilicon, { GITHUB_ACTIONS: "true" })).toEqual(throughRosetta);
-      expect(canRun("x86_64", appleSilicon, { ROSETTA_LAUNCH: "1" })).toEqual(throughRosetta);
-      const off = { GITHUB_ACTIONS: "true", ROSETTA_LAUNCH: "0" };
-      expect(canRun("x86_64", appleSilicon, off)).toEqual(no);
-    });
-
-    it("starts the Intel app natively on an Intel Mac, and never the arm64 one", () => {
-      const intel = { appleSilicon: false, uname: "x86_64" };
-      expect(canRun("x86_64", intel)).toEqual({ runs: true, startedIntel: false });
-      expect(canRun("arm64", intel, { ROSETTA_LAUNCH: "1" })).toEqual(no);
-    });
-  },
-);
+  it("is the Intel one on an Intel Mac", () => {
+    expect(hostArch({ appleSilicon: false, uname: "x86_64" })).toBe("x86_64");
+  });
+});
 
 describe.skipIf(process.platform === "win32")("the installer check's cleanup", () => {
   it("ends a process started through the resolved path when TMPDIR ends in a slash", async () => {

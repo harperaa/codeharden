@@ -136,8 +136,14 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
     getSessionSnapshot: (id) => delay(world.sessionSnapshot(id), 120),
     searchTranscripts: (req) => delay(mockSearch(world, req), 150),
     subscribe: (fromSeq, onMessage) => world.subscribe(fromSeq, onMessage),
-    // Agent events arrive on the global stream in the mock, so watches have nothing to add.
-    watchSession: () => () => {},
+    // Agent events arrive on the global stream in the mock, so a watch only says that it's current.
+    watchSession(sessionId, seq, onMessage) {
+      const tell = () =>
+        onMessage({ type: "transcript", sessionId, seq, threads: [], turns: [], items: [] });
+      const timer = setTimeout(tell, 0);
+      return () => clearTimeout(timer);
+    },
+    watchActivity: () => () => {},
     onConnectionChange(listener) {
       listener("open");
       return () => {};

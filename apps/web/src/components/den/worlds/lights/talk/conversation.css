@@ -60,19 +60,29 @@
     line-height: 1.5;
     letter-spacing: -0.008em;
   }
-  .row p {
+  .row p:not(:where(.den-document *)) {
     margin: 0;
     overflow-wrap: anywhere;
     text-wrap: pretty;
     white-space: pre-line;
   }
-  .row :is(p, ul) + :is(p, ul) {
+  .row .words > * + * {
     margin-top: 0.6em;
   }
-  .row ul {
-    margin: 0;
+  .words > .heading {
+    font-weight: 600;
+  }
+  .row .words > .den-document-place + * {
+    margin-top: 0.9em;
+  }
+  .words > :is(ul, ol) {
+    margin-bottom: 0;
     padding-left: 1.1em;
     list-style: disc;
+  }
+  .words > ol {
+    padding-left: 1.4em;
+    list-style: decimal;
   }
   .row li::marker {
     color: var(--ink-soft);
@@ -88,7 +98,7 @@
   .row a:hover {
     text-decoration-color: currentcolor;
   }
-  .row code {
+  .row code:not(:where(.den-document *)) {
     font-family: var(--font-mono);
     font-size: 0.86em;
   }

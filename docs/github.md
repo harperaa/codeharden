@@ -1,6 +1,6 @@
 # GitHub
 
-Projects with a GitHub remote get the full flow: issues and PRs synced into CodeDen, sessions linked to their issue, branch and PR, evidence that renders inline, and PR reviews in your inbox. Local-only folders work without any of this.
+Projects with a GitHub remote get the full flow: issues and PRs synced into CodeDen, sessions linked to their issue, branch and PR, evidence that renders inline, and PR reviews in your inbox. Projects without one keep working: a factory then [keeps its issues and pull requests on your computer](software-factory.md#without-github).
 
 ## Connecting
 
@@ -88,7 +88,7 @@ Browser screenshots taken with `browser_screenshot` can go straight into evidenc
 
 ## Local-only projects
 
-A folder without a GitHub remote gets sessions, worktrees, checkpoints, diffs, the workbench and automations that don't need GitHub. GitHub lists are simply empty, and no GitHub request is ever made for it. Templates marked `requiresGithub` (issue triage, stale PR follow-up) aren't offered, and the factory modes need a GitHub project.
+A folder without a GitHub remote gets sessions, worktrees, checkpoints, diffs, the workbench and automations that don't need GitHub, and no GitHub request is ever made for it. Templates marked `requiresGithub` (issue triage, stale PR follow-up) aren't offered. The factory modes work: their issues and pull requests are on the project's **Work** tab, kept on your computer (see [Without GitHub](software-factory.md#without-github)).
 
 ### When a folder gets a GitHub remote later
 
@@ -96,11 +96,11 @@ A project's git checkout and GitHub remote (`origin`) are detected when you add 
 
 - **after every agent turn** in a local-only project, the moment an agent may have run `git init`, created a repository or pushed to one;
 - **when the server starts**, for every project;
-- **on demand**, with **Check again** on the GitHub tab's "Local-only project" screen, in a session's GitHub tab, and next to the "A GitHub project" requirement in the Autonomy dialog. It tells you what it found, such as "Connected to owner/repo" or "Still no GitHub remote on origin".
+- **on demand**, with **Check again** on the GitHub tab's "Local-only project" screen and in a session's GitHub tab, or **Look for a GitHub remote** on a factory's Work tab and in the Project mode dialog. It tells you what it found, such as "Connected to owner/repo" or "Still no GitHub remote on origin".
 
 What a check changes:
 
-- **A GitHub `origin` appeared:** the project becomes a GitHub project. The header shows the repository, the GitHub tab fills with issues and PRs (the first import is silent), and the factory modes become available. No reload is needed.
+- **A GitHub `origin` appeared:** the project becomes a GitHub project. The header shows the repository, and the GitHub tab fills with issues and PRs (the first import is silent). No reload is needed. A factory that kept its work on your computer finishes what is in progress and moves its open issues first (see [Connecting GitHub later](software-factory.md#connecting-github-later)).
 - **The folder became a git checkout:** its default branch is recorded, so worktrees work.
 - **`origin` moved to another repository:** the project follows it. Issues and PRs synced from the old repository are dropped and the new one is imported from scratch.
 - **The GitHub `origin` is gone:** nothing is downgraded and nothing is lost. The project keeps its repository and shows a "GitHub remote is missing" warning on the GitHub tab. Restore the remote and **Check again**, or choose **Make local-only** (synced issues and PRs stay in the database, and adding the remote back later reconnects the project).

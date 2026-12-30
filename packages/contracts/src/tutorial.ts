@@ -16,6 +16,8 @@ import { BillingMode } from "./usage";
  * what is missing on this computer, `switch_on` for the factory and the app to run, `change` for the
  * person's change to be live, `scout` for its first finding, `stop` for the factory to be stopped.
  * `dark` also ends when the person switches the project to a dark factory in its settings.
+ * `repository` is their choice of where the app's work is kept: a repository on GitHub, which is
+ * recommended and never required, or this computer (§9, Local projects).
  */
 export const TUTORIAL_STEPS = [
   "offer",
@@ -113,6 +115,8 @@ export const TutorialMoment = z.discriminatedUnion("kind", [
   }),
   /** It was on GitHub already, connected in the full app; the person said yes to working there. */
   moment("repository_connected", { repository: z.string(), url: z.url() }),
+  /** The person keeps the app's work on this computer, without GitHub: nothing was created there. */
+  moment("kept_local", {}),
   /** The factory is on for this project. `own`: with settings the person chose themselves. */
   moment("factory_on", {
     limits: TutorialLimits.nullable().default(null),
@@ -122,7 +126,8 @@ export const TutorialMoment = z.discriminatedUnion("kind", [
   moment("app_running", {}),
   moment("asked", { text: z.string() }),
   moment("filed", { number: z.int().positive(), url: z.url() }),
-  moment("picked_up", {}),
+  /** `item`: the factory's own id for it, which stays when the project moves to GitHub later. */
+  moment("picked_up", { item: Id.nullable().default(null) }),
   /** Its agent has a plan and writes the change. */
   moment("building", {}),
   moment("reviewing", { number: z.int().positive(), url: z.url() }),
@@ -178,7 +183,10 @@ export const TutorialProblemKind = z.enum([
   "node",
   /** No Edge or Chrome, which agents take their screenshots with. */
   "browser",
-  /** GitHub isn't signed in. */
+  /**
+   * The person wants the app on GitHub, and nobody is signed in there. Keeping it on this computer
+   * stays an answer. (Until GitHub was a choice, `ready` waited for this too.)
+   */
   "github",
   /** Git doesn't know who the person is, so it can't commit. */
   "git_identity",
@@ -238,7 +246,10 @@ export const Tutorial = z.object({
   projectId: Id.nullable(),
   /** The vision's goals as they are in its file, to show and to add to. */
   goals: z.array(z.string()),
-  /** The repository the person is asked about: they agree to exactly this. */
+  /**
+   * The repository the person is asked about: they agree to exactly this. Null while GitHub can't be
+   * asked what it would be, such as signed out: then they are only asked where to keep the app.
+   */
   proposal: RepositoryProposal.nullable(),
   /** The repository the project has already, connected in the full app: asked about instead. */
   connected: z.object({ repository: z.string(), url: z.url() }).nullable().default(null),
@@ -285,7 +296,7 @@ export const TutorialAnswer = z.discriminatedUnion("do", [
   z.object({ do: z.literal("decline") }),
   z.object({ do: z.literal("add_goal"), goal: TutorialGoal }),
   z.object({ do: z.literal("keep_vision") }),
-  /** Another name or visibility, which makes another proposal. */
+  /** They want it on GitHub: what would be created, under another name or visibility if given. */
   z.object({
     do: z.literal("propose"),
     name: RepositoryName.optional(),
@@ -295,6 +306,8 @@ export const TutorialAnswer = z.discriminatedUnion("do", [
   z.object({ do: z.literal("create_repository"), proposal: RepositoryProposal }),
   /** Yes to working in the repository the project is connected to already: this one. */
   z.object({ do: z.literal("use_repository"), repository: z.string().min(1) }),
+  /** No repository: the app's issues and pull requests are kept on this computer. */
+  z.object({ do: z.literal("keep_local") }),
   z.object({ do: z.literal("ask"), text: TutorialAsk }),
   /** They have seen their change in the app. */
   z.object({ do: z.literal("looked") }),

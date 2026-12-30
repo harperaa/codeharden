@@ -186,7 +186,7 @@ export class FakeFactoryGithub implements FactoryGithub {
     Object.assign(issue, { state: "closed", closedAt: new Date().toISOString(), stateReason });
   }
 
-  isGithubProject(projectId: string): boolean {
+  canRun(projectId: string): boolean {
     return this.githubProjects.has(projectId);
   }
 

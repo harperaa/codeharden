@@ -1,0 +1,123 @@
+/*
+ * What is being done, right above where the person writes. A world sets its size (font-size), its
+ * inks (--doing-ink, --doing-soft), the lamps' colour (--doing-lamp) and the shape of a lamp.
+ */
+.den-doing {
+  --doing-ink: var(--foreground);
+  --doing-soft: var(--muted-foreground);
+  --doing-lamp: var(--primary);
+  display: grid;
+  grid-template-rows: 0fr;
+  font-size: 16px;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows 0.42s cubic-bezier(0.3, 0, 0.15, 1),
+    opacity 0.25s;
+}
+.den-doing[data-on] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 0.42s cubic-bezier(0.3, 0, 0.15, 1),
+    opacity 0.5s 0.12s;
+}
+.den-doing-line {
+  display: flex;
+  align-items: center;
+  gap: 0.75em;
+  min-width: 0;
+  min-height: 0;
+  /* Room for the glow of the lamps, which is cut off with the line. */
+  margin-left: -10px;
+  padding-left: 10px;
+  overflow: hidden;
+}
+.den-doing-lamps {
+  --lamp: round;
+  flex: none;
+  width: 25px;
+  height: 25px;
+  margin-block: 10px;
+  color: var(--doing-lamp);
+  filter: drop-shadow(0 0 6px color-mix(in oklab, var(--doing-lamp) 70%, transparent));
+}
+[data-theme="light"] .den-doing-lamps {
+  filter: none;
+}
+.den-doing-words {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.den-doing-words-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: den-doing-turn 0.32s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+/* A light goes over the words for as long as it takes. */
+.den-doing-label {
+  background:
+    linear-gradient(100deg, var(--doing-soft) 38%, var(--doing-ink) 50%, var(--doing-soft) 62%) 0 0
+    / 280% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: den-doing-sweep 2.8s linear infinite;
+}
+.den-doing-detail {
+  margin-left: 0.7em;
+  color: var(--doing-soft);
+  opacity: 0.8;
+}
+.den-doing-time {
+  flex: none;
+  color: var(--doing-soft);
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+.den-doing-time:empty {
+  display: none;
+}
+
+[data-motion="reduced"] .den-doing,
+[data-motion="reduced"] .den-doing[data-on] {
+  transition: opacity 0.2s;
+}
+[data-motion="reduced"] .den-doing-words-line {
+  animation: none;
+}
+[data-motion="reduced"] .den-doing-label {
+  background: none;
+  color: var(--doing-ink);
+  animation: none;
+}
+/* Agents at work while nobody waits for an answer: the same, but it stands back. */
+.den-doing[data-who="agents"] .den-doing-label {
+  animation-duration: 5s;
+}
+
+@media (forced-colors: active) {
+  .den-doing-label {
+    background: none;
+    color: CanvasText;
+  }
+}
+
+@keyframes den-doing-turn {
+  from {
+    opacity: 0;
+    transform: translateY(0.45em);
+  }
+}
+@keyframes den-doing-sweep {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}

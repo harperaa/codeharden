@@ -23,6 +23,8 @@ export class Timeline {
 
   /** Calls `step` with 0..1 and the seconds since the start on each drawn frame, then `end`. */
   run(seconds: number, step: Run["step"], options: RunOptions = {}): Run {
+    // A rest that is cut short moves the clock on, so that comes before anything is timed by it.
+    this.wake();
     const run: Run = {
       startsAt: this.now + (options.delay ?? 0),
       seconds,
@@ -31,7 +33,6 @@ export class Timeline {
       smooth: options.smooth ?? false,
     };
     this.runs.add(run);
-    this.wake();
     return run;
   }
 
@@ -71,7 +72,7 @@ export class Timeline {
     return false;
   }
 
-  /** Seconds until something moves again, when every run is still waiting to start. */
+  /** Seconds until something moves again: 0 while anything does, and no end when nothing will. */
   get idleFor(): number {
     let least = Number.POSITIVE_INFINITY;
     for (const run of this.runs) least = Math.min(least, run.startsAt - this.now);

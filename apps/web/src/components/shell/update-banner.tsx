@@ -1,12 +1,12 @@
-import { HARDEN_PRODUCT_NAME, type UpdateStatus } from "@codeden/contracts";
+import { HARDEN_PRODUCT_NAME } from "@codeden/contracts";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, Loader2, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { WhatsNewDialog } from "@/components/harden/whats-new/whats-new-dialog";
 import { Button } from "@/components/ui/button";
 import {
+  bannerView,
+  canUpdate,
   dismissUpdate,
-  updateDismissed,
-  updatedTo,
   useHandover,
   useHandoverStore,
   useUpdateActions,
@@ -231,40 +231,4 @@ export function UpdateBanner() {
         </>
       );
   }
-}
-
-/** The server can install updates itself: an npm install or the desktop app (not a checkout). */
-export function canUpdate(data: UpdateStatus): boolean {
-  return data.source !== "source";
-}
-
-interface BannerView {
-  kind: "updated" | "handover" | "timeout" | "installing" | "failed" | "installed" | "available";
-  version: string;
-  key: string;
-}
-
-/** Which banner (if any) the status calls for; `key` identifies it for "dismiss". */
-export function bannerView(
-  data: UpdateStatus,
-  phase: "idle" | "waiting" | "timeout",
-  handoverTarget: string | null,
-): BannerView | null {
-  const version = data.target ?? data.latest ?? data.current;
-  const make = (kind: BannerView["kind"], v = version) => ({
-    kind,
-    version: v,
-    key: `${kind}:${v}`,
-  });
-  if (phase === "timeout" && handoverTarget) return make("timeout", handoverTarget);
-  if (phase === "waiting" && handoverTarget) return make("handover", handoverTarget);
-  if (data.state === "restarting") return make("handover");
-  if (data.state === "installing") return make("installing");
-  if (data.state === "failed") return make("failed");
-  if (data.state === "installed") return make("installed");
-  if (updatedTo && updatedTo === data.current) return make("updated", updatedTo);
-  if (data.updateAvailable && data.latest && !updateDismissed(data.latest)) {
-    return make("available", data.latest);
-  }
-  return null;
 }

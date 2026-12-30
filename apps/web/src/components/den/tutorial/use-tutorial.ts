@@ -7,7 +7,7 @@ import { useAskedModeStore } from "@/lib/asked-mode";
 import { usePageHidden } from "@/lib/page-hidden";
 import { platform } from "@/lib/platform";
 import { onLiveEvent } from "@/lib/realtime";
-import type { LiveEngine } from "../live/engine";
+import type { Rooms } from "../live/rooms";
 import { usePicked } from "../model/picked-factory";
 import type { Pointed } from "../pointing";
 import { openApp } from "./app-window";
@@ -72,7 +72,7 @@ export interface TutorialInDen {
 
 /** The tutorial in the Den: its guide in the conversation, and what its answers open. */
 export function useTutorial(
-  inner: LiveEngine,
+  inner: Rooms,
   { openFullApp, openPanel }: { openFullApp: () => void; openPanel: () => void },
 ): TutorialInDen {
   const client = useClient();
@@ -162,7 +162,7 @@ export function useTutorial(
 type GuidedOpen = ConstructorParameters<typeof GuidedEngine>[1]["open"];
 
 function guided(
-  inner: LiveEngine,
+  inner: Rooms,
   latest: { actions: ConstructorParameters<typeof GuidedEngine>[1] },
 ): GuidedEngine {
   return new GuidedEngine(inner, {

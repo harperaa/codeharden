@@ -1,11 +1,17 @@
+import { parseLocalWorkUrl } from "@codeden/contracts";
 import type { DenLink, DenWork } from "./engine";
 
-/** Where a link leads: a page of the full app, or an address outside CodeDen. */
+/** Where a link leads: a page of CodeDen, or an address outside it. */
 export type LinkTarget = { kind: "app"; path: string } | { kind: "web"; url: string };
 
 /** What a link in a reply may open; null for anything else, which then is only its words. */
 export function linkTarget(href: string): LinkTarget | null {
   if (/^\/(?![/\\])/.test(href)) return { kind: "app", path: href };
+  const work = parseLocalWorkUrl(href);
+  if (work) {
+    const project = encodeURIComponent(work.projectId);
+    return { kind: "app", path: `/projects/${project}?tab=github&work=${work.number}` };
+  }
   if (!/^https?:\/\//i.test(href)) return null;
   try {
     const url = new URL(href);
@@ -18,7 +24,7 @@ export function linkTarget(href: string): LinkTarget | null {
 }
 
 /** An address in the middle of a text, without the mark that ends the sentence. */
-export const BARE_ADDRESS = /https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"*_`]/;
+export const BARE_ADDRESS = /(?:https?|codeden):\/\/[^\s<>()]*[^\s<>().,;:!?'"*_`]/;
 
 const REPOSITORY = /^https:\/\/github\.com\/[^/]+\/[^/]+\//i;
 

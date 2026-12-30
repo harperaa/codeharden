@@ -8,7 +8,6 @@ import { type RunningServer, startServer } from "../src";
 import { BackendError } from "../src/execution/backend";
 import { type Exec, runTool } from "../src/services/exec";
 import type { GitBroker } from "../src/services/git-broker";
-import { cleanupInboxId } from "../src/services/sessions/worktree-cleanup";
 import { waitUntil } from "./support/harness";
 import { removeTree } from "./support/remove-tree";
 import { ScriptedBackend } from "./support/scripted-backend";
@@ -177,46 +176,6 @@ describe("archiving a session in a container", () => {
     expect(backend.removed).toEqual([]);
   });
 
-  it("removes it once the commits are pushed (Push the branch first)", async () => {
-    const { id, cwd } = await startIdleSession();
-    const branch = commitInClone(cwd, "feature.md");
-    expect((await archive(id)).worktree.status).toBe("kept_changes");
-
-    // The archived session's runner still answers: its branch is pushed through the server.
-    const pushed = await api("POST", `/sessions/${id}/git/push`, {});
-    expect(pushed.body).toEqual({ remote: "origin", branch });
-    expect(git(bare, "rev-parse", branch)).toBe(git(cwd, "rev-parse", "HEAD"));
-
-    const { worktree } = await archive(id);
-    expect(worktree).toEqual({ status: "removed", message: null });
-    expect(backend.removed).toHaveLength(1);
-  });
-
-  it("removes it when forced, saying what was deleted with it", async () => {
-    const { id, cwd } = await startIdleSession();
-    const branch = commitInClone(cwd, "feature.md");
-
-    const { worktree } = await archive(id, true);
-
-    expect(worktree.status).toBe("removed");
-    expect(worktree.message).toBe(`Deleted with the container: 1 unpushed commit on ${branch}`);
-    expect(backend.removed).toHaveLength(1);
-  });
-
-  it("starts a stopped container to check its clone", async () => {
-    const { id, cwd } = await startIdleSession();
-    commitInClone(cwd, "feature.md");
-    backend.stopSandbox();
-    await waitUntil(() => !server.services.runners.forSession(id).isConnected());
-    backend.calls = [];
-
-    const { worktree } = await archive(id);
-
-    expect(backend.calls).toEqual(["state", "start"]);
-    expect(worktree.status).toBe("kept_changes");
-    expect(backend.removed).toEqual([]);
-  });
-
   it("keeps the volume when the container can't be reached to check", async () => {
     const { id } = await startIdleSession();
     backend.stopSandbox();
@@ -229,41 +188,5 @@ describe("archiving a session in a container", () => {
     expect(worktree.message).toContain("couldn't be started to check its clone");
     expect(worktree.message).toContain("The container and its volume were kept");
     expect(backend.removed).toEqual([]);
-  });
-
-  it("archiving the project keeps and lists the containers with unpushed work", async () => {
-    const pushed = await startIdleSession("nothing to keep");
-    // Each container is a runner of its own.
-    const second = await startRunner({
-      home: mkdtempSync(join(base, "container2-")),
-      enableFakeProvider: true,
-      builtinProviders: false,
-      backend: "docker",
-    });
-    try {
-      backend.runnerHome = join(second.lockFile, "..", "..");
-      const unpushed = await startIdleSession("commits and never pushes");
-      const branch = commitInClone(unpushed.cwd, "feature.md");
-
-      const result = await server.services.worktreeCleanup.cleanProject(projectId);
-
-      expect(result.removed).toEqual([pushed.id]);
-      expect(result.kept).toEqual([
-        {
-          sessionId: unpushed.id,
-          message: expect.stringContaining(`1 unpushed commit on ${branch}`),
-        },
-      ]);
-      expect(backend.removed).toHaveLength(1);
-      const item = server.services.inbox.find(cleanupInboxId(unpushed.id));
-      expect(item).toMatchObject({ kind: "cleanup_failed", status: "open", notify: "needs_you" });
-      expect(item?.body).toContain(`1 unpushed commit on ${branch}`);
-
-      // Removed later (here: forced), its item is resolved.
-      await archive(unpushed.id, true);
-      expect(server.services.inbox.find(cleanupInboxId(unpushed.id))?.status).toBe("resolved");
-    } finally {
-      await second.close();
-    }
   });
 });

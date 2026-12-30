@@ -39,6 +39,8 @@ interface Grip {
   seconds: number | null;
   elapsed: number;
 }
+/** Seconds that light takes from the bead to main. */
+export const BREATH_SECONDS = 2.4;
 const none = (): Tones => ({ working: 0, asking: 0, shipped: 0, failed: 0, bright: 0 });
 
 /** Rows of the texture that moving strings are drawn from: only so many can swing at once. */
@@ -132,6 +134,10 @@ export class Strand {
   /** Lit by what just happened on it; fades by itself. */
   glow = 0;
   glowAt = 0.5;
+  /** Seconds into the light that runs along it while its agent works; null between two of them. */
+  breath: number | null = null;
+  /** When its agent last did something, on the page's own clock. */
+  playedAt = Number.NEGATIVE_INFINITY;
   /** Answering another string: too fine to be solved, drawn as a blur of this many pixels. */
   hum = 0;
 
@@ -304,6 +310,11 @@ export class Strand {
     this.bead = approach(this.bead, this.held ? this.beadTarget : 0, slow);
     this.hum = this.hum > 0.01 ? this.hum * Math.exp(-seconds * 2.6) : 0;
     this.glow = this.glow > 0.01 ? this.glow * Math.exp(-seconds * 2.1) : 0;
+    if (this.breath !== null) {
+      this.breath += seconds;
+      if (this.breath > BREATH_SECONDS || !this.toneTarget.working) this.breath = null;
+      busy = true;
+    }
     return busy || this.hum > 0 || this.glow > 0;
   }
 

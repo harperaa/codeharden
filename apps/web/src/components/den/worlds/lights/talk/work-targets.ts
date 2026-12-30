@@ -1,3 +1,4 @@
+import { PhaseTrack } from "../../../talk/phase-track";
 import type { Renderer } from "../gl/renderer";
 import { PIECE } from "../scene/plan";
 import type { Piece } from "../scene/stage";
@@ -17,12 +18,14 @@ interface Target {
 
 /**
  * Every piece in the hall can be pointed at, tapped or tabbed to, and then says what it is: its
- * title and, in a few words, what is happening to it.
+ * title, the phase it is in and, in a few words, what is happening to it. Pressing one that waits
+ * for the person asks its question.
  */
 export class WorkTargets {
   readonly group = make("div", "targets");
   readonly label = make("div", "label");
   private readonly title = make("b");
+  private readonly track = new PhaseTrack();
   private readonly line = make("span");
   private readonly targets = new Map<string, Target>();
   private pointed: string | null = null;
@@ -33,13 +36,18 @@ export class WorkTargets {
       pieces: () => Iterable<Piece>;
       get: (id: string) => Piece | undefined;
     },
-    private readonly on: { point: (piece: Piece | null) => void },
+    private readonly on: {
+      point: (piece: Piece | null) => void;
+      /** Whether pressing it brings up something that isn't asked yet. */
+      canAsk: (piece: Piece) => boolean;
+      ask: (piece: Piece) => void;
+    },
     cleanup: Cleanup,
   ) {
     this.group.setAttribute("role", "group");
     this.group.setAttribute("aria-label", "Work in the hall");
     this.label.setAttribute("aria-hidden", "true");
-    this.label.append(this.title, this.line);
+    this.label.append(this.title, this.track.element, this.line);
     cleanup.listen(window, "keydown", (event) => {
       if (event.key === "Escape") this.point(null);
     });
@@ -56,6 +64,7 @@ export class WorkTargets {
       const target = this.targets.get(id) ?? this.create(id);
       const name = `${piece.work.title}, ${labelLine(piece.work)}`;
       if (target.button.ariaLabel !== name) target.button.ariaLabel = name;
+      target.button.dataset.asks = String(this.on.canAsk(piece));
       this.place(target, piece);
     }
     for (const [id, target] of this.targets) {
@@ -76,7 +85,11 @@ export class WorkTargets {
     button.addEventListener("pointerleave", (event) => event.pointerType === "mouse" && hide());
     button.addEventListener("focus", show);
     button.addEventListener("blur", hide);
-    button.addEventListener("click", show);
+    button.addEventListener("click", () => {
+      show();
+      const piece = this.hall.get(id);
+      if (piece && this.on.canAsk(piece)) this.on.ask(piece);
+    });
     this.group.append(button);
     const target = { button, left: 0, top: 0, key: "" };
     this.targets.set(id, target);
@@ -115,6 +128,7 @@ export class WorkTargets {
     const piece = this.pointed ? this.hall.get(this.pointed) : null;
     if (!target || !piece) return;
     this.title.textContent = piece.work.title;
+    this.track.show(piece.work);
     this.line.textContent = labelLine(piece.work);
     const { renderer } = this.hall;
     const { offsetWidth, offsetHeight } = this.label;

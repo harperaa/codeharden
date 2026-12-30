@@ -2,6 +2,7 @@ import type { CodeDenClient } from "@/lib/api";
 import type { LiveActions } from "./ports";
 import { isUnreachable } from "./reach";
 import {
+  type OnlyOne,
   only,
   type ResumeResult,
   resumedLine,
@@ -18,9 +19,10 @@ import {
 export async function stopFactories(
   client: CodeDenClient,
   how: "drain" | "now",
+  projectId: string | null,
 ): Promise<StopResult> {
   try {
-    return { ...(await client.stopDen(how)), unreachable: false };
+    return { ...(await client.stopDen(how, projectId ?? undefined)), unreachable: false };
   } catch (error) {
     const unreachable = isUnreachable(error);
     const nothing = { halted: 0, inFlight: 0, draining: false, stillRunning: [] };
@@ -28,9 +30,12 @@ export async function stopFactories(
   }
 }
 
-export async function resumeFactories(client: CodeDenClient): Promise<ResumeResult> {
+export async function resumeFactories(
+  client: CodeDenClient,
+  projectId: string | null,
+): Promise<ResumeResult> {
   try {
-    return { ...(await client.resumeDen()), unreachable: false };
+    return { ...(await client.resumeDen(projectId ?? undefined)), unreachable: false };
   } catch (error) {
     const unreachable = isUnreachable(error);
     return { running: [], paused: [], stayed: [], failed: ["The factory"], unreachable };
@@ -56,23 +61,24 @@ export class Switches {
     private readonly say: (said: Said) => void,
   ) {}
 
-  async stop(how: "drain" | "now"): Promise<void> {
+  /** `one`: only that factory, with what is said about it. */
+  async stop(how: "drain" | "now", one: (OnlyOne & { id: string }) | null): Promise<void> {
     await this.ask("stop", async () => {
-      const sent = this.actions.stop(how);
+      const sent = this.actions.stop(how, one?.id ?? null);
       this.stopping.add(sent);
       try {
-        return stoppedLine(await sent);
+        return stoppedLine(await sent, one);
       } finally {
         this.stopping.delete(sent);
       }
     });
   }
 
-  async resume(): Promise<void> {
+  async resume(projectId: string | null): Promise<void> {
     await this.ask("go", async (isLatest) => {
       while (this.stopping.size > 0) await Promise.allSettled(this.stopping);
       // A stop came while this waited: there is nothing to start any more.
-      return isLatest() ? resumedLine(await this.actions.resume()) : only("");
+      return isLatest() ? resumedLine(await this.actions.resume(projectId)) : only("");
     });
   }
 

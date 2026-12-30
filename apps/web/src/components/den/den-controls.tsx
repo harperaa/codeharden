@@ -31,6 +31,8 @@ export interface DenControlsProps {
   onReplay?: () => void;
   /** Closes the panel, after something in it that goes on in the conversation. */
   closePanel?: () => void;
+  /** The one factory the Den shows; null: all of them. */
+  factory?: string | null;
 }
 
 /**

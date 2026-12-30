@@ -3,7 +3,7 @@ import { approvalActionLabel } from "@/components/thread/cards/approval-actions"
 
 type Approval = ItemOf<"approval_request">;
 
-/** An approval longer than this is read, and decided, on its own page. */
+/** An approval longer than this is read, and decided, in the window (`window/approval.tsx`). */
 export const READABLE = 900;
 
 /**
@@ -15,15 +15,7 @@ export const READABLE = 900;
  */
 export function allowedBy(item: Approval): string | null {
   const { command, paths = [], url, toolName, cwd } = item;
-  const all = inputOf(item);
-  // What an agent calls its command is a claim; any other tool gets its description as data.
-  const isClaim = ([key, value]: [string, JsonValue]) =>
-    command !== undefined && key === "description" && typeof value === "string";
-  const claim = all.find(isClaim)?.[1];
-  // The command itself stands under that very name already.
-  const input = all.filter(
-    ([key, value]) => !isClaim([key, value]) && !(key === "command" && value === command),
-  );
+  const { input, claim } = givenTo(item);
   if (!saysAll(item, input)) return null;
 
   const facts = [
@@ -35,7 +27,7 @@ export function allowedBy(item: Approval): string | null {
     input.length > 0 &&
       `With:\n${indent(input.map(([key, value]) => fact(key, written(value))).join("\n"))}`,
     cwd !== undefined && fact("In", cwd),
-    typeof claim === "string" && quoted("Described as", claim),
+    claim !== null && quoted("Described as", claim),
     item.reason !== undefined && quoted("Reason given", item.reason),
   ].filter((line) => typeof line === "string");
   const text = facts.join("\n");
@@ -57,6 +49,20 @@ function saysAll(item: Approval, input: readonly [string, JsonValue][]): boolean
   return !item.paths?.length && item.toolInput !== undefined && item.toolInput !== null;
 }
 
+/** What the tool would be given besides its command, and what the agent claims about that. */
+export function givenTo(item: Approval): { input: [string, JsonValue][]; claim: string | null } {
+  const { command } = item;
+  const input: [string, JsonValue][] = [];
+  let claim: string | null = null;
+  for (const [key, value] of inputOf(item)) {
+    // What an agent calls its command is a claim; any other tool gets its description as data.
+    if (command !== undefined && key === "description" && typeof value === "string") claim = value;
+    // The command itself stands under that very name already.
+    else if (key !== "command" || value !== command) input.push([key, value]);
+  }
+  return { input, claim };
+}
+
 /** What the tool would be given, by name. */
 function inputOf({ toolInput }: Approval): [string, JsonValue][] {
   if (toolInput === undefined || toolInput === null) return [];
@@ -64,7 +70,7 @@ function inputOf({ toolInput }: Approval): [string, JsonValue][] {
   return Object.entries(toolInput);
 }
 
-const written = (value: JsonValue): string => {
+export const written = (value: JsonValue): string => {
   if (typeof value === "string") return value;
   const line = JSON.stringify(value);
   return line.length > 60 ? JSON.stringify(value, null, 2) : line;

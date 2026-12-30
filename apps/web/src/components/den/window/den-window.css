@@ -1,0 +1,79 @@
+/* The Den's window: it rises out of the world, which stays in sight around it. */
+.den-window {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(100vw - 2rem, var(--window-width, 47rem));
+  height: fit-content;
+  max-height: min(100dvh - 4.5rem, 60rem);
+  margin: auto;
+  overflow: hidden;
+  /* What a page fixes to the screen stays in the window. */
+  contain: layout paint;
+  border-radius: 22px;
+  background: var(--popover);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--foreground) 11%, transparent),
+    0 40px 120px -20px rgb(0 0 0 / 0.55);
+  outline: none;
+}
+.den-window:has(> [data-wide]) {
+  --window-width: 62rem;
+}
+.den-window[data-kind="path"] {
+  --window-width: 84rem;
+  height: 100dvh;
+  max-height: calc(100dvh - 4.5rem);
+  background: var(--background);
+}
+.den-window-shade {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  /* Not blurred: the world behind it goes on moving, and blurring that costs every frame. */
+  background: rgb(214 217 222 / 0.62);
+}
+.dark .den-window-shade {
+  background: rgb(4 5 8 / 0.66);
+}
+
+.den-window[data-state="open"] {
+  animation: den-window-in 0.34s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.den-window[data-state="closed"] {
+  animation: den-window-in 0.16s ease-in reverse forwards;
+}
+.den-window-shade[data-state="open"] {
+  animation: den-window-shade 0.3s ease-out;
+}
+.den-window-shade[data-state="closed"] {
+  animation: den-window-shade 0.16s ease-in reverse forwards;
+}
+@keyframes den-window-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+}
+@keyframes den-window-shade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .den-window,
+  .den-window[data-kind="path"] {
+    width: 100%;
+    max-height: calc(100dvh - 1.5rem);
+    margin: auto 0 0;
+    border-radius: 20px 20px 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .den-window[data-state] {
+    animation-name: den-window-shade;
+  }
+}

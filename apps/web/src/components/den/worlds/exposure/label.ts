@@ -1,3 +1,5 @@
+import type { DenWork } from "../../model/engine";
+import { PhaseTrack } from "../../talk/phase-track";
 import type { Page } from "./page";
 import { make } from "./page";
 import { clamp } from "./sky/math";
@@ -19,6 +21,7 @@ export class Label {
   private piece: string | null = null;
   private reason: LabelReason | null = null;
   private size: LabelSize = "pointed";
+  private readonly track = new PhaseTrack();
   private text = "";
   private width = 0;
   private height = 0;
@@ -91,20 +94,27 @@ export class Label {
     this.write(
       piece.work.title,
       aboutWork(piece.work, this.sky.state.engine.state, this.sky.state.day),
+      this.size === "pointed" ? piece.work : null,
     );
     const { layout } = this.sky;
     if (layout.hub > 0) this.besideStar(piece);
     else this.underHorizon();
   }
 
-  private write(title: string, about: string): void {
+  /** `work`: also shows the phase it is in. */
+  private write(title: string, about: string, work: DenWork | null = null): void {
+    if (work) this.track.show(work);
     const text = `${this.size}\n${title}\n${about}`;
     if (text === this.text) return;
     this.text = text;
     // A long title is set smaller, so the biggest moment never fills the sky.
     const long = title.length > 60 ? "long" : "";
     this.element.className = `label ${this.size} ${long} on`;
-    this.element.replaceChildren(make("b", "", title), make("span", "", about));
+    this.element.replaceChildren(
+      make("b", "", title),
+      ...(work ? [this.track.element] : []),
+      make("span", "about", about),
+    );
     this.width = this.element.offsetWidth;
     this.height = this.element.offsetHeight;
   }

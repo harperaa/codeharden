@@ -12,11 +12,13 @@ import {
   endQuestion,
   type GuideOption,
   type GuideQuestion,
+  isKeptHere,
+  keepHere,
   leaveQuestion,
   leaveStopped,
   lookQuestion,
   offerQuestion,
-  repositoryQuestion,
+  placeQuestion,
   STOPPED,
   settingsQuestion,
   startApp,
@@ -77,7 +79,7 @@ function stepQuestion(t: Tutorial): GuideQuestion | null {
       return visionQuestion(t);
     case "repository":
       if (t.connected) return withWaysOut(connectedQuestion(t.connected), t);
-      return t.proposal && repositoryQuestion(t.proposal);
+      return placeQuestion(t);
     case "ask": {
       const app = t.appStopped ? "stopped" : t.appUrl ? "running" : "starting";
       return askQuestion(
@@ -175,8 +177,11 @@ function problemQuestion(t: Tutorial, p: TutorialProblem): GuideQuestion | null 
       };
     case "github":
       return {
-        text: "A factory works through GitHub, and you aren't signed in yet. You sign in with GitHub's own tool, in your browser. CodeDen stores no password and no token.",
-        options: toFix(p, p.fix?.kind === "login" ? "Sign in to GitHub" : undefined),
+        text: "You aren't signed in to GitHub yet. You sign in with GitHub's own tool, in your browser. CodeDen stores no password and no token. You can also keep the app on this computer, and connect GitHub later.",
+        options: [
+          ...toFix(p, p.fix?.kind === "login" ? "Sign in to GitHub" : undefined),
+          ...(t.step === "repository" ? [keepHere] : []),
+        ],
       };
     case "git_identity":
       return {
@@ -230,7 +235,10 @@ function problemQuestion(t: Tutorial, p: TutorialProblem): GuideQuestion | null 
       return settingsQuestion(t);
     case "issue":
       return {
-        text: because("I couldn't put your change on GitHub.", detail),
+        text: because(
+          isKeptHere(t) ? "I couldn't file your change." : "I couldn't put your change on GitHub.",
+          detail,
+        ),
         options: [again("Try again")],
       };
     case "budget":
@@ -264,7 +272,7 @@ function problemQuestion(t: Tutorial, p: TutorialProblem): GuideQuestion | null 
       };
     case "stopped":
       return {
-        text: "The factory is stopped, so nothing moves. Say go when you want it to carry on. If you stopped it in the full app, start it there.",
+        text: "The factory is stopped, so nothing moves. Say go when you want it to carry on.",
         options: [{ id: "resume", label: "Start it again", primary: true, act: { do: "resume" } }],
       };
     case "stopped_elsewhere": {

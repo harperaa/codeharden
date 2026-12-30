@@ -16,11 +16,12 @@ export interface UserRequestsDeps {
 }
 
 /**
- * Whose idea an issue was (§13, the Den). The user asks for something in the orchestrator's chat;
- * the orchestrator passes it on to a project's PM (`message_pm`, `ask_pm`); the PM files the issue
- * (`create_issue`). Each step takes the place of the user's message along: `passedOn` finds it
- * when the orchestrator writes to the PM, the message and then the PM's turn carry it
- * (`UserInput.askedFor`, `LoopGuard`), and `record` keeps it with the issue once that exists.
+ * Whose idea an issue was (§13, the Den). The user asks a project's PM for something, and the PM
+ * files the issue (`create_issue`): `behind` finds their message in the PM's own chat. Or they ask
+ * the orchestrator, which passes it on (`message_pm`, `ask_pm`). Then each step takes the place of
+ * the user's message along: `passedOn` finds it when the orchestrator writes to the PM, the message
+ * and then the PM's turn carry it (`UserInput.askedFor`, `LoopGuard`). `record` keeps it with the
+ * issue once that exists.
  *
  * It is known only when every step is certain. A turn that got a second message while it ran (one
  * steered into it) may answer either, and a turn nobody's message started answers none: both
@@ -31,7 +32,7 @@ export interface UserRequestsDeps {
 export class UserRequests {
   constructor(private readonly deps: UserRequestsDeps) {}
 
-  /** The user's message the orchestrator is answering in the turn that makes this call. */
+  /** The user's own message in this chat that the turn making this call answers. */
   passedOn(caller: MessageOrigin): UserRequestRef | null {
     if (caller.caller !== "mcp" || !caller.sessionId || !this.deps.loops.humanLed(caller)) {
       return null;
@@ -42,11 +43,12 @@ export class UserRequests {
     return { sessionId: caller.sessionId, itemId: message.item.id, at: message.at };
   }
 
-  /** The user's message to the orchestrator that the PM's turn making this call works on. */
+  /** The user's message the PM's turn making this call works on: to it, or to the orchestrator. */
   behind(caller: MessageOrigin): UserRequestRef | null {
     if (caller.caller !== "mcp" || !caller.sessionId) return null;
     const askedFor = this.deps.loops.askedFor(caller.sessionId);
-    return askedFor && this.onlyMessage(caller.sessionId) ? askedFor : null;
+    if (!askedFor) return this.passedOn(caller);
+    return this.onlyMessage(caller.sessionId) ? askedFor : null;
   }
 
   /**

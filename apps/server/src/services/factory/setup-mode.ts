@@ -140,16 +140,18 @@ function crewLine({ builder, reviewer, scout }: Crew, isDark: boolean): string {
 }
 
 function factory(
-  { from, to }: ModeChange,
+  { from, to, project }: ModeChange,
   name: string,
   { unpriced, crew }: Told,
 ): { ask: string; yes: string } {
   const running = isFactoryMode(from.mode);
   const kind = nameOf(to.mode);
+  const isLocal = project.kind === "local";
+  const issues = isLocal ? "issues" : "GitHub issues";
   const does =
     to.mode === "dark_factory"
-      ? `A scout looks for work by itself, from the project's vision, and agents build and review it along with your GitHub issues, up to ${to.agents} at once.`
-      : `Agents build and review your GitHub issues by themselves, up to ${to.agents} at once.`;
+      ? `A scout looks for work by itself, from the project's vision, and agents build and review it along with your ${issues}, up to ${to.agents} at once.`
+      : `Agents build and review your ${issues} by themselves, up to ${to.agents} at once.`;
   const merging = to.autoMerge
     ? `What passes every check merges by itself, up to ${to.mergesPerDay} a day; protected areas still wait for you.`
     : "You merge every pull request.";
@@ -166,6 +168,11 @@ function factory(
       does,
       ...(crew ? [crewLine(crew, to.mode === "dark_factory")] : []),
       merging,
+      ...(isLocal
+        ? [
+            "The project isn't on GitHub, so all of this stays on this computer; you can connect GitHub later.",
+          ]
+        : []),
       `Its daily budget is ${money(to.budget)}. Once that is spent it starts nothing new until the next day; work under way is finished, so a day can cost more.`,
       ...uncounted(unpriced, to),
       ...(from.mode === "manual" ? [AGAIN] : []),

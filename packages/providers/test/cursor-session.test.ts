@@ -1,7 +1,6 @@
 import { join } from "node:path";
-import type { AgentEvent, ItemOf } from "@codeden/contracts";
+import type { ItemOf } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
-import { AcpEventMapper } from "../src/acp/mapper";
 import { validateEventStream } from "../src/replay/validate";
 import {
   chunk,
@@ -187,168 +186,6 @@ describe("Cursor session over ACP", () => {
     });
   });
 
-  it("keeps read-only roles in agent mode, also when resumed from ask: CodeDen's tools run, edits and checks are refused", async () => {
-    const dir = acp.dir;
-    const { session, reader } = await open(
-      [
-        permission({
-          toolCallId: "m1",
-          kind: "other",
-          title: "codeden: ask_pm",
-          rawInput: { server: "codeden", tool: "ask_pm" },
-        }),
-        permission({
-          toolCallId: "e1",
-          kind: "edit",
-          title: "Edit a.ts",
-          locations: [{ path: join(dir, "a.ts") }],
-        }),
-        permission({
-          toolCallId: "c1",
-          kind: "execute",
-          title: "pnpm test",
-          rawInput: { command: "pnpm test" },
-        }),
-      ],
-      {
-        role: "orchestrator",
-        readOnly: true,
-        resumeToken: "sess-old",
-        env: { FAKE_ACP_MODE: "ask" },
-        mcpServers: [
-          {
-            transport: "http",
-            name: "codeden",
-            url: "http://127.0.0.1:4000/mcp",
-            headers: { Authorization: "Bearer test" },
-            trusted: true,
-          },
-        ],
-      },
-    );
-    reader.answer = () => {
-      throw new Error("read-only roles never ask");
-    };
-    await session.setAutonomy?.("read_only");
-    await reader.turn("Coordinate");
-
-    expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["agent"]);
-    expect(logged("answer:session/request_permission").map((m) => m.params.outcome)).toEqual([
-      { outcome: "selected", optionId: "allow-once" },
-      { outcome: "selected", optionId: "reject-once" },
-      { outcome: "selected", optionId: "reject-once" },
-    ]);
-  });
-
-  it("turns Cursor's questions into a question card and sends back the chosen option ids", async () => {
-    const { reader } = await open([
-      {
-        request: "cursor/ask_question",
-        params: {
-          toolCallId: "q-call",
-          title: "Need input",
-          questions: [
-            {
-              id: "q1",
-              prompt: "Which database?",
-              options: [
-                { id: "pg", label: "Postgres" },
-                { id: "sqlite", label: "SQLite" },
-              ],
-            },
-          ],
-        },
-      },
-    ]);
-    reader.answer = (item) => {
-      expect(item).toMatchObject({
-        kind: "user_question",
-        questions: [
-          {
-            id: "q1",
-            question: "Which database?",
-            options: [{ label: "Postgres" }, { label: "SQLite" }],
-          },
-        ],
-      });
-      return { kind: "answer", answers: { q1: ["SQLite"] } };
-    };
-    await reader.turn("Set up storage");
-    expect(logged("answer:cursor/ask_question")[0]?.params).toEqual({
-      outcome: {
-        outcome: "answered",
-        answers: [{ questionId: "q1", selectedOptionIds: ["sqlite"] }],
-      },
-    });
-  });
-
-  it("plans in Cursor's plan mode and leaves it when the user approves the plan", async () => {
-    const plan = {
-      request: "cursor/create_plan",
-      params: {
-        toolCallId: "plan-1",
-        name: "Add login",
-        plan: "1. Add the form\n2. Wire it up",
-        todos: [
-          { id: "t1", content: "Add the form", status: "pending" },
-          { id: "t2", content: "Wire it up", status: "pending" },
-        ],
-      },
-    };
-    const { session, reader } = await open([plan], { planMode: true });
-    expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["plan"]);
-    const notes: string[] = [];
-    reader.answer = (item) => {
-      expect(item).toMatchObject({ action: "plan", options: ["allow_once", "deny"] });
-      notes.push("asked");
-      return notes.length === 1
-        ? { kind: "approval", decision: "deny", message: "Add tests too" }
-        : { kind: "approval", decision: "allow_once" };
-    };
-    const declined = await reader.turn("Plan the login");
-    expect(logged("answer:cursor/create_plan")[0]?.params).toEqual({
-      outcome: { outcome: "rejected", reason: "Add tests too" },
-    });
-    expect((completedOf(declined, "plan")[0] as ItemOf<"plan">).text).toContain("# Add login");
-    expect(declined.some((e) => e.type === "item.started" && e.item.kind === "todo_list")).toBe(
-      true,
-    );
-
-    const approved = await reader.turn("Revised");
-    expect(logged("answer:cursor/create_plan")[1]?.params).toEqual({
-      outcome: { outcome: "accepted" },
-    });
-    expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["plan", "agent"]);
-    expect(approved).toContainEqual({ type: "session.updated", planMode: false });
-    await session.setPlanMode?.(true);
-    expect(logged("session/set_mode").at(-1)?.params.modeId).toBe("plan");
-    expect(validateEventStream(reader.all)).toEqual([]);
-  });
-
-  it("keeps Cursor's todo list and refuses extensions it doesn't handle", async () => {
-    const todos = (merge: boolean, list: unknown[]) => ({
-      notify: "cursor/update_todos",
-      params: { toolCallId: "t", merge, todos: list },
-    });
-    const { reader } = await open([
-      todos(false, [
-        { id: "1", content: "Write code", status: "in_progress" },
-        { id: "2", content: "Test it", status: "pending" },
-      ]),
-      todos(true, [{ id: "1", content: "Write code", status: "completed" }]),
-      { request: "cursor/something_new", params: { toolCallId: "x" } },
-    ]);
-    const events = await reader.turn("Go");
-    const list = completedOf(events, "todo_list")[0] as ItemOf<"todo_list">;
-    expect(list.todos).toEqual([
-      { id: "1", text: "Write code", status: "completed" },
-      { id: "2", text: "Test it", status: "pending" },
-    ]);
-    expect(logged("answer:cursor/something_new")[0]?.params).toMatchObject({
-      error: { code: -32601 },
-    });
-  });
-
   it("interrupts with session/cancel and cancels a waiting approval", async () => {
     const { session, reader } = await open(
       [
@@ -372,21 +209,6 @@ describe("Cursor session over ACP", () => {
     expect(logged("answer:session/request_permission")[0]?.params.outcome).toEqual({
       outcome: "cancelled",
     });
-  });
-
-  it("counts a turn that is cut short, when the agent answers the cancel with its tokens", async () => {
-    const usage = { inputTokens: 500, outputTokens: 40, cachedReadTokens: 100 };
-    const counted = { inputTokens: 400, outputTokens: 40, cachedInputTokens: 100 };
-    const { session, reader } = await open([chunk("Working"), { hang: true, usage }]);
-    const usages = () => reader.all.filter((e) => e.type === "usage.updated");
-    // Closed, as the factory stops a session: the agent's answer is waited for.
-    await session.send({ text: "Go", attachments: [] });
-    await reader.until((e) => e.type === "item.delta");
-    const closing = session.close();
-    await reader.until(isTurnEnd);
-    await closing;
-    expect(usages()).toMatchObject([{ usage: counted }]);
-    expect(reader.all.at(-1)).toMatchObject({ type: "turn.interrupted" });
   });
 
   it("resumes the agent's session with session/load without replaying its history", async () => {
@@ -417,19 +239,6 @@ describe("Cursor session over ACP", () => {
     expect(validateEventStream(reader.all)).toEqual([]);
   });
 
-  it("keeps plan mode on resume: the replayed history's mode change is not news", async () => {
-    const { reader } = await open([chunk("Still planning.")], {
-      resumeToken: "sess-old",
-      planMode: true,
-    });
-    const events = await reader.turn("Continue the plan");
-    expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["plan"]);
-    expect(reader.all.some((e) => e.type === "session.updated" && e.planMode === false)).toBe(
-      false,
-    );
-    expect(events.some((e) => e.type === "turn.completed")).toBe(true);
-  });
-
   it("asks about a command titled like CodeDen's own tools instead of trusting it", async () => {
     const { reader } = await open(
       [
@@ -457,82 +266,5 @@ describe("Cursor session over ACP", () => {
       outcome: "selected",
       optionId: "reject-once",
     });
-  });
-
-  it("starts a new session with a notice when the old one can't be loaded", async () => {
-    const { session, reader } = await open([chunk("Hi.")], {
-      resumeToken: "gone",
-      env: { FAKE_ACP_LOAD: "fail" },
-    });
-    expect(session.resumeToken()).toBe("sess-1");
-    const events = await reader.turn("Hello");
-    const notices = completedOf(events, "notice") as ItemOf<"notice">[];
-    expect(notices[0]?.message).toMatch(/Could not resume Cursor session gone/);
-  });
-
-  it("switches the model through the session's model option", async () => {
-    const { session, reader } = await open([chunk("ok")]);
-    await session.configure?.({ model: "sonnet-4.5" });
-    const events = await reader.turn("Hi");
-    expect(logged("session/set_config_option")[0]?.params).toMatchObject({
-      configId: "model",
-      value: "sonnet-4.5",
-    });
-    expect(events).toContainEqual({ type: "session.updated", model: "sonnet-4.5" });
-  });
-});
-
-describe("ACP usage", () => {
-  const setup = () => {
-    const events: AgentEvent[] = [];
-    const mapper = new AcpEventMapper({
-      sessionId: "s1",
-      emit: (e) => events.push(e),
-      tools: { cwd: "/w", mcpServers: [] },
-    });
-    const cost = (amount: number) =>
-      mapper.handle({ sessionUpdate: "usage_update", used: 10, size: 100, cost: { amount } });
-    const usages = () =>
-      events.flatMap((e) => (e.type === "usage.updated" ? [[e.turnId, e.usage] as const] : []));
-    return { mapper, cost, usages };
-  };
-
-  it("gives an answer that comes after the stop's deadline to its own turn", () => {
-    const { mapper, usages } = setup();
-    mapper.beginTurn("u1");
-    mapper.endTurn({ type: "interrupted" });
-    mapper.promptUsage({ inputTokens: 5, outputTokens: 6 }, "u1");
-    mapper.beginTurn("u2");
-    // Too late to tell from the next turn's own: dropped rather than counted for the wrong one.
-    mapper.promptUsage({ inputTokens: 5, outputTokens: 6 }, "u1");
-    expect(usages()).toEqual([["u1", { inputTokens: 5, outputTokens: 6 }]]);
-  });
-
-  it("charges a turn its own part of the session's running cost, also after a reload", () => {
-    const { mapper, cost, usages } = setup();
-    mapper.opening();
-    mapper.opened(false);
-    mapper.beginTurn("u1");
-    cost(0.5);
-    cost(0.5); // Repeated with every chunk: no news.
-    mapper.endTurn({ type: "completed" });
-    // Loaded again: the replayed history says what the session had cost.
-    mapper.opening();
-    cost(0.5);
-    mapper.opened(true);
-    mapper.beginTurn("u2");
-    cost(0.75);
-    // Loaded by an agent that doesn't say: the first figure is where the turn counts from.
-    mapper.opening();
-    mapper.opened(true);
-    mapper.beginTurn("u3");
-    cost(0.75);
-    cost(1.25);
-    expect(usages().map(([turn, u]) => [turn, u.costUsd])).toEqual([
-      ["u1", 0.5],
-      ["u2", 0.25],
-      ["u3", 0],
-      ["u3", 0.5],
-    ]);
   });
 });

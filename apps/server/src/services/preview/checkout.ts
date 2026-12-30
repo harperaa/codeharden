@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { isFactoryMode, type Project } from "@codeden/contracts";
+import { isFactoryMode, type Project, tracksWork } from "@codeden/contracts";
 import { type Exec, runTool } from "../exec";
 import { parseGitHubRemote } from "../projects/detect";
 
@@ -48,12 +48,13 @@ export class Checkout {
   }
   async fetch(project: Project) {
     if (
-      project.kind !== "github" ||
       !isFactoryMode(project.autonomyMode) ||
+      !tracksWork(project) ||
       project.archivedAt ||
       project.remoteWarning
     )
       throw new Error("Connect this factory to its GitHub repository first.");
+    if (project.kind === "local") return this.localBranch(project);
     const { owner, repo, defaultBranch: branch } = project.github;
     const cwd = project.path;
     const gh = parseGitHubRemote(await this.git(cwd, "remote", "get-url", "origin"));
@@ -81,8 +82,18 @@ export class Checkout {
     );
     return { cwd, root, ref, sha, branch };
   }
+  /** Changes of a project without GitHub merge into its own default branch: nothing to fetch. */
+  private async localBranch({ id, path: cwd, defaultBranch }: Project) {
+    const branch = defaultBranch ?? "main";
+    await this.git(cwd, "check-ref-format", "--branch", branch);
+    const ref = `refs/heads/${branch}`;
+    const sha = await this.git(cwd, "rev-parse", "--verify", ref);
+    const root = join(this.home, "factory-apps", digest([id, "local", branch]).slice(0, 24));
+    return { cwd, root, ref, sha, branch };
+  }
   async syncOriginal(target: Target): Promise<string | null> {
     const { cwd, branch, sha, ref } = target;
+    if (ref === `refs/heads/${branch}`) return null;
     try {
       if ((await this.git(cwd, "symbolic-ref", "HEAD")) !== `refs/heads/${branch}`)
         return "Working on another branch. Your checkout was left alone.";

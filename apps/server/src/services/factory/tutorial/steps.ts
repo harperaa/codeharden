@@ -20,7 +20,7 @@ import { APP_DESCRIPTION, appFiles, goalsOf, LIMITS, startsTheApp, TUNING, withG
 import { costOf, type EndingDeps, removeProject } from "./ending";
 import { readFacts, stoppedAlong } from "./facts";
 import { darkSince, filedIssue, lastAsk, moved, problem, projectOf, stopSince } from "./machine";
-import { markedIssue, type OnGithub } from "./on-github";
+import type { OnGithub } from "./on-github";
 import { RepositoryStep, type RepositoryStepDeps } from "./repository";
 import {
   hasOwnLimits,
@@ -30,6 +30,7 @@ import {
   limitsOf,
   offeredLimits,
 } from "./settings";
+import type { WorkRecord } from "./work-record";
 
 /**
  * What the tutorial's steps do (§13): each through the service that owns it, with that service's
@@ -48,12 +49,12 @@ export interface TutorialStepsDeps extends EndingDeps, RepositoryStepDeps {
   /** The factory's own state (`FactoryService.ctx`). */
   factory: FactoryContext;
   projects: Pick<ProjectService, "get" | "list" | "archive">;
-  github: OnGithub & Pick<GithubService, "createIssue">;
+  github: OnGithub & Pick<GithubService, "createIssue" | "listIssues">;
   previews: Pick<FactoryPreviews, "status" | "act">;
   now?: () => Date;
 }
 
-const NOTHING_KNOWN = { issue: null, darkSince: null, stopSince: null };
+const NOTHING_KNOWN = { issue: null, item: null, darkSince: null, stopSince: null };
 
 export class TutorialSteps {
   private readonly repository: RepositoryStep;
@@ -61,6 +62,7 @@ export class TutorialSteps {
   constructor(
     private readonly deps: TutorialStepsDeps,
     private readonly save: (t: Tutorial) => Tutorial,
+    private readonly record: Pick<WorkRecord, "markedIssue">,
   ) {
     this.repository = new RepositoryStep(deps);
   }
@@ -78,11 +80,13 @@ export class TutorialSteps {
       case "keep_vision":
         return on("vision", () => this.keepVision(t));
       case "propose":
-        return on("repository", () => this.repository.propose({ ...t, problem: null }, answer));
+        return on("repository", () => this.repository.want(t, answer, { fresh: false }));
       case "create_repository":
         return on("repository", () => this.repository.create(t, answer.proposal));
       case "use_repository":
         return on("repository", () => this.repository.use(t, answer.repository));
+      case "keep_local":
+        return on("repository", () => this.repository.keepHere(t));
       case "ask":
         return on("ask", async () =>
           moved(t, this.now(), [{ kind: "asked", text: answer.text }], { step: "change" }),
@@ -156,8 +160,6 @@ export class TutorialSteps {
   async carryOut(t: Tutorial, fresh: boolean): Promise<Tutorial> {
     if (t.problem && !(fresh && t.problem.kind === "app")) return t;
     if (t.step === "ready") return this.during(t, () => this.makeApp(t));
-    if (t.step === "repository" && !t.proposal && !t.connected)
-      return this.during(t, () => this.repository.propose(t, {}));
     if (t.step === "switch_on" && !t.moments.some((m) => m.kind === "factory_on"))
       return this.during(t, () => this.switchOn(t));
     if (t.step === "change" && !filedIssue(t)) return this.during(t, () => this.file(t), "issue");
@@ -228,7 +230,8 @@ export class TutorialSteps {
   private async keepVision(t: Tutorial): Promise<Tutorial> {
     const { git } = await this.deps.setup.state(projectOf(t));
     if (git.commits === 0) await this.deps.setup.commit(projectOf(t));
-    return moved(t, this.now(), [{ kind: "vision_kept" }], { step: "repository" });
+    const kept = moved(t, this.now(), [{ kind: "vision_kept" }], { step: "repository" });
+    return this.repository.offer(kept);
   }
 
   // ---------------------------------------------------------------- the factory and the app
@@ -296,15 +299,15 @@ export class TutorialSteps {
     }
   }
 
-  /** The person's words as an issue on their GitHub, by them, for the factory to take on. */
+  /** The person's words as an issue of theirs, where the app is kept, for the factory to take on. */
   private async file(t: Tutorial): Promise<Tutorial> {
     const projectId = projectOf(t);
     const ask = lastAsk(t);
     if (!ask) return t;
     const mark = `<!-- codeden:tutorial ${ask.id} -->`;
-    // Asked of GitHub every time: the answer to an earlier try may have been lost on its way.
+    // Looked for every time: an earlier try may have filed it, and been cut off right after.
     const issue =
-      (await markedIssue(this.deps.github, projectId, mark)) ??
+      (await this.record.markedIssue(projectId, mark)) ??
       (await this.deps.github.createIssue(projectId, {
         title: titleOf(ask.text),
         body: `${ask.text}\n\n_Asked for in CodeDen._\n${mark}`,
@@ -326,6 +329,9 @@ export class TutorialSteps {
   /** The way on after something stood in the way: what that was decides what is tried. */
   private async tryAgain(t: Tutorial): Promise<Tutorial> {
     const id = t.projectId;
+    // They chose GitHub, and say that they have signed in.
+    if (t.step === "repository" && t.problem?.kind === "github")
+      return this.repository.want(t, {}, { fresh: true });
     if (id && t.problem?.kind === "paused") await this.deps.service.resume(id);
     if (id && t.problem?.kind === "switched_off") await this.switchBack(t);
     // Not only looked for: started again from what is merged now.

@@ -40,8 +40,10 @@ export class Searchlight {
   /** Follows the scouts of every project: on while any of them looks. */
   follow(): void {
     const scouts = this.hall.engine.state.projects.flatMap((p) => (p.scout ? [p.scout] : []));
+    const wasLooking = this.looking;
     this.looking = scouts.length > 0;
     this.filing = scouts.some((scout) => scout.phase === "filing");
+    if (this.looking !== wasLooking) this.stir();
     if (!this.looking || this.lamp) return;
     const at: Vec3 = [this.hall.layout.narrow ? -4.5 : -9.5, 19.4, -45];
     this.bulb.at = at;
@@ -66,6 +68,11 @@ export class Searchlight {
   /** It has seen something: the beam holds still and brightens. */
   found(): void {
     this.resting = 0.75;
+    this.stir();
+  }
+  /** Without movement it stands still between two changes, and nothing is drawn for it. */
+  private stir(): void {
+    if (this.lamp && !this.run) this.go();
   }
 
   private wanted(): Vec3 {
@@ -110,8 +117,8 @@ export class Searchlight {
     };
     const end = () => {
       this.run = null;
-      if (this.looking || this.level > 0.02) this.go();
-      else this.putOut();
+      if (!this.looking && this.level <= 0.02) this.putOut();
+      else if (!reduced || !this.looking || Math.abs(this.level - 1) > 0.01) this.go();
     };
     this.run = timeline.run(1, step, { end, smooth: this.since < LONG_LOOK && !reduced });
   }

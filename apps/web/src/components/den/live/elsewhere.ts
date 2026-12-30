@@ -7,12 +7,13 @@ import {
 } from "@codeden/contracts";
 import { isOpenBlocking } from "@/lib/attention/blocking";
 
-type App = Pick<Snapshot, "inbox" | "sessions" | "projects">;
+type App = Pick<Snapshot, "inbox" | "sessions" | "projects" | "settings">;
 
 /**
- * Whether the Den asks about this itself. It does for the factories: the orchestrator, their
- * project managers and the sessions on their work. What a person's own session asks belongs to the
- * full app.
+ * Whether the Den asks about this itself. It does for the orchestrator, for the factories (their
+ * project managers and the sessions on their work) and for the managers of projects that are being
+ * set up here. What a person's own session asks is answered in that session, which the Den shows
+ * in its window.
  */
 export function isAskedHere(
   item: Pick<InboxItem, "sessionId">,
@@ -25,7 +26,9 @@ export function isAskedHere(
   if (!session) return false;
   if (session.role === "orchestrator") return true;
   const project = app.projects.find((p) => p.id === session.projectId);
-  if (!project || !isFactoryMode(project.autonomyMode)) return false;
+  if (!project) return false;
+  if (!isFactoryMode(project.autonomyMode))
+    return session.role === "pm" && app.settings.den.settingUp.includes(project.id);
   // A factory's session also while the picture of its work is a moment behind.
   return session.role === "pm" || isFactorySession(session);
 }
