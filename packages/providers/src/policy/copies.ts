@@ -63,6 +63,16 @@ function operands(bin: string, args: string[], ctx: CopyContext): string[] {
   return args.filter((a) => !a.startsWith("-") && !isSwitch(bin, a, ctx));
 }
 
+/** CodeHarden: the files a copy or move reads: its path-like words but the destination `dest`. */
+export function copySources(
+  bin: string,
+  args: string[],
+  dest: readonly string[],
+  ctx: CopyContext,
+): string[] {
+  return operands(bin, args, ctx).filter((word) => !dest.includes(word));
+}
+
 /** `cp -t DIR a b` and `mv --target-directory=DIR a b` name the destination first. */
 function targetDirectory(bin: string, args: string[]): string | undefined {
   if (bin !== "cp" && bin !== "mv") return undefined;

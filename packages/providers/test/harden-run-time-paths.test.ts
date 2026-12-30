@@ -1,47 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { AutonomyLevel } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
-import { ClaudePolicy } from "../src/claude/permissions";
 import { homeRefusal } from "../src/harden/home-refusal";
-import { classifyCommand, type RiskContext } from "../src/policy/risk";
+import { classifyCommand } from "../src/policy/risk";
+import { check, levels, posix, py, windows } from "./support/levels";
 
 /**
  * What asks at which level outside the worktree (docs/harden/UPSTREAM-DEVIATIONS.md rows 17, 19, 22
  * and 23): a place only known when the command runs, sign-ins, `sed -i` and inline scripts.
  */
-const posix: RiskContext = {
-  cwd: "/Users/me/.codeharden/wt/proj/s1",
-  platform: "darwin",
-  home: "/Users/me",
-  tempRoots: ["/tmp"],
-  codedenHome: "/Users/me/.codeharden",
-  sessionTemp: ["/Users/me/.codeharden/wt/proj/s1/.tmp"],
-  env: {},
-};
-const windows: RiskContext = {
-  cwd: "D:\\work\\repo",
-  platform: "win32",
-  home: "C:\\Users\\me",
-  tempRoots: ["C:\\Users\\me\\AppData\\Local\\Temp"],
-  codedenHome: "C:\\Users\\me\\.codeharden",
-  env: {},
-};
-
-type Verdict = "allow" | "ask" | "deny";
-function verdict(level: AutonomyLevel, command: string, ctx: RiskContext = posix): Verdict {
-  const policy = new ClaudePolicy(level, ctx);
-  const tool = ctx === windows ? "PowerShell" : "Bash";
-  if (policy.denial(tool, { command })) return "deny";
-  return policy.gate(tool, { command }).ask ? "ask" : "allow";
-}
-/** The verdicts at Auto, Full and Unrestricted. */
-const levels = (command: string, ctx?: RiskContext) =>
-  (["auto", "full", "unrestricted"] as const).map((l) => verdict(l, command, ctx)).join("/");
-const check = (rows: string[], expected: string, ctx?: RiskContext) => {
-  for (const command of rows) expect(levels(command, ctx), command).toBe(expected);
-};
-
 /** Asked about or refused at every level. */
 const never = (rows: string[]) => {
   for (const command of rows) expect(levels(command), command).not.toContain("allow");
@@ -81,6 +48,65 @@ describe("a change to a place only known when the command runs", () => {
     check(["Remove-Item -Recurse $env:APPDATA\\$x"], "ask/ask/ask", windows);
     // Straight below the user's home, the name may be CodeDen's own home.
     check(['$p = "$HOME\\$x"; Remove-Item -Recurse $p'], "deny/deny/deny", windows);
+  });
+
+  it("asks at every level when the command takes the place from the folders around it", () => {
+    check(
+      [
+        `rm -rf "\${PWD%/*}/s2"`,
+        `P="\${PWD%/*}"; rm -rf "$P/s2"`,
+        `rm -rf "\${PWD%/*/*/*}"`,
+        `rm -rf "\${PWD/s1/s2}"`,
+        `rm -rf "\${PWD:0:20}"`,
+        `for w in $(git worktree list --porcelain | grep ^worktree | cut -c10-); do rm -rf "$w"; done`,
+        `cd "$(git worktree list | head -1 | cut -d" " -f1)" && rm -rf x`,
+        "cat $OLDPWD/../s2/a.txt",
+        "cd $(dirname $TMPDIR) && rm -rf ../s2",
+        `cd "$(dirname "$TMPDIR")" && rm -rf ../s2`,
+        `cd "\${TMPDIR%/*}" && rm -rf ../s2`,
+      ],
+      "ask/ask/ask",
+    );
+    check(
+      ["$p = Split-Path -Parent (Get-Location); Remove-Item -Recurse $p\\s2"],
+      "ask/ask/ask",
+      windows,
+    );
+  });
+
+  it("asks at every level when the command asks npm where its sign-in is", () => {
+    check(
+      [
+        `echo x > "$(npm config get userconfig)"`,
+        "rm $(npm config get userconfig)",
+        "rm $NPM_CONFIG_USERCONFIG",
+      ],
+      "ask/ask/ask",
+    );
+  });
+
+  it("lets a command read its own places, and use the current folder's name", () => {
+    check(
+      [
+        "git worktree list",
+        "git worktree list --porcelain | grep ^worktree",
+        "npm config get userconfig",
+        `echo "\${PWD%/*}"`,
+        "echo $OLDPWD",
+        "dirname $TMPDIR",
+      ],
+      "allow/allow/allow",
+    );
+    check(["Split-Path -Parent (Get-Location)"], "allow/allow/allow", windows);
+    check(
+      [
+        `rm -rf "$OUT/\${PWD##*/}"`,
+        `N=\${PWD##*/}; rm -rf "$OUT/$N"`,
+        `D=$(mktemp -d "\${TMPDIR%/}/x.XXXXXX"); rm -rf "$OUT"`,
+        `echo "\${PWD:-x}" > "$LOG"`,
+      ],
+      "ask/allow/allow",
+    );
   });
 
   it("still weighs what is written: another target, and the part before the variable", () => {
@@ -222,8 +248,6 @@ describe("the standard streams and sinks", () => {
 });
 
 describe("inline scripts that name a path outside the worktree", () => {
-  const py = (...lines: string[]) => ["python3 -I - <<'EOF'", ...lines, "EOF"].join("\n");
-
   it("run when the path is text inside a text the script writes", () => {
     check(
       [

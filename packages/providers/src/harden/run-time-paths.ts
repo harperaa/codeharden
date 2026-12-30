@@ -10,6 +10,7 @@ import {
   type PathContext,
   pathApi,
 } from "../policy/paths";
+import { outsideNamedIn } from "./named-outside";
 
 /**
  * Places only known when a command runs (§11.2). This module is CodeHarden's.
@@ -43,6 +44,13 @@ const GUARDED = new RegExp(
     String.raw`homedir|path\.home|expanduser|dir\.home|getfolderpath`,
     // The sign-in folders themselves and CodeDen's own, in any place.
     String.raw`\.(?:codeden|codeharden|codex|claude|gemini|cursor|ssh|gnupg|aws|kube)(?![\w-])`,
+    // A folder cut from the current one's path (not its name, `${PWD##*/}`), the folder before
+    // this one, and the repository's other worktrees.
+    String.raw`\$\{pwd(?:[%/]|:(?![-=+?]))|oldpwd|\bworktree\s+list\b|split-path`,
+    // The folder above the session's temp folder (`${TMPDIR%/}` is that folder itself).
+    String.raw`\bdirname\s+(?:--\s+)?["']?\$\{?(?:tmpdir|tmp|temp)(?!\w)|\$\{(?:tmpdir|tmp|temp)%%?/[^}]`,
+    // Where npm keeps its sign-in.
+    "userconfig",
   ].join("|"),
 );
 /** The user's name in a POSIX shell, where `$user` is any other variable. */
@@ -108,7 +116,8 @@ export function namesGuardedPlace(command: string, ctx: PathContext): boolean {
 
 /**
  * `ctx` for reading `commands`, one command line and any parsed forms of it: whether they point at
- * a guarded place. A shell that already stands outside the session's folders counts as doing so.
+ * a guarded place, and whether they name a path outside the session's folders (`./named-outside`).
+ * A shell that already stands outside those folders counts as pointing at a guarded place.
  */
 export function withGuardedPlaces<C extends PathContext>(commands: readonly string[], ctx: C): C {
   const { dir } = ctx;
@@ -116,7 +125,9 @@ export function withGuardedPlaces<C extends PathContext>(commands: readonly stri
     dir !== undefined && !isUnknownDir(dir) && !isWritable(dir, ctx) && !isTempRoot(dir, ctx);
   const namesGuarded =
     ctx.namesGuarded === true || elsewhere || commands.some((c) => namesGuardedPlace(c, ctx));
-  return { ...ctx, namesGuarded };
+  const outside = commands.map((command) => outsideNamedIn(command, ctx));
+  const namesOutside = () => ctx.namesOutside?.() === true || outside.some((named) => named());
+  return { ...ctx, namesGuarded, namesOutside };
 }
 
 let everyLevel = false;

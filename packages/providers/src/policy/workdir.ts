@@ -50,7 +50,8 @@ export function runsInRisk(
   if (access) return credentialsRisk(`Runs in ${CODEDEN_WHAT.home}: ${dir}`);
   if (reads || isWritable(dir, ctx) || isTempRoot(dir, ctx)) return undefined;
   if (isSystemTempRoot(dir, ctx)) return risky("other", `Runs in ${dir}, outside the worktree`);
-  return outsideVerdict(dir, `Runs in ${dir}, outside the worktree`, ctx);
+  // CodeHarden: what runs in a folder of the user's sign-ins is refused by the files it changes.
+  return outsideVerdict(dir, `Runs in ${dir}, outside the worktree`, { ...ctx, settingUp: true });
 }
 
 /** A context the folder checks can read: paths, plus the shell the command runs in. */

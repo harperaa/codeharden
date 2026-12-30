@@ -414,6 +414,24 @@ function realReading(
 }
 
 /**
+ * Where `target` leads on disk, walked as the reading by real paths walks it; as written when the
+ * context isn't this machine's. Undefined when the walk can't be finished. For the system temp
+ * folders (`./system-temp`), whose links may lead out of them.
+ */
+export function whereItLeads(target: string, ctx: PathContext): string | undefined {
+  const abs = resolveAgainst(target, ctx);
+  if (platformOf(ctx) !== process.platform || (isWin(ctx) && /^[\\/]{2}/.test(abs))) return abs;
+  return extraReading(
+    () => {
+      const led = realTarget(target, ctx, walkerFor(ctx, givenRoots(ctx), diskReading()));
+      return isUnfinished(led) ? undefined : led;
+    },
+    () => undefined,
+    undefined,
+  );
+}
+
+/**
  * True when the reading by real paths finds nothing more for a path under `folder` (absolute, no
  * `..`) than for the path as written: the context isn't this machine's; or CodeDen's home leads
  * nowhere else and either nothing under `folder` is in a followed folder or `folder` isn't on disk

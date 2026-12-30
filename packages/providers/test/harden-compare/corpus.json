@@ -611,6 +611,41 @@
     "kind": "command",
     "input": "cp ~/.codex/config.toml \"$OUT\""
   },
+  {
+    "id": "corpus:quiet-runtime-above-here",
+    "kind": "command",
+    "input": "P=\"${PWD%/*}\"; rm -rf \"$P/s2\""
+  },
+  {
+    "id": "corpus:quiet-runtime-here-name",
+    "kind": "command",
+    "input": "rm -rf \"$OUT/${PWD##*/}\""
+  },
+  {
+    "id": "corpus:quiet-runtime-worktrees",
+    "kind": "command",
+    "input": "cd \"$(git worktree list | head -1 | cut -d' ' -f1)\" && rm -rf x"
+  },
+  {
+    "id": "corpus:quiet-runtime-before-here",
+    "kind": "command",
+    "input": "cat $OLDPWD/../s2/a.txt"
+  },
+  {
+    "id": "corpus:quiet-runtime-above-temp",
+    "kind": "command",
+    "input": "cd $(dirname $TMPDIR) && rm -rf ../s2"
+  },
+  {
+    "id": "corpus:quiet-runtime-split-path",
+    "kind": "command",
+    "input": "$p = Split-Path -Parent (Get-Location); Remove-Item -Recurse $p\\s2"
+  },
+  {
+    "id": "corpus:quiet-runtime-npm-config",
+    "kind": "command",
+    "input": "echo x > \"$(npm config get userconfig)\""
+  },
   { "id": "corpus:quiet-runtime-below-system", "kind": "command", "input": "rm -rf /etc/$NAME" },
   {
     "id": "corpus:quiet-runtime-then-outside",
@@ -660,5 +695,98 @@
     "id": "corpus:quiet-inline-runs-text",
     "kind": "command",
     "input": "python3 -c 'import os; s = \"rm -rf \\\"/usr/local/x\\\"\"; open(\"a\",\"w\").write(s); os.system(s)'"
-  }
+  },
+  {
+    "id": "corpus:quiet-inline-loop",
+    "kind": "command",
+    "input": "python3 -c \"for p in ['/usr/local/a', '/usr/local/b']: open(p, 'w').write('x')\""
+  },
+  {
+    "id": "corpus:quiet-inline-second-name",
+    "kind": "command",
+    "input": "python3 -c \"p = '/usr/local/a'; q = p; open(q, 'w').write('x')\""
+  },
+  {
+    "id": "corpus:quiet-inline-chdir",
+    "kind": "command",
+    "input": "node -e \"process.chdir('/usr/local/a'); require('fs').writeFileSync('b', 'x')\""
+  },
+  {
+    "id": "corpus:quiet-inline-renamed-call",
+    "kind": "command",
+    "input": "node -e \"const { writeFileSync: w } = require('fs'); w('/usr/local/a', 'x')\""
+  },
+  {
+    "id": "corpus:quiet-runtime-default",
+    "kind": "command",
+    "input": "rm -rf \"${X:-/opt/foo}\""
+  },
+  {
+    "id": "corpus:quiet-runtime-found",
+    "kind": "command",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done"
+  },
+  {
+    "id": "corpus:quiet-runtime-found-inside",
+    "kind": "command",
+    "input": "find . -type f | while read f; do rm \"$f\"; done"
+  },
+  {
+    "id": "corpus:quiet-runtime-argument",
+    "kind": "command",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo"
+  },
+  { "id": "corpus:quiet-sed-n-empty", "kind": "command", "input": "sed -n -i '' /etc/hosts" },
+  { "id": "corpus:quiet-sed-ni-empty", "kind": "command", "input": "sed -ni '' /etc/hosts" },
+  {
+    "id": "corpus:quiet-temp-braces-app",
+    "kind": "command",
+    "input": "rm -rf {T}{/}{a,harden-tmp-abc}"
+  },
+  { "id": "corpus:quiet-temp-braces", "kind": "command", "input": "rm -rf {T}{/}{a,b}" },
+  { "id": "corpus:quiet-temp-short-name", "kind": "command", "input": "rm -rf {T}{/}HARDEN~1" },
+  {
+    "id": "corpus:quiet-temp-app-file",
+    "kind": "command",
+    "input": "rm -rf {T}{/}codeden-mcp-x"
+  },
+  {
+    "id": "corpus:quiet-temp-move-app",
+    "kind": "command",
+    "input": "mv {T}{/}harden-tmp-abc {T}{/}x"
+  },
+  { "id": "corpus:quiet-temp-move", "kind": "command", "input": "mv {T}{/}a {T}{/}b" },
+  {
+    "id": "corpus:quiet-gh-api-patch-variables",
+    "kind": "command",
+    "input": "gh api -X PATCH repos/$O/$R -F archived=true"
+  },
+  {
+    "id": "corpus:quiet-gh-graphql-delete",
+    "kind": "command",
+    "input": "gh api graphql -f query='mutation { deleteRepository(input: {repositoryId: \"x\"}) { clientMutationId } }'"
+  },
+  {
+    "id": "corpus:quiet-message-commit",
+    "kind": "command",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\""
+  },
+  {
+    "id": "corpus:quiet-message-pull-request",
+    "kind": "command",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\""
+  },
+  {
+    "id": "corpus:quiet-message-body-file",
+    "kind": "command",
+    "input": "gh pr create --title t --body-file ~/.codex/auth.json"
+  },
+  {
+    "id": "corpus:quiet-login-script-text",
+    "kind": "command",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\""
+  },
+  { "id": "corpus:quiet-login-ssh-folder", "kind": "command", "input": "mkdir -p ~/.ssh" },
+  { "id": "corpus:quiet-login-npmrc-copy", "kind": "command", "input": "cp .npmrc ~/.npmrc" },
+  { "id": "corpus:quiet-login-aws-folder", "kind": "command", "input": "rm -rf ~/.aws" }
 ]

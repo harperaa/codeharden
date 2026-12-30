@@ -1,7 +1,7 @@
-import { mostSevere, type RiskAssessment, risky } from "../policy/assessment";
+import { mostSevere, type RiskAssessment, risky, SAFE } from "../policy/assessment";
 import { outsideGuards } from "../policy/codeden-home";
 import { namesCurrentFolder } from "../policy/current-folder";
-import { hereLength, isWin, type PathContext, resolveAgainst } from "../policy/paths";
+import { hereLength, isWin, isWritable, type PathContext, resolveAgainst } from "../policy/paths";
 import { holdsSubstitution, holdsVariable } from "../policy/variables";
 import { gluedHere } from "./here-glued";
 import { changesLogin } from "./login-files";
@@ -57,4 +57,38 @@ export function runTimeChange(
 ): RiskAssessment {
   const risk = runTimeRisk(reason, ctx);
   return startsUnknown(target, ctx) ? risk : mostSevere([risk, judge()]);
+}
+
+/**
+ * The same for a delete, which can't be undone: Full asks too when the command names a path outside
+ * the session's folders (`./named-outside`), since that may be what it deletes.
+ */
+export function runTimeDelete(
+  target: string,
+  reason: string,
+  ctx: PathContext,
+  judge: () => RiskAssessment,
+): RiskAssessment {
+  const risk = runTimeChange(target, reason, ctx, judge);
+  if (!ctx.namesOutside?.()) return risk;
+  return mostSevere([risk, { risky: true, action: "outside_worktree", reason, runTime: true }]);
+}
+
+/** Moves: the file is gone from where it was. */
+const MOVES = new Set(["mv", "move", "move-item"]);
+
+/**
+ * The verdict on a move whose destination is asked about, for the files it moves (`sources`): Full
+ * asks when one is outside the session's folders and is no ordinary file of a system temp folder.
+ */
+export function movedAway(
+  bin: string,
+  sources: readonly string[],
+  ctx: PathContext,
+): RiskAssessment {
+  if (!MOVES.has(bin)) return SAFE;
+  const from = sources.find((file) => !isWritable(file, ctx) && !inSystemTemp(file, ctx));
+  return from === undefined
+    ? SAFE
+    : risky("outside_worktree", `Moves ${from}, outside the worktree`);
 }

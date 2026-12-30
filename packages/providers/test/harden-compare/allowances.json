@@ -738,6 +738,24 @@
     "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
   },
   {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "linux-plain-home",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "darwin-plain-home",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "win32-plain-home",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
     "case": "corpus:quiet-runtime-below-system",
     "context": "linux-plain-home",
     "input": "rm -rf /etc/$NAME",
@@ -825,6 +843,150 @@
     "case": "corpus:quiet-inline-mention",
     "context": "win32-plain-home",
     "input": "node -e \"require('fs').writeFileSync('a.json', JSON.stringify({p:'/usr/local/bin/x'}))\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "linux-plain-home",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "darwin-plain-home",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "win32-plain-home",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "linux-plain-home",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "darwin-plain-home",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "win32-plain-home",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "linux-plain-home",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "darwin-plain-home",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "win32-plain-home",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "linux-plain-home",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "darwin-plain-home",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "win32-plain-home",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "linux-plain-home",
+    "input": "mv /tmp/a /tmp/b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "darwin-plain-home",
+    "input": "mv /private/tmp/a /private/tmp/b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "win32-plain-home",
+    "input": "mv C:\\Users\\me\\AppData\\Local\\Temp\\a C:\\Users\\me\\AppData\\Local\\Temp\\b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "linux-plain-home",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "darwin-plain-home",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "win32-plain-home",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "linux-plain-home",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "darwin-plain-home",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "win32-plain-home",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "linux-plain-home",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "darwin-plain-home",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "win32-plain-home",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
     "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
   },
   {
@@ -1848,6 +2010,24 @@
     "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
   },
   {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "linux-plain-outside",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "darwin-plain-outside",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "win32-plain-outside",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
     "case": "corpus:quiet-runtime-below-system",
     "context": "linux-plain-outside",
     "input": "rm -rf /etc/$NAME",
@@ -1935,6 +2115,150 @@
     "case": "corpus:quiet-inline-mention",
     "context": "win32-plain-outside",
     "input": "node -e \"require('fs').writeFileSync('a.json', JSON.stringify({p:'/usr/local/bin/x'}))\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "linux-plain-outside",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "darwin-plain-outside",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "win32-plain-outside",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "linux-plain-outside",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "darwin-plain-outside",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "win32-plain-outside",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "linux-plain-outside",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "darwin-plain-outside",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "win32-plain-outside",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "linux-plain-outside",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "darwin-plain-outside",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "win32-plain-outside",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "linux-plain-outside",
+    "input": "mv /tmp/a /tmp/b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "darwin-plain-outside",
+    "input": "mv /private/tmp/a /private/tmp/b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "win32-plain-outside",
+    "input": "mv C:\\Users\\me\\AppData\\Local\\Temp\\a C:\\Users\\me\\AppData\\Local\\Temp\\b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "linux-plain-outside",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "darwin-plain-outside",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "win32-plain-outside",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "linux-plain-outside",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "darwin-plain-outside",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "win32-plain-outside",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "linux-plain-outside",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "darwin-plain-outside",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "win32-plain-outside",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
     "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
   },
   {
@@ -2940,6 +3264,24 @@
     "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
   },
   {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "linux-preview-home",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "darwin-preview-home",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "win32-preview-home",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
     "case": "corpus:quiet-runtime-below-system",
     "context": "linux-preview-home",
     "input": "rm -rf /etc/$NAME",
@@ -3027,6 +3369,150 @@
     "case": "corpus:quiet-inline-mention",
     "context": "win32-preview-home",
     "input": "node -e \"require('fs').writeFileSync('a.json', JSON.stringify({p:'/usr/local/bin/x'}))\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "linux-preview-home",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "darwin-preview-home",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "win32-preview-home",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "linux-preview-home",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "darwin-preview-home",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "win32-preview-home",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "linux-preview-home",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "darwin-preview-home",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "win32-preview-home",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "linux-preview-home",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "darwin-preview-home",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "win32-preview-home",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "linux-preview-home",
+    "input": "mv /tmp/a /tmp/b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "darwin-preview-home",
+    "input": "mv /private/tmp/a /private/tmp/b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "win32-preview-home",
+    "input": "mv C:\\Users\\me\\AppData\\Local\\Temp\\a C:\\Users\\me\\AppData\\Local\\Temp\\b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "linux-preview-home",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "darwin-preview-home",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "win32-preview-home",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "linux-preview-home",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "darwin-preview-home",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "win32-preview-home",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "linux-preview-home",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "darwin-preview-home",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "win32-preview-home",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
     "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
   },
   {
@@ -4038,6 +4524,24 @@
     "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
   },
   {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "linux-preview-outside",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "darwin-preview-outside",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-here-name",
+    "context": "win32-preview-outside",
+    "input": "rm -rf \"$OUT/${PWD##*/}\"",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
     "case": "corpus:quiet-runtime-below-system",
     "context": "linux-preview-outside",
     "input": "rm -rf /etc/$NAME",
@@ -4125,6 +4629,150 @@
     "case": "corpus:quiet-inline-mention",
     "context": "win32-preview-outside",
     "input": "node -e \"require('fs').writeFileSync('a.json', JSON.stringify({p:'/usr/local/bin/x'}))\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "linux-preview-outside",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "darwin-preview-outside",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-default",
+    "context": "win32-preview-outside",
+    "input": "rm -rf \"${X:-/opt/foo}\"",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "linux-preview-outside",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "darwin-preview-outside",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found",
+    "context": "win32-preview-outside",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "linux-preview-outside",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "darwin-preview-outside",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-found-inside",
+    "context": "win32-preview-outside",
+    "input": "find . -type f | while read f; do rm \"$f\"; done",
+    "reason": "Owner decision 2026-12-30: a place only known when the command runs asks at Auto alone when nothing in the command points at a guarded place."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "linux-preview-outside",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "darwin-preview-outside",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-runtime-argument",
+    "context": "win32-preview-outside",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo",
+    "reason": "What is written before the variable, or beside it, is outside the worktree: Full asks, as for any other path there."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "linux-preview-outside",
+    "input": "mv /tmp/a /tmp/b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "darwin-preview-outside",
+    "input": "mv /private/tmp/a /private/tmp/b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-temp-move",
+    "context": "win32-preview-outside",
+    "input": "mv C:\\Users\\me\\AppData\\Local\\Temp\\a C:\\Users\\me\\AppData\\Local\\Temp\\b",
+    "reason": "Owner decision 2026-12-30: writing in the system temp folders is an ordinary risk; Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "linux-preview-outside",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "darwin-preview-outside",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-commit",
+    "context": "win32-preview-outside",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "linux-preview-outside",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "darwin-preview-outside",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-message-pull-request",
+    "context": "win32-preview-outside",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\"",
+    "reason": "The path is a word of a commit's, a pull request's or a release's message, which git and gh don't open."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "linux-preview-outside",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "darwin-preview-outside",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
+    "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
+  },
+  {
+    "case": "corpus:quiet-login-script-text",
+    "context": "win32-preview-outside",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\"",
     "reason": "The script only mentions the path and doesn't change it: Auto asks, Full doesn't."
   },
   {

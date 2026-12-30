@@ -1,3 +1,4 @@
+import type { RiskAssessment } from "../policy/assessment";
 import {
   hereLength,
   homeOf,
@@ -16,9 +17,9 @@ import { WILDCARD, wildcardPattern } from "../policy/wildcard";
  * Sign-ins an agent never has a reason to touch (§11.2). This module is CodeHarden's: reading or
  * changing an agent CLI's login (`../policy/provider-logins`), and changing one of the user's own
  * below, is refused at every level with a message that says what to do instead
- * (`./home-refusal`), so nobody is asked and the work goes on. Reading the user's own keeps
- * upstream's rule. A file of the project with such a name (`.claude/oauth-notes.md` in the
- * worktree) is the project's, and keeps upstream's rule too.
+ * (`./home-refusal`), so nobody is asked and the work goes on. Setting the user's own up
+ * (`SETS_UP`) asks, and reading them keeps upstream's rule. A file of the project with such a name
+ * (`.claude/oauth-notes.md` in the worktree) is the project's, and keeps upstream's rule too.
  */
 
 /** The user's own sign-in files, by their place in the home. */
@@ -63,8 +64,71 @@ function touchesUserLogin(target: string, ctx: PathContext): boolean {
   return isInside(abs, ssh, ctx) && !SSH_OPEN.test(p.basename(abs));
 }
 
-/** True when changing `target` changes an agent CLI's or the user's own sign-in. */
+/**
+ * True when changing `target` changes an agent CLI's sign-in or the user's own. Setting the user's
+ * own up (`ctx.settingUp`) isn't a change to one.
+ */
 export function changesLogin(target: string, ctx: PathContext): boolean {
   if (!target.trim() || isProjectFile(target, ctx)) return false;
-  return touchesProviderLogin(target, ctx) || touchesUserLogin(target, ctx);
+  return touchesProviderLogin(target, ctx) || (!ctx.settingUp && touchesUserLogin(target, ctx));
+}
+
+/**
+ * Commands that make a sign-in's folder or file, set who may read it or put one in its place
+ * (`mkdir -p ~/.ssh`, `chmod 600 ~/.ssh/id_x`, `ssh-keygen -f ~/.ssh/new`, `cp .npmrc ~/.npmrc`):
+ * setting SSH or npm up is the user's to allow, so it asks as any path outside the worktree does.
+ */
+const SETS_UP = new Set([
+  ...["mkdir", "md", "touch", "new-item", "ni", "chmod", "chown", "chgrp", "ssh-keygen"],
+  ...["cp", "mv", "copy", "move", "copy-item", "move-item", "install"],
+]);
+
+/** `risk`, or `again` (the verdict with `settingUp`) when it refuses what `bin` sets up. */
+export function setUpOrRefused(
+  bin: string,
+  risk: RiskAssessment,
+  again: () => RiskAssessment,
+): RiskAssessment {
+  return risk.risky && risk.login && SETS_UP.has(bin) ? again() : risk;
+}
+
+/** The user's folders that a sign-in file of `USER_FILES` is in: `~/.aws`, `~/.docker`, `~/.kube`. */
+const USER_FOLDERS = USER_FILES.filter((parts) => parts.length === 2).map(
+  ([folder]) => folder ?? "",
+);
+
+/** True when deleting `target` deletes a folder of the home that holds a sign-in of the user's. */
+export function holdsUserLogin(target: string, ctx: PathContext): boolean {
+  const home = homeOf(ctx);
+  if (!home || ctx.settingUp || isProjectFile(target, ctx)) return false;
+  const abs = resolveAgainst(target, ctx);
+  const folders = USER_FOLDERS.map((folder) => pathApi(ctx).join(home, folder));
+  if (!WILDCARD.test(target)) return folders.some((folder) => samePath(folder, abs, ctx));
+  const slashes = (value: string) => value.replace(/\\/g, "/");
+  const pattern = wildcardPattern(slashes(abs), isWin(ctx));
+  return pattern !== undefined && folders.some((folder) => pattern.test(slashes(folder)));
+}
+
+/** The refusal of a delete that takes a sign-in with it. */
+export const deletedLogin = (reason: string): RiskAssessment => ({
+  risky: true,
+  action: "outside_worktree",
+  reason,
+  always: true,
+  login: true,
+});
+
+/** Tests of `find` that pick files by more than what they are. */
+const PICKS = /^-(?:i?name|i?path|i?wholename|i?regex|newer\w*|[acm](?:time|min)|size|empty)$/;
+
+/**
+ * `ctx` for the folders a search that deletes looks through: one that picks files by name, age or
+ * size (every `fd`) may leave a sign-in there alone, so the folder is asked about, not refused.
+ */
+export function filteredSearch<C extends PathContext>(
+  bin: string,
+  args: readonly string[],
+  ctx: C,
+): C {
+  return bin !== "find" || args.some((arg) => PICKS.test(arg)) ? { ...ctx, settingUp: true } : ctx;
 }

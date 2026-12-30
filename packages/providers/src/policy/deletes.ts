@@ -1,4 +1,5 @@
-import { outsideVerdict, runTimeChange } from "../harden/outside-verdict";
+import { deletedLogin, filteredSearch, holdsUserLogin } from "../harden/login-files";
+import { outsideVerdict, runTimeDelete } from "../harden/outside-verdict";
 import { mostSevere, type RiskAssessment, SAFE } from "./assessment";
 import { binName, unwrap } from "./command-words";
 import { isWin, isWritable, type PathContext, providerPath, SHELL_DRIVES } from "./paths";
@@ -108,8 +109,10 @@ function deletesIn(
   if (where === undefined) return SAFE;
   const reason = `${what}${where}`;
   if (where === `, ${UNRESOLVED}`) {
-    return runTimeChange(target, reason, ctx, () => deletesIn(target, what, ctx));
+    return runTimeDelete(target, reason, ctx, () => deletesIn(target, what, ctx));
   }
+  // CodeHarden: deleting the folder that holds a sign-in deletes the sign-in.
+  if (holdsUserLogin(target, ctx)) return deletedLogin(reason);
   return outsideVerdict(target, reason, ctx);
 }
 
@@ -175,8 +178,10 @@ function searchDelete(
   }
   if (!deletes) return SAFE;
   const roots = search.roots.length > 0 ? search.roots : ["."];
+  // CodeHarden: a search by name or age may leave a sign-in in the folder alone.
+  const at = filteredSearch(bin, args, ctx);
   return mostSevere([
-    ...roots.map((root) => deletesIn(root, `Deletes what ${bin} finds in ${root}`, ctx, cmd)),
+    ...roots.map((root) => deletesIn(root, `Deletes what ${bin} finds in ${root}`, at, cmd)),
     ...named.map((target) => deletesIn(target, `Deletes ${target}`, ctx, cmd)),
   ]);
 }

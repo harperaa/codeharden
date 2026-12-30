@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { isProjectFile } from "../harden/login-files";
+import { withoutMessages } from "../harden/message-words";
 import type { RiskAssessment } from "./assessment";
 import { binName, unwrap } from "./command-words";
 import { isLoginFileName, isLoginInProviderFolder, LOGIN_FILE_NAMES } from "./login-names";
@@ -231,7 +232,8 @@ export function providerLoginCommand(
   if (NO_READ.has(bin)) return undefined;
   const found = secretArgument(
     bin,
-    tokens.slice(1),
+    // CodeHarden: a message that names one opens nothing (`../harden/message-words`).
+    withoutMessages(bin, tokens.slice(1)),
     [],
     (path) => touchesProviderLogin(path, ctx),
     (word, from) => wordPaths(cmd, word, from),

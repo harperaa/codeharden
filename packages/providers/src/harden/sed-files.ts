@@ -20,6 +20,8 @@ const TAKES_WORD = /^(?:-[a-hj-zA-HJ-Z]*[efl]|--expression|--file|--line-length)
 const GIVES_SCRIPT = /^(?:-[a-hj-zA-HJ-Z]*[ef]|--expression|--file)/;
 /** `-i` or `-I` with no suffix in its own word. */
 const BARE_IN_PLACE = /^-[a-zA-Z]*[iI]$/;
+/** `-n`, also in a cluster (`-ni`, but not after the `i`), and its long forms. */
+const QUIET = /^(?:-[a-hj-zA-HJ-Z]*n|--quiet$|--silent$)/;
 /** BSD's backup suffix in a word of its own: empty, or one no script can be (`.bak`, `~`). */
 const SUFFIX = /^(?:|\.[\w.-]+|~)$/;
 /** Where a script names a file to write: `w` as a command or a flag, then a path. */
@@ -34,6 +36,7 @@ export function sedWrites(args: readonly string[]): string[] {
   const words: string[] = [];
   const scripts: string[] = [];
   let scripted = false;
+  let emptyScript = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
     const next = args[i + 1];
@@ -46,12 +49,16 @@ export function sedWrites(args: readonly string[]): string[] {
       if (/e$|expression$/.test(arg) && next !== undefined) scripts.push(next);
       i += 1;
     } else if (/^(?:-[a-hj-zA-HJ-Z]*e.|--expression=)/.test(arg)) scripts.push(arg);
-    // BSD's suffix. GNU's `sed` takes an empty word for a script that does nothing, so skipping it
-    // reads the words after it as BSD does and hides no file.
-    else if (BARE_IN_PLACE.test(arg) && next !== undefined && SUFFIX.test(next)) i += 1;
-    else if (!arg.startsWith("-") || arg === "-") words.push(arg);
+    // BSD's suffix. GNU's `sed` takes an empty word for its script instead (`emptyScript`).
+    else if (BARE_IN_PLACE.test(arg) && next !== undefined && SUFFIX.test(next)) {
+      emptyScript ||= next === "";
+      i += 1;
+    } else if (!arg.startsWith("-") || arg === "-") words.push(arg);
   }
-  const files = scripted ? words : words.slice(1);
+  // Read GNU's way, the first word is a file too: with `-n` it is left empty, and a word that
+  // stands alone has no script beside it. Otherwise it is written back as it was.
+  const first = emptyScript && (words.length === 1 || args.some((a) => QUIET.test(a)));
+  const files = scripted || first ? words : words.slice(1);
   if (!scripted && words[0] !== undefined) scripts.push(words[0]);
   const named = scripts
     .flatMap((s) => [...s.matchAll(SCRIPT_WRITES)].map((m) => (m[1] as string).trim()))

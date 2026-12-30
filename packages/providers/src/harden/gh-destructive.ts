@@ -10,7 +10,9 @@ import type { SimpleCommand } from "../policy/shell";
  *
  * - `gh repo delete` and `gh repo archive`;
  * - `gh api` sending a DELETE, a PATCH or a PUT to a repository itself (`repos/<owner>/<repo>`,
- *   `repositories/<id>`; a PATCH changes its visibility, name or archived state);
+ *   `repositories/<id>`; a PATCH changes its visibility, name or archived state), its owner and
+ *   name written out or not (`repos/$OWNER/$NAME`);
+ * - `gh api graphql` with the `deleteRepository` or `archiveRepository` mutation;
  * - `gh api` sending a DELETE to an organization itself, or to an endpoint that can't be told from
  *   these because a part of it is only known when the command runs.
  *
@@ -124,6 +126,19 @@ function named(endpoint: string): "itself" | "below" | "unknown" {
   return rest.slice(names).some((part) => !RUN_TIME.test(part)) ? "below" : "unknown";
 }
 
+/**
+ * True when `endpoint` names a repository (or organization) itself, or may: no more parts follow
+ * its root than name one, whether or not they are known (`repos/$O/$R`, `repos/$REPO`).
+ */
+function mayBeItself(endpoint: string): boolean {
+  if (named(endpoint) === "itself") return true;
+  const [root = "", ...rest] = pathParts(endpoint);
+  return root === "repos" && rest.length > 0 && rest.length <= 2;
+}
+
+/** GraphQL's mutations that delete or archive a repository, in lower case. */
+const REPOSITORY_MUTATION = /(?<!\w)(delete|archive)repository(?!\w)/;
+
 /** A destructive gh command: why it asks, and whether it takes, or may take, the repository. */
 interface Destructive {
   reason: string;
@@ -148,8 +163,14 @@ export function ghDestructive(args: readonly string[]): Destructive | undefined 
       return { reason: "Sends a DELETE request to GitHub with gh api", repository: !below };
     }
     // A PATCH or a PUT elsewhere is ordinary work (an issue's title, a file's contents).
-    if (changes && targets.includes("itself")) {
+    if (changes && endpoints(args).some(mayBeItself)) {
       return { reason: "Changes a GitHub repository's settings with gh api", repository: true };
+    }
+    const mutation = args.includes("graphql")
+      ? args.map((word) => REPOSITORY_MUTATION.exec(word)?.[1]).find(Boolean)
+      : undefined;
+    if (mutation) {
+      return { reason: `Asks GitHub to ${mutation} a repository with gh api`, repository: true };
     }
   }
   const release = runs("release", "delete", "delete-asset");
