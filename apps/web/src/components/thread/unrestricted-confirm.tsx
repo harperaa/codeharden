@@ -1,5 +1,6 @@
 import type { AutonomyLevel } from "@codeden/contracts";
 import { type ReactNode, useState } from "react";
+import { useUnrestrictedHere } from "@/components/harden/unrestricted-here";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,21 +14,25 @@ import {
 
 /** Why Unrestricted needs a confirmation (§11.2), shown before it is chosen. */
 export const UNRESTRICTED_WARNING =
-  "The agent, and every subagent it runs, stops asking for approval, also outside its worktree: it can change anything on this machine your account can. CodeDen's own home and credentials stay refused, and only the agent CLIs' logins, the agents' own allow-lists and places only known when a command runs still ask. Sessions the factory, a PM or an automation starts stay at Full. Use it only on a machine or sandbox you can afford to lose.";
+  "The agent, and every subagent it runs, stops asking for approval, also outside its worktree: it can change anything on this machine your account can. CodeDen's own home and credentials stay refused, and only the agent CLIs' logins, the agents' own allow-lists, places only known when a command runs and deletes on GitHub with gh still ask. Sessions the factory, a PM or an automation starts stay at Full. Use it only on a machine or sandbox you can afford to lose.";
 
 /**
  * Guard a permission picker's `onChange`: choosing Unrestricted from another level opens one
  * confirmation, and only confirming applies it. Every other level applies at once. Render
- * `dialog` next to the picker.
+ * `dialog` next to the picker. `blocked` says why the level can't be chosen here (another device,
+ * `useUnrestrictedHere`): show it, with the level disabled.
  */
 export function useUnrestrictedConfirm(
   current: AutonomyLevel | null | undefined,
   onChange: (level: AutonomyLevel) => void,
-): { choose: (level: AutonomyLevel) => void; dialog: ReactNode } {
+): { choose: (level: AutonomyLevel) => void; dialog: ReactNode; blocked: string | null } {
   const [asking, setAsking] = useState(false);
+  const elsewhere = useUnrestrictedHere();
+  const blocked = current === "unrestricted" ? null : elsewhere;
   const choose = (level: AutonomyLevel) => {
-    if (level === "unrestricted" && current !== "unrestricted") setAsking(true);
-    else onChange(level);
+    if (level === "unrestricted" && current !== "unrestricted") {
+      if (!blocked) setAsking(true);
+    } else onChange(level);
   };
   const dialog = (
     <AlertDialog open={asking} onOpenChange={setAsking}>
@@ -45,5 +50,5 @@ export function useUnrestrictedConfirm(
       </AlertDialogContent>
     </AlertDialog>
   );
-  return { choose, dialog };
+  return { choose, dialog, blocked };
 }

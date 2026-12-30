@@ -191,7 +191,7 @@ export function ProviderSettings() {
 
 export function AutonomySettings() {
   const { settings, update } = useSettings();
-  const { choose, dialog } = useUnrestrictedConfirm(settings.autonomy.default, (level) =>
+  const { choose, dialog, blocked } = useUnrestrictedConfirm(settings.autonomy.default, (level) =>
     update({ autonomy: { default: level } }),
   );
   return (
@@ -208,9 +208,10 @@ export function AutonomySettings() {
             <button
               key={level}
               type="button"
+              disabled={danger && blocked !== null}
               onClick={() => choose(level)}
               className={cn(
-                "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors",
+                "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
                 active ? "border-primary/50 bg-primary/[0.06]" : "border-border hover:bg-accent/40",
                 active && danger && "border-destructive/60 bg-destructive/[0.06]",
               )}
@@ -227,7 +228,9 @@ export function AutonomySettings() {
                     </span>
                   )}
                 </span>
-                <span className="block text-2xs text-muted-foreground">{a.description}</span>
+                <span className="block text-2xs text-muted-foreground">
+                  {(danger && blocked) || a.description}
+                </span>
               </span>
             </button>
           );
