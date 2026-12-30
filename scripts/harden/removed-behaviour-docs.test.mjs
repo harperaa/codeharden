@@ -205,6 +205,13 @@ const REMOVED = [
       "the checks on the project's base branch, at the commit a change would merge into (`apps/server/src/harden/local-work.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 46)",
     phrases: [/`\.codeden\/project\.json`, read from the project's own folder\b/i],
   },
+  {
+    id: "rosetta-launch-switch",
+    what: "the `ROSETTA_LAUNCH` switch of the Mac installer check, which started the Intel app on Apple silicon",
+    replacedBy:
+      "the check starts only the app built for the machine's own processor, with no switch (`apps/desktop/scripts/check-mac-signature.sh`, docs/harden/UPSTREAM-DEVIATIONS.md row 41)",
+    phrases: [/\bROSETTA_LAUNCH\b/],
+  },
 ];
 
 /**
