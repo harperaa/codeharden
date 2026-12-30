@@ -189,6 +189,15 @@ const REMOVED = [
       /\band taking away or narrowing a protected area in your vision also need your yes\b/i,
     ],
   },
+  {
+    id: "unwatched-approvals-denied-after-a-wait",
+    what: "approvals of sessions nobody watches being denied after 30 minutes",
+    replacedBy:
+      "the card stays open as long as its session is alive, and a late answer reaches the agent as a message (`apps/server/src/harden/approval-wait.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 38)",
+    phrases: [
+      /\bwaits? 30 minutes for (?:you|the user), then (?:gets? a denial|(?:are|is) denied)\b/i,
+    ],
+  },
 ];
 
 /**
@@ -404,6 +413,10 @@ describe("docs and comments don't describe removed behaviour", () => {
         "for a GitHub repository, for the mode, and for a vision that protects less. The tool only proposes.",
         "When its new text would take away or narrow one of your protected areas, CodeDen shows you a question that names it.",
         "raising the budget and taking away or narrowing a protected area in your vision also need your yes to a card.",
+      ],
+      "unwatched-approvals-denied-after-a-wait": [
+        "A session that asks for an approval waits 30 minutes for you, then gets a denial telling it to find another way.",
+        "Sessions started by an automation in other modes wait 30 minutes for the user, then are denied.",
       ],
     };
     for (const [id, lines] of Object.entries(samples)) {

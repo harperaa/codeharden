@@ -155,7 +155,7 @@ Guards are checked in this order every time a trigger fires:
 
 ## Runs
 
-**Approvals nobody answers.** A session started by an automation, a PM or the factory that asks for an approval (a risky action under its permission level) waits 30 minutes for you, then gets a denial telling it to find another way or report what it needed, so a run finishes instead of blocking the next ones. Nothing is ever approved on your behalf. Sessions you start yourself wait for you as long as it takes.
+**Approvals nobody answers.** A session started by an automation, a PM or the factory that asks for an approval (a risky action under its permission level) waits for you as long as the session is alive, like the sessions you start yourself, and its project manager is told once, at once. Its run stays `running` meanwhile, so the overlap and concurrency rules above hold the next runs back until you answer or stop the session. In a Dark factory project the factory's approvals are denied at once instead. Nothing is ever approved on your behalf. If CodeDen restarts before your answer arrives, the answer goes to the agent as a message.
 
 Every outcome is recorded as a run: `queued`, `running`, `completed`, `failed`, `skipped` or `cancelled`. Skipped runs carry a reason: `overlap`, `concurrency`, `quiet_hours`, `daily_cap`, `disabled`, `skipped_by_pm`, `conflict_skip` or `factory_intake`. Session runs follow their session, and link to it both ways. Skipped runs send an `automation.skipped` notice to the PM, which may take over or adjust the schedule.
 

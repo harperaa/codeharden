@@ -25,9 +25,11 @@ import type {
   UserInput,
   WorkspaceRequest,
 } from "@codeden/contracts";
-import { isActiveSession } from "@codeden/contracts";
+import { isActiveSession, messageFrom } from "@codeden/contracts";
+import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
 import { hardenKeepsWaiting } from "../../harden/allocate-gate";
+import { hardenLateAnswer, type LateAnswerDeps } from "../../harden/approval-wait";
 import { hardenPreviewAssertProvider } from "../../harden/prod-preview/instance";
 import { hardenAnswerWake, hardenTurnHeld, hardenWake } from "../../harden/sandboxes/hooks";
 import { hardenStartPlacement } from "../../harden/sandboxes/start";
@@ -72,6 +74,8 @@ export interface SessionServiceDeps extends RunnerDeps {
   repo: SessionRepo;
   projects: ProjectService;
   inbox: InboxService;
+  /** CodeHarden: where a late answer is recorded (`harden/approval-wait.ts`). */
+  store: EventStore;
   artifacts: ArtifactService;
   settings: SettingsStore;
   launcher: SessionLauncher;
@@ -508,16 +512,18 @@ export class SessionService {
     if (await hardenAnswerWake(this.deps.sandboxes, id, req, by)) return;
     // Questions asked through CodeDen's ask_user tool are answered here, not by the provider.
     if (await this.deps.questions.respond(id, req.requestId, req.response, by)) return;
-    await this.runnerOf(id)
-      .request({
+    try {
+      await this.runnerOf(id).request({
         name: "session.respond",
         sessionId: id,
         requestId: req.requestId,
         response: req.response,
-      })
-      .catch((e) => {
-        throw toServiceError(e);
       });
+    } catch (e) {
+      // CodeHarden: the request ended before its answer (a restart): the agent gets it as a message.
+      if (await hardenLateAnswer(this.lateAnswers(), id, req, by, e)) return;
+      throw toServiceError(e);
+    }
     const resolution: JsonValue =
       req.response.kind === "approval"
         ? { decision: req.response.decision, decidedBy: req.response.decidedBy ?? "user" }
@@ -525,6 +531,16 @@ export class SessionService {
           ? { answers: req.response.answers, decidedBy: by }
           : { status: "cancelled" };
     this.deps.inbox.closeForRequest(id, req.requestId, resolution);
+  }
+
+  /** CodeHarden: how a late answer is recorded and sent (`harden/approval-wait.ts`). */
+  private lateAnswers(): LateAnswerDeps {
+    const { repo, inbox, store } = this.deps;
+    const send = (id: string, text: string, by: Answerer) => {
+      const input = by === "pm" ? messageFrom("pm", text) : { text, attachments: [] };
+      return this.send(id, { input, whenBusy: "queue" }, by);
+    };
+    return { repo, inbox, store, send };
   }
 
   /**
