@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { defaultSettings, type RunnerCommandName, type RunnerCommandOf } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RunnerCommandError } from "../src/runner/client";
@@ -91,6 +92,19 @@ describe("a worktree removal that keeps failing", () => {
 
     failWith = null;
     expect(await cleanup.sweep()).toEqual([session.id]);
+    expect(report(session.id)).toMatchObject({ status: "resolved", resolution: { removed: true } });
+  });
+
+  it("counts as removed when the folder went although the runner's answer didn't come", async () => {
+    // An item an earlier attempt raised, while the folder was still there.
+    const session = env.addSession();
+    await cleanup.archive(session.id);
+    expect(report(session.id)?.status).toBe("open");
+    const gone = join(env.dir, "gone");
+    env.repo.update(session.id, (s) => ({ ...s, worktreePath: gone, cwd: gone }));
+    failWith = new RunnerCommandError("timeout", "workspace.remove timed out");
+    expect(await cleanup.sweep()).toEqual([session.id]);
+    expect(env.repo.get(session.id).worktreeRemovedAt).not.toBeNull();
     expect(report(session.id)).toMatchObject({ status: "resolved", resolution: { removed: true } });
   });
 
