@@ -18,9 +18,9 @@ import { ApprovalBroker } from "../src/approvals";
 import { ClaudePolicy } from "../src/claude/permissions";
 import { handleServerRequest } from "../src/codex/approvals";
 import type { ServerRequest } from "../src/codex/protocol";
-import { climbsOut } from "../src/harden/dot-names";
 import { OpenCodePolicy, type PermissionCall } from "../src/opencode/policy";
 import { touchesCodeden } from "../src/policy/assessment";
+import { isInside } from "../src/policy/paths";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
 
 /**
@@ -103,6 +103,7 @@ const OUTSIDE = [
 ];
 
 describe("a relative name that starts with dots (#235)", () => {
+  const climbsOut = (rel: string) => !isInside(`${WT}/${rel}`, WT, linux);
   it("climbs out only through `..` itself, or `..` with more after it", () => {
     expect(climbsOut("..")).toBe(true);
     expect(climbsOut("../s2")).toBe(true);
@@ -220,7 +221,7 @@ describe.skipIf(process.platform === "win32")("a link out of the worktree (#235)
   });
 });
 
-const LEVELS: AutonomyLevel[] = ["supervised", "auto", "full"];
+const LEVELS: AutonomyLevel[] = ["supervised", "auto", "full", "unrestricted"];
 
 const shell = (command: string): PermissionCall => ({
   request: { id: "p", sessionID: "s", action: "shell", resources: [command] },

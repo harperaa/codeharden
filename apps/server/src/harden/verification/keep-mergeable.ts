@@ -68,11 +68,11 @@ export function verifiedAt(
  * fork, an untrusted author), a request's (it never gets a fix round) or the factory's (the
  * factory keeps its own pull requests).
  */
-function updatable(run: Pick<PrRun, "origin" | "outside" | "trigger">): boolean {
+function updatable(run: Pick<PrRun, "origin" | "outside" | "trigger" | "requestedBy">): boolean {
   return (
     run.origin === "verification" &&
     !run.outside &&
-    run.trigger !== "request" &&
+    run.requestedBy.kind !== "pm" &&
     run.trigger !== "factory"
   );
 }

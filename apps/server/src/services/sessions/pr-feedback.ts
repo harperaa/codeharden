@@ -8,6 +8,7 @@ import type {
   UserInput,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
+import { hardenWithoutVerification } from "../../harden/ci-checks";
 import { errorMessage } from "../errors";
 import {
   isTrustedReviewEvent,
@@ -92,8 +93,10 @@ export function prFeedbackFor(
   const head = pr.headSha ?? "unknown";
   const short = head.slice(0, 7);
   const out: PrFeedback[] = [];
-  if (event.type === "pr.checks_failed") {
-    const failed = failingChecks(pr);
+  // CodeHarden: verification's own status is never CI (`harden/ci-checks.ts`).
+  const ci = hardenWithoutVerification(pr);
+  if (event.type === "pr.checks_failed" && ci.checks.state === "failure") {
+    const failed = failingChecks(ci);
     const list = failed.length
       ? failed.map((c) => `- ${c.name} (${c.conclusion})${c.url ? `: ${c.url}` : ""}`).join("\n")
       : "- (GitHub did not say which)";

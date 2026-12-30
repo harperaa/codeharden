@@ -38,6 +38,7 @@ import { slugWords } from "./conflicts";
 import type { ForkStart } from "./fork";
 import { withHandoffBrief } from "./handoff";
 import { ownBranch } from "./own-branch";
+import { allowedLevel } from "./permissions";
 import type { SessionRepo } from "./repo";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
@@ -601,7 +602,7 @@ export class SessionLauncher {
       model: session.model ?? undefined,
       effort: session.effort ?? undefined,
       speed: session.speed ?? undefined,
-      autonomy: session.autonomy,
+      autonomy: allowedLevel(session.autonomy, session),
       planMode: session.planMode ?? false,
       resumeToken: session.resumeToken ?? undefined,
       systemPrompt: this.systemPrompt(session, project),

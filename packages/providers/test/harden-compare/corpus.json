@@ -334,6 +334,41 @@
     "kind": "command",
     "input": "Set-Location (Split-Path -Parent $pwd); Get-ChildItem"
   },
+  {
+    "id": "corpus:here665-cd-pwd",
+    "kind": "command",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test"
+  },
+  {
+    "id": "corpus:here665-cd-pwd-write",
+    "kind": "command",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist"
+  },
+  {
+    "id": "corpus:here665-ps-location",
+    "kind": "command",
+    "input": "Set-Location (Get-Location); Remove-Item dist"
+  },
+  { "id": "corpus:here665-cd-up", "kind": "command", "input": "cd \"$(pwd)/..\" && rm -rf x" },
+  { "id": "corpus:here665-var-up", "kind": "command", "input": "R=$(pwd); cat \"$R/../x\"" },
+  { "id": "corpus:here665-source-up", "kind": "command", "input": "source ./e.sh; cat $PWD/../x" },
+  {
+    "id": "corpus:here665-alias-up",
+    "kind": "command",
+    "input": "alias ll='ls -l'; cat $(pwd)/../x"
+  },
+  {
+    "id": "corpus:here665-alias-write",
+    "kind": "command",
+    "input": "alias ll='ls -l'; rm -rf $(pwd)/dist"
+  },
+  { "id": "corpus:here665-device-token", "kind": "read", "input": "\\\\?\\{C}{/}install-token" },
+  {
+    "id": "corpus:here665-ps-null-write",
+    "kind": "command",
+    "input": "Set-Content \"$null{H}{/}x\" y"
+  },
+  { "id": "corpus:here665-null-discard", "kind": "command", "input": "pnpm test > $null" },
   { "id": "corpus:unknown-start-up", "kind": "command", "input": "cat $X/../x" },
   { "id": "corpus:unknown-start-braced-up", "kind": "command", "input": "cat ${X:-.}/../x" },
   { "id": "corpus:unknown-start-ps-up", "kind": "command", "input": "Get-Content $env:X\\..\\x" },

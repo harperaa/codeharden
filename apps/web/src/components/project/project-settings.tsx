@@ -2,9 +2,11 @@ import type { AutonomyLevel, Project } from "@codeden/contracts";
 import { Link } from "@tanstack/react-router";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
+import { useUnrestrictedHere } from "@/components/harden/unrestricted-here";
 import { Segmented, SettingRow, SettingsSection } from "@/components/settings/settings-ui";
 import { ProjectTokenSaverRow } from "@/components/settings/token-saver";
 import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
+import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
 import { useProjectActions } from "@/lib/project-actions";
 import { useSnapshotData } from "@/lib/queries";
 import { SessionsKeepingLevel } from "./sessions-keeping-level";
@@ -23,6 +25,16 @@ export function ProjectSettings({ project }: { project: Project }) {
   const globalAutonomy = useSnapshotData<AutonomyLevel>((s) => s.settings.autonomy.default, "auto");
   const { setSessionDefaults } = useProjectActions();
   const level = project.autonomy ?? globalAutonomy;
+  const { choose, dialog } = useUnrestrictedConfirm(
+    level,
+    (autonomy) => void setSessionDefaults(project, { autonomy }),
+  );
+  // CodeHarden: chosen on the computer itself, for a project that doesn't have it yet.
+  const elsewhere = useUnrestrictedHere();
+  const blocked = project.autonomy === "unrestricted" ? null : elsewhere;
+  // Following Settings gives the project the level too, when that is the default there.
+  const defaultBlocked =
+    project.autonomy !== null && globalAutonomy === "unrestricted" ? blocked : null;
   const inherits = project.defaultProvider === null;
   const toSettings = (
     <Link
@@ -94,19 +106,37 @@ export function ProjectSettings({ project }: { project: Project }) {
       </SettingRow>
       <SettingRow
         label="Permissions"
-        help={`What new sessions start with. Default: ${AUTONOMY[globalAutonomy].short}, from Settings → Permissions.`}
+        help={`What new sessions start with. Default: ${AUTONOMY[globalAutonomy].short}, from Settings → Permissions.${blocked ? ` Unrestricted: ${blocked}` : ""}`}
         stacked
       >
         <Segmented<AutonomyLevel | typeof SETTINGS_DEFAULT>
           value={project.autonomy ?? SETTINGS_DEFAULT}
           onChange={(v) =>
-            void setSessionDefaults(project, { autonomy: v === SETTINGS_DEFAULT ? null : v })
+            v === SETTINGS_DEFAULT
+              ? void setSessionDefaults(project, { autonomy: null })
+              : choose(v)
           }
           options={[
-            { value: SETTINGS_DEFAULT, label: "Default" },
-            ...AUTONOMY_LEVELS.map((level) => ({ value: level, label: AUTONOMY[level].short })),
+            {
+              value: SETTINGS_DEFAULT,
+              label: "Default",
+              disabled: defaultBlocked !== null,
+              title: defaultBlocked ?? undefined,
+            },
+            ...AUTONOMY_LEVELS.map((level) => ({
+              value: level,
+              label: AUTONOMY[level].short,
+              ...(level === "unrestricted"
+                ? {
+                    className: "text-destructive",
+                    disabled: blocked !== null,
+                    title: blocked ?? AUTONOMY[level].description,
+                  }
+                : {}),
+            })),
           ]}
         />
+        {dialog}
         <SessionsKeepingLevel projectId={project.id} level={level} />
       </SettingRow>
       <ProjectTokenSaverRow project={project} />

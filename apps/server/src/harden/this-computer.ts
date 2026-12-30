@@ -1,6 +1,12 @@
 import type { MiddlewareHandler } from "hono";
 import { isRemoteRequest } from "../security";
 import { forbidden } from "../services/errors";
+import {
+  type CurrentLevels,
+  mayCarryLevel,
+  setsUnrestricted,
+  UNRESTRICTED_HERE_MESSAGE,
+} from "./unrestricted-here";
 
 /**
  * Settings and actions CodeHarden takes only from the computer running it, never from a paired
@@ -83,10 +89,14 @@ function objectAt(value: unknown, key: string): Record<string, unknown> | undefi
 
 /**
  * The guard. `settings` reads the current settings (compared with a patch, so a paired device
- * may still save a form that leaves these values as they are). The JSON body is read through
- * Hono's request, which keeps it for the route handler.
+ * may still save a form that leaves these values as they are). `levels` does the same for the
+ * Unrestricted permission level (`./unrestricted-here`). The JSON body is read through Hono's
+ * request, which keeps it for the route handler.
  */
-export function hardenThisComputer(settings: () => unknown): MiddlewareHandler {
+export function hardenThisComputer(
+  settings: () => unknown,
+  levels: CurrentLevels,
+): MiddlewareHandler {
   return async (c, next) => {
     if (!isRemoteRequest(c)) return next();
     const path = apiPath(c.req.path);
@@ -94,6 +104,10 @@ export function hardenThisComputer(settings: () => unknown): MiddlewareHandler {
     const method = c.req.method === "HEAD" ? "GET" : c.req.method;
     if (THIS_COMPUTER_ACTIONS.some((a) => a.method === method && a.path === path)) {
       throw forbidden(THIS_COMPUTER_MESSAGE);
+    }
+    if (mayCarryLevel(method, path)) {
+      const body: unknown = await c.req.json().catch(() => undefined);
+      if (setsUnrestricted(method, path, body, levels)) throw forbidden(UNRESTRICTED_HERE_MESSAGE);
     }
     if (method === "PATCH" && path === "/settings") {
       const patch: unknown = await c.req.json().catch(() => undefined);

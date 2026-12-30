@@ -4,7 +4,7 @@ import { classifyCommand, classifyWrite, type RiskContext } from "../src/policy/
 
 /**
  * CodeHarden: the guards every level asks about that upstream added with #695/#696
- * (`outsideGuards`, `unresolvedRisk`), taken without that change's permission level. A write,
+ * (`outsideGuards`, `unresolvedRisk`), as the classifier itself reads them. A write,
  * delete or command outside the worktree in a folder that holds CodeDen's home, the user's home or
  * an agent CLI's login, and one whose place is only known when it runs, asks at every level.
  * The cases are upstream's classifier test from `unrestricted-level.test.ts`. Fixture paths only.

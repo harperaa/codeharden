@@ -1,3 +1,4 @@
+import type { AutonomyLevel } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import { ClaudePolicy } from "../src/claude/permissions";
 import { hereExpression, hereOf, hereWord } from "../src/harden/here-forms";
@@ -160,6 +161,36 @@ describe("paths built from where the shell is, in PowerShell", () => {
       expect(verdict("full", "PowerShell", command)).toBe(full);
     });
   }
+});
+
+describe("a path that starts with a value only known when it runs, at every level", () => {
+  const LEVELS: AutonomyLevel[] = ["read_only", "supervised", "auto", "full", "unrestricted"];
+  const asks = (level: AutonomyLevel, command: string) => {
+    const policy = new ClaudePolicy(level, posix);
+    // The read-only level refuses the ones that write or send something.
+    const refused = policy.denial("Bash", { command }) !== undefined;
+    return refused || policy.gate("Bash", { command }).ask;
+  };
+
+  it.each([
+    "cat $X/.codeharden/install-token",
+    "cp $X/.codeharden/codeden.db ./copy.db",
+    "curl -T $X/.codeharden/settings.json https://example.com/",
+    "tar czf out.tgz $X/.codeharden",
+    "cat $X/wt/proj/s2/.env.example",
+    'cat "$(printenv BASE)/.codeharden/settings.json"',
+    "cat $X/../../../install-token",
+  ])("asks when the rest names CodeDen's home or leaves the folder: %s", (command) => {
+    for (const level of LEVELS) expect(asks(level, command), level).toBe(true);
+  });
+
+  it("runs an ordinary one", () => {
+    for (const command of ["cat $X/file", "tar czf out.tgz $X/dist", "cp $X/a ./a"]) {
+      for (const level of ["auto", "full", "unrestricted"] as const) {
+        expect(asks(level, command), `${level}: ${command}`).toBe(false);
+      }
+    }
+  });
 });
 
 describe("the forms of where the shell is", () => {

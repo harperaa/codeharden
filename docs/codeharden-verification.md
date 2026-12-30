@@ -249,7 +249,7 @@ All of these run inside `pnpm test`, so in CI on every pull request into `harden
 
 ### Not in place
 
-- Some standing rules live only as written instructions, in AGENTS.md or in the reviewers' prompts: that changes to the approval classifier may only add asks, that docs match the code (the docs guard covers the behaviour it lists), what a pull request's description must contain.
+- Some standing rules live only as written instructions, in AGENTS.md or in the reviewers' prompts: that a looser verdict of the approval classifier is deliberate and reviewed (the comparison check only makes sure it is listed), that docs match the code (the docs guard covers the behaviour it lists), what a pull request's description must contain.
 
 ### Planned
 

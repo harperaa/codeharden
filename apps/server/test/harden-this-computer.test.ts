@@ -35,13 +35,34 @@ const current = {
   },
 };
 
-function app() {
+/** Levels in use: `open` ids are Unrestricted already, `follows` follows Settings. */
+const LEVELS: Record<string, string | null> = {
+  open: "unrestricted",
+  plain: "auto",
+  follows: null,
+};
+const levelOf = (id: string) => {
+  if (!(id in LEVELS)) throw new Error(`No ${id}`);
+  return LEVELS[id];
+};
+
+function app(defaultLevel = "auto") {
   return new Hono()
     .onError((e, c) => errorResponse(e, c))
     .use(
       "*",
-      hardenThisComputer(() => current),
+      hardenThisComputer(() => current, {
+        settings: () => defaultLevel,
+        project: levelOf,
+        session: levelOf,
+        conflict: levelOf,
+      }),
     )
+    .post("/api/sessions", async (c) => c.json({ got: await c.req.json() }))
+    .patch("/api/sessions/:id", async (c) => c.json({ got: await c.req.json() }))
+    .post("/api/projects", async (c) => c.json({ got: await c.req.json() }))
+    .patch("/api/projects/:id", async (c) => c.json({ got: await c.req.json() }))
+    .post("/api/conflicts/:id/resolve", async (c) => c.json({ got: await c.req.json() }))
     .patch("/api/settings", async (c) => c.json({ got: await c.req.json() }))
     .post("/api/execution/storage", (c) => c.json({ ok: true }))
     .post("/api/setup/cli-updates", (c) => c.json({ ok: true }))
@@ -51,8 +72,8 @@ function app() {
     .post("/api/tutorial/answer", (c) => c.json({ ok: true }));
 }
 
-async function call(method: string, path: string, body: unknown, peer: string) {
-  const res = await app().request(
+async function call(method: string, path: string, body: unknown, peer: string, level?: string) {
+  const res = await app(level).request(
     path,
     {
       method,
@@ -126,6 +147,71 @@ describe("this-computer settings and actions", () => {
       expect(await ask(method, path, PHONE), `${method} ${path}`).toBe(403);
       expect(await ask(method, path, HERE), `${method} ${path}`).toBe(200);
     }
+  });
+
+  const UNRESTRICTED = { autonomy: "unrestricted" };
+  const start = (projectId: string | null, autonomy = "unrestricted") => ({ projectId, autonomy });
+
+  it.each([
+    ["PATCH", "/api/settings", { autonomy: { default: "unrestricted" } }],
+    ["POST", "/api/sessions", start("plain")],
+    ["POST", "/api/sessions", start("follows")],
+    ["POST", "/api/sessions", start("unknown")],
+    ["POST", "/api/sessions", start(null)],
+    ["PATCH", "/api/sessions/plain", UNRESTRICTED],
+    ["PATCH", "/api/sessions/unknown", UNRESTRICTED],
+    ["PATCH", "/api/sessions/pl%61in", { ...UNRESTRICTED, title: "x" }],
+    ["POST", "/api/projects", { source: {}, ...UNRESTRICTED }],
+    ["PATCH", "/api/projects/plain", UNRESTRICTED],
+    ["PATCH", "/api/projects/follows", UNRESTRICTED],
+    ["POST", "/api/conflicts/plain/resolve", { resolution: "wait", start: start("plain") }],
+  ] as const)(
+    "takes Unrestricted only from this computer: %s %s %j",
+    async (method, path, body) => {
+      const refused = await call(method, path, body, PHONE);
+      expect(refused.status).toBe(403);
+      expect(refused.body).toMatchObject({
+        error: { message: "Unrestricted can only be chosen on the computer running CodeHarden." },
+      });
+      expect((await call(method, path, body, HERE)).body).toEqual({ got: body });
+    },
+  );
+
+  it("lets a paired device keep Unrestricted where it is set, and use every other level", async () => {
+    const kept: [string, string, unknown, string?][] = [
+      ["PATCH", "/api/settings", { autonomy: { default: "unrestricted" } }, "unrestricted"],
+      ["POST", "/api/sessions", start("open")],
+      ["POST", "/api/sessions", start("follows"), "unrestricted"],
+      ["POST", "/api/sessions", { projectId: "open" }],
+      ["PATCH", "/api/sessions/open", UNRESTRICTED],
+      ["PATCH", "/api/projects/open", UNRESTRICTED],
+      ["PATCH", "/api/projects/follows", { autonomy: null }, "unrestricted"],
+      ["POST", "/api/conflicts/open/resolve", { resolution: "wait", start: start("plain") }],
+      ["POST", "/api/conflicts/plain/resolve", { resolution: "skip" }],
+      ["PATCH", "/api/projects/plain", { name: "x" }, "unrestricted"],
+    ];
+    for (const autonomy of ["read_only", "supervised", "auto", "full"]) {
+      kept.push(["PATCH", "/api/settings", { autonomy: { default: autonomy } }, "unrestricted"]);
+      kept.push(["POST", "/api/sessions", start("plain", autonomy)]);
+      kept.push(["PATCH", "/api/sessions/open", { autonomy }]);
+      kept.push(["PATCH", "/api/projects/open", { autonomy }]);
+    }
+    for (const [method, path, body, level] of kept) {
+      const res = await call(method, path, body, PHONE, level);
+      expect(res, `${method} ${path} ${JSON.stringify(body)}`).toEqual({
+        status: 200,
+        body: { got: body },
+      });
+    }
+  });
+
+  it("keeps a project on its own level from following an Unrestricted default remotely", async () => {
+    const body = { autonomy: null };
+    const at = (peer: string, level: string) =>
+      call("PATCH", "/api/projects/plain", body, peer, level);
+    expect((await at(PHONE, "unrestricted")).status).toBe(403);
+    expect((await at(HERE, "unrestricted")).status).toBe(200);
+    expect((await at(PHONE, "auto")).status).toBe(200);
   });
 
   it("reads patches and settings defensively", () => {

@@ -23,6 +23,11 @@ export type AdmitOptions = Pick<PrRun, "trigger" | "requestedBy" | "previousRunI
      * tool still confirmed), asked again under this turn just before the run is recorded.
      */
     stillDue?: () => boolean;
+    /**
+     * A review handed over because no provider could take it, started again on the same head
+     * (`restart-review.ts`): only while `previousRunId` is still the latest run.
+     */
+    restart?: true;
   };
 
 export type AdmitResult =
@@ -128,10 +133,12 @@ export class Admission {
     const head = read.headSha as string;
     const stillMode = () => !automatic || this.c.modeActive(project.id);
     if (this.resetting) return { kind: "not_started", why: "a new record is being started" };
-    // An alert run follows the run it was asked after, only while that is still the latest: a
-    // pass that waited long may find another pass's alert run already started, or even ended.
+    // An alert run (and a handed-over review started again) follows the run it was asked after,
+    // only while that is still the latest: a pass that waited long may find another run already
+    // started, or even ended.
+    const follows = o.trigger === "alert" || o.restart === true;
     const stillAfter = () =>
-      o.trigger !== "alert" ||
+      !follows ||
       this.c.db.runs({ projectId: project.id, prNumber: read.number }).at(-1)?.id ===
         o.previousRunId;
     if (!stillAfter()) return { kind: "not_started", why: "another run followed that run" };
@@ -140,8 +147,8 @@ export class Admission {
       if (o.requester !== undefined) addRequester(same, o.requester);
       return { kind: "joined", run: same.run };
     }
-    // An alert run is the one automatic run on a head verified already (§3.1, "Fix rounds").
-    if (automatic && o.trigger !== "alert" && !this.headOpen(project.id, read.number, head)) {
+    // Those two are the only automatic runs on a head that had one already (§3.1, "Fix rounds").
+    if (automatic && !follows && !this.headOpen(project.id, read.number, head)) {
       return { kind: "not_started", why: "this head was verified already" };
     }
     if (!stillMode()) return { kind: "not_started", why: "verification mode is off" };

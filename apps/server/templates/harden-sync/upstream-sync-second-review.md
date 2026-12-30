@@ -46,7 +46,7 @@ Take them from the repository, never from memory: source `scripts/harden/fork-co
 
 ## Upstream changes not taken
 
-The owner has decided that this fork does not take some upstream changes. `docs/harden/UPSTREAM-DEVIATIONS.md` lists them (rows marked "not taken", and its section "Upstream changes not taken"); read it every run. Today that is upstream #696, the Unrestricted permission level (owner decision 2026-12-21). For each of them:
+The owner can decide that this fork does not take an upstream change. `docs/harden/UPSTREAM-DEVIATIONS.md` lists those (rows marked "not taken", and its section "Upstream changes not taken"); read it every run. When it lists none, a sync takes everything and this section asks nothing of you. For each one it lists:
 
 - In step 2, find the upstream commits in the sync that change its code or build on it (that name it, its files or its functions, or depend on it to work), and check that the merge commit leaves all of them out: contracts, server checks, provider policy branches, classifier changes, UI, settings text, docs and tests. Any part of it in the head is a finding; so is anything left out that is not part of it, and any adaptation beyond what upstream code needs to compile without it.
 - In step 2's comparison with a plain merge, a difference is explained either by a real conflict or by a change not taken, and the pull request lists each of the latter under "Upstream changes left out". One it doesn't list is a finding.
