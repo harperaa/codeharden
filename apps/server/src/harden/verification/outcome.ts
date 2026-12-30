@@ -29,13 +29,16 @@ export function outcomeOf(checks: readonly RunCheck[]): ChecksOutcome {
  * Whether a failed check says nothing about the change: what would have judged it wasn't there (no
  * CI reported, no provider could review). Such a run ends `not_verified`; there is nothing for a
  * person to decide about the change. Never on an alert run: its head failed on something found.
+ * Never for `ci` when a CI check failed on the head (`failedCi`), whatever else didn't report.
  */
 export function wasUnavailable(
   c: RunCheck,
   a: Pick<ActiveRun, "run" | "verdict" | "reviewPerson">,
+  failedCi: readonly string[],
 ): boolean {
   if (c.state !== "fail" || a.run.trigger === "alert") return false;
   if (c.name === "ci") {
+    if (failedCi.length > 0) return false;
     return !isConflictCheck(c) && (!!c.escalate || notAuthorFixable(c as MergeCheck));
   }
   if (c.name === "local_tests") return !!c.escalate;

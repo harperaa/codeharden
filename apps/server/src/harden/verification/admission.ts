@@ -10,6 +10,7 @@ import { reviewerForClass } from "./review-class";
 import { changeClass, pushDocsOnly } from "./rules";
 import type { RunEnd } from "./run-end";
 import type { VerificationSettingsStore } from "./settings";
+import { RUNNING_TEXT } from "./status-outbox";
 
 /** How many times the mode tries a head again after its run ended `error`. */
 export const ERROR_RETRIES = 2;
@@ -232,7 +233,10 @@ export class Admission {
     });
     a.pr = pr;
     this.c.active.set(run.id, a);
-    await end.status.post(run, "pending", "Verification running");
+    // Without CI names, whether the project has CI at all shows on the head (`RunDriver`).
+    if (settings.ciChecks?.names.length) {
+      await end.status.post(run, "pending", RUNNING_TEXT);
+    } else end.status.noCi(run);
     void this.c.driver().step(a);
     return { kind: "started", run };
   }

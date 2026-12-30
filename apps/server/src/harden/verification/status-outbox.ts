@@ -8,6 +8,12 @@ export const STATUS_RETRIES = 30;
 /** `error`: the head was never verified (its pull request merged or closed first). */
 type StatusState = "pending" | "success" | "failure" | "error";
 
+/** The run a status is about. */
+type StatusRun = { projectId: string; prNumber: number; id: string; headSha: string };
+
+/** The status of a run that is going. */
+export const RUNNING_TEXT = "Verification running";
+
 interface Undelivered {
   projectId: string;
   prNumber: number;
@@ -37,17 +43,33 @@ export class StatusOutbox {
   /** The newest post of each run: an older one is never sent after it (a few bytes per run). */
   private readonly latest = new Map<string, number>();
   private seq = 0;
+  /** Runs of projects without CI that posted nothing yet: "not verified" says nothing there. */
+  private readonly withoutCi = new Set<string>();
 
   constructor(
     private readonly ports: VerificationPorts,
     private readonly db: VerificationRecordDb,
   ) {}
 
-  async post(
-    run: { projectId: string; prNumber: number; id: string; headSha: string },
-    state: StatusState,
-    text: string,
-  ): Promise<void> {
+  /**
+   * No CI is known for this run's project. GitHub has no neutral commit status, and a red one on
+   * every pull request of a project without CI would say something is wrong: the run posts none
+   * unless it reaches a result or needs a person.
+   */
+  noCi(run: { id: string }): void {
+    this.withoutCi.add(run.id);
+  }
+
+  /** Something else reports on the run's head, so it has CI after all: its status starts now. */
+  async hasCi(run: StatusRun): Promise<void> {
+    if (this.withoutCi.delete(run.id)) await this.post(run, "pending", RUNNING_TEXT);
+  }
+
+  async post(run: StatusRun, state: StatusState, text: string): Promise<void> {
+    if (this.withoutCi.has(run.id)) {
+      if (state === "error") return;
+      this.withoutCi.delete(run.id);
+    }
     this.seq += 1;
     const entry: Undelivered = {
       projectId: run.projectId,

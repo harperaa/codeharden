@@ -185,8 +185,8 @@ export function computeCi(i: CiInput): CiResult {
   const waited = i.nowMs - i.firstSeenMs;
   const listed = i.listed ?? [];
   if (failed.length > 0) {
-    // A failure beside a listed check that never reported waits for it like any missing check,
-    // then asks a person (`ci_not_started`): a fix round now would leave it unreported.
+    // A failure beside a listed check that never reported waits for it like any missing check, so
+    // one round carries both; after the grace the driver takes the failure the normal way.
     return (
       missingListed(i, listed, failed) ?? {
         state: "failure",

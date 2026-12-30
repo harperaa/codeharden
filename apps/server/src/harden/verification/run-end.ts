@@ -315,7 +315,7 @@ export async function failedAndFixed(
   if (a.ended) return;
   const failed = checks.filter((c) => c.state === "fail");
   // What was missing (no CI, no reviewer) is nobody's to fix; with nothing else, it decides.
-  const found = failed.filter((c) => !wasUnavailable(c, a));
+  const found = failed.filter((c) => !wasUnavailable(c, a, failedCi));
   if (failed.length > 0 && found.length === 0) {
     const why = failed.map((c) => `${c.name}: ${c.detail ?? ""}`).join("; ");
     return end.finish(a, "not_verified", why, checks);
