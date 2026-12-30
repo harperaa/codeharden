@@ -13,6 +13,7 @@ import { Hono } from "hono";
 import { jsonBody, queryOf } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
+import { startHardenInboxSettler, stopHardenInboxSettler } from "../inbox-settle";
 import {
   startHardenVerification,
   stopHardenVerification,
@@ -33,6 +34,7 @@ export function stopHardenDashboard(s: AppServices): void {
   replays.delete(s);
   // Verification rides on the Dashboard's start and stop (its design §5): no call site of its own.
   stopHardenVerification(s);
+  stopHardenInboxSettler(s);
 }
 
 export function dashboardOf(s: AppServices): DashboardService {
@@ -64,6 +66,7 @@ export function hardenDashboardRoutes(s: AppServices) {
   timer.unref?.();
   replays.set(s, timer);
   startHardenVerification(s);
+  startHardenInboxSettler(s);
   return new Hono()
     .route("/verification", verificationRoutes(s))
     .get("/", async (c) =>

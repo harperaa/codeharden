@@ -373,6 +373,12 @@ export class WorktreeCleanup {
       discarded = result.discardedChanges === true;
     } catch (error) {
       if (repo.get(id).workspace?.releasing) await this.reconcile(repo.get(id));
+      // CodeHarden: the folder went although the runner's answer didn't come (a timeout, a restart,
+      // an error after the move): the removal succeeded, so nothing is reported.
+      if (repo.get(id).worktreeRemovedAt) {
+        this.clearFailure(id);
+        return done(outcome("removed"));
+      }
       const message = errorMessage(error);
       if (runnerErrorCode(error) === "worktree_dirty" || /modified or untracked/.test(message)) {
         return done(

@@ -87,6 +87,10 @@ export class RunEnd {
       this.closeEarlierFix(a, checks, "pushed");
     }
     const { projectId, prNumber } = a.run;
+    // An earlier head needed a person; this one passed, so nothing is asked any more.
+    if (state === "passed") {
+      this.ports.closeInbox(verifyInboxId(projectId, prNumber), "A later head was verified");
+    }
     if (state === "needs_person") {
       this.ports.inbox({
         id: verifyInboxId(projectId, prNumber),
