@@ -21,6 +21,9 @@ export const RELEASE_WORKFLOWS = [RELEASE_WORKFLOW, "harden-desktop.yml"] as con
 export const RELEASE_WORKFLOW_JOBS: ReadonlyArray<{ name: string; publishes?: string }> = [
   { name: "Check the release" },
   { name: "Wait for the tests of this code" },
+  { name: "Unit tests (1/3)" },
+  { name: "Unit tests (2/3)" },
+  { name: "Unit tests (3/3)" },
   { name: "Pack the npm package" },
   { name: "Build (windows-latest)" },
   { name: "Build (macos-latest)" },
@@ -50,6 +53,9 @@ export const RELEASE_WORKFLOW_STEPS: readonly ReleaseWorkflowStep[] = [
     group: "pipeline",
     job: "Wait for the tests of this code",
   },
+  { id: "unit_tests_1", label: "Unit tests (1/3)", group: "pipeline", job: "Unit tests (1/3)" },
+  { id: "unit_tests_2", label: "Unit tests (2/3)", group: "pipeline", job: "Unit tests (2/3)" },
+  { id: "unit_tests_3", label: "Unit tests (3/3)", group: "pipeline", job: "Unit tests (3/3)" },
   { id: "tarball", label: "Tarball checks", group: "package", job: "Pack the npm package" },
   {
     id: "installers_macos_build",

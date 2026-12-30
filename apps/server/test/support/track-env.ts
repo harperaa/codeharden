@@ -141,6 +141,9 @@ export function releaseJobs(): TrackJob[] {
   return [
     job("Check the release", "success"),
     job("Wait for the tests of this code", "success"),
+    job("Unit tests (1/3)", "success"),
+    job("Unit tests (2/3)", "success"),
+    job("Unit tests (3/3)", "success"),
     job("Pack the npm package", "success"),
     build("windows", ["Build the installers", "Check the Windows app starts and quits"]),
     build("macos", ["Build the macOS app"]),

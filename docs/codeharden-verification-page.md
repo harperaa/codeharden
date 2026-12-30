@@ -89,7 +89,7 @@ A release is a run of its own kind: its version, tag and commit, who started it 
 |---|---|
 | CI result, CodeQL, package build and packed install | The checks on the release's commit |
 | Nightly end-to-end | The newest nightly run on the release's commit or on the code it releases (the commit before it) |
-| Release check, tests of the released code, check of what was published | The release workflow's own jobs for them |
+| Release check, tests of the released code, unit tests, check of what was published | The release workflow's own jobs for them |
 | Tarball checks, npm publish, `latest`, starts with npx | The release workflow's jobs, and the npm registry, which says what is published whoever did it |
 | Installers per system: build, signing, pack (macOS), launch check | The jobs of the release workflow and their steps; for older releases, those of "Desktop installers" |
 | GitHub release with its files | The published release and the files it must hold |
@@ -112,6 +112,7 @@ The workflow "Release CodeHarden" publishes a release in one run. Every one of i
 |---|---|
 | Check the release | Release check |
 | Wait for the tests of this code | Tests of the released code |
+| Unit tests (1/3) to (3/3) | Unit tests, a step for each |
 | Pack the npm package | Tarball checks |
 | Build (windows-latest), Build (ubuntu-latest) | Windows and Linux installers: build, launch check |
 | Build (macos-latest) | macOS installers: build |
