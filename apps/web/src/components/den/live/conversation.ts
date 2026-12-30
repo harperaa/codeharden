@@ -1,10 +1,11 @@
 import { withoutBidi } from "@codeden/contracts";
+import { sameDocuments } from "../model/documents";
 import type { DenEmitter } from "../model/emitter";
 import type { DenLink, DenMessage, DenNeed, DenState } from "../model/engine";
 import type { Spoken } from "./transcript";
 
 /**
- * The conversation on screen: the orchestrator's chat, and between it what the Den itself asks and
+ * The conversation of a room: the chat with whoever one talks to there, and between it what the Den itself asks and
  * is told (what waits on the person, stopping, starting again), which no model ever sees. Messages
  * keep their object and their id for as long as they are shown.
  */
@@ -41,9 +42,14 @@ export class Conversation {
     this.byItem.clear();
   }
 
-  /** Whether something the person sent hasn't shown up in the orchestrator's chat yet. */
+  /** Whether something the person sent hasn't shown up in the chat yet. */
   get underway(): boolean {
     return this.sent.length > 0;
+  }
+
+  /** Since when that is on its way; null when nothing is. */
+  get sentAt(): number | null {
+    return this.sent[0]?.at ?? null;
   }
 
   /** The message a transcript item is shown as. */
@@ -66,6 +72,19 @@ export class Conversation {
     this.emitter.emit("earlier", { messages: earlier });
   }
 
+  /**
+   * What the person said that waits for a turn to end, also when it was said before this page was
+   * opened, or somewhere else.
+   */
+  await(queued: readonly { text: string; at: number }[]): void {
+    const known = this.sent.map((m) => m.text.trim());
+    for (const { text, at } of queued) {
+      const i = known.indexOf(text.trim());
+      if (i >= 0) known.splice(i, 1);
+      else this.sent.push(this.add("you", { text }, null, at));
+    }
+  }
+
   private make(s: Spoken): DenMessage {
     const message: DenMessage = { ...s, need: null, answered: null };
     this.byItem.set(s.id, message);
@@ -81,10 +100,13 @@ export class Conversation {
     this.grow(message, s);
   }
 
-  private grow(message: DenMessage, { text, streaming, links, markdown }: Spoken): void {
+  private grow(message: DenMessage, spoken: Spoken): void {
+    const { text, streaming, links, markdown, documents } = spoken;
     if (message.from === "you") return;
     if (markdown !== undefined) message.markdown = markdown;
     if (links) message.links = links;
+    const isMore = !sameDocuments(message.documents, documents);
+    if (documents) message.documents = documents;
     if (text !== message.text) {
       const grew = text.startsWith(message.text);
       const delta = grew ? text.slice(message.text.length) : "";
@@ -92,7 +114,7 @@ export class Conversation {
       if (grew) this.emitter.emit("delta", { message, delta });
       // Words that were already shown changed: show the message as it is now.
       else this.emitter.emit("reset", {});
-    }
+    } else if (isMore) this.emitter.emit("delta", { message, delta: "" });
     if (!message.streaming || streaming) return;
     message.streaming = false;
     this.emitter.emit("said", { message });
@@ -113,6 +135,7 @@ export class Conversation {
     from: DenMessage["from"],
     { text, links }: { text: string; links?: readonly DenLink[] },
     need: DenNeed | null = null,
+    at = this.now(),
   ): DenMessage {
     const message: DenMessage = {
       id: `here-${++this.ids}`,
@@ -120,7 +143,7 @@ export class Conversation {
       text,
       ...(links?.length ? { links } : {}),
       streaming: false,
-      at: this.now(),
+      at,
       need,
       answered: null,
     };
@@ -139,7 +162,7 @@ export class Conversation {
     return this.add("den", said);
   }
 
-  /** The person says something. `sent`: to the orchestrator, so the transcript will have it too. */
+  /** The person says something. `sent`: in the chat, so the transcript will have it too. */
   hear(text: string, { sent = false } = {}): DenMessage {
     const message = this.add("you", { text });
     if (sent) this.sent.push(message);
@@ -150,6 +173,11 @@ export class Conversation {
   takeBack(message: DenMessage): void {
     this.sent = this.sent.filter((m) => m !== message);
     this.messages = this.messages.filter((m) => m !== message);
+  }
+
+  /** The message with these words that is still on its way. */
+  onItsWay(text: string): DenMessage | undefined {
+    return this.sent.find((m) => m.text.trim() === text.trim());
   }
 
   /** The open question about stopping, or about something that waits on the person. */

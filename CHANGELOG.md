@@ -6,6 +6,68 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.18.0] - 2026-12-28
+
+### Added
+
+- **You can see that it is working.** From the moment you send something in the Den until you have your answer, a small board of lamps above the field shows what is being done ("Reading vision.md", "Running npm test") and for how long. In between it says what your agents are on.
+- **Point at a piece of work and see its phase.** Plan, Build, Review and Merge stand under its title, with the one it is in lit.
+- **Work in progress is easy to tell.** In Lights out, a steady blue light stays under every block an agent is working on, however long a build takes. The other worlds got a sign of their own.
+
+### Changed
+
+- **Lights out looks as good in software factory mode as in the dark.** Warm work lamps hang in the hall and throw pools of light, with real darkness between them, instead of a grey haze over everything.
+- **Every project in the Den has its own conversation.** You now talk to the project manager of the project on screen instead of the orchestrator, so news, questions and answers of one project no longer turn up in another. What you were typing waits in its own project. **All factories** still talks to the orchestrator.
+- **New project asks two things and gets going.** What would you like to build, and what shall we call it? From then on you talk to the new project's own manager, who sets it up with you. Until its factory is on, it stands in the menu as **Being set up**.
+
+### Fixed
+
+- **Lights out stays sharp.** The picture could turn coarse and pixelated after a while, even on a fast graphics card, and stayed that way. It now goes by what the card really needs, gets sharp again by itself, and is finer than before on a card with room to spare.
+- **Stop only ever stops the project you see.** A question about stopping one project, left open while you went to another, could stop that one instead.
+- **Blocks keep their place in Lights out.** After you went to another project and back, or to another tab, a block that was being worked on could stand somewhere else, without its shape or its light.
+- **No more waiting for nothing in the Den.** What you type while your project manager waits for an answer is now that answer, instead of hanging behind the question. A turn that was stopped, or ended without a word, says so, and a message that was never read comes back to you.
+- **Replies stay until you have read them.** In Exposure and The sentence, an open question or a glance at another tab could take a reply away too soon.
+
+## [0.17.2] - 2026-12-27
+
+### Added
+
+- **Update from the Den.** When there is a new version of CodeDen, a small **Update** stands in the top corner of the Den. It says what you have and what is new, and installs it from there.
+
+### Fixed
+
+- **New project in the Den starts with a clean page.** It asks what you would like to build, and nothing about your other projects gets in the way until the new one is set up. Before, a question that was still open, such as a pull request to merge, came straight back over the orchestrator's answer.
+- **You can read what the orchestrator answers.** When you said something while a question was open, the question covered the reply at once. The reply now stays until you have had time to read it, and longer when it asks you something.
+- **Your other factories don't interrupt.** While the Den shows one factory, another one that needs you says so in the corner, such as "draw needs you", instead of asking over the one you are looking at.
+
+## [0.17.1] - 2026-12-27
+
+### Fixed
+
+- **Nothing takes you out of the Den any more.** A long approval, a plan, a form, a pull request, a session or any link used to throw you into the full app. They now open in a window over the world, which carries on behind it: you read all of it, answer right there, and are back in the conversation. Only **Open full app** leaves the Den.
+- **Approvals in the Den show the whole change.** What an agent wants to write is there in full, and an edit shows what goes and what comes.
+- **Start your first project in the Den.** Without a factory yet, **Start a new project** sets one up in the conversation. Before, you had to go to the full app for that.
+
+## [0.17.0] - 2026-12-26
+
+### Added
+
+- **Switch between your factories in the Den.** Beside the stop and the cog you now choose which factory the Den shows, or all of them, and see how each one is doing. The world, the settings, what you ask for and **Stop** are then about that one. You can also type "switch to" and its name.
+- **Start a new project from the Den.** **New project** in the same menu sets one up with you, and the Den goes to its factory as soon as it is on.
+
+### Fixed
+
+- **Drafts and code read well in the Den.** What the orchestrator writes as a document, such as a draft of your vision, showed its raw Markdown marks. It now stands in a block of its own, with its title, that you can open and copy, in all four worlds. Lists whose lines wrap are lists again too.
+- **The Den's settings say whose they are.** With several factories the panel could show another one than you had just set up, without telling you. It now names the factory, marks the one you chose, and opens on the newest one that runs.
+- **The desktop app gives a slow computer time to start.** It waited one minute for its server and then gave up, which the first start after installing or updating could take, most of all the Intel version on an Apple silicon Mac. It now waits three minutes.
+
+## [0.16.0] - 2026-12-26
+
+### Added
+
+- **Factories work without GitHub.** A software or dark factory now needs only git, a vision and a budget. In a project without a GitHub repository CodeDen keeps the issues and pull requests on your computer, on the new **Work** tab, runs the project's `checks` on each change merged with your latest main branch, and merges what passes into it. Your uncommitted changes are never touched, and **Undo merge** takes a change back. GitHub is still recommended: setup, the orchestrator and the tutorial offer it, and take no for an answer.
+- **Connect GitHub whenever you like.** Give a project a GitHub repository later and its factory finishes what is in progress, moves its open issues there and goes on with GitHub's issues and pull requests.
+
 ## [0.15.0] - 2026-12-25
 
 ### Added

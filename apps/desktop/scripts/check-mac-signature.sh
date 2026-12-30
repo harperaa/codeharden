@@ -7,9 +7,12 @@
 #   1. verifies the code signature (codesign --verify --deep --strict), that it uses the
 #      hardened runtime with our entitlements, and that every executable and native module
 #      inside carries a valid signature (Apple silicon kills unsigned code);
-#   2. launches it from the .dmg: the main binary as Node.js (how the server and runner run),
-#      loading node-pty (and spawning a PTY through its helper) and the keychain module, then
-#      the app itself with the Fake provider until its server and runner answer;
+#   2. from the .dmg, checks that its native modules are built for its architecture, and
+#      launches the build for this machine's own: the main binary as Node.js (how the server and
+#      runner run), loading node-pty (and spawning a PTY through its helper) and the keychain
+#      module, then the app itself with the Fake provider until its server and runner answer.
+#      The other build isn't launched: under Rosetta that took over ten minutes and failed on
+#      slow machines, which says nothing about an Intel Mac;
 #   3. marks it as downloaded (the quarantine attribute a browser adds) and asks Gatekeeper
 #      about it (spctl --assess). An app without a Developer ID is rejected (not notarized),
 #      which the user can allow once; the job fails if the signature is missing or broken,
@@ -24,13 +27,6 @@
 #
 #   bash apps/desktop/scripts/check-mac-signature.sh [release-dir]
 #
-# ROSETTA_LAUNCH says whether the Intel (x64) app is started on an Apple silicon Mac, through
-# Rosetta. macOS tells the person at the computer that such an app won't open in macOS 28, so
-# it is off by default and on in GitHub Actions only. ROSETTA_LAUNCH=1 turns it on here,
-# ROSETTA_LAUNCH=0 turns it off in Actions (when an Intel runner checks the same files, where
-# the Intel app starts natively and this setting changes nothing). Every other check of the
-# Intel app, its signature and Gatekeeper's verdict, always runs.
-#
 # Written for the bash 3.2 that ships with macOS.
 set -euo pipefail
 
@@ -38,10 +34,6 @@ release="${1:-apps/desktop/release}"
 require_id="${REQUIRE_DEVELOPER_ID:-}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/codeden-mac-check.XXXXXX")"
 pids=""
-rosetta_launch="${ROSETTA_LAUNCH:-}"
-if [ -z "$rosetta_launch" ]; then
-  if [ "${GITHUB_ACTIONS:-}" = true ]; then rosetta_launch=1; else rosetta_launch=0; fi
-fi
 
 # The machine's own architecture. `uname -m` says x86_64 to a shell that itself runs in Rosetta.
 host_arch() {
@@ -74,14 +66,6 @@ with_timeout() {
   local secs="$1"
   shift
   perl -e 'alarm shift; exec @ARGV' "$secs" "$@"
-}
-
-# Rosetta can run the x64 build on Apple silicon, when ROSETTA_LAUNCH allows it. The setting is
-# read first: even the probe is an Intel program.
-can_run() {
-  [ "$1" = "$host" ] && return 0
-  [ "$1" = x86_64 ] && [ "$host" = arm64 ] && [ "$rosetta_launch" = 1 ] &&
-    arch -x86_64 /usr/bin/true 2> /dev/null
 }
 
 # --- 1. The signature -----------------------------------------------------------------------
@@ -160,7 +144,22 @@ app_in() {
   return 1
 }
 
-# --- 2. Launch ------------------------------------------------------------------------------
+# --- 2. Architecture and launch --------------------------------------------------------------
+# Every native module must have a build for the app's architecture: npm installs the build
+# machine's own, and a missing one only shows when the app starts on the other kind of Mac.
+check_modules() {
+  local app="$1" label="$2" archs dir file found
+  archs="$(lipo -archs "$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")")"
+  for dir in node-pty @napi-rs; do
+    found=0
+    while IFS= read -r -d '' file; do
+      case " $(lipo -archs "$file" 2> /dev/null) " in *" $archs "*) found=$((found + 1)) ;; esac
+    done < <(find "$app/Contents/Resources/app/node_modules/$dir" -name '*.node' -print0)
+    echo "$label: $dir has $found native modules for $archs"
+    [ "$found" -gt 0 ] || fail "$label: $dir has no native module for $archs"
+  done
+}
+
 check_launch() {
   local app="$1" label="$2"
   local bin
@@ -168,18 +167,11 @@ check_launch() {
   local modules="$app/Contents/Resources/app/node_modules"
   local archs
   archs="$(lipo -archs "$bin")"
-  if ! can_run "$archs"; then
-    not_launched="$not_launched $label"
-    if [ "$archs" = x86_64 ] && [ "$host" = arm64 ] && [ "$rosetta_launch" != 1 ]; then
-      echo "$label: not started: it is the Intel app and this is an Apple silicon Mac (ROSETTA_LAUNCH=1 starts it through Rosetta)"
-    else
-      echo "::warning::$label: skipping the launch check, this $host Mac can't run $archs"
-    fi
+  if [ "$archs" != "$host" ]; then
+    echo "$label: not launched, this machine is $host"
     return
   fi
-  # Under Rosetta the first start translates Electron's framework, which takes minutes.
   local limit=90
-  [ "$archs" = "$host" ] || limit=300
 
   echo "--- launch: the main binary as Node.js ($label)"
   local script='
@@ -236,20 +228,14 @@ check_launch() {
   kill "$app_pid" 2> /dev/null || true
   if [ -n "$runner_pid" ]; then kill "$runner_pid" 2> /dev/null || true; fi
   # The app must quit on SIGTERM; one that hangs would hang for users too. Never wait forever.
-  # It gets the same time as its launch: under Rosetta everything, shutdown included, is slow.
   # The marker tells this check's kill apart from the app's own quit watchdog (both SIGKILL).
   local killed="$work/killed-by-check-$label"
   (sleep "$limit" && touch "$killed" && kill -KILL "$app_pid") > /dev/null 2>&1 &
   local watchdog=$! status=0
   wait "$app_pid" 2> /dev/null || status=$?
   kill "$watchdog" 2> /dev/null || true
-  if [ -f "$killed" ] && [ "$archs" = "$host" ]; then
+  if [ -f "$killed" ]; then
     fail "$label: the app did not quit within $limit s of SIGTERM"
-    print_app_logs "$label" "$home"
-  elif [ -f "$killed" ]; then
-    # Under Rosetta shutdown timing says little about a real Intel Mac:
-    # report it, but only the native build's quit decides the release.
-    echo "::warning::$label: the app did not quit within $limit s of SIGTERM under Rosetta"
     print_app_logs "$label" "$home"
   elif [ "$status" -eq 137 ]; then
     # It quit in time, but only because its watchdog ended a main thread stuck in shutdown.
@@ -298,7 +284,6 @@ check_gatekeeper() {
 
 dmg_count=0
 zip_count=0
-not_launched=""
 for dmg in "$release"/*.dmg; do
   [ -f "$dmg" ] || continue
   dmg_count=$((dmg_count + 1))
@@ -314,6 +299,7 @@ for dmg in "$release"/*.dmg; do
   ditto "$src" "$app"
   hdiutil detach -quiet "$mnt"
   check_signature "$app" "$label"
+  check_modules "$app" "$label"
   check_launch "$app" "$label"
   check_gatekeeper "$app" "$label"
 done
@@ -339,4 +325,3 @@ if [ "$failures" -gt 0 ]; then
   exit 1
 fi
 echo "All macOS signing checks passed ($dmg_count dmg, $zip_count zip)."
-[ -z "$not_launched" ] || echo "Not started here:$not_launched"

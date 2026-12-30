@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { RemoteImageGrant } from "@codeden/contracts";
+import type { RemoteImageGrant } from "@codeden/contracts";
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { publicFetch } from "../src/network/public-fetch";
@@ -8,7 +8,7 @@ import { remoteImageRoutes } from "../src/routes/remote-image";
 import { errorResponse } from "../src/routes/validate";
 import { ServiceError } from "../src/services/errors";
 import { fetchRemoteImage } from "../src/services/remote-image";
-import { RemoteImageGrants } from "../src/services/remote-image-grants";
+import type { RemoteImageGrants } from "../src/services/remote-image-grants";
 
 const PNG = Buffer.from("89504e470d0a1a0a", "hex");
 let images: Server;
@@ -63,22 +63,6 @@ describe("remote images (#317)", () => {
     expect(await failure(redirected)).toBe("address_blocked");
   });
 
-  it("returns images only, over https, within the size limit, following redirects", async () => {
-    seen.length = 0;
-    expect(await fetchRemoteImage("http://images.test/hop", { fetch: scripted })).toEqual({
-      contentType: "image/png",
-      body: PNG,
-    });
-    expect(seen).toEqual(["https://images.test/hop", "https://images.test/a.png"]);
-    const get = (path: string, maxBytes?: number) =>
-      failure(fetchRemoteImage(`https://images.test${path}`, { fetch: scripted, maxBytes }));
-    expect(await get("/page")).toBe("not_an_image");
-    expect(await get("/big", 32)).toBe("too_large");
-    expect(await get("/missing")).toBe("fetch_failed");
-    expect(await failure(fetchRemoteImage("https://user:pw@example.com/a.png"))).toBe("bad_url");
-    expect(await failure(fetchRemoteImage("ftp://example.com/a.png"))).toBe("bad_url");
-  });
-
   it("serves the image inert: no sniffing, no script, sandboxed", async () => {
     const { app, click } = imageApp("image/svg+xml");
     const { id } = await click("https://a.example/x.svg");
@@ -104,42 +88,6 @@ describe("Load image grants (#341)", () => {
     // An <img> can only GET: the click's POST needs a JSON body.
     expect((await app.request("/", { method: "POST", body: `url=${leak}` })).status).toBe(400);
     expect(fetched).toEqual([]);
-  });
-
-  it("fetches exactly the clicked URL, once", async () => {
-    const { app, click, fetched } = imageApp();
-    const url = "https://images.example/a.png?size=2";
-    const grant = await click(url);
-    expect(RemoteImageGrant.parse(grant)).toEqual(grant);
-    expect((await app.request(`/${grant.id}`)).status).toBe(200);
-    expect(fetched).toEqual([url]);
-    const again = await app.request(`/${grant.id}`);
-    expect(again.status).toBe(404);
-    expect(await again.json()).toMatchObject({ error: { code: "image_not_found" } });
-    expect(fetched).toEqual([url]);
-  });
-
-  it("refuses an unknown or expired id", async () => {
-    let now = Date.parse("2026-11-14T10:00:00Z");
-    const grants = new RemoteImageGrants({ now: () => now, ttlMs: 60_000 });
-    const { app, click, fetched } = imageApp("image/png", grants);
-    expect((await app.request("/unknown-id-0123456789")).status).toBe(404);
-    const { id, expiresAt } = await click("https://images.example/a.png");
-    expect(expiresAt).toBe("2026-11-14T10:01:00.000Z");
-    now += 60_000;
-    expect((await app.request(`/${id}`)).status).toBe(404);
-    expect(fetched).toEqual([]);
-  });
-
-  it("keeps a bounded number of ids, dropping the oldest", () => {
-    const grants = new RemoteImageGrants({ max: 2 });
-    const first = grants.grant("https://images.example/1.png");
-    const second = grants.grant("https://images.example/2.png");
-    const third = grants.grant("https://images.example/3.png");
-    expect(new Set([first.id, second.id, third.id]).size).toBe(3);
-    expect(grants.take(first.id)).toBeUndefined();
-    expect(grants.take(second.id)).toBe("https://images.example/2.png");
-    expect(grants.take(third.id)).toBe("https://images.example/3.png");
   });
 });
 

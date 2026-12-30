@@ -3,8 +3,8 @@ import { ArrowUpRight } from "lucide-react";
 import { platform } from "@/lib/platform";
 import { openApp } from "./app-window";
 
-/** The newest thing the tutorial made on GitHub, by its name there. */
-function onGithub(t: Tutorial): { label: string; url: string } | null {
+/** The newest issue or pull request, on GitHub or in CodeDen itself, else the repository. */
+function newest(t: Tutorial): { label: string; url: string } | null {
   for (const m of t.moments.toReversed())
     switch (m.kind) {
       case "repository_created":
@@ -34,7 +34,7 @@ export function Shelf({
   tutorial: Tutorial;
   onTrouble: (text: string) => void;
 }) {
-  const page = onGithub(tutorial);
+  const page = newest(tutorial);
   if (tutorial.status !== "active" || (!tutorial.appUrl && !page)) return null;
   return (
     <nav

@@ -206,16 +206,20 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * uMirror * place;
 }`;
 
-/** Painted words, a little worn, that come up out of the dark: `vInk` 0..1, as a dither and a faint shine. */
+/**
+ * Painted words, a little worn, that come up out of the dark. By a third of `vInk` they are there,
+ * faint; from there on they only get paler, and shine a little.
+ */
 export const SIGN_FRAGMENT = `${COMMON}${MATERIALS}${OUTPUT}
 in vec2 vUv;
 in vec3 vPlace;
 flat in float vInk;
 uniform sampler2D uWords;
 void main() {
-  if (dither(gl_FragCoord.xy) >= vInk) discard;
+  if (dither(gl_FragCoord.xy) >= vInk * 3.) discard;
   float worn = texture(uNoise, vPlace.xy * .09).g * .5 + texture(uNoise, vPlace.xy * .4).r * .5;
   float paint = vPlace.z < -180. ? 1. : smoothstep(.08, .14, worn);
   if (texture(uWords, vUv).r * paint < .5) discard;
-  write(Surface(.62 * (.7 + .5 * worn), .7, vec3(0., 0., 1.), ${FLAG.sign}., 0., 0.), min(.99, vInk));
+  float pale = mix(.24, .62, smoothstep(.33, 1., vInk));
+  write(Surface(pale * (.7 + .5 * worn), .7, vec3(0., 0., 1.), ${FLAG.sign}., 0., 0.), min(.99, vInk));
 }`;

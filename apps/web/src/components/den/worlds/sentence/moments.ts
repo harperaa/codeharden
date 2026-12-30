@@ -21,7 +21,7 @@ export class Moments {
   news: DenWork[] = [];
   isFresh = false;
   found: { count: number; projectName: string } | null = null;
-  /** What the orchestrator said about the stop, kept under it. */
+  /** What was said about the stop, kept under it. */
   lastWord: string | null = null;
   private stopping = false;
   private parting = false;
@@ -41,7 +41,8 @@ export class Moments {
   ship(work: DenWork): void {
     const { director } = this;
     const { stage } = director;
-    const isFree = !director.draft && !director.isPast && !director.composer.asking;
+    const isFree =
+      !director.draft && !director.isPast && !director.composer.asking && !director.talk.den;
     if (work.source === "you" && isFree) {
       this.shipYours(work);
       return;
@@ -70,7 +71,6 @@ export class Moments {
   private shipYours(work: DenWork): void {
     const { director } = this;
     this.clearNews();
-    if (director.talk.den) director.talk.clear();
     director.opened = null;
     this.shippedTitle = work.title;
     const main = shippedPage(work, director.composer.askedFor(work));
@@ -102,6 +102,7 @@ export class Moments {
   fail(work: DenWork): void {
     const { director } = this;
     const { stage } = director;
+    const { asking } = director.composer;
     this.clearNews();
     if (
       !work.need ||
@@ -109,7 +110,7 @@ export class Moments {
       director.isPast ||
       director.talk.isOn ||
       this.page ||
-      director.composer.asking?.workId !== work.id
+      (asking && asking.workId !== work.id)
     ) {
       director.turn(true);
       return;
@@ -154,13 +155,16 @@ export class Moments {
   /** A stop: the weight drains out of every word at once, into the full stop. One thin word is left. */
   halt(): void {
     const { director } = this;
-    // The word about the stop can come just before the stop itself.
-    const word = director.talk.den;
+    const { den } = director.talk;
     this.clear();
     this.stoppedAt = performance.now();
-    if (word && !word.streaming && !readReply(word).body && director.engine.now() - word.at < 6000)
-      this.lastWord = word.text;
-    director.talk.clear();
+    // The word about the stop can come just before the stop itself. A reply is about something
+    // else, and is still there once everything stands still.
+    if (den?.markdown === undefined) {
+      const isWord = den && !den.streaming && !readReply(den).body;
+      if (isWord && director.engine.now() - den.at < 6000) this.lastWord = den.text;
+      director.talk.clear();
+    }
     director.opened = null;
     if (director.draft || director.isPast) {
       director.turn(true);
@@ -220,7 +224,7 @@ export class Moments {
     const { shippedTitle } = this;
     this.shippedTitle = null;
     if (this.director.engine.state.stopped) {
-      if (readReply(message).body === null) {
+      if (message.markdown === undefined && readReply(message).body === null) {
         this.lastWord = message.text;
         this.director.turn(true);
         return true;

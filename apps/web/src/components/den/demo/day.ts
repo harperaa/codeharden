@@ -1,6 +1,8 @@
 import type { PipelineStep } from "@codeden/contracts";
+import { readReply } from "../live/plain";
 import { createEmitter } from "../model/emitter";
 import {
+  type DenDoing,
   type DenMessage,
   type DenNeed,
   type DenState,
@@ -12,6 +14,9 @@ import { CLOCK, HELLO, OPENING, PROJECTS, type ScriptLine } from "./story";
 
 /** Characters of the orchestrator's words that arrive per second. */
 const TYPING_SPEED = 62;
+const CHAT = { who: "chat", detail: null, since: null } as const;
+const THINKING: DenDoing = { ...CHAT, act: "think", label: "Thinking" };
+const WRITING: DenDoing = { ...CHAT, act: "write", label: "Writing" };
 
 /**
  * The example's day so far: its clock, work, conversation and what is due. `happenings.ts` and
@@ -42,7 +47,12 @@ export class Day {
   private nextLine = 0;
   private queue: { at: number; run: () => void }[] = [];
   /** Messages still being written, with their whole text. */
-  private writing: { message: DenMessage; text: string; arrived: number }[] = [];
+  private writing: {
+    message: DenMessage;
+    text: string;
+    arrived: number;
+    isMarkdown?: boolean;
+  }[] = [];
   /** Replies on their way: the orchestrator is thinking. */
   private thinking = 0;
   private ids = 0;
@@ -85,6 +95,7 @@ export class Day {
         killSwitch: false,
         stoppedInDen: false,
         drained: false,
+        mergedToday: 0,
         stillRunning: [],
         pausedReason: null,
         scout: null,
@@ -94,7 +105,9 @@ export class Day {
       messages: this.hello === null ? [] : [this.message("den", this.hello)],
       stopped: false,
       draining: false,
+      partner: "the orchestrator",
       speaking: false,
+      doing: null,
       earlier: false,
       offline: false,
     } satisfies Partial<DenState>);
@@ -170,12 +183,25 @@ export class Day {
     return message;
   }
 
+  /** The same, written in Markdown as the real one writes, and read the same way. */
+  sayMarkdown(markdown: string): void {
+    const message = { ...this.message("den", ""), streaming: true };
+    this.writing.push({ message, text: markdown, arrived: 0, isMarkdown: true });
+    this.add(message);
+  }
+
   replySoon(seconds: number, reply: () => string): void {
     this.thinking++;
     this.soon(seconds, () => {
       this.thinking--;
       this.say(reply());
     });
+  }
+
+  /** The same two objects every time, so a change of what is done is a change of the object. */
+  get doing(): DenDoing | null {
+    if (this.writing.length > 0) return WRITING;
+    return this.thinking > 0 ? THINKING : null;
   }
 
   get speaking(): boolean {
@@ -189,7 +215,17 @@ export class Day {
     const { message, text } = line;
     line.arrived = Math.min(text.length, line.arrived + seconds * TYPING_SPEED);
     const whole = line.arrived >= text.length;
-    const upTo = whole ? text.length : text.lastIndexOf(" ", Math.floor(line.arrived));
+    if (line.isMarkdown) {
+      const written = text.slice(0, line.arrived);
+      const before = message.text;
+      Object.assign(message, readReply(written, !whole), { markdown: written });
+      this.emitter.emit("delta", { message, delta: message.text.slice(before.length) });
+    }
+    const upTo = line.isMarkdown
+      ? 0
+      : whole
+        ? text.length
+        : text.lastIndexOf(" ", Math.floor(line.arrived));
     if (upTo > message.text.length) {
       const delta = text.slice(message.text.length, upTo);
       message.text = text.slice(0, upTo);
@@ -211,7 +247,10 @@ export class Day {
 
   /** Everything that was being written is there at once. */
   finishWriting(): void {
-    for (const w of this.writing) Object.assign(w.message, { text: w.text, streaming: false });
+    for (const { message, text, isMarkdown } of this.writing)
+      Object.assign(message, isMarkdown ? { ...readReply(text), markdown: text } : { text }, {
+        streaming: false,
+      });
     this.writing = [];
   }
 

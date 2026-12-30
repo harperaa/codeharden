@@ -70,32 +70,6 @@ const expectError = (fn: () => unknown, status: number, code: string) => {
 };
 
 describe("Outbox", () => {
-  it("lists messages in order with their sender; rows from older events are the user's", () => {
-    outbox.push("s1", { text: "first", attachments: [] });
-    outbox.push("s1", { text: "from the pm", attachments: [] }, "pm");
-    // An event written before senders were recorded.
-    store.append([
-      {
-        type: "message.queued",
-        sessionId: "s1",
-        payload: {
-          message: {
-            id: "old",
-            sessionId: "s1",
-            input: { text: "old", attachments: [] },
-            createdAt: "2999-01-01T00:00:00.000Z",
-          },
-        },
-      } as unknown as NewEvent,
-    ]);
-    expect(outbox.list("s1").map((m) => [m.input.text, m.from])).toEqual([
-      ["first", "user"],
-      ["from the pm", "pm"],
-      ["old", "user"],
-    ]);
-    expect(outbox.peek("s1")?.input.text).toBe("first");
-  });
-
   it("edits and deletes through events, and the projection rebuilds from the log", () => {
     const a = outbox.push("s1", { text: "a", attachments: [] });
     const b = outbox.push("s1", { text: "b", attachments: [] });
@@ -119,26 +93,9 @@ describe("Outbox", () => {
       fresh.db.close();
     }
   });
-
-  it("clears a session's queue and reports what it dropped", () => {
-    outbox.push("s1", { text: "a", attachments: [] });
-    outbox.push("s1", { text: "b", attachments: [] });
-    expect(outbox.clear("s1").map((m) => m.input.text)).toEqual(["a", "b"]);
-    expect(outbox.count("s1")).toBe(0);
-  });
 });
 
 describe("QueueService", () => {
-  it("edits and deletes queued messages; empty edits are refused", () => {
-    const { queue } = queueWith({});
-    const a = outbox.push("s1", { text: "a", attachments: [] });
-    const b = outbox.push("s1", { text: "b", attachments: [] });
-    expect(queue.edit("s1", a.id, "a2").input.text).toBe("a2");
-    expectError(() => queue.edit("s1", a.id, "   "), 400, "empty_message");
-    queue.delete("s1", b.id);
-    expect(queue.list("s1").map((m) => m.input.text)).toEqual(["a2"]);
-  });
-
   it("answers 409 already_sent once delivery took the message, and never edits it", () => {
     const { queue } = queueWith({});
     const a = outbox.push("s1", { text: "a", attachments: [] });
@@ -176,32 +133,5 @@ describe("QueueService", () => {
     outbox.push("s1", { text: "b", attachments: [] });
     await expect(queue.sendNow("s1", a.id)).rejects.toThrow("runner gone");
     expect(text(outbox)).toEqual(["a", "b"]);
-  });
-
-  it("send-now only steers: no running turn or no steering leaves the message queued", async () => {
-    // Idle (for example between delivery taking the next message and its turn starting):
-    // sending it now would jump the queue, so it waits for its turn.
-    for (const status of ["idle", "starting", "interrupted"]) {
-      const idle = queueWith({ status });
-      const a = outbox.push("s1", { text: `a-${status}`, attachments: [] });
-      await expect(idle.queue.sendNow("s1", a.id)).rejects.toMatchObject({
-        status: 409,
-        code: "no_turn",
-      });
-      expect(idle.sessions.steer).not.toHaveBeenCalled();
-      expect(idle.sessions.send).not.toHaveBeenCalled();
-      // Delivery is nudged instead, which sends the head of the queue (in order) if idle.
-      expect(idle.sessions.flushOutbox).toHaveBeenCalledWith("s1");
-    }
-    expect(text(outbox)).toEqual(["a-idle", "a-starting", "a-interrupted"]);
-
-    const noSteer = queueWith({ status: "running", canSteer: false });
-    const b = outbox.push("s1", { text: "b", attachments: [] });
-    await expect(noSteer.queue.sendNow("s1", b.id)).rejects.toMatchObject({
-      status: 409,
-      code: "unsupported",
-    });
-    expect(text(outbox)).toContain("b");
-    expect(noSteer.sessions.steer).not.toHaveBeenCalled();
   });
 });

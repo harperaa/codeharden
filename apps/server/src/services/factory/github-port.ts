@@ -109,9 +109,15 @@ export type Commenter = IssueAuthor;
  * scripted GitHub. `GithubFactoryPort` implements it over `GithubService`.
  */
 export interface FactoryGithub {
-  isGithubProject(projectId: string): boolean;
-  /** The login of the account CodeDen uses on GitHub (always trusted); null when unknown. */
-  viewerLogin(): Promise<string | null>;
+  /** Whether the project has what a factory works through: a GitHub repository, or git alone. */
+  canRun(projectId: string): boolean;
+  /** What on this computer keeps a factory from running on the project; null when nothing does. */
+  blockedBy?(projectId: string): string | null;
+  /**
+   * The login of the account CodeDen uses on GitHub (always trusted); null when unknown. In a
+   * project whose work is kept here, the person (`LOCAL_WORK_AUTHOR`).
+   */
+  viewerLogin(projectId?: string): Promise<string | null>;
   /** An issue's author and their association with the repository (one API call). */
   issueAuthor(projectId: string, number: number): Promise<IssueAuthor>;
   /**
@@ -199,6 +205,11 @@ export interface FactoryGithub {
    * of its open PR) and open or update that PR. Null when the file already matches.
    */
   shareVision(projectId: string, path: string, contents: string): Promise<GitHubPrRef | null>;
+  /**
+   * What the PR's failed checks printed at the end, for its agent; null when nobody has it. On
+   * GitHub the agent reads the logs there.
+   */
+  failureOutput?(projectId: string, number: number): Promise<string | null>;
 }
 
 /** Branch the vision editor commits to. */
@@ -258,7 +269,7 @@ export class GithubFactoryPort implements FactoryGithub {
     return commentOps.commenters(this.github, projectId, number, opts.pr);
   }
 
-  isGithubProject(projectId: string): boolean {
+  canRun(projectId: string): boolean {
     try {
       this.github.githubRepo(projectId);
       return true;

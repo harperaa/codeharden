@@ -1,10 +1,11 @@
+import { onPageHidden, pageHidden } from "@/lib/page-hidden";
 import type { DenEngine } from "../../model/engine";
 import { linkTarget } from "../../model/links";
 import { Composer } from "./compose";
 import { textOf } from "./grammar/tokens";
 import type { Opened } from "./grammar/view";
 import { Moments } from "./moments";
-import { openNeeds } from "./needs";
+import { isLoading, openNeeds } from "./needs";
 import type { Stage } from "./stage";
 import { Talk } from "./talk";
 import type { SetOptions } from "./type/press";
@@ -46,7 +47,7 @@ export class Director {
   opened: Opened | null = null;
   /** Questions a person has put aside for now; they stay in the sentence. */
   readonly aside = new Set<string>();
-  /** Questions that were put off, and that a person has asked to see again. */
+  /** Questions that a person has asked to see now, although the conversation doesn't ask them. */
   readonly recalled = new Set<string>();
   /** The question that waited, but wasn't on the page, when the draft was begun: it isn't for that. */
   passed: string | null = null;
@@ -69,6 +70,10 @@ export class Director {
   get isStill(): boolean {
     return this.options.isStill();
   }
+  /** Nobody can read what was said: the page is hidden, or a draft is on it. */
+  get isCovered(): boolean {
+    return pageHidden() || this.draft !== null;
+  }
 
   /** The first sentence, said a little slower than the ones after it. */
   start(isAnotherWorld = false): void {
@@ -77,6 +82,8 @@ export class Director {
     this.wasOffline = this.engine.state.offline;
     this.how = { pace: 70, crest: 1, start: 160 };
     this.openWithNews(isAnotherWorld);
+    // In another world they have just been looking at it.
+    if (!this.talk.isOn && (!isAnotherWorld || this.engine.state.speaking)) this.talk.restore();
     this.turn(true);
   }
   /**
@@ -162,8 +169,9 @@ export class Director {
       this.isPast = false;
       this.opened = null;
       this.moments.end();
-      if (this.talk.den) this.talk.clear();
     }
+    // Given up, it uncovers what was said before it.
+    if (hadDraft && !this.draft) this.talk.goOn();
     if (this.draft || hadDraft) this.turn(true);
   }
   open(opened: Opened | null): void {
@@ -190,7 +198,7 @@ export class Director {
     const { asking } = this.composer;
     if (this.opened) this.open(null);
     else if (this.isPast) this.showPast(false);
-    else if (this.talk.isOn) this.talk.end();
+    else if (this.talk.isOn) this.talk.leave();
     else if (asking) {
       this.aside.add(asking.id);
       this.turn(true);
@@ -205,8 +213,12 @@ export class Director {
   /** Takes up the questions that were put aside. */
   takeUp(): void {
     this.aside.clear();
-    for (const need of openNeeds(this.engine.state)) this.recalled.add(need.id);
     this.talk.clear();
+    const next = openNeeds(this.engine.state).find((need) => !isLoading(need));
+    if (next && !this.composer.asking) {
+      this.recalled.add(next.id);
+      this.engine.recall(next.id);
+    }
     this.turn(true);
   }
 
@@ -266,19 +278,25 @@ export class Director {
         if (hasTurned) turnNow();
         else if (!this.isAfter("turn")) this.after("turn", 1000, turn);
       }),
+      // What came while nobody saw the page has its time from now on.
+      onPageHidden(() => {
+        if (!pageHidden()) talk.goOn();
+      }),
     );
   }
   private reset(): void {
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
-    this.talk.clear();
     this.moments.clear();
-    this.recalled.clear();
-    this.aside.clear();
+    // What was put aside stays there for as long as it waits.
+    const open = new Set(openNeeds(this.engine.state).map(({ id }) => id));
+    for (const ids of [this.recalled, this.aside])
+      for (const id of ids) if (!open.has(id)) ids.delete(id);
     this.opened = null;
     this.how = null;
     this.freeAt = 0;
     this.forgetPage();
+    this.talk.restore();
     this.turn(true);
   }
 }

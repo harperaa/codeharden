@@ -3,6 +3,7 @@ import {
   EventEnvelope as EventEnvelopeSchema,
   GITHUB_EVENT_TYPES,
   isAgentEnvelope,
+  LOCAL_WORK_EVENT_PAYLOADS,
   type Snapshot,
 } from "@codeden/contracts";
 import type { QueryClient } from "@tanstack/react-query";
@@ -17,7 +18,10 @@ import { applyDomainEvent } from "./snapshot-reducer";
 import { updatesKey } from "./updates";
 
 type EnvelopeListener = (env: EventEnvelope) => void;
-const GITHUB_EVENTS = new Set<string>(GITHUB_EVENT_TYPES);
+const GITHUB_EVENTS = new Set<string>([
+  ...GITHUB_EVENT_TYPES,
+  ...Object.keys(LOCAL_WORK_EVENT_PAYLOADS),
+]);
 const listeners = new Set<EnvelopeListener>();
 
 type BrowserListener = (sessionId: string, acting: boolean) => void;

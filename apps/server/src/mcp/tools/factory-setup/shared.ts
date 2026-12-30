@@ -1,4 +1,5 @@
 import type { AppServices } from "../../../services/container";
+import { isSettingUp } from "../../../services/den/setting-up";
 import { type ToolAvailabilityContext, ToolError } from "../../define";
 import { userAskedThisTurn } from "../pm/issue-trust";
 import { projectFor } from "../shared/helpers";
@@ -43,7 +44,11 @@ export function assertUserAsked(ctx: SetupCaller, step: string): void {
 export function beforeGithub(services: AppServices, caller?: ToolAvailabilityContext): boolean {
   if (!caller?.projectId) return true;
   try {
-    return services.projects.get(caller.projectId).kind === "local";
+    // A push that was cut off is finished with the same tool, by whoever sets the project up.
+    return (
+      services.projects.get(caller.projectId).kind === "local" ||
+      isSettingUp(services, caller.projectId)
+    );
   } catch {
     return false;
   }

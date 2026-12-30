@@ -155,7 +155,7 @@ const PLAIN_DOING: Record<string, string> = {
 /** What is being done to it, from its agent's real tool call: "running the tests for". */
 export function doingTo(work: Pick<DenWork, "doing" | "step" | "type">): string {
   const doing = lowered(tidy(work.doing ?? ""));
-  if (!/^[a-z]+ing\b/.test(doing) || doing.length > 60)
+  if (!/^[a-z]+ing\b/.test(doing) || doing === "thinking" || doing.length > 60)
     return work.type === "docs" && work.step === "implement"
       ? "writing"
       : (PLAIN_DOING[work.step] ?? "working on");

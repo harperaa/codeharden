@@ -42,6 +42,7 @@
     transition: opacity 0.5s;
   }
   .turn.here,
+  .log.browsing .turn,
   .log:hover .turn,
   .log:focus-within .turn {
     opacity: 1;
@@ -59,6 +60,30 @@
     text-align: center;
   }
 
+  /* Over the end of the conversation, which has faded out there. */
+  .newer {
+    position: absolute;
+    left: var(--plate-pole-x);
+    top: calc(var(--plate-pole-y) + var(--plate-hub) - 20px);
+    min-height: 40px;
+    padding: 0 18px;
+    border-radius: 20px;
+    background: color-mix(in oklab, var(--plate-ground) 90%, transparent);
+    box-shadow: inset 0 0 0 1px var(--plate-line);
+    font-weight: 480;
+    font-size: 14px;
+    cursor: pointer;
+    transform: translate(-50%, -50%);
+    animation: exposure-newer 0.5s backwards;
+
+    &:hover {
+      box-shadow: inset 0 0 0 1px var(--plate-ink-soft);
+    }
+    &[hidden] {
+      display: none;
+    }
+  }
+
   .den {
     max-width: calc(440px * var(--plate-scale));
     font-weight: 370;
@@ -69,6 +94,10 @@
 
     & > * + * {
       margin-top: 0.7em;
+    }
+    /* What they ask, under what they said about it. */
+    & + .den {
+      margin-top: 0.9em;
     }
     &[data-size="smaller"] {
       font-size: calc(18px * var(--plate-scale));
@@ -96,13 +125,16 @@
       left: 0;
       color: var(--plate-ink-soft);
     }
-    pre {
+    & > pre {
       overflow-x: auto;
       font: inherit;
       white-space: pre;
     }
-    pre + pre {
+    & > pre + pre {
       margin-top: 0;
+    }
+    .den-document-place {
+      width: 100%;
     }
     .code {
       font-family: "Geist Mono Variable", ui-monospace, monospace;
@@ -138,6 +170,10 @@
     opacity: 1;
     filter: none;
   }
+  /* A bracket stays with its number. */
+  .word:has(.number) {
+    white-space: nowrap;
+  }
   .still .word {
     transition: none;
   }
@@ -169,19 +205,6 @@
     }
   }
 
-  .thinking {
-    min-height: 56px;
-    color: var(--plate-ink-soft);
-    font-size: calc(17px * var(--plate-scale));
-    /* A quick reply never shows it. */
-    animation:
-      exposure-appear 0.5s 0.9s backwards,
-      exposure-thinking 2.4s 1.4s ease-in-out infinite;
-  }
-  /* Nobody can see the page: nothing in it moves by itself. */
-  &.unseen .thinking {
-    animation-play-state: paused;
-  }
   .note {
     max-width: calc(380px * var(--plate-scale));
     color: var(--plate-ink-soft);
@@ -215,6 +238,11 @@
   }
 }
 
+@keyframes exposure-newer {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes exposure-spent {
   0% {
     opacity: 1;
@@ -224,15 +252,5 @@
   }
   100% {
     opacity: 1;
-  }
-}
-@keyframes exposure-appear {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes exposure-thinking {
-  50% {
-    opacity: 0.45;
   }
 }

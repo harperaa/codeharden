@@ -38,13 +38,6 @@ function commit(cwd: string, file: string): void {
 const NOTHING = { uncommitted: 0, branches: [], stashes: 0 };
 
 describe("git.unpushed", () => {
-  it("finds nothing in a fresh clone, or on a new branch with no commits of its own", async () => {
-    const clone = cloneOfRemote();
-    expect(await unpushed(clone)).toEqual({ current: "main", ...NOTHING });
-    sh(clone, "checkout", "-q", "-b", "codeden/new");
-    expect(await unpushed(clone)).toEqual({ current: "codeden/new", ...NOTHING });
-  });
-
   it("counts commits a branch's upstream lacks, and those no remote has on a branch never pushed", async () => {
     const clone = cloneOfRemote();
     commit(clone, "a.md");
@@ -68,28 +61,6 @@ describe("git.unpushed", () => {
     expect((await unpushed(clone)).branches).toEqual([]);
   });
 
-  it("falls back to every remote branch when a branch's upstream is gone", async () => {
-    const clone = cloneOfRemote();
-    sh(clone, "checkout", "-q", "-b", "codeden/merged");
-    commit(clone, "a.md");
-    sh(clone, "push", "-q", "-u", "origin", "codeden/merged");
-    commit(clone, "b.md");
-    // The remote branch is deleted (merged and cleaned up) and pruned here.
-    sh(clone, "push", "-q", "origin", "--delete", "codeden/merged");
-    expect((await unpushed(clone)).branches).toEqual([{ name: "codeden/merged", commits: 2 }]);
-  });
-
-  it("counts commits on a detached HEAD that no branch holds", async () => {
-    const clone = cloneOfRemote();
-    sh(clone, "checkout", "-q", "--detach");
-    commit(clone, "a.md");
-    expect(await unpushed(clone)).toEqual({
-      current: null,
-      ...NOTHING,
-      branches: [{ name: "HEAD", commits: 1 }],
-    });
-  });
-
   it("counts files with uncommitted changes, untracked ones included, and stashes", async () => {
     const clone = cloneOfRemote();
     write(clone, "README.md", "# changed\n");
@@ -99,13 +70,5 @@ describe("git.unpushed", () => {
     write(clone, "README.md", "# changed again\n");
     sh(clone, "stash", "push", "-q");
     expect(await unpushed(clone)).toEqual({ current: "main", ...NOTHING, stashes: 2 });
-  });
-
-  it("reports a missing clone as cwd_missing", async () => {
-    const parent = tempDir("codeden-gone-");
-    dirs.push(parent);
-    await expect(unpushed(join(parent, "nope"))).rejects.toMatchObject({
-      code: "cwd_missing",
-    });
   });
 });

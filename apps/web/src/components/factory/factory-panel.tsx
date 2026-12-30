@@ -6,6 +6,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Segmented } from "@/components/common/segmented";
 import { AppPreviewButton } from "@/components/factory/app-preview";
+import { NewIssueButton } from "@/components/github/local-work";
+import { MovingToGithub } from "@/components/github/moving";
 import { SectionBar } from "@/components/project/project-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -62,12 +64,17 @@ function Notices({ f }: { f: FactoryStatus }) {
 /** The rules the factory runs under, in a line, and when it last looked. */
 function Rules({ f }: { f: FactoryStatus }) {
   const trusted = [f.githubLogin, ...f.limits.trustedAuthors].filter(Boolean).map((l) => `@${l}`);
+  const isLocal = f.tracker === "local";
   const facts = [
-    ["Trusted authors", trusted.join(", ") || "the GitHub account"],
+    isLocal
+      ? ["Work kept", "on this computer"]
+      : ["Trusted authors", trusted.join(", ") || "the GitHub account"],
     ["Auto-merge", f.limits.autoMerge ? "on" : "off"],
     ["Protected areas", f.limits.protectedPaths.join(", ") || "from the vision"],
     ["Deploys", f.limits.allowDeploys ? "allowed" : "off"],
-    ["CI", f.tuning.requireCi ? "required" : "optional"],
+    isLocal
+      ? ["Checks", f.localChecks.join(", ") || "none"]
+      : ["CI", f.tuning.requireCi ? "required" : "optional"],
     [
       "Largest change",
       f.tuning.maxChangedLines !== null
@@ -159,6 +166,7 @@ export function FactoryPanel({
       <SectionBar
         actions={
           <>
+            {f.tracker === "local" && <NewIssueButton projectId={projectId} />}
             <AppPreviewButton projectId={projectId} />
             <OpenFactoryViewButton projectId={projectId} />
             {paused && !f.drain && (
@@ -197,6 +205,7 @@ export function FactoryPanel({
         <div className="@container w-full max-w-[100rem] space-y-9 px-4 pt-3 pb-10 sm:px-6">
           {view === "now" ? (
             <>
+              {f.moving && <MovingToGithub move={f.moving} />}
               <Notices f={f} />
               <FactorySummary f={f} stopped={stopped} />
               <PipelineDiagram f={f} />

@@ -16,6 +16,9 @@ import { stuckDecisionId, stuckInboxId } from "./stuck";
 /** Inbox id of "ready for you to merge". */
 export const readyInboxId = (itemId: string) => `inbox:factory-ready:${itemId}`;
 
+/** Inbox id of a merge that waits for the person's own uncommitted changes (a local project). */
+export const inTheWayInboxId = (itemId: string) => `inbox:factory-in-the-way:${itemId}`;
+
 /** Inbox id of a PR escalated to the user (a protected area). */
 export const escalatedInboxId = (itemId: string) => `inbox:factory-escalated:${itemId}`;
 
@@ -24,6 +27,7 @@ export function prInboxIds(itemId: string): string[] {
   return [
     readyInboxId(itemId),
     escalatedInboxId(itemId),
+    inTheWayInboxId(itemId),
     stuckInboxId(itemId),
     stuckDecisionId(itemId),
   ];
@@ -82,13 +86,9 @@ export function prDecidedOutside(
     pr: ref,
     stage: merged ? "merged" : "rejected",
     // A protected area stays the reason it was a person's to merge.
-    reason: merged
-      ? i.stage === "escalated"
-        ? i.reason
-        : null
-      : "The pull request was closed on GitHub",
+    reason: merged ? (i.stage === "escalated" ? i.reason : null) : "The pull request was closed",
     failureKind: null,
-    note: merged ? "Merged on GitHub" : null,
+    note: merged ? "Merged by a person" : null,
     mergedAt: merged ? (i.mergedAt ?? at) : i.mergedAt,
     finishedAt: i.finishedAt ?? at,
   }));
@@ -129,7 +129,7 @@ export async function readyForYou(
     issue: item.issue,
     pr: item.pr,
     title: `Ready to merge: ${item.title}`,
-    body: `Every factory check passed (${passed}); ${why}. Review the evidence on the pull request and merge it on GitHub.`,
+    body: `Every factory check passed (${passed}); ${why}. Review the evidence on the pull request and merge it.`,
   });
   if (item.pr) {
     await ctx.github
@@ -198,6 +198,23 @@ export interface MergeFailed {
   settling: boolean;
 }
 
+/** A local merge waits for the person's uncommitted changes: they hear it once, and it goes on. */
+function askToMakeWay(ctx: FactoryContext, project: Project, item: FactoryItem, why: string): void {
+  const id = inTheWayInboxId(item.id);
+  if (ctx.inbox.find(id)?.status === "open") return;
+  raiseInbox(ctx, {
+    id,
+    kind: "message",
+    notify: "needs_you",
+    priority: "high",
+    projectId: project.id,
+    issue: item.issue,
+    pr: item.pr,
+    title: `Your uncommitted changes hold up a merge: ${item.title}`,
+    body: why,
+  });
+}
+
 /**
  * Squash-merge a queued PR, recording how it got there (`path`). When GitHub doesn't merge it,
  * nothing changes here: what it said comes back, and the queue counts the refusals (`queue.ts`).
@@ -220,11 +237,12 @@ export async function autoMerge(
       error: errorMessage(error),
       refusal: githubRefused(error),
       settling: baseJustMoved(error),
+      inTheWay: error instanceof ServiceError && error.code === "local_checkout_dirty",
     }));
   if (!res.merged) {
     // A 200 with `merged: false` is GitHub's own answer.
-    if (!("error" in res))
-      return { failed: "GitHub did not merge it", refusal: true, settling: false };
+    if (!("error" in res)) return { failed: "It did not merge", refusal: true, settling: false };
+    if (res.inTheWay) askToMakeWay(ctx, project, current, res.error);
     return { failed: res.error, refusal: res.refusal, settling: res.settling };
   }
   const at = ctx.now().toISOString();

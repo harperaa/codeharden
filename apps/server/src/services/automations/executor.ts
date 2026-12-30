@@ -218,6 +218,7 @@ export class AutomationExecutor {
             {
               text: `Automation "${automation.name}" (${TRIGGER_TEXT[triggeredBy]}):\n\n${text}`,
               attachments: [],
+              from: "automation",
             },
             "queue",
             "automation",

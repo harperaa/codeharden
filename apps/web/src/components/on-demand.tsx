@@ -38,6 +38,12 @@ export const DenSettings = lazyComponent(() =>
   import("@/components/den/settings/den-settings").then((m) => m.DenSettings),
 );
 
+/** What the Den opens: a decision too big for the conversation, and any page of CodeDen. */
+export const DenWindow = lazyComponent(
+  () => import("@/components/den/window/den-window").then((m) => m.DenWindow),
+  null,
+);
+
 /** Who does what, beside the tutorial. */
 export const AgentDefaultsDialog = lazyComponent(() =>
   import("@/components/settings/agent-defaults").then((m) => m.AgentDefaultsDialog),

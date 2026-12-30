@@ -1,0 +1,120 @@
+/* Coming to another factory: the picture sinks into the ground, its name stands there for a moment,
+   and the new picture comes up behind it. */
+.den-arrival {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  overflow: hidden;
+  color: #14161b;
+  text-align: center;
+  pointer-events: none;
+
+  .dark & {
+    color: #f3f4f7;
+  }
+}
+.den-arrival-ground {
+  position: absolute;
+  inset: 0;
+  background: #e9ebee;
+  animation: den-arrival-ground 1.7s cubic-bezier(0.4, 0, 0.2, 1) both;
+
+  .dark & {
+    background: #07080b;
+  }
+}
+.den-arrival-name {
+  position: relative;
+  max-width: 92vw;
+  padding: 0.08em 0.06em 0.16em;
+  overflow: hidden;
+  font-weight: 600;
+  font-size: clamp(3rem, 11vw, 10.5rem);
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* A light passes over the letters once. */
+  background:
+    linear-gradient(100deg, currentColor 42%, var(--primary) 50%, currentColor 58%) 100% 0 / 320%
+    100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation:
+    den-arrival-name 1.7s cubic-bezier(0.2, 0.7, 0.2, 1) both,
+    den-arrival-light 1.15s 0.22s cubic-bezier(0.45, 0, 0.3, 1) both;
+}
+.den-arrival-line {
+  position: relative;
+  margin-top: 0.4rem;
+  font-size: clamp(0.95rem, 1.5vw, 1.25rem);
+  animation: den-arrival-line 1.7s ease both;
+}
+
+@keyframes den-arrival-ground {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  16%,
+  52% {
+    opacity: 1;
+  }
+}
+@keyframes den-arrival-name {
+  0% {
+    opacity: 0;
+    filter: blur(14px);
+    letter-spacing: 0.02em;
+    transform: scale(0.965);
+  }
+  28% {
+    opacity: 1;
+    filter: none;
+    letter-spacing: -0.045em;
+  }
+  66% {
+    opacity: 1;
+    filter: none;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(10px);
+    letter-spacing: -0.045em;
+    transform: scale(1.06);
+  }
+}
+@keyframes den-arrival-light {
+  to {
+    background-position: 0 0;
+  }
+}
+@keyframes den-arrival-line {
+  0%,
+  18%,
+  84%,
+  100% {
+    opacity: 0;
+  }
+  36%,
+  62% {
+    opacity: 0.62;
+  }
+}
+
+.den-arrival[data-motion="reduced"] {
+  .den-arrival-ground {
+    animation: den-arrival-ground 1.2s ease both;
+  }
+  .den-arrival-name,
+  .den-arrival-line {
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    animation: den-arrival-line 1.2s ease both;
+  }
+}

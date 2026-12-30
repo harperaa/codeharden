@@ -20,6 +20,7 @@ export function act(it: Instrument, work: DenWork, weight: number): void {
   const strand = it.working.get(work.id);
   if (!strand || strand.broken || strand.arriving || work.state !== "working") return;
   const rest = 1 - strand.bridge;
+  strand.playedAt = performance.now();
   strand.glow = Math.min(1.25, strand.glow * 0.5 + 0.3 + 0.7 * weight);
   strand.glowAt = strand.bridge + rest * 0.2;
   strand.pluck(strand.bridge + rest * (0.3 + 0.14 * work.seed), it.swingFor(strand, weight));
@@ -338,7 +339,7 @@ export function resume(it: Instrument): void {
   it.sound.resume([...it.working.values()].filter((s) => s.slack.target === 0));
 }
 
-/** The orchestrator's words arrive: its own string is touched, as lightly as it speaks. */
+/** Words arrive from whoever you talk to: their string is touched, as lightly as they speak. */
 export function speak(it: Instrument, letters: number): void {
   const { voice } = it;
   voice.glow = Math.min(0.5, voice.glow + 0.16);

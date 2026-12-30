@@ -1,6 +1,6 @@
 import type { BufferGeometry } from "three";
 import type { Vec3 } from "../scene/math";
-import { HALL } from "../scene/plan";
+import { CABLES, HALL } from "../scene/plan";
 import { arch, forge, gate, gauges } from "./hall-stations";
 import { lacedColumn } from "./laced-column";
 import { MATERIAL, MeshBuilder } from "./mesh-builder";
@@ -144,18 +144,7 @@ function dressing(b: MeshBuilder): void {
     b.bar([x, 16, z], [x + 0.8, 15.4, z], 0.3, 0.3);
     b.bar([x + 0.8, 15.4, z], [x + 0.6, 14.9, z], 0.26, 0.26);
   }
-  for (const [x, z, y] of [
-    [-13, -24, 13],
-    [-10.5, -47, 18],
-    [21, -40, 14],
-    [19, -74, 11],
-    [-12, -76, 15],
-    [22, -106, 13],
-    [-14, -112, 12],
-    [-9, -28, 20],
-    [23.5, -56, 17],
-    [9, -46, 21],
-  ] as const) {
+  for (const { x, y, z } of CABLES) {
     b.span([x - 0.045, y, z - 0.045], [x + 0.045, 32, z + 0.045], cable);
     b.box(x, y - 0.3, z, 0.3, 0.6, 0.3);
   }

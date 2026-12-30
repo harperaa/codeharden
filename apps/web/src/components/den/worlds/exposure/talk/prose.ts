@@ -1,5 +1,7 @@
+import { DOCUMENT } from "../../../model/documents";
+
 /**
- * The orchestrator writes Markdown. Here it speaks, so only what helps reading is kept: paragraphs,
+ * An agent writes Markdown. Here it speaks, so only what helps reading is kept: paragraphs,
  * lists, code, links and stress. The text is cut into words, because words develop one line at a
  * time while more of the message is still on its way.
  */
@@ -10,7 +12,7 @@ export interface Word {
   end: number;
   /** Which block it belongs to; a new number begins a new paragraph, item or line of code. */
   block: number;
-  kind: "text" | "item" | "code";
+  kind: "text" | "item" | "code" | "document";
   /** What stands before an item: a dot or its number. */
   marker?: string;
   /** Follows the word before it without a space. */
@@ -47,6 +49,12 @@ export function wordsOf(text: string): Word[] {
       block++;
       const end = start + line.length;
       words.push({ ...PLAIN, text: line || " ", start, end, block, kind: "code", code: true });
+      continue;
+    }
+    if (line === DOCUMENT) {
+      block++;
+      words.push({ ...PLAIN, text: "", start, end: next - 1, block, kind: "document" });
+      continues = false;
       continue;
     }
     if (!line.trim()) {
@@ -104,6 +112,7 @@ export function rawWordsOf(text: string): Word[] {
 
 /** The part of a message that will not change any more while the rest is on its way. */
 export function settledPart(text: string, isReply: boolean): string {
+  if (text.endsWith(DOCUMENT)) return text;
   const upTo = Math.max(text.lastIndexOf(" "), text.lastIndexOf("\n")) + 1;
   const settled = text.slice(0, upTo);
   if (!isReply) return settled;

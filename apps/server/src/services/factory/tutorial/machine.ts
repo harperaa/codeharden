@@ -45,7 +45,7 @@ export interface ProjectFacts {
   stopped: "in_den" | "elsewhere" | "everywhere" | null;
   /** Why the factory paused itself; `budget` when only the day's spend holds it. */
   paused: { reason: string; budget: boolean } | null;
-  /** Where it is on GitHub, once it is. */
+  /** Where it is on GitHub, if it is. */
   repository: Tutorial["connected"];
   /** Its settings, while it is a factory. */
   limits: Tutorial["limits"];
@@ -64,6 +64,8 @@ export interface AppFacts {
 }
 
 export interface ChangeFacts {
+  /** The factory's own id for it. */
+  item: string;
   stage: "waiting" | "building" | "checking" | "merged" | "stopped" | "dropped";
   /** Past the plan: the change itself is being written, or is there. */
   planned: boolean;
@@ -150,10 +152,21 @@ export function lastAsk(t: Tutorial): { text: string; id: string; at: string } |
     : null;
 }
 
+export interface FiledIssue {
+  number: number;
+  url: string;
+}
+
 /** The issue filed for it, once it exists. */
-export function filedIssue(t: Tutorial): { number: number; url: string } | null {
+export function filedIssue(t: Tutorial): FiledIssue | null {
   const filed = since(t, "asked").find((m) => m.kind === "filed");
   return filed?.kind === "filed" ? { number: filed.number, url: filed.url } : null;
+}
+
+/** What the factory took it on as, once it has. */
+export function takenOnAs(t: Tutorial): string | null {
+  const taken = since(t, "asked").find((m) => m.kind === "picked_up");
+  return taken?.kind === "picked_up" ? taken.item : null;
 }
 
 /**
@@ -284,7 +297,7 @@ function heldUp(facts: Facts): TutorialProblem | null {
   return null;
 }
 
-/** From the issue to the running app: every line is something GitHub or the loop really did. */
+/** From the issue to the running app: every line is something the loop, or GitHub, really did. */
 function change(t: Tutorial, facts: Facts, now: Date): Tutorial {
   const work = facts.change;
   const so = since(t, "asked");
@@ -294,7 +307,7 @@ function change(t: Tutorial, facts: Facts, now: Date): Tutorial {
 
   const news: NewMoment[] = [];
   const started = work.stage !== "waiting";
-  if (!told("picked_up")) news.push({ kind: "picked_up" });
+  if (!told("picked_up")) news.push({ kind: "picked_up", item: work.item });
   if (started && work.planned && !told("building")) news.push({ kind: "building" });
   if (work.reviewed && work.pr && !told("reviewing"))
     news.push({ kind: "reviewing", number: work.pr.number, url: work.pr.url });

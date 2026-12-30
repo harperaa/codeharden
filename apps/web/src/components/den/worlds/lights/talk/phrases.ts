@@ -1,4 +1,5 @@
 import type { DenState, DenWork } from "../../../model/engine";
+import { whatNow } from "../../../model/phase";
 import { list, plural, words } from "../../../model/words";
 
 const timeOf = (at: number) =>
@@ -13,29 +14,9 @@ export function askedAt(work: DenWork, state: DenState): string {
   return `You asked for this on ${day}`;
 }
 
-const DOING: Partial<Record<DenWork["step"], string>> = {
-  intake: "being sorted",
-  queued: "waiting for a free agent",
-  analyze: "being planned",
-  reproduce: "being reproduced",
-  implement: "being built",
-  review: "in review",
-  merge: "waiting for its checks",
-};
-
-/** What is happening to a piece of work, in a few words, for whoever points at it. */
-export function happening(work: DenWork): string {
-  if (work.state === "failed") return work.need ? "stopped, waiting for you" : "stopped";
-  if (work.need) return "waiting for your answer";
-  if (work.state === "halted") return "standing still";
-  const doing = work.doing ? work.doing.charAt(0).toLowerCase() + work.doing.slice(1) : null;
-  const now = doing ?? DOING[work.step] ?? "in progress";
-  return work.attempts ? `${now}, round ${words(work.attempts + 1)}` : now;
-}
-
-/** `happening`, after its number when it has one. */
+/** Which one it is, and what is happening to it. */
 export function labelLine(work: DenWork): string {
-  return work.number ? `#${work.number}, ${happening(work)}` : happening(work);
+  return work.number ? `#${work.number}. ${whatNow(work)}` : whatNow(work);
 }
 
 /**

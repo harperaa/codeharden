@@ -1,4 +1,5 @@
 import type {
+  AgentAct,
   ArchivedSessionsPage,
   ArchivedSessionsQueryInit,
   ArchiveSessionResponse,
@@ -12,6 +13,7 @@ import type {
   ConflictRecord,
   CreateProjectRequest,
   CreateProjectResponse,
+  DenNewProjectResult,
   DenResumeResult,
   DenSnapshot,
   DenStopResult,
@@ -153,11 +155,22 @@ export interface CodeDenClient {
    * Calling it again replaces the subscription. Returns an unsubscribe function.
    */
   subscribe(fromSeq: number, onMessage: (msg: UiServerMessage) => void): () => void;
-  /** Watch one session's transcript from `fromSeq` (its snapshot seq). Returns unwatch. */
+  /**
+   * Watch one session's transcript from `fromSeq` (its snapshot seq). The first message, which
+   * can be empty, brings it up to date; so does the first after a lost connection. Returns unwatch.
+   */
   watchSession(
     sessionId: string,
     fromSeq: number,
     onMessage: (msg: TranscriptWatchMessage) => void,
+  ): () => void;
+  /**
+   * Follow what the agents of these sessions do, to name it: first what each is in now, then every
+   * act, without the text as it is written. Returns unfollow.
+   */
+  watchActivity(
+    sessionIds: readonly string[],
+    onActs: (acts: readonly AgentAct[]) => void,
   ): () => void;
 
   /** Live connection state of the realtime socket. Returns an unsubscribe function. */
@@ -299,10 +312,12 @@ export interface CodeDenClient {
   readonly automations: AutomationsApi;
   /** Every factory project's work today, in one answer (`GET /api/den`, §13). */
   getDen(): Promise<DenSnapshot>;
-  /** Stops every factory project, each by its own kill switch (`POST /api/den/stop`, §13). */
-  stopDen(mode: KillSwitchMode): Promise<DenStopResult>;
-  /** Starts again what the Den's stop stopped (`POST /api/den/resume`). */
-  resumeDen(): Promise<DenResumeResult>;
+  /** A new app for the Den: its folder and the project. Its project manager sets it up from there. */
+  newDenProject(name: string): Promise<DenNewProjectResult>;
+  /** Stops every factory project, or only this one (`POST /api/den/stop`, §13). */
+  stopDen(mode: KillSwitchMode, projectId?: string): Promise<DenStopResult>;
+  /** Starts again what the Den's stop stopped, or only this one (`POST /api/den/resume`). */
+  resumeDen(projectId?: string): Promise<DenResumeResult>;
   /** Autonomy modes, the vision, the factory panel and kill switches (§10.1, experimental). */
   readonly factory: FactoryApi;
   /** The factory tutorial in the Den (§13). */

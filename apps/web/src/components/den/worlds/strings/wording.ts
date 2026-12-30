@@ -1,35 +1,14 @@
 import type { DenState, DenWork } from "../../model/engine";
+import { whatNow } from "../../model/phase";
 import { plural, words } from "../../model/words";
 
 /** The few things this world says itself. All of them only repeat what the state says. */
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
-const STEP: Partial<Record<DenWork["step"], string>> = {
-  intake: "Being sorted",
-  queued: "Waiting for a free agent",
-  analyze: "Being planned",
-  reproduce: "Being reproduced",
-  implement: "Being built",
-  review: "In review",
-  merge: "Waiting for its checks",
-};
-
 function happening(work: DenWork): string {
-  switch (work.state) {
-    case "done":
-      return work.finishedAt ? `Shipped at ${clock.format(work.finishedAt)}` : "Shipped";
-    case "needs":
-      return "Waiting on your answer";
-    case "failed":
-      return work.need ? "Stopped, and waiting on you" : "Stopped";
-    case "halted":
-      return "Standing still";
-    case "waiting":
-      return STEP[work.step] ?? "Waiting";
-    default:
-      return work.doing ?? STEP[work.step] ?? "In progress";
-  }
+  if (work.state !== "done" || !work.finishedAt) return whatNow(work);
+  return `Shipped at ${clock.format(work.finishedAt)}`;
 }
 
 /** Under a title: which one it is and what is happening to it. */

@@ -271,6 +271,7 @@ export function createVerificationEnv() {
       const raised = state.inbox.filter((i) => i.id === id).length;
       return raised > state.closedInbox.filter((i) => i.id === id).length;
     },
+    inboxRaised: (id) => state.inbox.some((i) => i.id === id),
     tellPm: async (_projectId, text, sessionId) => {
       state.pmCalls += 1;
       if (state.pmHold) await state.pmHold;

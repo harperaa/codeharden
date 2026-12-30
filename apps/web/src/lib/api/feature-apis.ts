@@ -20,11 +20,13 @@ import type {
   BrowserViewportSize,
   CreateGithubIssueRequest,
   DevServersResponse,
+  GithubCommentResponse,
   GithubConnection,
   GithubIssue,
   GithubIssueDetails,
   GithubIssuesResponse,
   GithubListQuery,
+  GithubPr,
   GithubPrDetails,
   GithubPrDiff,
   GithubPrsResponse,
@@ -54,6 +56,7 @@ import type {
   SecretsStatus,
   Session,
   SessionGithubResponse,
+  SetIssueStateRequest,
   SkillSwitchDiff,
   SkillSwitchRequest,
   SkillSwitchResponse,
@@ -63,6 +66,7 @@ import type {
   TriageIssueRequest,
   TriageIssueResult,
   TtsRequest,
+  UndoLocalChangeResponse,
   UserInputInit,
   VoiceListResponse,
   WhisperModelId,
@@ -250,6 +254,14 @@ export interface GithubApi {
     projectId: string,
     req: Pick<CreateGithubIssueRequest, "title"> & Partial<CreateGithubIssueRequest>,
   ): Promise<GithubIssue>;
+  /** Comment on an issue or pull request, as the user. */
+  comment(projectId: string, number: number, body: string): Promise<GithubCommentResponse>;
+  /** Close or reopen an issue that CodeDen keeps itself (§9, Local projects). */
+  setIssueState(projectId: string, number: number, req: SetIssueStateRequest): Promise<GithubIssue>;
+  /** Close a pull request that CodeDen keeps itself, without merging it. */
+  closePr(prId: string): Promise<GithubPr>;
+  /** Undo a merged pull request that CodeDen keeps itself, with a commit of its own. */
+  undo(prId: string): Promise<UndoLocalChangeResponse>;
   /** `prId` is `<projectId>:<number>` (`githubPrId`). */
   pr(prId: string): Promise<GithubPrDetails>;
   /** Every changed file of a PR with its patch, at the PR's current head. */

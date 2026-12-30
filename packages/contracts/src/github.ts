@@ -205,6 +205,15 @@ export const GithubPrDetails = GithubPr.extend({
   mergeState: PrMergeState.optional(),
   /** Every changed file GitHub lists (up to 3000), without patches (see `/api/prs/:id/diff`). */
   files: z.array(GithubPrFile),
+  /** Only for a pull request kept on this computer (`local-work.ts`). */
+  local: z
+    .object({
+      /** The commit that undid its merge; null unless a person undid it. */
+      undoneSha: z.string().nullable(),
+      /** The end of what its failed checks printed, by command. */
+      failures: z.array(z.object({ command: z.string(), output: z.string() })),
+    })
+    .optional(),
 });
 export type GithubPrDetails = z.infer<typeof GithubPrDetails>;
 

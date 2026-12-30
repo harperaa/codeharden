@@ -1,4 +1,5 @@
 import {
+  type AgentAct,
   CODEDEN_VERSION,
   type RawEventEnvelope,
   UI_PROTOCOL_VERSION,
@@ -11,6 +12,7 @@ import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
 import type { RunnersStatus } from "../runner/hub";
 import { type ArtifactLookup, clientEvent } from "../services/sessions/client-items";
+import { actIn, actNow } from "./acts";
 import { coalesceEvents } from "./coalesce";
 import { collectDirty, type Dirty, emptyDirty, isDirty, loadTranscript } from "./transcript";
 
@@ -35,6 +37,9 @@ interface Client {
   agentEvents: boolean;
   pending: RawEventEnvelope[];
   watches: Map<string, Watch>;
+  /** The sessions whose agents' acts it follows, and those it hasn't been sent yet, by item. */
+  followed: ReadonlySet<string>;
+  acts: Map<string, AgentAct>;
   timer: NodeJS.Timeout | undefined;
 }
 
@@ -56,6 +61,7 @@ const noArtifacts: ArtifactLookup = { artifactForPath: () => undefined };
  * UI realtime hub (§6). Global stream: snapshot seq -> `subscribe { fromSeq }` -> catch-up ->
  * live `events`, batched every ~40ms with text deltas merged. Transcripts: `watch_session`
  * sends the latest state of changed threads, turns and items, then live `transcript` updates.
+ * Labels: `watch_activity` sends what the agents of a set of sessions do, without its text.
  * Catch-up runs synchronously and appends are synchronous, so nothing slips in between.
  */
 export class WsHub {
@@ -87,6 +93,8 @@ export class WsHub {
           agentEvents: true,
           pending: [],
           watches: new Map(),
+          followed: new Set(),
+          acts: new Map(),
           timer: undefined,
         };
         this.clients.add(client);
@@ -124,6 +132,9 @@ export class WsHub {
             break;
           case "unwatch_session":
             client.watches.delete(msg.sessionId);
+            break;
+          case "watch_activity":
+            this.follow(client, msg.sessionIds);
             break;
         }
       },
@@ -212,6 +223,16 @@ export class WsHub {
     this.sendTranscript(client, sessionId, watch);
   }
 
+  private follow(client: Client, sessionIds: readonly string[]): void {
+    this.sendActs(client);
+    client.followed = new Set(sessionIds);
+    for (const id of client.followed) {
+      const act = actNow(this.db, id, Date.now());
+      if (act) client.acts.set(id, act);
+    }
+    this.sendActs(client);
+  }
+
   private visible(client: Client, e: RawEventEnvelope): boolean {
     if (!client.agentEvents && e.type.startsWith("agent.")) return false;
     const filter = client.sessionIds;
@@ -240,6 +261,13 @@ export class WsHub {
         collectDirty(watch.dirty, events, sessionId, watch.threadIds);
         if (isDirty(watch.dirty)) schedule = true;
       }
+      if (client.followed.size > 0) {
+        for (const e of events) {
+          const act = actIn(e, client.followed);
+          if (act) client.acts.set(`${act.sessionId}:${act.item.id}`, act);
+        }
+        if (client.acts.size > 0) schedule = true;
+      }
       if (schedule && !client.timer) {
         client.timer = setTimeout(() => this.flush(client), this.flushMs);
       }
@@ -257,6 +285,13 @@ export class WsHub {
     for (const [sessionId, watch] of client.watches) {
       if (isDirty(watch.dirty)) this.sendTranscript(client, sessionId, watch);
     }
+    this.sendActs(client);
+  }
+
+  private sendActs(client: Client): void {
+    if (client.acts.size === 0) return;
+    send(client.ws, { type: "activity", acts: [...client.acts.values()] });
+    client.acts.clear();
   }
 
   private sendTranscript(client: Client, sessionId: string, watch: Watch): void {

@@ -50,9 +50,19 @@ const GROUPS: (Omit<Group, "works"> & { holds: (work: DenWork) => boolean })[] =
   { id: "merge", doing: "merging", done: "merged", noun: "change", holds: () => true },
 ];
 
+/**
+ * Whether the sentence is about what you asked for. While it only waits and agents are at work on
+ * something else, that comes first: a busy factory never reads as one that stands still.
+ */
+export const isAboutYours = ({ mine, working }: Survey): boolean =>
+  mine !== null && (mine.state === "working" || working.length === 0);
+
 /** The state of the factory, counted once for one sentence. */
 export interface Survey {
-  /** What you asked for last, still on its way: it gets a clause of its own. */
+  /**
+   * What you asked for, still on its way: it gets a clause of its own. The last of those that an
+   * agent is on, and otherwise the last of all.
+   */
   mine: DenWork | null;
   /** Everything an agent is on, without `mine`. */
   working: DenWork[];
@@ -80,7 +90,8 @@ export const waitsForYou = (work: DenWork) =>
 export function survey(state: DenState): Survey {
   const live = state.works.filter(isLive);
   const moving = live.filter((work) => !waitsForYou(work));
-  const mine = moving.findLast((work) => work.source === "you" && work.state !== "halted") ?? null;
+  const yours = moving.filter((work) => work.source === "you" && work.state !== "halted");
+  const mine = yours.findLast((work) => work.state === "working") ?? yours.at(-1) ?? null;
   const rest = moving.filter((work) => work !== mine);
   const working = rest.filter((work) => work.state === "working");
   const grouped = new Set<DenWork>();

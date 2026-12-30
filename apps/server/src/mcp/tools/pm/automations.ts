@@ -2,7 +2,7 @@ import { ConflictDecision, TriageReport } from "@codeden/contracts";
 import { z } from "zod";
 import { defineTool } from "../../define";
 import { inGithubProject } from "../github/available";
-import { githubProject } from "../shared/helpers";
+import { trackedProject } from "../shared/helpers";
 
 /** `list_automations` (§8.3): this project's automations with their state. */
 export const listAutomations = defineTool({
@@ -63,5 +63,5 @@ export const reportTriage = defineTool({
   isAvailable: inGithubProject,
   input: TriageReport,
   handler: async (report, { services, projectId }) =>
-    services.automations.triage.report(githubProject(services, projectId), report),
+    services.automations.triage.report(trackedProject(services, projectId), report),
 });

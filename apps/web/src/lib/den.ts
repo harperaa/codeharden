@@ -28,15 +28,21 @@ const SETTLE_MS = 150;
 /** And under a steady stream there is one read in this long. */
 const EVERY_MS = 1_000;
 /** No answer after this long counts as none, so an old picture never passes for a current one. */
-const NO_ANSWER_MS = 15_000;
+const NO_ANSWER_MS = 10_000;
 /** While it can't be read it is tried again this often. */
 const RETRY_MS = 5_000;
+
+class NoAnswerError extends Error {
+  constructor() {
+    super("CodeDen didn't answer in time.");
+  }
+}
 
 /** The same promise, or a refusal once it has taken too long. */
 function inTime<T>(answer: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("CodeDen didn't answer in time.")), NO_ANSWER_MS);
+    timer = setTimeout(() => reject(new NoAnswerError()), NO_ANSWER_MS);
   });
   return Promise.race([answer, late]).finally(() => clearTimeout(timer));
 }
@@ -56,6 +62,12 @@ export function useDen() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let last = 0;
     const read = () => {
+      // One that is under way may be from before the event, so it is read again after that one.
+      // Never instead of it: under a steady stream a slow server's answers would all be thrown away.
+      if (queryClient.isFetching({ queryKey: denKey, exact: true }) > 0) {
+        timer = setTimeout(read, SETTLE_MS);
+        return;
+      }
       timer = undefined;
       last = Date.now();
       void queryClient.invalidateQueries({ queryKey: denKey });
@@ -79,6 +91,9 @@ export function useDen() {
     queryKey: denKey,
     queryFn: () => inTime(client.getDen()),
     gcTime: 0,
+    // Once more after a hiccup, and then it is said that the picture may be old. A server that let
+    // it wait this long already isn't given the same again.
+    retry: (failures, error) => failures < 1 && !(error instanceof NoAnswerError),
     refetchInterval: ({ state }) =>
       !hidden && (state.status === "error" ? RETRY_MS : BUSY_REFRESH_MS),
   });

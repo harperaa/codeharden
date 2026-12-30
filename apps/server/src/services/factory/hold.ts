@@ -40,13 +40,19 @@ export function itemHeld(ctx: FactoryContext, item: FactoryItem): boolean {
   return issueHeld(ctx.github.issue(item.projectId, item.issue.number));
 }
 
-/** The loop without the records of issues no longer held (label removed, issue closed). */
+/**
+ * The loop without the records of issues no longer held (label removed, issue closed). One that
+ * isn't known yet, as right after a move to GitHub, keeps its record until it is.
+ */
 export function settleHolds(
   ctx: FactoryContext,
   projectId: string,
   loop: FactoryLoop,
 ): FactoryLoop {
-  const holds = loop.holds.filter((h) => issueHeld(ctx.github.issue(projectId, h.issueNumber)));
+  const holds = loop.holds.filter((h) => {
+    const issue = ctx.github.issue(projectId, h.issueNumber);
+    return !issue || issueHeld(issue);
+  });
   return holds.length === loop.holds.length ? loop : { ...loop, holds };
 }
 
@@ -211,20 +217,14 @@ export async function releaseIssue(
   };
 }
 
-/** The issue as last synced; 404 when CodeDen hasn't seen it, 409 outside a GitHub factory. */
+/** The issue as last synced; 404 when CodeDen hasn't seen it, 409 outside a factory. */
 function knownIssue(ctx: FactoryContext, projectId: string, number: number): GithubIssue {
   if (!isFactoryMode(ctx.projects.get(projectId).autonomyMode)) {
     throw conflict("The factory isn't on for this project", "not_a_factory");
   }
-  if (!ctx.github.isGithubProject(projectId)) {
-    throw conflict("Not a GitHub project", "not_a_github_project");
-  }
   const issue = ctx.github.issue(projectId, number);
   if (!issue) {
-    throw notFound(
-      `Issue #${number} isn't known: it hasn't been synced from GitHub`,
-      "issue_not_found",
-    );
+    throw notFound(`There is no issue #${number} that CodeDen knows of`, "issue_not_found");
   }
   return issue;
 }

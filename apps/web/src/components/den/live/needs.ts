@@ -1,24 +1,23 @@
-import type {
-  ApprovalDecision,
-  DenItem,
-  Id,
-  InboxItem,
-  ItemOf,
-  RuntimeResponse,
-} from "@codeden/contracts";
 import {
+  type ApprovalDecision,
   answerFormatName,
+  type DenItem,
+  githubPrId,
+  type Id,
+  type InboxItem,
+  type ItemOf,
   parseNumberAnswer,
+  type RuntimeResponse,
   SPEC_FEEDBACK_MAX,
   UNSEEN,
   withoutBidi,
 } from "@codeden/contracts";
 import type { DenNeed, DenOption } from "../model/engine";
 import { sameWords } from "../model/phrases";
-import { plural } from "../model/words";
+import { plural, words } from "../model/words";
 import { allowedBy, READABLE } from "./approvals";
 import { plainText } from "./plain";
-import { whichStop } from "./sayings";
+import { type OnlyOne, whichStop } from "./sayings";
 
 /**
  * What waits on the person, with its real choices, and the call each of them makes: the same ones
@@ -30,17 +29,33 @@ export type NeedCall =
   | { do: "retry" | "dismiss"; projectId: Id; itemId: Id }
   | { do: "approve_spec"; projectId: Id; itemId: Id; version: string }
   | { do: "change_spec"; projectId: Id; itemId: Id; version: string; feedback: string }
+  | { do: "merge"; prId: string; sha: string | undefined }
+  | { do: "close_pull_request"; prId: string }
   | { do: "open"; page: DenPage };
+/** A call that settles something. */
+export type SettlingCall = Exclude<NeedCall, { do: "open" }>;
 
-/** A page of the full app, or on GitHub, behind an option. */
+/**
+ * What an option opens, always in the Den's own window (`window/`). First what the conversation has
+ * no room for and is decided there: a request of an agent, a spec, a pull request. Then the pages
+ * of CodeDen as they are.
+ */
 export type DenPage =
+  | { kind: "request"; sessionId: Id; item: AgentRequest; plan: string | null }
+  | { kind: "spec"; projectId: Id; itemId: Id; spec: OpenSpec }
+  | { kind: "pull_request"; prId: string; canMerge: boolean }
   | { kind: "session"; sessionId: Id }
-  | { kind: "item"; projectId: Id; itemId: Id }
-  | { kind: "url"; url: string };
+  | { kind: "item"; projectId: Id; itemId: Id };
+
+export type AgentRequest = ItemOf<"approval_request"> | ItemOf<"user_question">;
 
 export interface LiveNeed extends DenNeed {
   /** How it is asked in the conversation. */
   said: string;
+  /** Whose question it is, for the window it is answered in; null when the orchestrator asks. */
+  asker: string | null;
+  /** The project it belongs to; null for the orchestrator's own. */
+  projectId: string | null;
   /** Since when it waits, in epoch milliseconds: the oldest is asked first. */
   since: number;
   /** Its content is still being read: it isn't asked before that. */
@@ -59,7 +74,9 @@ export const LATER: DenOption = { id: "later", label: "Later" };
 export interface OpenRequest {
   inbox: InboxItem;
   /** Null while it loads, and when it can't be read (`failed`). */
-  item: ItemOf<"approval_request"> | ItemOf<"user_question"> | null;
+  item: AgentRequest | null;
+  /** The plan that a plan approval is about. */
+  plan: string | null;
   failed: boolean;
 }
 
@@ -75,7 +92,7 @@ export interface OpenSpec {
 /** More choices than this don't fit a conversation. */
 const MAX_OPTIONS = 5;
 
-type Ask = Omit<LiveNeed, "id" | "since" | "workId" | "kind">;
+type Ask = Omit<LiveNeed, "id" | "since" | "workId" | "kind" | "asker" | "projectId">;
 
 /** What to say about the work a request is for, or whose session asks. */
 export interface Asker {
@@ -85,12 +102,8 @@ export interface Asker {
   itself: boolean;
 }
 
-const open = (
-  label: string,
-  page: DenPage,
-  hint?: string,
-): Pick<LiveNeed, "options" | "calls"> => ({
-  options: [{ id: "open", label, primary: true, opens: true, ...(hint ? { hint } : {}) }],
+const open = (label: string, page: DenPage): Pick<LiveNeed, "options" | "calls"> => ({
+  options: [{ id: "open", label, primary: true, opens: true }],
   calls: { open: { do: "open", page } },
 });
 
@@ -101,14 +114,21 @@ export function requestNeed(
   kind: LiveNeed["kind"],
   workId: string | null,
 ): LiveNeed {
-  const { inbox, item } = request;
-  const base = { id: `ask:${inbox.id}`, kind, workId, since: Date.parse(inbox.createdAt) };
+  const { inbox, item, plan } = request;
+  const base = {
+    id: `ask:${inbox.id}`,
+    kind,
+    workId,
+    asker: asker.itself ? null : asker.name,
+    projectId: asker.itself ? null : inbox.projectId,
+    since: Date.parse(inbox.createdAt),
+  };
   const sessionId = inbox.sessionId ?? "";
   const page: DenPage = { kind: "session", sessionId };
   if (item?.kind === "user_question") return { ...base, ...questionAsk(item, sessionId, asker) };
   // Also of a piece of work, whose need is otherwise an "answer": a world shows an approval exactly.
   if (item?.kind === "approval_request")
-    return { ...base, kind: "approval", ...approvalAsk(item, sessionId, asker) };
+    return { ...base, kind: "approval", ...approvalAsk(item, sessionId, asker, plan) };
   const question = kind === "approval" ? titleOf(inbox.title) : plainText(inbox.title);
   return {
     ...base,
@@ -123,10 +143,9 @@ export function requestNeed(
 }
 
 function questionAsk(item: ItemOf<"user_question">, sessionId: Id, asker: Asker): Ask {
-  const page: DenPage = { kind: "session", sessionId };
   const [first] = item.questions;
   const question = plainText(first?.question ?? "");
-  // Several questions, several answers, or a form for an MCP server: that is a page of its own.
+  // Several questions, several answers, or a form for an MCP server: those need the window.
   const simple =
     first !== undefined &&
     item.questions.length === 1 &&
@@ -139,7 +158,7 @@ function questionAsk(item: ItemOf<"user_question">, sessionId: Id, asker: Asker)
     (first.options.length > 0 || first.allowFreeText);
   if (!simple) {
     const all = item.questions.map((q) => plainText(q.question));
-    const many = all.length > 1 ? `${plural(all.length, "question")} for you` : question;
+    const many = all.length > 1 ? `${words(all.length, true)} questions for you` : question;
     return {
       question: many,
       detail: all.length > 1 ? all.join("\n") : null,
@@ -147,7 +166,12 @@ function questionAsk(item: ItemOf<"user_question">, sessionId: Id, asker: Asker)
       freeText: false,
       write: null,
       loading: false,
-      ...open("Answer on its page", page),
+      ...open(all.length > 1 ? "Answer them" : "Answer", {
+        kind: "request",
+        sessionId,
+        item,
+        plan: null,
+      }),
     };
   }
   const answer = (text: string): NeedCall => ({
@@ -181,7 +205,7 @@ function questionAsk(item: ItemOf<"user_question">, sessionId: Id, asker: Asker)
   };
 }
 
-const DECISIONS: Record<ApprovalDecision, string> = {
+export const DECISIONS: Record<ApprovalDecision, string> = {
   allow_once: "Approve once",
   deny: "Deny",
   allow_session: "Always allow this session",
@@ -193,24 +217,54 @@ const titleOf = (title: string) => withoutBidi(title).replace(/\s*\n\s*/g, " ");
 /** An option's words on its button; empty when nobody could see them. */
 const labelOf = (label: string) => (label.replace(UNSEEN, "").trim() ? titleOf(label) : "");
 
-/** An approval: everything it would allow is in `detail`, or it is decided on its page. */
-function approvalAsk(item: ItemOf<"approval_request">, sessionId: Id, asker: Asker): Ask {
-  const title = titleOf(item.title);
+/** What an approval can be answered with, the first of them the main one. */
+export function decisionsOf(item: ItemOf<"approval_request">): ApprovalDecision[] {
+  const order: ApprovalDecision[] = ["allow_once", "deny", "allow_session"];
+  return order.filter((d) => item.options.includes(d));
+}
+
+/** An approval: everything it would allow is in `detail`, or it is decided in the window. */
+function approvalAsk(
+  item: ItemOf<"approval_request">,
+  sessionId: Id,
+  asker: Asker,
+  plan: string | null,
+): Ask {
+  const isPlan = item.action === "plan";
+  const title = isPlan ? "The plan is ready for you to read." : titleOf(item.title);
+  const asks = isPlan ? "a plan ready for you" : `your approval: ${title}`;
   const said = asker.itself
-    ? `I need your approval: ${title}`
-    : `${asker.name} asks for your approval: ${title}`;
+    ? `I ${isPlan ? "have" : "need"} ${asks}`
+    : `${asker.name} ${isPlan ? "has" : "asks for"} ${asks}`;
   const detail = allowedBy(item);
-  const base = { question: title, said, freeText: false, write: null, loading: false };
+  const respond = (decision: ApprovalDecision, message?: string): NeedCall => ({
+    do: "respond",
+    sessionId,
+    requestId: item.requestId,
+    response: { kind: "approval", decision, ...(message ? { message } : {}) },
+  });
+  // Whoever one talks to waits for this, so other words are a no with a reason: a message of its
+  // own would wait behind the very thing it is about.
+  const inWords = asker.itself && item.options.includes("deny");
+  const base = {
+    question: title,
+    said,
+    freeText: inWords,
+    ...(inWords ? { hint: "Or say what it should do instead" } : {}),
+    write: inWords ? (text: string) => (agrees(text) ? CHOOSE : respond("deny", text)) : null,
+    loading: false,
+  };
   if (detail === null) {
-    const plan = item.action === "plan";
+    // A plan that isn't known here is only in its conversation, and nobody says yes to it unread.
+    const page: DenPage =
+      isPlan && !plan ? { kind: "session", sessionId } : { kind: "request", sessionId, item, plan };
     return {
       ...base,
-      detail: plan ? null : "There is more to it than can be shown here, so decide on its page.",
-      ...open(plan ? "Read the plan" : "Read and decide", { kind: "session", sessionId }),
+      detail: null,
+      ...open(isPlan ? "Read the plan" : "Read and decide", page),
     };
   }
-  const order: ApprovalDecision[] = ["allow_once", "deny", "allow_session"];
-  const offered = order.filter((d) => item.options.includes(d));
+  const offered = decisionsOf(item);
   return {
     ...base,
     detail,
@@ -219,17 +273,7 @@ function approvalAsk(item: ItemOf<"approval_request">, sessionId: Id, asker: Ask
       label: DECISIONS[d],
       ...(d === "allow_once" ? { primary: true } : {}),
     })),
-    calls: Object.fromEntries(
-      offered.map((decision) => [
-        decision,
-        {
-          do: "respond",
-          sessionId,
-          requestId: item.requestId,
-          response: { kind: "approval", decision },
-        } satisfies NeedCall,
-      ]),
-    ),
+    calls: Object.fromEntries(offered.map((decision) => [decision, respond(decision)])),
   };
 }
 
@@ -253,6 +297,8 @@ export function workNeed(
     id: `${kind}:${item.id}:${item.finishedAt ?? item.pr?.number ?? item.attempts}`,
     kind,
     workId: item.id,
+    asker: name,
+    projectId: item.projectId,
     since: Date.parse(item.finishedAt ?? stay?.from ?? item.createdAt),
     detail: item.reason ? plainText(item.reason) : null,
     freeText: false,
@@ -266,7 +312,11 @@ export function workNeed(
         question: label,
         said: `${name} is ready for you to look at and merge.`,
         ...(item.pr
-          ? open("Open the pull request", { kind: "url", url: item.pr.url }, "On GitHub")
+          ? open("Look and merge", {
+              kind: "pull_request",
+              prId: githubPrId(item.projectId, item.pr.number),
+              canMerge: true,
+            })
           : open("Open its page", itemPage)),
       };
     case "retry":
@@ -280,12 +330,23 @@ export function workNeed(
         options: [
           { id: "retry", label: "Try again", primary: true },
           ...(kind === "retry_or_dismiss" ? [{ id: "dismiss", label: "Drop it" }] : []),
-          ...(pr ? [{ id: "open", label: "Open the pull request", opens: true }] : []),
+          ...(pr ? [{ id: "open", label: "See the pull request", opens: true }] : []),
         ],
         calls: {
           retry: { do: "retry", ...target },
           ...(kind === "retry_or_dismiss" ? { dismiss: { do: "dismiss", ...target } } : {}),
-          ...(pr ? { open: { do: "open", page: { kind: "url", url: pr.url } } } : {}),
+          ...(pr
+            ? {
+                open: {
+                  do: "open",
+                  page: {
+                    kind: "pull_request",
+                    prId: githubPrId(item.projectId, pr.number),
+                    canMerge: false,
+                  },
+                },
+              }
+            : {}),
         },
       };
     }
@@ -326,7 +387,7 @@ function specAsk(
       said,
       detail: spec ? plainText(spec.summary) : null,
       loading: !spec && !specFailed,
-      ...open("Read the whole plan", page),
+      ...open("Read the whole plan", spec ? { kind: "spec", ...target, spec } : page),
     };
   }
   const { version } = spec;
@@ -340,7 +401,7 @@ function specAsk(
     freeText: true,
     // A plain yes says nothing to change, and only the option's own words approve.
     write: (feedback) =>
-      AGREEING.some((words) => sameWords(words, feedback))
+      agrees(feedback)
         ? { problem: 'To approve it, choose "Build it". Anything else is what should change.' }
         : {
             do: "change_spec",
@@ -351,15 +412,49 @@ function specAsk(
   };
 }
 
+/** What a new project is asked first. Any words answer it, and its project manager gets them. */
+export const NEW_PROJECT: LiveNeed = {
+  id: "new-project",
+  kind: "question",
+  workId: null,
+  asker: null,
+  projectId: null,
+  question: "What would you like to build?",
+  said: "What would you like to build?",
+  detail: "A sentence or two is enough. Its project manager asks what else it needs to know.",
+  takesAll: true,
+  hint: "A game, a website, an app",
+  options: [{ id: "leave", label: "Not now" }],
+  calls: {},
+  freeText: true,
+  write: null,
+  since: 0,
+  loading: false,
+};
+
+/** Then what it is called; `suggested`: a name out of the person's own words. */
+export const nameNeed = (suggested: string | null): LiveNeed => ({
+  ...NEW_PROJECT,
+  id: "new-project-name",
+  question: "What shall we call it?",
+  said: "What shall we call it?",
+  detail: "Its folder gets the same name.",
+  hint: suggested ? "Or another name" : "A name for it",
+  options: [
+    ...(suggested ? [{ id: "suggested", label: suggested, primary: true }] : []),
+    { id: "leave", label: "Not now" },
+  ],
+});
+
 export const STOP_LABELS = { drain: "Finish, then stop", now: "Stop now" };
 
 /** The kill switch's question: which of its two ways to stop. */
-export function stopNeed(inFlight: number, id: string): DenNeed {
+export function stopNeed(inFlight: number, id: string, one: OnlyOne | null = null): DenNeed {
   return {
     id,
     kind: "stop",
     workId: null,
-    question: whichStop(inFlight),
+    question: whichStop(inFlight, one),
     detail: null,
     options: [
       { id: "drain", label: STOP_LABELS.drain, primary: true },
@@ -370,6 +465,12 @@ export function stopNeed(inFlight: number, id: string): DenNeed {
 }
 
 const AGREEING = ["yes", "yeah", "yep", "ok", "okay", "sure", "approve", "approved", "go ahead"];
+const agrees = (text: string) => AGREEING.some((said) => sameWords(said, text));
+/** A plain yes approves nothing: that takes the words of the answer that does. */
+const CHOOSE = {
+  problem:
+    "To allow it, choose the answer that says so. Anything else is what it should do instead.",
+};
 
 /**
  * Short answers in a person's own words, by the option they pick. Never for an option that

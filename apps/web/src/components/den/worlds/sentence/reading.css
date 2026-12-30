@@ -128,7 +128,7 @@
     margin-top: 0.8em;
   }
   .sentence-body > p,
-  .sentence-log p {
+  .sentence-log p:not(.den-document *) {
     white-space: pre-line;
     text-wrap: pretty;
     overflow-wrap: anywhere;
@@ -142,6 +142,10 @@
   .sentence-log article > ul {
     padding-left: 1.1em;
     list-style: "–  ";
+  }
+  :is(.sentence-body, .sentence-log article) > * + .den-document,
+  .den-document + * {
+    margin-top: 0.8em;
   }
   /* The app's markdown, set in this page's ink and at its reading size. */
   .markdown {

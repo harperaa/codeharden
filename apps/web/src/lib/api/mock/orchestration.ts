@@ -261,6 +261,20 @@ export function mockOrchestration(world: MockWorld, deps: Deps): OrchestrationPa
         mockIssues.push(issue);
         return delay(issue);
       },
+      async comment(projectId, number) {
+        const url = `https://github.com/acme/storefront/issues/${number}`;
+        const issue = mockIssues.find((i) => i.projectId === projectId && i.number === number);
+        if (issue) issue.comments++;
+        return delay({ id: Date.now(), url });
+      },
+      async setIssueState(projectId, number, { state }) {
+        const issue = mockIssues.find((i) => i.projectId === projectId && i.number === number);
+        if (!issue) throw new Error("Issue not found");
+        issue.state = state;
+        return delay({ ...issue });
+      },
+      closePr: (id) => delay({ ...prById(id), state: "closed" as const }),
+      undo: () => delay({ sha: "1a2b3c4" }),
       async triage(projectId, number, req) {
         const issue = mockIssues.find((i) => i.projectId === projectId && i.number === number);
         if (!issue) throw new Error("Issue not found");

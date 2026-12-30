@@ -147,18 +147,19 @@ export class Casting {
     this.solid.show(false);
     piece.bare = false;
     piece.y = 0;
+    this.stage.touch();
     const hiss = sound?.hold("cool", this.beside(piece, 1)) ?? null;
     this.cooling.set(piece, { lamp, hiss });
     const cool = (_: number, seconds: number) => {
       piece.heat = heatAfter(since + seconds);
-      this.stage.touch();
+      this.stage.cooled();
       this.shine(lamp, piece, 1, piece.heat / HOT);
       hiss?.update(piece.heat, this.beside(piece, 1));
     };
     cool(0, 0);
     const end = () => {
       piece.heat = 0;
-      this.stage.touch();
+      this.stage.cooled();
       hiss?.stop();
       renderer.lamps.remove(lamp);
       this.cooling.delete(piece);
