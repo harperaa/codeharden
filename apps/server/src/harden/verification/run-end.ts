@@ -91,6 +91,10 @@ export class RunEnd {
     if (state === "passed") {
       this.ports.closeInbox(verifyInboxId(projectId, prNumber), "A later head was verified");
     }
+    // A handed-over review that started again by itself has its answer: nobody has to review.
+    if (state === "failed" && a.run.trigger === "retry") {
+      this.ports.closeInbox(verifyInboxId(projectId, prNumber), "Verification ran again");
+    }
     if (state === "needs_person") {
       this.ports.inbox({
         id: verifyInboxId(projectId, prNumber),
@@ -277,7 +281,8 @@ export async function failedAndFixed(
   if (a.ended) return;
   const failures = checks.filter((c) => c.state === "fail");
   const summary = failures.map((c) => c.name).join(", ");
-  if (run.trigger === "request" || !end.modeActive(run.projectId)) {
+  // A request's run, one started again by itself included, never gets a fix round.
+  if (run.requestedBy.kind === "pm" || !end.modeActive(run.projectId)) {
     return end.finish(a, "failed", `failed: ${summary}`, checks);
   }
   const unfixable = failures.filter(

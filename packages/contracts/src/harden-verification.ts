@@ -93,7 +93,8 @@ export type VerificationReviewerUsed = z.infer<typeof VerificationReviewerUsed>;
  * run on the same head; its `run.started` supersedes that run (§3.1, "Fix rounds"). `preflight`
  * (phase 2b): stage 0 on a session's branch before its pull request exists (§3.1, "Preflight").
  * `factory` (phase 3b): a run read from the factory's history, one per head of a factory item's
- * pull request (§3.3, "The factory's work").
+ * pull request (§3.3, "The factory's work"). `retry`: the same head again by itself, after a run
+ * that ended `error` or a review no provider could take (then `requestedBy` is the first run's).
  */
 export const VerificationTrigger = z.enum([
   "mode",

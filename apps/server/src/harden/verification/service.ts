@@ -29,6 +29,7 @@ import { latestPerCheck, VerificationRecordDb } from "./record-db";
 import { Recorder } from "./recorder";
 import { resumeRuns } from "./recovery";
 import { type RequestResult, requestRun } from "./request";
+import { RestartReviews } from "./restart-review";
 import { recordReview } from "./review-plan";
 import { qualifies } from "./rules";
 import { RunEnd } from "./run-end";
@@ -66,6 +67,8 @@ export class VerificationService {
   private readonly outside: OutsideReview;
   /** Verified pull requests kept mergeable after each merge (phase 4b). */
   readonly keeper: MergeKeeper;
+  /** Reviews no provider could take, started again once one can. */
+  private readonly restarts: RestartReviews;
   /** Verified heads' files, for the merge order (phase 4b). */
   private readonly verifiedFiles: VerifiedFiles;
   private readonly active = new Map<string, ActiveRun>();
@@ -135,6 +138,17 @@ export class VerificationService {
       recorder: this.recorder,
       modeActive: (id) => this.modeActive(id),
     }));
+    this.restarts = new RestartReviews(() => {
+      // Asked after every wait: a new record started meanwhile gets nothing of this pass.
+      const generation = this.generation;
+      return {
+        ports: this.ports,
+        db: this.db,
+        admission: this.admission,
+        modeActive: (id) => this.modeActive(id),
+        live: () => this.generation === generation && this.resetting === null,
+      };
+    });
     this.verifiedFiles = new VerifiedFiles(ports, () => this.db);
   }
 
@@ -279,6 +293,8 @@ export class VerificationService {
     // The merge order's files: each verified head's, read once (phase 4b).
     if (this.resetting === null) await this.verifiedFiles.fill();
     await this.regressions();
+    // Whatever the mode says: a run a PM asked for starts again too.
+    await this.restarts.tick();
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
       const tools = this.settings.project(project.id).outsideReviewers.names;
