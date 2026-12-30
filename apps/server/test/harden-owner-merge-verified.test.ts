@@ -1,4 +1,9 @@
-import { agentEventToNewEvent, type VerificationCheckResult } from "@codeden/contracts";
+import {
+  agentEventToNewEvent,
+  type VerificationCause,
+  type VerificationCheckName,
+  type VerificationCheckResult,
+} from "@codeden/contracts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setMergeCi } from "../src/harden/owner-grants/merge-ci";
 import { ownerReleasesOf } from "../src/harden/owner-grants/releases";
@@ -84,13 +89,14 @@ function run(
     head?: string;
     checks?: Pick<VerificationCheckResult, "check" | "state" | "cause">[];
     minutesAgo?: number;
+    outside?: boolean;
   } = {},
 ) {
   ids += 1;
   const id = `run-${ids}`;
   const at = new Date(Date.now() - (opts.minutesAgo ?? 5) * 60_000).toISOString();
   const on = { projectId: env.projectId, prNumber: number, headSha: opts.head ?? HEAD };
-  const started = vStarted({ id, ...on, startedAt: at });
+  const started = vStarted({ id, ...on, startedAt: at, outside: opts.outside ?? false });
   const { db } = service;
   db.append({ projectId: env.projectId, at, kind: "run.started", payload: started });
   for (const [i, c] of (opts.checks ?? []).entries()) {
@@ -213,12 +219,118 @@ describe("a manager's merge while verification is on", () => {
     expect(isMerged(number)).toBe(false);
     env.s.sessionRepo.update("worker", (s) => ({ ...s, branch }));
   });
+
+  it("goes past protected areas only on the owner's words for them, with a review", async () => {
+    workerSays(`Read it all.\nAPPROVED ${HEAD}`);
+    const number = open([PASSED, PENDING]);
+    const areas = { check: "protected_paths", state: "fail", cause: "protected_path" } as const;
+    run(number, "needs_person", { checks: [areas] });
+    env.granted("pm", ["merge"]);
+    const refused = await merge(number, past("worker"));
+    // It says what stands in the way, which words are missing, and one question for all of it.
+    expect(refused.text).toMatch(/stopped before its review\. It changes protected areas/);
+    expect(refused.text).toMatch(/doesn't cover protected areas/);
+    expect(refused.text).toContain("“May I merge it and change the protected files?”");
+    // A rerun that broke off doesn't make the protected areas go away.
+    run(number, "error");
+    expect((await merge(number, past("worker"))).text).toMatch(/doesn't cover protected areas/);
+    expect(isMerged(number)).toBe(false);
+
+    const grantId = env.granted("pm", ["merge", "protected_areas"]);
+    expect((await merge(number)).text).toMatch(/verificationOverride/);
+    expect((await merge(number, past())).text).toMatch(/no independent review/);
+    const res = await merge(number, past("worker"));
+    expect(res.isError, res.text).toBe(false);
+    await new Promise((done) => setImmediate(done));
+    expect(overrides(number)).toMatchObject([
+      {
+        kind: "merged_unverified",
+        reason: expect.stringMatching(/protected/),
+        through: { grantId },
+      },
+    ]);
+  });
+
+  it("takes only a sandboxed review for an outside pull request", async () => {
+    workerSays(`APPROVED ${HEAD}`);
+    env.granted("pm", ["merge"]);
+    const number = open();
+    const checks = [{ check: "review", state: "fail", cause: "no_safe_place" }] as const;
+    run(number, "needs_person", { checks: [...checks], outside: true });
+    expect((await merge(number)).text).toMatch(/a finished session in a sandbox/);
+    expect((await merge(number, past("worker"))).text).toMatch(/isn't in one/);
+    expect(isMerged(number)).toBe(false);
+    const { inSandbox } = service;
+    service.inSandbox = () => true;
+    try {
+      const res = await merge(number, past("worker"));
+      expect(res.isError, res.text).toBe(false);
+    } finally {
+      service.inSandbox = inSandbox;
+    }
+  });
 });
 
 describe("what the gate reads from the record", () => {
-  const gate = (number: number, factory: Parameters<typeof mergeGate>[2] = null) =>
-    mergeGate(service, { projectId: env.projectId, number, head: HEAD, now: new Date() }, factory)
-      .state;
+  const read = (number: number, factory: Parameters<typeof mergeGate>[2] = null) =>
+    mergeGate(service, { projectId: env.projectId, number, head: HEAD, now: new Date() }, factory);
+  const gate = (...args: Parameters<typeof read>) => read(...args).state;
+
+  // Every cause a check can fail for: a new one doesn't compile until it is judged here too.
+  const CAUSES: Record<VerificationCause, [VerificationCheckName, "never" | "review" | "areas"]> = {
+    protected_path: ["protected_paths", "areas"],
+    oversize: ["size", "never"],
+    reviewer_stalled: ["review", "review"],
+    provider_unavailable: ["review", "review"],
+    github_error: ["ci", "review"],
+    ci_not_started: ["ci", "review"],
+    ci_stuck: ["ci", "review"],
+    ci_unconfirmed: ["ci", "review"],
+    no_safe_place: ["review", "review"],
+    missing_test_results: ["test_results", "never"],
+    missing_ui_evidence: ["ui_evidence", "never"],
+    type_error: ["ci", "never"],
+    lint: ["ci", "never"],
+    test_failure: ["local_tests", "never"],
+    build: ["ci", "never"],
+    ci_other: ["ci", "never"],
+    criterion_unmet: ["review", "never"],
+    vision: ["review", "never"],
+    missing_tests: ["tests", "never"],
+    security_concern: ["security", "never"],
+    vulnerable_dependency: ["security", "never"],
+    defect: ["review", "never"],
+    docs_mismatch: ["review", "never"],
+    conflict: ["ci", "never"],
+    other: ["review", "never"],
+  };
+  let next = 1000;
+  it.each(Object.entries(CAUSES))("knows what %s means for a merge", (cause, [check, past]) => {
+    const failed = { check, state: "fail", cause: cause as VerificationCause } as const;
+    for (const state of ["needs_person", "failed"] as const) {
+      next += 1;
+      run(next, state, { checks: [failed] });
+      const now = read(next);
+      expect(now.state).toBe(past === "never" ? "wait" : "broken");
+      if (now.state === "broken") {
+        expect(now.needs).toEqual(past === "areas" ? ["protected_areas"] : []);
+      }
+      // What it found isn't forgotten when a later run on this head ends early.
+      if (past === "never") {
+        run(next, "needs_person", { checks: [STALLED] });
+        expect(gate(next)).toBe("wait");
+      }
+    }
+  });
+
+  it("tells the manager how to settle a pull request over the size limit", () => {
+    const size = { check: "size", state: "fail", cause: "oversize" } as const;
+    run(910, "needs_person", { checks: [size] });
+    expect(read(910)).toMatchObject({ why: expect.stringMatching(/split.*verification\.run/) });
+    // Once a run judged the size as fine, it no longer holds the merge.
+    run(910, "needs_person", { checks: [{ ...size, state: "pass", cause: null }, STALLED] });
+    expect(gate(910)).toBe("broken");
+  });
 
   it("is broken past the time limit, and after errors that were tried again", () => {
     run(901, null, { minutesAgo: 119 });
@@ -244,6 +356,28 @@ describe("what the gate reads from the record", () => {
     expect(gate(906, { item: item("pass"), verdictHead: HEAD })).toBe("open");
     expect(gate(906, { item: item("pass"), verdictHead: OTHER })).toBe("wait");
     expect(gate(906, { item: item("fail"), verdictHead: HEAD })).toBe("wait");
+  });
+
+  it("lets the owner's words for protected areas settle a factory item that stopped there", () => {
+    const item = (review: string, security = "pending") =>
+      ({
+        checks: [
+          { name: "protected_paths", state: "fail", detail: "paths: LICENSE" },
+          { name: "review", state: review },
+          { name: "security", state: security },
+        ],
+      }) as never;
+    const areas = { state: "broken", needs: ["protected_areas"] };
+    expect(read(907, { item: item("pending"), verdictHead: null })).toMatchObject({
+      ...areas,
+      reviewed: false,
+    });
+    expect(read(907, { item: item("pass"), verdictHead: HEAD })).toMatchObject({
+      ...areas,
+      reviewed: true,
+    });
+    expect(gate(907, { item: item("fail"), verdictHead: HEAD })).toBe("wait");
+    expect(gate(907, { item: item("pass", "fail"), verdictHead: HEAD })).toBe("wait");
   });
 });
 

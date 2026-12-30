@@ -1,4 +1,10 @@
-import type { ActedForOwner, FactoryItem, VerificationCause } from "@codeden/contracts";
+import type {
+  ActedForOwner,
+  FactoryItem,
+  OwnerGrantCover,
+  VerificationCause,
+  VerificationCheckResult,
+} from "@codeden/contracts";
 import { ERROR_RETRIES } from "./admission";
 import { latestPerCheck } from "./record-db";
 import { storedReviews } from "./review-plan";
@@ -8,9 +14,9 @@ import type { VerificationService } from "./service";
 /**
  * What verification says about a manager's merge (`merge_pull_request`,
  * `docs/codeharden-owner-grants.md`). While the mode applies, a merge waits for a passed
- * verification of that exact head. Only when verification itself couldn't finish (`broken`) may
- * a manager go on, on CI and an independent review, and that is recorded as an override. Whether
- * it is broken is read from the record, never from what the manager says.
+ * verification of that exact head. Only when verification itself couldn't finish, or stopped for
+ * protected areas (`broken`), may a manager go on, on CI and an independent review, and that is
+ * recorded as an override. Which it is comes from the record, never from what the manager says.
  */
 export type MergeGate =
   /** Nothing is waited for; `note` says what stood in for it, or null when it passed. */
@@ -21,19 +27,91 @@ export type MergeGate =
       why: string;
       /** Verification's own reviewer approved exactly this head before it broke. */
       reviewed: boolean;
+      /** What the owner's words have to cover besides merging. */
+      needs: readonly OwnerGrantCover[];
+      /** An outside pull request: only a review done in a sandbox counts. */
+      sandboxed: boolean;
     };
 
-/** A check that failed for one of these says verification or CI couldn't judge, not what is wrong. */
-const COULD_NOT_JUDGE = new Set<VerificationCause | null>([
-  "reviewer_stalled",
-  "provider_unavailable",
-  "github_error",
-  "ci_not_started",
-  "ci_stuck",
-  "ci_unconfirmed",
-]);
+/**
+ * What a failed check's cause means for a manager's merge:
+ * - `found`: something is wrong with the change, or a review, a test or CI says so. Never cleared.
+ * - `unjudged`: verification or CI couldn't judge. CI and an independent review stand in.
+ * - `protected`: the owner's to allow. Their words for protected areas do, with the same review.
+ * - `size`: the manager's to settle; verification then runs again and judges the rest.
+ */
+const MEANS: Readonly<Record<VerificationCause, "found" | "unjudged" | "protected" | "size">> = {
+  protected_path: "protected",
+  oversize: "size",
+  reviewer_stalled: "unjudged",
+  provider_unavailable: "unjudged",
+  github_error: "unjudged",
+  ci_not_started: "unjudged",
+  ci_stuck: "unjudged",
+  ci_unconfirmed: "unjudged",
+  no_safe_place: "unjudged",
+  missing_test_results: "found",
+  missing_ui_evidence: "found",
+  type_error: "found",
+  lint: "found",
+  test_failure: "found",
+  build: "found",
+  ci_other: "found",
+  criterion_unmet: "found",
+  vision: "found",
+  missing_tests: "found",
+  security_concern: "found",
+  vulnerable_dependency: "found",
+  defect: "found",
+  docs_mismatch: "found",
+  conflict: "found",
+  other: "found",
+};
+const means = (c: Pick<VerificationCheckResult, "cause">) => (c.cause ? MEANS[c.cause] : "found");
+
+const said = (c: { check: string; detail: string | null }) =>
+  `${c.check}${c.detail ? ` (${c.detail.slice(0, 150)})` : ""}`;
+
+const PROTECTED: readonly OwnerGrantCover[] = ["protected_areas"];
 
 type Service = Pick<VerificationService, "db" | "settings" | "modeActive">;
+
+/** A factory item goes by the factory's own checks and its reviewer's verdict on this head. */
+function factoryGate(
+  service: Service,
+  { item, verdictHead }: { item: Pick<FactoryItem, "checks">; verdictHead: string | null },
+  head: string,
+): MergeGate {
+  const open = item.checks.filter((c) => c.state !== "pass" && c.state !== "skipped");
+  const reviewed = verdictHead === head;
+  if (item.checks.length > 0 && open.length === 0 && reviewed) {
+    return { state: "open", note: "The factory's own checks passed." };
+  }
+  const areas = open.find((c) => c.name === "protected_paths" && c.state === "fail");
+  // The factory stops there too: what it hadn't judged yet is still pending.
+  if (areas && open.every((c) => c === areas || c.state === "pending")) {
+    const record = service.db.status();
+    if (record.state !== "ok") return unrecorded(record.reason);
+    return {
+      state: "broken",
+      why: `the factory stopped because it changes protected areas: ${said({ check: areas.name, detail: areas.detail })}`,
+      reviewed: reviewed && item.checks.some((c) => c.name === "review" && c.state === "pass"),
+      needs: PROTECTED,
+      sandboxed: false,
+    };
+  }
+  const left = open.map((c) => said({ check: c.name, detail: c.detail })).join("; ");
+  return {
+    state: "wait",
+    why: `it is a factory item, and the factory's own checks and review haven't all passed on this head${left ? `: ${left}` : ""}`,
+  };
+}
+
+/** An override couldn't be recorded, so nothing is merged past verification. */
+const unrecorded = (reason: string | null): MergeGate => ({
+  state: "wait",
+  why: `the verification record can't be used (${reason}), so nothing about this merge could be kept. The owner starts a new one on the Verification page`,
+});
 
 export function mergeGate(
   service: Service,
@@ -44,21 +122,9 @@ export function mergeGate(
   const { projectId, number, head } = at;
   const wait = (why: string): MergeGate => ({ state: "wait", why });
   if (!service.modeActive(projectId)) return { state: "open", note: "Verification is off." };
-  if (factory) {
-    const open = factory.item.checks.filter((c) => c.state !== "pass" && c.state !== "skipped");
-    return factory.item.checks.length > 0 && open.length === 0 && factory.verdictHead === head
-      ? { state: "open", note: "The factory's own checks passed." }
-      : wait(
-          "it is a factory item, and the factory's own checks and review haven't all passed on this head",
-        );
-  }
+  if (factory) return factoryGate(service, factory, head);
   const record = service.db.status();
-  if (record.state !== "ok") {
-    // An override couldn't be recorded either, so nothing is merged past it.
-    return wait(
-      `the verification record can't be used (${record.reason}). The owner starts a new one on the Verification page`,
-    );
-  }
+  if (record.state !== "ok") return unrecorded(record.reason);
   const onHead = service.db
     .runs({ projectId, prNumber: number })
     .filter((r) => r.origin === "verification" && r.headSha === head);
@@ -81,15 +147,30 @@ export function mergeGate(
   if (accepted && last.state !== "running") {
     return { state: "open", note: "The owner accepted this head on the Verification page." };
   }
+  const first = onHead[0] ?? last;
+  const minutes = Math.floor((at.now.getTime() - Date.parse(first.startedAt)) / 60_000);
+  const limit = service.settings.project(projectId).ciPendingMinutes;
+  if (last.state === "running" && minutes < limit) {
+    return wait(`verification of this head is still running (${minutes} of ${limit} minutes)`);
+  }
+  // A failure counts from every run on this head until that check passed: a later run that
+  // stopped early, or couldn't judge, says nothing about it.
+  const stands = latestPerCheck(
+    onHead
+      .flatMap((r) => service.db.checks({ runId: r.id }))
+      .filter((c) => c.state === "pass" || (c.state === "fail" && means(c) !== "unjudged")),
+  ).filter((c) => c.state === "fail");
   // What a check or a reviewer found is fixed, never merged past.
-  const failed = latestPerCheck(service.db.checks({ runId: last.id })).filter(
-    (c) => c.state === "fail",
-  );
-  const found = failed.filter((c) => !COULD_NOT_JUDGE.has(c.cause));
+  const found = stands.filter((c) => means(c) === "found");
   if (found.length > 0) {
-    const names = found.map((c) => `${c.check}${c.detail ? ` (${c.detail.slice(0, 150)})` : ""}`);
     return wait(
-      `verification found something on this head: ${names.join("; ")}. Fix it, or let the owner accept the head on the Verification page`,
+      `verification found something on this head: ${found.map(said).join("; ")}. Have it fixed; only the owner can accept the head as it is, on the Verification page`,
+    );
+  }
+  const size = stands.find((c) => means(c) === "size");
+  if (size) {
+    return wait(
+      `verification stopped at its size: ${said(size)}. Have it split. When it can't be, raise the project's limit (owner_change, factory.settings) and verify it again (verification.run)`,
     );
   }
   const review = storedReviews(service.db, projectId, number)
@@ -98,26 +179,37 @@ export function mergeGate(
   if (review && review.verdict.verdict !== "approve") {
     return wait("verification's reviewer didn't approve this head");
   }
-  const broken = (why: string): MergeGate => ({ state: "broken", why, reviewed: !!review });
-  const first = onHead[0] ?? last;
-  const minutes = Math.floor((at.now.getTime() - Date.parse(first.startedAt)) / 60_000);
-  const limit = service.settings.project(projectId).ciPendingMinutes;
+  const areas = stands.find((c) => means(c) === "protected");
+  const broken = (why: string): MergeGate => ({
+    state: "broken",
+    why: areas ? `${why}. It changes protected areas: ${said(areas)}` : why,
+    reviewed: !!review,
+    needs: areas ? PROTECTED : [],
+    sandboxed: onHead.some((r) => r.origin === "verification" && r.outside),
+  });
   switch (last.state) {
     case "running":
-      return minutes >= limit
-        ? broken(`verification has run for ${minutes} minutes, past its limit of ${limit}`)
-        : wait(`verification of this head is still running (${minutes} of ${limit} minutes)`);
+      return broken(`verification has run for ${minutes} minutes, past its limit of ${limit}`);
     case "error":
       return onHead.every((r) => r.state === "error") && onHead.length <= ERROR_RETRIES
         ? wait("verification ended in an error and is tried again by itself")
         : broken("verification ended in an error, also when it was tried again");
     case "needs_person":
-      return failed.length > 0
-        ? broken(`verification couldn't finish: ${failed.map((c) => c.cause).join(", ")}`)
-        : wait("verification needs a person: see the Verification page");
-    default:
-      return wait(`verification of this head ended ${last.state}. Start it again`);
+    case "failed": {
+      const failed = latestPerCheck(service.db.checks({ runId: last.id })).filter(
+        (c) => c.state === "fail",
+      );
+      if (failed.some((c) => means(c) === "protected")) {
+        return broken("verification stopped before its review");
+      }
+      if (failed.length > 0) {
+        return broken(`verification couldn't finish: ${failed.map((c) => c.cause).join(", ")}`);
+      }
+    }
   }
+  return wait(
+    `verification of this head ended ${last.state} and doesn't say why. Start it again (owner_change, verification.run)`,
+  );
 }
 
 /** A manager's merge past a broken verification: why, and on whose words. */

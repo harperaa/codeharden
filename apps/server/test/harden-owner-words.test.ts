@@ -380,6 +380,11 @@ describe("a yes to a manager's question", () => {
     ["Yes", "Shall I merge #12?", [...WORK]],
     ["Yes", "Shall I continue?", [...CARRY]],
     ["go ahead", "May I raise the budget to $50?", ["settings", "budget"]],
+    [
+      "Yes",
+      "May I merge it and change the protected files?",
+      [...WORK, "settings", "protected_areas"],
+    ],
     ["Yes, please.", "Shall I deploy it?", ["settings", "approvals", "deploy"]],
     ["Yes, but don't deploy", "Shall I release and deploy it?", [...CARRY]],
     ["Ok", "Do you approve the release?", [...CARRY]],

@@ -172,6 +172,11 @@ export class VerificationService {
     return this.recorder.override(on, "merged_unverified", checks, by.reason, by.through);
   }
 
+  /** Whether a session runs in a sandbox, where an outside pull request is reviewed. */
+  inSandbox(sessionId: string): boolean {
+    return this.ports.sessions.place(sessionId) === "sandbox";
+  }
+
   private project(projectId: string): Project | null {
     return this.ports.projects().find((p) => p.id === projectId) ?? null;
   }

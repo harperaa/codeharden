@@ -143,7 +143,7 @@ export class OwnerGrants {
     const covers = [...new Set(req.covers)];
     const said = this.words(caller, manager, req.quote, covers);
     if (!said) throw new ToolError(this.whyNoWords(caller, manager));
-    if (said.missing.length > 0) throw new ToolError(notSaid(said.missing));
+    if (said.missing.length > 0) throw new ToolError(notSaid(said.missing, covers));
     const own = manager.holder.role === "pm" ? manager.holder.projectId : null;
     if (own && (req.projectIds?.length !== 1 || req.projectIds[0] !== own)) {
       throw new ToolError("A PM's grant covers its own project only.");
@@ -297,7 +297,9 @@ export class OwnerGrants {
       }
       const covered = this.liveOf(manager.holder).some((g) => shortfall(g, need) === null);
       if (!claim.grantId && !covered) {
-        throw new ToolError(said ? notSaid(said.missing) : this.whyNoWords(caller, manager));
+        throw new ToolError(
+          said ? notSaid(said.missing, need.covers) : this.whyNoWords(caller, manager),
+        );
       }
     }
     this.assertUsableTurn(caller, manager);
@@ -328,14 +330,14 @@ export class OwnerGrants {
     const candidates = grantId ? [this.held(manager, grantId)] : this.liveOf(manager.holder);
     if (candidates.length === 0) {
       throw new ToolError(
-        `You have no live grant for this (it needs: ${names(need.covers)}). Record one with record_owner_grant when the owner's own message asks for it, or tell the owner what is needed.`,
+        `You have no live grant for this (it needs: ${names(need.covers)}). Record one with record_owner_grant when the owner's own message asks for it. ${askOnce(need.covers)}`,
       );
     }
     const why = candidates.map((g) => shortfall(g, need));
     const index = why.indexOf(null);
     if (index !== -1) return candidates[index] as OwnerGrant;
     throw new ToolError(
-      `${why[0]} Nothing was changed. This is outside what the owner asked for, so it needs their own message.`,
+      `${why[0]} Nothing was changed. This is outside what the owner asked for, so it needs their own message. ${askOnce(need.covers)}`,
     );
   }
 
@@ -407,8 +409,14 @@ function sameHolder(a: OwnerGrantHolder, b: OwnerGrantHolder): boolean {
 }
 
 /** What is missing, with the one question whose yes settles all of it. */
-function notSaid(missing: readonly OwnerGrantCover[]): string {
-  return `The owner's words don't ask for ${names(missing)}. Nothing was changed. Quote the sentence that does. If there is none and the work needs it, ask the owner once, as the last question of your message, with everything the rest of the work needs in one sentence, such as: “${askFor(missing)}” (say what “it” is). A plain yes to it settles all of it.`;
+function notSaid(missing: readonly OwnerGrantCover[], covers: readonly OwnerGrantCover[]): string {
+  return `The owner's words don't ask for ${names(missing)}. Nothing was changed. Quote the sentence that does. ${askOnce(covers)}`;
+}
+
+/** The whole of what the change needs goes in one question: a yes gives only what it asked. */
+function askOnce(covers: readonly OwnerGrantCover[]): string {
+  if (covers.length === 0) return "";
+  return `If there is none and the work needs it, ask the owner once, as the last question of your message, with everything the rest of the work needs in one sentence, such as: “${askFor(covers)}” (say what “it” is). A plain yes to it settles all of it.`;
 }
 
 /** Why a grant doesn't cover a need; null when it does. */

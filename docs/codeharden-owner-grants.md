@@ -96,11 +96,18 @@ When verification itself couldn't finish, the manager may merge on green CI and 
 
 - It ran past its time limit: the project's `ciPendingMinutes`, 120 minutes unless changed, from the first run on that head.
 - It ended in an error, also when it was tried again.
-- It needs a person only because a reviewer, a provider, GitHub or the CI didn't answer.
+- It needs a person only because a reviewer, a provider, GitHub or the CI didn't answer, or there was no sandbox to review an outside pull request in.
+- It stopped because the change touches protected areas, and your words cover those. The same goes for a factory item that stopped there. Without your words, the refusal names what is missing and gives the manager one question to ask you.
 
-The review is verification's own, if it approved that head before the rest broke. Otherwise it is a finished agent session that didn't make the change and whose last message ends with `APPROVED <head>`. The manager also gives a reason.
+The review is the one verification or the factory asked for, if it approved that head before the rest broke. Otherwise it is a finished agent session that didn't make the change and whose last message ends with `APPROVED <head>`. For an outside pull request, that session has to run in a sandbox. The manager also gives a reason.
 
-The merge is recorded as an override ("merged unverified") with the reason, the reviewer and your words, and your inbox message says so. Something verification **found** is never merged past: it is fixed, or you accept the head. The same goes for a change that verification leaves to a person, such as one to protected files. When the record can't be used, nothing is merged, since the override couldn't be kept.
+The merge is recorded as an override ("merged unverified") with the reason, the reviewer and your words, and your inbox message says so.
+
+What a manager can't go past, whatever you said:
+
+- **Something that was found**: by the review, a test, CI, the dependency audit or a security check. It is fixed, or you accept the head. It counts for that head until the same check passes, also when a later run ends early.
+- **A change over the size limit.** The manager has it split, or raises the project's limit under your words for settings and merging, and verification runs again and judges the rest.
+- **A record that can't be used.** The override couldn't be kept, and starting a new record sets the old one aside, so that is yours.
 
 ## Who asked for a release
 

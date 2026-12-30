@@ -136,15 +136,27 @@ async function merge(
     throw new ToolError(`#${number} isn't merged: ${blockers.join("; ")}. Nothing was changed.`);
   }
   const acks = mergeAcknowledgements(facts);
-  const protectedFiles = acks.some((a) => a.id === "protected_files");
+  const protectedFiles = acks.find((a) => a.id === "protected_files");
+  // Verification counts topics and the project's own areas too, not only files.
+  const stopped = gate.state === "broken" && gate.needs.length > 0 ? gate.why : null;
+  const covers: OwnerGrantCover[] =
+    protectedFiles || stopped ? ["merge", "protected_areas"] : ["merge"];
   // Our own gate: GitHub may let an administrator's merge past the branch's protection.
   const passed = await ciPassedForMerge(services, pr);
   // After everything that waits for GitHub: the owner may have ended the grant meanwhile.
-  const authority = ownerGrants.authorize(
-    ctx,
-    need(protectedFiles ? ["merge", "protected_areas"] : ["merge"]),
-    input,
-  );
+  const authorized = () => {
+    try {
+      return ownerGrants.authorize(ctx, need(covers), input);
+    } catch (error) {
+      if (covers.length === 1 || !(error instanceof ToolError)) throw error;
+      const files = facts.ackFiles.slice(0, 5).map((f) => f.path);
+      const more = facts.ackFileCount - files.length;
+      throw new ToolError(
+        `#${number} isn't merged: ${stopped ?? `it changes protected or sensitive files: ${files.join(", ")}${more > 0 ? ` and ${more} more` : ""}`}. ${error.message}`,
+      );
+    }
+  };
+  const authority = authorized();
   if (authority.leftOut.includes(number)) {
     throw new ToolError(
       `The owner said to leave #${number} out, so it isn't merged. Nothing was changed.`,
@@ -157,7 +169,7 @@ async function merge(
     );
   }
   // Asked last, so what verification found while GitHub answered counts too.
-  const verified = verifiedForMerge(services, pr, head, input.verificationOverride);
+  const verified = verifiedForMerge(services, pr, head, input.verificationOverride, covers);
   // The head goes along, so GitHub refuses too when it moves now. Never an admin override.
   const mergeNow = () =>
     services.github.mergePr(githubPrId(project.id, number), {
@@ -194,7 +206,7 @@ async function merge(
 export const mergePullRequest = defineTool({
   name: "merge_pull_request",
   description:
-    "Merge a pull request for the owner, at exactly the head you looked at. Only in a turn the owner's own message started, with their words in `instruction`, or under a live grant that covers merging (changes to protected or sensitive files need protected areas too). It reads GitHub now and refuses a moved head, a failed, missing or running check, a head whose CI didn't really run, conflicts, requested changes, a draft, a hold and an upstream sync. While the project's verification is on, it waits for a passed verification of that head; only when verification itself couldn't finish does it take `verificationOverride`. There is no other override: fix the reason, then call it again.",
+    "Merge a pull request for the owner, at exactly the head you looked at. Only in a turn the owner's own message started, with their words in `instruction`, or under a live grant that covers merging (changes to protected or sensitive files need protected areas too). It reads GitHub now and refuses a moved head, a failed, missing or running check, a head whose CI didn't really run, conflicts, requested changes, a draft, a hold and an upstream sync. While the project's verification is on, it waits for a passed verification of that head; only when verification itself couldn't finish, or stopped for protected areas the owner's words cover, does it take `verificationOverride`. There is no other override: fix the reason, then call it again.",
   roles: ["orchestrator", "pm"],
   scope: "global",
   input: z.object({
@@ -216,7 +228,7 @@ export const mergePullRequest = defineTool({
           ),
       })
       .optional()
-      .describe("Only after a refusal said that verification couldn't finish"),
+      .describe("Only after a refusal of this tool asked for it"),
     ...claimFields,
   }),
   handler: (input, ctx) => asTool(() => merge(input, ctx)),

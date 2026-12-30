@@ -200,9 +200,9 @@ describe("recording a grant", () => {
       /don't ask for merging pull requests/,
     );
     expect(() => record("orc", { quote: "Finish the export", covers: all })).toThrow(
-      /don't ask for deploying\. .*“May I deploy it\?”/,
+      /don't ask for deploying\. .*“May I merge it, release it, deploy it, change/,
     );
-    // One question names everything that is missing.
+    // One question names everything it needs, since a yes gives only what was asked.
     expect(() => record("orc", { quote: "Please read issue #14", covers: all })).toThrow(
       /“May I merge it, release it, deploy it, change whatever setting is needed and approve/,
     );

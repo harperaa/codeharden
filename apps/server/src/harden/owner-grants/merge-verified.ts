@@ -1,4 +1,4 @@
-import type { GithubPr } from "@codeden/contracts";
+import type { GithubPr, OwnerGrantCover } from "@codeden/contracts";
 import { isActiveSession } from "@codeden/contracts";
 import { ToolError } from "../../mcp/define";
 import { agentSessionOf } from "../../mcp/tools/shared/helpers";
@@ -45,8 +45,19 @@ export const approvalLine = (head: string) => `APPROVED ${head}`;
  * pull request nor works on its branch, and whose last message ends with its approval of exactly
  * this head.
  */
-function independentReview(s: AppServices, pr: GithubPr, head: string, id: string): string {
+function independentReview(
+  s: AppServices,
+  pr: GithubPr,
+  head: string,
+  id: string,
+  sandboxed: boolean,
+): string {
   const session = agentSessionOf(s, id, pr.projectId);
+  if (sandboxed && !verificationOf(s).inSandbox(session.id)) {
+    throw new ToolError(
+      `#${pr.number} is an outside pull request: only a review by a session in a sandbox counts, and ${session.id} isn't in one. Nothing was merged.`,
+    );
+  }
   if (session.id === pr.sessionId || session.branch === pr.headBranch) {
     throw new ToolError(
       `Session ${session.id} made #${pr.number}, so its review isn't an independent one. Nothing was merged.`,
@@ -70,21 +81,28 @@ export function verifiedForMerge(
   pr: GithubPr,
   head: string,
   input: OverrideInput | undefined,
+  /** What the owner's words cover, as they were just checked. */
+  covers: readonly OwnerGrantCover[],
 ): Verified {
   const gate = gateOf(s, pr, head);
   if (gate.state === "open") return { note: gate.note, override: null };
   if (gate.state === "wait") {
     throw new ToolError(`#${pr.number} isn't merged: ${gate.why}. Nothing was changed.`);
   }
+  if (gate.needs.some((c) => !covers.includes(c))) {
+    throw new ToolError(
+      `#${pr.number} isn't merged: ${gate.why}. That was recorded while GitHub answered: call this again. Nothing was changed.`,
+    );
+  }
   if (!input) {
     throw new ToolError(
-      `#${pr.number} isn't merged: ${gate.why}. You may merge it on its CI and an independent review: pass \`verificationOverride\` with your reason${gate.reviewed ? " (verification's own reviewer approved this head)" : ` and \`reviewSessionId\`, a finished session that didn't work on it and whose last message ends with the line "${approvalLine(head)}"`}. It is recorded on the Verification page. Nothing was changed.`,
+      `#${pr.number} isn't merged: ${gate.why}. You may merge it on its CI and an independent review: pass \`verificationOverride\` with your reason${gate.reviewed ? " (this head was approved by a reviewer already)" : ` and \`reviewSessionId\`, a finished session${gate.sandboxed ? " in a sandbox" : ""} that didn't work on it and whose last message ends with the line "${approvalLine(head)}"`}. It is recorded on the Verification page. Nothing was changed.`,
     );
   }
   const by = input.reviewSessionId
-    ? independentReview(s, pr, head, input.reviewSessionId)
+    ? independentReview(s, pr, head, input.reviewSessionId, gate.sandboxed)
     : gate.reviewed
-      ? "verification's own reviewer"
+      ? "the reviewer verification or the factory asked"
       : null;
   if (!by) {
     throw new ToolError(
