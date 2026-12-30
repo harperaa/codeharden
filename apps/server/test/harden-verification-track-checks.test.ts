@@ -2,6 +2,8 @@ import type { GithubPr, VerificationTrackedCheck } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { activeCountOf } from "../src/harden/verification/active-count";
 import { expectedJobs } from "../src/harden/verification/ci-filters";
+import { TOO_LONG } from "../src/harden/verification/ci-reader";
+import { KeptFiles } from "../src/harden/verification/track/kept-files";
 import { ASKS_PER_MINUTE } from "../src/harden/verification/track/tracker";
 import { GithubRateLimitError } from "../src/services/github/client";
 import { pr } from "./support/dashboard-env";
@@ -238,6 +240,57 @@ describe("every check on a pull request's head", () => {
     });
   });
 
+  it("never settles on files that take too long, and doesn't keep asking", async () => {
+    env.ports.workflows.expected = async () => TOO_LONG;
+    const checks = await settled();
+    expect(named(checks, "Workflow files")).toMatchObject({
+      state: "missing",
+      why: expect.stringMatching(/in the time allowed/),
+    });
+    expect((await answer()).checks?.settled).toBe(false);
+    expect(recorded()).toEqual([]);
+    const { head } = calls;
+    await tick(30);
+    expect(calls.head).toBe(head);
+    // A push is a new head, with files of its own.
+    world.open = [change({ headSha: NEXT })];
+    world.heads.set(NEXT, prHead(NEXT));
+    await tick(1);
+    expect(calls.head).toBe((head ?? 0) + 1);
+  });
+
+  it("reads the base branch's files for a pull request from outside, and says so", async () => {
+    env.state.own = false;
+    expect(named(await settled(), "Workflow files")).toBeUndefined();
+    expect(new Set(world.filesOf)).toEqual(new Set([change().baseBranch]));
+    world.open = [change({ headSha: NEXT })];
+    world.heads.set(NEXT, prHead(NEXT));
+    world.paths.set(7, [".github/workflows/ci.yml"]);
+    await tick(1);
+    expect(named((await answer()).checks?.checks ?? [], "Workflow files")).toMatchObject({
+      state: "missing",
+      why: expect.stringMatching(/comes from outside and changes workflow files/),
+    });
+  });
+
+  it("keeps what it fetched only for open heads, their bases and releases", async () => {
+    await settled();
+    expect(world.kept).toEqual(new Set([SHA, change().baseBranch]));
+    world.open = [change({ headSha: NEXT })];
+    await tick(1);
+    expect(world.kept.has(SHA)).toBe(false);
+    const files = new KeptFiles();
+    const at = { projectId: "p1", ref: SHA };
+    const its = { ...at, number: 7, base: "main" };
+    files.setTexts(at, new Map([["blob", "text"]]));
+    files.setPaths(its, { paths: ["a"], complete: true });
+    files.keepOnly("p2", new Set());
+    expect([files.text("blob"), files.paths(its)?.paths]).toEqual(["text", ["a"]]);
+    expect(files.paths({ ...its, base: "next" })).toBeUndefined();
+    files.keepOnly("p1", new Set([NEXT]));
+    expect([files.text("blob"), files.paths(its)]).toEqual([undefined, undefined]);
+  });
+
   it("keeps reading the others when one pull request can't be read", async () => {
     world.open = [change(), change({ number: 8, headSha: NEXT, headBranch: "other" })];
     world.heads.set(NEXT, prHead(NEXT));
@@ -411,6 +464,10 @@ describe("upstream syncs", () => {
     });
     world.heads.set(SHA, { ...prHead(SHA), statuses: [quarantine("success")] });
     await tick(6);
+    expect(syncs()[0]).toMatchObject({
+      state: "running",
+      stage: "Approved; whether its CI passed isn't known yet.",
+    });
     world.ciPassed.set(7, false);
     expect(syncs()[0]).toMatchObject({
       state: "running",
@@ -422,6 +479,18 @@ describe("upstream syncs", () => {
       stage: "Approved by the review: the owner decides the merge.",
     });
     expect(running()).toMatchObject({ syncs: 0 });
+  });
+
+  it("names the check an approved sync misses while its CI isn't known to have passed", async () => {
+    world.labels.set(7, ["sync-approved"]);
+    const head = prHead(SHA);
+    const runs = head.runs.filter((r) => r.name !== "CI result");
+    world.heads.set(SHA, { ...head, runs, statuses: [quarantine("success")] });
+    await settled();
+    expect(syncs()[0]).toMatchObject({
+      state: "running",
+      stage: "Approved; missing on its head: CI result.",
+    });
   });
 
   it("believes the quarantine status only from its own workflow", async () => {

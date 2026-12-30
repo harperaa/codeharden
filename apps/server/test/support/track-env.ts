@@ -318,6 +318,10 @@ export interface TrackWorld {
   paths: Map<number, string[]>;
   heads: Map<string, TrackHead>;
   workflows: WorkflowFile[];
+  /** The commits and branches whose workflow files were read, in order. */
+  filesOf: string[];
+  /** What the last pass said is still followed. */
+  kept: ReadonlySet<string>;
   tags: TrackTag[];
   commits: Map<string, TrackCommit>;
   runs: Map<string, TrackWorkflowRun[]>;
@@ -345,6 +349,8 @@ export function recordedWorld(): TrackWorld {
     paths: new Map(),
     heads: new Map([[RELEASE_SHA, releaseHead()]]),
     workflows: WORKFLOWS,
+    filesOf: [],
+    kept: new Set(),
     tags: [{ name: TAG, sha: RELEASE_SHA }],
     commits: new Map([
       [
@@ -434,9 +440,13 @@ export function scriptedTrack(world: TrackWorld) {
       count("head", sha);
       return structuredClone(world.heads.get(sha) ?? { runs: [], statuses: [], workflows: [] });
     },
-    workflowFiles: async () => {
+    workflowFiles: async (_p, ref) => {
       count("workflowFiles");
+      world.filesOf.push(ref);
       return world.workflows;
+    },
+    keepOnly: (_p, refs) => {
+      world.kept = refs;
     },
     tags: async () => {
       count("tags");

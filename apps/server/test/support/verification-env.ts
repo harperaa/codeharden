@@ -11,6 +11,8 @@ import {
 } from "@codeden/contracts";
 import type { DependencyBlob } from "../../src/harden/verification/audit-head";
 import type { HeadChecks } from "../../src/harden/verification/ci";
+import { expectedJobs, notApplicableChecks } from "../../src/harden/verification/ci-filters";
+import type { WorkflowReader } from "../../src/harden/verification/ci-reader";
 import type { HeadWorkflowRun } from "../../src/harden/verification/ci-rerun";
 import type {
   LocalJobSpec,
@@ -68,6 +70,12 @@ export const CHANGES: VerificationReviewSubmission = {
   findings: [{ cause: "defect", path: "src/a.ts", text: "The loop stops one short" }],
 } as VerificationReviewSubmission;
 
+/** The reader's answers without its thread (`harden-verification-ci-reader.test.ts` has that). */
+export const inlineReader = (): WorkflowReader => ({
+  expected: async (files, event, change) => expectedJobs(files, event, change),
+  notApplicable: async (input) => notApplicableChecks(input),
+});
+
 export function createVerificationEnv(
   opts: { /** Nobody ever chose the mode. */ untouched?: boolean; track?: TrackPort } = {},
 ) {
@@ -111,6 +119,8 @@ export function createVerificationEnv(
     closedInbox: [] as Array<{ id: string; note: string }>,
     /** Workflow files by ref (a head sha or a branch); a ref not listed: GitHub can't read it. */
     workflows: new Map<string, Array<{ path: string; text: string }>>(),
+    /** Whether a pull request is the project's own (`isOwn`). */
+    own: true,
     /** GitHub's count of the pull request's changed files; null: the list's length. */
     changedFiles: null as number | null,
     pm: [] as Array<{ text: string; sessionId?: string }>,
@@ -275,6 +285,7 @@ export function createVerificationEnv(
       state.told.push(item);
     },
     track: opts.track,
+    workflows: inlineReader(),
     // Open: raised after it was last resolved.
     inboxOpen: (id) => {
       const raised = state.inbox.filter((i) => i.id === id).length;
@@ -336,6 +347,7 @@ export function createVerificationEnv(
       },
       evidence: async () => ({ screenshots: false, testOutput: false }),
       headChecks: async (_p, sha) => state.checks.get(sha) ?? passing(),
+      isOwn: async () => state.own,
       workflowFiles: async (_p, ref) => {
         const files = state.workflows.get(ref);
         if (!files) throw new Error(`no workflows at ${ref}`);

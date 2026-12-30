@@ -4,6 +4,7 @@ import { DEFAULT_REGISTRY, registryPackagePath } from "../../../services/updates
 import { ciAnswersOf } from "../../ci-answers";
 import type { WorkflowFile } from "../ci-filters";
 import { WORKFLOW_LIMITS } from "../ci-patterns";
+import { KeptFiles } from "./kept-files";
 import type {
   TrackGithubRelease,
   TrackJob,
@@ -89,10 +90,7 @@ export function githubTrackPort(s: AppServices, doFetch: typeof fetch = fetch): 
     return res.data;
   };
 
-  /** Workflow files by blob: one commit's differ from the next one's by a file or none. */
-  const blobs = new Map<string, string>();
-  /** A head's files never change. */
-  const paths = new Map<string, { paths: string[]; complete: boolean }>();
+  const kept = new KeptFiles();
   const noWorkflow = new Map<string, number>();
   let npm: { name: string; at: number; data: TrackNpm } | null = null;
 
@@ -109,8 +107,9 @@ export function githubTrackPort(s: AppServices, doFetch: typeof fetch = fetch): 
         )
       ).map((l) => l.name),
     paths: async (projectId, number) => {
-      const key = `${projectId}#${number}@${s.github.data.pr(projectId, number)?.headSha}`;
-      const known = paths.get(key);
+      const pr = s.github.data.pr(projectId, number);
+      const change = { projectId, number, ref: pr?.headSha ?? "", base: pr?.baseBranch ?? "" };
+      const known = kept.paths(change);
       if (known) return known;
       const files = await run((o) =>
         o.paginate(o.rest.pulls.listFiles, {
@@ -125,7 +124,7 @@ export function githubTrackPort(s: AppServices, doFetch: typeof fetch = fetch): 
         ),
         complete: files.length < MAX_FILES,
       };
-      paths.set(key, answer);
+      kept.setPaths(change, answer);
       return answer;
     },
     head: async (projectId, sha) => {
@@ -168,10 +167,11 @@ export function githubTrackPort(s: AppServices, doFetch: typeof fetch = fetch): 
         workflows: workflows.map((w) => runOf(w as RawRun)),
       };
     },
-    workflowFiles: async (projectId, sha) => {
+    keepOnly: (projectId, refs) => kept.keepOnly(projectId, refs),
+    workflowFiles: async (projectId, ref) => {
       const repo = at(projectId);
       const listing = await run((o) =>
-        o.rest.repos.getContent({ ...repo, path: WORKFLOWS_DIR, ref: sha }),
+        o.rest.repos.getContent({ ...repo, path: WORKFLOWS_DIR, ref }),
       ).then(
         (r) => r.data,
         (error: unknown) => {
@@ -183,20 +183,24 @@ export function githubTrackPort(s: AppServices, doFetch: typeof fetch = fetch): 
       if (!Array.isArray(listing)) return [{ path: WORKFLOWS_DIR, text: null }];
       const files = listing.filter((f) => /\.ya?ml$/.test(f.name));
       if (files.length > MAX_WORKFLOW_FILES) return [{ path: WORKFLOWS_DIR, text: null }];
+      // Too much together: none is read, so none is fetched.
+      const over = files.reduce((n, f) => n + f.size, 0) > WORKFLOW_LIMITS.totalChars;
       const out: WorkflowFile[] = [];
+      const texts = new Map<string, string>();
       for (const f of files) {
-        if (f.type !== "file" || f.size > WORKFLOW_LIMITS.fileChars) {
+        if (over || f.type !== "file" || f.size > WORKFLOW_LIMITS.fileChars) {
           out.push({ path: f.path, text: null });
           continue;
         }
-        let text = blobs.get(f.sha);
+        let text = kept.text(f.sha);
         if (text === undefined) {
           const { data } = await run((o) => o.rest.git.getBlob({ ...repo, file_sha: f.sha }));
           text = Buffer.from(data.content, "base64").toString("utf8");
-          blobs.set(f.sha, text);
         }
+        texts.set(f.sha, text);
         out.push({ path: f.path, text });
       }
+      kept.setTexts({ projectId, ref }, texts);
       return out;
     },
     tags: async (projectId) =>

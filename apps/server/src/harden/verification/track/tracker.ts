@@ -143,7 +143,18 @@ export class Tracker {
         }
         if (!ctx.live()) return;
       }
+      // After the reads: a new head takes over the files it shares with the one it replaced.
+      this.forget(project.id);
     }
+  }
+
+  /** What was kept for pull requests that closed and heads that were replaced isn't needed. */
+  private forget(projectId: string): void {
+    const { track, db } = this.deps;
+    const open = track.prs(projectId, "open");
+    const releases = db.releases(projectId).map((r) => r.commit);
+    const refs = [...open.flatMap((pr) => [pr.headSha, pr.baseBranch]), ...releases];
+    track.keepOnly(projectId, new Set(refs.filter((ref) => ref !== null)));
   }
 
   private checksOf(projectId: string, sha: string): VerificationHeadChecks | null {

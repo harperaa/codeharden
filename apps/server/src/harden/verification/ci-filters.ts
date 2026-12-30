@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { isScalar, parseDocument, visit } from "yaml";
 import { type Mode, patternMatcher, Unreadable, WORKFLOW_LIMITS, Work } from "./ci-patterns";
 
 /**
  * Which listed CI checks don't apply to a pull request because the workflow that would report
  * them is filtered by path or branch and this pull request doesn't match the filter
- * (`docs/codeharden-verification-mode.md`, "What one run does"; issue #227). Pure.
+ * (`docs/codeharden-verification-mode.md`, "What one run does"; issue #227). Pure, and run only in
+ * the reader's thread (`ci-reader.ts`): the app itself never calls this on its own thread.
  *
  * It only ever says "not applicable" when it can show that no workflow that could report the
  * name runs for this pull request: every workflow file read, every one that could produce the
@@ -180,13 +182,38 @@ function distinctKeys(items: ReadonlyArray<{ key: unknown }>): void {
   }
 }
 
+/** What was read of each version of a file, by its text's hash; null: it can't be read. */
+const versions = new Map<string, ParsedWorkflow | null>();
+const VERSIONS_KEPT = 100;
+
+/** The file as read, once per version: one commit's files differ from the next one's by few. */
 function parseWorkflow(file: WorkflowFile): ParsedWorkflow {
-  const unreadable = () => new Unreadable(file.path);
-  if (file.text === null || file.text.length > WORKFLOW_LIMITS.fileChars) throw unreadable();
+  if (file.text === null || file.text.length > WORKFLOW_LIMITS.fileChars) {
+    throw new Unreadable(file.path);
+  }
+  const version = createHash("sha256").update(file.text).digest("hex");
+  let known = versions.get(version);
+  if (known === undefined) {
+    try {
+      known = readWorkflow(file.path, file.text);
+    } catch (error) {
+      if (!(error instanceof Unreadable)) throw error;
+      known = null;
+    }
+    versions.set(version, known);
+    const [oldest] = versions.keys();
+    if (versions.size > VERSIONS_KEPT && oldest !== undefined) versions.delete(oldest);
+  }
+  if (!known) throw new Unreadable(file.path);
+  return known;
+}
+
+function readWorkflow(path: string, text: string): ParsedWorkflow {
+  const unreadable = () => new Unreadable(path);
   let doc: unknown;
   try {
     // The library's own check for a key given twice compares each with every other one.
-    const read = parseDocument(file.text, { uniqueKeys: false });
+    const read = parseDocument(text, { uniqueKeys: false });
     if (read.errors.length > 0) throw unreadable();
     visit(read, { Map: (_, map) => distinctKeys(map.items) });
     doc = read.toJS({ maxAliasCount: 10 });

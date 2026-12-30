@@ -4,6 +4,7 @@ import { ACTIONS_BOT_LOGIN } from "../../dashboard/services-deps";
 import { VERIFICATION_STATUS_CONTEXT } from "../ci";
 import type { ExpectedJobs } from "../ci-filters";
 import { fixedParts, type Matcher, templateMatcher } from "../ci-patterns";
+import { TOO_LONG } from "../ci-reader";
 import type { TrackCheckRun, TrackHead, TrackWorkflowRun } from "./ports";
 
 /**
@@ -50,9 +51,11 @@ export interface HeadContext {
   event: "pull_request" | "push";
   /**
    * The jobs of those workflows (`expectedJobs`); null: GitHub didn't give the files this time,
-   * so the reading isn't settled and is made again.
+   * so the reading isn't settled and is made again; `TOO_LONG`: they can't be read.
    */
-  expected: ExpectedJobs | null;
+  expected: ExpectedJobs | typeof TOO_LONG | null;
+  /** The base branch's files were read, though this pull request changes some of them. */
+  baseOnly: boolean;
   /** The confirmed CI check names (`ciChecks`), expected on a pull request. */
   listed: readonly string[];
   draft: boolean;
@@ -70,7 +73,7 @@ export interface HeadContext {
   conflicting: boolean;
 }
 
-/** The row that stands in while GitHub didn't give the workflow files; never a settled one. */
+/** The row that says what isn't known because the workflow files weren't read. */
 const FILES_UNREAD = "Workflow files";
 
 const ACTIONS_APP = "github-actions";
@@ -201,7 +204,8 @@ export function headChecksOf(head: TrackHead, c: HeadContext): VerificationTrack
     );
   };
   const covered: Matcher[] = [];
-  for (const job of c.expected?.jobs ?? []) {
+  const expected = c.expected === TOO_LONG ? null : c.expected;
+  for (const job of expected?.jobs ?? []) {
     const isJob = templateMatcher(job.name);
     covered.push(isJob);
     if (job.runs === "unknown" || [...reported].some(isJob)) continue;
@@ -219,7 +223,7 @@ export function headChecksOf(head: TrackHead, c: HeadContext): VerificationTrack
     if (reported.has(name) || covered.some((isJob) => isJob(name))) continue;
     absent(name, null, null);
   }
-  for (const path of c.expected?.unreadable ?? []) {
+  for (const path of expected?.unreadable ?? []) {
     out.push(
       row(path, "missing", {
         why: "This workflow file couldn't be read, so its checks aren't known.",
@@ -230,6 +234,15 @@ export function headChecksOf(head: TrackHead, c: HeadContext): VerificationTrack
     out.push(
       row(FILES_UNREAD, "queued", {
         why: "They couldn't be read from GitHub, so a missing check wouldn't show. They are asked for again.",
+      }),
+    );
+  } else if (c.expected === TOO_LONG || c.baseOnly) {
+    out.push(
+      row(FILES_UNREAD, "missing", {
+        why:
+          c.expected === TOO_LONG
+            ? "They couldn't be read in the time allowed, so a missing check wouldn't show."
+            : "This pull request comes from outside and changes workflow files. Those of its base branch were read, so a check only its own files define shows once it reports.",
       }),
     );
   }

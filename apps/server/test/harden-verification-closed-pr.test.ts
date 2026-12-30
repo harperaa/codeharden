@@ -107,6 +107,29 @@ describe("path-filtered CI checks", () => {
     expect(lastRun()?.state).toBe("not_verified");
     expect(ciCheck()).toMatchObject({ state: "fail", cause: "ci_not_started" });
   });
+
+  it("reads only the base branch's files for a pull request from outside", async () => {
+    env.state.linked = false;
+    env.state.sandbox = "docker";
+    env.state.own = false;
+    env.state.workflows.delete(SHA_A);
+    const run = async () => {
+      await env.service.request("p1", 7, null);
+      await env.settle();
+      env.minutes(6);
+      await env.settle(2);
+      return ciCheck()?.state;
+    };
+    expect(await run()).toBe("pass");
+    // One that changes workflow files may change what runs, so nothing is left out.
+    env.close();
+    env = createVerificationEnv();
+    setUp();
+    env.state.linked = false;
+    env.state.sandbox = "docker";
+    env.state.pr.files = ["src/a.ts", ".github/workflows/new.yml"];
+    expect(await run()).not.toBe("pass");
+  });
 });
 
 describe("a pull request nothing could judge", () => {
@@ -144,6 +167,53 @@ describe("a pull request nothing could judge", () => {
     env.restart();
     await env.settle();
     expect(env.state.closedInbox).toEqual([{ id: ITEM, note: "The pull request was merged" }]);
+  });
+
+  it("sends a CI check that failed to a fix round, though another one never reported", async () => {
+    nobodyChose();
+    env.state.checks.set(SHA_A, failing());
+    env.state.pr.files = ["src/a.ts", "src/a.test.ts", "packages/providers/src/policy/rules.ts"];
+    await runPastGrace();
+    expect(lastRun()?.state).toBe("failed");
+    expect(ciCheck()).toMatchObject({ state: "fail", escalate: false, cause: "test_failure" });
+    expect(env.state.messages).toHaveLength(1);
+    expect(env.state.messages[0]?.text).toContain("CI failed: test.");
+    expect(env.state.messages[0]?.text).toContain(COMPARE);
+    expect(env.state.posted.at(-1)?.state).toBe("failure");
+  });
+
+  it("says a CI check failed to whoever asked for the run", async () => {
+    env.state.checks.set(SHA_A, failing());
+    env.state.pr.files = ["src/a.ts", "src/a.test.ts", "packages/providers/src/policy/rules.ts"];
+    await env.service.request("p1", 7, "pm-1");
+    await env.settle();
+    env.minutes(6);
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle(2);
+    expect(lastRun()?.state).toBe("failed");
+    expect(env.state.pm[0]?.text).toContain("CI failed: test.");
+    expect(env.state.pm[0]?.text).not.toContain("Nothing was found wrong");
+  });
+
+  it("posts no commit status where the project has no CI at all", async () => {
+    env.close();
+    env = createVerificationEnv({ untouched: true });
+    env.ports.github.mergedHeads = async () => [];
+    env.state.checks.set(SHA_A, { runs: [], statuses: [] });
+    await runPastGrace();
+    expect(lastRun()?.state).toBe("not_verified");
+    expect(env.state.posted).toEqual([]);
+    env.state.pr.state = "merged";
+    await env.settle();
+    expect(env.state.posted).toEqual([]);
+  });
+
+  it("posts one as soon as something reports on its head", async () => {
+    env.close();
+    env = createVerificationEnv({ untouched: true });
+    env.ports.github.mergedHeads = async () => [];
+    await runPastGrace();
+    expect(env.state.posted.map((p) => p.state)).toEqual(["pending", "error"]);
   });
 
   it("still fixes a failure that was found beside it", async () => {

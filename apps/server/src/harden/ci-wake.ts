@@ -267,9 +267,9 @@ function ciPassedOf(s: AppServices): CiWakeDeps["ci"] {
   return {
     count: (pr) => {
       if (!ci) {
-        const { github, now, log } = servicesPorts(s);
+        const { github, now, log, workflows } = servicesPorts(s);
         const stored = (id: string) => verificationOf(s).settings.project(id).ciChecks;
-        ci = new CiPassed({ github, now, log, stored });
+        ci = new CiPassed({ github, now, log, stored, workflows });
       }
       return ci.count(pr);
     },

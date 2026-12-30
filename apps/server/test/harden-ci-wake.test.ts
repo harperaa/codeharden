@@ -9,6 +9,7 @@ import { FACTORY_STARTER } from "../src/services/factory/sessions";
 import { PR_FEEDBACK_MAX_ROUNDS, PrFeedbackService } from "../src/services/sessions/pr-feedback";
 import type { FakeCheck } from "./support/fake-github";
 import { createGithubEnv, type GithubEnv } from "./support/github-env";
+import { inlineReader } from "./support/verification-env";
 
 /** A session is woken when its pull request's checks finish (`harden/ci-wake.ts`). */
 
@@ -52,6 +53,7 @@ function reads(): CiReads {
   } as unknown as CiReads["github"];
   return {
     github,
+    workflows: inlineReader(),
     stored: () => listed && { names: listed, source: "person", confirmedAt: null },
     now: () => new Date(nowMs),
     log: () => undefined,

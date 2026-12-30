@@ -245,7 +245,7 @@ describe("the size of workflow files read", () => {
     ["a file", [{ ...ci, text: ci.text + filler(WORKFLOW_LIMITS.fileChars) }]],
     [
       "all files together",
-      list(5, (i) => ({ path: `${i}.yml`, text: ci.text + filler(120 * 1024) })),
+      list(3, (i) => ({ path: `${i}.yml`, text: ci.text + filler(60 * 1024) })),
     ],
     [
       "the jobs of a file",
@@ -281,7 +281,7 @@ describe("the size of workflow files read", () => {
   });
 
   it("reads a file with very many keys to an answer", () => {
-    const text = ci.text + list(14_000, (i) => `k${i}:\n`).join("");
+    const text = ci.text + list(7_500, (i) => `k${i}:\n`).join("");
     expect(text.length).toBeLessThan(WORKFLOW_LIMITS.fileChars);
     const { jobs, unreadable } = expectedJobs([{ ...ci, text }], "pull_request", change);
     expect(unreadable).toEqual([]);

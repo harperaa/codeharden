@@ -6,6 +6,7 @@ import type {
 } from "@codeden/contracts";
 import { errorMessage } from "../../../services/errors";
 import { GithubRateLimitError } from "../../../services/github/client";
+import { TOO_LONG } from "../ci-reader";
 import { headChecksOf, isActive, isSettled, stateOf } from "./checks";
 import { expectedOn } from "./expected";
 import { recordHead, type TrackCtx } from "./head-tracker";
@@ -219,13 +220,15 @@ export class ReleaseTracker {
     const now = ctx.ports.now();
     const known = this.heads.get(key);
     const age = known ? now.getTime() - known.at : Number.POSITIVE_INFINITY;
-    if (known && (known.checks.settled ? !newest || age < NEWEST_AGAIN_MS : age < 60_000)) {
+    const done = known && isSettled(known.checks.checks);
+    if (known && (done ? !newest || age < NEWEST_AGAIN_MS : age < 60_000)) {
       return known.checks;
     }
     const commit = await this.commit(ctx, projectId, tag.sha);
     const branch = ctx.ports.github.repo(projectId).defaultBranch;
     const head = await ctx.track.head(projectId, tag.sha);
-    const expected = await expectedOn(ctx.track, { projectId, sha: tag.sha, head }, "push", {
+    const at = { projectId, sha: tag.sha, ref: tag.sha, head };
+    const expected = await expectedOn(ctx, at, "push", {
       paths: [],
       complete: false,
       baseBranch: branch,
@@ -234,6 +237,7 @@ export class ReleaseTracker {
     const list = headChecksOf(head, {
       event: "push",
       expected,
+      baseOnly: false,
       listed: [],
       draft: false,
       docsOnly: null,
@@ -249,7 +253,7 @@ export class ReleaseTracker {
       headSha: tag.sha,
       prNumber: null,
       readAt: now.toISOString(),
-      settled: isSettled(list),
+      settled: isSettled(list) && expected !== TOO_LONG,
       checks: list.slice(0, 500),
       sync: false,
       labels: [],

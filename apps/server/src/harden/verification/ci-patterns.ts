@@ -8,11 +8,14 @@
 /** A workflow, or a part of it, that can't be read with certainty. */
 export class Unreadable extends Error {}
 
-/** What is read of a repository's workflow files. This repository's largest file is 56 KB. */
+/**
+ * What is read of a repository's workflow files. This repository's largest file is 56 KB, all of
+ * them together 122 KB. `ci-reader.ts` bounds the time it all may take.
+ */
 export const WORKFLOW_LIMITS = {
-  fileChars: 128 * 1024,
+  fileChars: 64 * 1024,
   /** All of one commit's files together. */
-  totalChars: 512 * 1024,
+  totalChars: 128 * 1024,
   jobsPerFile: 200,
   jobs: 500,
   nameChars: 300,
@@ -149,6 +152,8 @@ export function patternMatcher(pattern: string, mode: Mode, work: Work = new Wor
   const tokens = tokensOf(pattern, mode);
   const end = tokens.length;
   return (value) => {
+    // The value's own length counts too.
+    work.spend(value.length);
     if (/[\r\n\u2028\u2029]/.test(value)) throw new Unreadable("a name with a line break");
     let now = new Uint8Array(end + 1);
     let next = new Uint8Array(end + 1);
@@ -167,7 +172,8 @@ export function patternMatcher(pattern: string, mode: Mode, work: Work = new Wor
       }
     };
     settle(now);
-    for (const c of value.split("")) {
+    for (let at = 0; at < value.length; at += 1) {
+      const c = value[at] as string;
       work.spend(high - low + 1);
       let from = end + 1;
       let to = -1;

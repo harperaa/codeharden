@@ -120,10 +120,13 @@ export interface TrackPort {
   paths(projectId: string, number: number): Promise<{ paths: string[]; complete: boolean }>;
   head(projectId: string, sha: string): Promise<TrackHead>;
   /**
-   * The workflow files at a commit (none when it has no such folder); throws when GitHub didn't
-   * answer. One that is there and can't be read, however often it is asked for, has no text.
+   * The workflow files at a commit or a branch (none when it has no such folder); throws when
+   * GitHub didn't answer. One that is there and can't be read, however often it is asked for, has
+   * no text.
    */
-  workflowFiles(projectId: string, sha: string): Promise<WorkflowFile[]>;
+  workflowFiles(projectId: string, ref: string): Promise<WorkflowFile[]>;
+  /** Forget the workflow files and path lists kept for the project's other commits and branches. */
+  keepOnly(projectId: string, refs: ReadonlySet<string>): void;
   /** The newest tags, the runs of one workflow file (empty when there is no such file), releases. */
   tags(projectId: string): Promise<TrackTag[]>;
   runsOf(projectId: string, workflowFile: string): Promise<TrackWorkflowRun[]>;

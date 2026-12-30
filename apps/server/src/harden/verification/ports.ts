@@ -15,6 +15,7 @@ import type { DependencyBlob } from "./audit-head";
 import type { HeadChecks } from "./ci";
 import type { WorkflowFile } from "./ci-filters";
 import type { RequiredCheck } from "./ci-list";
+import type { WorkflowReader } from "./ci-reader";
 import type { HeadWorkflowRun } from "./ci-rerun";
 import type { IntakeSource } from "./intake";
 import type { PrFacts } from "./rules";
@@ -70,6 +71,11 @@ export interface VerificationGithub {
    * them all. Absent: no filter is read, and every listed check stays required.
    */
   workflowFiles?(projectId: string, ref: string): Promise<WorkflowFile[]>;
+  /**
+   * Whether the pull request's head is in this repository and its author is trusted: only then
+   * are the workflow files at its head read.
+   */
+  isOwn(projectId: string, number: number): Promise<boolean>;
   /**
    * GitHub Actions workflow runs on the head, with their attempt (phase 4b, `ci-rerun.ts`).
    * Absent: CI's failures are never re-run.
@@ -292,6 +298,8 @@ export interface VerificationPorts {
   projects(): Project[];
   github: VerificationGithub;
   sessions: VerificationSessions;
+  /** Reads workflow files on a thread of its own, within a time limit. */
+  workflows: WorkflowReader;
   /**
    * Upstream's event log, read only, for the factory intake (phase 3b): events after a `seq`,
    * oldest first. Absent: no intake (the factory's history isn't recorded).

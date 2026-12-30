@@ -7,6 +7,8 @@ import { hardenWithoutVerification } from "../../ci-checks";
 import { isSyncPr } from "../../dashboard/facts";
 import { testShape } from "../../dashboard/sensitive";
 import { syncRuleStatus } from "../../dashboard/services-deps";
+import { changesWorkflows } from "../ci-applicable";
+import { TOO_LONG } from "../ci-reader";
 import type { VerificationPorts } from "../ports";
 import type { VerificationRecordDb } from "../record-db";
 import { headChecksOf, isSettled } from "./checks";
@@ -37,6 +39,8 @@ interface Live {
   /** What the sync said when it was read. */
   print: string;
   at: number;
+  /** Whether asking again may bring more by itself. */
+  more: boolean;
 }
 
 export interface TrackCtx {
@@ -92,6 +96,8 @@ export class HeadTracker {
   private readonly seen = new Map<string, number>();
   /** When a head couldn't be read: it waits its turn again, and holds up nobody else. */
   private readonly failed = new Map<string, number>();
+  /** Whether each pull request is the project's own (`VerificationGithub.isOwn`). */
+  private readonly own = new Map<string, boolean>();
 
   clear(): void {
     this.heads.clear();
@@ -139,14 +145,14 @@ export class HeadTracker {
     if (!live) {
       const recorded = ctx.db.headChecks(pr.projectId, pr.headSha as string);
       if (recorded && stands(recorded, pr)) {
-        live = { checks: recorded, print, at: Date.parse(recorded.readAt) };
+        live = { checks: recorded, print, at: Date.parse(recorded.readAt), more: false };
         this.heads.set(key, live);
       }
     }
     if (live?.print !== print) return true;
     // What is still pending an hour after a pull request ended isn't waited for.
     const over = pr.closedAt !== null && now - Date.parse(pr.closedAt) > 60 * 60_000;
-    return !live.checks.settled && !over && now - live.at >= UNSETTLED_MS;
+    return live.more && !over && now - live.at >= UNSETTLED_MS;
   }
 
   /** Read a pull request's head from GitHub now, and record it when it has settled. */
@@ -158,14 +164,15 @@ export class HeadTracker {
     const key = `${pr.projectId}:${sha}`;
     const first = this.seen.get(key) ?? now.getTime();
     this.seen.set(key, first);
-    const [head, files, labels] = await Promise.all([
+    const [head, files, labels, own] = await Promise.all([
       track.head(pr.projectId, sha),
       track.paths(pr.projectId, pr.number),
       track.labels(pr.projectId, pr.number),
+      this.isOwn(ctx, pr),
     ]);
     const expected = await expectedOn(
-      track,
-      { projectId: pr.projectId, sha, head },
+      ctx,
+      { projectId: pr.projectId, sha, ref: own ? sha : pr.baseBranch, head },
       "pull_request",
       {
         paths: files.paths,
@@ -186,6 +193,7 @@ export class HeadTracker {
     const list = headChecksOf(head, {
       event: "pull_request",
       expected,
+      baseOnly: !own && changesWorkflows(files),
       listed: ctx.listed(pr.projectId),
       draft: pr.state === "draft",
       docsOnly: files.complete ? testShape(files.paths).docsOnly : null,
@@ -201,15 +209,27 @@ export class HeadTracker {
       headSha: sha,
       prNumber: pr.number,
       readAt: now.toISOString(),
-      settled: isSettled(list),
+      settled: isSettled(list) && expected !== TOO_LONG,
       checks: list.slice(0, 500),
       sync,
       labels: labels.map((l) => l.slice(0, 100)).slice(0, 100),
       seen: seenOf(pr),
     };
     if (!ctx.live()) return checks;
-    this.heads.set(key, { checks, print: printOf(pr), at: now.getTime() });
+    this.heads.set(key, {
+      checks,
+      print: printOf(pr),
+      at: now.getTime(),
+      more: !isSettled(list),
+    });
     recordHead(ctx, checks);
     return checks;
+  }
+
+  /** Whose pull request it is doesn't change: GitHub is asked once. */
+  private async isOwn(ctx: TrackCtx, pr: GithubPr): Promise<boolean> {
+    const known = this.own.get(pr.id) ?? (await ctx.ports.github.isOwn(pr.projectId, pr.number));
+    this.own.set(pr.id, known);
+    return known;
   }
 }
