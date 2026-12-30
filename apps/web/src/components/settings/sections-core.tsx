@@ -7,7 +7,8 @@ import { AgentClisSettingsSection } from "@/components/harden/agent-clis";
 import { DecisionStyleSettingsSection } from "@/components/harden/decision-style";
 import { FactoryAppPreviewSettingsSection } from "@/components/harden/factory-app-preview";
 import { OwnerGrantsSettingsSection } from "@/components/harden/owner-grants";
-import { AUTONOMY } from "@/components/thread/autonomy";
+import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
+import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
@@ -192,28 +193,36 @@ export function ProviderSettings() {
 
 export function AutonomySettings() {
   const { settings, update } = useSettings();
+  const { choose, dialog, blocked } = useUnrestrictedConfirm(settings.autonomy.default, (level) =>
+    update({ autonomy: { default: level } }),
+  );
   return (
     <SettingsSection
       title="Default permissions"
-      description="From Read-only to Full, mapped onto each provider's native enforcement. Override per project, per session and per automation."
+      description="From Read-only to Unrestricted, mapped onto each provider's native enforcement. Override per project, per session and per automation."
     >
       <div className="grid gap-2 p-3">
-        {(Object.keys(AUTONOMY) as (keyof typeof AUTONOMY)[]).map((level) => {
+        {AUTONOMY_LEVELS.map((level) => {
           const a = AUTONOMY[level];
           const active = settings.autonomy.default === level;
+          const danger = level === "unrestricted";
           return (
             <button
               key={level}
               type="button"
-              onClick={() => update({ autonomy: { default: level } })}
+              disabled={danger && blocked !== null}
+              onClick={() => choose(level)}
               className={cn(
-                "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors",
+                "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
                 active ? "border-primary/50 bg-primary/[0.06]" : "border-border hover:bg-accent/40",
+                active && danger && "border-destructive/60 bg-destructive/[0.06]",
               )}
             >
               <a.icon className={cn("mt-0.5 size-4", a.tone)} />
               <span>
-                <span className="block text-[13.5px] font-medium">
+                <span
+                  className={cn("block text-[13.5px] font-medium", danger && "text-destructive")}
+                >
                   {a.label}
                   {level === "auto" && (
                     <span className="ml-2 text-2xs font-normal text-muted-foreground">
@@ -221,12 +230,15 @@ export function AutonomySettings() {
                     </span>
                   )}
                 </span>
-                <span className="block text-2xs text-muted-foreground">{a.description}</span>
+                <span className="block text-2xs text-muted-foreground">
+                  {(danger && blocked) || a.description}
+                </span>
               </span>
             </button>
           );
         })}
       </div>
+      {dialog}
       <SettingRow
         label="Risky actions"
         help="Writes outside the worktree, force pushes, deleting branches, global installs, unlisted network hosts and secrets access always go to your inbox in Auto."

@@ -1,8 +1,9 @@
 # The classifier comparison check
 
 CodeHarden's rule for the approval classifier (`packages/providers/src/policy/`,
-`packages/providers/src/harden/`): a change may only add asks. No command, read, write or search may
-get a less severe verdict than on the base branch, or stop asking. The "Classifier comparison"
+`packages/providers/src/harden/`): it never gets looser by accident. Fewer needless asks are wanted,
+but no command, read, write or search gets a less severe verdict than on the base branch, or stops
+asking, unless the pull request lists it with a reason and it is reviewed. The "Classifier comparison"
 workflow (`.github/workflows/harden-classifier-compare.yml`) checks the rule on pull requests into
 the working branch.
 

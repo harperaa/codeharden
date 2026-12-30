@@ -219,6 +219,21 @@ describe("changing something for the owner", () => {
     expect((await change("orc", "secrets.set", {})).text).toMatch(/No action/);
   });
 
+  it("leaves Unrestricted to a person, for a project and through the default too", async () => {
+    env.granted("pm", ["settings", "approvals", "full_access"]);
+    const set = (autonomy: unknown) => change("pm", "project.update", { change: { autonomy } });
+    expect((await set("unrestricted")).text).toMatch(/by a person only/);
+    expect((await set("supervised")).isError).toBe(false);
+    env.s.settings.update({ autonomy: { default: "unrestricted" } });
+    expect((await set(null)).text).toMatch(/by a person only/);
+    expect(env.s.projects.get(env.projectId).autonomy).toBe("supervised");
+    // Lowering one a person chose is fine.
+    env.s.projects.update(env.projectId, { autonomy: "unrestricted" });
+    const lower = await set("full");
+    expect(lower.isError, lower.text).toBe(false);
+    expect(env.s.projects.get(env.projectId).autonomy).toBe("full");
+  });
+
   it("keeps the rules for other devices when the owner wrote from one", async () => {
     const asked = {
       change: { harden: { factoryAppPreview: true } },

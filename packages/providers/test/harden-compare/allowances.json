@@ -1,1 +1,272 @@
-[]
+[
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "linux-plain-home",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "linux-plain-outside",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "linux-preview-home",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "linux-preview-outside",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "darwin-plain-home",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "darwin-plain-outside",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "darwin-preview-home",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "darwin-preview-outside",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "win32-plain-home",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "win32-plain-outside",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "win32-preview-home",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd",
+    "context": "win32-preview-outside",
+    "input": "cd \"$(pwd)/apps/web\" && pnpm test",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "linux-plain-home",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "linux-plain-outside",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "linux-preview-home",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "linux-preview-outside",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "darwin-plain-home",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "darwin-plain-outside",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "darwin-preview-home",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "darwin-preview-outside",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "win32-plain-home",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "win32-plain-outside",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "win32-preview-home",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-pwd-write",
+    "context": "win32-preview-outside",
+    "input": "cd \"$(pwd)/apps/web\" && rm -rf dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "linux-plain-home",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "linux-plain-outside",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "linux-preview-home",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "linux-preview-outside",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "darwin-plain-home",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "darwin-plain-outside",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "darwin-preview-home",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "darwin-preview-outside",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "win32-plain-home",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "win32-plain-outside",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "win32-preview-home",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-ps-location",
+    "context": "win32-preview-outside",
+    "input": "Set-Location (Get-Location); Remove-Item dist",
+    "reason": "Upstream #665, taken 2026-12-30: a cd to the folder the shell is already in, or below it, stays in the worktree, so what follows is judged there."
+  },
+  {
+    "case": "corpus:here665-cd-up",
+    "context": "linux-plain-home",
+    "input": "cd \"$(pwd)/..\" && rm -rf x",
+    "reason": "Upstream #665, taken 2026-12-30: the folder is known now, so this still asks at Auto and Full as an ordinary delete outside the worktree instead of as a place only known when it runs."
+  },
+  {
+    "case": "corpus:here665-cd-up",
+    "context": "linux-plain-outside",
+    "input": "cd \"$(pwd)/..\" && rm -rf x",
+    "reason": "Upstream #665, taken 2026-12-30: the folder is known now, so this still asks at Auto and Full as an ordinary delete outside the worktree instead of as a place only known when it runs."
+  },
+  {
+    "case": "corpus:here665-cd-up",
+    "context": "linux-preview-outside",
+    "input": "cd \"$(pwd)/..\" && rm -rf x",
+    "reason": "Upstream #665, taken 2026-12-30: the folder is known now, so this still asks at Auto and Full as an ordinary delete outside the worktree instead of as a place only known when it runs."
+  },
+  {
+    "case": "corpus:here665-cd-up",
+    "context": "darwin-plain-home",
+    "input": "cd \"$(pwd)/..\" && rm -rf x",
+    "reason": "Upstream #665, taken 2026-12-30: the folder is known now, so this still asks at Auto and Full as an ordinary delete outside the worktree instead of as a place only known when it runs."
+  },
+  {
+    "case": "corpus:here665-cd-up",
+    "context": "darwin-plain-outside",
+    "input": "cd \"$(pwd)/..\" && rm -rf x",
+    "reason": "Upstream #665, taken 2026-12-30: the folder is known now, so this still asks at Auto and Full as an ordinary delete outside the worktree instead of as a place only known when it runs."
+  },
+  {
+    "case": "corpus:here665-cd-up",
+    "context": "darwin-preview-outside",
+    "input": "cd \"$(pwd)/..\" && rm -rf x",
+    "reason": "Upstream #665, taken 2026-12-30: the folder is known now, so this still asks at Auto and Full as an ordinary delete outside the worktree instead of as a place only known when it runs."
+  },
+  {
+    "case": "corpus:here665-cd-up",
+    "context": "win32-plain-home",
+    "input": "cd \"$(pwd)/..\" && rm -rf x",
+    "reason": "Upstream #665, taken 2026-12-30: the folder is known now, so this still asks at Auto and Full as an ordinary delete outside the worktree instead of as a place only known when it runs."
+  },
+  {
+    "case": "corpus:here665-cd-up",
+    "context": "win32-plain-outside",
+    "input": "cd \"$(pwd)/..\" && rm -rf x",
+    "reason": "Upstream #665, taken 2026-12-30: the folder is known now, so this still asks at Auto and Full as an ordinary delete outside the worktree instead of as a place only known when it runs."
+  },
+  {
+    "case": "corpus:here665-cd-up",
+    "context": "win32-preview-outside",
+    "input": "cd \"$(pwd)/..\" && rm -rf x",
+    "reason": "Upstream #665, taken 2026-12-30: the folder is known now, so this still asks at Auto and Full as an ordinary delete outside the worktree instead of as a place only known when it runs."
+  }
+]

@@ -65,7 +65,7 @@ Every change needs **settings**. A change that lets work merge, spend or act mor
 | A budget or price raised, removed, reset or set for the first time; a budget that counts only the factory; more sandboxes; more images | a budget |
 | A trusted author added | trusted authors |
 | A permission level raised; spec approval off; the audit command; plan mode ended; sessions moved back to this computer; letting an issue in; a decision on a spec, a spot check or a triage | approvals |
-| The Full level, or no level where the default may be Full; an automation switched on that runs at Full | approvals and Full access |
+| The Full level; an automation switched on that runs at Full | approvals and Full access |
 | An automation for every project | a grant for every project (the orchestrator's) |
 
 `list_owner_controls` gives the managers the whole list with each action's fields, and what stays with you and why.
@@ -85,7 +85,7 @@ These are refusals. They don't turn into a question to you:
 - **A card is allowed once,** never for the whole session, and it is recorded as the PM's answer, not yours. These always wait for you: cards about a secret or a sign-in, an MCP server's form, a branch protection, a protected environment, an admin override, a sync or its approval label, a repository variable, who can reach or see the repository, and a card too long to show whole.
 - **Nothing is thrown away.** A manager can archive a session or delete a sandbox, but not force it while work isn't committed or pushed.
 - **No credentials.** API keys, passwords, tokens, sign-ins, network access and paired devices can't be read or changed this way. Neither can agent config files, skills, hooks or MCP servers. Starting a preview or making a public link stays with you too.
-- **Some switches are a person's.** A permission level above Full is one of them.
+- **Unrestricted is a person's.** No words and no grant let a manager set it, for a session, a project or the app. A project that has a level of its own isn't put back on the app's default either, since that may be Unrestricted: the manager names a level. Lowering an Unrestricted session or project is fine.
 - **This computer only.** What only the computer running CodeHarden may change can be changed under your words only when you wrote them on that computer, and didn't edit them in the queue afterwards.
 
 ## Known limits

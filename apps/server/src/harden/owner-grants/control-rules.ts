@@ -20,12 +20,18 @@ import { at, type Doc, isDoc, merged, same } from "./docs";
  */
 export type Rule = (change: Doc, now: Doc) => OwnerGrantCover[];
 
-const RANK: Record<AutonomyLevel, number> = { read_only: 0, supervised: 1, auto: 2, full: 3 };
+const RANK: Record<AutonomyLevel, number> = {
+  read_only: 0,
+  supervised: 1,
+  auto: 2,
+  full: 3,
+  unrestricted: 4,
+};
 
-/** A level's rank; one this list doesn't know is a person's to switch on. */
+/** The rank of a level a manager asks for; above Full, and one unknown here, is a person's. */
 function rank(level: unknown): number {
   const known = AutonomyLevel.safeParse(level);
-  if (known.success) return RANK[known.data];
+  if (known.success && RANK[known.data] <= RANK.full) return RANK[known.data];
   throw new ToolError(
     `The permission level ${JSON.stringify(level)} is switched on by a person only. Nothing was changed.`,
   );
@@ -35,8 +41,8 @@ function rank(level: unknown): number {
 export function raisesLevel(was: unknown, wanted: unknown): boolean {
   if (wanted === undefined || same(was ?? null, wanted)) return false;
   if (wanted === null) return true;
-  const to = rank(wanted);
-  return to > (was === null || was === undefined ? RANK.read_only : rank(was));
+  const from = AutonomyLevel.safeParse(was);
+  return rank(wanted) > (from.success ? RANK[from.data] : RANK.read_only);
 }
 
 /** What setting a level needs: `approvals` when it goes up, and its own cover for Full. */
@@ -114,6 +120,12 @@ export const usageRule: Rule = (change, now) =>
 
 /** `PATCH /projects/:id`. */
 export const projectRule: Rule = (change, now) => {
+  // Following Settings again may bring Unrestricted with it, which only a person switches on.
+  if (change.autonomy === null && !same(now.autonomy ?? null, null)) {
+    throw new ToolError(
+      "A project follows the default permission level again by a person only. Nothing was changed: name the level (read_only, supervised, auto or full).",
+    );
+  }
   const backend = at(change, "execution", "backend");
   const toComputer = backend === "local" && at(now, "execution", "backend") !== "local";
   return [...levels(change, now), ...(toComputer ? (["approvals"] as const) : [])];

@@ -114,13 +114,25 @@ export function automationToRow(a: Automation): AutomationRow {
   };
 }
 
+/** Automations may no longer ask for Unrestricted (#695): a level stored with it reads as Full. */
+const atMostFull = (level: unknown) => (level === "unrestricted" ? "full" : level);
+
+function storedAction(action: AutomationRow["action"]): unknown {
+  const a = action as { autonomy?: unknown; policy?: { autonomy?: unknown } };
+  if (a.autonomy === "unrestricted") return { ...a, autonomy: "full" };
+  if (a.policy?.autonomy === "unrestricted")
+    return { ...a, policy: { ...a.policy, autonomy: "full" } };
+  return a;
+}
+
 export function rowToAutomation(r: AutomationRow): Automation {
-  const { workKey, createdBy, approvedAutonomy, ...rest } = r;
+  const { workKey, createdBy, approvedAutonomy, action, ...rest } = r;
   return Automation.parse({
     ...rest,
+    action: storedAction(action),
     ...(workKey === null ? {} : { workKey }),
     ...(createdBy === null ? {} : { createdBy }),
-    ...(approvedAutonomy === null ? {} : { approvedAutonomy }),
+    ...(approvedAutonomy === null ? {} : { approvedAutonomy: atMostFull(approvedAutonomy) }),
   });
 }
 

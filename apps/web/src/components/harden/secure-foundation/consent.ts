@@ -32,6 +32,7 @@ const LEVEL: Record<AutonomyLevel, string> = {
   supervised: "Supervised",
   auto: "Auto",
   full: "Full",
+  unrestricted: "Unrestricted",
 };
 
 /** The folder the project is created in, as the server will build it. */
