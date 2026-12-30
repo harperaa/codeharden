@@ -173,6 +173,7 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       if (open?.status === "open") ctx.inbox.close(open, "resolved", { note });
     },
     inboxOpen: (id) => ctx.inbox.find(id)?.status === "open",
+    inboxRaised: (id) => !!ctx.inbox.find(id),
     message: (item) => raiseInbox(ctx, { ...item, kind: "message", notify: "factory" }),
     track: githubTrackPort(s),
     workflows: workflowReader(),

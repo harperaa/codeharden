@@ -14,6 +14,7 @@ import { type ActiveRun, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { Admission } from "./admission";
 import { afterRunPass, owedListing, reportLate } from "./alert-run";
 import { settleClosedPr, settleSwitchedOff, sweepClosedPrs } from "./closed-pr";
+import { followUpOpenPrs } from "./conflict-follow-up";
 import { RunDriver } from "./driver";
 import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
 import { fixForwardCandidates } from "./fix-forward";
@@ -333,6 +334,11 @@ export class VerificationService {
     await this.regressions();
     // Whatever the mode says: a run a PM asked for starts again too.
     await this.restarts.tick();
+    if (this.db.status().state === "ok") {
+      for (const p of this.ports.projects()) {
+        if (this.ports.github.isGithubProject(p.id)) await followUpOpenPrs(this.closedCtx(), p.id);
+      }
+    }
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
       if (!this.choices.of(project.id).chosen) {

@@ -10,6 +10,7 @@ import { errorMessage } from "../../services/errors";
 import { notAuthorFixable } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { leavesPending, SWITCHED_OFF_TEXT, settleClosedPr, verifyInboxId } from "./closed-pr";
+import { tellOwnerOfConflict, tellPmOfConflict } from "./conflict-follow-up";
 import { causeOf, type RunCheck, wasUnavailable } from "./outcome";
 import {
   awaitingReport,
@@ -33,7 +34,7 @@ export class RunEnd {
   constructor(
     readonly ports: VerificationPorts,
     readonly recorder: Recorder,
-    private readonly db: VerificationRecordDb,
+    readonly db: VerificationRecordDb,
     readonly status: StatusOutbox,
     /** The run is no longer active, and how it ended. */
     private readonly remove: (a: ActiveRun, state: VerificationRunFinished["state"]) => void,
@@ -324,6 +325,8 @@ export async function failedAndFixed(
   const summary = failures.map((c) => c.name).join(", ");
   // A request's run, one started again by itself included, never gets a fix round.
   if (run.requestedBy.kind === "pm" || !end.modeActive(run.projectId)) {
+    // A conflict keeps CI from running: the session that opened it hears of it all the same.
+    await tellOwnerOfConflict(end.ports, end.db, a, checks);
     return end.finish(a, "failed", `failed: ${summary}`, checks);
   }
   const unfixable = failures.filter(
@@ -355,11 +358,13 @@ export async function failedAndFixed(
     owner.branch === headBranch
   ) {
     // Git checks a branch out in one worktree only, and the owner's checkout is never written
-    // by another session: no round is used, a person decides.
+    // by another session: no round is used, a person decides (the PM, when it only conflicts).
+    const why = `The session that opened #${run.prNumber} can't take work now and still holds ${headBranch}'s checkout, so no fixer can work on it`;
+    const told = await tellPmOfConflict(end.ports, a, checks, `${why}.`);
     return end.finish(
       a,
-      "needs_person",
-      `The session that opened #${run.prNumber} can't take work now and still holds ${headBranch}'s checkout, so no fixer can work on it; still failing: ${summary}`,
+      told ? "failed" : "needs_person",
+      `${why}; still failing: ${summary}`,
       checks,
     );
   }

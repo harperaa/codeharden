@@ -371,6 +371,8 @@ export interface VerificationPorts {
   closeInbox(id: string, note: string): void;
   /** Whether an inbox item is open now. Absent: the sweep of closed pull requests doesn't run. */
   inboxOpen?(id: string): boolean;
+  /** Whether an inbox item was ever raised, open or not. Absent: no item is raised once only. */
+  inboxRaised?(id: string): boolean;
   /**
    * One message to the project's PM session (queued while it is in a turn). Resolves `true` once
    * it was handed to a session, `false` when there is none to tell (nothing was sent): a caller
