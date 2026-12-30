@@ -198,6 +198,13 @@ const REMOVED = [
       /\bwaits? 30 minutes for (?:you|the user), then (?:gets? a denial|(?:are|is) denied)\b/i,
     ],
   },
+  {
+    id: "local-ci-from-the-folder",
+    what: "the checks of a project without GitHub read from its folder",
+    replacedBy:
+      "the checks on the project's base branch, at the commit a change would merge into (`apps/server/src/harden/local-work.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 46)",
+    phrases: [/`\.codeden\/project\.json`, read from the project's own folder\b/i],
+  },
 ];
 
 /**

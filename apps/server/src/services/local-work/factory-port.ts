@@ -116,15 +116,18 @@ export class LocalFactoryPort implements FactoryGithub {
   }
 
   async ciExpectation(projectId: string): Promise<CiExpectation> {
-    const commands = this.work.checks.commands(this.project(projectId));
+    const project = this.project(projectId);
+    const tip = await this.work.git.branch(project.path, defaultBranchOf(project));
+    const commands = await this.work.checks.commandsAt(project, tip);
     return commands.length > 0 ? "configured" : "absent";
   }
 
   async prDetails(projectId: string, number: number): Promise<FactoryPr> {
     const project = this.project(projectId);
     const { changes, checks } = this.work;
-    const { pr, tree, details, diffKey } = await changes.read(project, number);
-    const problem = tree && pr.checks.state === "pending" ? checks.problem(projectId, tree) : null;
+    const { pr, tree, details, diffKey, problem: list } = await changes.read(project, number);
+    const isPending = pr.checks.state === "pending";
+    const problem = tree && (list ?? (isPending ? checks.problem(projectId, tree) : null));
     if (problem) throw new ServiceError(502, "local_checks_failed", problem);
     const { files } = details;
     return {
@@ -190,7 +193,8 @@ export class LocalFactoryPort implements FactoryGithub {
     const head = await this.headAt(project, sha);
     if (head.checks !== "pending") return head;
     const tree = await git.tree(project.path, sha);
-    checks.request(project, { asker: MAIN, tree, commit: async () => sha });
+    const commands = await checks.commandsAt(project, sha);
+    checks.request(project, { asker: MAIN, tree, commands, commit: async () => sha });
     return head;
   }
 
@@ -202,7 +206,8 @@ export class LocalFactoryPort implements FactoryGithub {
 
   private async headAt(project: Project, sha: string): Promise<MainHead> {
     const { git, checks } = this.work;
-    const found = checks.state(project, await git.tree(project.path, sha));
+    const commands = await checks.commandsAt(project, sha);
+    const found = checks.state(project, await git.tree(project.path, sha), commands);
     return { sha, checks: found.state, failed: failedNames({ checks: found }) };
   }
 

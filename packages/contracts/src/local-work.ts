@@ -41,6 +41,11 @@ export const LocalChange = z.object({
   mergeSha: z.string().nullable(),
   /** The commit that undid the merge; null unless a person undid it. */
   undoneSha: z.string().nullable(),
+  /**
+   * CodeHarden: what the change's checks ran on at this head, as git's tree ids: the last finished
+   * run and the newest one asked for. A failed one keeps counting when nothing would run any more.
+   */
+  hardenChecked: z.object({ headSha: z.string(), trees: z.array(z.string()) }).optional(),
   updatedAt: Timestamp,
 });
 export type LocalChange = z.infer<typeof LocalChange>;
