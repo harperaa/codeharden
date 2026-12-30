@@ -63,7 +63,7 @@ npx codeharden doctor
 
 CodeDen also re-checks silently on every launch and warns when something changes, such as an expiring Claude login or a CLI version that's too old.
 
-**Who does what** comes next: an agent and a model for each job (orchestrator, project managers, coding agents, documentation writers, reviewers and scouts). CodeDen suggests one for all of them from what you have set up: the newest Opus in Claude Code, else the newest Astra in Codex, else the newest Neon in Antigravity CLI, each on high effort. One subscription is enough, so just press **Continue**, or change any job, or all at once. With none of the three, you pick from the agents and models you have. You find the same list later in **Settings → Providers → Defaults per role**, and a project can always choose its own.
+**Who does what** comes next: an agent and a model for each job (orchestrator, project managers, coding agents, documentation writers, reviewers and scouts). CodeDen suggests one for all of them except reviewers from what you have set up: the newest Opus in Claude Code, else the newest Astra in Codex, else the newest Neon in Antigravity CLI, each on high effort. Reviewers start on **Automatic**: another provider than the builder's when one is available, else the agent that built the change. One subscription is enough, so just press **Continue**, or change any job, or all at once. With none of the three, you pick from the agents and models you have. You find the same list later in **Settings → Providers → Defaults per role**, and a project can always choose its own.
 
 ## 4. Add a project
 
