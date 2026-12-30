@@ -641,10 +641,21 @@ jobs:
           file() {
             gh api "repos/${GITHUB_REPOSITORY}/contents/$1?ref=$2" -H "Accept: application/vnd.github.raw" > "$3"
           }
-          file scripts/harden/mac-sign.mjs "$GITHUB_SHA" mac-sign.mjs
-          file scripts/harden/apple-developer-id-ca.pem "$GITHUB_SHA" apple-developer-id-ca.pem
-          file apps/desktop/build/entitlements.mac.plist "$COMMIT" entitlements.mac.plist
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name mac-app-unsigned --dir unsigned
+          file scripts/harden/mac-sign.mjs "$GITHUB_SHA" "$RUNNER_TEMP/mac-sign.mjs"
+          file scripts/harden/apple-developer-id-ca.pem "$GITHUB_SHA" "$RUNNER_TEMP/apple-developer-id-ca.pem"
+          file apps/desktop/build/entitlements.mac.plist "$COMMIT" "$RUNNER_TEMP/entitlements.mac.plist"
+          # What another job made arrives in a folder of its own outside the workspace, and only
+          # the files expected by name go on from there: here and in every job below.
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name mac-app-unsigned --dir "$RUNNER_TEMP/download"
+          mkdir "$RUNNER_TEMP/mac-app-unsigned"
+          for name in arm64.zip x64.zip stage-package.json; do
+            from="$RUNNER_TEMP/download/$name"
+            if [ ! -f "$from" ] || [ -L "$from" ]; then
+              echo "::error::The macOS app of this run has no file ${name}. Nothing was signed."
+              exit 1
+            fi
+            mv "$from" "$RUNNER_TEMP/mac-app-unsigned/$name"
+          done
 
       - name: Sign and notarize
         id: sign
@@ -658,17 +669,19 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          args=(--in unsigned --out signed --entitlements entitlements.mac.plist --certificates apple-developer-id-ca.pem)
+          args=(--in "$RUNNER_TEMP/mac-app-unsigned" --out "$RUNNER_TEMP/mac-app-signed"
+            --entitlements "$RUNNER_TEMP/entitlements.mac.plist"
+            --certificates "$RUNNER_TEMP/apple-developer-id-ca.pem")
           # A repository that publishes an app without a Developer ID says so in SIGNED_INSTALLERS.
           if [ -z "$MUST_SIGN" ]; then args+=(--allow-adhoc); fi
-          node mac-sign.mjs "${args[@]}"
-          cp unsigned/stage-package.json signed/
+          node "$RUNNER_TEMP/mac-sign.mjs" "${args[@]}"
+          cp "$RUNNER_TEMP/mac-app-unsigned/stage-package.json" "$RUNNER_TEMP/mac-app-signed/"
 
       - name: Upload the signed app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac-app-signed
-          path: signed
+          path: ${{ runner.temp }}/mac-app-signed
           if-no-files-found: error
           retention-days: 14
           overwrite: true
@@ -732,7 +745,16 @@ jobs:
           file scripts/harden/mac-sign.mjs "$RUNNER_TEMP/mac-sign.mjs"
           file scripts/harden/apple-developer-id-ca.pem "$RUNNER_TEMP/apple-developer-id-ca.pem"
           if [ "$DRY_RUN" = "true" ]; then name=mac-app-unsigned; else name=mac-app-signed; fi
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP/$name"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP/download"
+          mkdir "$RUNNER_TEMP/$name"
+          for part in arm64.zip x64.zip stage-package.json; do
+            from="$RUNNER_TEMP/download/$part"
+            if [ ! -f "$from" ] || [ -L "$from" ]; then
+              echo "::error::The macOS app of this run has no file ${part}. Nothing was packed."
+              exit 1
+            fi
+            mv "$from" "$RUNNER_TEMP/$name/$part"
+          done
       - name: Sign the app ad hoc (dry run)
         if: ${{ inputs.dry-run }}
         shell: bash
@@ -836,14 +858,29 @@ jobs:
             echo "::error::${TAG} was moved while this run was building: it named ${CHECKED} and names ${now} now. Nothing was published."
             exit 1
           fi
-          # Outside the folder npm runs in, and read without unpacking it.
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name npm-package --dir "$RUNNER_TEMP/npm-package"
-          found="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/npm-package/${FILE}" | openssl base64 -A)"
+          # The file's name comes from the job that built it: a plain name, and the one npm gives
+          # this package and version.
+          plain='^[a-z0-9][a-z0-9._-]*-[0-9]+\.[0-9]+\.[0-9]+\.tgz$'
+          name="${PACKAGE#@}"
+          if ! [[ "$FILE" =~ $plain ]] || [ "$FILE" != "${name//\//-}-${NPM_VERSION}.tgz" ]; then
+            echo "::error::The package's file does not have the name of ${PACKAGE}@${NPM_VERSION}. Nothing was published."
+            exit 1
+          fi
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name npm-package --dir "$RUNNER_TEMP/download"
+          from="$RUNNER_TEMP/download/$FILE"
+          if [ ! -f "$from" ] || [ -L "$from" ]; then
+            echo "::error::This run's package has no file ${FILE}. Nothing was published."
+            exit 1
+          fi
+          found="sha512-$(openssl dgst -sha512 -binary "$from" | openssl base64 -A)"
           if [ "$found" != "$INTEGRITY" ]; then
             echo "::error::The package is not the one this run packed (${found}, expected ${INTEGRITY}). Nothing was published."
             exit 1
           fi
-          named=$(tar -C "$RUNNER_TEMP/npm-package" -xzOf "$RUNNER_TEMP/npm-package/${FILE}" package/package.json | jq -r '"\(.name)@\(.version)"')
+          # npm runs in this folder, which holds the checked file and nothing else of the download.
+          mkdir "$RUNNER_TEMP/npm-package"
+          mv "$from" "$RUNNER_TEMP/npm-package/$FILE"
+          named=$(tar -C "$RUNNER_TEMP/npm-package" -xzOf "$RUNNER_TEMP/npm-package/$FILE" package/package.json | jq -r '"\(.name)@\(.version)"')
           if [ "$named" != "${PACKAGE}@${NPM_VERSION}" ]; then
             echo "::error::The package says it is ${named}, not ${PACKAGE}@${NPM_VERSION}. Nothing was published."
             exit 1
@@ -861,6 +898,8 @@ jobs:
           PUBLISHED_BEFORE: ${{ needs.check.outputs.npm_published }}
         run: |
           set -euo pipefail
+          cd "$RUNNER_TEMP/npm-package"
+          asked="$RUNNER_TEMP/npm-view.log"
           registry=https://registry.npmjs.org
           # Trusted Publishing came with npm 11.5.1.
           if ! npm --version | awk -F. '{ exit !($1 > 11 || ($1 == 11 && ($2 > 5 || ($2 == 5 && $3 + 0 >= 1)))) }'; then
@@ -869,10 +908,10 @@ jobs:
           # The integrity npm has for this version; empty when it has none.
           on_npm() {
             local out
-            if out=$(npm view "$SPEC" dist.integrity --registry "$registry" --prefer-online 2> view.log); then
+            if out=$(npm view "$SPEC" dist.integrity --registry "$registry" --prefer-online 2> "$asked"); then
               printf '%s' "$out"
-            elif ! grep -q E404 view.log; then
-              cat view.log >&2
+            elif ! grep -q E404 "$asked"; then
+              cat "$asked" >&2
               return 1
             fi
           }
@@ -889,7 +928,7 @@ jobs:
             echo "::error::${SPEC} is on npm, but it is not the package this run made (${there}). Find out who published it."
             exit 1
           fi
-          if npm publish "$RUNNER_TEMP/npm-package/${FILE}" --provenance --access public --ignore-scripts --registry "$registry"; then
+          if npm publish "$RUNNER_TEMP/npm-package/$FILE" --provenance --access public --ignore-scripts --registry "$registry"; then
             echo "Published ${SPEC}."
             exit 0
           fi
@@ -936,23 +975,31 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p artifacts files
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'desktop-*' --dir artifacts
-          for dir in artifacts/desktop-*; do
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'desktop-*' --dir "$RUNNER_TEMP/download"
+          files="$RUNNER_TEMP/release-files"
+          mkdir "$files"
+          # Plain names of installers and update files only: `gh release upload` would read a
+          # leading dash as an option and what follows a # as a label.
+          plain='^([A-Za-z0-9][A-Za-z0-9._-]*\.(exe|dmg|zip|AppImage|deb|blockmap)|latest(-mac|-linux)?\.yml)$'
+          for dir in "$RUNNER_TEMP"/download/desktop-*; do
             for file in "$dir"/*; do
-              name=$(basename "$file")
-              if [ -e "files/$name" ]; then echo "::error::two systems built ${name}"; exit 1; fi
-              cp "$file" "files/$name"
+              name="${file##*/}"
+              if ! [[ "$name" =~ $plain ]] || [ ! -f "$file" ] || [ -L "$file" ]; then
+                printf '::error::Not an installer or an update file: %q. Nothing was attached.\n' "$name"
+                exit 1
+              fi
+              if [ -e "$files/$name" ]; then echo "::error::two systems built ${name}"; exit 1; fi
+              mv "$file" "$files/$name"
             done
           done
-          ls -la files
+          ls -la "$files"
 
       - name: Check that every system's files are there
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
-          cd files
+          cd "$RUNNER_TEMP/release-files"
           missing=0
           need() {
             local matches=($1)
@@ -997,14 +1044,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd files
           kept=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
             --jq 'if .isDraft then empty else .assets[].name end')
           feeds=()
           others=()
-          for file in *; do
-            if grep -qxF -- "$file" <<< "$kept"; then echo "already attached: ${file}"; continue; fi
-            case "$file" in latest*.yml) feeds+=("$file") ;; *) others+=("$file") ;; esac
+          for file in "$RUNNER_TEMP"/release-files/*; do
+            name="${file##*/}"
+            if grep -qxF -- "$name" <<< "$kept"; then echo "already attached: ${name}"; continue; fi
+            case "$name" in latest*.yml) feeds+=("$file") ;; *) others+=("$file") ;; esac
           done
           if [ ${#others[@]} -gt 0 ]; then
             gh release upload "$TAG" "${others[@]}" --repo "$GITHUB_REPOSITORY" --clobber

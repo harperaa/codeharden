@@ -143,10 +143,7 @@ describe("the release workflow", () => {
   it("publishes with provenance through npm's trust in this file, the package it packed", () => {
     const publish = stepScript(workflow, "Publish, unless the version is there already");
     expect(publish).toContain(
-      'npm publish "$RUNNER_TEMP/npm-package/$FILE" --provenance --access public --ignore-scripts --registry "$registry"'.replace(
-        "$FILE",
-        `${D}{FILE}`,
-      ),
+      'npm publish "$RUNNER_TEMP/npm-package/$FILE" --provenance --access public --ignore-scripts --registry "$registry"',
     );
     expect(workflow.match(/^\s+(?:if )?npm publish/gm)).toHaveLength(1);
     // The names registered on npmjs.com are the documented ones.

@@ -10,22 +10,31 @@ import { stepScript, workflowFile } from "./test-support/workflow.mjs";
 
 const workflow = workflowFile("harden-release.yml");
 
-/** Runs a step in a new folder after `prelude`; `calls` is what the stubs wrote to `calls`. */
+/**
+ * Runs a step in a new folder after `prelude`, with the runner's temp folder as the step before
+ * leaves it; `calls` is what the stubs wrote to `calls`, that folder written as TEMP.
+ */
 function runStep(name, prelude, env = {}, files = []) {
   const dir = mkdtempSync(join(tmpdir(), "codeharden-publish-step-"));
+  const temp = join(dir, "temp");
   try {
-    mkdirSync(join(dir, "files"));
-    for (const file of files) writeFileSync(join(dir, "files", file), file);
+    for (const made of ["npm-package", "release-files"]) {
+      mkdirSync(join(temp, made), { recursive: true });
+    }
+    for (const file of files) writeFileSync(join(temp, "release-files", file), file);
     writeFileSync(join(dir, "calls"), "");
     const result = spawnSync("bash", ["-c", `${prelude}\n${stepScript(workflow, name)}`], {
       cwd: dir,
       encoding: "utf8",
-      env: { PATH: process.env.PATH, CALLS: join(dir, "calls"), ...env },
+      env: { PATH: process.env.PATH, CALLS: join(dir, "calls"), RUNNER_TEMP: temp, ...env },
     });
     return {
       status: result.status,
       log: result.stdout + result.stderr,
-      calls: readFileSync(join(dir, "calls"), "utf8").split("\n").filter(Boolean),
+      calls: readFileSync(join(dir, "calls"), "utf8")
+        .replaceAll(temp, "TEMP")
+        .split("\n")
+        .filter(Boolean),
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -44,7 +53,7 @@ npm() {
       if grep -q publish "$CALLS"; then there="$AFTER"; fi
       if [ -z "$there" ]; then echo "npm error code E404" >&2; return 1; fi
       echo "$there" ;;
-    publish) echo "$*" >> "$CALLS"; return "$PUBLISH_EXIT" ;;
+    publish) echo "in $PWD: $*" >> "$CALLS"; return "$PUBLISH_EXIT" ;;
   esac
 }`;
 const publish = (env = {}) =>
@@ -58,7 +67,6 @@ const publish = (env = {}) =>
     AFTER: "",
     REGISTRY: "up",
     PUBLISH_EXIT: "0",
-    RUNNER_TEMP: "/runner-temp",
     ...env,
   });
 
@@ -67,7 +75,7 @@ describe("publishing on npm, run as written", () => {
     const run = publish();
     expect(run.status).toBe(0);
     expect(run.calls).toEqual([
-      "publish /runner-temp/npm-package/example-2026.105.518.tgz --provenance --access public --ignore-scripts --registry https://registry.npmjs.org",
+      "in TEMP/npm-package: publish TEMP/npm-package/example-2026.105.518.tgz --provenance --access public --ignore-scripts --registry https://registry.npmjs.org",
     ]);
   });
 
@@ -116,6 +124,7 @@ gh() {
     printf '%s' "$RELEASE" | jq -r "$2"
   else echo "$*" >> "$CALLS"; fi
 }`;
+const FOLDER = "TEMP/release-files";
 const FILES = ["App-x64.dmg", "App.exe", "latest-mac.yml", "latest.yml"];
 const attach = (release) =>
   runStep(
@@ -130,16 +139,16 @@ describe.skipIf(!hasJq)("attaching the installers, run as written", () => {
     const run = attach({ isDraft: true, assets: [{ name: "App.exe" }] });
     expect(run.status).toBe(0);
     expect(run.calls).toEqual([
-      "release upload v1 App-x64.dmg App.exe --repo example/app --clobber",
-      "release upload v1 latest-mac.yml latest.yml --repo example/app --clobber",
+      `release upload v1 ${FOLDER}/App-x64.dmg ${FOLDER}/App.exe --repo example/app --clobber`,
+      `release upload v1 ${FOLDER}/latest-mac.yml ${FOLDER}/latest.yml --repo example/app --clobber`,
     ]);
   });
 
   it("adds only what is missing to a release that is published", () => {
     const some = attach({ isDraft: false, assets: [{ name: "App.exe" }, { name: "latest.yml" }] });
     expect(some.calls).toEqual([
-      "release upload v1 App-x64.dmg --repo example/app --clobber",
-      "release upload v1 latest-mac.yml --repo example/app --clobber",
+      `release upload v1 ${FOLDER}/App-x64.dmg --repo example/app --clobber`,
+      `release upload v1 ${FOLDER}/latest-mac.yml --repo example/app --clobber`,
     ]);
     const complete = attach({ isDraft: false, assets: FILES.map((name) => ({ name })) });
     expect(complete).toMatchObject({ status: 0, calls: [] });
