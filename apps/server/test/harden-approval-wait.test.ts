@@ -26,6 +26,8 @@ let env: GithubEnv;
 let sessions: SessionService;
 /** What `session.respond` does on the runner: throw this, or take the answer (null). */
 let respondError: Error | null;
+/** What `session.send` does on the runner: throw this, or take the message (null). */
+let sendError: Error | null;
 let sent: string[];
 let responded: RespondRequest["response"][];
 
@@ -34,6 +36,7 @@ const GONE = new RunnerCommandError("unknown_request", "Unknown request req-1");
 beforeEach(() => {
   env = createGithubEnv();
   respondError = null;
+  sendError = null;
   sent = [];
   responded = [];
   const runner = {
@@ -44,7 +47,10 @@ beforeEach(() => {
         if (respondError) throw respondError;
         responded.push(command.response);
       }
-      if (command.name === "session.send") sent.push(command.input.text);
+      if (command.name === "session.send") {
+        if (sendError) throw sendError;
+        sent.push(command.input.text);
+      }
       return {};
     }) as RunnerPort["request"],
   } as unknown as RunnerPort;
@@ -176,6 +182,24 @@ describe("an answer whose request is gone", () => {
 
     await expect(sessions.respond(session.id, answer("deny"))).rejects.toThrow("already answered");
     expect(sent).toHaveLength(1);
+  });
+
+  it("can be given again when it couldn't be sent, and two at once send one", async () => {
+    const session = waiting(APPROVAL);
+    cutOff(session.id);
+    respondError = GONE;
+    sendError = new RunnerCommandError("runner_unavailable", "Runner is not connected");
+    await expect(sessions.respond(session.id, answer("allow_once"))).rejects.toThrow();
+    expect(env.repo.item(session.id, "i-1")?.item).not.toHaveProperty("decision");
+
+    sendError = null;
+    const both = await Promise.allSettled([
+      sessions.respond(session.id, answer("allow_once")),
+      sessions.respond(session.id, answer("deny")),
+    ]);
+    expect(both.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("was approved");
   });
 
   it("passes on a denial with its note", async () => {

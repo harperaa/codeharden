@@ -58,11 +58,30 @@ export async function hardenLateAnswer(
   if (session.archivedAt || NOT_ALIVE.has(session.status)) return false;
   const record = requestOf(deps, sessionId, req.requestId);
   if (!record) return false;
-  const text = settle(deps, record, req, by);
-  if (!text) return false;
-  await deps.send(sessionId, text, by);
+  const answer = lateAnswerOf(record, req, by);
+  if (!answer) return false;
+  const key = `${sessionId}:${req.requestId}`;
+  if (sending.has(key)) throw conflict("The request is already being answered", "answered");
+  sending.add(key);
+  try {
+    // Recorded only once it is on its way: after a failed send the card can be answered again.
+    await deps.send(sessionId, answer.text, by);
+    deps.store.append([
+      agentEventToNewEvent(sessionId, {
+        type: "item.completed",
+        threadId: record.threadId,
+        turnId: record.turnId,
+        item: answer.item,
+      }),
+    ]);
+  } finally {
+    sending.delete(key);
+  }
   return true;
 }
+
+/** Late answers on their way, so two answers given at once don't both reach the agent. */
+const sending = new Set<string>();
 
 /** The transcript item of a request, found through the inbox item that mirrors it. */
 function requestOf(
@@ -76,39 +95,31 @@ function requestOf(
   return mirrored?.itemId ? deps.repo.item(sessionId, mirrored.itemId) : undefined;
 }
 
-/** Record the answer on the card, once, and say it in words; undefined when it doesn't fit. */
-function settle(
-  deps: Pick<LateAnswerDeps, "store">,
-  record: ItemRecord,
-  req: RespondRequest,
+/** The answered card and the answer in words; undefined when the answer doesn't fit the card. */
+function lateAnswerOf(
+  { item }: ItemRecord,
+  { response }: RespondRequest,
   by: Answerer,
-): string | undefined {
-  const { item } = record;
-  const { response } = req;
-  const put = (next: ItemRecord["item"]) =>
-    deps.store.append([
-      agentEventToNewEvent(record.sessionId, {
-        type: "item.completed",
-        threadId: record.threadId,
-        turnId: record.turnId,
-        item: next,
-      }),
-    ]);
+): { item: ItemRecord["item"]; text: string } | undefined {
   if (item.kind === "approval_request" && response.kind === "approval") {
     if (item.decision) throw conflict("The approval was already answered", "answered");
     const denied = response.decision === "deny";
-    put({
-      ...item,
-      status: denied ? "declined" : "completed",
-      decision: response.decision,
-      decidedBy: response.decidedBy ?? "user",
-    });
-    return approvalText(item.title, item.command, denied, response.message);
+    return {
+      item: {
+        ...item,
+        status: denied ? "declined" : "completed",
+        decision: response.decision,
+        decidedBy: response.decidedBy ?? "user",
+      },
+      text: approvalText(item.title, item.command, denied, response.message),
+    };
   }
   if (item.kind === "user_question" && response.kind === "answer" && !item.mcpServer) {
     if (item.answers) throw conflict("The question was already answered", "answered");
-    put({ ...item, status: "completed", answers: response.answers, decidedBy: by });
-    return `Answer to your earlier question:\n${formatAnswers(item, response.answers)}`;
+    return {
+      item: { ...item, status: "completed", answers: response.answers, decidedBy: by },
+      text: `Answer to your earlier question:\n${formatAnswers(item, response.answers)}`,
+    };
   }
   return undefined;
 }
