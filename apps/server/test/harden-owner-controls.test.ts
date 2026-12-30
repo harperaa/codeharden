@@ -187,7 +187,7 @@ describe("changing something for the owner", () => {
       change: more,
       instruction: "Finish it",
     });
-    expect(res.text).toMatch(/don't ask for raising a budget \(words such as “raise the budget”\)/);
+    expect(res.text).toMatch(/don't ask for raising a budget\. .*“May I raise the budget to/);
   });
 
   it("keeps the app's own settings to the orchestrator, with a grant for everything", async () => {

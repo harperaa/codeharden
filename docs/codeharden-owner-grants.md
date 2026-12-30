@@ -23,17 +23,20 @@ The server reads your message and works out which covers it gives. A manager can
 
 | You write | It gives |
 |---|---|
-| An instruction to carry work through: "release", "ship", "merge", "finish", "complete", "fix", "go ahead", "work it through", "don't stop until", "get this in" | Merging, releasing, settings and approvals |
-| "Change whatever setting is needed" | Settings |
-| Words that name it: "raise the budget to $50", "deploy it", "change the protected files", "add @sam to the trusted authors", "give it Full access" | That, with the settings it takes |
+| Any piece of work, in any words: "implement #14", "take care of #12", "fix the export", "review PR 12, and if it is fine merge it" | Merging and approvals |
+| A release, or carrying on to the end: "release", "ship", "it needs to be released", "finish", "go ahead", "continue", "do whatever is needed", "work it through", "don't stop until" | Merging, releasing, settings and approvals |
+| "Change whatever setting is needed", or a setting by its name | Settings |
+| Words that name it as the thing to change: "raise the budget to $50", "deploy it", "change the protected files", "add @sam to the trusted authors", "give it Full access" | That, with the settings it takes |
 | "Change anything I can change" | Everything in the table below |
-| A plain "yes" | What the manager's question named |
-| A question, or a request to read, look, check or explain | Nothing |
+| A plain "yes" | What the last question of the manager's message asked for. "Yes to all" answers all of its questions |
+| A question, or a request to read, explain, outline, discuss, plan or write something down | Nothing |
 
-- **"Don't" wins.** "Finish it, but don't release" gives no release, wherever in the message it stands.
-- **Quoted text isn't yours.** Text in code blocks and in lines that start with `>` doesn't count, and neither does what you say someone else asked for.
+- **A part of your product is work, not the thing itself.** "Add a test for the trusted authors list" and "set the price of the pro plan" give merging and approvals, and no trusted author or budget.
+- **"Don't" wins.** "Finish it, but don't release" gives no release, wherever in the message it stands. "Merge nothing" and "never release it" are read the same way. It also holds against a grant you gave before, for as long as that turn runs; the manager is told to end the grant. "Ask me before you merge", "release it once I approve" and "I'll merge it myself" are read as a "don't" too.
+- **"But don't merge #12" leaves out only #12.** The grant keeps that number.
+- **Someone else's text isn't yours.** Text in quotation marks, in code blocks and in lines that start with `>` doesn't count. After words that lead into someone's text ("The issue says:", "Title:", "Comment by Sam:"), or a question or a look at "this", nothing to the end of the message counts. What you wrote before it does. "Do this:" with a list is yours.
 - **Your words end with the turn they started.** They don't count in a later turn, whatever started it. A recorded grant goes on.
-- **When words are missing, the tool refuses** and tells the manager which. If the work can't finish without them, it asks you once, and your plain yes settles it.
+- **When words are missing, the tool refuses** and gives the manager one question that names all of it. If the work can't finish without them, it asks you that once, and your plain yes settles it.
 
 "Can you release it?" is a question and gives nothing. Write "Release it."
 
@@ -124,6 +127,7 @@ These are refusals. They don't turn into a question to you:
 ## Known limits
 
 - The server reads words, not meaning. When it can't tell, it gives nothing. It can still take a sentence for more than you meant, which is why the message about a grant shows your words and the covers side by side.
+- Put your own instruction before anything you paste. After a label it doesn't know, such as a name and a colon, the server takes the rest for someone else's. A sentence of more than 2,000 characters gives nothing.
 - An approval card is judged by its own text. A script's name can hide what it does, so the message always quotes the command.
 - A message you send into a running turn doesn't count for that turn. After a restart in the middle of a turn, only recorded grants count until the next turn starts.
 - An answer to a question card gives a grant only when it starts a turn of its own.
@@ -138,7 +142,7 @@ These are refusals. They don't turn into a question to you:
 | Contracts and events (`owner.grant.created`, `owner.grant.ended`, `owner.release.started`) | `packages/contracts/src/harden-owner-grants.ts` |
 | Who may do what: every check | `grants.ts` (`OwnerGrants.authorize`) |
 | The words of a turn, and when they end | `owner-turns.ts` |
-| What words give: the one word list | `word-covers.ts`; the text it reads `owner-text.ts`, the quote that is kept `owner-words.ts` |
+| What words give | `word-covers.ts`, with the one word list in `word-list.ts`; the text it reads `owner-text.ts`, the quote that is kept `owner-words.ts` |
 | Which messages are the owner's, and from which computer | `owner-input.ts`, called by the three routes a person's message comes through |
 | What can be changed, and what is left out and why | `controls-*.ts`, `controls-excluded.ts` |
 | What a change needs on top | `control-rules.ts`; for cards `card-rules.ts` |
@@ -150,6 +154,6 @@ These are refusals. They don't turn into a question to you:
 | The tools | `tools-*.ts` and `releases.ts`, for the roles `orchestrator` and `pm` only |
 | What the managers are told | `prompt.ts` |
 
-Change the word list only in `word-covers.ts`, with cases in `apps/server/test/harden-owner-words.test.ts`: what must give a cover and what must not.
+An instruction counts by default, so a new verb rarely needs an entry. Change the words only in `word-list.ts`, with cases in `apps/server/test/harden-owner-words.test.ts`: what must give a cover and what must not.
 
 A change goes through the page's own route (`api-bridge.ts`), so its validation and its this-computer rule apply as they do in the browser. `apps/server/test/harden-owner-controls.test.ts` compares the two lists with every route of the app that changes something: **a new route fails that test until it is a control or is left out with a reason.** Leave it out when it handles a credential, runs a command a person confirms, or opens the app to others.

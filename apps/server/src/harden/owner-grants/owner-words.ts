@@ -1,6 +1,6 @@
 import { type OwnerGrantCover, redactSecrets } from "@codeden/contracts";
 import { ownText, squash } from "./owner-text";
-import { isPlainYes, questionsIn, readOwner } from "./word-covers";
+import { readOwner } from "./word-covers";
 
 /**
  * Finding a manager's quote in what the owner wrote, and what those words give
@@ -12,8 +12,8 @@ import { isPlainYes, questionsIn, readOwner } from "./word-covers";
 const MIN_QUOTE = 12;
 /** The most of the owner's text a grant keeps. */
 const MAX_KEPT = 2000;
-/** A yes to a longer question gives nothing: what it agreed to couldn't be shown with it. */
-const MAX_QUESTION = 1500;
+/** The most pull requests a grant keeps as left out; more than these give nothing. */
+const MAX_LEFT_OUT = 40;
 
 /** Something the owner said: a message, or an answer with the question it answers. */
 export interface OwnerText {
@@ -35,14 +35,13 @@ const bare = (text: string) =>
 /**
  * The owner's words `quote` is from, as whole sentences with what they give, or null when it
  * isn't in what they said. Whole sentences, so a "don't" the quote left out is kept, in the grant
- * and in what the owner is told. Tokens are taken out: the words go into events and prompts.
+ * and in what the owner is told, with the pull requests they left out and the question a yes
+ * answers after them. Tokens are taken out: the words go into events and prompts.
  */
 export function ownerWords(said: OwnerText, quote: string): OwnerWords | null {
   const wanted = bare(quote);
   if (wanted === "") return null;
-  const question = said.asked === null ? "" : squash(questionsIn(said.asked));
-  const yes = question !== "" && question.length <= MAX_QUESTION && isPlainYes(said.text);
-  const { sentences } = readOwner(said.text, yes ? question : null);
+  const { sentences, yesTo, leftOut } = readOwner(said.text, said.asked);
   const whole = wanted === bare(ownText(said.text));
   if (!whole && wanted.length < MIN_QUOTE) return null;
 
@@ -60,12 +59,30 @@ export function ownerWords(said: OwnerText, quote: string): OwnerWords | null {
     }
     at += sentence.text.length + 1;
   }
-  const answered = yes && kept[0] === sentences[0] ? ` (to: “${redactSecrets(question)}”)` : "";
+  const answers = yesTo !== null && kept[0] === sentences[0];
+  const without = leftOut.slice(0, MAX_LEFT_OUT).map((n) => `#${n}`);
+  const after = [
+    without.length > 0 ? ` (not ${without.join(", ")})` : "",
+    answers ? ` (to: “${redactSecrets(yesTo)}”)` : "",
+  ].join("");
   const text = kept.map((s) => s.text).join(" ");
-  const room = MAX_KEPT - answered.length;
+  const covers = new Set(kept.flatMap((s) => s.covers));
+  if (leftOut.length > MAX_LEFT_OUT) covers.delete("merge");
   return {
-    words: `${around(text, from - start, to - start, room)}${answered}`.slice(0, MAX_KEPT),
-    covers: [...new Set(kept.flatMap((s) => s.covers))],
+    words: `${around(text, from - start, to - start, MAX_KEPT - after.length)}${after}`,
+    covers: [...covers],
+  };
+}
+
+/** Kept words in their parts: the owner's own, what they left out, and what a yes answers. */
+export function partsOf(words: string): { own: string; leftOut: number[]; asked: string | null } {
+  const yes = / \(to: \u201c([\s\S]*)\u201d\)$/.exec(words);
+  const rest = yes ? words.slice(0, yes.index) : words;
+  const not = / \(not (#\d+(?:, #\d+)*)\)$/.exec(rest);
+  return {
+    own: not ? rest.slice(0, not.index) : rest,
+    leftOut: (not?.[1] ?? "").split(", ").flatMap((n) => (n ? [Number(n.slice(1))] : [])),
+    asked: yes?.[1] ?? null,
   };
 }
 

@@ -21,8 +21,8 @@ import { findRoleSession } from "../../services/orchestration/role-queries";
 import type { UserRequests } from "../../services/orchestration/user-requests";
 import type { SessionRepo } from "../../services/sessions/repo";
 import { OwnerTurns } from "./owner-turns";
-import { type OwnerWords, ownerWords } from "./owner-words";
-import { WORDS_NEEDED } from "./word-covers";
+import { type OwnerWords, ownerWords, partsOf } from "./owner-words";
+import { askFor } from "./word-list";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -48,6 +48,8 @@ export interface Authority {
   /** Null: the owner's own message, in this turn. */
   grant: OwnerGrant | null;
   quote: string;
+  /** Pull requests the owner said to leave out, in those words or in this turn. */
+  leftOut: number[];
   /** Written on the computer running the app: the routes ask (`api-bridge.ts`). */
   thisComputer: boolean;
 }
@@ -178,6 +180,15 @@ export class OwnerGrants {
     if (more.length > 0) {
       throw new ToolError(`The grant doesn't cover ${names(more)}, so that can't be passed on.`);
     }
+    this.assertNotRefused(manager, covers);
+    // The PM gets the grant's words, which don't have what the owner left out since.
+    const { leftOut } = this.turns.said(manager.session.id);
+    const since = leftOut.filter((n) => !partsOf(parent.quote).leftOut.includes(n));
+    if (covers.includes("merge") && since.length > 0) {
+      throw new ToolError(
+        `The owner's message in this turn leaves out #${since.join(", #")}, and this grant doesn't say so. Pass it on without merge, or end it and record a new one from their words.`,
+      );
+    }
     const ended = this.passedFrom(parent.id).some(
       (g) => g.endedBy === "user" && g.projectIds?.includes(req.projectId),
     );
@@ -277,10 +288,12 @@ export class OwnerGrants {
           : "That belongs to another project.",
       );
     }
+    const { leftOut } = this.turns.said(manager.session.id);
     if (claim.instruction) {
       const said = this.words(caller, manager, claim.instruction, need.covers);
       if (said?.missing.length === 0) {
-        return { manager, grant: null, quote: said.words, thisComputer: said.thisComputer };
+        const { words: quote, thisComputer } = said;
+        return { manager, grant: null, quote, leftOut, thisComputer };
       }
       const covered = this.liveOf(manager.holder).some((g) => shortfall(g, need) === null);
       if (!claim.grantId && !covered) {
@@ -289,7 +302,25 @@ export class OwnerGrants {
     }
     this.assertUsableTurn(caller, manager);
     const grant = this.covering(manager, need, claim.grantId);
-    return { manager, grant, quote: grant.quote, thisComputer: grant.thisComputer };
+    this.assertNotRefused(manager, need.covers);
+    const { quote, thisComputer } = grant;
+    return {
+      manager,
+      grant,
+      quote,
+      leftOut: [...leftOut, ...partsOf(quote).leftOut],
+      thisComputer,
+    };
+  }
+
+  /** What the owner says not to do in the running turn holds for the grants they gave before. */
+  private assertNotRefused(manager: Manager, covers: readonly OwnerGrantCover[]): void {
+    const { refused } = this.turns.said(manager.session.id);
+    const no = covers.filter((c) => refused.includes(c));
+    if (no.length === 0) return;
+    throw new ToolError(
+      `The owner's message in this turn says not to: ${names(no)}. Nothing was changed. That holds for your grants too: end the grant it is about with end_owner_grant.`,
+    );
   }
 
   /** The grant that covers `need`: the one named, or the newest that does. */
@@ -375,12 +406,9 @@ function sameHolder(a: OwnerGrantHolder, b: OwnerGrantHolder): boolean {
   return a.role === b.role;
 }
 
-/** Which words are missing, so that one question to the owner settles all of it. */
+/** What is missing, with the one question whose yes settles all of it. */
 function notSaid(missing: readonly OwnerGrantCover[]): string {
-  const words = missing.map(
-    (c) => `${OWNER_GRANT_COVER_LABELS[c]} (words such as ${WORDS_NEEDED[c]})`,
-  );
-  return `The owner's words don't ask for ${words.join(", ")}. Nothing was changed. Quote the sentence that does. If there is none and the work needs it, ask the owner one question that names all of it: a plain yes to it counts.`;
+  return `The owner's words don't ask for ${names(missing)}. Nothing was changed. Quote the sentence that does. If there is none and the work needs it, ask the owner once, as the last question of your message, with everything the rest of the work needs in one sentence, such as: “${askFor(missing)}” (say what “it” is). A plain yes to it settles all of it.`;
 }
 
 /** Why a grant doesn't cover a need; null when it does. */

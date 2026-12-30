@@ -200,7 +200,11 @@ describe("recording a grant", () => {
       /don't ask for merging pull requests/,
     );
     expect(() => record("orc", { quote: "Finish the export", covers: all })).toThrow(
-      /don't ask for deploying \(words such as “deploy it”\)/,
+      /don't ask for deploying\. .*“May I deploy it\?”/,
+    );
+    // One question names everything that is missing.
+    expect(() => record("orc", { quote: "Please read issue #14", covers: all })).toThrow(
+      /“May I merge it, release it, deploy it, change whatever setting is needed and approve/,
     );
     expect(grants().live()).toEqual([]);
     const rest = all.filter((c) => c !== "deploy");
@@ -320,6 +324,36 @@ describe("using a grant", () => {
     // The next turn isn't theirs any more.
     startTurn("orc", words("Automatic wake-up"), "codeden");
     expect(() => may("orc", ["budget"], claim)).toThrow(/didn't start this turn/);
+  });
+
+  it("gives way to what the owner says not to do in the running turn", () => {
+    ownerSays("orc");
+    const { id } = record("orc");
+    ownerSays("orc", "Don't release it yet, I want to look at it first.");
+    expect(may("orc", ["merge"]).grant?.id).toBe(id);
+    expect(() => may("orc", ["release"])).toThrow(/says not to: releasing.*end_owner_grant/);
+    expect(() => may("orc", ["release"], { grantId: id })).toThrow(/says not to/);
+    const pass = (covers: OwnerGrantCover[]) =>
+      grants().pass(caller("orc"), { grantId: id, projectId: env.project.id, covers });
+    expect(() => pass(["merge", "release"])).toThrow(/says not to: releasing/);
+    expect(pass(["merge"]).covers).toEqual(["merge"]);
+  });
+
+  it("keeps the pull requests the owner left out, then and in a later turn", () => {
+    ownerSays("orc", "Merge the open pull requests and release it. But don't merge #12.");
+    expect(may("orc", ["merge"], { instruction: SAID.slice(0, 43) }).leftOut).toEqual([12]);
+    record("orc");
+    startTurn("orc", words("Automatic wake-up"), "codeden");
+    expect(may("orc", ["merge"]).leftOut).toEqual([12]);
+    ownerSays("orc", "Leave #13 as well");
+    expect(may("orc", ["merge"]).leftOut).toEqual([13, 12]);
+    const [held] = grants().live();
+    const pass = () =>
+      grants().pass(caller("orc"), { grantId: held?.id ?? "", projectId: env.project.id });
+    expect(pass).toThrow(/leaves out #13, and this grant doesn't say so/);
+    // Named in a new message, it is wanted after all.
+    ownerSays("orc", "You can merge #12 now");
+    expect(may("orc", ["merge"], { instruction: "You can merge #12" }).leftOut).toEqual([]);
   });
 
   it("isn't used in a turn an automation or the factory started", () => {

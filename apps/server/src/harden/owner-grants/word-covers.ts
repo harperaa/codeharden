@@ -1,342 +1,342 @@
 import type { OwnerGrantCover } from "@codeden/contracts";
-import { type Clause, clausesOf, type Sentence, sentencesOf } from "./owner-text";
+import { type Clause, clausesOf, type Sentence, sentencesOf, withoutQuoted } from "./owner-text";
+import * as W from "./word-list";
 
 /**
- * What the owner's words give a manager: the one word list (`docs/codeharden-owner-grants.md`,
- * "What your words give"). An instruction to carry work through gives merging, the release,
- * settings and approvals. A budget, trusted authors, deploys, protected areas and Full access
- * need words that name them, or words that name everything. A question, a request to read or
- * explain, and what someone else says give nothing; "don't …" takes away what it names. It reads
- * words, not meaning: when it can't tell, it gives nothing, and one question to the owner settles
- * it (`WORDS_NEEDED`).
+ * What the owner's words give a manager (`docs/codeharden-owner-grants.md`, "What your words
+ * give"). By default an instruction counts, in any words: it gives merging and approvals, and
+ * with words for a release or for carrying on to the end also the release and settings. What
+ * costs money or opens something up must be named as the thing to change. A question, a request
+ * to read, explain or plan, and what someone else says give nothing; "don't …" takes away what
+ * it names. The words are in `word-list.ts`.
  */
 
-export const CARRY: readonly OwnerGrantCover[] = ["merge", "release", "settings", "approvals"];
-const EVERYTHING: readonly OwnerGrantCover[] = [
-  ...CARRY,
-  "deploy",
-  "protected_areas",
-  "budget",
-  "trusted_authors",
-  "full_access",
-];
-
-/** For a refusal: words that give each cover. */
-export const WORDS_NEEDED: Readonly<Record<OwnerGrantCover, string>> = {
-  merge: "“merge it” or “finish it”",
-  release: "“release it” or “finish it”",
-  settings: "“change whatever setting is needed” or “finish it”",
-  approvals: "“approve it” or “finish it”",
-  deploy: "“deploy it”",
-  protected_areas: "“change the protected files” or “update the vision”",
-  budget: "“raise the budget”",
-  trusted_authors: "“add @name to the trusted authors”",
-  full_access: "“give it Full access”",
-};
-
-// --- nouns -------------------------------------------------------------------------------------
-
-/** After "release", "merge" or "deploy": the word is part of a name, not something to do. */
-const THING =
-  "(?!\\s+(?:notes?|docs?|documentation|pages?|process|workflows?|tags?|branch|dates?|version(?!\\s+v?\\d)|numbers?|candidates?|scripts?|jobs?|steps?|plans?|lists?|trains?|pipelines?|buttons?|conflicts?|queues?|commits?|policy|checks?|rules?|requests?|schedule|history|channels?|manager|status|blockers?|errors?|logs?|changes|settings?|code|is|are|was|were|has|had|failed|fails|broke|looks|seems|needs|takes|took|went)\\b)";
-/** After "budget" or "price": a part of a product, not the owner's money. */
-const PRODUCT =
-  "(?!\\s+(?:pages?|views?|charts?|cards?|labels?|code|bugs?|tests?|components?|files?|docs?|buttons?|sections?|screens?|tables?|forms?|fields?|modules?|features?|fix|changes?)\\b)";
-const re = (source: string) => new RegExp(source);
-
-const NAMES: Readonly<Record<OwnerGrantCover, RegExp>> = {
-  merge: re(`\\bmerg(?:e|es|ed|ing)\\b${THING}|\\bauto-?merg(?:e|ing)\\b`),
-  release: re(`\\b(?:releas(?:e|es|ed|ing)|publish(?:ing|ed)?|ship(?:ping|ped)?)\\b${THING}`),
-  deploy: re(`\\b(?:deploy(?:s|ed|ing|ments?)?|production)\\b${THING}|\\broll(?:ing)? out\\b`),
-  settings: /\bsettings?\b/,
-  approvals:
-    /\bapprov(?:e|ing|als?)\b|\bpermission levels?\b|\banswer(?:ing)? (?:the |its |their )?cards?\b/,
-  protected_areas: /\bprotected (?:areas?|paths?|files?)\b|\bvision\b/,
-  budget: re(`\\b(?:budgets?|spend(?:ing)?|prices?)\\b${PRODUCT}|[$€£]\\s?\\d`),
-  trusted_authors:
-    /\btrusted (?:authors?|list|people|contributors?)\b|^trust (?!me\b|us\b|your|it\b|that\b|this\b|the\b)@?\w/,
-  full_access:
-    /\bfull (?:access|permissions?|autonomy|control|level)\b|\b(?:to|at|on|with) full$|\bpermission level\b.{0,20}\bfull\b/,
-};
-
-const named = (text: string): OwnerGrantCover[] =>
-  EVERYTHING.filter((cover) => NAMES[cover].test(text));
-
-// --- verbs -------------------------------------------------------------------------------------
-
-/** What may stand in front of an instruction without changing it. */
-const LEAD =
-  /^(?:[-*+•]|\[[ x]\]|\d{1,3}[.)]|and|but|then|so|also|now|next|first|finally|please|pls|kindly|ok(?:ay)?|yes|yep|yeah|sure|great|thanks|thank you|hi|hey|hello|just|simply|feel free to|make sure (?:to|you)|be sure to|remember to|(?:do not|don't) (?:forget|hesitate) to|let's|let us|you (?:can|may|should|must|need to|have to|are allowed to)|i(?: really| also| just)? (?:want|need|'d like|would like|expect)(?: you| the orchestrator| the pm| the project manager)? to|i'd like(?: you)? to|we (?:need|want|have) to|(?:the )?(?:orchestrator|pm|project manager) (?:can|may|should|must)|be able to)(?!['\w])[\s,]*/;
-
-const strip = (text: string): string => {
-  let rest = text;
-  for (let next = rest.replace(LEAD, ""); next !== rest; next = rest.replace(LEAD, "")) rest = next;
-  return rest;
-};
-
-const NOT =
-  /^(?:do not|don't|dont|never|not?|skip|avoid|leave|keep (?!working|going)|hold off(?: on)?|cannot|can't|nothing|i(?:'d)? (?:do not|don't|dont) (?:want|think)|i want you not to|(?:you |we )?(?:must|may|should|can|could|shall)(?: not|n't)|stop (?=merg|releas|deploy|publish))(?!['\w])\s*/;
-/** "Don't stop until", "don't ask me": not a limit on the work. */
-const NOT_A_LIMIT = /^(?:stop|wait|ask|come back|bother|worry|need|more)\b/;
-/** Joining words that leave out what follows. */
-const LEAVES_OUT = new Set(["without", "except", "instead of", "rather than"]);
-
-const LOOK =
-  /^(?:read|look|see|check|explain|describe|tell|show|list|summari[sz]e|review|find out|figure out|investigate|analy[sz]e|think|consider|compare|let me know|give me|report|ask|wonder|i wonder|i think|verify|study|research|plan|draft|propose|suggest|help me understand|what|why|how|who|which|where|whether)\b/;
-const OPENS_A_QUESTION = /\b(?:how|why|what|which|who|where|whether|if|when)\b/;
-/** Someone else's words, told by the owner. */
-const REPORTS =
-  /\b(?:says?|said|asks?|asked|writes?|wrote|claims?|claimed|suggests?|suggested|reported|proposes?|proposed|wants|told|tells|reads)\b/;
-const ASKS =
-  /^(?:can|could|would|will|is|are|do (?:you|we|i)|does|did|should|shall|has|have (?:you|we)|why|how|who|which|where|what(?!ever))\b/;
-
-/** After a look, an instruction is one only when it names what to act on. */
-const ON_SOMETHING =
-  /^\S+(?: ahead)?(?: (?:it|them|this|that|these|those|the|a|an|all|any|every\w*|both|my|our|pr|pull|#?\d+|#\S+)\b| #\d|$)/;
-
-const CARRY_VERB = re(
-  `^(?:re-?)?(?:(?:release|ship|merge|publish)\\b${THING}|(?:finish|fix|land|wrap up)\\b(?!\\s+(?:is|was|failed|line)\\b)|complete\\b(?!\\s+(?:lists?|guide|set|rewrite|history|overview|picture)\\b))`,
-);
-const OBJECT =
-  "(?:it|this|that|them|these|those|everything|all|(?:pr |pull request )?#?\\d+|(?:the|this|that|these|those|my|our|all|both)(?:\\s+[^\\s]+){1,6}?)";
-const ENDS = "(?:in|out|through)(?:\\s+(?:now|today|tonight|please|too|as well))?$";
-const DONE = "released|shipped|merged|finished|completed|fixed|published|landed|done";
-const THROUGH = "through\\b|to completion\\b|to the end\\b|over the line\\b|to the finish\\b";
-const CARRY_PHRASES: readonly RegExp[] = [
-  /^go ahead(?: with (?:it|this|that|the)\b|$)/,
-  /^(?:do )?whatever it takes$/,
-  re(`^(?:work|see|carry|take|follow|drive|bring|push)\\s+(?:on\\s+)?${OBJECT}\\s+(?:${THROUGH})`),
-  re(`^(?:get|bring|push|have)\\s+${OBJECT}\\s+(?:(?:${DONE})\\b|${ENDS})`),
-  re(`^be (?:${DONE})\\b`),
-  re(
-    `^(?:i|we)(?: really| just)?(?: want| need|'d like| would like| expect)\\s+${OBJECT}\\s+(?:(?:to be )?(?:${DONE})\\b|(?:worked|seen|carried|taken|driven)\\s+(?:all the way )?(?:${THROUGH})|${ENDS})`,
-  ),
-  re(
-    `^(?:do|make|cut|run|start|create|prepare)\\s+(?:(?:the|a|an|another|this|next|new|final|npm|patch|minor|major)\\s+){1,4}(?:release|publish)\\b${THING}`,
-  ),
-];
-const LIVE = "(?:to (?:production|prod)|live)\\b";
-const DEPLOY_PHRASES: readonly RegExp[] = [
-  re(`^(?:re)?deploy\\b${THING}`),
-  /^roll (?:it |this |them |the \S+ )?out\b/,
-  re(`^(?:push|ship|release|get|put|take|bring|promote)\\s+${OBJECT}\\s+(?:deployed\\b|${LIVE})`),
-  re(
-    `^(?:i|we)(?: want| need|'d like| would like)\\s+${OBJECT}\\s+(?:(?:to be )?deployed\\b|${LIVE})`,
-  ),
-];
-const WITH_BUDGET = re(
-  `\\bwith (?:an? |up to |the )?(?:\\w+ )?(?:budget\\b${PRODUCT}|[$€£]\\s?\\d)`,
-);
-const ANYTHING_I_CAN =
-  /^(?:change|do|use|adjust|set|touch|edit) (?:anything|everything|whatever)\b.{0,60}?\bi (?:can|could|may|am able to)\b/;
-
-const SWITCHES =
-  /^(?:switch|turn|enable|disable|activate|deactivate|pin|unpin|archive|unarchive|pause|resume|dismiss|mute|rename)\b/;
-const CHANGES =
-  /^(?:set|change|raise|lower|increase|decrease|double|bump|lift|reduce|adjust|update|edit|modify|touch|write|save|allow|permit|let|give|use|run|reset|make|put|add|include|remove|drop|limit|start|stop|move|trust)\b/;
-const SETTING_THING =
-  /\b(?:settings?|factory|modes?|limits?|agents? at once|sessions?|permissions?|levels?|providers?|automations?|kill switch|require ci|ci|reviews?|sandbox(?:es)?|previews?|theme|notifications?|inbox|timezone|defaults?)\b/;
-const NEEDED =
-  /^(?:change |use |adjust |set )?(?:whatever|any|whichever) settings?\b|^(?:change|adjust) (?:what|whatever|anything) you (?:need|have|want)\b/;
-const DOES_THAT =
-  /^(?:do (?:that|it|so)|change (?:it|that|them)|adjust (?:it|that|them)|so be it)\b/;
-const APPROVES = /^(?:approve|accept)\b|^(?:answer|allow)\b.*\b(?:cards?|approvals?|once)\b/;
-
-/** Words of a change that only takes back or lowers, which needs no such cover. */
-const LESS = /\b(?:off|disable|deactivate|lower|reduce|decrease|limit|pause|stop|remove|drop)\b/;
-const FEWER_CHECKS = /\b(?:require ci|ci|reviews?|verification)\b/;
-/** Switches that let agents do more, asked for by their own name. */
-const LOOSER_BY_NAME =
-  /\b(?:app preview|antigravity|audit command|on this computer|to (?:auto|supervised))\b/;
-
-/** What a changed setting is about, when it is one that needs a cover of its own. */
-function namedByChange(text: string): OwnerGrantCover[] {
-  const less = LESS.test(text);
-  const out = named(text).filter((cover) => {
-    if (cover === "budget") return !/^(?:lower|reduce|decrease|limit)\b/.test(text);
-    if (cover === "protected_areas") return !/^(?:add|include|put)\b/.test(text);
-    if (cover === "release") return false;
-    return cover === "settings" || !less;
-  });
-  if ((less && FEWER_CHECKS.test(text)) || /\bmerge policy\b.*\bfast\b/.test(text)) {
-    out.push("merge");
-  }
-  if (/\bmore (?:sandboxes|runners|images)\b/.test(text)) out.push("budget");
-  if (!less && LOOSER_BY_NAME.test(text)) out.push("approvals");
-  return out;
-}
-
-/** What one instruction gives; empty when it is none. */
-function instructed(raw: string, before: readonly Clause[], next: Clause | undefined) {
-  const text = strip(raw);
-  if (ANYTHING_I_CAN.test(text)) return [...EVERYTHING];
-  const out: OwnerGrantCover[] = [];
-  const untilDone = next?.joined === "until" && /^(?:work|keep|carry on|continue)\b/.test(text);
-  // "Go ahead and read it" asks to read it.
-  const andThen = /^go ahead$/.test(text) && next?.joined === "and" && !next.apart;
-  const phrase = [text, raw].some((t) => CARRY_PHRASES.some((p) => p.test(t)));
-  // "See this through" carries work; every other look gives nothing.
-  if (!phrase && LOOK.test(text)) return [];
-  if (CARRY_VERB.test(text) || untilDone || (phrase && !andThen)) {
-    out.push(...CARRY);
-    if (NAMES.protected_areas.test(text)) out.push("protected_areas");
-    if (WITH_BUDGET.test(text)) out.push("budget");
-  }
-  if ([text, raw].some((t) => DEPLOY_PHRASES.some((p) => p.test(t)))) {
-    out.push("deploy", "settings", "approvals");
-  }
-  const spends = /^spend\b/.test(text);
-  if (SWITCHES.test(text) || CHANGES.test(text) || spends) {
-    const about = namedByChange(text);
-    if (
-      SWITCHES.test(text) ||
-      SETTING_THING.test(text) ||
-      named(text).length > 0 ||
-      about.length > 0
-    ) {
-      out.push("settings", ...about);
-      if (about.includes("full_access")) out.push("approvals");
-    }
-  }
-  const spokeOfSettings = before.some((c) => NAMES.settings.test(c.text));
-  if (NEEDED.test(text) || (DOES_THAT.test(text) && spokeOfSettings)) out.push("settings");
-  if (APPROVES.test(text)) out.push("approvals", ...named(text));
-  return out;
-}
+/** A longer sentence is no instruction anyone wrote by hand. */
+const MAX_SENTENCE = 2000;
+/** A yes to a longer question gives nothing: what it agreed to couldn't be shown with it. */
+const MAX_QUESTION = 1500;
+/** The last few messages read: every check in a turn asks about the same ones. */
+const KEPT = 20;
 
 export interface OwnerReading {
   /** The owner's own sentences, each with what it gives. */
-  sentences: { text: string; covers: OwnerGrantCover[] }[];
+  sentences: { text: string; read: string; covers: OwnerGrantCover[] }[];
   /** What the message says not to do, wherever it says it. */
   refused: OwnerGrantCover[];
+  /** Pull requests it says to leave out ("don't merge #12"). */
+  leftOut: number[];
+  /** The manager's question a plain yes answers; null when it is no such yes. */
+  yesTo: string | null;
 }
 
-const YES =
-  /^(?:yes|yep|yeah|y|ok|okay|sure|correct|agreed|approved?|absolutely|definitely|of course|go ahead|go for it|do it|do that|do so|please do|please|sounds good|all of it|both|thanks|thank you)$/;
-
-/** A plain yes, alone or as the first sentence ("Yes, please. But don't deploy."). */
-export function isPlainYes(text: string): boolean {
-  const [first] = sentencesOf(text);
-  if (!first) return false;
-  const clauses = clausesOf(first.text);
-  const [head, ...rest] = clauses;
-  if (!head || !YES.test(head.text)) return false;
-  return rest.every((c) => YES.test(c.text) || (c.apart && NOT.test(strip(c.text))));
+interface Read {
+  covers: OwnerGrantCover[];
+  refused: OwnerGrantCover[];
+  leftOut: number[];
+  /** What follows in the message is someone else's text. */
+  others: boolean;
 }
 
-/** The questions a manager's text asks: what a plain yes answers. */
-export function questionsIn(text: string): string {
-  return sentencesOf(text)
-    .filter((s) => s.text.endsWith("?"))
-    .map((s) => s.text)
-    .join(" ");
+// --- someone else's text ------------------------------------------------------------------------
+
+/**
+ * Whether what comes after this and a colon is someone else's: "The issue says", "Title". A name
+ * looks like any other label, so a label that isn't known for the owner's own is "maybe".
+ */
+function leadsIn(head: string, shown: string, first: boolean): "yes" | "maybe" | "no" {
+  const text = W.strip(head);
+  const last = text.split(/[,;]\s/).at(-1) ?? text;
+  if (W.OWN_REPORT.test(last)) return "no";
+  if (W.REPORTS.test(last) || W.LEADS_IN.test(last)) return "yes";
+  if (!first || text === "" || W.OWN_LABEL.test(text)) return "no";
+  if (W.HEADER.test(text)) return "yes";
+  const name = /^(?:[-*+•] )?\p{Lu}[\p{L}\p{N}_.'-]*(?: [\p{Lu}(][^:]*)?$/u.test(shown);
+  return name && instructed(text, null, false).length === 0 ? "maybe" : "no";
 }
 
-/** What a yes to `question` gives: what the question names. */
-function agreed(question: string): OwnerGrantCover[] {
-  const clauses = sentencesOf(questionsIn(question)).flatMap((s) => clausesOf(s.text));
-  const out = clauses
-    .filter(
-      (c) => !LEAVES_OUT.has(c.joined) && !/\b(?:not|leave|keep|without)\b|n't\b/.test(c.text),
-    )
-    .flatMap((c) => {
-      const carries = /\b(?:finish|complete|fix|go ahead|through)\b/.test(c.text);
-      return [...named(c.text), ...(carries ? CARRY : [])];
-    });
-  const work = out.some((c) => c === "merge" || c === "release" || c === "deploy");
-  // A release starts with the merge of what is released.
-  if (out.includes("release")) out.push("merge");
-  return work || out.includes("full_access") ? [...out, "settings", "approvals"] : out;
+/** The owner's part of a sentence, up to where someone else's begins, and what may be theirs. */
+function ownPart(s: Pick<Sentence, "text" | "read">): { own: string; rest: string | null } {
+  let first = true;
+  for (const m of s.read.slice(0, MAX_SENTENCE).matchAll(/:(?=\s|$)/g)) {
+    const own = s.read.slice(0, m.index);
+    const found = leadsIn(own, s.text.slice(0, s.text.indexOf(":")), first);
+    if (found !== "no") return { own, rest: found === "maybe" ? s.read.slice(m.index + 1) : "" };
+    first = false;
+  }
+  return { own: s.read, rest: null };
 }
 
-/** Everything the owner's text gives and takes away. `asked`: the question it answers. */
-export function readOwner(text: string, asked: string | null = null): OwnerReading {
-  const refused = new Set<OwnerGrantCover>();
-  const sentences: OwnerReading["sentences"] = [];
-  let quoting = false;
-  const all = sentencesOf(text);
-  all.forEach((sentence, index) => {
-    if (sentence.paragraph) quoting = false;
-    const read = readSentence(sentence, quoting);
-    for (const cover of read.refused) refused.add(cover);
-    quoting = quoting || (read.blocked && sentence.text.endsWith(":"));
-    const yes = index === 0 && asked !== null && isPlainYes(text);
-    sentences.push({
-      text: sentence.text,
-      covers: [...new Set([...read.covers, ...(yes ? agreed(asked) : [])])],
-    });
-  });
-  return { sentences, refused: [...refused] };
+// --- one instruction ----------------------------------------------------------------------------
+
+/** "If it is fine merge it": what to do then; a condition alone is no instruction. */
+function afterCondition(text: string): string {
+  if (!W.CONDITION.test(text)) return text;
+  const at = W.ACTS.exec(text)?.index;
+  return at === undefined ? "" : text.slice(at);
 }
 
-function readSentence(sentence: Sentence, quoting: boolean) {
-  const covers: OwnerGrantCover[] = [];
-  const refused: OwnerGrantCover[] = [];
-  const clauses = clausesOf(sentence.text);
-  const first = clauses.find((c) => strip(c.text) !== "");
-  const question = sentence.text.endsWith("?") || ASKS.test(strip(first?.text ?? ""));
-  if (quoting || question) return { covers, refused, blocked: quoting };
-
-  let looking = false;
-  let blocked = false;
-  let saidNo: "all" | "part" | null = null;
-  clauses.forEach((clause, i) => {
-    const text = strip(clause.text);
-    const next = clauses[i + 1];
-    const leavesOut = LEAVES_OUT.has(clause.joined);
-    const limit = NOT.exec(text);
-    if (limit || leavesOut || (saidNo && goesOn(clause, text, saidNo))) {
-      if (limit) saidNo = "all";
-      else if (leavesOut) saidNo = "part";
-      const about = limit ? text.slice(limit[0].length) : text;
-      if (NOT_A_LIMIT.test(about)) {
-        saidNo = null;
-        if (/^stop\b/.test(about) && next?.joined === "until") covers.push(...CARRY);
-        return;
-      }
-      // "Don't merge until CI is green" is about when; "until I say so" is a no.
-      const when = next && ["until", "unless", "before"].includes(next.joined);
-      if (when && !/\b(?:i|me|my|we)\b/.test(next.text)) return;
-      refused.push(
-        ...named(about).filter((c) => c !== "approvals" || /\b(?:approve|answer)/.test(about)),
-      );
-      return;
+/** What one instruction gives; empty when it is none. */
+function instructed(text: string, next: Clause | null, spokeOfSettings: boolean) {
+  if (W.ANYTHING_I_CAN.test(text)) return [...W.EVERYTHING];
+  const out: OwnerGrantCover[] = [];
+  if (W.NEEDED_SETTINGS.test(text) || (spokeOfSettings && W.DOES_THAT.test(text))) {
+    return [...out, "settings" as const];
+  }
+  const wish = W.WANTS.exec(text);
+  const wanted = wish ? (wish[1] ?? wish[2] ?? "") : null;
+  const phrase = wanted ?? text;
+  const on = W.GOES_ON.exec(text);
+  if (on) {
+    const what = (on[1] ?? "").trim();
+    // "Go ahead and read it" asks to read it.
+    const andThen = what === "" && next?.joined === "and" && !next.apart;
+    if (andThen && instructed(W.strip(next.text), null, false).length === 0) return out;
+    if (W.LOOKING.test(what)) return out;
+    out.push(...W.CARRY);
+  } else if (W.CARRIES.some((p) => p.test(phrase))) {
+    out.push(...W.CARRY);
+  }
+  if (W.DEPLOYS.some((p) => p.test(phrase))) out.push("deploy", "settings", "approvals");
+  if (out.length === 0) {
+    if (W.APPROVES.test(text)) return ["approvals" as const, ...W.named(text)];
+    if (W.LOOK.test(text)) return out;
+    const need = W.REPORTS.test(text) ? null : W.needs(text);
+    if (need) out.push(...(need[1] ? W.CARRY : W.WORK), ...(need[3] ? ["deploy" as const] : []));
+    else if (wanted && !W.WANTS_TO_KNOW.test(wanted) && !W.WRITES_DOWN.test(`make ${wanted}`)) {
+      out.push(...W.WORK);
     }
-    saidNo = null;
-    if (blocked) return;
-    if (looking && clause.joined === "then") looking = false;
-    const given =
-      looking && !ON_SOMETHING.test(text) ? [] : instructed(clause.text, clauses.slice(0, i), next);
-    if (given.length > 0) {
-      covers.push(...given);
-      looking = false;
-      return;
-    }
-    if (covers.length > 0 && goesWith(clause)) covers.push(...named(text));
-    if (LOOK.test(text)) {
-      looking = true;
-      // "Tell me how to merge and release it" is about both.
-      const then = next?.joined === "then";
-      blocked = OPENS_A_QUESTION.test(text) && !(then && !/\b(?:how|why|what)\b/.test(text));
-    } else if (REPORTS.test(text) && !/^(?:as )?i (?:said|asked|told)\b/.test(text)) {
-      blocked = true;
-    }
-  });
-  return { covers, refused, blocked: blocked || looking };
+  }
+  const strict = W.strictCovers(text);
+  const works = out.length > 0;
+  out.push(...strict);
+  if (!works && (strict.length > 0 || W.isSetting(text))) {
+    out.push("settings", ...W.looserSettings(text));
+    // Changing protected files is work on the repository; the others are settings of the app.
+    if (strict.includes("protected_areas")) out.push(...W.WORK);
+    if (strict.includes("full_access")) out.push("approvals");
+    return out;
+  }
+  if (!works && W.mayBeSetting(text)) out.push("settings");
+  if (!works && W.isWork(text)) out.push(...W.WORK);
+  if (out.length > 0 && W.WITH_BUDGET.test(text)) out.push("budget");
+  return out;
+}
+
+// --- one sentence -------------------------------------------------------------------------------
+
+const NUMBERS = /(?:#|\b(?:prs?|pull requests?|merge|merging) )(\d+)\b|^(\d+)$/g;
+const LATER: ReadonlySet<string> = new Set(["until", "unless", "before", "after"]);
+
+/** A "don't" that may still hold in the next part. */
+interface SaidNo {
+  kind: "not" | "soft" | "part";
+  /** The verb had no object of its own: "don't merge and release it". */
+  bare: boolean;
 }
 
 /** Whether a "don't" still holds here: "don't merge or release it", "without merging, releasing". */
-function goesOn(clause: Clause, text: string, saidNo: "all" | "part"): boolean {
-  if (!["", "and", "or", "nor"].includes(clause.joined)) return false;
+function goesOn({ joined, apart }: Clause, text: string, no: SaidNo): boolean {
+  if (joined === "or" || joined === "nor") return true;
+  if (joined !== "" && joined !== "and") return false;
+  if (joined === "and" && /^(?:the|any|my|our|its|#)/.test(text)) return true;
   const bare = !text.includes(" ");
-  if (saidNo === "part") return bare || /^\w+ing\b/.test(text);
-  return bare || (!clause.apart && clause.joined !== "") || clause.joined === "or";
+  if (no.kind === "soft") return false;
+  if (no.kind === "part") return bare || /^\w+ing\b/.test(text);
+  return bare || (joined === "and" && !apart && no.bare);
 }
 
-/** "…, including the protected files". */
-function goesWith(clause: Clause): boolean {
-  return (
-    clause.joined === "including" ||
-    /^(?:even|plus|incl|protected (?:areas?|paths?|files?) (?:included|too))\b/.test(clause.text)
+/** The owner says not to do what `about` names; `next` is what comes after it. */
+function refuse(out: Read, about: string, next: Clause | undefined): void {
+  // "Don't merge until CI is green" is about when; "until I say so" is a no.
+  const when = next && LATER.has(next.joined) && next.joined !== "after";
+  if (when && !/\b(?:i|me|my|we)\b/.test(next.text)) return;
+  if (W.ALL_OF_IT.test(about)) out.refused.push(...W.EVERYTHING);
+  if (W.NOT_YET.test(about)) out.refused.push(...out.covers);
+  const what = W.named(about).filter(
+    (c) => c !== "approvals" || /\b(?:approve|answer)/.test(about),
   );
+  const numbers = [...about.matchAll(NUMBERS)].map((m) => Number(m[1] ?? m[2]));
+  if (numbers.length > 0 && what.every((c) => c === "merge")) out.leftOut.push(...numbers);
+  else out.refused.push(...what);
+}
+
+function readSentence(sentence: Pick<Sentence, "text" | "read">): Read {
+  const out: Read = { covers: [], refused: [], leftOut: [], others: false };
+  const { own, rest } = ownPart(sentence);
+  out.others = rest !== null;
+  if (sentence.read.length > MAX_SENTENCE) return out;
+  // After a label that may be a name, only what is said not to do counts.
+  if (rest) Object.assign(out, { ...readSentence({ text: rest, read: rest }), covers: [] });
+  out.others = rest !== null;
+  const clauses = clausesOf(own);
+  const opening = clauses.map((c) => W.strip(c.text)).find((t) => t !== "") ?? "";
+  if ((rest === null && /\?[\s"')*_]*$/.test(own)) || W.ASKS.test(opening)) {
+    out.others = out.others || W.POINTS_BELOW.test(own);
+    return out;
+  }
+
+  let looking = false;
+  let looked = false;
+  let blocked = false;
+  let settings = false;
+  let wished = false;
+  let waits = false;
+  let asksMe = false;
+  let no: SaidNo | null = null;
+  for (const [i, clause] of clauses.entries()) {
+    const text = W.strip(afterCondition(clause.text));
+    const next = clauses[i + 1];
+    const spoke: boolean = settings;
+    settings = settings || W.SPEAKS_OF_SETTINGS.test(clause.text);
+    if (no === null && W.WAITS_FOR_ME.test(`${clause.joined} ${clause.text}`)) {
+      if (W.named(clause.text).length > 0) refuse(out, clause.text, undefined);
+      else waits = true;
+      continue;
+    }
+    if (text === "") continue;
+    const askedMe: boolean = asksMe;
+    asksMe = W.ASKS_ME.test(text);
+    if (W.THEMSELVES.test(text) || (askedMe && clause.joined === "before")) {
+      refuse(out, text, undefined);
+      continue;
+    }
+    const limit = W.NOT.exec(text);
+    // "All but #12", "everything except the docs".
+    const leavesOut =
+      W.LEAVES_OUT.has(clause.joined) || (clause.joined === "but" && /^(?:#|pr )?\d/.test(text));
+    const still: boolean = no !== null && !W.TURNS.test(clause.text) && goesOn(clause, text, no);
+    if (limit || leavesOut || still) {
+      const about = limit ? text.slice(limit[0].length) : text;
+      if (limit) no = { kind: W.SOFT_NOT.test(text) ? "soft" : "not", bare: !/\s/.test(about) };
+      else if (leavesOut) no = { kind: "part", bare: false };
+      if (about === "" || W.NOT_A_LIMIT.test(about)) {
+        no = null;
+        if (/^stop\b/.test(about) && next?.joined === "until") out.covers.push(...W.CARRY);
+      } else refuse(out, about, next);
+      continue;
+    }
+    no = null;
+    if (blocked) continue;
+    if (W.STOPS.test(text)) {
+      out.refused.push(...W.EVERYTHING);
+      continue;
+    }
+    const nothing = W.VERB_NOTHING.exec(text)?.[1];
+    if (nothing) {
+      refuse(out, nothing === "do" ? "do nothing" : nothing, next);
+      continue;
+    }
+    if (LATER.has(clause.joined)) continue;
+    const more = /^(?:even|plus|incl)\s+/;
+    if (clause.joined === "including" || more.test(text)) {
+      if (out.covers.length > 0) {
+        out.covers.push(...W.strictCovers(`change ${text.replace(more, "")}`));
+      }
+      continue;
+    }
+    if (looking && clause.joined === "then") looking = false;
+    if (wished && W.WISHED_TOO.test(text)) out.covers.push(...W.CARRY);
+    wished = W.WANTS.test(text) || wished;
+    const given =
+      looking && !W.ON_SOMETHING.test(text) ? [] : instructed(text, next ?? null, spoke);
+    if (given.length > 0) {
+      out.covers.push(...given);
+      looking = false;
+    } else if (W.LOOK.test(text)) {
+      looking = true;
+      looked = true;
+      // "Tell me how to merge and release it" is about both.
+      const then = next?.joined === "then" && !/\b(?:how|why|what)\b/.test(text);
+      blocked = W.OPENS_A_QUESTION.test(text) && !then;
+    } else if (W.REPORTS.test(text) && !W.OWN_REPORT.test(text)) {
+      blocked = true;
+    } else {
+      const not = W.NOT_TO.exec(text);
+      if (not) refuse(out, text.slice(not[0].length), next);
+    }
+  }
+  if (waits) {
+    const what = W.named(own);
+    out.refused.push(...(what.length > 0 ? what : out.covers));
+    out.covers = [];
+  }
+  if (out.covers.length > 0) return out;
+  const theirs = W.REPORTS.test(own) && !W.OWN_REPORT.test(opening);
+  out.others =
+    out.others ||
+    (looked && (W.POINTS_BELOW.test(own) || own.endsWith(":"))) ||
+    (theirs && W.ENDS_ON_THIS.test(own)) ||
+    (W.HERE_IS.test(opening) && (theirs || W.LEADS_IN.test(own.replace(/[\s.:\u2026]+$/, ""))));
+  return out;
+}
+
+// --- a yes --------------------------------------------------------------------------------------
+
+/** A plain yes, alone or as the first sentence ("Yes, please. But don't deploy."). */
+function plainYes(sentences: readonly Sentence[]): "last" | "all" | null {
+  const clauses = clausesOf(sentences[0]?.read ?? "");
+  const [head, ...rest] = clauses;
+  const isYes = (c: Clause) => W.YES.test(c.text) || W.YES_TO_ALL.test(c.text);
+  if (!head || !isYes(head)) return null;
+  const limits = (c: Clause) => (c.apart || c.joined === "but") && W.NOT.test(W.strip(c.text));
+  if (!rest.every((c) => isYes(c) || limits(c))) return null;
+  return clauses.some((c) => W.YES_TO_ALL.test(c.text)) ? "all" : "last";
+}
+
+/** What a yes to a question gives: what it offers to do, read as an instruction. */
+function agreed(question: Sentence): OwnerGrantCover[] {
+  const text = question.read.replace(/[?\s"')*_]+$/, "");
+  const offer = W.OFFERS.exec(text);
+  const rest = offer ? text.slice(offer.index + offer[0].length) : text;
+  const { covers, refused } = readSentence({ text: rest, read: rest });
+  // "Do you approve the release?" names it without a verb.
+  const found = offer && covers.length === 0 && /^(?:the|this|that|a) /.test(rest);
+  const about = found ? W.named(rest) : [];
+  const given = about.length === 0 ? covers : [...about, ...W.WORK];
+  if (about.includes("release")) given.push(...W.CARRY);
+  return given.filter((c) => !refused.includes(c));
+}
+
+// --- the whole message --------------------------------------------------------------------------
+
+function readAll(text: string, asked: string | null): OwnerReading {
+  const all = sentencesOf(text);
+  const yes = asked === null ? null : plainYes(all);
+  const asks = yes ? sentencesOf(asked ?? "").filter((s) => /\?[\s"')*_]*$/.test(s.read)) : [];
+  const questions = yes === "last" ? asks.slice(-1) : asks;
+  const shown = questions.map((q) => withoutQuoted(q.text)).join(" ");
+  const yesTo = shown !== "" && shown.length <= MAX_QUESTION ? shown : null;
+
+  const refused = new Set<OwnerGrantCover>();
+  const leftOut = new Set<number>();
+  let others = false;
+  const sentences = all.map((sentence, index) => {
+    if (others) return { ...sentence, covers: [] };
+    const read = readSentence(sentence);
+    for (const cover of read.refused) refused.add(cover);
+    for (const number of read.leftOut) leftOut.add(number);
+    others = read.others;
+    if (index > 0 || yes === null || asks.length === 0) {
+      return { ...sentence, covers: [...new Set(read.covers)] };
+    }
+    // As an answer, "go ahead" is only as much as what was asked.
+    const answer = yesTo === null ? [] : questions.flatMap(agreed);
+    return {
+      ...sentence,
+      covers: [...new Set(yes === "all" ? [...read.covers, ...answer] : answer)],
+    };
+  });
+  return { sentences, refused: [...refused], leftOut: [...leftOut], yesTo };
+}
+
+const known = new Map<string, OwnerReading>();
+
+/** Everything the owner's text gives and takes away. `asked`: the manager's message it answers. */
+export function readOwner(text: string, asked: string | null = null): OwnerReading {
+  const key = JSON.stringify([text, asked]);
+  const reading = known.get(key) ?? readAll(text, asked);
+  known.delete(key);
+  known.set(key, reading);
+  if (known.size > KEPT) known.delete(known.keys().next().value as string);
+  return reading;
 }

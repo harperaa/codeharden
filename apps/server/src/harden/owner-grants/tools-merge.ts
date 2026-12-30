@@ -137,19 +137,25 @@ async function merge(
   }
   const acks = mergeAcknowledgements(facts);
   const protectedFiles = acks.some((a) => a.id === "protected_files");
+  // Our own gate: GitHub may let an administrator's merge past the branch's protection.
+  const passed = await ciPassedForMerge(services, pr);
+  // After everything that waits for GitHub: the owner may have ended the grant meanwhile.
   const authority = ownerGrants.authorize(
     ctx,
     need(protectedFiles ? ["merge", "protected_areas"] : ["merge"]),
     input,
   );
+  if (authority.leftOut.includes(number)) {
+    throw new ToolError(
+      `The owner said to leave #${number} out, so it isn't merged. Nothing was changed.`,
+    );
+  }
   const { author } = facts.shown;
   if (!facts.trustedAuthor && !names(authority.quote, number, author)) {
     throw new ToolError(
       `#${number} is by ${author ?? "an unknown author"}, who isn't on the project's trusted list, and the owner's words name neither the pull request (#${number}) nor its author (with the @). Nothing was merged. Tell the owner.`,
     );
   }
-  // Our own gate: GitHub may let an administrator's merge past the branch's protection.
-  const passed = await ciPassedForMerge(services, pr);
   // Asked last, so what verification found while GitHub answered counts too.
   const verified = verifiedForMerge(services, pr, head, input.verificationOverride);
   // The head goes along, so GitHub refuses too when it moves now. Never an admin override.

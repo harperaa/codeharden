@@ -13,6 +13,8 @@ let env: OwnerEnv;
 /** The project's CI list, and the clock the CI rule reads. */
 let listed: string[] | null;
 let nowMs = Date.parse("2026-12-30T10:00:00.000Z");
+/** What happens while the CI check waits for GitHub. */
+let whileAsked = () => {};
 beforeAll(async () => {
   env = await createOwnerEnv();
   const checksAt = (sha: string) =>
@@ -20,19 +22,22 @@ beforeAll(async () => {
   const isStatus = (c: FakeCheck) => /quarantine|verification/.test(c.name);
   setMergeCi(env.s, {
     github: {
-      headChecks: async (_project: string, sha: string) => ({
-        runs: checksAt(sha)
-          .filter((c) => !isStatus(c))
-          .map((c) => ({
-            name: c.name,
-            status: c.status.toLowerCase(),
-            conclusion: c.conclusion?.toLowerCase() ?? null,
-            app: "github-actions",
-          })),
-        statuses: checksAt(sha)
-          .filter(isStatus)
-          .map((c) => ({ context: c.name, state: c.conclusion?.toLowerCase() ?? "pending" })),
-      }),
+      headChecks: async (_project: string, sha: string) => {
+        whileAsked();
+        return {
+          runs: checksAt(sha)
+            .filter((c) => !isStatus(c))
+            .map((c) => ({
+              name: c.name,
+              status: c.status.toLowerCase(),
+              conclusion: c.conclusion?.toLowerCase() ?? null,
+              app: "github-actions",
+            })),
+          statuses: checksAt(sha)
+            .filter(isStatus)
+            .map((c) => ({ context: c.name, state: c.conclusion?.toLowerCase() ?? "pending" })),
+        };
+      },
       details: async () => ({ headSha: null }),
       requiredChecks: async () => [],
       mergedHeads: async () => [],
@@ -45,6 +50,7 @@ beforeAll(async () => {
 afterAll(() => env.close());
 beforeEach(() => {
   listed = ["CI result"];
+  whileAsked = () => {};
   for (const g of env.s.orchestration.ownerGrants.live()) {
     env.s.orchestration.ownerGrants.end(g.id, "user");
   }
@@ -136,6 +142,27 @@ describe("merging for the owner", () => {
     expect((await merge(number)).text).toMatch(/doesn't cover merging/);
     expect((await merge(number, {}, "worker")).isError).toBe(true);
     expect(isMerged(number)).toBe(false);
+  });
+
+  it("refuses when the owner ends the grant while CI is asked for", async () => {
+    env.granted("pm", ["merge"]);
+    const number = open();
+    const { ownerGrants } = env.s.orchestration;
+    whileAsked = () => {
+      for (const g of ownerGrants.live()) ownerGrants.end(g.id, "user");
+    };
+    expect((await merge(number)).text).toMatch(/no live grant/);
+    expect(isMerged(number)).toBe(false);
+  });
+
+  it("refuses only the pull request the owner left out", async () => {
+    const [left, wanted] = [open(), open()];
+    env.ownerSays("pm", `Merge the open pull requests, but don't merge #${left}`);
+    const claim = { instruction: "Merge the open pull requests" };
+    expect((await merge(left, claim)).text).toMatch(/said to leave #\d+ out/);
+    expect(isMerged(left)).toBe(false);
+    const res = await merge(wanted, claim);
+    expect(res.isError, res.text).toBe(false);
   });
 
   it("refuses a moved head, and every state that isn't green", async () => {
@@ -251,12 +278,12 @@ describe("answering a card for the owner", () => {
   it("shows the owner the whole command and the whole tool input", async () => {
     env.granted("pm", ["approvals"]);
     const command = `node build.mjs ${"--flag ".repeat(300)}\nnode last-step.mjs`;
-    const toolInput = { command, note: `${"n".repeat(3000)} the end` };
+    const toolInput = { command, note: `${"n".repeat(15_000)} the end` };
     const res = await answer(card("worker", { command, toolInput, reason: "It writes files" }));
     expect(res.isError, res.text).toBe(false);
     const body = env.told()[0]?.body ?? "";
     expect(body).toContain(command);
-    expect(body).toContain(`${"n".repeat(3000)} the end`);
+    expect(body).toContain(`${"n".repeat(15_000)} the end`);
     expect(body).toContain("Why it asked: It writes files");
     expect(body).toContain("See this through to the end for me please.");
   });
@@ -290,7 +317,7 @@ describe("answering a card for the owner", () => {
       { command: "gh api repos/acme/widgets/actions/runs/1/pending_deployments -f state=approved" },
       { command: "gh secret set TOKEN" },
       { command: `echo ${"push ".repeat(5000)}` },
-      { command: "echo", toolInput: { text: "x".repeat(10_001) } },
+      { command: "echo", toolInput: { text: "x".repeat(20_001) } },
       { command: 'gh pr merge 12 "--admin"' },
       { command: "gh pr edit 12 --add-label sync-approved" },
       { command: "gh variable set PACKAGE_NAME --body x" },

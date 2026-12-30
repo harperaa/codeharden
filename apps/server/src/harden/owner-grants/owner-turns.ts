@@ -125,22 +125,36 @@ export class OwnerTurns {
 
   /**
    * Everything the owner said in the running turn, the message that started it and their answers
-   * to questions the manager asked them during it, and what they said not to do. Nothing once
-   * that turn has ended.
+   * to questions the manager asked them during it, and what they said not to do, less what they
+   * asked for later. Nothing once that turn has ended.
    */
   said(sessionId: string): {
     state: OwnerTurnState;
     said: OwnerSaid[];
     refused: OwnerGrantCover[];
+    leftOut: number[];
   } {
-    const nothing = (state: OwnerTurnState) => ({ state, said: [], refused: [] });
+    const nothing = (state: OwnerTurnState) => ({ state, said: [], refused: [], leftOut: [] });
     const turn = this.of(sessionId);
     if (turn?.ended) return nothing("ended");
     if (!turn?.owner) return nothing("none");
     if (!this.isRunning(sessionId, turn)) return nothing("over");
     const answers = this.answered(sessionId).filter((a) => a.at >= turn.at);
     const said = [...turn.owner, ...answers.flatMap((a) => a.said)];
-    return { state: "live", said, refused: said.flatMap((s) => readOwner(s.text).refused) };
+    const refused = new Set<OwnerGrantCover>();
+    const leftOut = new Set<number>();
+    for (const { text, asked } of said) {
+      const read = readOwner(text, asked);
+      for (const { covers, read: words } of read.sentences) {
+        for (const cover of covers) refused.delete(cover);
+        if (!covers.includes("merge")) continue;
+        const named = `${words} ${read.yesTo ?? ""}`.matchAll(/#(\d+)\b/g);
+        for (const [, number] of named) leftOut.delete(Number(number));
+      }
+      for (const cover of read.refused) refused.add(cover);
+      for (const number of read.leftOut) leftOut.add(number);
+    }
+    return { state: "live", said, refused: [...refused], leftOut: [...leftOut] };
   }
 
   /** Whether the one turn that runs is the one the message started. */

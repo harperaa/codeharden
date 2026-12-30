@@ -64,7 +64,7 @@ const MERGE: readonly AllOf[] = [
  * A longer card is read by a person. The message about an allowed card shows all of it, so this
  * is also the most it shows.
  */
-export const CARD_SHOWN_MAX = 10_000;
+export const CARD_SHOWN_MAX = 20_000;
 
 const GH = String.raw`\bgh\s+(?:(?:-R|--repo)[\s=]+\S+\s+)?`;
 /** Steps that are the owner's own, whatever they said: a card for one is never answered here. */

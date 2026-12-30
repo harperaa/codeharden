@@ -1,6 +1,7 @@
 /**
- * The owner's own sentences in a message of theirs. What stands in a code block or behind `>` is
- * something they pasted or quoted, so it isn't there for anyone who looks for their words.
+ * The owner's own sentences in a message of theirs. What stands in a code block, behind `>` or
+ * in quotation marks is something they pasted or quoted, so it isn't there for anyone who looks
+ * for their words. Everything here takes time in step with the length of the text.
  */
 
 export const squash = (text: string) =>
@@ -11,9 +12,10 @@ export const squash = (text: string) =>
     .trim();
 
 export interface Sentence {
+  /** As they wrote it: what is kept and shown. */
   text: string;
-  /** The first of a paragraph: what the one before led up to ("The issue says:") has ended. */
-  paragraph: boolean;
+  /** What is read: lower case, with a lone "x" for each quoted part and inline code. */
+  read: string;
 }
 
 /** The text without fenced code blocks (an open one runs to the end) and `>` lines. */
@@ -36,24 +38,74 @@ export function ownText(text: string): string {
   return kept.join("\n");
 }
 
+/** Stands for a character of a quoted part, so the text keeps its length. */
+const HIDDEN = "\ue000";
+const HIDDEN_RUN = /\ue000+/g;
+const WORD = /[\p{L}\p{N}_]/u;
+
+/** Where the quotation that opens at `from` ends; -1: it never does. */
+function closes(text: string, from: number): number {
+  const mark = text[from] as string;
+  if (mark !== "'") return text.indexOf(mark, from + 1);
+  for (let i = from + 1; i < text.length; i += 1) {
+    if (text[i] !== "'" || /\s/.test(text[i - 1] ?? " ")) continue;
+    if (!WORD.test(text[i + 1] ?? " ")) return i;
+  }
+  return -1;
+}
+
+/** The text with every quoted part and inline code hidden, at the same length. */
+function hideQuoted(text: string): string {
+  const plain = text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d\u201e]/g, '"');
+  const out: string[] = [];
+  // A mark that isn't closed once isn't closed later either: looked for only once each.
+  const open = new Set<string>();
+  let at = 0;
+  for (let i = 0; i < plain.length; i += 1) {
+    const mark = plain[i] as string;
+    const before = plain[i - 1] ?? " ";
+    const starts =
+      mark === "`" ||
+      (mark === '"' && !/\d/.test(before)) ||
+      (mark === "'" && !WORD.test(before) && /\S/.test(plain[i + 1] ?? " "));
+    if (!starts || open.has(mark)) continue;
+    let end = closes(plain, i);
+    if (end === -1) {
+      open.add(mark);
+      // An open double quote is someone's words to the end; the others are just characters.
+      if (mark !== '"') continue;
+      end = plain.length - 1;
+    }
+    out.push(plain.slice(at, i), plain.slice(i, end + 1).replace(/[^\n]/g, HIDDEN));
+    at = end + 1;
+    i = end;
+  }
+  out.push(plain.slice(at));
+  return out.join("");
+}
+
 /** The owner's own sentences and lines, in order. */
 export function sentencesOf(text: string): Sentence[] {
+  const own = ownText(text);
+  const hidden = hideQuoted(own);
   const out: Sentence[] = [];
-  let paragraph = true;
-  for (const line of ownText(text).split("\n")) {
-    if (line.trim() === "") {
-      paragraph = true;
-      continue;
+  let from = 0;
+  for (const line of hidden.split("\n")) {
+    // Sentences end in the hidden text, so a quotation is never cut in two.
+    for (const part of line.split(/(?<=[.!?\u2026]\s)/)) {
+      const shown = squash(own.slice(from, from + part.length));
+      const read = squash(part.replace(HIDDEN_RUN, " x ")).toLowerCase();
+      if (shown !== "") out.push({ text: shown, read });
+      from += part.length;
     }
-    for (const part of line.split(/(?<=[.!?\u2026])\s+/)) {
-      const sentence = squash(part);
-      if (sentence === "") continue;
-      out.push({ text: sentence, paragraph });
-      paragraph = false;
-    }
+    from += 1;
   }
   return out;
 }
+
+/** The text with its quoted parts left out ("…"), for showing. */
+export const withoutQuoted = (text: string) =>
+  squash(hideQuoted(text).replace(HIDDEN_RUN, "\u2026"));
 
 export interface Clause {
   text: string;
@@ -63,31 +115,23 @@ export interface Clause {
   apart: boolean;
 }
 
-const JOINS =
-  /^(and|but|then|or|nor|so(?! be it)|without|except|instead of|rather than|including|until|unless|before|after)\b\s*/;
-const JOIN_AT =
-  /\b(?=(?:and|but|then|or|nor|so(?! be it)|without|except|instead of|rather than|including|until|unless|before|after)\b)/;
+const JOINING =
+  "and|but|then|or|nor|so(?! be it)|without|except|instead of|rather than|apart from|aside from|other than|excluding|including|until|unless|before|after";
+const JOINS = new RegExp(`^(${JOINING})\\b\\s*`);
+const JOIN_AT = new RegExp(`(?<![\\w'-])(?=(?:${JOINING})\\b)`);
 
-/** A sentence in its parts, lower case, with inline code and quoted speech taken out. */
-export function clausesOf(sentence: string): Clause[] {
-  const plain = squash(sentence)
-    .toLowerCase()
-    .replace(/`[^`]*`/g, " x ")
-    .replace(/"[^"]*"/g, " x ");
+/** A sentence, as it is read, in its parts. */
+export function clausesOf(read: string): Clause[] {
   const out: Clause[] = [];
   let apart = false;
-  for (const stretch of plain.split(/[,;:()\u2013\u2014]|\s-+\s/)) {
+  // Not the comma of "$1,000", nor the colon of "10:30".
+  for (const stretch of read.split(/,(?!\d{3}\b)|[;()\u2013\u2014]|:(?=\s|$)|\s-+\s/)) {
     for (const part of stretch.split(JOIN_AT)) {
       const joined = JOINS.exec(part.trim())?.[1] ?? "";
       const text = squash(part.trim().replace(JOINS, "")).replace(/[\s.!?\u2026]+$/, "");
       if (text === "" && joined === "") continue;
-      // "then" after another joining word stands alone: it joins the next part.
-      if (text === "") {
-        out.push({ text: "", joined, apart });
-        apart = false;
-        continue;
-      }
       const before = out.at(-1);
+      // "then" after another joining word stands alone: it joins the next part.
       if (before && before.text === "") {
         out.pop();
         out.push({ text, joined: joined || before.joined, apart: before.apart });

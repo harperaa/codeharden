@@ -1,6 +1,7 @@
 import { AutonomyMode, isFactoryMode, type OwnerGrantCover } from "@codeden/contracts";
 import { at, type Doc } from "./docs";
 import { sentencesOf } from "./owner-text";
+import { partsOf } from "./owner-words";
 import { readOwner } from "./word-covers";
 
 /**
@@ -38,12 +39,10 @@ interface Said {
 
 /** The sentences of a kept quote with what each gives; a yes stands with the question it answers. */
 function saidIn(quote: string): Said[] {
-  const yes = / \(to: \u201c([\s\S]*)\u201d\)$/.exec(quote);
-  const own = readOwner(yes ? quote.slice(0, yes.index) : quote).sentences;
-  const asked = yes?.[1] ? sentencesOf(yes[1]) : [];
+  const { own, asked } = partsOf(quote);
   return [
-    ...own.map((s) => ({ text: s.text.toLowerCase(), covers: s.covers })),
-    ...asked.map((s) => ({ text: s.text.toLowerCase(), covers: "agreed" as const })),
+    ...readOwner(own).sentences.map((s) => ({ text: s.read, covers: s.covers })),
+    ...sentencesOf(asked ?? "").map((s) => ({ text: s.read, covers: "agreed" as const })),
   ];
 }
 
