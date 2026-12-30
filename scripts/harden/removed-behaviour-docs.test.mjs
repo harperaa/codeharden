@@ -198,6 +198,18 @@ const REMOVED = [
       /\bwaits? 30 minutes for (?:you|the user), then (?:gets? a denial|(?:are|is) denied)\b/i,
     ],
   },
+  {
+    id: "verification-off-by-default",
+    what: "verification mode being off in a factory project until a person switches it on",
+    replacedBy:
+      'on in the factory modes where nobody chose, a person\'s choice kept (`apps/server/src/harden/verification/mode-choice.ts`; docs/codeharden-verification-mode.md, "On by default")',
+    phrases: [
+      /\bVerification mode\b[^.\n]{0,80}\boff by default\b/i,
+      /^- It is off by default\.$/,
+      /\bVerificationProjectSettings\.mode`[^.\n]{0,20}\bdefault off\b/i,
+      /\bSwitch on Verification mode in a factory project's PM strip\b/i,
+    ],
+  },
 ];
 
 /**

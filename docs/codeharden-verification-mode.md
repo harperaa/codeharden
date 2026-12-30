@@ -8,16 +8,27 @@ It is part of [How CodeHarden verifies changes](codeharden-verification.md) (pri
 
 The project manager's thread has a strip at the top. In a project in the **software factory** or **dark factory** mode, it carries a **Verification mode** switch beside **Dev preview**.
 
-- It is off by default.
+- It is on where nobody chose ([On by default](#on-by-default)).
 - Only a person changes it, on the computer running the app. No agent tool changes it, and from another device the change is refused.
 - In any other autonomy mode the switch shows off, with the note "Only in software or dark factory mode" (the full reason is its tooltip), and it can't be turned on: the server refuses that too (409 `verification_not_factory`). A setting stored on from before is kept, so it applies again when the project goes back to a factory mode. The switch stays clickable while that is so, to turn the stored setting off.
+
+### On by default
+
+A project in a factory mode where nobody ever chose has verification on. A choice a person made is kept, off included, and choosing what the default gives is a choice too.
+
+- **What counts as a choice.** The switch stores when it was used (`modeChosenAt` in `<home>/harden-verification.json`). Settings from before that field held `mode: false` both for "switched off" and for "never set", because storing anything else for a project (its CI check names, for example, which code fills in) wrote the whole entry. What tells them apart is the record: using the switch has always recorded `mode.changed`. So an old `false` is a choice when the record, or a record set aside with **Start a new record**, holds a change for the project. An old `true` is always a choice: only a person could store it.
+- **When it can't be told** (the settings file or the record can't be read), verification stays off for that project: it is never switched on over a possible "off".
+- **You are told once.** The first time the default takes effect in a project, the inbox gets one message saying that verification is on and where to switch it off. It asks nothing, and clearing it doesn't bring it back.
+- It applies only in the factory modes, as before: a project in another mode is not verified, and gets no message.
+
+While the mode is in effect, the app also follows the project's checks, releases, nightly runs and upstream syncs on GitHub for [the Verification page](codeharden-verification-page.md#releases-nightly-runs-and-syncs). Following only reads.
 
 ## Which pull requests it verifies
 
 With the mode on, a pull request is verified by itself when all of these hold:
 
 - it is open, not a draft, and its base is the project's default branch;
-- it isn't an upstream sync (syncs keep [their own process](codeharden-sync-cooldown.md)) and isn't a factory item (the factory checks those);
+- it isn't an upstream sync (syncs keep [their own process](codeharden-sync-cooldown.md); the page [shows them](codeharden-verification-page.md#upstream-syncs) without verifying them) and isn't a factory item (the factory checks those);
 - a session of this project opened it: one a person, the project manager, the orchestrator or an automation started (never the factory's own sessions or verification's);
 - that session owns it: the head is in this repository, its author is this install's GitHub account or a trusted author, and the head is the session's own branch tip (or, on this computer, an ancestor of it). The branch name decides nothing.
 
