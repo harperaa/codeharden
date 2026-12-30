@@ -44,7 +44,7 @@ export async function resumeRuns(ctx: {
       outside,
       owner,
       // The request's PM; a request that had joined a mode run wasn't recorded and isn't told.
-      requesters: run.trigger === "request" ? [run.requestedBy.sessionId ?? null] : [],
+      requesters: run.requestedBy.kind === "pm" ? [run.requestedBy.sessionId ?? null] : [],
       // Read again from GitHub on the run's first step.
       baseBranch: ports.github.repo(run.projectId).defaultBranch,
       nowMs: Date.parse(run.startedAt),

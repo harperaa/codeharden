@@ -13,6 +13,7 @@ import { Hono } from "hono";
 import { jsonBody, queryOf } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
+import { startHardenCiWake, stopHardenCiWake } from "../ci-wake";
 import { startHardenInboxSettler, stopHardenInboxSettler } from "../inbox-settle";
 import {
   startHardenVerification,
@@ -29,6 +30,7 @@ const replays = new WeakMap<AppServices, ReturnType<typeof setTimeout>>();
 
 /** The server is closing: the trend's first replay, if it hasn't run yet, never runs. */
 export function stopHardenDashboard(s: AppServices): void {
+  stopHardenCiWake(s);
   const timer = replays.get(s);
   if (timer) clearTimeout(timer);
   replays.delete(s);
@@ -52,6 +54,7 @@ export function dashboardOf(s: AppServices): DashboardService {
  * token, so no agent can reach it; no MCP tool calls it either.
  */
 export function hardenDashboardRoutes(s: AppServices) {
+  startHardenCiWake(s);
   const dashboard = () => dashboardOf(s);
   // The trend's first replay of the event log runs in the background shortly after start, in
   // steps that yield, so the first trend request doesn't replay the whole log itself.

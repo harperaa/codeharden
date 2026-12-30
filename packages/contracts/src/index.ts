@@ -48,6 +48,7 @@ export * from "./form-answers";
 export * from "./github";
 export * from "./harden-brand";
 export * from "./harden-channel";
+export * from "./harden-ci-wake";
 export * from "./harden-dashboard";
 export * from "./harden-dashboard-scores";
 export * from "./harden-decision-style";
