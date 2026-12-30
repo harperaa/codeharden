@@ -5,7 +5,7 @@ import type { AskOutcome, QuestionBroker } from "../sessions/questions";
 /**
  * The person's own yes, for the setup steps that can't rest on an agent's word (§10.1): creating a
  * GitHub repository (`setup-repository.ts`), switching on what works, merges or spends by itself
- * (`setup-mode.ts`) and a vision that protects less (`setup-vision.ts`). An agent reads text anyone
+ * (`setup-mode.ts`) and changing the vision (`setup-vision.ts`). An agent reads text anyone
  * can write, so CodeDen asks the person itself, in the chat and the inbox, saying exactly what
  * would happen, and only their own answer to exactly that lets it happen, once. A yes covers the
  * try it was given for: one that fails, whatever for, has used it up.

@@ -1,5 +1,6 @@
 import { FactoryLimits, FactoryTuning, HARDEN_AUTOMATIC_REVIEWER } from "@codeden/contracts";
 import { HARDEN_GUIDE_CI_CHECK, HARDEN_SETUP_CI_STEP } from "../../harden/factory-ci";
+import { HARDEN_VISION_ASKS } from "../../harden/vision-ask";
 
 /**
  * What the orchestrator and the PMs know about software and dark factories (§10.1), read by topic
@@ -166,7 +167,7 @@ One or two sentences: what this is and who it is for.
 - \`path/or/glob/**\` for files, or a topic such as payments
 \`\`\`
 
-Keep it under a page, in the user's own words, with nothing they didn't say or agree to. Leave a section out rather than fill it with phrases. **Show the whole draft in the chat and ask what to change before you save it** with \`write_vision\`. To change one that exists, \`read_vision\` first and touch only what they asked for. Copy the protected areas over as they are: leaving one out or narrowing it asks the user, with a card that names what would lose its protection, and nothing is saved until they say yes to that.`;
+Keep it under a page, in the user's own words, with nothing they didn't say or agree to. Leave a section out rather than fill it with phrases. **Show the whole draft in the chat and ask what to change before you save it** with \`write_vision\`. To change one that exists, \`read_vision\` first and touch only what they asked for. Copy the protected areas over as they are: leaving one out or narrowing it asks the user, with a card that names what would lose its protection, and nothing is saved until they say yes to that. ${HARDEN_VISION_ASKS}`;
 
 const GITHUB = `# Connecting GitHub
 

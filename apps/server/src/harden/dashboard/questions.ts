@@ -122,7 +122,9 @@ export function questionOf(draft: Draft, item: Item | null, asker: Session | nul
   if (!first) return NONE;
   const options = first.options.map((o) => redactSecrets(o.label).slice(0, 300));
   const text = redactSecrets(first.question).slice(0, 4000);
-  const needsInbox = item.questions.length > 1 || first.multiSelect || options.length === 0;
+  // Changed lines (`hardenDiff`) are shown in full only on the card in the inbox and the chat.
+  const needsInbox =
+    item.questions.length > 1 || first.multiSelect || options.length === 0 || !!first.hardenDiff;
   const question = {
     questionId: first.id,
     text,
