@@ -21,6 +21,7 @@ import type {
   VerificationPorts,
 } from "../../src/harden/verification/ports";
 import { VerificationService } from "../../src/harden/verification/service";
+import type { TrackPort } from "../../src/harden/verification/track/ports";
 import type { Commenter } from "../../src/services/factory/github-port";
 import { project } from "./dashboard-env";
 
@@ -67,7 +68,9 @@ export const CHANGES: VerificationReviewSubmission = {
   findings: [{ cause: "defect", path: "src/a.ts", text: "The loop stops one short" }],
 } as VerificationReviewSubmission;
 
-export function createVerificationEnv() {
+export function createVerificationEnv(
+  opts: { /** Nobody ever chose the mode. */ untouched?: boolean; track?: TrackPort } = {},
+) {
   const home = mkdtempSync(join(tmpdir(), "harden-verification-svc-"));
   const state = {
     nowMs: T0_MS,
@@ -102,6 +105,8 @@ export function createVerificationEnv() {
     messages: [] as Array<{ sessionId: string; text: string }>,
     stopped: [] as string[],
     inbox: [] as Array<{ id: string; title: string; body: string }>,
+    /** Inbox messages that ask nothing, in order. */
+    told: [] as Array<{ id: string; projectId: string; title: string; body: string }>,
     /** Inbox items resolved, in order, with the note. */
     closedInbox: [] as Array<{ id: string; note: string }>,
     /** Workflow files by ref (a head sha or a branch); a ref not listed: GitHub can't read it. */
@@ -266,6 +271,10 @@ export function createVerificationEnv() {
     closeInbox: (id, note) => {
       if (ports.inboxOpen?.(id)) state.closedInbox.push({ id, note });
     },
+    message: (item) => {
+      state.told.push(item);
+    },
+    track: opts.track,
     // Open: raised after it was last resolved.
     inboxOpen: (id) => {
       const raised = state.inbox.filter((i) => i.id === id).length;
@@ -467,6 +476,14 @@ export function createVerificationEnv() {
   };
 
   let service = new VerificationService(ports, home);
+  // As if a person had switched it off long ago, unless the test is about nobody having chosen.
+  if (!opts.untouched) {
+    service.settings.setProject("p1", {
+      ...service.settings.project("p1"),
+      mode: false,
+      modeChosenAt: "2026-11-01T00:00:00.000Z",
+    });
+  }
   const flush = async () => {
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
   };

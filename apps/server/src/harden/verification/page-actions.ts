@@ -17,12 +17,13 @@ import { emptyIntakeState, withoutHead } from "./intake-state";
 import { latestEscapes, type MeasureRows } from "./measures";
 import type { VerifiedPr } from "./merge-order";
 import { seenToolsCached } from "./outside-tools";
-import { buildPage, emptyExtra, pageExtra, pageRows } from "./page";
+import { buildPage, emptyExtra, pageExtra, pageRows, windowStart } from "./page";
 import type { VerificationPorts } from "./ports";
 import { type VerificationRecordDb, VerificationRecordUnavailable } from "./record-db";
 import type { Recorder } from "./recorder";
 import { notPassedOn } from "./run-end";
 import type { VerificationSettingsStore } from "./settings";
+import { emptyTracked, type TrackedProject, type Tracker } from "./track/tracker";
 
 /**
  * What the Verification page reads and the facts its actions record
@@ -40,6 +41,10 @@ export interface PageCtx {
   recorder: Recorder;
   settings: VerificationSettingsStore;
   modeActive(projectId: string): boolean;
+  /** The mode as chosen, or its default (`mode-choice.ts`). */
+  mode(projectId: string): boolean;
+  /** What is followed on GitHub (`track/`); null: nothing is. */
+  tracker: Tracker | null;
   /**
    * False once a new record was started after this context was made: a write waiting on GitHub
    * then lands in nothing, never in the replacement record.
@@ -91,17 +96,24 @@ export function pageOf(ctx: PageCtx, days: VerificationPageDays): VerificationPa
   };
   let extra = emptyExtra();
   let intake = { skipped: 0, state: emptyIntakeState() };
+  const tracked = new Map<string, TrackedProject>();
   if (usable) {
     // `status()` doesn't decode rows: a row this build can't read surfaces only here.
     // Kept only when every read succeeds: an unreadable record shows no figures at all.
     try {
       const nextRows = pageRows(db, merges);
       const nextIntake = intakeFigures(db);
-      extra = pageExtra(db, nextIntake.skipped);
+      const nextExtra = pageExtra(db, nextIntake.skipped);
+      const from = windowStart(ports.now(), days);
+      for (const p of projects) {
+        if (ctx.tracker) tracked.set(p.id, ctx.tracker.view(p.id, from));
+      }
+      extra = nextExtra;
       rows = nextRows;
       intake = nextIntake;
     } catch (error) {
       if (!(error instanceof VerificationRecordUnavailable)) throw error;
+      tracked.clear();
       usable = false;
       reason = error.message;
     }
@@ -114,7 +126,8 @@ export function pageOf(ctx: PageCtx, days: VerificationPageDays): VerificationPa
     extra,
     projects: projects.map((p) => ({
       id: p.id,
-      mode: ctx.settings.project(p.id).mode,
+      mode: ctx.mode(p.id),
+      tracked: tracked.get(p.id) ?? emptyTracked(),
       active: ctx.modeActive(p.id) && usable,
       openPrs: new Set(ports.github.openPrs(p.id).map((o) => o.number)),
       fixLimit: ports.tuning(p.id).maxFixAttempts,

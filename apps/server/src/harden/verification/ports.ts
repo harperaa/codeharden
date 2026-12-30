@@ -18,6 +18,7 @@ import type { RequiredCheck } from "./ci-list";
 import type { HeadWorkflowRun } from "./ci-rerun";
 import type { IntakeSource } from "./intake";
 import type { PrFacts } from "./rules";
+import type { TrackPort } from "./track/ports";
 
 /**
  * What the verification service needs from the rest of the app
@@ -351,6 +352,13 @@ export interface VerificationPorts {
     body: string;
     prNumber: number;
   }): void;
+  /**
+   * An inbox message about the project that asks nothing (the mode is on by default). Absent: none
+   * is sent, and it stays owed.
+   */
+  message?(item: { id: string; projectId: string; title: string; body: string }): void;
+  /** GitHub and npm as the page follows them (`track/`). Absent: nothing is followed. */
+  track?: TrackPort;
   /** Resolve an open inbox item (nothing when it isn't open or doesn't exist). */
   closeInbox(id: string, note: string): void;
   /** Whether an inbox item is open now. Absent: the sweep of closed pull requests doesn't run. */

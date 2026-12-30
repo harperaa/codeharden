@@ -18,6 +18,7 @@ import { REGRESSION_LABEL } from "./page-actions";
 import type { VerificationPorts } from "./ports";
 import { readRequiredChecks } from "./required-checks";
 import { pickForVerification } from "./reviewer-pick";
+import { githubTrackPort } from "./track/github";
 
 /** Who starts verification's sessions: a mark of its own, outside the factory's. */
 const VERIFY_STARTER = { kind: "pm", id: "harden-verification" } as const;
@@ -168,6 +169,8 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       if (open?.status === "open") ctx.inbox.close(open, "resolved", { note });
     },
     inboxOpen: (id) => ctx.inbox.find(id)?.status === "open",
+    message: (item) => raiseInbox(ctx, { ...item, kind: "message", notify: "factory" }),
+    track: githubTrackPort(s),
     tellPm: async (projectId, text, sessionId) => {
       const pm = pmRecipient(
         sessionId ? s.sessionRepo.find(sessionId)?.session : undefined,

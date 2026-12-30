@@ -32,6 +32,7 @@ import {
 } from "./measures-process";
 import { mergeOrder, type VerifiedPr } from "./merge-order";
 import type { PrRun, VerificationRecordDb } from "./record-db";
+import { emptyTracked, type TrackedProject } from "./track/tracker";
 
 /**
  * The Verification page (`docs/codeharden-verification-design.md` §3.5, phase 3a), built from the
@@ -55,6 +56,8 @@ export interface PageProject {
   factoryWithoutHead?: number;
   /** Open pull requests verified on their current head, with their files (the merge order). */
   verified?: readonly VerifiedPr[];
+  /** Releases, nightly runs and syncs as followed on GitHub (`track/`); absent: none. */
+  tracked?: TrackedProject;
 }
 
 /** What the page reads beside the measure rows (phase 3b). */
@@ -103,6 +106,10 @@ function dayStart(day: string): string {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];
   return new Date(y, m - 1, d).toISOString();
 }
+
+/** When a window of `days` local days ending today starts. */
+export const windowStart = (now: Date, days: number): string =>
+  dayStart(windowDays(now, days)[0] as string);
 
 function nextDayStart(day: string): string {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];
@@ -259,6 +266,8 @@ export function buildPage(input: PageInput): VerificationPage {
       outside: outsideOf(of(extra.findings, one), p.confirmedTools ?? [], p.seenTools ?? [], w),
       factoryWithoutHead: p.factoryWithoutHead ?? 0,
       mergeOrder: mergeOrder(p.verified ?? []),
+      // Beside the measures, never in them: pull request figures keep their definitions.
+      ...(p.tracked ?? emptyTracked()),
     };
   });
   const allProcess = of(extra.process, ids);

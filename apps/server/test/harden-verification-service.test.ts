@@ -27,7 +27,7 @@ const lastRun = () => runs().at(-1);
 const modeOn = () => env.service.setMode("p1", true);
 
 describe("verification mode", () => {
-  it("is off by default, a person's switch, and blocked outside a factory", () => {
+  it("keeps a stored off, is a person's switch, and is blocked outside a factory", () => {
     expect(env.service.modeView("p1")).toMatchObject({ mode: false, active: false, blocked: null });
     expect(modeOn()).toMatchObject({ mode: true, active: true });
     env.state.project = { ...env.state.project, autonomyMode: "assisted" };

@@ -218,6 +218,10 @@ interface ParsedWorkflow {
   doc: Record<string, unknown>;
   /** The job names it reports literally. */
   names: Set<string>;
+  /** Those GitHub reports under exactly that name (no matrix, no called workflow). */
+  reported: Set<string>;
+  /** The other jobs' names, with a `${{ }}` part where GitHub puts a value. */
+  templates: Set<string>;
   /** A job's name is built from an expression: it may report any name. */
   anyName: boolean;
 }
@@ -233,16 +237,27 @@ function parseWorkflow(file: WorkflowFile): ParsedWorkflow {
   const jobs = (doc as Record<string, unknown>).jobs;
   if (!jobs || typeof jobs !== "object" || Array.isArray(jobs)) throw new Unreadable(file.path);
   const names = new Set<string>();
+  const reported = new Set<string>();
+  const templates = new Set<string>();
   let anyName = false;
   for (const [id, job] of Object.entries(jobs as Record<string, unknown>)) {
     if (!job || typeof job !== "object" || Array.isArray(job)) throw new Unreadable(file.path);
     const named = (job as Record<string, unknown>).name;
     if (named !== undefined && typeof named !== "string") throw new Unreadable(file.path);
     const name = named ?? id;
-    if (name.includes("${{")) anyName = true;
-    else names.add(name);
+    if (name.includes("${{")) {
+      anyName = true;
+      templates.add(name);
+    } else {
+      names.add(name);
+      // GitHub reports a matrix job as "name (values)" and a called workflow's as "name / job".
+      const j = job as { strategy?: { matrix?: unknown }; uses?: unknown };
+      if (j.uses !== undefined) templates.add(`${name} / \${{ job }}`);
+      else if (j.strategy?.matrix !== undefined) templates.add(`${name} (\${{ matrix }})`);
+      else reported.add(name);
+    }
   }
-  return { doc: doc as Record<string, unknown>, names, anyName };
+  return { doc: doc as Record<string, unknown>, names, reported, templates, anyName };
 }
 
 /**
@@ -260,6 +275,62 @@ function expectedIn(
   // Not a job name any workflow gives literally (a matrix job, a reusable workflow, another app).
   if (!producers.some((w) => w.names.has(name))) return true;
   return producers.some((w) => mayRun(w.doc, input, mode));
+}
+
+/** A job a head's workflows define, and whether GitHub runs its workflow there. */
+export interface ExpectedJob {
+  /** The job's name as the file gives it (a matrix job's still holds its `${{ }}` parts). */
+  name: string;
+  /** The workflow's name, or its file name without one. */
+  workflow: string;
+  path: string;
+  runs: "yes" | "no" | "unknown";
+}
+
+/**
+ * The jobs of every workflow that `pull_request` (or, for `event: "push"`, a push to
+ * `headBranch`) starts, for the page's list of checks (`track/checks.ts`): a job whose workflow
+ * runs reports on the head even when it is skipped, so one with no report is missing, and one
+ * whose workflow is filtered out says so. A file or filter that can't be read with certainty
+ * gives `unknown` or nothing: never a check called missing on a guess.
+ */
+export function expectedJobs(
+  files: readonly WorkflowFile[],
+  event: "pull_request" | "push",
+  on: Omit<FilterInput, "names" | "refs">,
+): ExpectedJob[] {
+  const input: FilterInput = { ...on, names: [], refs: [] };
+  return files.flatMap((file) => {
+    try {
+      const { doc, reported, templates } = parseWorkflow(file);
+      const events = eventsOf(doc);
+      if (!Object.hasOwn(events, event)) return [];
+      const value = events[event];
+      const f = filtersOf(value, event === "push" ? PUSH_KEYS : PR_KEYS);
+      const byPath = f !== null && (f.paths !== undefined || f["paths-ignore"] !== undefined);
+      const answers = (["narrow", "broad"] as const).map((mode) =>
+        event === "push" ? pushRuns(value, input, mode) : pullRequestRuns(value, input, mode),
+      );
+      // A push's path filters compare the push, and a list cut short can't be judged.
+      const unjudged = byPath && (event === "push" || !on.complete);
+      const runs = answers.every((a) => !a)
+        ? "no"
+        : unjudged || answers.some((a) => !a)
+          ? "unknown"
+          : "yes";
+      const workflow =
+        typeof doc.name === "string" ? doc.name : (file.path.split("/").at(-1) ?? file.path);
+      return [...reported, ...templates].map((name) => ({
+        name,
+        workflow,
+        path: file.path,
+        runs: runs as ExpectedJob["runs"],
+      }));
+    } catch (error) {
+      if (error instanceof Unreadable) return [];
+      throw error;
+    }
+  });
 }
 
 /** The names among `input.names` that no workflow would report for this pull request. */

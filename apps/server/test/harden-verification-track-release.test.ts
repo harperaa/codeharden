@@ -1,0 +1,488 @@
+import { DatabaseSync } from "node:sqlite";
+import type { VerificationReleaseView } from "@codeden/contracts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { activeCountOf } from "../src/harden/verification/active-count";
+import { VERIFICATION_SCHEMA_VERSION } from "../src/harden/verification/projections";
+import { GithubRateLimitError } from "../src/services/github/client";
+import {
+  AFTER_MS,
+  addRelease,
+  buildJob,
+  CODE_SHA,
+  checkRun,
+  desktopJobs,
+  githubRelease,
+  job,
+  NPM_VERSION,
+  nightlyJobs,
+  nightlyRun,
+  RELEASE_SHA,
+  recordedWorld,
+  releaseHead,
+  scriptedTrack,
+  TAG,
+  type TrackWorld,
+  workflowRun,
+} from "./support/track-env";
+import { createVerificationEnv, type VerificationEnv } from "./support/verification-env";
+
+/**
+ * Releases and nightly runs on the Verification page (`docs/codeharden-verification-page.md`,
+ * "Releases"), against GitHub's and npm's recorded answers: real SQLite, no network.
+ */
+
+let env: VerificationEnv;
+let world: TrackWorld;
+let calls: Record<string, number>;
+
+const DESKTOP = "harden-desktop.yml";
+const NIGHTLY = "harden-e2e.yml";
+const RUN = 52796133366;
+
+beforeEach(() => {
+  world = recordedWorld();
+  const track = scriptedTrack(world);
+  calls = track.calls;
+  env = createVerificationEnv({ untouched: true, track: track.port });
+  env.state.nowMs = AFTER_MS;
+});
+afterEach(() => env.close());
+
+const tick = async (minutes = 0) => {
+  env.minutes(minutes);
+  await env.service.tracker?.tick();
+};
+const view = () => {
+  const v = env.service.tracker?.view("p1", new Date(0).toISOString());
+  if (!v) throw new Error("no tracker");
+  return v;
+};
+const release = (tag = TAG): VerificationReleaseView => {
+  const found = view().releases.find((r) => r.tag === tag);
+  if (!found) throw new Error(`no release ${tag}`);
+  return found;
+};
+const step = (id: string, tag = TAG) => release(tag).steps.find((s) => s.id === id);
+const states = (tag = TAG) => Object.fromEntries(release(tag).steps.map((s) => [s.id, s.state]));
+const records = (kind: "release.recorded" | "nightly.recorded" | "head_checks.recorded") =>
+  env.service.db.records({ kinds: [kind] });
+const running = () => activeCountOf(env.service.pageCtx());
+
+describe("a release", () => {
+  it("passes, with every step, its time and its job", async () => {
+    await tick();
+    expect(release()).toMatchObject({
+      version: "2026.1230.1149",
+      commit: RELEASE_SHA,
+      codeCommit: CODE_SHA,
+      startedBy: { login: "harperaa", how: "terminal" },
+      state: "passed",
+      failedStep: null,
+      todo: null,
+      needsYou: false,
+    });
+    expect(states()).toEqual({
+      ci: "passed",
+      codeql: "passed",
+      nightly: "passed",
+      package_build: "passed",
+      // Published from a terminal: nobody recorded these, and that isn't called a pass.
+      tarball: "not_recorded",
+      npm_publish: "passed",
+      npm_latest: "passed",
+      npx_start: "not_recorded",
+      installers_macos_build: "passed",
+      installers_macos_launch: "passed",
+      installers_macos_signing: "passed",
+      installers_windows_build: "passed",
+      installers_windows_launch: "passed",
+      installers_windows_signing: "not_recorded",
+      installers_linux_build: "passed",
+      installers_linux_launch: "passed",
+      installers_linux_signing: "not_recorded",
+      github_release: "passed",
+      "job:Check the tag": "passed",
+    });
+    expect(step("npm_publish")?.finishedAt).toBe("2026-12-30T20:09:13.697Z");
+    expect(step("installers_macos_signing")).toMatchObject({
+      url: expect.stringContaining("/job/"),
+      finishedAt: "2026-12-30T20:12:08.000Z",
+    });
+    expect(step("nightly")?.url).toContain("52794259820");
+    expect(step("github_release")?.why).toBe("15 files.");
+  });
+
+  it("lists every check on its commit, the skipped tests with why, and no hourly run", async () => {
+    await tick();
+    const checks = release().checks?.checks ?? [];
+    expect(checks.find((c) => c.name.startsWith("Test ("))).toMatchObject({
+      name: "Test (…/…)",
+      state: "skipped",
+      why: "Its condition leaves it out on a push: it runs on pull requests.",
+    });
+    expect(checks.map((c) => c.name)).not.toContain("Evaluate");
+    expect(checks.map((c) => c.name)).toContain("Analyze (actions)");
+  });
+
+  it("fails at npm publish, named, and waits for a person with what to do", async () => {
+    world.npm = { latest: null, versions: {} };
+    world.releases = [];
+    world.runs.set(DESKTOP, []);
+    world.runs.set("harden-release.yml", [
+      workflowRun(60, {
+        title: `Release ${TAG}`,
+        path: ".github/workflows/harden-release.yml",
+        conclusion: "failure",
+      }),
+    ]);
+    world.jobs.set(60, [
+      job("Pack and check the tarball", "success"),
+      job("Publish to npm", "failure"),
+      job("Start it with npx", "skipped"),
+    ]);
+    await tick();
+    expect(release()).toMatchObject({
+      state: "failed",
+      failedStep: "npm publish",
+      needsYou: true,
+      startedBy: { how: "workflow" },
+    });
+    expect(release().todo).toMatch(/re-run its failed jobs/);
+    expect(states()).toMatchObject({ tarball: "passed", npm_publish: "failed" });
+    expect(running()).toMatchObject({ releases: 0 });
+  });
+
+  it("is partly published with npm out and the installers missing", async () => {
+    world.releases = [];
+    world.runs.set(DESKTOP, []);
+    await tick();
+    expect(release()).toMatchObject({ state: "running" });
+    // Nothing more came in two hours.
+    await tick(3 * 60);
+    expect(release()).toMatchObject({
+      state: "partly_published",
+      failedStep: "GitHub release with its files",
+      needsYou: true,
+    });
+    expect(release().todo).toMatch(/Desktop installers/);
+    expect(states()).toMatchObject({
+      npm_publish: "passed",
+      installers_macos_build: "missing",
+      github_release: "missing",
+    });
+  });
+
+  it("is partly published with the installers out and npm missing", async () => {
+    world.npm = { latest: null, versions: {} };
+    await tick(3 * 60);
+    expect(release()).toMatchObject({
+      state: "partly_published",
+      failedStep: "npm publish",
+      needsYou: true,
+    });
+    expect(release().todo).toMatch(/publish\.sh/);
+  });
+
+  it("fails at a system's own check, and says which", async () => {
+    world.releases = [];
+    world.runs.set(DESKTOP, [workflowRun(RUN, { conclusion: "failure" })]);
+    world.jobs.set(RUN, [
+      buildJob("ubuntu"),
+      buildJob("macos", "Check the macOS signatures"),
+      buildJob("windows"),
+      job("Attach to the release and publish it", "skipped"),
+    ]);
+    await tick();
+    expect(release()).toMatchObject({
+      state: "partly_published",
+      failedStep: "macOS installers: signing",
+    });
+    expect(states()).toMatchObject({
+      installers_macos_build: "passed",
+      installers_macos_signing: "failed",
+      installers_windows_build: "passed",
+    });
+  });
+
+  it("follows a re-run after a failure, and keeps one release", async () => {
+    world.releases = [];
+    world.runs.set(DESKTOP, [workflowRun(RUN, { conclusion: "failure" })]);
+    world.jobs.set(RUN, [buildJob("macos", "Build the installers")]);
+    await tick();
+    expect(release().state).toBe("partly_published");
+
+    world.runs.set(DESKTOP, [
+      workflowRun(RUN, { status: "in_progress", conclusion: null, attempt: 2 }),
+    ]);
+    world.jobs.set(RUN, [job("build and sign (macos-latest)", null, { attempt: 2 })]);
+    await tick(1);
+    expect(release()).toMatchObject({ state: "running", needsYou: false, todo: null });
+    expect(step("installers_macos_build")).toMatchObject({ state: "running", attempt: 2 });
+    expect(running()).toEqual({ active: 1, releases: 1, syncs: 0 });
+    // Switched off, it isn't followed any more, so it doesn't count as running for ever.
+    env.service.setMode("p1", false);
+    expect(running()).toEqual({ active: 0, releases: 0, syncs: 0 });
+    env.service.setMode("p1", true);
+
+    world.runs.set(DESKTOP, [workflowRun(RUN, { attempt: 2 })]);
+    world.jobs.set(
+      RUN,
+      desktopJobs().map((j) => ({ ...j, attempt: 2 })),
+    );
+    world.releases = [githubRelease()];
+    await tick(1);
+    expect(release()).toMatchObject({ state: "passed" });
+    expect(step("installers_macos_build")?.attempt).toBe(2);
+    expect(view().releases).toHaveLength(1);
+    expect(running()).toEqual({ active: 0, releases: 0, syncs: 0 });
+  });
+
+  it("isn't passed while a check never reported: that one is missing", async () => {
+    world.runs.set(NIGHTLY, []);
+    const head = releaseHead();
+    world.heads.set(RELEASE_SHA, {
+      ...head,
+      runs: head.runs.filter((r) => r.name !== "CI result"),
+    });
+    await tick();
+    expect(release()).toMatchObject({ state: "incomplete", needsYou: false });
+    expect(states()).toMatchObject({ ci: "missing", nightly: "missing" });
+    expect(release().checks?.checks.find((c) => c.name === "CI result")).toMatchObject({
+      state: "missing",
+      why: "It was expected on this commit and never reported.",
+    });
+  });
+
+  it("isn't changed by a dry run or another tag's run", async () => {
+    world.runs.set(DESKTOP, [
+      workflowRun(RUN + 2, { title: `Desktop installers ${TAG} (dry run)`, conclusion: "failure" }),
+      workflowRun(RUN + 1, {
+        title: "Desktop installers v2026.1229.1000 (sign and publish)",
+        conclusion: "failure",
+      }),
+      workflowRun(RUN),
+    ]);
+    await tick();
+    expect(release().state).toBe("passed");
+  });
+
+  it("shows a job no row names under its own name, and its failure", async () => {
+    world.jobs.set(RUN, [...desktopJobs(), job("Something new", "failure")]);
+    await tick();
+    expect(step("job:Something new")).toMatchObject({ state: "failed", group: "other" });
+    expect(release()).toMatchObject({ state: "failed", failedStep: "Something new" });
+  });
+
+  it("waits for the owner's approval in words", async () => {
+    world.releases = [];
+    world.runs.set(DESKTOP, [workflowRun(RUN, { status: "waiting", conclusion: null })]);
+    world.jobs.set(RUN, [
+      job("build and sign (macos-latest)", null, { status: "waiting", startedAt: null }),
+    ]);
+    await tick();
+    expect(release().state).toBe("running");
+    expect(step("installers_macos_build")).toMatchObject({
+      state: "waiting",
+      why: expect.stringMatching(/approval/),
+    });
+  });
+});
+
+describe("the backfill", () => {
+  const older = () => {
+    addRelease(world, "v2026.1218.0858", {
+      at: "2026-12-18T14:00:00.000Z",
+      npmAt: "2026-12-18T15:54:30.000Z",
+      github: true,
+      run: 501,
+      nightly: 401,
+    });
+    // No nightly ran on it.
+    addRelease(world, "v2026.1217.1755", {
+      at: "2026-12-17T23:00:00.000Z",
+      npmAt: "2026-12-17T23:30:00.000Z",
+      github: true,
+      run: 502,
+    });
+    // Installers and the GitHub release, never on npm.
+    addRelease(world, "v2026.1201.1514", {
+      at: "2026-12-01T20:20:00.000Z",
+      github: true,
+      run: 503,
+      nightly: 403,
+    });
+    // On npm, never a GitHub release.
+    addRelease(world, "v2026.1201.1417", {
+      at: "2026-12-01T19:20:00.000Z",
+      npmAt: "2026-12-01T20:01:01.000Z",
+      nightly: 404,
+    });
+  };
+
+  it("fills in the releases cut before the update, and their nightly runs", async () => {
+    older();
+    await tick();
+    expect(view().releases.map((r) => [r.tag, r.state])).toEqual([
+      [TAG, "passed"],
+      ["v2026.1218.0858", "passed"],
+      ["v2026.1217.1755", "incomplete"],
+      ["v2026.1201.1514", "partly_published"],
+      ["v2026.1201.1417", "partly_published"],
+    ]);
+    expect(view().nightlies.map((n) => n.runId)).toEqual([52794259820, 404, 403, 401]);
+    // A newer release is out: nobody is asked to publish the old ones now.
+    expect(release("v2026.1201.1514")).toMatchObject({
+      needsYou: false,
+      todo: null,
+      supersededBy: "v2026.1217.1755",
+    });
+    expect(step("npm_latest", "v2026.1218.0858")).toMatchObject({
+      state: "not_recorded",
+      why: "A later release is `latest` now.",
+    });
+  });
+
+  it("doubles nothing: a second pass, a restart and a rebuild add no record", async () => {
+    older();
+    await tick();
+    const counts = () => [
+      records("release.recorded").length,
+      records("nightly.recorded").length,
+      records("head_checks.recorded").length,
+    ];
+    expect(counts()).toEqual([5, 4, 5]);
+    const before = view();
+    await tick(1);
+    env.restart();
+    await tick(1);
+    await tick(15);
+    expect(counts()).toEqual([5, 4, 5]);
+    env.service.db.rebuild();
+    expect(view().nightlies).toEqual(before.nightlies);
+    expect(view().releases.map((r) => ({ ...r, checks: null }))).toEqual(
+      before.releases.map((r) => ({ ...r, checks: null })),
+    );
+  });
+
+  it("records a nightly's re-run as its own attempt and shows the newest", async () => {
+    world.runs.set(NIGHTLY, [nightlyRun(9, CODE_SHA, { conclusion: "failure" })]);
+    world.jobs.set(9, nightlyJobs("Playwright end-to-end"));
+    await tick();
+    expect(states()).toMatchObject({ nightly: "failed" });
+    expect(release()).toMatchObject({ state: "failed", failedStep: "Nightly end-to-end" });
+    world.runs.set(NIGHTLY, [nightlyRun(9, CODE_SHA, { attempt: 2 })]);
+    world.jobs.set(9, nightlyJobs());
+    await tick(1);
+    await tick(1);
+    expect(records("nightly.recorded")).toHaveLength(2);
+    expect(view().nightlies).toMatchObject([{ runId: 9, attempt: 2, state: "passed" }]);
+    expect(release().state).toBe("passed");
+  });
+
+  it("asks little once it is filled in: ended jobs and older commits aren't read again", async () => {
+    older();
+    await tick();
+    const { jobs, head, commit } = calls;
+    await tick(1);
+    expect(calls).toMatchObject({ jobs, head, commit });
+  });
+
+  it("follows no other project's releases", async () => {
+    world.own = false;
+    await tick();
+    expect(view()).toMatchObject({ releases: [], nightlies: [] });
+    expect(calls.npm).toBeUndefined();
+  });
+
+  it("follows nothing while verification is off", async () => {
+    env.service.setMode("p1", false);
+    await tick();
+    expect(calls).toEqual({});
+  });
+});
+
+describe("a restart in the middle", () => {
+  it("reads the release again and finishes it, from the state it was left in", async () => {
+    world.releases = [];
+    world.npm = { latest: null, versions: {} };
+    world.runs.set(DESKTOP, [workflowRun(RUN, { status: "in_progress", conclusion: null })]);
+    world.jobs.set(RUN, [buildJob("ubuntu"), job("build and sign (macos-latest)", null)]);
+    world.heads.set(RELEASE_SHA, {
+      ...releaseHead(),
+      runs: [checkRun("CI result", null), checkRun("Analyze (actions)", "success")],
+    });
+    await tick();
+    expect(release().state).toBe("running");
+    env.restart();
+    // Before anything is read again, the page still has what was known.
+    expect(release().state).toBe("running");
+
+    // Everything happened while the app was off.
+    const after = recordedWorld();
+    Object.assign(world, {
+      releases: after.releases,
+      npm: after.npm,
+      runs: after.runs,
+      jobs: after.jobs,
+      heads: after.heads,
+    });
+    await tick(24 * 60);
+    expect(release()).toMatchObject({ state: "passed" });
+    expect(states()).toMatchObject({ ci: "passed", installers_macos_build: "passed" });
+    expect(view().releases).toHaveLength(1);
+  });
+
+  it("writes nothing of a pass that a new record overtook", async () => {
+    let open = () => {};
+    world.hold = new Promise((resolve) => {
+      open = resolve;
+    });
+    const pass = env.service.tracker?.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    env.service.tracker?.clear();
+    open();
+    await pass;
+    expect(records("release.recorded")).toEqual([]);
+  });
+});
+
+describe("GitHub's rate limit", () => {
+  it("stops asking until the limit is over, then goes on", async () => {
+    world.fail = new GithubRateLimitError(AFTER_MS + 10 * 60_000);
+    await tick();
+    const asked = { ...calls };
+    world.fail = null;
+    await tick(5);
+    expect(calls).toEqual(asked);
+    await tick(6);
+    expect(release().state).toBe("passed");
+  });
+
+  it("keeps the last reading when GitHub can't be reached", async () => {
+    await tick();
+    world.fail = new Error("offline");
+    await tick(30);
+    expect(release().state).toBe("passed");
+  });
+});
+
+describe("an older record", () => {
+  it("keeps every row when it gets the new tables", async () => {
+    env.service.setMode("p1", false);
+    env.service.setMode("p1", true);
+    const before = env.service.db.records();
+    const { file } = env.service.db;
+    env.service.db.close();
+    const raw = new DatabaseSync(file);
+    for (const t of ["head_checks", "releases", "nightlies"]) raw.exec(`DROP TABLE ${t}`);
+    raw.prepare("UPDATE meta SET value = '8' WHERE key = 'schema'").run();
+    raw.close();
+    env.restart();
+    expect(VERIFICATION_SCHEMA_VERSION).toBe(9);
+    expect(env.service.db.status().state).toBe("ok");
+    expect(env.service.db.records()).toEqual(before);
+    await tick();
+    expect(release().state).toBe("passed");
+    expect(NPM_VERSION).toBe("2026.1230.1149");
+  });
+});

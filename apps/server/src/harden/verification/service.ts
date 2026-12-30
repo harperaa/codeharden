@@ -20,6 +20,7 @@ import { fixForwardCandidates } from "./fix-forward";
 import { runIntake } from "./intake";
 import { startNewRecord } from "./lesson-import";
 import { MergeKeeper } from "./merge-keeper";
+import { ModeChoices, noticeDefaultOn, withChoice } from "./mode-choice";
 import { OutsideReview } from "./outside-review";
 import { seenTools } from "./outside-tools";
 import { type PageCtx, regressionEscapes } from "./page-actions";
@@ -34,6 +35,7 @@ import { qualifies } from "./rules";
 import { RunEnd } from "./run-end";
 import { VerificationSettingsStore } from "./settings";
 import { StatusOutbox } from "./status-outbox";
+import { Tracker } from "./track/tracker";
 import { VerifiedFiles } from "./verified-files";
 
 const FACTORY_MODES = new Set(["software_factory", "dark_factory"]);
@@ -59,6 +61,9 @@ export class VerificationService {
   readonly db: VerificationRecordDb;
   readonly settings: VerificationSettingsStore;
   readonly status: StatusOutbox;
+  /** Follows GitHub's checks, releases, nightly runs and syncs (`track/`); null without a port. */
+  readonly tracker: Tracker | null;
+  private readonly choices: ModeChoices;
   private readonly recorder: Recorder;
   private readonly end: RunEnd;
   private readonly driver: RunDriver;
@@ -94,6 +99,16 @@ export class VerificationService {
   ) {
     this.db = new VerificationRecordDb({ home, log: ports.log });
     this.settings = new VerificationSettingsStore(home);
+    this.choices = new ModeChoices(this.settings, this.db);
+    this.tracker = ports.track
+      ? new Tracker({
+          ports,
+          track: ports.track,
+          db: this.db,
+          modeActive: (id) => this.modeActive(id),
+          listed: (id) => this.settings.project(id).ciChecks?.names ?? [],
+        })
+      : null;
     this.recorder = new Recorder(this.db, ports.now);
     this.status = new StatusOutbox(ports, this.db);
     this.end = new RunEnd(
@@ -142,9 +157,14 @@ export class VerificationService {
     return this.ports.projects().find((p) => p.id === projectId) ?? null;
   }
 
-  /** On, and the project is a software or dark factory. */
+  /** On (a person's choice, or nobody chose), and the project is a software or dark factory. */
   modeActive(projectId: string): boolean {
-    return this.isFactory(projectId) && this.settings.project(projectId).mode;
+    return this.isFactory(projectId) && this.choices.of(projectId).mode;
+  }
+
+  /** The mode as chosen, or its default when nobody chose (`mode-choice.ts`). */
+  mode(projectId: string): boolean {
+    return this.choices.of(projectId).mode;
   }
 
   private isFactory(projectId: string): boolean {
@@ -154,12 +174,13 @@ export class VerificationService {
 
   modeView(projectId: string): VerificationModeView {
     const settings = this.settings.project(projectId);
-    const mode = settings.mode;
+    const { mode, chosen } = this.choices.of(projectId);
     const factory = this.isFactory(projectId);
     const status = this.db.status();
     return {
       projectId,
       mode,
+      chosen,
       active: mode && factory && status.state === "ok",
       blocked: factory ? null : NOT_A_FACTORY,
       record: status.reason,
@@ -200,9 +221,15 @@ export class VerificationService {
   setMode(projectId: string, mode: boolean): VerificationModeView {
     if (mode && !this.isFactory(projectId))
       throw conflict(NOT_A_FACTORY, "verification_not_factory");
-    const current = this.settings.project(projectId);
-    if (current.mode !== mode) {
-      this.settings.setProject(projectId, { ...current, mode }, this.ports.now());
+    // Choosing what the default already gives is a choice too: it is kept when a default changes.
+    const before = this.choices.of(projectId);
+    if (!before.chosen || before.mode !== mode) {
+      const now = this.ports.now();
+      this.settings.setProject(
+        projectId,
+        withChoice(this.settings.project(projectId), mode, now),
+        now,
+      );
       try {
         this.db.append({
           projectId,
@@ -244,6 +271,7 @@ export class VerificationService {
       // The new record has no candidates: the merges are read again for it.
       this.fixForwardLooked.clear();
       this.keeper.clear();
+      this.tracker?.clear();
       this.verifiedFiles.clear();
       for (const a of runs) {
         a.ended = true;
@@ -281,6 +309,9 @@ export class VerificationService {
     await this.regressions();
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
+      if (!this.choices.of(project.id).chosen) {
+        noticeDefaultOn(this.ports, this.settings, project.id, project.name);
+      }
       const tools = this.settings.project(project.id).outsideReviewers.names;
       const open = this.ports.github.openPrs(project.id);
       for (const pr of open) {
@@ -495,8 +526,10 @@ export class VerificationService {
       recorder: this.recorder,
       settings: this.settings,
       modeActive: (id) => this.modeActive(id),
+      mode: (id) => this.mode(id),
       live: () => this.generation === generation && this.resetting === null,
       verified: (id) => this.verifiedFiles.verified(id),
+      tracker: this.tracker,
     };
   }
 
