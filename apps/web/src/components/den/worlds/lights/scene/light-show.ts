@@ -5,6 +5,7 @@ import type { HallContext } from "./context";
 import { clamp, flicker, mix, mix3, type Rgb, smooth, towards, type Vec3 } from "./math";
 import { HALL } from "./plan";
 import type { Piece, Stage } from "./stage";
+import { isStation } from "./stations";
 
 /** How bright a flash is: by its share of its time, and by the seconds since it began. */
 type Level = (k: number, seconds: number) => number;
@@ -17,6 +18,10 @@ export class LightShow {
   private count = 0;
   /** Lamps burning now, so they can all go out at once. */
   private readonly burning = new Set<Lamp>();
+  /** The last call on a piece that is still rolling: shown where it comes to a stand. */
+  private readonly held = new Map<Piece, DenEvents["activity"]>();
+  /** When something was last seen of the work on a piece, on the hall's clock. */
+  private readonly seen = new WeakMap<Piece, number>();
 
   constructor(
     private readonly hall: HallContext,
@@ -50,12 +55,25 @@ export class LightShow {
   reset(): void {
     for (const lamp of this.burning) this.hall.renderer.lamps.remove(lamp);
     this.burning.clear();
+    this.held.clear();
+  }
+
+  arrived(piece: Piece): void {
+    const event = this.held.get(piece);
+    this.held.delete(piece);
+    if (event && piece.work.state === "working") this.work(event);
   }
 
   /** One real tool call of an agent: one light of its own kind, then dark. */
-  work({ work, kind, weight }: DenEvents["activity"]): void {
+  work(event: DenEvents["activity"]): void {
+    const { work, kind, weight } = event;
     const piece = this.stage.get(work.id);
     if (!piece || piece.hidden || ["front", "poured", "leaving"].includes(piece.zone)) return;
+    if (piece.journey) {
+      this.held.set(piece, event);
+      return;
+    }
+    this.seen.set(piece, this.hall.timeline.now);
     this.stage.shave(piece, weight);
     const seed = ++this.count * 0.618;
     const random = (n: number) => flicker(n * 7.3, seed);
@@ -74,6 +92,29 @@ export class LightShow {
     else if (kind === "read") this.scan(call);
     else if (kind === "search") this.search(call);
     else this.think(call);
+  }
+
+  lastOn(piece: Piece): number {
+    return this.seen.get(piece) ?? Number.NEGATIVE_INFINITY;
+  }
+
+  /**
+   * An agent is at work on it and has said nothing for a while: a small arc behind the block. It
+   * takes nothing off and is not to be heard, because no call of the agent stands behind it.
+   */
+  quietly(piece: Piece | null): void {
+    if (!piece || piece.journey || piece.hidden || !isStation(piece.zone)) return;
+    this.seen.set(piece, this.hall.timeline.now);
+    const seed = ++this.count * 0.618;
+    const near = clamp(piece.z / HALL.build, 0.3, 1.25) ** 1.35;
+    const at: Vec3 = [piece.x + mix(-2.6, 2.6, flicker(seed, 3)), 2.4, piece.z + 2.3];
+    const level: Level = (k, s) =>
+      smooth(0, 0.1, k) * smooth(1, 0.5, k) * (flicker(s * 11, seed) > 0.35 ? 1 : 0.1);
+    const spec = { at, colour: ARC, size: 0.3, softness: 0.005, bounce: 0.6, haze: 0.5 };
+    this.flash({ ...spec, power: 150 * near, reach: 9, shareOf: 620 * near }, 1.3, level);
+    const colour: Rgb = [2.4, 6.4, 13];
+    const burst = { from: at, count: 7, direction: [0, 0.5, 0.4] as Vec3, speed: 4, colour };
+    this.hall.renderer.sparks.throw(burst, this.hall.timeline.now);
   }
 
   /** Writing: an arc, stuttering. */

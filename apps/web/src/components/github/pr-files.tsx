@@ -21,6 +21,7 @@ function filesUrl(pr: GithubPrDetails): string {
 }
 
 function OpenOnGithub({ pr, label = "Open on GitHub" }: { pr: GithubPrDetails; label?: string }) {
+  if (pr.local) return null;
   return (
     <Button
       variant="link"

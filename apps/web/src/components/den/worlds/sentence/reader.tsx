@@ -1,19 +1,15 @@
-import {
-  Component,
-  type ReactNode,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useSyncExternalStore,
-} from "react";
+import { Fragment, useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Markdown } from "@/components/thread/markdown";
 import { answersKey } from "../../model/answer-guard";
+import { DOCUMENT, takeDocuments, wholeText } from "../../model/documents";
 import type { DenEngine, DenMessage, DenNeed, DenOption } from "../../model/engine";
 import { linkedNodes } from "../../model/links";
 import { AnswerSet } from "../../talk/answer-set";
-import { withoutHtml } from "./as-text";
+import { withoutHtml } from "../../talk/as-text";
+import { DocumentCard } from "../../talk/document-card";
+import { OnError } from "../../talk/on-error";
 import type { Page } from "./pages";
 import { drawChoice } from "./reading-area";
 
@@ -34,6 +30,8 @@ interface Shown {
   body: NonNullable<Page["body"]> | null;
   isLogOpen: boolean;
   messages: DenMessage[];
+  /** Whom they are with. */
+  partner: string;
   /** How many of them the open conversation shows, counted from the last. */
   count: number;
   /** Changes with every message, whose fields change in place. */
@@ -67,6 +65,7 @@ export function createReader({
     body: null,
     isLogOpen: false,
     messages: engine.state.messages,
+    partner: engine.state.partner,
     count: PAGE,
     turn: 0,
   };
@@ -82,7 +81,10 @@ export function createReader({
       return () => listeners.delete(listen);
     },
   };
-  const refresh = () => update({ messages: engine.state.messages, turn: shown.turn + 1 });
+  const refresh = () => {
+    const { messages, partner } = engine.state;
+    update({ messages, partner, turn: shown.turn + 1 });
+  };
   const offs = [
     engine.on("message", refresh),
     engine.on("said", refresh),
@@ -168,17 +170,17 @@ function Earlier({
   choose: Choose;
   openLink: OpenLink;
 }) {
-  const { isLogOpen, messages, count } = shown;
+  const { isLogOpen, messages, count, partner } = shown;
   const complete = messages.filter((message) => !message.streaming && message.text);
   return complete.slice(isLogOpen ? -count : -SPOKEN).map((message) => (
     <article key={message.id} data-from={message.from}>
-      <span className="sr-only">{message.from === "you" ? "You said:" : "The orchestrator:"}</span>
+      <span className="sr-only">{speakerOf(message, partner)}</span>
       {isLogOpen && message.links && message.markdown === undefined ? (
         <Linked message={message} openLink={openLink} />
       ) : isLogOpen ? (
         <Text text={message.markdown ?? message.text} isMarkdown={message.markdown !== undefined} />
       ) : (
-        <p>{message.text}</p>
+        <p>{wholeText(message)}</p>
       )}
       <time dateTime={new Date(message.at).toISOString()}>{clock.format(message.at)}</time>
       {isLogOpen && message.need && message.answered === null && (
@@ -186,6 +188,12 @@ function Earlier({
       )}
     </article>
   ));
+}
+
+/** Who says it, for those who don't see whose voice it is set in. */
+function speakerOf({ from, markdown }: DenMessage, partner: string): string {
+  if (from === "you") return "You said:";
+  return markdown === undefined ? "The Den:" : `${partner[0]?.toUpperCase()}${partner.slice(1)}:`;
 }
 
 /** What CodeDen says itself, with the way on in its words. */
@@ -255,12 +263,21 @@ function Text({
   isStreaming?: boolean;
 }) {
   if (!isMarkdown) return <PlainText text={text} />;
-  const shown = withoutHtml(text);
-  return (
-    <OnError show={<PlainText text={text} />}>
-      <Markdown streaming={isStreaming}>{shown}</Markdown>
-    </OnError>
-  );
+  const { rest, documents } = takeDocuments(text, isStreaming);
+  return rest.split(DOCUMENT).map((part, i) => {
+    const document = documents[i];
+    return (
+      // biome-ignore lint/suspicious/noArrayIndexKey: a message only grows at its end
+      <Fragment key={i}>
+        {part.trim() && (
+          <OnError show={<PlainText text={part} />}>
+            <Markdown streaming={isStreaming && !document}>{withoutHtml(part)}</Markdown>
+          </OnError>
+        )}
+        {document && <DocumentCard document={document} />}
+      </Fragment>
+    );
+  });
 }
 
 /** Paragraphs and lists the way they were typed. */
@@ -278,14 +295,4 @@ function PlainText({ text }: { text: string }) {
       </ul>
     );
   });
-}
-
-class OnError extends Component<{ show: ReactNode; children: ReactNode }, { hasFailed: boolean }> {
-  override state = { hasFailed: false };
-  static getDerivedStateFromError() {
-    return { hasFailed: true };
-  }
-  override render() {
-    return this.state.hasFailed ? this.props.show : this.props.children;
-  }
 }

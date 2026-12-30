@@ -13,7 +13,7 @@ const readingMs = (text: string) =>
  */
 export class GuideTalk {
   /** The guide's messages, each with the message of the live engine it came after. */
-  private own: { message: DenMessage; after: string | null }[] = [];
+  private own: { message: DenMessage; after: string | null; room: object | undefined }[] = [];
   private byLine = new Map<string, DenMessage>();
   private queue: GuideLine[] = [];
   /** Shown when the person answered, and not yet back as a line. */
@@ -26,7 +26,7 @@ export class GuideTalk {
   private merged: { theirs: DenMessage[]; version: number; all: DenMessage[] } | null = null;
 
   constructor(
-    private readonly engine: Pick<DenEngine, "state" | "now">,
+    private readonly engine: Pick<DenEngine, "state" | "now" | "room">,
     private readonly emitter: DenEmitter,
     /** Everything has been said: the question can come. */
     private readonly onQuiet: () => void,
@@ -40,11 +40,14 @@ export class GuideTalk {
   /** The whole conversation; the same array until something is added. */
   get messages(): DenMessage[] {
     const theirs = this.engine.state.messages;
-    if (this.own.length === 0) return theirs;
+    // What the guide said is said where it said it, and in no other room.
+    const { room } = this.engine;
+    const own = this.own.filter((o) => o.room === room);
+    if (own.length === 0) return theirs;
     const { merged } = this;
     if (merged?.theirs === theirs && merged.version === this.version) return merged.all;
     const known = new Set(theirs.map((m) => m.id));
-    const after = Map.groupBy(this.own, (o) => (o.after && known.has(o.after) ? o.after : null));
+    const after = Map.groupBy(own, (o) => (o.after && known.has(o.after) ? o.after : null));
     const all = [null, ...theirs].flatMap((m) => [
       ...(m && m.id !== this.left ? [m] : []),
       ...(after.get(m?.id ?? null)?.map((o) => o.message) ?? []),
@@ -67,7 +70,7 @@ export class GuideTalk {
       streaming: false,
       answered: null,
     };
-    this.own.push({ message: made, after: before?.id ?? null });
+    this.own.push({ message: made, after: before?.id ?? null, room: this.engine.room });
     this.version += 1;
     this.emitter.emit("message", { message: made });
     return made;

@@ -25,6 +25,8 @@ export interface StageOptions {
 
 /** The hour's hand turns this much before the light is drawn again, in radians. */
 const HOUR_STEP = 0.0022;
+/** Milliseconds from one light along the strings that are worked on to the next. */
+const BREATH_MS = 7000;
 
 /** Draws only when something moved: a request starts the loop, stillness ends it. */
 export class Stage {
@@ -47,6 +49,7 @@ export class Stage {
   private timer = 0;
   private last = 0;
   private hour: number;
+  private breathedAt = performance.now();
   private lookKey = "";
   private readonly pace: Pace;
   private readonly offHidden: () => void;
@@ -57,7 +60,7 @@ export class Stage {
     this.clearings = { words: place.box, label: null, tag: null };
     this.reaching = new Reaching(space, it, place);
     this.composer = new Composer(space, it, this.reaching, renderer, readMeanings(root), theme());
-    this.timer = window.setInterval(this.followTheHour, 250);
+    this.timer = window.setInterval(this.onTime, 250);
     this.offHidden = onPageHidden(this.request);
     this.pace = new Pace(options.canvas, options.onBroken);
     if (renderer) renderer.onRestored = this.request;
@@ -132,10 +135,15 @@ export class Stage {
     return true;
   }
 
-  private followTheHour = (): void => {
-    const { engine } = this.options.it;
+  /** What happens without an event. Between two of these nothing is drawn. */
+  private onTime = (): void => {
+    const { it, space } = this.options;
+    const { engine } = it;
     const hour = hourAngle(engine.now(), engine.state.dayStart);
     if (Math.abs(hour - this.hour) > HOUR_STEP) this.request();
+    if (space.still || pageHidden() || performance.now() - this.breathedAt < BREATH_MS) return;
+    this.breathedAt = performance.now();
+    if (it.breathe()) this.request();
   };
 
   private draw = (now: number): void => {

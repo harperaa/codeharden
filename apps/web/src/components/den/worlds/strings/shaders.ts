@@ -22,6 +22,7 @@ layout(location = 3) in vec4 aBend;     // how it is drawn aside; where along it
 layout(location = 4) in vec4 aTint;     // its colour; where that begins (the bridge)
 layout(location = 5) in vec4 aLight;    // shine, own light, opacity, how much of it is there yet
 layout(location = 6) in vec4 aBody;     // coloured in whole, slack, casts a shadow, ignores clearings
+layout(location = 7) in vec3 aBreath;   // light that runs along it: where, how far it reaches, how strong
 
 uniform sampler2D uShapes;
 uniform vec2 uView;
@@ -160,11 +161,13 @@ void main() {
   float near = 1. - .42 * smoothstep(aTint.w, 1., q);
   vec3 own = aTint.rgb * sounding * aLight.y * (near + 1.1 * moving)
     * mix(1., .42, smoothstep(26., 120., vSpread));
+  float off = (q - aBreath.x) / max(aBreath.y, .004), passing = aBreath.z * exp(-off * off);
+  own += mix(aTint.rgb, vec3(1.), .2) * passing;
 
   if (uInk > .5) {
     // Graphite on paper: more light means more ink here.
     float density = shine * (dot(light, vec3(.34)) + thrownAmount * .8)
-      + aLight.y * sounding * (.8 + .5 * near + 1.8 * moving);
+      + aLight.y * sounding * (.8 + .5 * near + 1.8 * moving) + passing;
     float tint = clamp(aLight.y * sounding * 1.6, 0., 1.);
     vec3 lit = thrown / max(thrownAmount, 1e-4);
     vColor = mix(uSteel, lit, clamp(thrownAmount * 1.6, 0., .9));

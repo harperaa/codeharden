@@ -18,11 +18,13 @@ const connected = (r: RefreshProjectResponse) =>
 export function CheckRemoteButton({
   projectId,
   layout = "stacked",
+  label = "Check again",
   className,
 }: {
   projectId: string;
   /** `stacked`: centred under the button (empty states); `inline`: on one line (lists). */
   layout?: "stacked" | "inline";
+  label?: string;
   className?: string;
 }) {
   const client = useClient();
@@ -50,7 +52,7 @@ export function CheckRemoteButton({
         data-testid="check-remote"
       >
         <RefreshCw className={cn(check.isPending && "animate-spin")} />
-        {check.isPending ? "Checking…" : "Check again"}
+        {check.isPending ? "Checking…" : label}
       </Button>
       <span
         role="status"

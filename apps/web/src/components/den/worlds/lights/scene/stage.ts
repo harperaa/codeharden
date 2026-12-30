@@ -1,19 +1,19 @@
 import type { InstancedBufferAttribute } from "three";
 import type { DenWork } from "../../../model/engine";
-import { toolGeometry } from "../gl/hall-stations";
 import { pieceGeometry } from "../gl/piece-geometry";
 import type { Solid } from "../gl/renderer";
 import type { HallContext } from "./context";
-import { clamp, ease, mix } from "./math";
-import { HALL, TOOLS_UP } from "./plan";
-import { cutOf, placesOf, stationOf, type Zone } from "./stations";
+import { Forge } from "./forge";
+import { clamp, ease, mix, type Vec3 } from "./math";
+import { inOrder, isHidden, Memory, slotFor } from "./places";
+import { HALL, MAX_PIECES } from "./plan";
+import { cutOf, isStation, placesOf, stationOf, type Zone } from "./stations";
 import type { Run } from "./timeline";
 
-/** More than this at once can't be told apart; the rest are only in the list of the work. */
-const MAX_PIECES = 64;
 /** What waits for you is turned a little towards you. */
 const TOWARDS_YOU = -0.24;
 const FRONT_PLACES = 3;
+const STANDS_BEFORE_YOU: ReadonlySet<Zone> = new Set(["front", "poured"]);
 
 /** One piece of work, standing or rolling. */
 export interface Piece {
@@ -26,7 +26,7 @@ export interface Piece {
   y: number;
   z: number;
   turn: number;
-  cut: [outside: number, inside: number];
+  cut: readonly [outside: number, inside: number];
   /** 1 when just poured, 0 when it is cold steel. */
   heat: number;
   /** Not to be seen yet: its words are still on their way. */
@@ -37,11 +37,12 @@ export interface Piece {
   journey: Run | null;
 }
 
-interface Tool {
-  solid: Solid;
-  track: number;
-  y: number;
-  to: number;
+interface Way {
+  arrived?: () => void;
+  /** It has to leave the place where it was poured. */
+  makingWay?: boolean;
+  /** Where exactly it goes; without this, wherever its work belongs. */
+  to?: { zone: Zone; slot?: number };
 }
 
 /** What rolling looks and sounds like is somebody else's business. */
@@ -50,70 +51,106 @@ export type OnJourney = (piece: Piece, seconds: number, direction: 1 | -1) => vo
 /** The pieces of work on the line: where each is, and how it gets to where it has to be. */
 export class Stage {
   readonly pieces = new Map<string, Piece>();
-  readonly tools: Tool[];
+  readonly forge: Forge;
   onJourney: OnJourney = () => {};
-  onToolMoves: (at: [number, number, number], seconds: number) => void = () => {};
+  /** A piece has come to where it belongs, for now. */
+  onArrived: (piece: Piece) => void = () => {};
   /** Something solid moved since the last picture. */
   solidsMoved = true;
   private changed = true;
+  /** Only how hot one is changed: nothing moved, so every shadow is as it was. */
+  private glows = false;
+  private readonly memory = new Memory();
   private readonly geometry = pieceGeometry(MAX_PIECES);
   private readonly solid: Solid;
 
   constructor(private readonly hall: HallContext) {
     this.solid = hall.renderer.add(this.geometry, "piece");
-    const tool = toolGeometry();
-    this.tools = HALL.tracks.map((track) => ({
-      solid: hall.renderer.add(tool),
-      track,
-      y: TOOLS_UP,
-      to: TOOLS_UP,
-    }));
+    this.forge = new Forge(hall, () => {
+      this.solidsMoved = true;
+    });
   }
 
   get(id: string): Piece | undefined {
     return this.pieces.get(id);
   }
 
-  /** Puts everything where it is now, without moving anything. */
-  reset(works: readonly DenWork[]): void {
-    for (const piece of this.pieces.values()) this.hall.timeline.stop(piece.journey);
+  /**
+   * Puts everything where it is now, without moving anything. What stood in the hall before stands
+   * where it did, and is cut as far as it was.
+   */
+  reset(works: readonly DenWork[], askedAbout: string | null): void {
+    for (const piece of this.pieces.values()) {
+      this.hall.timeline.stop(piece.journey);
+      this.memory.keep(piece);
+    }
     this.pieces.clear();
-    for (const work of works) if (isOnTheLine(work)) this.put(work);
+    for (const work of inOrder(works.filter(isOnTheLine), this.memory, askedAbout)) this.put(work);
+    for (const piece of this.outOfSight()) this.stand(piece);
     this.touch();
-    this.moveTools(true);
+    this.forge.follow(this.pieces.values(), true);
   }
 
-  put(work: DenWork, zone = this.zoneFor(work)): Piece {
+  /** Puts a piece into the hall: where it stood before, if it still belongs there. */
+  put(work: DenWork, zone?: Zone): Piece {
+    const kept = this.memory.get(work.id);
+    const cut = cutOf(work);
+    const again = stationOf(work) === "queue";
     const piece: Piece = {
       work,
-      zone,
+      zone: zone ?? this.zoneFor(work, kept?.zone),
       slot: -1,
-      track: null,
+      track: kept?.track ?? null,
       x: 0,
       y: 0,
       z: 0,
       turn: 0,
-      cut: cutOf(work),
+      cut: kept && !again ? further(cut, kept.cut) : cut,
       heat: 0,
-      hidden: zone === "behind",
+      hidden: false,
       bare: false,
       pouring: false,
       journey: null,
     };
-    const [x, , z] = this.placeFor(piece);
+    piece.hidden = piece.zone === "behind";
+    this.pieces.set(work.id, piece);
+    this.stand(piece, kept?.zone === piece.zone ? kept.slot : undefined);
+    return piece;
+  }
+
+  /** At once in its place: in `slot` if that is free, else in one that is. */
+  private stand(piece: Piece, slot?: number): void {
+    const { layout } = this.hall;
+    const isFree = (wanted: number) =>
+      placesOf(piece.zone, layout)[wanted] !== undefined &&
+      ![...this.pieces.values()].some(
+        (p) => p !== piece && p.zone === piece.zone && p.slot === wanted,
+      );
+    this.take(
+      piece,
+      slot !== undefined && isFree(slot) ? slot : slotFor(piece, this.pieces.values(), layout),
+    );
+    const [x, , z] = this.placeOf(piece);
     piece.x = x;
     piece.z = z;
     piece.turn = turnOf(piece);
-    this.pieces.set(work.id, piece);
     this.touch();
-    return piece;
+  }
+
+  private take(piece: Piece, slot: number): void {
+    piece.slot = slot;
+    if (isStation(piece.zone)) piece.track = this.placeOf(piece)[0];
+  }
+  private placeOf(piece: Piece): Vec3 {
+    const { x, z } = piece;
+    return placesOf(piece.zone, this.hall.layout)[piece.slot] ?? [x, 0, z];
   }
 
   /** The screen has another shape: what stands at its front stands elsewhere in it. */
   settle(): void {
     for (const piece of this.pieces.values()) {
       if (piece.journey || piece.pouring) continue;
-      const [x, , z] = placesOf(piece.zone, this.hall.layout)[piece.slot] ?? [piece.x, 0, piece.z];
+      const [x, , z] = this.placeOf(piece);
       piece.x = x;
       piece.z = z;
       piece.turn = turnOf(piece);
@@ -159,14 +196,17 @@ export class Stage {
   makeWay(forPiece: Piece): void {
     if (forPiece.zone !== "poured") return;
     for (const piece of this.pieces.values())
-      if (piece.zone === "poured" && !piece.pouring) this.send(piece, undefined, true);
+      if (piece.zone === "poured" && !piece.pouring) this.send(piece, { makingWay: true });
+    this.clearTheView();
   }
 
   /** The station it belongs to, or in front of you while it needs you and there is room. */
-  private zoneFor(work: DenWork): Zone {
+  private zoneFor(work: DenWork, before?: Zone): Zone {
     if (work.need && this.countIn("front", work.id) < FRONT_PLACES) return "front";
     const station = stationOf(work);
     if (station !== "queue") return station;
+    const isClear = !this.countIn("poured", work.id) && !this.countIn("front", work.id);
+    if (before === "poured" && isClear) return "poured";
     const waiting = this.countIn("queue", work.id);
     return waiting < placesOf("queue", this.hall.layout).length ? "queue" : "behind";
   }
@@ -177,50 +217,37 @@ export class Stage {
     return n;
   }
 
-  /** A free place in its zone: on its own track if it can stay there. */
-  private placeFor(piece: Piece) {
-    const places = placesOf(piece.zone, this.hall.layout);
-    const taken = new Set<number>();
-    for (const p of this.pieces.values())
-      if (p !== piece && p.zone === piece.zone) taken.add(p.slot);
-    const free = places.map((_, i) => i).filter((i) => !taken.has(i));
-    const station = ["plan", "build", "review", "merge"].includes(piece.zone);
-    const same = station ? free.find((i) => places[i]?.[0] === piece.track) : undefined;
-    piece.slot = same ?? free[0] ?? Math.floor(piece.work.seed * places.length);
-    const place = places[piece.slot] ?? places[0] ?? [0, 0, 0];
-    if (station) piece.track = place[0];
-    return place;
+  /** What stands right beside the conversation, or is on its way there. */
+  get first(): Piece | undefined {
+    return [...this.pieces.values()].find((p) => p.zone === "front" && p.slot === 0);
   }
 
-  /** Whether the place right beside the conversation is free. */
-  get firstPlaceFree(): boolean {
-    for (const p of this.pieces.values()) if (p.zone === "front" && p.slot === 0) return false;
-    return true;
+  hasRoomInFrontFor({ work }: Piece): boolean {
+    return this.countIn("front", work.id) < FRONT_PLACES;
   }
 
   /** Rolls a piece to where its work is now. Returns how long that takes, in seconds. */
-  send(piece: Piece, arrived?: () => void, makingWay = false): number {
-    const { timeline, reduced } = this.hall;
+  send(piece: Piece, { arrived, makingWay = false, to }: Way = {}): number {
+    const { timeline, reduced, layout } = this.hall;
     const stays = piece.zone === "poured" && !makingWay;
     const wasHidden = piece.hidden;
-    piece.zone = this.zoneFor(piece.work);
-    if (stays && (piece.zone === "queue" || piece.zone === "behind")) piece.zone = "poured";
-    const [toX, , toZ] = this.placeFor(piece);
+    piece.zone = to?.zone ?? this.zoneFor(piece.work, stays ? "poured" : undefined);
+    this.take(piece, to?.slot ?? slotFor(piece, this.pieces.values(), layout));
     const from = { x: piece.x, z: piece.z, turn: piece.turn, cut: piece.cut };
     const turn = turnOf(piece);
-    const [outside, inside] = cutOf(piece.work);
     // What was cut off stays off, except where the work starts over: that is a raw block again.
     const again = stationOf(piece.work) === "queue";
-    const cut = again
-      ? ([outside, inside] as const)
-      : ([Math.max(outside, from.cut[0]), Math.max(inside, from.cut[1])] as const);
+    const cut = again ? cutOf(piece.work) : further(cutOf(piece.work), from.cut);
+    const [toX, , toZ] = this.placeOf(piece);
     const metres = Math.hypot(toX - from.x, toZ - from.z);
     const comingBack = toZ > from.z;
-    const arrive = (k: number) => {
+    const roll = (k: number) => {
       const e = ease(k);
-      piece.z = mix(from.z, toZ, e);
+      // The screen may get another shape meanwhile, and the place with it.
+      const [x, , z] = this.placeOf(piece);
+      piece.z = mix(from.z, z, e);
       // Out: onto its track first, then away. Back: along its track, then over to you.
-      piece.x = mix(from.x, toX, ease(clamp(k * 1.25 - (comingBack ? 0.25 : 0))));
+      piece.x = mix(from.x, x, ease(clamp(k * 1.25 - (comingBack ? 0.25 : 0))));
       piece.turn = mix(from.turn, turn, e);
       piece.cut = [mix(from.cut[0], cut[0], e), mix(from.cut[1], cut[1], e)];
       this.touch();
@@ -228,33 +255,54 @@ export class Stage {
     timeline.stop(piece.journey);
     piece.journey = null;
     piece.hidden = piece.zone === "behind" && (wasHidden || reduced);
-    if (reduced || piece.hidden) {
-      arrive(1);
-      this.moveTools();
+    const end = () => {
+      piece.journey = null;
+      piece.hidden = piece.zone === "behind";
       arrived?.();
-      return 0;
+      this.onArrived(piece);
+    };
+    const seconds = reduced || piece.hidden ? 0 : 1.5 + metres / 38;
+    if (seconds === 0) {
+      roll(1);
+      end();
+    } else {
+      if (metres > 0.5) this.onJourney(piece, seconds, comingBack ? 1 : -1);
+      piece.journey = timeline.run(seconds, roll, { smooth: true, end });
     }
-    const seconds = 1.5 + metres / 38;
-    if (metres > 0.5) this.onJourney(piece, seconds, comingBack ? 1 : -1);
-    piece.journey = timeline.run(seconds, arrive, {
-      smooth: true,
-      end: () => {
-        piece.journey = null;
-        piece.hidden = piece.zone === "behind";
-        arrived?.();
-      },
-    });
-    this.moveTools();
+    this.forge.follow(this.pieces.values());
     this.fillQueue();
+    this.clearTheView();
     return seconds;
   }
 
   /** There is room in sight again for one that stood behind you. */
   private fillQueue(): void {
     const room = placesOf("queue", this.hall.layout).length - this.countIn("queue", "");
-    const waiting = [...this.pieces.values()].filter((p) => p.zone === "behind");
+    if (room <= 0) return;
+    const waiting = [...this.pieces.values()].filter(
+      (p) => p.zone === "behind" && stationOf(p.work) === "queue",
+    );
     waiting.sort((a, b) => a.work.createdAt - b.work.createdAt);
-    for (const piece of waiting.slice(0, Math.max(0, room))) this.send(piece);
+    for (const piece of waiting.slice(0, room))
+      if (piece.zone === "behind") this.send(piece, { to: { zone: "queue" } });
+  }
+
+  /** What an agent works on rolls out from behind whatever has come to stand in front of you. */
+  private clearTheView(): void {
+    for (const piece of [...this.pieces.values()])
+      if (piece.zone === "poured" && !piece.pouring && this.first) this.send(piece);
+    for (const piece of this.outOfSight()) this.send(piece);
+  }
+  /** Work of an agent behind what stands before you, that could be seen elsewhere in its station. */
+  private *outOfSight(): Generator<Piece> {
+    const { layout } = this.hall;
+    for (const piece of [...this.pieces.values()]) {
+      if (piece.work.state !== "working" || !isStation(piece.zone)) continue;
+      const near = [...this.pieces.values()].filter(({ zone }) => STANDS_BEFORE_YOU.has(zone));
+      if (!isHidden(this.placeOf(piece), near, layout)) continue;
+      const better = slotFor(piece, this.pieces.values(), layout);
+      if (!isHidden(placesOf(piece.zone, layout)[better], near, layout)) yield piece;
+    }
   }
 
   /** Out through the door, finished. */
@@ -265,6 +313,7 @@ export class Stage {
     piece.zone = "leaving";
     piece.slot = -1;
     piece.cut = [1, 1];
+    this.forge.follow(this.pieces.values());
     if (reduced) {
       gone();
       return;
@@ -282,7 +331,9 @@ export class Stage {
     const piece = this.pieces.get(id);
     if (!piece) return;
     this.hall.timeline.stop(piece.journey);
+    this.memory.keep(piece);
     this.pieces.delete(id);
+    this.forge.follow(this.pieces.values());
     this.touch();
   }
 
@@ -299,44 +350,17 @@ export class Stage {
   touch(): void {
     this.changed = true;
   }
-
-  /** The forge's tools come down over work, and go up into the beam when the track is clear. */
-  private moveTools(atOnce = false): void {
-    const atForge = placesOf("build", this.hall.layout)[0]?.[2];
-    for (const tool of this.tools) {
-      const busy = [...this.pieces.values()].some(
-        (p) => p.zone === "build" && p.slot < 3 && p.track === tool.track,
-      );
-      const to = busy ? 0 : TOOLS_UP;
-      if (tool.to === to && !atOnce) continue;
-      tool.to = to;
-      const from = tool.y;
-      const place = (y: number) => {
-        tool.y = y;
-        tool.solid.mesh.position.set(tool.track, y, HALL.build);
-        tool.solid.moved();
-        this.solidsMoved = true;
-      };
-      if (atOnce || this.hall.reduced) {
-        place(to);
-        continue;
-      }
-      const delay = busy ? 1.4 : 0;
-      const seconds = 1.6;
-      this.hall.timeline.run(seconds, (k) => place(mix(from, to, ease(k))), {
-        delay,
-        smooth: true,
-      });
-      this.hall.timeline.after(delay, () =>
-        this.onToolMoves([tool.track, 14, atForge ?? HALL.build], seconds),
-      );
-    }
+  /** A block that stands cools. */
+  cooled(): void {
+    this.glows = true;
   }
 
-  /** Hands the pieces to the graphics card if any changed. Returns whether one did. */
+  /** Hands the pieces to the graphics card if any changed. Returns whether one moved. */
   flush(): boolean {
-    if (!this.changed) return false;
+    const { changed } = this;
+    if (!changed && !this.glows) return false;
     this.changed = false;
+    this.glows = false;
     const place = this.geometry.getAttribute("aPlace") as InstancedBufferAttribute;
     const form = this.geometry.getAttribute("aForm") as InstancedBufferAttribute;
     let n = 0;
@@ -352,14 +376,19 @@ export class Stage {
     place.needsUpdate = true;
     form.needsUpdate = true;
     this.solid.moved();
-    this.solidsMoved = true;
-    return true;
+    if (changed) this.solidsMoved = true;
+    return changed;
   }
 }
 
 export function isOnTheLine(work: DenWork): boolean {
   return work.state !== "done" && work.state !== "dropped" && work.step !== "ignored";
 }
+
+const further = ([outside, inside]: Piece["cut"], [a, b]: Piece["cut"]): Piece["cut"] => [
+  Math.max(outside, a),
+  Math.max(inside, b),
+];
 
 function turnOf(piece: Piece): number {
   if (piece.zone === "front" || piece.zone === "poured") return TOWARDS_YOU;

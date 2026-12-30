@@ -1,3 +1,4 @@
+import type { DoingCue } from "../../talk/doing-cue";
 import type { Answers } from "./answers";
 import type { Composer } from "./composer";
 import type { Controls } from "./controls";
@@ -13,6 +14,7 @@ export interface Words {
   column: HTMLElement;
   conversation: Conversation;
   answers: Answers;
+  doing: DoingCue;
   composer: Composer;
   controls: Controls;
 }
@@ -44,8 +46,9 @@ export function measureWords(words: Words, space: Space): WordsPlace {
   };
 }
 
-function linesOf({ root, conversation, answers, composer, controls }: Words): Box[] {
+function linesOf({ root, conversation, answers, doing, composer, controls }: Words): Box[] {
   const lines = [...conversation.lines(), ...answers.lines()].map((rect) => within(root, rect));
+  if (doing.isOn) lines.push(boxOf(root, doing.element));
   // The field runs across the whole column, its text doesn't.
   const field = boxOf(root, composer.field);
   const size = Number.parseFloat(getComputedStyle(composer.field).fontSize);

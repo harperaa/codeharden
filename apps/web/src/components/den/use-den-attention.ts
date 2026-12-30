@@ -17,10 +17,14 @@ const TITLE = "The Den · CodeDen";
 /**
  * The cues of the full app that make sense here (§11.1): the badge, the favicon and the title for
  * what waits, the sound, a desktop notification while nobody looks, and reading aloud for those
- * who turned it on. No toasts: the conversation asks by itself. A notification about something the
- * Den doesn't ask, such as a question of the person's own session, opens its page (`openPage`).
+ * who turned it on. No toasts: the conversation asks by itself. A notification goes to the project
+ * that asks (`show`); about something the Den doesn't ask, such as a question of the person's own
+ * session, it shows its page (`openPage`).
  */
-export function useDenAttention(openPage: (path: string) => void): void {
+export function useDenAttention(
+  openPage: (path: string) => void,
+  show: (projectId: string | null) => void,
+): void {
   const client = useClient();
   const queryClient = useQueryClient();
   const open = useSnapshotData((s) => s.inbox.filter((i) => i.status === "open").length, 0);
@@ -37,6 +41,7 @@ export function useDenAttention(openPage: (path: string) => void): void {
     const den = queryClient.getQueryData<DenSnapshot>(denKey);
     if (app && !isAskedHere({ sessionId }, app, den))
       openPage(sessionId ? `/sessions/${sessionId}` : "/inbox");
+    else if (app) show(app.sessions.find((s) => s.id === sessionId)?.projectId ?? null);
   });
   useEffect(
     () =>

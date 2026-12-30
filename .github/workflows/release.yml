@@ -1,11 +1,20 @@
 name: Release
 
+# Builds everything at the same time, and publishes only when all of it is ready:
+#
+#   checks    the commit passed CI, or passes the same checks here
+#   package   the npm package
+#   desktop   the installers for Windows, macOS and Linux
+#   publish   the version's commit and tag, npm, and the GitHub Release
+#
+# Until `publish` starts nothing has left the workflow, so a run that fails before it has
+# released nothing: fix it and run it again. `publish` skips what is there already, so when it
+# fails halfway, "Re-run failed jobs" finishes the release.
 on:
   push:
     tags: ["v*.*.*"]
-  # Actions > Release > Run workflow (on main): pick patch, minor or major and the workflow
-  # bumps the version, runs the checks, commits and tags it, and publishes. "dry-run" builds
-  # and packs only, with no version change, npm publish or GitHub Release.
+  # Actions > Release > Run workflow (on main): pick patch, minor or major. "dry-run" builds
+  # everything with the version as it is, and publishes nothing.
   workflow_dispatch:
     inputs:
       release:
@@ -15,162 +24,107 @@ on:
         default: patch
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
+
+# One release at a time: a second one would take the same version.
+concurrency:
+  group: release-${{ inputs.release == 'dry-run' && github.run_id || 'publish' }}
+
+env:
+  # patch, minor or major on a manual run; empty for a pushed tag and for a dry run.
+  BUMP: ${{ github.event_name == 'workflow_dispatch' && inputs.release != 'dry-run' && inputs.release || '' }}
 
 jobs:
-  release:
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-    env:
-      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.release == 'dry-run' }}
-      # patch, minor or major on a manual run; empty for a pushed tag and for a dry run.
-      BUMP: ${{ github.event_name == 'workflow_dispatch' && inputs.release != 'dry-run' && inputs.release || '' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          registry-url: https://registry.npmjs.org
-      - run: pnpm install --frozen-lockfile
-
-      # Bumped before the checks and the build, so they run against the version being
-      # released. Nothing is pushed until they pass (see "Commit and tag the version").
-      - name: Bump the version
-        id: bump
-        if: env.BUMP != ''
-        shell: bash
-        run: |
-          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "::error::Run the release from main (got $GITHUB_REF_NAME)"; exit 1
-          fi
-          version=$(node scripts/release/bump-version.mjs "$BUMP")
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
-            echo "::error::Tag v$version already exists"; exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Bumping to $version ($BUMP)"
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test
-      - run: pnpm build
-
-      - name: Check the tag matches the package version
-        id: version
-        shell: bash
-        run: |
-          version=$(node -p "require('./apps/cli/package.json').version")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ -n "$BUMP" ]; then
-            echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
-              echo "::error::Tag $GITHUB_REF_NAME does not match apps/cli/package.json version $version"
-              exit 1
-            fi
-            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-          elif [ "$DRY_RUN" != "true" ]; then
-            echo "::error::A real release must run on a v*.*.* tag (got $GITHUB_REF_TYPE $GITHUB_REF_NAME)"
-            exit 1
-          fi
-          echo "Releasing codeden $version (dry run: $DRY_RUN)"
-
-      # One atomic push of the bump commit and its tag, only after the checks passed. Pushes
-      # made with the workflow token don't start other workflows, so this run carries on with
-      # the release itself instead of a second run starting from the tag.
-      - name: Commit and tag the version
-        if: env.BUMP != ''
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add apps/cli/package.json apps/desktop/package.json packages/contracts/src/version.ts CHANGELOG.md
-          git commit -m "chore(release): $VERSION"
-          git tag "v$VERSION"
-          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
-
-      - name: Pack
-        id: pack
-        shell: bash
-        working-directory: apps/cli
-        run: |
-          npm pack --pack-destination "$RUNNER_TEMP"
-          echo "tarball=$RUNNER_TEMP/codeden-${{ steps.version.outputs.version }}.tgz" >> "$GITHUB_OUTPUT"
-
-      # Authenticates with npm Trusted Publishing (OIDC): the package's npm settings trust
-      # leonvanzyl/codeden + release.yml, so no token secret is needed. Requires npm >= 11.5.1.
-      - name: Publish to npm (trusted publishing)
-        if: env.DRY_RUN != 'true'
-        shell: bash
-        run: |
-          npm install -g npm@latest
-          npm --version
-          npm publish "${{ steps.pack.outputs.tarball }}" --provenance --access public
-
-      # Created as a draft: the desktop jobs attach their installers and update files
-      # (latest*.yml) to it, and `publish` makes it public only once all of them are there.
-      # Desktop apps read the latest *published* release, so they never see a release
-      # without its update files (which they used to report as a 404).
-      - name: Create the GitHub Release (draft)
-        if: env.DRY_RUN != 'true'
-        shell: bash
+      # CI runs the same checks on every push to main: a commit it passed isn't checked twice.
+      - name: Did CI pass on this commit?
+        id: ci
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ steps.version.outputs.tag }}" "${{ steps.pack.outputs.tarball }}" \
-            --title "codeden ${{ steps.version.outputs.version }}" \
-            --generate-notes --verify-tag --draft
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+            --status success --json databaseId --jq length || echo 0)
+          echo "passed=$([ "$passed" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "Successful CI runs on $GITHUB_SHA: $passed"
+      - uses: actions/checkout@v7
+        if: steps.ci.outputs.passed != 'true'
+      - uses: ./.github/actions/setup
+        if: steps.ci.outputs.passed != 'true'
+      - run: pnpm typecheck && pnpm lint && pnpm test
+        if: steps.ci.outputs.passed != 'true'
 
-      - name: Upload the packed tarball (dry run)
-        if: env.DRY_RUN == 'true'
-        uses: actions/upload-artifact@v7
+  package:
+    name: npm package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Set the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$BUMP" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "::error::Run the release from main (got $GITHUB_REF_NAME)"; exit 1
+            fi
+            node scripts/release/bump-version.mjs "$BUMP"
+          fi
+          version=$(node -p "require('./apps/cli/package.json').version")
+          desktop=$(node -p "require('./apps/desktop/package.json').version")
+          if [ "$desktop" != "$version" ]; then
+            echo "::error::apps/desktop is $desktop but apps/cli is $version"; exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version"; exit 1
+          fi
+          if [ -n "$BUMP" ] && git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "::error::Tag v$version already exists"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: pnpm build
+      - run: npm pack --pack-destination "$RUNNER_TEMP"
+        working-directory: apps/cli
+      - uses: actions/upload-artifact@v7
         with:
-          name: codeden-${{ steps.version.outputs.version }}
-          path: ${{ steps.pack.outputs.tarball }}
+          name: npm-package
+          path: ${{ runner.temp }}/codeden-*.tgz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 5
 
   # The desktop app (docs/desktop.md): installers plus the update metadata the app reads
-  # (latest.yml, latest-mac.yml, latest-linux.yml, blockmaps), attached to the same GitHub
-  # Release. Signing is optional: without the secrets Windows builds are unsigned and macOS
-  # builds are signed ad hoc.
+  # (latest.yml, latest-mac.yml, latest-linux.yml, blockmaps). Signing is optional: without the
+  # secrets Windows builds are unsigned and macOS builds are signed ad hoc.
   desktop:
     name: desktop (${{ matrix.os }})
-    needs: release
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    # A hung step (a launch check that never ends) fails the job instead of running for hours.
-    timeout-minutes: 60
-    env:
-      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.release == 'dry-run' }}
-      TAG: ${{ needs.release.outputs.tag }}
-    steps:
-      # The release's tag (the bump commit on a manual run); the run's own ref on a dry run.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release.outputs.tag || github.ref }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-
-      - name: Check the desktop version matches the CLI
+    timeout-minutes: 20
+    defaults:
+      run:
         shell: bash
-        run: |
-          cli=$(node -p "require('./apps/cli/package.json').version")
-          desktop=$(node -p "require('./apps/desktop/package.json').version")
-          if [ "$cli" != "$desktop" ]; then
-            echo "::error::apps/desktop is $desktop but apps/cli is $cli"; exit 1
-          fi
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      # The same bump as in `package`: it depends on nothing but the commit.
+      - name: Set the version
+        if: env.BUMP != ''
+        run: node scripts/release/bump-version.mjs "$BUMP"
+      - run: pnpm build
 
       # Electron fetches its ~100 MB binary from GitHub releases on first use. Cache it per
       # version and OS, and retry transient network errors (GitHub has returned 504s).
@@ -184,7 +138,6 @@ jobs:
           key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: electron-${{ runner.os }}-
       - name: Download the Electron binary (with retries)
-        shell: bash
         working-directory: apps/desktop
         run: |
           for attempt in 1 2 3 4 5; do
@@ -194,7 +147,6 @@ jobs:
           done
           exit 1
       - name: Build the installers
-        shell: bash
         env:
           # Windows (.pfx) or macOS (Developer ID .p12) certificate, base64 or a URL.
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -219,50 +171,100 @@ jobs:
       # The .dmg and .zip as a user downloads them: a valid signature with the hardened
       # runtime and our entitlements, an app that launches, and a Gatekeeper verdict on the
       # quarantined copy that is never "damaged". Fails the release otherwise.
-      - name: Check the macOS signatures
+      - name: Check the macOS builds
         if: runner.os == 'macOS'
-        shell: bash
         run: bash apps/desktop/scripts/check-mac-signature.sh apps/desktop/release
 
       - name: Collect the release files
-        id: files
-        shell: bash
         run: |
           shopt -s nullglob
           cd apps/desktop/release
           files=(*.exe *.dmg *.zip *.AppImage *.deb *.blockmap latest*.yml)
           if [ ${#files[@]} -eq 0 ]; then echo "::error::no installers were built"; exit 1; fi
-          printf '%s\n' "${files[@]}"
-          mkdir -p "$RUNNER_TEMP/desktop" && cp "${files[@]}" "$RUNNER_TEMP/desktop/"
-          echo "dir=$RUNNER_TEMP/desktop" >> "$GITHUB_OUTPUT"
-
-      - name: Attach to the GitHub Release
-        if: env.DRY_RUN != 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "${{ steps.files.outputs.dir }}"/* --clobber
-
-      - name: Upload the installers (dry run)
-        if: env.DRY_RUN == 'true'
-        uses: actions/upload-artifact@v7
+          mkdir ../release-files && mv "${files[@]}" ../release-files/
+          ls -la ../release-files
+      - uses: actions/upload-artifact@v7
         with:
-          name: codeden-desktop-${{ matrix.os }}
-          path: ${{ steps.files.outputs.dir }}
+          name: desktop-${{ matrix.os }}
+          path: apps/desktop/release-files/
+          if-no-files-found: error
+          # Installers are compressed already.
+          compression-level: 0
+          overwrite: true
+          retention-days: 5
 
-  # Publish the release once every desktop build is attached. If a desktop job fails, the
-  # release stays a draft (npm is already published); re-run the failed job, and this job
-  # publishes it once everything has succeeded.
   publish:
-    name: Publish the GitHub Release
-    needs: [release, desktop]
+    name: Publish
+    needs: [checks, package, desktop]
     if: github.event_name != 'workflow_dispatch' || inputs.release != 'dry-run'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.package.outputs.version }}
+      TAG: v${{ needs.package.outputs.version }}
     steps:
-      - name: Publish the release and mark it latest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release.outputs.tag }}
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/files
+          merge-multiple: true
+
+      # The tag is on the commit that was built, plus its version. Main may have moved since the
+      # run started: it then gets the same change on top. Pushes made with the workflow token
+      # don't start other workflows, so this run carries on with the release itself.
+      - name: Commit and tag the version
+        if: env.BUMP != ''
         run: |
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '"draft=\(.isDraft) assets=\(.assets | length)"'
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            echo "$TAG is there already"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          node scripts/release/bump-version.mjs "$BUMP"
+          git add apps/cli/package.json apps/desktop/package.json packages/contracts/src/version.ts CHANGELOG.md
+          git commit -m "chore(release): $VERSION"
+          git tag "$TAG"
+          for attempt in 1 2 3; do
+            if git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"; then exit 0; fi
+            git fetch origin main
+            git checkout --quiet --detach origin/main
+            git cherry-pick "$TAG"
+          done
+          echo "::error::Couldn't push $TAG"; exit 1
+
+      # Authenticates with npm Trusted Publishing (OIDC): the package's npm settings trust
+      # leonvanzyl/codeden + release.yml, so no token secret is needed. Requires npm >= 11.5.1.
+      - name: Publish to npm (trusted publishing)
+        run: |
+          there() { [ "$(npm view "codeden@$VERSION" version 2> /dev/null)" = "$VERSION" ]; }
+          if there; then echo "codeden@$VERSION is on npm already"; exit 0; fi
+          npm install -g npm@latest
+          # The transparency log behind --provenance has had outages of a few seconds.
+          for attempt in 1 2 3; do
+            if npm publish "$RUNNER_TEMP/files/codeden-$VERSION.tgz" --provenance --access public || there; then
+              exit 0
+            fi
+            sleep $((attempt * 15))
+          done
+          echo "::error::Couldn't publish codeden@$VERSION"; exit 1
+
+      # Uploaded as a draft and then made public in one go: desktop apps read the latest
+      # published release, so they never see one without its installers and update files.
+      - name: Publish the GitHub Release
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --title "codeden $VERSION" --generate-notes --verify-tag --draft
+          fi
+          gh release upload "$TAG" "$RUNNER_TEMP"/files/* --clobber
+          gh release edit "$TAG" --draft=false --latest
+          gh release view "$TAG" --json isDraft,assets --jq '"draft=\(.isDraft) assets=\(.assets | length)"'

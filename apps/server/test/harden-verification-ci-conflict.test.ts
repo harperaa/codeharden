@@ -4,6 +4,7 @@ import {
   createVerificationEnv,
   passing,
   SHA_A,
+  SHA_B,
   type VerificationEnv,
 } from "./support/verification-env";
 
@@ -50,20 +51,77 @@ describe("a listed CI check missing on a conflicting pull request", () => {
     expect(ciCheck()).toMatchObject({ state: "fail", cause: "conflict" });
     expect(env.state.messages).toHaveLength(1);
     expect(env.state.messages[0]).toMatchObject({ sessionId: "owner" });
-    expect(env.state.messages[0]?.text).toContain("Merge conflicts with `main`");
+    expect(env.state.messages[0]?.text).toContain("Conflicts with `main`, so CI can't run");
     expect(env.state.messages[0]?.text).toContain("Merge `origin/main` into the branch");
     expect(env.state.inbox).toEqual([]);
   });
 
-  it("tells the PM that asked, without a fix round", async () => {
+  /** A requested run on the current head, until the grace is over and it ended. */
+  async function requested() {
     await env.service.request("p1", 7, "pm-1");
     await reviewed();
     env.minutes(5);
     await env.settle();
     expect(lastRun()?.state).toBe("failed");
+  }
+
+  it("tells the PM that asked and the session that opened it, once per head", async () => {
+    await requested();
     expect(env.state.pm[0]).toMatchObject({ sessionId: "pm-1" });
-    expect(env.state.pm[0]?.text).toContain("Merge conflicts with `main`");
-    expect(env.state.messages).toEqual([]);
+    expect(env.state.pm[0]?.text).toContain("Conflicts with `main`, so CI can't run");
+    expect(env.state.messages.map((m) => m.sessionId)).toEqual(["owner"]);
+    expect(env.state.messages[0]?.text).not.toContain("fix round");
+    expect(env.state.posted.at(-1)?.state).toBe("failure");
+    await requested();
+    expect(env.state.pm).toHaveLength(2);
+    expect(env.state.messages).toHaveLength(1);
+    expect(env.state.inbox).toEqual([]);
+  });
+
+  it("tells the PM when the session can't work but holds the branch, else a person", async () => {
+    env.state.stopped.push("owner");
+    env.service.setMode("p1", true);
+    await reviewed();
+    env.minutes(5);
+    await env.settle();
+    expect(lastRun()?.state).toBe("failed");
+    expect(env.state.pm).toHaveLength(1);
+    expect(env.state.inbox).toEqual([]);
+
+    env.state.noPm = true;
+    env.state.pr = { ...env.state.pr, headSha: SHA_B };
+    env.state.checks.set(SHA_B, { runs: [], statuses: [] });
+    await reviewed();
+    env.minutes(5);
+    await env.settle();
+    expect(lastRun()?.state).toBe("needs_person");
+    expect(env.state.inbox).toHaveLength(1);
+  });
+
+  it("asks a person once when the conflict stands for two hours, until a new head", async () => {
+    await requested();
+    env.minutes(119);
+    await env.settle();
+    expect(env.state.inbox).toEqual([]);
+    env.minutes(1);
+    env.state.busy.add("owner");
+    await env.settle();
+    expect(env.state.inbox).toEqual([]);
+    env.state.busy.delete("owner");
+    await env.settle(2);
+    expect(env.state.inbox).toHaveLength(1);
+    const id = env.state.inbox[0]?.id as string;
+    env.ports.closeInbox(id, "a person dismissed it");
+    await env.settle(2);
+    expect(env.state.inbox).toHaveLength(1);
+  });
+
+  it("asks nobody about a conflict that is gone", async () => {
+    await requested();
+    env.state.mergeable = "mergeable";
+    env.minutes(180);
+    await env.settle(2);
+    expect(env.state.inbox).toEqual([]);
   });
 
   it("finds a conflict that came after the run started", async () => {
@@ -97,6 +155,41 @@ describe("a listed CI check missing on a conflicting pull request", () => {
     env.minutes(5);
     await env.settle();
     expect(lastRun()?.state).toBe("needs_person");
+  });
+});
+
+describe("a person's item about an older head", () => {
+  /** A check that never came on a pull request that merges cleanly: a person is asked. */
+  async function personAsked() {
+    atStart = "mergeable";
+    env.state.mergeable = "mergeable";
+    await env.service.request("p1", 7, "pm-1");
+    await reviewed();
+    env.minutes(5);
+    await env.settle();
+    expect(lastRun()?.state).toBe("needs_person");
+    expect(env.state.closedInbox).toEqual([]);
+  }
+
+  it("resolves when a new head arrives, which stays unverified", async () => {
+    await personAsked();
+    env.state.pr = { ...env.state.pr, headSha: SHA_B };
+    await env.settle(2);
+    expect(env.state.closedInbox).toEqual([
+      { id: "inbox:harden-verify:p1:7", note: "A new head was pushed" },
+    ]);
+    expect(env.state.posted.filter((p) => p.state === "success")).toEqual([]);
+  });
+
+  it("stays while GitHub still has the head it is about, or can't say", async () => {
+    await personAsked();
+    const openPrs = env.ports.github.openPrs;
+    // The synced list says another head than GitHub does.
+    env.ports.github.openPrs = (id) => openPrs(id).map((p) => ({ ...p, headSha: SHA_B }));
+    await env.settle(2);
+    env.state.failRead = true;
+    await env.settle(2);
+    expect(env.state.closedInbox).toEqual([]);
   });
 });
 

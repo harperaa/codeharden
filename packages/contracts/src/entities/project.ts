@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort, Timestamp } from "../common";
 import { ProjectExecution } from "../execution";
-import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits } from "../factory";
+import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits, isFactoryMode } from "../factory";
 
 /**
  * Something re-detecting a project's folder found that CodeDen does not apply on its own (§9).
@@ -109,18 +109,39 @@ export const GitHubRepo = z.object({
 export type GitHubRepo = z.infer<typeof GitHubRepo>;
 
 /**
- * A project. `github` projects get the full issue/PR/evidence flow; `local` projects
- * (no GitHub remote) get sessions, worktrees, checkpoints, diffs and automations only (§9).
+ * A project. `github` projects work through GitHub's issues and pull requests; `local` projects
+ * (no GitHub remote) get sessions, worktrees, checkpoints, diffs and automations, and in a factory
+ * mode their work items and changes are kept in CodeDen (`tracksWork`, §9 Local projects).
  * The kind is detected when the project is added and again later (on server start, after
  * agent turns in local projects, on demand): a folder that gains a GitHub `origin` becomes a
- * `github` project. Losing the remote never downgrades a project on its own.
+ * `github` project. One with local work in it does so once that work moved: until then it stays
+ * `local`, with the repository it moves to as `pendingGithub`. Losing the remote never downgrades
+ * a project on its own.
  */
 export const Project = z.discriminatedUnion("kind", [
   z.object({ ...projectBase, kind: z.literal("github"), github: GitHubRepo }),
-  z.object({ ...projectBase, kind: z.literal("local") }),
+  z.object({
+    ...projectBase,
+    kind: z.literal("local"),
+    /** The GitHub repository found on `origin`, which its local work moves to (`GithubMove`). */
+    pendingGithub: GitHubRepo.optional(),
+  }),
 ]);
 export type Project = z.infer<typeof Project>;
 export type ProjectKind = Project["kind"];
+
+/** Whether the project's work would be kept on this computer: git, and no GitHub repository. */
+export function isLocalGitProject(p: Pick<Project, "kind" | "isGitRepo">): boolean {
+  return p.kind === "local" && p.isGitRepo;
+}
+
+/**
+ * Whether the project has work items and changes: a GitHub project always, a local one while it is
+ * a factory.
+ */
+export function tracksWork(p: Pick<Project, "kind" | "isGitRepo" | "autonomyMode">): boolean {
+  return p.kind === "github" || (isLocalGitProject(p) && isFactoryMode(p.autonomyMode));
+}
 
 type Orderable = Pick<Project, "id" | "name" | "pinned" | "sortOrder">;
 

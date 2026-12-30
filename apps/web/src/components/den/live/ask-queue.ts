@@ -1,7 +1,7 @@
 import type { DenOption } from "../model/engine";
 import { LATER, type LiveNeed } from "./needs";
 
-/** What was put off, or is being handled on its own page, isn't asked again for this long. */
+/** What was put off isn't asked again for this long. */
 const LATER_MS = 30 * 60_000;
 /** How long an agent may wait without the inbox saying what for, before that is told as it is. */
 const UNSURE_MS = 10_000;
@@ -13,6 +13,8 @@ export class AskQueue {
   private settling = new Set<string>();
   /** Put off by the person, and until when. */
   private later = new Map<string, number>();
+  /** The one that was asked for (`want`). */
+  wanted: string | null = null;
   /** Since when something waits that nothing says more about. */
   private unsure = new Map<string, number>();
 
@@ -35,15 +37,24 @@ export class AskQueue {
     return this.waiting.find((n) => n.id === id);
   }
 
+  /** Whether it still waits, or its answer is on its way and may yet fail. */
+  isOpen(id: string): boolean {
+    return this.isSettling(id) || this.find(id) !== undefined;
+  }
+
   /** Whether it was answered here, and the answer is on its way. */
   isSettling(id: string): boolean {
     return this.settling.has(id);
   }
 
-  /** The next thing to ask. With others behind it, it can be put off, so none is held up. */
+  /**
+   * The next thing to ask: what the person wants to see now, then what whoever they talk to asks, and
+   * then the oldest. With others behind it, it can be put off, so none is held up.
+   */
   next(now: number): LiveNeed | undefined {
     const due = this.waiting.filter((n) => !n.loading && (this.later.get(n.id) ?? 0) < now);
-    const [next] = due;
+    const next =
+      due.find((n) => n.id === this.wanted) ?? due.find((n) => n.asker === null) ?? due[0];
     return next && this.offered(next, due.length > 1);
   }
 
@@ -70,5 +81,12 @@ export class AskQueue {
 
   putOff(id: string, now: number): void {
     this.later.set(id, now + LATER_MS);
+    if (this.wanted === id) this.wanted = null;
+  }
+
+  /** The person wants to see this one now. */
+  want(id: string): void {
+    this.later.delete(id);
+    this.wanted = id;
   }
 }

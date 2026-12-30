@@ -19,6 +19,8 @@ const TEXTURE = { width: 2048, height: 1024 };
 const CAP = 0.71;
 const ROW = 1.04;
 const BASELINE = 0.8;
+/** How far a name stays up over a station that has work in it. */
+const FAINT = 0.35;
 
 /** A box on the page, in CSS pixels. */
 export interface PageBox {
@@ -53,8 +55,9 @@ interface Place {
 }
 
 /**
- * Names on the steel: Plan, Build, Review, and main on the door. At rest they are not there; they
- * come up while a person reaches or points, and for a moment where work arrives. Each hangs in a
+ * Names on the steel: Plan, Build, Review, and main on the door. Where nothing stands they are not
+ * there at rest, and where work is they are faint; they come up while a person reaches or points,
+ * and for a moment where work arrives. Each hangs in a
  * gap that is clear from where you stand, and is gone while something passes in front of it, so a
  * word is always whole or absent.
  */
@@ -189,9 +192,12 @@ export class Signs {
   /** Decides which words show. `now`: without a fade. */
   check(now = false): void {
     const front = this.inFront();
+    const busy = new Set<Zone>();
+    for (const { zone, hidden } of this.parts.stage.pieces.values()) if (!hidden) busy.add(zone);
     for (const word of this.words) {
       const called = this.reached || this.pointed || this.arrivals.has(word.station);
-      const wanted = called && !this.isCovered(word, front) ? 1 : 0;
+      const ink = called ? 1 : busy.has(word.station) ? FAINT : 0;
+      const wanted = ink && !this.isCovered(word, front) ? ink : 0;
       if (now) {
         this.hall.timeline.stop(word.run);
         word.wanted = wanted;
@@ -241,7 +247,7 @@ export class Signs {
     for (const { hidden, x, y, z } of stage.pieces.values())
       if (!hidden && z > HALL.door)
         add([x - 3.3, 0.2, z + 1.4], [x + 3.3, PIECE.base + PIECE.height + y, z - 1.4]);
-    for (const { track, y } of stage.tools) {
+    for (const { track, y } of stage.forge.tools) {
       if (y > TOOLS_UP - 0.6) continue;
       const z = HALL.build + 1.5;
       add([track - 2.2, 11 + y, z], [track + 2.2, 21.6 + y, z]);

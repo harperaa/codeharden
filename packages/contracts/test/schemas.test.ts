@@ -29,6 +29,8 @@ import {
   SOURCE_VERSION,
   sortProjects,
   Turn,
+  UiClientMessage,
+  UiServerMessage,
 } from "../src";
 import {
   sampleAgentEvents,
@@ -563,6 +565,21 @@ describe("ui websocket", () => {
       events: [{ seq: 1, sessionId: null, type: "future.event", payload: { x: 1 }, ts }],
     });
     roundTrip(ServerToClientMessage, { type: "resync", reason: "gap", seq: 10 });
+  });
+
+  it("round-trips following what agents do", () => {
+    roundTrip(UiClientMessage, { type: "watch_activity", sessionIds: ["s1", "s2"] });
+    const item = { id: "i1", kind: "tool_call", status: "in_progress", toolName: "Bash" };
+    roundTrip(UiServerMessage, {
+      type: "activity",
+      acts: [
+        {
+          sessionId: "s1",
+          item: { ...item, toolKind: "command", command: "pnpm test" },
+          past: true,
+        },
+      ],
+    });
   });
 
   it("round-trips a snapshot", () => {

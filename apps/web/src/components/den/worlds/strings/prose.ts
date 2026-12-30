@@ -1,8 +1,10 @@
+import { DOCUMENT } from "../../model/documents";
 import type { DenMessage } from "../../model/engine";
 import { linkedNodes } from "../../model/links";
+import { DocumentBlocks } from "../../talk/document-block";
 
 /**
- * The orchestrator's words as they arrive. Its text is Markdown written by a model, and nobody
+ * The words said to you as they arrive. Their text is Markdown written by a model, and nobody
  * knows its end while it streams: this shows paragraphs, lists, bold and code as soon as they are
  * recognised, and hands back which words are new so that only those fade in.
  */
@@ -15,7 +17,7 @@ interface Word {
   end: number;
 }
 interface Block {
-  kind: "text" | "item" | "code";
+  kind: "text" | "item" | "code" | "document";
   words: Word[];
 }
 
@@ -78,6 +80,11 @@ function blocksOf(text: string): Block[] {
     next = end + 1;
     // The words of what is left of the line behind a mark at its beginning.
     const rest = (content = "", all?: Style) => wordsOf(content, end - content.length, all);
+    if (line === DOCUMENT) {
+      blocks.push({ kind: "document", words: [] });
+      open = null;
+      continue;
+    }
     if (line.trimStart().startsWith("```")) {
       fenced = !fenced;
       open = null;
@@ -102,7 +109,7 @@ function blocksOf(text: string): Block[] {
       blocks.push(open);
     }
   }
-  return blocks.filter((block) => block.words.length);
+  return blocks.filter((block) => block.words.length || block.kind === "document");
 }
 
 /** Every line as it is written: nothing in it is a mark. */
@@ -128,10 +135,18 @@ interface Drawn extends Word {
 
 export class Prose {
   private shown: { kind: Block["kind"]; element: HTMLElement; words: Drawn[] }[] = [];
+  private readonly documents: DocumentBlocks;
   constructor(
     private readonly host: HTMLElement,
     private readonly openLink: (href: string) => void,
-  ) {}
+    onDocument: ConstructorParameters<typeof DocumentBlocks>[0],
+  ) {
+    this.documents = new DocumentBlocks(onDocument);
+  }
+
+  destroy(): void {
+    this.documents.destroy();
+  }
 
   /** Shows the message so far. Returns the elements of the words that are new. */
   update(message: DenMessage): HTMLElement[] {
@@ -139,6 +154,8 @@ export class Prose {
     // Only a reply is written in Markdown; a question is shown as it is, every underscore of it.
     const { text, markdown } = message;
     const blocks = markdown === undefined ? linesOf(text) : blocksOf(text);
+    this.documents.show(message.documents);
+    let documents = 0;
     blocks.forEach((block, i) => {
       let shown = this.shown[i];
       if (shown && shown.kind !== block.kind) {
@@ -146,10 +163,17 @@ export class Prose {
         shown = undefined;
       }
       if (!shown) {
-        shown = { kind: block.kind, element: document.createElement("div"), words: [] };
-        shown.element.className = block.kind;
-        this.host.append(shown.element);
+        const isDocument = block.kind === "document";
+        const element = isDocument ? this.documents.at(documents) : document.createElement("div");
+        shown = { kind: block.kind, element, words: [] };
+        element.classList.add(block.kind);
+        this.host.append(element);
         this.shown.push(shown);
+        if (isDocument) added.push(element);
+      }
+      if (block.kind === "document") {
+        documents++;
+        return;
       }
       added.push(...this.write(shown, block.words, message));
     });

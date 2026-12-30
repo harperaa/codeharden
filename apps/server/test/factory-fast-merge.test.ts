@@ -323,7 +323,7 @@ describe("the fast merge policy", () => {
     env.gh.settleReads = 5;
     await tick();
     expect(merged()).toEqual([a.pr.ref.number, b.pr.ref.number, c.pr.ref.number]);
-    expect(item(d.id).note).toBe("Every check passed; waiting for GitHub to work out the merge");
+    expect(item(d.id).note).toBe("Every check passed; waiting for the merge to be worked out");
     await tick();
     expect(merged()).toContain(d.pr.ref.number);
     expect(updated()).toEqual([]);

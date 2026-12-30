@@ -29,6 +29,8 @@ export const ProjectRefreshOutcome = z.enum([
   "git_detected",
   "git_missing",
   "github_connected",
+  /** A GitHub `origin` was found, and the project's local work moves there first (`GithubMove`). */
+  "github_pending",
   "github_changed",
   "github_remote_missing",
   "folder_missing",

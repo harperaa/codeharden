@@ -5,7 +5,7 @@ import type { Run } from "./timeline";
 
 const FULL = 46;
 
-/** The orchestrator's words light the nearest steel while they are being said. */
+/** The words said to you light the nearest steel while they are being said. */
 export class Voice {
   private lamp: Lamp | null = null;
   private wanted = 0;

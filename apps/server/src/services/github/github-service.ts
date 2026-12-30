@@ -10,6 +10,7 @@ import {
   type GithubPrDetails,
   type GithubPrDiff,
   type GithubPrsResponse,
+  isLocalWorkUrl,
   type MergePrRequest,
   type MergePrResponse,
   PrMergeState,
@@ -18,6 +19,7 @@ import {
   type RawEventEnvelope,
   type Session,
   type SessionGithubResponse,
+  type SetIssueStateRequest,
   type TriageIssueRequest,
   type TriageIssueResult,
 } from "@codeden/contracts";
@@ -28,6 +30,8 @@ import { badRequest, conflict, errorMessage, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
+import type { CommentBy } from "../local-work/items";
+import type { LocalWork } from "../local-work/service";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerDeps } from "../runner-port";
 import type { SecretStore } from "../secrets";
@@ -61,6 +65,8 @@ export interface GithubServiceDeps extends RunnerDeps {
   inbox: InboxService;
   exec: Exec;
   secrets: SecretStore;
+  /** Answers for projects whose work is kept on this computer (§9, Local projects). */
+  local: LocalWork;
   /** CodeDen's data directory: its credential files are never attached as evidence (§15). */
   home?: string;
   /** Brokers push credentials for runners that don't share this disk (§9.2). */
@@ -75,10 +81,12 @@ export interface GithubServiceDeps extends RunnerDeps {
 }
 
 /**
- * GitHub for CodeDen (§9): connection state, issue and PR sync, and the operations agents, PMs
- * and the UI share. Every method that needs GitHub takes a project id and fails with
- * `409 not_a_github_project` for local-only projects and `409 github_not_connected` without a
- * token; list reads never fail for those reasons (they return the projection and the state).
+ * Issues and pull requests for CodeDen (§9): connection state, GitHub sync, and the operations
+ * agents, PMs and the UI share. A project whose work is kept on this computer gets the same
+ * answers from `LocalWork`. Every method that needs one or the other takes a project id and fails
+ * with `409 not_a_github_project` for a folder that isn't a git repository, and with
+ * `409 github_not_connected` for a GitHub project without a token; list reads never fail for those
+ * reasons (they return the projection and the state).
  */
 export class GithubService {
   readonly auth: GithubAuth;
@@ -207,7 +215,7 @@ export class GithubService {
     projectId: string,
     opts: { state?: IssueStateFilter; labels?: string[]; limit?: number } = {},
   ): Promise<GithubIssue[]> {
-    this.githubRepo(projectId);
+    this.assertTracked(projectId);
     const all = this.data.issues(
       projectId,
       opts.state ?? "open",
@@ -218,38 +226,54 @@ export class GithubService {
   }
 
   /** One issue, fresh from GitHub, with its latest comments. */
-  getIssue(projectId: string, number: number): Promise<GithubIssueDetails> {
+  async getIssue(projectId: string, number: number): Promise<GithubIssueDetails> {
+    if (this.local(projectId)) return this.deps.local.items.details(projectId, number);
     return issues.getIssueDetails(this.issueDeps(), projectId, this.githubRepo(projectId), number);
   }
 
-  triageIssue(
+  async triageIssue(
     projectId: string,
     number: number,
     req: TriageIssueRequest,
   ): Promise<TriageIssueResult> {
+    if (this.local(projectId)) return this.deps.local.items.triage(projectId, number, req);
     return issues.triageIssue(this.issueDeps(), projectId, this.githubRepo(projectId), number, req);
   }
 
-  createIssue(projectId: string, req: CreateGithubIssueRequest): Promise<GithubIssue> {
+  async createIssue(projectId: string, req: CreateGithubIssueRequest): Promise<GithubIssue> {
+    if (this.local(projectId)) return this.deps.local.items.create(projectId, req);
     return issues.createIssue(this.issueDeps(), projectId, this.githubRepo(projectId), req);
   }
 
-  commentOnIssue(
+  async commentOnIssue(
     projectId: string,
     number: number,
     body: string,
+    by: CommentBy = "codeden",
   ): Promise<{ id: number; url: string }> {
+    if (this.local(projectId)) return this.deps.local.items.comment(projectId, number, body, by);
     return issues.commentOnIssue(this.issueDeps(), this.githubRepo(projectId), number, body);
   }
 
-  labelIssue(projectId: string, number: number, req: GithubLabelRequest): Promise<GithubIssue> {
+  async labelIssue(
+    projectId: string,
+    number: number,
+    req: GithubLabelRequest,
+  ): Promise<GithubIssue> {
+    if (this.local(projectId)) return this.deps.local.items.label(projectId, number, req);
     return issues.labelIssue(this.issueDeps(), projectId, this.githubRepo(projectId), number, req);
+  }
+
+  /** Close or reopen a work item kept here; on GitHub that is done on GitHub. */
+  setIssueState(projectId: string, number: number, req: SetIssueStateRequest): GithubIssue {
+    if (this.local(projectId)) return this.deps.local.items.setState(projectId, number, req);
+    throw conflict("Close or reopen this issue on GitHub", "on_github");
   }
 
   // ------------------------------------------------------------ pull requests
 
   listPrs(projectId: string, state: IssueStateFilter = "open", limit = 100): GithubPr[] {
-    this.githubRepo(projectId);
+    this.assertTracked(projectId);
     return this.data.prs(projectId, state, limit);
   }
 
@@ -259,6 +283,11 @@ export class GithubService {
     number: number,
     opts: { cached?: boolean } = {},
   ): Promise<GithubPr> {
+    const local = this.local(projectId);
+    if (local) {
+      const { changes } = this.deps.local;
+      return (await changes.look(local, changes.get(projectId, number), { check: true })).pr;
+    }
     const repo = this.githubRepo(projectId);
     const cached = this.data.pr(projectId, number);
     if (opts.cached && cached) return cached;
@@ -268,6 +297,8 @@ export class GithubService {
   /** `/api/prs/:id`: status plus body, size and every changed file (without patches). */
   async getPrDetails(prId: string, opts: { factory?: boolean } = {}): Promise<GithubPrDetails> {
     const { projectId, number } = this.parsePrId(prId);
+    const local = this.local(projectId);
+    if (local) return this.deps.local.changes.details(local, number);
     if (opts.factory) {
       // One fresh snapshot for the final decision, including the head,
       // checks and merge state. No second lookup against a different head.
@@ -318,6 +349,8 @@ export class GithubService {
   /** `/api/prs/:id/diff`: every changed file with its patch, at the PR's current head. */
   async getPrDiff(prId: string): Promise<GithubPrDiff> {
     const { projectId, number } = this.parsePrId(prId);
+    const local = this.local(projectId);
+    if (local) return this.deps.local.changes.diff(local, number);
     const repo = this.githubRepo(projectId);
     const info = await readPrInfo(this.client, repo, number);
     const files = await this.prFiles.get(repo, number, info);
@@ -327,6 +360,12 @@ export class GithubService {
   /** Merge a PR (squash by default); the merge follow-up runs from the `pr.merged` event. */
   async mergePr(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
     const { projectId, number } = this.parsePrId(prId);
+    const local = this.local(projectId);
+    if (local) {
+      const { sha = null, commitTitle: title } = req;
+      const merged = await this.deps.local.merges.merge(local, number, { sha, title, by: "user" });
+      return { merged: true, sha: merged.sha };
+    }
     const repo = this.githubRepo(projectId);
     const res = await this.client.run((octokit) =>
       octokit.rest.pulls.merge({
@@ -345,6 +384,22 @@ export class GithubService {
     return { merged: res.data.merged, sha: res.data.sha ?? null };
   }
 
+  /** Close a pull request of a project whose work is kept here, without merging it. */
+  closePr(prId: string): GithubPr {
+    const { projectId, number } = this.parsePrId(prId);
+    const local = this.local(projectId);
+    if (!local) throw conflict("Close this pull request on GitHub", "on_github");
+    return this.deps.local.changes.close(local, number);
+  }
+
+  /** Undo a merged change of a project whose work is kept here, with a commit of its own. */
+  async undoPr(prId: string): Promise<{ sha: string }> {
+    const { projectId, number } = this.parsePrId(prId);
+    const local = this.local(projectId);
+    if (!local) throw conflict("Revert this pull request on GitHub", "on_github");
+    return this.deps.local.merges.undo(local, number);
+  }
+
   // ------------------------------------------------------------ agent tools
 
   /** `create_pull_request`: push the session's branch and open or update its PR. */
@@ -359,6 +414,8 @@ export class GithubService {
         "read_only",
       );
     }
+    const local = this.local(session.projectId);
+    if (local) return this.deps.local.changes.submit(local, session, input);
     const repo = this.githubRepo(session.projectId);
     const result = await createPullRequest(this.prDeps(), session, repo, input);
     if (session.projectId) this.sync.soon(session.projectId);
@@ -366,8 +423,13 @@ export class GithubService {
   }
 
   /** `attach_evidence`: files to the evidence branch plus a comment on the PR or issue. */
-  attachEvidence(sessionId: string, input: AttachEvidenceInput): Promise<AttachEvidenceResult> {
+  async attachEvidence(
+    sessionId: string,
+    input: AttachEvidenceInput,
+  ): Promise<AttachEvidenceResult> {
     const session = this.deps.repo.get(sessionId);
+    const local = this.local(session.projectId);
+    if (local) return this.deps.local.attachEvidence(local, session, input);
     return attachEvidence(
       this.client,
       this.deps.artifacts,
@@ -406,7 +468,10 @@ export class GithubService {
     limit: number,
   ): Promise<GithubIssuesResponse> {
     const project = this.deps.projects.get(projectId);
-    if (project.kind !== "github") return { connection: localConnection(), sync: null, issues: [] };
+    if (project.kind !== "github") {
+      const kept = this.data.issues(projectId, state, limit).filter((i) => isLocalWorkUrl(i.url));
+      return { connection: localConnection(), sync: null, issues: kept };
+    }
     return {
       connection: await this.connection(),
       sync: this.sync.status(projectId),
@@ -420,7 +485,10 @@ export class GithubService {
     limit: number,
   ): Promise<GithubPrsResponse> {
     const project = this.deps.projects.get(projectId);
-    if (project.kind !== "github") return { connection: localConnection(), sync: null, prs: [] };
+    if (project.kind !== "github") {
+      const kept = this.data.prs(projectId, state, limit).filter((p) => isLocalWorkUrl(p.url));
+      return { connection: localConnection(), sync: null, prs: kept };
+    }
     return {
       connection: await this.connection(),
       sync: this.sync.status(projectId),
@@ -435,6 +503,16 @@ export class GithubService {
   }
 
   // ------------------------------------------------------------ helpers
+
+  /** The project, when its work is kept on this computer; null for one on GitHub. */
+  private local(projectId: string | null): Project | null {
+    return this.deps.local.projectOf(projectId);
+  }
+
+  /** 409 for a project with neither a GitHub repository nor git. */
+  private assertTracked(projectId: string): void {
+    if (!this.local(projectId)) this.githubRepo(projectId);
+  }
 
   /** The GitHub coordinates of a project, or a 409 for local-only projects. */
   githubRepo(projectId: string | null): GitHubRepo {

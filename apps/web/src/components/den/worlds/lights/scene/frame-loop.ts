@@ -1,6 +1,6 @@
 import { pageHidden } from "@/lib/page-hidden";
-import { type Pace, SLOW_MS } from "../../../model/pace";
-import { HALF_RATE_FROM, LOWEST_QUALITY } from "../gl/quality";
+import type { Pace } from "../../../model/pace";
+import { Fineness, HALF_RATE_FROM, LOWEST_QUALITY } from "../gl/quality";
 import type { Renderer } from "../gl/renderer";
 import type { Timeline } from "./timeline";
 
@@ -12,7 +12,7 @@ const REST_SECONDS = 0.08;
 /**
  * Draws only while something changes: every frame for things that travel, thirty a second for
  * light, and none at all when nothing is left to move. A graphics card that can't keep up gets a
- * smaller picture within a second or two.
+ * coarser picture within a second or two, and one with room to spare a finer one.
  */
 export class FrameLoop {
   private frame = 0;
@@ -21,7 +21,7 @@ export class FrameLoop {
   private resting = false;
   private last = 0;
   private drawn = 0;
-  private late = 0;
+  private readonly fineness = new Fineness();
   private stopped = false;
 
   constructor(
@@ -29,7 +29,7 @@ export class FrameLoop {
     private readonly renderer: Renderer,
     private readonly pace: Pace,
     private readonly draw: () => void,
-    private readonly lowerQuality: () => void,
+    private readonly setQuality: (quality: number) => void,
     private readonly fail: (reason: unknown) => void,
   ) {}
 
@@ -80,7 +80,7 @@ export class FrameLoop {
       this.fail(reason);
       return;
     }
-    this.keepUp(gap, smooth);
+    this.keepUp();
     if (this.frame || this.timer !== null || !timeline.busy) return;
     const rest = timeline.idleFor;
     this.resting = rest > REST_SECONDS;
@@ -92,19 +92,15 @@ export class FrameLoop {
     }
   };
 
-  private keepUp(gap: number, smooth: boolean): void {
-    const { quality } = this.renderer;
+  private keepUp(): void {
+    const { renderer, fineness } = this;
+    const { quality, cost } = renderer;
     const took = this.pace.drawn(quality === LOWEST_QUALITY);
-    const slow = quality >= HALF_RATE_FROM ? 44 : smooth ? 25 : 48;
-    // After a rest the gap says nothing, but the time this picture itself took does.
-    if (gap > 400 ? took <= SLOW_MS : gap <= slow) {
-      this.late = Math.max(0, this.late - 0.3);
-      return;
-    }
-    this.late += gap > 70 ? 3 : 1;
-    if (this.late <= 12 || quality === LOWEST_QUALITY) return;
-    this.late = 0;
-    this.lowerQuality();
+    let next = quality;
+    if (!cost.isKnown) next = fineness.took(took, quality);
+    for (const ms of cost.read())
+      if (next === quality) next = fineness.cost(ms, quality, (q) => renderer.pixelsAt(q));
+    if (next !== quality) this.setQuality(next);
   }
 
   pause(): void {

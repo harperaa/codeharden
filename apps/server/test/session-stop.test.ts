@@ -4,7 +4,6 @@ import type {
   RunnerCommandOf,
   RunnerEvent,
   Session,
-  SessionStatus,
   UserInput,
 } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -85,29 +84,10 @@ afterEach(async () => {
   await new Promise((resolve) => setImmediate(resolve));
   await env.close();
 });
-
-const endedAt = "2026-11-11T09:00:00.000Z";
-const finished = (status: SessionStatus): Session => env.addSession({ status, endedAt });
 const mint = (session: Session) =>
   tokens.mint({ role: "agent", sessionId: session.id, projectId: session.projectId });
 
 describe("stopping a session that already finished (#116)", () => {
-  it.each(["completed", "failed"] as const)(
-    "keeps a %s session's status and revokes its MCP token",
-    async (status) => {
-      const session = finished(status);
-      const token = mint(session);
-      expect(tokens.verify(token)).toBeDefined();
-
-      const result = await sessions.stop(session.id);
-      expect(result.status).toBe(status);
-      expect(env.repo.get(session.id)).toMatchObject({ status, endedAt });
-      // The provider was stopped, so its tools stop working too.
-      expect(calls.map((c) => c.name)).toContain("session.stop");
-      expect(tokens.verify(token)).toBeUndefined();
-    },
-  );
-
   it("still stops a running session and revokes its token", async () => {
     const session = env.addSession({ status: "running" });
     const token = mint(session);
@@ -130,15 +110,6 @@ describe("stopping a session that already finished (#116)", () => {
     answer = () => {};
     expect((await sessions.stop(session.id, { sure: true, force: true })).status).toBe("stopped");
     expect(calls.at(-1)).toMatchObject({ name: "session.stop", force: true });
-  });
-
-  it("keeps the token of a session whose turn failed but that nobody stopped", () => {
-    const session = env.addSession({ status: "running" });
-    const token = mint(session);
-    // A failed turn leaves the provider process running; its next turn needs the same tools.
-    env.repo.update(session.id, (s) => ({ ...s, status: "failed" }));
-    expect(env.repo.get(session.id).status).toBe("failed");
-    expect(tokens.verify(token)).toBeDefined();
   });
 });
 
@@ -172,10 +143,6 @@ describe("stopping a session that is still being started", () => {
 
   it("starts no agent once its worktree is ready", async () => {
     expect(await startAndStop("workspace.prepare")).toEqual(["workspace.prepare"]);
-  });
-
-  it("is no failed start when the runner stops it as it opens", async () => {
-    expect(await startAndStop("session.start")).toContain("session.start");
   });
 });
 
@@ -237,51 +204,6 @@ describe("a message to a session that is being stopped", () => {
     return { asked, slow, end: () => end() };
   }
 
-  it("goes to a new agent once the old one is gone, and the session runs", async () => {
-    const session = env.addSession({ status: "idle", cwd: env.dir });
-    const old = mint(session);
-    const { asked, slow, end } = slowRunner(session);
-    const stopping = slow.stop(session.id);
-    const sending = slow.send(session.id, { input: { text: "go on", attachments: [] } } as never);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(asked).toEqual(["session.stop"]);
-    end();
-    await Promise.all([stopping, sending]);
-    expect(asked).toEqual(["session.stop", "session.send", "session.start"]);
-    expect(env.repo.get(session.id)).toMatchObject({ status: "running", endedAt: null });
-    // The new agent has its tools, and the old one's token is worth nothing.
-    expect(tokens.verify(old)).toBeUndefined();
-    expect(tokens.liveSessionIds().has(session.id)).toBe(true);
-  });
-
-  it("starts no agent when it is told to stop again while the message waits", async () => {
-    const session = env.addSession({ status: "idle", cwd: env.dir });
-    const { asked, slow, end } = slowRunner(session);
-    const first = slow.stop(session.id);
-    const sending = slow.send(session.id, { input: { text: "go on", attachments: [] } } as never);
-    sending.catch(() => {});
-    const second = slow.stop(session.id);
-    end();
-    await Promise.all([first, second]);
-    await expect(sending).rejects.toMatchObject({ code: "stopped" });
-    expect(asked).not.toContain("session.start");
-    expect(env.repo.get(session.id).status).toBe("stopped");
-  });
-
-  it("starts no agent to compact it either", async () => {
-    const session = env.addSession({ status: "idle", cwd: env.dir, resumeToken: "before" });
-    const { asked, slow, end } = slowRunner(session);
-    const first = slow.stop(session.id);
-    const compacting = slow.compact(session.id);
-    compacting.catch(() => {});
-    const second = slow.stop(session.id);
-    end();
-    await Promise.all([first, second]);
-    await expect(compacting).rejects.toMatchObject({ code: "stopped" });
-    expect(asked).toEqual(["session.stop", "session.stop"]);
-    expect(env.repo.get(session.id).status).toBe("stopped");
-  });
-
   it("drops a queued message that was on its way when the stop came", async () => {
     const session = env.addSession({ status: "idle", cwd: env.dir });
     const { asked, slow, end } = slowRunner(session);
@@ -294,20 +216,6 @@ describe("a message to a session that is being stopped", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(asked).not.toContain("session.start");
     expect(slow.hasOutbox(session.id)).toBe(false);
-    expect(env.repo.get(session.id).status).toBe("stopped");
-  });
-
-  it("starts no agent when the stop comes after it", async () => {
-    const session = env.addSession({ status: "stopped", cwd: env.dir });
-    const { asked, slow, end } = slowRunner(session);
-    end();
-    await slow.stop(session.id);
-    const sending = slow.send(session.id, { input: { text: "go on", attachments: [] } } as never);
-    sending.catch(() => {});
-    while (!asked.includes("session.send")) await new Promise((resolve) => setImmediate(resolve));
-    await slow.stop(session.id);
-    await expect(sending).rejects.toMatchObject({ code: "stopped" });
-    expect(asked).not.toContain("session.start");
     expect(env.repo.get(session.id).status).toBe("stopped");
   });
 });

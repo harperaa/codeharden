@@ -9,7 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ApiRequestError, ClientProvider, createClient } from "@/lib/api";
 import { installClipboardFallback } from "@/lib/clipboard";
 import { notifyCopyFailed } from "@/lib/copy";
-import { platform } from "@/lib/platform";
+import { onOpenLocalWork, platform } from "@/lib/platform";
 import { startRealtime } from "@/lib/realtime";
 import { router } from "@/router";
 import { applyTheme, useThemeStore } from "@/stores/theme";
@@ -37,6 +37,13 @@ startRealtime(client, queryClient);
 installClipboardFallback(notifyCopyFailed);
 // `codeden://` links opened while the desktop app runs (§17).
 platform.onNavigate((path) => router.history.push(path));
+onOpenLocalWork(({ projectId, number }) => {
+  void router.navigate({
+    to: "/projects/$projectId",
+    params: { projectId },
+    search: { tab: "github", work: number },
+  });
+});
 
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>

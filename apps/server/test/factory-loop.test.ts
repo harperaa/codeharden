@@ -76,7 +76,7 @@ function review(it: FactoryItem, verdict: ReviewVerdictInit = APPROVE) {
 }
 
 describe("factory modes and vision", () => {
-  it("needs a vision, limits with a budget and a GitHub project for the software factory", async () => {
+  it("needs a vision, limits with a budget and git for the software factory", async () => {
     env = createFactoryEnv();
     const fail = (fn: () => unknown) => {
       try {
@@ -115,7 +115,7 @@ describe("factory modes and vision", () => {
       visionExists: true,
     });
     env.gh.githubProjects.clear();
-    expect(fail(() => enable("software_factory"))).toBe("not_a_github_project");
+    expect(fail(() => enable("software_factory"))).toBe("not_a_repo");
     expect((await env.factory.setMode(env.project.id, { mode: "assisted" })).experimental).toBe(
       false,
     );
@@ -298,7 +298,7 @@ describe("factory loop state machine (§10.1)", () => {
     const pr = env.gh.prs.get(verifying.pr?.number ?? 0);
     if (pr) pr.ref = { ...pr.ref, state: "merged" };
     await tick();
-    expect(item(it1.id)).toMatchObject({ stage: "merged", note: "Merged on GitHub" });
+    expect(item(it1.id)).toMatchObject({ stage: "merged", note: "Merged by a person" });
   });
 
   it("stops the loop and every factory session with the project and global kill switches", async () => {
