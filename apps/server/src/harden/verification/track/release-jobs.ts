@@ -30,6 +30,7 @@ export const RELEASE_WORKFLOW_JOBS: ReadonlyArray<{ name: string; publishes?: st
   { name: "Build (ubuntu-latest)" },
   { name: "Sign and notarize the macOS app" },
   { name: "Pack the macOS installers" },
+  { name: "Check the lists of installers" },
   { name: "Publish on npm", publishes: "npm_publish" },
   { name: "Attach the installers and publish the release", publishes: "github_release" },
   { name: "Verify what was published" },
@@ -111,6 +112,12 @@ export const RELEASE_WORKFLOW_STEPS: readonly ReleaseWorkflowStep[] = [
     group: "installers",
     job: "Build (ubuntu-latest)",
     inner: "Check the Linux app starts and quits",
+  },
+  {
+    id: "installers_lists",
+    label: "Lists of installers",
+    group: "installers",
+    job: "Check the lists of installers",
   },
   {
     id: "npx_start",

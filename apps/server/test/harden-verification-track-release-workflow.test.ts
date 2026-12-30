@@ -92,6 +92,7 @@ describe("a release made by the release workflow", () => {
       installers_linux_build: "passed",
       installers_linux_launch: "passed",
       installers_linux_signing: "not_recorded",
+      installers_lists: "passed",
       npm_publish: "passed",
       npm_latest: "passed",
       github_release: "passed",

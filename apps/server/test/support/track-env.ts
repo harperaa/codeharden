@@ -155,6 +155,7 @@ export function releaseJobs(): TrackJob[] {
         inner("Check the macOS signatures", "success"),
       ],
     }),
+    job("Check the lists of installers", "success"),
     job("Publish on npm", "success"),
     job("Attach the installers and publish the release", "success"),
     job("Verify what was published", "success", { steps: [inner("npx starts it", "success")] }),

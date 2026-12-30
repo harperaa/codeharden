@@ -118,6 +118,7 @@ The workflow "Release CodeHarden" publishes a release in one run. Every one of i
 | Build (macos-latest) | macOS installers: build |
 | Sign and notarize the macOS app | macOS installers: signing |
 | Pack the macOS installers | macOS installers: pack, signature and launch check |
+| Check the lists of installers | Lists of installers |
 | Publish on npm | npm publish |
 | Attach the installers and publish the release | GitHub release with its files |
 | Verify what was published | Starts with npx, check of what was published |
