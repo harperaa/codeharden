@@ -210,6 +210,24 @@ const REMOVED = [
       /\bSwitch on Verification mode in a factory project's PM strip\b/i,
     ],
   },
+  {
+    id: "verification-unavailable-asks-a-person",
+    what: "a verification run without CI or without a reviewer going to a person",
+    replacedBy:
+      'the run ends `not_verified`, and the PM hears first where a person switched the mode on (`wasUnavailable` in `apps/server/src/harden/verification/outcome.ts`; docs/codeharden-verification-mode.md, "Not verified: nothing could judge it")',
+    phrases: [
+      /\bgoes to a person \(`ci_not_started`\)/i,
+      /\bA person is also needed when no provider could take the review\b/i,
+      /\bno test result at all and goes to a person\b/i,
+    ],
+  },
+  {
+    id: "verification-status-blocks-dashboard-merge",
+    what: "verification's own commit status keeping the Dashboard from offering Merge",
+    replacedBy:
+      'the merge rule leaves that status out (`hardenWithoutVerification`) and asks whether CI passed (`apps/server/src/harden/ci-answers.ts`; docs/codeharden-dashboard.md, "Actions and their guards")',
+    phrases: [/\bthe status adds a blocker there\b/i],
+  },
 ];
 
 /**
