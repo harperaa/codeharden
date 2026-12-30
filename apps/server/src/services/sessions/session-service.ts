@@ -59,7 +59,12 @@ import { type InputDecorator, mayHaveStarted } from "./input-decorator";
 import type { LaunchFork, SessionLauncher } from "./launcher";
 import type { Outbox } from "./outbox";
 import { isTransientRunnerError, isTurnRunningError, OutboxHolds } from "./outbox-holds";
-import { planModeUnsupported, readOnlyUnsupported } from "./permissions";
+import {
+  allowedLevel,
+  planModeUnsupported,
+  readOnlyUnsupported,
+  unrestrictedRefused,
+} from "./permissions";
 import { AUTO_ORDER, autoOrder } from "./provider-order";
 import type { Answerer, QuestionBroker } from "./questions";
 import { applyPendingConfig, updateSession } from "./reconfigure";
@@ -171,11 +176,17 @@ export class SessionService {
         );
       }
     }
-    if (req.autonomy === "read_only" || req.planMode !== undefined) {
+    if (
+      req.autonomy === "read_only" ||
+      req.autonomy === "unrestricted" ||
+      req.planMode !== undefined
+    ) {
       const session = this.deps.repo.get(id);
       if (req.autonomy === "read_only") {
         this.assertReadOnlySupported(session.role, session.provider, req.autonomy, id);
       }
+      const refused = req.autonomy === "unrestricted" && unrestrictedRefused(session);
+      if (refused) throw badRequest(refused, "unrestricted_refused");
       if (req.planMode !== undefined) {
         this.assertPlanModeSupported(session.role, session.provider, id);
       }
@@ -995,7 +1006,10 @@ export class SessionService {
     const defaults = req.providerDefaults
       ? { model: null, effort: null }
       : roleModelDefaults(preset, provider, this.provider(provider));
-    const autonomy = req.autonomy ?? project?.autonomy ?? settings.autonomy.default;
+    const autonomy = allowedLevel(
+      req.autonomy ?? project?.autonomy ?? settings.autonomy.default,
+      req,
+    );
     // A `docker` project's sessions run in containers, which no provider credentials reach yet.
     this.deps.sandboxes?.assertStartable(req.role, project, this.provider(provider));
     const boxIdentity = this.deps.sandboxes?.identityFor?.(req, project, this.provider(provider));

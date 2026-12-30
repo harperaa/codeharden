@@ -588,9 +588,10 @@ const CALL_SITES = [
   ["packages/providers/src/harden/comment-literals.ts", "an inline script's string that opens a code comment is text, not a path", "hardenIsCommentText"],
   ["packages/providers/src/policy/inline-code.ts", "an inline script's comment text is left out of the paths it reads", holds('import { hardenIsCommentText } from "../harden/comment-literals";'), holds("if (path && !NOT_A_FILE.test(path) && !hardenIsCommentText(path)) out.push(path);")],
   ["packages/providers/src/harden/name-parts.ts", "a part of a write target that gives one file name (a quoted `$(basename …)`, or a variable cut after its last slash with `##*/`) is read as a plain name", "hardenWithoutNameParts"],
-  ["packages/providers/src/policy/variables.ts", "a write target is only unknown when something other than a one-name part holds a variable or substitution", holds('import { hardenWithoutNameParts } from "../harden/name-parts";'), holds("const known = hardenWithoutNameParts(target, ctx);"), holds("if ((!holdsVariable(known) && !holdsSubstitution(known)) || !cmd.vars) return false;")],
+  ["packages/providers/src/policy/variables.ts", "a write target is only unknown when something other than a one-name part holds a variable or substitution", holds('import { hardenWithoutNameParts } from "../harden/name-parts";'), holds("const known = hardenWithoutNameParts(target, ctx).slice(here);"), holds("(here === 0 && namesCurrentFolder(target)) || holdsVariable(known) || holdsSubstitution(known);")],
+  ["packages/providers/src/policy/variables.ts", "a command line that names where the shell is gets upstream's reading (kept as written) beside the fork's (written as `.`), so a path built from it is also read where it leads (docs/harden/UPSTREAM-DEVIATIONS.md row 23)", holds("if (seen.here) readings.push(read({ keepHere: true }));"), holds("return how.keepHere ? ref : hereFor(rest);")],
   ["packages/providers/src/policy/variables.ts", "a command line that sets a variable the path rules know, or repeats a command for several values, is also read with the other possibilities; a mktemp template, a braced variable and a temp default are matched in one pass", "variableReadings", holds("if (seen.ambient) readings.push(read({ keepAmbient: true }));"), holds("if (seen.ambient || seen.spread) readings.push(read({ every: true }));"), holds("if (how.keepAmbient) return;"), holds("for (const copy of how.every && copies.length > 1 ? copies : [copies[0] ?? cmd]) {"), holds("if (how.every) table.set(name, null);"), holds("if (moves) return EITHER;"), holds("for (const word of (cmd as Marked).unsure ?? []) {"), ambientNames, holds("/X{3}/i.test(template)"), lacks("X{3,}[\\w.-]*"), lacks("\\{[^}]+\\}"), holds(":?-[^{}]*\\}/g")],
-  // --- upstream #696's guards every level asks about, taken without its permission level, which syncs leave out (docs/harden/UPSTREAM-DEVIATIONS.md row 22; tests in packages/providers/test/harden-every-level-guards.test.ts)
+  // --- upstream #696's guards every level asks about (tests in packages/providers/test/unrestricted-level.test.ts and harden-every-level-guards.test.ts)
   ["packages/providers/src/policy/codeden-home.ts", "a change outside the worktree in a folder holding CodeDen's home, the user's home or an agent CLI's login asks at every level", "outsideGuards", holds("if (ctx.codedenHome && isInside(ctx.codedenHome, fixed, ctx)) return { codeden: true };"), holds("const home = homeOf(ctx);")],
   ["packages/providers/src/policy/variables.ts", "a change to a place only known when the command runs asks at every level", holds('return { risky: true, action: "outside_worktree", reason, always: true };')],
   ["packages/providers/src/policy/targets.ts", "a write outside the worktree is read for what every level guards", holds("return { ...outside, ...outsideGuards(target, ctx) };")],
@@ -752,10 +753,9 @@ const CALL_SITES = [
   ["apps/server/src/services/factory/reviewer.ts", "a re-check's prompt gets the merge base of the new head and the freshly fetched base", holds("await ctx.sessions.reviewBase(item.projectId, {"), holds("return recheckPrompt(item, oldHead, newHead, base, fresh, cause, at?.mergeBase ?? null);")],
   ["apps/server/src/services/factory/prompts-integration.ts", "a re-check's fallback diff names the merge base, not the base branch", holds("const whole = mergeBase"), holds("return newCommitsPrompt(item, pr, approved, oldHead, newHead, base, fresh, whole);")],
   // --- inside the own worktree no home ask; CodeDen's home refused at every level; every session told to stay in its folder (#235; docs/harden/UPSTREAM-DEVIATIONS.md rows 16-18); packages/providers/test/harden-own-worktree.test.ts and apps/server/test/harden-worktree-rule.test.ts run it
-  ["packages/providers/src/harden/dot-names.ts", "a relative name climbs out of its folder only through `..` itself or `..` followed by more than dots, so Go's `./...` stays inside", "climbsOut"],
   ["packages/providers/src/harden/here-glued.ts", "a path glued to the shell's own folder (`$PWD..`, `$(pwd)-old`) is read from the folder it names", "gluedHere"],
-  ["packages/providers/src/policy/paths.ts", "`isInside` reads dot names with `climbsOut`, and a path glued to the shell's own folder is resolved from it (`gluedHere`)", holds('import { climbsOut } from "../harden/dot-names";'), holds('import { gluedHere } from "../harden/here-glued";'), holds('return rel === "" || (!climbsOut(rel) && !pathApi(ctx).isAbsolute(rel));'), holds("let value = gluedHere(")],
-  ["packages/providers/src/policy/variables.ts", "the shell's own folder filled into a word keeps a name glued to it (`hereFor`, `gluedSubstitution`)", holds('import { gluedSubstitution, hereFor } from "../harden/here-glued";'), holds("const glued = gluedSubstitution(word);"), holds("hereFor(rest)")],
+  ["packages/providers/src/policy/paths.ts", "a path glued to the shell's own folder is resolved from it (`gluedHere`)", holds('import { gluedHere } from "../harden/here-glued";'), holds("else value = gluedHere(value, ctx);")],
+  ["packages/providers/src/policy/variables.ts", "the shell's own folder filled into a word keeps a name glued to it (`hereFor`, `gluedSubstitution`)", holds('import { gluedSubstitution, hereFor } from "../harden/here-glued";'), holds("const glued = how.keepHere ? word : gluedSubstitution(word);"), holds("hereFor(rest)")],
   ["packages/providers/src/harden/inline-script-reason.ts", "an inline script that writes files and mentions an outside path asks with a reason that says so (`inlineScriptWrite`)", "inlineScriptWrite"],
   ["packages/providers/src/policy/risk.ts", "a one-liner's writes outside the worktree are given the inline-script reason (`inlineScriptWrite`)", holds('import { inlineScriptWrite } from "../harden/inline-script-reason";'), holds("const write = inlineScriptWrite(target, classifyWrite(target, here));")],
   ["packages/providers/src/harden/home-refusal.ts", "CodeDen's own home is refused at every level, with a message to stay in the worktree", "homeRefusal"],
@@ -814,9 +814,6 @@ const CALL_SITES = [
   ["apps/server/src/services/orchestration/factory-guide.ts", "the guide says that every save of a vision asks (harden/vision-ask.ts)", "HARDEN_VISION_ASKS"],
   ["apps/web/src/components/thread/cards/question-card.tsx", "a question's card shows the changed lines it is about (components/harden/question-diff.tsx)", holds("<QuestionDiff diff={q.hardenDiff} />")],
   ["apps/web/src/components/den/live/needs.ts", "a question about changed lines is answered on its card, not in the Den", holds("!first.hardenDiff &&")],
-  // --- upstream changes not taken (docs/harden/UPSTREAM-DEVIATIONS.md, "Upstream changes not taken"); NOT_TAKEN below holds the rest
-  ["packages/contracts/src/common.ts", "the permission levels end at Full: upstream #696's Unrestricted level is not taken (owner decision 2026-12-21; leave it out in the sync's merge resolution)", holds('export const AutonomyLevel = z.enum(["read_only", "supervised", "auto", "full"]);')],
-  ["apps/web/src/components/thread/autonomy.tsx", "the level picker's ladder ends at Full: upstream #696's Unrestricted level is not taken (owner decision 2026-12-21; leave it out in the sync's merge resolution)", holds('export const AUTONOMY_LEVELS: AutonomyLevel[] = ["read_only", "supervised", "auto", "full"];'), lacksWord("unrestricted")],
 ];
 
 /**
@@ -859,13 +856,8 @@ const GUARD_CALL_SITES_ON_ARRIVAL = [
  * must not exist, and `code` is what its code says, which no product file in scope may say
  * (comments don't count). A hit means a sync brought it back.
  */
-const NOT_TAKEN = [
-  {
-    change: "upstream #696, the Unrestricted permission level (owner decision 2026-12-21)",
-    files: ["apps/web/src/components/thread/unrestricted-confirm.tsx"],
-    code: /(["'`])unrestricted\1|\bunrestrictedRefused\b|\bUnrestrictedConfirm\b|\buseUnrestrictedConfirm\b/,
-  },
-];
+// None now: #696 and the rest of #665 were taken on 2026-12-30 (the owner's decision).
+const NOT_TAKEN = [];
 
 /** What of NOT_TAKEN a tree holds, as messages: `files` are the paths in scope, read with `readFile`. */
 function notTakenProblems(files, readFile, entries = NOT_TAKEN) {
@@ -997,13 +989,6 @@ function holds(text) {
 function lacks(text) {
   const check = (code) => !code.includes(text);
   check.say = `the fork's form in place of \`${text}\``;
-  return check;
-}
-
-/** A check that the file's code nowhere has `word`, in any case (comments don't count). */
-function lacksWord(word) {
-  const check = (code) => !new RegExp(word, "i").test(code);
-  check.say = `no \`${word}\` (in any case)`;
   return check;
 }
 
@@ -1745,32 +1730,19 @@ describe("upstream changes the owner decided not to take stay out", () => {
     ).toBe(0);
   });
 
-  it("fails when the Unrestricted level comes back in the levels, the picker or a policy", () => {
+  it("finds an entry's code and its own files", () => {
     const tree = (files) => (file) => files[file] ?? null;
-    const common = CALL_SITES.find(([file]) => file === "packages/contracts/src/common.ts");
-    const withLevel = (read(common[0]) ?? "").replace(
-      '"auto", "full"]);',
-      '"auto", "full", "unrestricted"]);',
-    );
-    expect(callSiteProblem(common, withLevel)).toMatch(/common\.ts no longer has/);
-    const picker = CALL_SITES.find(
-      ([file]) => file === "apps/web/src/components/thread/autonomy.tsx",
-    );
-    expect(callSiteProblem(picker, read(picker[0]))).toBeNull();
-    const withEntry = `${read(picker[0]) ?? ""}\nconst extra = { label: "Unrestricted" };\n`;
-    expect(callSiteProblem(picker, withEntry)).toMatch(/no `unrestricted`/);
-
+    const dialog = "apps/web/src/components/thread/example-dialog.tsx";
+    const entries = [{ change: "upstream #1, an example", files: [dialog], code: /"example"/ }];
     const policy = "packages/providers/src/claude/permissions.ts";
-    const branch = '    if (this.autonomy === "unrestricted") return { ask: false };';
-    expect(notTakenProblems([policy], tree({ [policy]: branch }))).toEqual([
-      expect.stringMatching(/permissions\.ts has upstream #696/),
+    const problems = (files, contents) => notTakenProblems(files, tree(contents), entries);
+    expect(problems([policy], { [policy]: 'if (level === "example") return;' })).toEqual([
+      expect.stringMatching(/permissions\.ts has upstream #1/),
     ]);
-    // Prose about it is not its code, and the word in a comment doesn't count.
-    const prose = "// Omitted or empty lists leave originators unrestricted.\nconst a = 1;";
-    expect(notTakenProblems([policy], tree({ [policy]: prose }))).toEqual([]);
-    const dialog = "apps/web/src/components/thread/unrestricted-confirm.tsx";
-    expect(notTakenProblems([], tree({ [dialog]: "export {};" }))).toEqual([
-      expect.stringMatching(/unrestricted-confirm\.tsx exists/),
+    // A comment that names it is not its code.
+    expect(problems([policy], { [policy]: '// The "example" level.\nconst a = 1;' })).toEqual([]);
+    expect(problems([], { [dialog]: "export {};" })).toEqual([
+      expect.stringMatching(/example-dialog\.tsx exists/),
     ]);
   });
 });

@@ -1,6 +1,7 @@
 import type { AutonomyLevel, Session, UpdateSessionRequest } from "@codeden/contracts";
 import { type RunnerPort, runnerErrorCode } from "../runner-port";
 import { withLoopSetting } from "./checks";
+import { allowedLevel } from "./permissions";
 import type { SessionRepo, StoredStartMeta } from "./repo";
 
 /**
@@ -75,7 +76,7 @@ export async function updateSession(
   }));
   if (Object.keys(change).length > 0) setPending(repo, id, change);
   const live: LiveConfig = {};
-  if (req.autonomy !== undefined) live.autonomy = session.autonomy;
+  if (req.autonomy !== undefined) live.autonomy = allowedLevel(session.autonomy, session);
   if (req.planMode !== undefined) live.planMode = session.planMode ?? false;
   if (Object.keys(live).length > 0) await applyLive(repo, runner, session.id, live);
   return session;
@@ -114,8 +115,15 @@ export async function applyPendingConfig(
       const { pendingConfig: _done, ...rest } = (m ?? fallbackMeta()) as MetaWithPending;
       return rest;
     });
+  // A level stored before #695 could be Unrestricted where it no longer may be.
+  const autonomy = pending.autonomy && allowedLevel(pending.autonomy, session);
   try {
-    await runner.request({ name: "session.configure", sessionId: session.id, ...pending });
+    await runner.request({
+      name: "session.configure",
+      sessionId: session.id,
+      ...pending,
+      ...(autonomy ? { autonomy } : {}),
+    });
     clear();
     return undefined;
   } catch (error) {
