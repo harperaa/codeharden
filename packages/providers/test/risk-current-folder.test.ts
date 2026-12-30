@@ -31,6 +31,9 @@ const gitBash: RiskContext = { ...win, shell: "posix" };
 const ps: RiskContext = { ...win, shell: "powershell" };
 const unknown: RiskContext = { ...win, shell: "auto" };
 
+/** The shell's braced form of its current folder, as a command writes it. */
+const BRACED_PWD = ["$", "{PWD}"].join("");
+
 const levels = (command: string, ctx: RiskContext) => {
   const risk = classifyCommand(command, ctx);
   return `${levelAllows("auto", risk) ? "-" : "auto"}/${levelAllows("full", risk) ? "-" : "full"}`;
@@ -48,7 +51,7 @@ describe("where the shell is (#663)", () => {
       'cd "$(pwd)" && pnpm test',
       'cd "$(pwd)/apps/web" && pnpm build',
       'cd "$PWD/apps/web" && pnpm build',
-      `cd "\${PWD}/apps/web" && make clean`,
+      `cd "${BRACED_PWD}/apps/web" && make clean`,
       'ROOT=$(pwd); cd "$ROOT/apps/web" && pnpm build',
       'here=$(pwd); cd apps/web && pnpm build && cd "$here" && git status',
     ];
@@ -112,7 +115,7 @@ describe("where the shell is (#663)", () => {
         'rm -rf "$(pwd)../x"',
         'mkdir "$(pwd).."',
         'rm -rf "$PWD../x"',
-        `rm -rf "\${PWD}../x"`,
+        `rm -rf "${BRACED_PWD}../x"`,
         'd=$(pwd); rm -rf "$d../x"',
         'd=$(pwd)..; rm -rf "$d/x"',
         'cd "$PWD../x" && make clean',
