@@ -138,6 +138,7 @@ const WHY = {
   sender:
     "the sender id of messages the app itself sends (contracts' `MessageSender`), kept in transcripts",
   resolver: "the id of the app as the one who closed an inbox item (a contracts enum value)",
+  commenter: "the id of the app as the one who wrote a comment on work kept on this computer",
   mcp: "the `codeden` MCP server name agents see (their tools are `mcp__codeden__*`); renaming it would change every agent's tool names",
   mock: "sample data of the in-memory mock client (development only; builds always use the real server)",
   brand:
@@ -151,6 +152,9 @@ const WHY = {
   runnerLabel:
     "the prefix of the runner's own log and error lines: the process and its link, which the sandbox image starts as `codeden runner-link` (see `sandbox`). A label in a log, not a command a person is told to type",
 };
+
+/** A file upstream 0.18 adds: the entries for its work kept on this computer count from then on. */
+const LOCAL_WORK = "packages/contracts/src/local-work.ts";
 
 const BOX_OFF =
   "upstream's Upstash Box backend, which CodeHarden neither offers nor starts (`apps/server/src/harden/sandboxes/wrapper.ts`, pinned by `apps/server/test/harden-box-off.test.ts`): nothing reaches these names. If Box is ever offered, they must read the fork's identity first (the package it installs, its home, its Box names)";
@@ -256,6 +260,14 @@ const ALLOWED_ON_ARRIVAL = [
   ["apps/web/src/components/den/use-den-attention.ts", "apps/web/src/components/den/use-den-attention.ts", /blockingVerb\[kind\] \?\? "CodeDen",/, `${WHY.brand} (a notification's fallback title, the same as in \`live-effects.tsx\`)`],
   ["apps/server/src/services/orchestration/factory-guide.ts", "apps/server/src/services/orchestration/factory-guide.ts", /CodeDen's own \\`\.codeden\/\\` folder/, WHY.project],
   ["apps/server/scripts/tutorial-rehearsal/main.ts", "apps/server/scripts/tutorial-rehearsal/main.ts", /projectsDir: join\(root, "codeden-projects"\)/, "a folder inside the temporary folder of upstream's tutorial rehearsal, a development script that is not shipped: not this install's projects folder"],
+  // --- upstream 0.18's code: work kept on this computer (row 9 of docs/harden/UPSTREAM-DEVIATIONS.md)
+  [LOCAL_WORK, "packages/contracts/src/local-work.ts", /`codeden:\/\/work\/\$\{encodeURIComponent\(projectId\)\}\/\$\{number\}`/, "the address of a work item kept on this computer, stored with the item and opened inside the app: never registered with the system, so not this install's link scheme"],
+  [LOCAL_WORK, "apps/server/src/services/local-work/items.ts", /CommentBy = "user" \| "codeden"/, WHY.commenter],
+  [LOCAL_WORK, "apps/server/src/services/github/github-service.ts", /by: CommentBy = "codeden",/, WHY.commenter],
+  [LOCAL_WORK, /^apps\/server\/src\/services\/local-work\/(?:factory-port|items|merge|move|service)\.ts$/, /\bcomment\(.*, "codeden"\)/, WHY.commenter],
+  [LOCAL_WORK, "apps/web/src/components/den/live/act-words.ts", /item\.server === "codeden"/, WHY.mcp],
+  [LOCAL_WORK, "apps/web/src/components/den/live/transcript.ts", /message\.from === "codeden"/, WHY.sender],
+  [LOCAL_WORK, "apps/server/src/services/local-work/git.ts", /"update-ref", "-m", "codeden",/, "the reflog message of a merge made on this computer, written into the repository's git data: a stored label, not a command"],
 ].map(([arrives, ...row]) => ({ arrives, ...allowedEntry(row) }));
 
 /** The ALLOWED_ON_ARRIVAL entries (or `entries`) whose sync is in the tree (read with `readFile`). */
@@ -794,7 +806,7 @@ const CALL_SITES = [
   ["apps/server/src/harden/this-computer.ts", "the factory tutorial is for this computer only, reading it included (docs/harden/UPSTREAM-DEVIATIONS.md, row 27)", holds('{ method: "GET", path: "/tutorial" },'), holds('{ method: "POST", path: "/tutorial/open" },'), holds('{ method: "POST", path: "/tutorial/answer" },')],
   ["packages/contracts/src/index.ts", "exports what Automatic means for a factory's reviewer", /export \* from "\.\/harden-reviewer"/],
   ["apps/server/src/services/container.ts", "the factory's app preview stays off, and leaves the person's checkout alone, until turned on (harden/factory-preview.ts)", holds('import { hardenFactoryCheckout, hardenFactoryPreviews } from "../harden/factory-preview";'), holds("hardenFactoryPreviews("), holds("hardenFactoryCheckout(new Checkout(")],
-  ["apps/server/src/services/factory/ci-watch.ts", "with \"Require CI\" on, a pull request no CI applies to waits and is then stuck, never merged without checks (`hardenNoCiDecision`, harden/factory-ci.ts)", holds('import { hardenNoCiDecision } from "../../harden/factory-ci";'), holds("const harden = hardenNoCiDecision(expected, loop.tuning.requireCi, timeout);"), holds("if (harden) return harden;")],
+  ["apps/server/src/services/factory/ci-watch.ts", "with \"Require CI\" on, a pull request no CI applies to waits and is then stuck, never merged without checks (`hardenNoCiDecision`, harden/factory-ci.ts)", holds('import { hardenNoCiDecision, hardenRequiresCi } from "../../harden/factory-ci";'), holds("const requireCi = hardenRequiresCi(loop, ctx.projects.get(item.projectId));"), holds("const harden = hardenNoCiDecision(expected, requireCi, timeout);"), holds("if (harden) return harden;")],
   ["apps/server/src/services/factory/legacy-ci.ts", "an item stuck because CI could never run stays stuck until the person retries it (`hardenKeepsStuckCi`, harden/factory-ci.ts)", holds('import { hardenKeepsStuckCi } from "../../harden/factory-ci";'), holds("if (hardenKeepsStuckCi()) return false;")],
   ["apps/server/src/services/factory/setup-guide.ts", "the guided setup knows a factory that requires CI in a project without any (`HardenSetupCi`, harden/factory-setup-ci.ts)", holds('import { HardenSetupCi } from "../../harden/factory-setup-ci";'), holds("this.ci = new HardenSetupCi(deps);")],
   ["apps/server/src/mcp/tools/factory-setup/index.ts", "the setup's status says when CI is missing, and the person can choose what to do (`choose_missing_ci`)", holds("const ci = await ctx.services.factorySetup.ci.notice(state.projectId);"), /setAutonomyMode,\n\s+chooseMissingCi,/],
@@ -835,6 +847,8 @@ const CALL_SITES_ON_ARRIVAL = [
   ["packages/providers/src/processes/rows.ts", "packages/providers/src/processes/rows.ts", "a process path's trailing slashes are read in one pass (harden/one-pass-patterns.ts)", holds('import { TRAILING_SLASHES } from "../harden/one-pass-patterns";'), holds('.replace(TRAILING_SLASHES, "")')],
   ["packages/providers/src/processes/programs.ts", "packages/providers/src/processes/programs.ts", "a program's bundle and version are read in one pass (harden/one-pass-patterns.ts)", holds('import { BUNDLE_NAME, NAME_VERSION } from "../harden/one-pass-patterns";'), holds("BUNDLE_NAME.exec(path)?.[1]"), holds('name.replace(NAME_VERSION, "")')],
   ["packages/providers/src/processes/rows.ts", "packages/providers/src/antigravity/models.ts", "a listed model's line and label are read in one pass (harden/one-pass-patterns.ts)", holds('import { LABEL_LEVEL, modelLine } from "../harden/one-pass-patterns";'), holds('label.replace(LABEL_LEVEL, "")'), holds("const model = modelLine(line);")],
+  // --- upstream 0.18's code
+  [LOCAL_WORK, "apps/web/src/components/den/den-update.tsx", "the product's name in the Den's update notice, and what is new in this product's own words", productNameOnlyByConstant, holds('import { WhatsNewDialog } from "@/components/harden/whats-new/whats-new-dialog";')],
 ];
 
 /**
