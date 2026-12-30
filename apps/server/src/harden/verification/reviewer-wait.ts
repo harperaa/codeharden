@@ -37,9 +37,14 @@ export function reviewerWaits(
     a.reviewerWait = why;
   }
   if (waitedMinutes(a, nowMs) < REVIEWER_WAIT_MINUTES) return;
+  // Started again by itself once per head (`restart-review.ts`), so a second time a person asks.
+  const next =
+    a.run.trigger === "retry"
+      ? "a person reviews it, or asks for verification again once a provider can work"
+      : "a person reviews it, unless a provider can work again first: verification then starts again by itself, once for this commit";
   a.reviewPerson = {
     cause: "provider_unavailable",
-    detail: `No reviewer could start within ${REVIEWER_WAIT_MINUTES} minutes (${why.replace(/^Waiting: /, "")}): a person reviews it, or asks for verification again once a provider can work`,
+    detail: `No reviewer could start within ${REVIEWER_WAIT_MINUTES} minutes (${why.replace(/^Waiting: /, "")}): ${next}`,
   };
 }
 
