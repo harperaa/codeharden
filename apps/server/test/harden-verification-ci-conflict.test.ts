@@ -75,18 +75,18 @@ describe("a listed CI check missing on a conflicting pull request", () => {
     expect(ciCheck()).toMatchObject({ state: "fail", cause: "conflict" });
   });
 
-  it("still asks a person when the pull request merges cleanly", async () => {
+  it("ends not verified when the pull request merges cleanly", async () => {
     atStart = "mergeable";
     env.state.mergeable = "mergeable";
     await env.service.request("p1", 7, "pm-1");
     await reviewed();
     env.minutes(5);
     await env.settle();
-    expect(lastRun()?.state).toBe("needs_person");
+    expect(lastRun()?.state).toBe("not_verified");
     expect(ciCheck()).toMatchObject({ state: "fail", cause: "ci_not_started" });
   });
 
-  it("waits one more grace period while GitHub computes it, then asks a person", async () => {
+  it("waits one more grace period while GitHub computes it, then gives up", async () => {
     atStart = "mergeable";
     env.state.mergeable = "unknown";
     await env.service.request("p1", 7, "pm-1");
@@ -96,7 +96,7 @@ describe("a listed CI check missing on a conflicting pull request", () => {
     expect(lastRun()?.state).toBe("running");
     env.minutes(5);
     await env.settle();
-    expect(lastRun()?.state).toBe("needs_person");
+    expect(lastRun()?.state).toBe("not_verified");
   });
 });
 

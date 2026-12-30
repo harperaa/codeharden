@@ -25,6 +25,8 @@ export interface ModeChoice {
 const DEFAULT: ModeChoice = { mode: true, chosen: false };
 /** It can't be told whether someone switched it off, so it isn't switched on for them. */
 const UNKNOWN: ModeChoice = { mode: false, chosen: false };
+/** Stands for a project with no settings, where an answer from the record is remembered. */
+const NO_ENTRY = {};
 
 /** The last `mode.changed` of the project in one set-aside record file, or null. Throws when unreadable. */
 function lastInFile(path: string, projectId: string): boolean | null {
@@ -53,7 +55,7 @@ function setAsideFiles(recordFile: string): string[] {
     .map((f) => join(dir, f));
 }
 
-/** The choice behind settings written before `modeChosenAt` existed. */
+/** The choice the record has, for settings that don't say: undated, or not there. */
 function legacyChoice(db: VerificationRecordDb, projectId: string): ModeChoice {
   if (db.status().state !== "ok") return UNKNOWN;
   try {
@@ -81,11 +83,13 @@ export class ModeChoices {
   of(projectId: string): ModeChoice {
     // An unreadable file may hold an "off": nothing is switched on over it.
     if (this.settings.problem() !== null) return UNKNOWN;
-    const entry = this.settings.stored(projectId);
-    if (!entry) return DEFAULT;
-    if (entry.modeChosenAt !== null) return { mode: entry.mode, chosen: true };
+    // No entry isn't "nobody chose": the file may have been deleted, or written anew after it
+    // couldn't be read. The record still has a choice made before that.
+    const stored = this.settings.stored(projectId);
+    const entry = stored ?? NO_ENTRY;
+    if (stored?.modeChosenAt) return { mode: stored.mode, chosen: true };
     // Only a person ever stored "on".
-    if (entry.mode) return { mode: true, chosen: true };
+    if (stored?.mode) return { mode: true, chosen: true };
     const known = this.legacy.get(projectId);
     if (known?.entry === entry) return known.choice;
     const choice = legacyChoice(this.db, projectId);
@@ -120,7 +124,7 @@ export function noticeDefaultOn(
     id: `harden-verification-default-on:${projectId}`,
     projectId,
     title: `Verification is on for ${projectName}`,
-    body: "Every pull request this project's sessions open outside the factory is now verified: CI, tests, an independent review and fix rounds. The Verification page shows each one, with every check GitHub reports on it. Verification is on by default in software and dark factory projects; nobody had chosen for this one. To switch it off, use the Verification mode switch in the strip above this project's PM thread.",
+    body: "Every pull request this project's sessions open outside the factory is now verified: CI, tests, an independent review and fix rounds. Each pull request's review, and each fix round, now uses your provider quota. The Verification page shows each one, with every check GitHub reports on it. Verification is on by default in software and dark factory projects; nobody had chosen for this one. To switch it off, use the Verification mode switch in the strip above this project's PM thread.",
   });
   const now = ports.now();
   settings.setProject(projectId, { ...current, modeNoticeAt: now.toISOString() }, now);

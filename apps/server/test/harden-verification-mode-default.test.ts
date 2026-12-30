@@ -1,4 +1,4 @@
-import { readdirSync, writeFileSync } from "node:fs";
+import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { createVerificationEnv, type VerificationEnv } from "./support/verification-env";
 
@@ -105,6 +105,39 @@ describe("settings from before the choice was dated", () => {
   });
 });
 
+describe("settings that were lost", () => {
+  const p1Off = () => {
+    untouched();
+    env.service.setMode("p1", false);
+  };
+  /** Any setting saved for another project writes the file anew. */
+  const saveOther = () => {
+    const { settings } = env.service;
+    settings.setProject("p2", settings.project("p2"));
+  };
+
+  it("keeps a recorded off when the file was deleted", () => {
+    p1Off();
+    rmSync(env.service.settings.file);
+    env.restart();
+    expect(env.service.modeView("p1")).toMatchObject({ mode: false, chosen: true, active: false });
+    saveOther();
+    expect(env.service.modeView("p1")).toMatchObject({ mode: false, chosen: true });
+  });
+
+  it("keeps a recorded off when a file that couldn't be read is written anew", () => {
+    p1Off();
+    writeFileSync(env.service.settings.file, "{ not json");
+    env.restart();
+    expect(env.service.modeView("p1").mode).toBe(false);
+    saveOther();
+    expect(env.service.settings.problem()).toBeNull();
+    expect(env.service.modeView("p1")).toMatchObject({ mode: false, chosen: true });
+    // Nobody chose for the other one.
+    expect(env.service.modeView("p2")).toMatchObject({ mode: true, chosen: false });
+  });
+});
+
 describe("the message that it is on", () => {
   it("comes once per project, and says where to switch it off", async () => {
     untouched();
@@ -115,6 +148,7 @@ describe("the message that it is on", () => {
     expect(env.state.told[0]).toMatchObject({ projectId: "p1" });
     expect(env.state.told[0]?.title).toMatch(/Verification is on/);
     expect(env.state.told[0]?.body).toMatch(/switch it off/);
+    expect(env.state.told[0]?.body).toMatch(/review.*uses your provider quota/);
     // Telling isn't choosing.
     expect(env.service.modeView("p1")).toMatchObject({ mode: true, chosen: false });
   });

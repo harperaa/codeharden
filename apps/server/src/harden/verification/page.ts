@@ -163,8 +163,8 @@ function causeSeries(perDayMeasures: VerificationMeasures[]): VerificationCauseS
 }
 
 /**
- * Each pull request's latest run, when it is still running, or ended needing a person or failed
- * on a pull request that is still open. Needs-you first, then failed, then running; newest first.
+ * Each pull request's latest run, when it is still running, or ended needing a person, failed or
+ * not verified on a pull request that is still open. In that order, then running; newest first.
  */
 export function openItems(rows: MeasureRows, project: PageProject): VerificationOpenItem[] {
   const latest = new Map<number, PrRun>();
@@ -175,23 +175,30 @@ export function openItems(rows: MeasureRows, project: PageProject): Verification
     if (!seen || Date.parse(run.startedAt) >= Date.parse(seen.startedAt))
       latest.set(run.prNumber, run);
   }
-  const rank = { needs_person: 0, failed: 1, running: 2 } as const;
+  const rank = { needs_person: 0, failed: 1, not_verified: 2, running: 3 } as const;
   const out: VerificationOpenItem[] = [];
   for (const run of latest.values()) {
-    if (run.state !== "running" && run.state !== "needs_person" && run.state !== "failed") continue;
+    const { state } = run;
+    if (state === "passed" || state === "superseded" || state === "abandoned" || state === "error")
+      continue;
     if (run.state !== "running" && !project.openPrs.has(run.prNumber)) continue;
     // The current result of each check: the last row recorded for it in this run.
     const current = new Map<string, MeasureRows["checks"][number]>();
     for (const c of rows.checks) if (c.runId === run.id) current.set(c.check, c);
-    const failures = [...current.values()]
-      .filter((c) => c.state === "fail")
-      .slice(0, 20)
-      .map((c) => ({ check: c.check, cause: c.cause }));
+    const failed = [...current.values()].filter((c) => c.state === "fail");
+    const failures = failed.slice(0, 20).map((c) => ({ check: c.check, cause: c.cause }));
     out.push({
       prNumber: run.prNumber,
       runId: run.id,
       headSha: run.headSha,
-      state: run.state,
+      state,
+      why:
+        state === "not_verified"
+          ? failed
+              .map((c) => c.detail)
+              .join("; ")
+              .slice(0, 1000) || null
+          : null,
       failures,
       // A round whose dispatch was refused (`not_sent`) was released, as `roundsUsed` counts.
       fixRounds: rows.fixes.filter(

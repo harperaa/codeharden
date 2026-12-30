@@ -193,8 +193,8 @@ export function prRunsOf(
 
 /**
  * A person accepts the latest run's head although it didn't pass (this computer only; the route
- * refuses another device). Only that exact head, and only once it ended needing a person or
- * failed: a running, passed or older head is refused. A second accept of the same head returns
+ * refuses another device). Only that exact head, and only once it ended needing a
+ * person, failed or not verified: a running, passed or older head is refused. A second accept of the same head returns
  * the first.
  */
 export function acceptHead(ctx: PageCtx, req: VerificationAcceptRequest): VerificationOverride {
@@ -206,7 +206,7 @@ export function acceptHead(ctx: PageCtx, req: VerificationAcceptRequest): Verifi
       "head_changed",
     );
   }
-  if (run.state !== "needs_person" && run.state !== "failed") {
+  if (!["needs_person", "failed", "not_verified"].includes(run.state)) {
     throw conflict(
       run.state === "running"
         ? `#${req.prNumber} is still being verified. Nothing was accepted.`

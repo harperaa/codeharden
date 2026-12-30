@@ -13,7 +13,7 @@ import { conflict, errorMessage, notFound } from "../../services/errors";
 import { type ActiveRun, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { Admission } from "./admission";
 import { afterRunPass, owedListing, reportLate } from "./alert-run";
-import { settleClosedPr, sweepClosedPrs } from "./closed-pr";
+import { settleClosedPr, settleSwitchedOff, sweepClosedPrs } from "./closed-pr";
 import { RunDriver } from "./driver";
 import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
 import { fixForwardCandidates } from "./fix-forward";
@@ -126,6 +126,7 @@ export class VerificationService {
       },
       (id) => this.modeActive(id),
       (projectId, number) => mergedAfterEnd(ports, this.db, this.recorder, projectId, number),
+      (id) => this.choices.of(id).chosen,
     );
     this.outside = new OutsideReview(ports, this.db);
     this.driver = new RunDriver(
@@ -255,6 +256,11 @@ export class VerificationService {
         this.ports.log(`verification: record the mode change: ${errorMessage(error)}`);
       }
     }
+    if (!mode && before.mode && this.db.status().state === "ok") {
+      void settleSwitchedOff(this.closedCtx(), projectId, false).catch((error: unknown) =>
+        this.ports.log(`verification: settle after switching off: ${errorMessage(error)}`),
+      );
+    }
     return this.modeView(projectId);
   }
 
@@ -357,7 +363,7 @@ export class VerificationService {
   }
 
   /**
-   * Once per project after a start: the items of pull requests that merged or closed while no
+   * Once per project after a start: what a switched-off mode left pending is finished, the items of pull requests that merged or closed while no
    * run was going (before this version, or while the app was stopped) are resolved, and their
    * statuses finished (`closed-pr.ts`). A project whose reads didn't all answer is tried again.
    */
@@ -365,7 +371,14 @@ export class VerificationService {
     if (this.db.status().state !== "ok") return;
     for (const project of this.ports.projects()) {
       if (this.swept.has(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
-      if (await sweepClosedPrs(this.closedCtx(), project.id)) this.swept.add(project.id);
+      let whole = await sweepClosedPrs(this.closedCtx(), project.id);
+      // Switched off while the app couldn't tell GitHub, or before it told it at all. Only a
+      // person's choice: a mode that can't be told isn't one.
+      const { mode, chosen } = this.choices.of(project.id);
+      if (chosen && !mode) {
+        whole = (await settleSwitchedOff(this.closedCtx(), project.id, true)) && whole;
+      }
+      if (whole) this.swept.add(project.id);
     }
   }
 

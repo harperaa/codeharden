@@ -10,7 +10,7 @@ import { flakyNote } from "./ci-rerun";
 import { ciWithRerun } from "./ci-rerun-step";
 import { LocalTests } from "./local-tests";
 import { localFlakyNote } from "./local-tests-plan";
-import { causeOf, outcomeOf, type RunCheck, withSkippedAudit } from "./outcome";
+import { causeOf, outcomeOf, type RunCheck, wasUnavailable, withSkippedAudit } from "./outcome";
 import { confirmedTool, liveAlertUrls, type OutsideReview, toolsReported } from "./outside-review";
 import type { PrRead, VerificationPorts } from "./ports";
 import { REVIEW_NUDGE } from "./prompts";
@@ -253,8 +253,15 @@ export class RunDriver {
     for (const c of checks) this.record(a, c, ci.failed, ci.person?.cause, flaky, localFlaky);
     const outcome = outcomeOf(checks);
     if (outcome === "escalate") {
-      const why = checks.filter((c) => c.escalate).map((c) => `${c.name}: ${c.detail ?? ""}`);
-      return this.end.finish(a, "needs_person", why.join("; "), checks);
+      const asks = checks.filter((c) => c.escalate);
+      const reasons = asks.map((c) => `${c.name}: ${c.detail ?? ""}`).join("; ");
+      if (!asks.every((c) => wasUnavailable(c, a))) {
+        return this.end.finish(a, "needs_person", reasons, checks);
+      }
+      // Only what would have judged it was missing. A failure found beside that is still fixed.
+      if (checks.every((c) => c.state !== "fail" || wasUnavailable(c, a))) {
+        return this.end.finish(a, "not_verified", reasons, checks);
+      }
     }
     if (outcome === "pass") {
       // An outside finding on an otherwise passing run starts no round: it is listed for a person.
@@ -405,7 +412,7 @@ export class RunDriver {
     if (a.stalls >= 2) {
       a.reviewPerson = {
         cause: "reviewer_stalled",
-        detail: `Two reviewers stopped without a verdict${failure ? ` (the last one failed: ${failure.slice(0, 200)})` : ""}: a person reviews it`,
+        detail: `Two reviewers stopped without a verdict${failure ? ` (the last one failed: ${failure.slice(0, 200)})` : ""}, so it wasn't reviewed`,
       };
     }
   }

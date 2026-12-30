@@ -6,6 +6,7 @@ import type {
   VerificationProjectSettings,
 } from "@codeden/contracts";
 import { type ChecksOutcome, notAuthorFixable } from "../../services/factory/checks";
+import type { ActiveRun } from "./active-run";
 import { isConflictCheck } from "./ci-conflict";
 
 /**
@@ -22,6 +23,25 @@ export function outcomeOf(checks: readonly RunCheck[]): ChecksOutcome {
   if (checks.some((c) => c.state === "fail")) return "fail";
   if (checks.some((c) => c.state === "pending")) return "pending";
   return "pass";
+}
+
+/**
+ * Whether a failed check says nothing about the change: what would have judged it wasn't there (no
+ * CI reported, no provider could review). Such a run ends `not_verified`; there is nothing for a
+ * person to decide about the change. Never on an alert run: its head failed on something found.
+ */
+export function wasUnavailable(
+  c: RunCheck,
+  a: Pick<ActiveRun, "run" | "verdict" | "reviewPerson">,
+): boolean {
+  if (c.state !== "fail" || a.run.trigger === "alert") return false;
+  if (c.name === "ci") {
+    return !isConflictCheck(c) && (!!c.escalate || notAuthorFixable(c as MergeCheck));
+  }
+  if (c.name === "local_tests") return !!c.escalate;
+  if (c.name !== "review" || a.verdict || !c.escalate) return false;
+  const cause = a.reviewPerson?.cause;
+  return cause === "provider_unavailable" || cause === "reviewer_stalled";
 }
 
 /** The `security` detail when an outside pull request's audit was skipped and nothing was found. */
