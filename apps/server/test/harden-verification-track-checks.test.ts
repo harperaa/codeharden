@@ -273,6 +273,16 @@ describe("every check on a pull request's head", () => {
     });
   });
 
+  it("asks again whose pull request it is until it is known to be the project's own", async () => {
+    env.state.own = false;
+    await tick();
+    env.state.own = true;
+    world.open = [change({ headSha: NEXT })];
+    world.heads.set(NEXT, prHead(NEXT));
+    await tick(1);
+    expect(world.filesOf).toEqual([change().baseBranch, NEXT]);
+  });
+
   it("keeps what it fetched only for open heads, their bases and releases", async () => {
     await settled();
     expect(world.kept).toEqual(new Set([SHA, change().baseBranch]));

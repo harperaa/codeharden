@@ -96,8 +96,8 @@ export class HeadTracker {
   private readonly seen = new Map<string, number>();
   /** When a head couldn't be read: it waits its turn again, and holds up nobody else. */
   private readonly failed = new Map<string, number>();
-  /** Whether each pull request is the project's own (`VerificationGithub.isOwn`). */
-  private readonly own = new Map<string, boolean>();
+  /** The pull requests known to be the project's own (`VerificationGithub.isOwn`). */
+  private readonly own = new Set<string>();
 
   clear(): void {
     this.heads.clear();
@@ -226,10 +226,11 @@ export class HeadTracker {
     return checks;
   }
 
-  /** Whose pull request it is doesn't change: GitHub is asked once. */
+  /** Only a yes is kept: a no may be one that isn't known yet, so each reading asks again. */
   private async isOwn(ctx: TrackCtx, pr: GithubPr): Promise<boolean> {
-    const known = this.own.get(pr.id) ?? (await ctx.ports.github.isOwn(pr.projectId, pr.number));
-    this.own.set(pr.id, known);
-    return known;
+    if (this.own.has(pr.id)) return true;
+    const own = await ctx.ports.github.isOwn(pr.projectId, pr.number);
+    if (own) this.own.add(pr.id);
+    return own;
   }
 }
