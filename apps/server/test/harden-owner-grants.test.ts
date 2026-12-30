@@ -413,6 +413,21 @@ describe("passing a grant on", () => {
     expect(() => may("pm", ["merge"])).toThrow(/no live grant/);
   });
 
+  it("gives the PM all of “release codeharden when ready”, for its later turns", () => {
+    const said = "release codeharden when ready";
+    const covers: OwnerGrantCover[] = ["merge", "release", "settings", "approvals"];
+    ownerSays("orc", `${said}. Did we resolve all the back and forward with permissions?`);
+    const parent = record("orc", { quote: said, covers });
+    expect(parent.covers).toEqual(covers);
+    const passed = grants().pass(caller("orc"), {
+      grantId: parent.id,
+      projectId: env.project.id,
+    });
+    expect(passed.covers).toEqual(covers);
+    startTurn("pm", words("Automatic wake-up"), "codeden");
+    expect(may("pm", covers).grant?.id).toBe(passed.id);
+  });
+
   it("isn't done with a grant that isn't the orchestrator's", () => {
     ownerSays("pm");
     const own = record("pm");

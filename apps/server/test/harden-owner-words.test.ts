@@ -31,6 +31,17 @@ describe("what the owner's words give", () => {
     ).toEqual(["settings"]);
   });
 
+  it("gives the same for a release “when ready”, with or without a question after it", () => {
+    const said = "release codeharden when ready";
+    const question = "Did we resolve all the back and forward with permissions?";
+    expect(gives(said)).toEqual(carry);
+    expect(gives(question)).toEqual([]);
+    for (const text of [`${said}. ${question}`, `${said}\n${question}`, `${said}\n\n${question}`]) {
+      expect(gives(text), text).toEqual(carry);
+      expect(readOwner(text), text).toMatchObject({ refused: [], leftOut: [] });
+    }
+  });
+
   it.each([
     "Implement #14",
     "Take care of #12",
