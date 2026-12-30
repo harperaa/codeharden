@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import type { GithubPrDiffFile } from "@codeden/contracts";
+import { hardenPatches } from "../../harden/local-work";
 import { conflict, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import { git, gitAnswer, reasonOf, runGit } from "../factory/setup-git";
@@ -13,6 +14,14 @@ import { toUnifiedPatch } from "../github/pr-files";
 /** The largest diff read; a change past it is listed without patches. */
 const DIFF_MAX = 32 * 1024 * 1024;
 const MERGE_MS = 2 * 60_000;
+/** The same files, one patch for each, whatever the project's git settings say. */
+const DIFF_HOW = [
+  "--no-ext-diff",
+  "--no-textconv",
+  "--find-renames",
+  "--submodule=short",
+  "--ignore-submodules=none",
+];
 
 /** `merge-tree` follows `diff.renames`, which `runGit` turns off for its plain listings. */
 const RENAMES = ["-c", "merge.renames=true"];
@@ -31,9 +40,9 @@ export async function gitTooOld(exec: Exec): Promise<string | null> {
   return `a factory that isn't on GitHub needs Git ${GIT_NEEDED.join(".")} or newer, and you have ${major}.${minor}`;
 }
 
-/** A file of a change, with its blob at the head for files without a patch. */
+/** A file of a change, with git's own record of it: modes and object ids before and after. */
 export interface ChangedFile extends GithubPrDiffFile {
-  sha: string | null;
+  entry: string;
 }
 
 export type MergedTree = { tree: string } | { conflicts: string[] };
@@ -131,7 +140,8 @@ export class LocalGit {
   /**
    * Move `branch` forward from `from` to `to`, a commit made on top of it. The folder that has it
    * checked out follows, and keeps every uncommitted change in it: git refuses when `to` changes
-   * one of those files, and then nothing moves. A branch that moved meanwhile is left alone.
+   * one of those files, or a file git ignores there, and then nothing moves. A branch that moved
+   * meanwhile is left alone.
    */
   async advance(dir: string, branch: string, from: string, to: string): Promise<void> {
     const at = await this.checkoutOf(dir, branch);
@@ -141,10 +151,15 @@ export class LocalGit {
       if (moved.code !== 0) throw mainMoved();
       return;
     }
-    const how = ["merge", "--ff-only", "--no-autostash", "--quiet", to];
-    const result = await runGit(this.exec, at, how, { timeoutMs: MERGE_MS });
+    const how = ["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", to];
+    // Its refusal is read below, so it is asked for in English.
+    const result = await runGit(this.exec, at, how, {
+      timeoutMs: MERGE_MS,
+      env: { LC_ALL: "C" },
+    });
     if (result.code === 0) return;
-    if (/would be overwritten/i.test(result.stderr)) {
+    // The second is said of a whole folder.
+    if (/would be overwritten|would lose untracked files/i.test(result.stderr)) {
       const files = result.stderr.split("\n").flatMap((l) => (/^\t/.test(l) ? [l.trim()] : []));
       const named = `${files.slice(0, 5).join(", ")}${files.length > 5 ? ` and ${files.length - 5} more` : ""}`;
       throw conflict(
@@ -170,28 +185,31 @@ export class LocalGit {
   /** Every file that differs between two commits, with its patch. */
   async diff(dir: string, base: string, head: string): Promise<ChangedFile[]> {
     const between = (...how: string[]) =>
-      git(
-        this.exec,
-        dir,
-        ["diff", "--no-ext-diff", "--no-textconv", "--find-renames", ...how, base, head, "--"],
-        { maxOutput: DIFF_MAX, timeoutMs: MERGE_MS },
-      );
+      git(this.exec, dir, ["diff", ...DIFF_HOW, ...how, base, head, "--"], {
+        maxOutput: DIFF_MAX,
+        timeoutMs: MERGE_MS,
+      });
     const [raw, numbers, patches] = await Promise.all([
       between("--raw", "-z", "--no-abbrev"),
       between("--numstat", "-z"),
       between("--patch"),
     ]);
+    // Cut short, it would leave files out.
+    if (raw.length >= DIFF_MAX) {
+      throw conflict("This pull request changes too many files to list them", "too_many_files");
+    }
     const counts = lineCounts(numbers);
+    const files = rawFiles(raw);
     // Cut short, its last file would look like a whole one.
-    const hunks = patches.length < DIFF_MAX ? patchesOf(patches) : [];
-    return rawFiles(raw).map((file, n) => {
+    const hunks = patches.length < DIFF_MAX ? hardenPatches(patches, files) : [];
+    return files.map((file, n) => {
       const { additions, deletions } = counts[n] ?? { additions: 0, deletions: 0 };
-      const { sha, ...named } = file;
+      const { entry, ...named } = file;
       return {
         ...named,
         additions,
         deletions,
-        sha,
+        entry,
         patch: toUnifiedPatch(named, hunks[n]),
       };
     });
@@ -203,11 +221,11 @@ const STATUS: Record<string, string> = { A: "added", D: "removed", R: "renamed",
 /** `git diff --raw -z`: `:<modes> <old sha> <new sha> <status>`, then its path or two. */
 function rawFiles(raw: string) {
   const fields = raw.split("\0");
-  const files: { path: string; previousPath?: string; status: string; sha: string | null }[] = [];
+  const files: { path: string; previousPath?: string; status: string; entry: string }[] = [];
   for (let i = 0; i < fields.length; ) {
     const head = fields[i++];
     if (!head?.startsWith(":")) continue;
-    const [, , , sha = "", code = "M"] = head.split(" ");
+    const [, , , , code = "M"] = head.split(" ");
     const first = fields[i++] ?? "";
     const isMoved = code.startsWith("R") || code.startsWith("C");
     const path = isMoved ? (fields[i++] ?? "") : first;
@@ -215,7 +233,7 @@ function rawFiles(raw: string) {
       path,
       ...(isMoved ? { previousPath: first } : {}),
       status: STATUS[code.charAt(0)] ?? "modified",
-      sha: /^0+$/.test(sha) ? null : sha,
+      entry: head,
     });
   }
   return files;
@@ -233,15 +251,4 @@ function lineCounts(numbers: string) {
     counts.push({ additions: Number(match[1]) || 0, deletions: Number(match[2]) || 0 });
   }
   return counts;
-}
-
-/** Each file's hunks, in the same order; null for one without any. */
-function patchesOf(patch: string): (string | null)[] {
-  return patch
-    .split(/^diff --git /m)
-    .slice(1)
-    .map((file) => {
-      const start = file.search(/^@@ /m);
-      return start < 0 ? null : file.slice(start);
-    });
 }

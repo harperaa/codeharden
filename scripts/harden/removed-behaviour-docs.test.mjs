@@ -228,6 +228,20 @@ const REMOVED = [
       'the merge rule leaves that status out (`hardenWithoutVerification`) and asks whether CI passed (`apps/server/src/harden/ci-answers.ts`; docs/codeharden-dashboard.md, "Actions and their guards")',
     phrases: [/\bthe status adds a blocker there\b/i],
   },
+  {
+    id: "local-ci-from-the-folder",
+    what: "the checks of a project without GitHub read from its folder",
+    replacedBy:
+      "the checks on the project's base branch, at the commit a change would merge into (`apps/server/src/harden/local-work.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 46)",
+    phrases: [/`\.codeden\/project\.json`, read from the project's own folder\b/i],
+  },
+  {
+    id: "rosetta-launch-switch",
+    what: "the `ROSETTA_LAUNCH` switch of the Mac installer check, which started the Intel app on Apple silicon",
+    replacedBy:
+      "the check starts only the app built for the machine's own processor, with no switch (`apps/desktop/scripts/check-mac-signature.sh`, docs/harden/UPSTREAM-DEVIATIONS.md row 41)",
+    phrases: [/\bROSETTA_LAUNCH\b/],
+  },
 ];
 
 /**

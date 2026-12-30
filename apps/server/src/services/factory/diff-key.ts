@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { HUNK_HEADER } from "../../harden/patch-lines";
 
 /**
  * One changed file of a PR with its unified patch against the merge base (null: none sent) and
@@ -10,10 +11,9 @@ export interface PatchedFile {
   status: string;
   patch: string | null;
   sha?: string | null;
+  /** Its git mode at the head, when it isn't an ordinary file's (`hardenWithModes`). */
+  mode?: string;
 }
-
-/** A hunk header (`@@ -12,6 +14,7 @@ function name`): where the hunk is, not what it changes. */
-const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*$/gm;
 
 /**
  * A fingerprint of what a pull request itself changes (§10.1, Review): every file's path, status
@@ -35,12 +35,13 @@ export function prDiffKey(files: readonly PatchedFile[], changedFiles: number): 
   const hash = createHash("sha256");
   for (const f of sorted) {
     const previous = f.previousPath ?? null;
+    const mode = f.mode ? [f.mode] : [];
     if (f.patch !== null) {
       const body = f.patch.replace(HUNK_HEADER, "@@");
-      hash.update(`${JSON.stringify([f.path, previous, f.status, body])}\n`);
+      hash.update(`${JSON.stringify([f.path, previous, f.status, body, ...mode])}\n`);
     } else if (f.sha) {
       // A shape no patched file has (`{ blob }` where the patch would be).
-      hash.update(`${JSON.stringify([f.path, previous, f.status, { blob: f.sha }])}\n`);
+      hash.update(`${JSON.stringify([f.path, previous, f.status, { blob: f.sha }, ...mode])}\n`);
     } else {
       return null;
     }

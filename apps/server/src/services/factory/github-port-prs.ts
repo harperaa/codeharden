@@ -1,3 +1,4 @@
+import { hardenWithModes } from "../../harden/head-modes";
 import { ServiceError } from "../errors";
 import type { GithubService } from "../github/github-service";
 import { prDiffKey } from "./diff-key";
@@ -103,7 +104,7 @@ const DIFF_KEYS_KEPT = 256;
  * reads (the PR's file listing names no commit). Kept in `cache` per head. Null when it can't be
  * told: GitHub doesn't know the commit (404, 422), lists 300 files or more, or sends a file
  * with neither a patch nor a blob sha; any other error is thrown, so the verify step reads the
- * PR again later.
+ * PR again later. Null too when the files' modes can't be told (`hardenWithModes`).
  */
 export async function diffKeyAt(
   github: GithubService,
@@ -147,7 +148,12 @@ export async function diffKeyAt(
     patch: f.patch ?? null,
     sha: f.sha ?? null,
   }));
-  const value = listed.length >= COMPARE_FILE_LIMIT ? null : prDiffKey(files, files.length);
+  let value: string | null = null;
+  if (listed.length < COMPARE_FILE_LIMIT) {
+    const modes = await hardenWithModes(github, projectId, headSha, files);
+    if (!modes.final) return null;
+    value = modes.files && prDiffKey(modes.files, files.length);
+  }
   cache.set(key, value);
   while (cache.size > DIFF_KEYS_KEPT) {
     const oldest = cache.keys().next().value;

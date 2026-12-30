@@ -2,6 +2,7 @@ import { type ItemOf, type RuntimeResponse, SPEC_FEEDBACK_MAX } from "@codeden/c
 import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 import { mergeBlocker, PrDetailsView, usePrDetails } from "@/components/github/pr-details";
+import { useLocalWorkHere } from "@/components/harden/another-device";
 import { QuestionCard } from "@/components/thread/cards/question-card";
 import { Markdown } from "@/components/thread/markdown";
 import { Button } from "@/components/ui/button";
@@ -185,8 +186,10 @@ function MergeFoot({
   onSettle: Settle;
 }) {
   const { data: pr } = usePrDetails(prId);
+  const elsewhere = useLocalWorkHere(pr);
   // Looked at from another question, it has its own buttons.
   if (!pr || (pr.local && !canMerge)) return null;
+  if (elsewhere) return <p className="text-sm text-muted-foreground">{elsewhere}</p>;
   const choices: Choice[] = [
     {
       label: "Merge it",
