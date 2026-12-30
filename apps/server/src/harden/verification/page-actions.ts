@@ -23,6 +23,7 @@ import { type VerificationRecordDb, VerificationRecordUnavailable } from "./reco
 import type { Recorder } from "./recorder";
 import { notPassedOn } from "./run-end";
 import type { VerificationSettingsStore } from "./settings";
+import { sizeAllowances } from "./size-allowance";
 import { emptyTracked, type TrackedProject, type Tracker } from "./track/tracker";
 
 /**
@@ -188,6 +189,7 @@ export function prRunsOf(
     ),
     escapes: latestEscapes(records).filter((e) => e.prNumber === prNumber),
     preflights,
+    sizeAllowances: sizeAllowances(db, projectId).filter((a) => a.prNumber === prNumber),
   };
 }
 

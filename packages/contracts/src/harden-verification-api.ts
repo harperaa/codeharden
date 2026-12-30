@@ -25,6 +25,7 @@ import {
   VerificationProcessRow,
   VerificationWaiting,
 } from "./harden-verification-page";
+import { VerificationSizeAllowance } from "./harden-verification-size";
 import {
   VerificationNightly,
   VerificationPrHead,
@@ -525,6 +526,8 @@ export const VerificationPrRuns = z.object({
   preflights: z
     .array(z.object({ run: VerificationRun, checks: z.array(VerificationCheckResult) }))
     .default([]),
+  /** Who allowed it over the size limit, why and up to which size, oldest first. */
+  sizeAllowances: z.array(VerificationSizeAllowance).default([]),
 });
 export type VerificationPrRuns = z.infer<typeof VerificationPrRuns>;
 

@@ -9,6 +9,7 @@ import {
   DashboardSettings,
   type VerificationAcceptRequest,
   VerificationActiveCount,
+  VerificationAllowSizeResult,
   VerificationEscape,
   type VerificationEscapeDecision,
   type VerificationEscapeRequest,
@@ -65,6 +66,12 @@ export interface DashboardApi extends LearningApi {
   verificationPrChecks(projectId: string, prNumber: number): Promise<VerificationPrChecks>;
   /** Accept a head that didn't pass (this computer only). */
   verificationAccept(req: VerificationAcceptRequest): Promise<VerificationOverride>;
+  /** Allow one pull request over the size limit, with why (this computer only). */
+  verificationAllowSize(
+    projectId: string,
+    prNumber: number,
+    reason: string,
+  ): Promise<VerificationAllowSizeResult>;
   /** Record a problem found after a verified pull request merged. */
   verificationEscape(req: VerificationEscapeRequest): Promise<VerificationEscape>;
   /** Verify one pull request now: the run a PM's `verify_pull_request` starts. */
@@ -135,6 +142,12 @@ export function httpDashboardApi(http: Fetcher): DashboardApi {
       ),
     verificationAccept: (req) =>
       http.post(`${base}/verification/accept`, req, (v) => VerificationOverride.parse(v)),
+    verificationAllowSize: (projectId, prNumber, reason) =>
+      http.post(
+        `${base}/verification/projects/${encodeURIComponent(projectId)}/prs/${prNumber}/allow-size`,
+        { reason },
+        (v) => VerificationAllowSizeResult.parse(v),
+      ),
     verificationEscape: (req) =>
       http.post(`${base}/verification/escapes`, req, (v) => VerificationEscape.parse(v)),
     verificationVerify: (projectId, prNumber) =>

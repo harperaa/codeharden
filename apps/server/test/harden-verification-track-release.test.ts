@@ -646,18 +646,37 @@ describe("GitHub's rate limit", () => {
 });
 
 describe("an older record", () => {
-  it("keeps every row when it gets the new tables", async () => {
+  it("keeps every row, an allowed size too, when it gets the new tables", async () => {
     env.service.setMode("p1", false);
     env.service.setMode("p1", true);
+    const at = env.ports.now().toISOString();
+    env.service.db.append({
+      projectId: "p1",
+      at,
+      kind: "size.allowed",
+      payload: {
+        id: "size-1",
+        projectId: "p1",
+        prNumber: 7,
+        sessionId: null,
+        reason: "An initial scaffold",
+        allowedBy: { kind: "person", sessionId: null },
+        measured: { lines: 5421, files: 48 },
+        ceiling: { lines: 6506, files: 58 },
+        carriedFrom: null,
+        at,
+      },
+    });
     const before = env.service.db.records();
+    expect(before.map((r) => r.kind)).toContain("size.allowed");
     const { file } = env.service.db;
     env.service.db.close();
     const raw = new DatabaseSync(file);
     for (const t of ["head_checks", "releases", "nightlies"]) raw.exec(`DROP TABLE ${t}`);
-    raw.prepare("UPDATE meta SET value = '8' WHERE key = 'schema'").run();
+    raw.prepare("UPDATE meta SET value = '10' WHERE key = 'schema'").run();
     raw.close();
     env.restart();
-    expect(VERIFICATION_SCHEMA_VERSION).toBe(9);
+    expect(VERIFICATION_SCHEMA_VERSION).toBe(11);
     expect(env.service.db.status().state).toBe("ok");
     expect(env.service.db.records()).toEqual(before);
     await tick();

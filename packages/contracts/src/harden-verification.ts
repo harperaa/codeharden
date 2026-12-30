@@ -7,6 +7,7 @@ import { VerificationCause } from "./harden-verification-cause";
 import { VerificationProcessEvent } from "./harden-verification-process";
 import { VerificationProposal } from "./harden-verification-proposal";
 import { VerificationGlobalLesson, VerificationSharedDelivery } from "./harden-verification-shared";
+import { VerificationSizeAllowance } from "./harden-verification-size";
 import {
   VerificationHeadChecks,
   VerificationNightly,
@@ -19,6 +20,7 @@ export * from "./harden-verification-cause";
 export * from "./harden-verification-process";
 export * from "./harden-verification-proposal";
 export * from "./harden-verification-shared";
+export * from "./harden-verification-size";
 export * from "./harden-verification-track";
 
 /**
@@ -658,6 +660,8 @@ export const VerificationRecord = z
     record("review.recorded", VerificationReview),
     // Phase 4b: an audit's result on a head, with its input key, for audit reuse.
     record("audit.recorded", VerificationAudit),
+    // Someone let one pull request go over the size limit: who, why and up to which size.
+    record("size.allowed", VerificationSizeAllowance),
     // Phase 6: a global lesson is filed under its source project; a delivery under the project
     // whose PM got it.
     record("global_lesson.recorded", VerificationGlobalLesson),

@@ -13,6 +13,7 @@ import { FollowedRows } from "./followed";
 import { LearningSection } from "./learning-section";
 import { ProjectRows3b } from "./project-3b";
 import { ProjectLine } from "./project-line";
+import { AllowSizeDialog, isOversize } from "./size-allowance";
 import { dur, pct, usd, useVerificationActions, words } from "./use-verification";
 import { isFolded, useVerificationView } from "./view-state";
 
@@ -154,6 +155,7 @@ export function ProjectBlock({
   const toggleFold = useVerificationView((s) => s.toggleFold);
   const [shown, setShown] = useState(OPEN_ROWS);
   const [accepting, setAccepting] = useState<VerificationOpenItem | null>(null);
+  const [allowing, setAllowing] = useState<VerificationOpenItem | null>(null);
   const [runsOf, setRunsOf] = useState<number | null>(null);
   const [escaping, setEscaping] = useState(false);
   const { verify } = useVerificationActions();
@@ -200,6 +202,11 @@ export function ProjectBlock({
                       >
                         Open PR
                       </a>
+                    )}
+                    {isOversize(o) && (
+                      <Button size="xs" variant="outline" onClick={() => setAllowing(o)}>
+                        Allow size…
+                      </Button>
                     )}
                     {o.state !== "running" && !o.accepted && (
                       <Button size="xs" variant="outline" onClick={() => setAccepting(o)}>
@@ -297,6 +304,11 @@ export function ProjectBlock({
         projectId={view.projectId}
         item={accepting}
         onClose={() => setAccepting(null)}
+      />
+      <AllowSizeDialog
+        projectId={view.projectId}
+        item={allowing}
+        onClose={() => setAllowing(null)}
       />
       <RunsDialog projectId={view.projectId} prNumber={runsOf} onClose={() => setRunsOf(null)} />
       <EscapeDialog projectId={view.projectId} open={escaping} onClose={() => setEscaping(false)} />

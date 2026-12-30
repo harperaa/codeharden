@@ -159,6 +159,7 @@ A sync's own rules decide its merge (`scripts/harden/sync-merge.sh`, [The owner'
 ## Actions
 
 - **Accept…** records that you accept the latest run's head although it didn't pass, with why. It is an override (`accept`) with the checks that hadn't passed, counted under Overrides; it changes nothing on GitHub and merges nothing. It works only on the computer running the app, like a Dashboard merge: from another device it is refused (403 `this_computer_only`). Only the head the latest run verified can be accepted, and only once that run ended needing a person, failed or not verified; a newer head, a running run or a passed one is refused. A second accept of the same head returns the first.
+- **Allow size…** (on a pull request whose latest run failed on its size) lets it stay over the size limit, up to 20% more than now, with why. Its verification then starts again by itself. Only the size is settled ([how it works](codeharden-verification-mode.md#a-pull-request-over-the-size-limit)). The project manager is asked first, so you only need this when you want to decide yourself or there is none. It works only on the computer running the app (403 `this_computer_only` from another device). Whoever allowed it, up to which size and why is shown under **Size allowed** in the pull request's runs.
 - **Verify** starts the same run a project manager's `verify_pull_request` does: one full run on the pull request's current head, or joins the run already on it. A sync is refused and a factory item is answered with the factory's own checks, as for the PM.
 - **Record escape…** records a problem found after a verified pull request merged: the pull request, the check that should have caught it (or "not sure") and what went wrong. It is refused for a pull request that was never verified or isn't merged.
 - **Confirm…** on a fix-forward candidate records it as an escape against the pull request it names, with what went wrong and the check that should have caught it. **Dismiss…** keeps it with your reason, counted nowhere. Both work only on the computer running the app (403 `this_computer_only` from another device), and once: a decided candidate is refused (409). The candidate stays in the record as it was; the decision is a record of its own.
@@ -199,6 +200,7 @@ All under `/api/harden/dashboard/verification`, behind the app's sign-in:
 | `GET /projects/:id/prs/:n` | A pull request's runs, with their checks and fix rounds, its overrides and escapes |
 | `GET /projects/:id/prs/:n/checks` | Every check on the pull request's head (`VerificationPrChecks`), read from GitHub when the last reading is over a minute old |
 | `POST /projects/:id/prs/:n/verify` | Verify now, as `verify_pull_request` |
+| `POST /projects/:id/prs/:n/allow-size` | Allow the pull request's size, with `reason` (this computer only) |
 | `POST /accept` | Accept a head (this computer only) |
 | `POST /escapes` | Record a person's escape |
 | `POST /escapes/:id/decide` | Confirm or dismiss a fix-forward candidate (`VerificationEscapeDecision`; this computer only) |

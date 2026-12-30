@@ -21,10 +21,11 @@ import { errorMessage } from "../../services/errors";
  * apart from `lessons`, whose `project_id` stays required) and `shared_check.delivered` rows. An
  * older file keeps every row; its projections are filled again by replaying them
  * (`openRecordFile`). 8 (phase 4b): `audit.recorded` rows, the audit results a later run may
- * reuse, read from `records` with no table of their own. 9: the `head_checks`, `releases` and
- * `nightlies` projections, what GitHub reported on heads, releases and nightly runs (`track/`).
+ * reuse, read from `records` with no table of their own. 10: `size.allowed` rows, read from
+ * `records` too (9 was never released). 11: the `head_checks`, `releases` and `nightlies`
+ * projections, what GitHub reported on heads, releases and nightly runs (`track/`).
  */
-export const VERIFICATION_SCHEMA_VERSION = 9;
+export const VERIFICATION_SCHEMA_VERSION = 11;
 
 /** Run every time the file is opened; a later version adds to it, never rewrites rows. */
 export const VERIFICATION_SCHEMA = [
@@ -525,6 +526,7 @@ export function recordKeys(record: VerificationRecord): {
     case "escape.recorded":
     case "escape.changed":
     case "process.recorded":
+    case "size.allowed":
       return { prNumber: record.payload.prNumber, runId: null };
     case "proposal.recorded":
     case "proposal.changed":

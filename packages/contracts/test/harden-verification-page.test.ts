@@ -109,7 +109,11 @@ describe("the Verification page's contracts", () => {
 
   it("round-trips a pull request's runs, and the requests with their defaults", () => {
     const runs = { projectId: "p1", prNumber: 7, runs: [], overrides: [], escapes: [] };
-    expect(roundTrip(VerificationPrRuns, runs)).toEqual({ ...runs, preflights: [] });
+    expect(roundTrip(VerificationPrRuns, runs)).toEqual({
+      ...runs,
+      preflights: [],
+      sizeAllowances: [],
+    });
     const accept = { projectId: "p1", prNumber: 7, headSha: sha, reason: "Read it" };
     expect(roundTrip(VerificationAcceptRequest, accept)).toEqual(accept);
     expect(() => VerificationAcceptRequest.parse({ ...accept, reason: "  " })).toThrow();

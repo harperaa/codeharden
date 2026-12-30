@@ -1,5 +1,6 @@
 import {
   VerificationAcceptRequest,
+  VerificationAllowSizeRequest,
   VerificationEscapeDecision,
   VerificationEscapeRequest,
   VerificationFindingConfirm,
@@ -132,6 +133,19 @@ export function verificationRoutes(s: AppServices) {
     .post("/projects/:id/prs/:n/verify", async (c) => {
       const res = await verificationOf(s).request(c.req.param("id"), prOf(c.req.param("n")), null);
       return c.json({ kind: res.kind, text: res.text });
+    })
+    .post("/projects/:id/prs/:n/allow-size", jsonBody(VerificationAllowSizeRequest), async (c) => {
+      if (isRemoteRequest(c)) {
+        throw forbidden(
+          "A pull request's size is allowed on the computer running the app.",
+          "this_computer_only",
+        );
+      }
+      const id = c.req.param("id");
+      s.projects.get(id);
+      const input = { number: prOf(c.req.param("n")), reason: c.req.valid("json").reason };
+      const by = { kind: "person", sessionId: null } as const;
+      return c.json({ text: await verificationOf(s).allowLarge(id, input, by) });
     })
     .post("/accept", jsonBody(VerificationAcceptRequest), (c) => {
       // As a Dashboard merge: a person on the computer running the app, never another device.

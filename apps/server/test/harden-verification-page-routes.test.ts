@@ -107,6 +107,23 @@ describe("verification page routes", () => {
     expect(db.records({ kinds: ["override.recorded"] })).toEqual([]);
   });
 
+  it("refuse to allow a size from another device, and without a reason", async () => {
+    const project = await server.services.projects.create({
+      source: { type: "local", path: mkdtempSync(join(base, "project-")) },
+    });
+    const path = `/projects/${project.project.id}/prs/7/allow-size`;
+    const phone = await call("POST", path, { reason: "fine" }, PHONE);
+    expect(phone.status).toBe(403);
+    expect(phone.body).toMatchObject({ error: { code: "this_computer_only" } });
+    expect((await call("POST", path, { reason: " " })).status).toBe(400);
+    // Here it gets as far as the project, which has no pull requests.
+    expect((await call("POST", path, { reason: "fine" })).body).toMatchObject({
+      error: { code: "not_github" },
+    });
+    const db = verificationOf(server.services).db;
+    expect(db.records({ kinds: ["size.allowed"] })).toEqual([]);
+  });
+
   it("set the reviewer per change class on this computer only, never for a sensitive change", async () => {
     const project = await server.services.projects.create({
       source: { type: "local", path: mkdtempSync(join(base, "project-")) },

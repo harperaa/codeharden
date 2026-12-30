@@ -3,6 +3,7 @@ import type {
   VerificationFinding,
   VerificationMeasures,
   VerificationOverride,
+  VerificationSizeAllowance,
 } from "@codeden/contracts";
 import type { DashboardApi } from "../harden-dashboard-api";
 import { ApiRequestError } from "../http";
@@ -23,6 +24,7 @@ type VerificationCalls = Pick<
   | "verificationPrRuns"
   | "verificationPrChecks"
   | "verificationAccept"
+  | "verificationAllowSize"
   | "verificationEscape"
   | "verificationVerify"
   | "verificationDecideEscape"
@@ -67,6 +69,7 @@ export function mockVerificationApi(
   const decided = new Map<string, VerificationEscape>();
   const confirmedTools = new Map<string, string[]>();
   const confirmedFindings = new Set<string>();
+  const allowedSizes = new Map<string, VerificationSizeAllowance>();
   const acceptsOf = (projectId?: string) =>
     [...accepted.values()].filter((o) => projectId === undefined || o.projectId === projectId)
       .length;
@@ -93,6 +96,10 @@ export function mockVerificationApi(
             measures: withActions(p.measures, acceptsOf(p.projectId), [...mine, ...confirmedHere]),
             open: p.open.map((o) => ({
               ...o,
+              // Its size allowed: verification runs again.
+              ...(allowedSizes.has(`${p.projectId}#${o.prNumber}`)
+                ? { state: "running" as const, failures: [], finishedAt: null }
+                : {}),
               accepted: o.accepted || accepted.has(`${p.projectId}#${o.prNumber}#${o.headSha}`),
             })),
             escapes: [...confirmedHere, ...mine, ...p.escapes],
@@ -132,7 +139,28 @@ export function mockVerificationApi(
     },
     verificationPrChecks: async (projectId, prNumber) =>
       later({ projectId, prNumber, checks: mockHeadChecks(projectId, prNumber), problem: null }),
-    verificationPrRuns: async (projectId, prNumber) => later(scenario.prRuns(projectId, prNumber)),
+    verificationPrRuns: async (projectId, prNumber) => {
+      const runs = scenario.prRuns(projectId, prNumber);
+      const mine = allowedSizes.get(`${projectId}#${prNumber}`);
+      return later({ ...runs, sizeAllowances: [...runs.sizeAllowances, ...(mine ? [mine] : [])] });
+    },
+    verificationAllowSize: async (projectId, prNumber, reason) => {
+      allowedSizes.set(`${projectId}#${prNumber}`, {
+        id: `size-${prNumber}`,
+        projectId,
+        prNumber,
+        sessionId: null,
+        reason,
+        allowedBy: { kind: "person", sessionId: null },
+        measured: { lines: 5421, files: 48 },
+        ceiling: { lines: 6506, files: 58 },
+        carriedFrom: null,
+        at: new Date().toISOString(),
+      });
+      return later({
+        text: `Recorded: #${prNumber} may be over the size limit, and its verification starts again by itself.`,
+      });
+    },
     verificationAccept: async (req) => {
       const item = scenario
         .page(30)

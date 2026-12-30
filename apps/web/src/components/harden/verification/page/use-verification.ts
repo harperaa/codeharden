@@ -56,6 +56,13 @@ export function useVerificationActions() {
     onError: (error) => toast.error("Not accepted", { description: reason(error) }),
     onSettled: settled,
   });
+  const allowSize = useMutation({
+    mutationFn: (req: { projectId: string; prNumber: number; reason: string }) =>
+      client.dashboard.verificationAllowSize(req.projectId, req.prNumber, req.reason),
+    onSuccess: (res) => toast.success(res.text),
+    onError: (error) => toast.error("Size not allowed", { description: reason(error) }),
+    onSettled: settled,
+  });
   const recordEscape = useMutation({
     mutationFn: (req: VerificationEscapeRequest) => client.dashboard.verificationEscape(req),
     onSuccess: (e) => toast.success(`Escape recorded against #${e.prNumber}.`),
@@ -97,7 +104,7 @@ export function useVerificationActions() {
     onError: (error) => toast.error("Not confirmed", { description: reason(error) }),
     onSettled: settled,
   });
-  return { accept, recordEscape, verify, decideEscape, confirmTools, confirmFinding };
+  return { accept, allowSize, recordEscape, verify, decideEscape, confirmTools, confirmFinding };
 }
 
 /** The tools confirmed and seen for the Confirm tools list; read only while it is open. */

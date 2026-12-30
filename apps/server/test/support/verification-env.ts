@@ -123,6 +123,8 @@ export function createVerificationEnv(
     own: true,
     /** GitHub's count of the pull request's changed files; null: the list's length. */
     changedFiles: null as number | null,
+    /** Lines the pull request adds, beside the 2 it deletes. */
+    additions: 10,
     pm: [] as Array<{ text: string; sessionId?: string }>,
     busy: new Set<string>(),
     place: new Map<string, "sandbox" | "local" | "unknown">(),
@@ -339,7 +341,7 @@ export function createVerificationEnv(
           checks: "pending",
           failedChecks: [],
           mergeable: "mergeable",
-          additions: 10,
+          additions: state.additions,
           deletions: 2,
           files: state.pr.files,
           changedFiles: state.changedFiles ?? state.pr.files.length,
