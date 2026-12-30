@@ -1,4 +1,4 @@
-import { githubPrId, type OwnerGrantCover } from "@codeden/contracts";
+import { type GithubPr, githubPrId, type OwnerGrantCover } from "@codeden/contracts";
 import { z } from "zod";
 import { defineTool, type ServerToolContext, ToolError } from "../../mcp/define";
 import { asTool } from "../../mcp/tools/factory/shared";
@@ -11,6 +11,7 @@ import { mergeAcknowledgements, mergeBlockers } from "../dashboard/merge-rule";
 import { holdReader } from "../dashboard/rollup-parts";
 import { servicesDeps } from "../dashboard/services-deps";
 import { informChange } from "./inform";
+import { ciPassedForMerge } from "./merge-ci";
 import { managedProject } from "./targets";
 import { claimFields } from "./tools-changes";
 
@@ -27,7 +28,7 @@ async function readFacts(
   projectId: string,
   number: number,
   head: string,
-): Promise<{ facts: PrFacts; blockers: string[]; title: string }> {
+): Promise<{ facts: PrFacts; blockers: string[]; pr: GithubPr }> {
   const deps = servicesDeps(services);
   const pr = await services.github.getPrStatus(projectId, number);
   if (pr.state === "merged") throw new ToolError(`#${number} is merged already.`);
@@ -66,18 +67,32 @@ async function readFacts(
   }
   const state = prState(facts, factory.activePrs.has(number));
   const hold = holdReader(sandboxes, failed)(pr.sessionId ?? null);
-  return { facts, blockers: mergeBlockers(facts, state, { hold }), title: pr.title };
+  return { facts, blockers: mergeBlockers(facts, state, { hold }), pr };
 }
 
-/** Whether the owner's words name the pull request or its author. A number alone may be anything. */
+/** "not #12", "all except #12 and #13": what follows in the sentence isn't named. */
+const LEFT_OUT =
+  /(?:\b(?:not|never|except|without|skip|leave|but no|other than|apart from|instead of|excluding)\b|n't\b)/;
+
+/**
+ * Whether the owner's words name the pull request or its author, and not to leave it out. A
+ * number alone may be anything, and so may a word that is also someone's login: it needs its @.
+ */
 export function names(quote: string, number: number, author: string | null): boolean {
-  const text = quote.toLowerCase();
-  const words: string[] = text.match(/[a-z0-9_-]+/g) ?? [];
-  const numbered = [...text.matchAll(/(?:#|\/pull\/|\b(?:pr|merge|pull request) )(\d+)\b/g)];
-  return (
-    numbered.some((m) => Number(m[1]) === number) ||
-    (author !== null && words.includes(author.toLowerCase()))
-  );
+  const login = author?.toLowerCase();
+  return quote
+    .toLowerCase()
+    .replace(/\u2019/g, "'")
+    .split(/[.!?;\n](?:\s|$)/)
+    .some((sentence) => {
+      const numbered = sentence.matchAll(/(?:#|\/pull\/|\b(?:pr|merge|pull request) )(\d+)\b/g);
+      const at = sentence.matchAll(/(?<![\w@/.-])@([a-z0-9][a-z0-9-]*(?:\[bot\])?)/g);
+      const found = [
+        ...[...numbered].filter((m) => Number(m[1]) === number),
+        ...[...at].filter((m) => m[1] === login),
+      ];
+      return found.some((m) => !LEFT_OUT.test(sentence.slice(0, m.index)));
+    });
 }
 
 async function merge(
@@ -99,7 +114,7 @@ async function merge(
   // Nothing is read from GitHub for a manager who may not merge at all.
   ownerGrants.authorize(ctx, need(["merge"]), input);
 
-  const { facts, blockers, title } = await readFacts(services, project.id, number, head);
+  const { facts, blockers, pr } = await readFacts(services, project.id, number, head);
   if (facts.sync) {
     throw new ToolError(
       `#${number} brings upstream commits. A sync is merged only by the documented procedure (docs/codeharden-sync-cooldown.md, scripts/harden/sync-merge.sh) on the owner's yes for that head, never here.`,
@@ -118,9 +133,11 @@ async function merge(
   const { author } = facts.shown;
   if (!facts.trustedAuthor && !names(authority.quote, number, author)) {
     throw new ToolError(
-      `#${number} is by ${author ?? "an unknown author"}, who isn't on the project's trusted list, and the owner's words name neither the pull request nor its author. Nothing was merged. Tell the owner.`,
+      `#${number} is by ${author ?? "an unknown author"}, who isn't on the project's trusted list, and the owner's words name neither the pull request (#${number}) nor its author (with the @). Nothing was merged. Tell the owner.`,
     );
   }
+  // Our own gate: GitHub may let an administrator's merge past the branch's protection.
+  const passed = await ciPassedForMerge(services, pr);
   // The head goes along, so GitHub refuses too when it moves now. Never an admin override.
   const done = await services.github.mergePr(githubPrId(project.id, number), {
     method: facts.mergeMethod,
@@ -128,21 +145,26 @@ async function merge(
   });
   if (!done.merged) throw new ToolError(`GitHub did not merge #${number}.`);
   informChange(services.inbox, authority, {
-    what: `Merged #${number}`,
+    what: `Merged #${number} into ${pr.baseBranch}`,
     lines: [
-      `${title} (${project.name}), at ${head.slice(0, 12)}, with ${facts.shown.checks.passed} passed checks.`,
+      `${pr.title} (${project.name}) into ${pr.baseBranch}, at ${head.slice(0, 12)}, with ${passed} CI ${passed === 1 ? "check" : "checks"} passed.`,
       ...acks.map((a) => a.reason),
       ...(protectedFiles ? [`Files: ${facts.ackFiles.map((f) => f.path).join(", ")}`] : []),
     ],
     projectId: project.id,
   });
-  return { merged: number, commit: done.sha, noted: acks.map((a) => a.reason) };
+  return {
+    merged: number,
+    into: pr.baseBranch,
+    commit: done.sha,
+    noted: acks.map((a) => a.reason),
+  };
 }
 
 export const mergePullRequest = defineTool({
   name: "merge_pull_request",
   description:
-    "Merge a pull request for the owner, at exactly the head you looked at. Only in a turn the owner's own message started, with their words in `instruction`, or under a live grant that covers merging (changes to protected or sensitive files need protected areas too). It reads GitHub now and refuses a moved head, a failed, missing or running check, conflicts, requested changes, a draft, a hold and an upstream sync. There is no override: fix the reason, then call it again.",
+    "Merge a pull request for the owner, at exactly the head you looked at. Only in a turn the owner's own message started, with their words in `instruction`, or under a live grant that covers merging (changes to protected or sensitive files need protected areas too). It reads GitHub now and refuses a moved head, a failed, missing or running check, a head whose CI didn't really run, conflicts, requested changes, a draft, a hold and an upstream sync. There is no override: fix the reason, then call it again.",
   roles: ["orchestrator", "pm"],
   scope: "global",
   input: z.object({
