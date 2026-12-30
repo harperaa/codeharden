@@ -44,13 +44,15 @@ const LONGEST_LABEL = 30;
 const LONGEST_QUESTION = 170;
 
 /**
- * A question with its choices inside it: words you pick up. `about`: which work it is of. `said`:
+ * A question with its choices inside it: words you pick up. `who` asks, and `about`: which work it
+ * is of, or whose question. `said`:
  * how the conversation asked it, which names the work where the question alone ("Try again?")
- * doesn't. `more`: how many questions wait after it.
+ * doesn't. `before`: what they said right before they asked. `more`: how many questions wait after
+ * it.
  *
  * An approval is never put this way: an agent wrote what it asks for, and must not be able to
- * write a sentence around the words that allow it. It is said in this page's own words (`who`
- * asks, if that is known), and everything of the agent's stands below, apart from the buttons.
+ * write a sentence around the words that allow it. It is said in this page's own words, and
+ * everything of the agent's stands below, apart from the buttons.
  */
 export function askPage(
   need: DenNeed,
@@ -58,8 +60,15 @@ export function askPage(
     who,
     about,
     said,
+    before = null,
     more,
-  }: { who: string | null; about: string | null; said: string | null; more: number },
+  }: {
+    who: string;
+    about: string | null;
+    said: string | null;
+    before?: string | null;
+    more: number;
+  },
 ): Pick<Page, "main" | "detail" | "isCode" | "need" | "isList" | "pressable"> {
   const isBetter = (text: string) =>
     text.endsWith("?") && text.length > need.question.length && text.length <= LONGEST_QUESTION;
@@ -77,11 +86,13 @@ export function askPage(
   const total = options.reduce((sum, option) => sum + option.label.length, 0);
   const isList =
     isApproval(need) ||
+    // One choice beside the person's own words is a way out, not the answer.
+    (need.freeText && options.length === 1) ||
     options.length > 3 ||
     options.some((option) => option.hint || option.label.length > LONGEST_LABEL) ||
     question.length + total > LONGEST_QUESTION + 40;
   const clause = new Clause();
-  if (isExact) clause.say(who ? `${who} asks for your approval` : "This needs your approval");
+  if (isExact) clause.say(`${who} asks for your approval`);
   else if (isList || !options.length) clause.say(question);
   else if (!isOwnQuestion(need) || !sayInside(clause, question, options)) {
     clause.say(question);
@@ -104,7 +115,7 @@ export function askPage(
   const parts = (
     isExact
       ? [detail, title, about, rest]
-      : [isBySaid ? null : about, isCut ? asked.trim() : null, detail, rest]
+      : [before, isBySaid ? null : about, isCut ? asked.trim() : null, detail, rest]
   )
     .filter((part) => !!part)
     .map((part) => {
@@ -175,8 +186,9 @@ function sayInside(clause: Clause, question: string, options: DenOption[]): bool
 }
 const choice = (clause: Clause, option: DenOption, text: string, more: Partial<Token> = {}) =>
   clause.say(text, { phrase: `o:${option.id}`, rule: "needs", strong: option.primary, ...more });
+/** One word alone can be a name: "SQLite, or Postgres". */
 const lowerFirst = (text: string) =>
-  /^[A-Z][a-z]/.test(text) ? (text[0] ?? "").toLowerCase() + text.slice(1) : text;
+  /^[A-Z][a-z]+\s/.test(text) ? (text[0] ?? "").toLowerCase() + text.slice(1) : text;
 const capital = (text: string) => (text[0] ?? "").toUpperCase() + text.slice(1);
 
 /** The question the full stop asks. Its answers are the engine's own. */
@@ -186,7 +198,7 @@ export function stopPage(
 ): Pick<Page, "main" | "pressable" | "detail" | "need" | "isList"> {
   const drain = need.options.find((option) => option.id === "drain");
   const now = need.options.find((option) => option.id === "now");
-  if (!drain || !now) return askPage(need, { who: null, about: null, said: null, more: 0 });
+  if (!drain || !now) return askPage(need, { who: "", about: null, said: null, more: 0 });
   const clause = new Clause();
   if (inFlight) {
     choice(clause, drain, `Finish the ${inFlight === 1 ? "one" : cardinal(inFlight)} in flight,`);

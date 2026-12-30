@@ -1,4 +1,10 @@
-import type { GithubChecksSummary, GithubReview } from "@codeden/contracts";
+import type {
+  GithubChecksSummary,
+  GithubReview,
+  LocalChange,
+  LocalCheckRun,
+  LocalComment,
+} from "@codeden/contracts";
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
@@ -85,3 +91,43 @@ export const githubSyncState = sqliteTable("github_sync_state", {
   lastError: text("last_error"),
   updatedAt: text("updated_at").notNull(),
 });
+
+/**
+ * What a project without GitHub keeps besides its rows above (§9, Local projects), written with
+ * the `local.*` events. A project's rows go once its work moved to a GitHub repository.
+ */
+export const localChanges = sqliteTable(
+  "local_changes",
+  {
+    projectId: text("project_id").notNull(),
+    number: integer("number").notNull(),
+    change: json<LocalChange>("change").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.number] })],
+);
+
+export const localComments = sqliteTable(
+  "local_comments",
+  {
+    projectId: text("project_id").notNull(),
+    id: integer("id").notNull(),
+    /** The work item or change it is on. */
+    number: integer("number").notNull(),
+    comment: json<LocalComment>("comment").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.id] }),
+    index("local_comments_number").on(t.projectId, t.number),
+  ],
+);
+
+/** The latest run of the checks on each tree (git's id of a whole set of files). */
+export const localCheckRuns = sqliteTable(
+  "local_check_runs",
+  {
+    projectId: text("project_id").notNull(),
+    tree: text("tree").notNull(),
+    run: json<LocalCheckRun>("run").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.tree] })],
+);

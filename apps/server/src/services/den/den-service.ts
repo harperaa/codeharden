@@ -121,7 +121,7 @@ const isDraining = ({ project, loop }: Pick<Factory, "project" | "loop">): boole
 
 function denProject(
   ctx: FactoryContext,
-  { project, loop }: Factory,
+  { project, loop, items }: Factory,
   globalKill: boolean,
 ): DenProject {
   const limits = project.factoryLimits;
@@ -138,6 +138,7 @@ function denProject(
     stillRunning: project.killSwitch || globalKill ? loop.stillRunning : [],
     pausedReason: loop.pausedReason,
     scout: project.autonomyMode === "dark_factory" ? scoutLooking(ctx, loop) : null,
+    mergedToday: factoryStats(items, ctx.now()).mergedToday,
     spendToday: shownSpend(spend),
     dailyBudget: limits.dailyBudget,
   };

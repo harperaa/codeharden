@@ -5,6 +5,19 @@ import type { GuideOption, GuideQuestion } from "./questions";
 
 const YES = ["yes", "yes please", "yep", "sure", "ok", "okay", "go ahead", "do it", "let's go"];
 const NO = ["no", "no thanks", "not now", "later", "skip"];
+const KEEP_HERE = [
+  "keep it here",
+  "keep it local",
+  "just keep it local",
+  "local",
+  "locally",
+  "on this computer",
+  "on my computer",
+  "keep it on my computer",
+  "no github",
+  "not on github",
+  "without github",
+];
 const LEAVE = [
   "leave the tutorial",
   "stop the tutorial",
@@ -31,7 +44,11 @@ export const asksToStartOver = (text: string) => says(START_OVER, text);
 export function optionMeant({ options }: GuideQuestion, text: string): GuideOption | undefined {
   const exact = options.find((o) => sameWords(o.label, text));
   if (exact) return exact;
+  // Before anything else it could mean, such as the name of a repository.
+  const here = says(KEEP_HERE, text) && options.find((o) => o.id === "keep-here");
+  if (here) return here;
   if (says(YES, text)) return options.find((o) => o.primary);
-  if (says(NO, text)) return options.find((o) => ["decline", "skip", "leave"].includes(o.id));
+  if (says(NO, text))
+    return options.find((o) => ["decline", "skip", "leave", "keep-here"].includes(o.id));
   return undefined;
 }

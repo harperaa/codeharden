@@ -4,6 +4,7 @@ import {
   GithubLabelRequest,
   GithubListQuery,
   MergePrRequest,
+  SetIssueStateRequest,
   TriageIssueRequest,
 } from "@codeden/contracts";
 import { Hono } from "hono";
@@ -44,8 +45,18 @@ export function projectGithubRoutes(s: AppServices) {
           c.req.param("id"),
           issueNumber(c.req.param("number")),
           c.req.valid("json").body,
+          "user",
         ),
         201,
+      ),
+    )
+    .post("/:id/github/issues/:number/state", jsonBody(SetIssueStateRequest), (c) =>
+      c.json(
+        s.github.setIssueState(
+          c.req.param("id"),
+          issueNumber(c.req.param("number")),
+          c.req.valid("json"),
+        ),
       ),
     )
     .post("/:id/github/issues/:number/labels", jsonBody(GithubLabelRequest), async (c) =>
@@ -68,14 +79,19 @@ export function projectGithubRoutes(s: AppServices) {
     );
 }
 
-/** `/api/prs/:id` (`<projectId>:<number>`): details, the diff of every changed file, merge. */
+/**
+ * `/api/prs/:id` (`<projectId>:<number>`): details, the diff of every changed file, merge, and for
+ * a project whose work is kept here, closing it or undoing the merge.
+ */
 export function prRoutes(s: AppServices) {
   return new Hono()
     .get("/:id", async (c) => c.json(await s.github.getPrDetails(c.req.param("id"))))
     .get("/:id/diff", async (c) => c.json(await s.github.getPrDiff(c.req.param("id"))))
     .post("/:id/merge", jsonBody(MergePrRequest), async (c) =>
       c.json(await s.github.mergePr(c.req.param("id"), c.req.valid("json"))),
-    );
+    )
+    .post("/:id/close", (c) => c.json(s.github.closePr(c.req.param("id"))))
+    .post("/:id/undo", async (c) => c.json(await s.github.undoPr(c.req.param("id"))));
 }
 
 /** `/api/sessions/:id/github`: the session's issue and PR status. */

@@ -19,6 +19,7 @@ import { ACTIVE_STAGES, OWNED_STAGES, VIEW_ITEMS } from "../../services/factory/
 import { isHardenedForkCheckout } from "../../services/harden/checkout";
 import { retryRunFailed } from "../../services/inbox-retry";
 import { ciAnswersOf } from "../ci-answers";
+import { hasGithubRepository } from "../github-project";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { recordAcknowledged } from "../verification/page-actions";
 import { verificationOf } from "../verification/routes";
@@ -102,7 +103,7 @@ export function servicesDeps(s: AppServices): DashboardDeps {
       ];
     });
     const loop = ctx.store.loopOrNew(projectId, now());
-    const openIssues = ctx.github.isGithubProject(projectId)
+    const openIssues = hasGithubRepository(s.github, projectId)
       ? ctx.github.openIssues(projectId)
       : [];
     return {
@@ -130,7 +131,9 @@ export function servicesDeps(s: AppServices): DashboardDeps {
       }
     },
     openInbox: () => s.inbox.list({ status: "open" }),
-    openPrs: (projectId) => s.github.data.prs(projectId, "open"),
+    // GitHub's only: a project's own work, kept on this computer, is decided on its Work tab.
+    openPrs: (projectId) =>
+      hasGithubRepository(s.github, projectId) ? s.github.data.prs(projectId, "open") : [],
     ciPassed: (pr) => ciAnswersOf(s).of(pr),
     factory,
     transcriptItem: (sessionId, itemId) => s.sessionRepo.item(sessionId, itemId)?.item ?? null,
@@ -159,7 +162,7 @@ export function servicesDeps(s: AppServices): DashboardDeps {
       await s.github.getPrStatus(projectId, number);
     },
     openIssues: (projectId) =>
-      ctx.github.isGithubProject(projectId) ? ctx.github.openIssues(projectId) : [],
+      hasGithubRepository(s.github, projectId) ? ctx.github.openIssues(projectId) : [],
     complete: (job, system, prompt) => s.utility.complete(job, system, prompt),
     modelAvailable: () => s.runner.isConnected() && s.runner.providers().length > 0,
     historyEvents: (afterSeq, limit) => historyRows(s, afterSeq, limit),

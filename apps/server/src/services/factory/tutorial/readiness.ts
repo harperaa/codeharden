@@ -11,15 +11,16 @@ import { problem } from "./machine";
 
 /**
  * What the tutorial needs on this computer, one missing thing at a time and in the order it is
- * easiest to fix: an agent, Node.js for the app, a browser for the agents' screenshots, GitHub,
- * and a name for the commits. Read again whenever the person says they fixed it.
+ * easiest to fix: an agent, Node.js for the app, a browser for the agents' screenshots, and a name
+ * for the commits. Read again whenever the person says they fixed it. GitHub isn't among them: it
+ * only matters to someone who chooses it (`signInToGithub`).
  */
 
 export interface ReadinessDeps {
   exec: Exec;
   home: string;
   setup: Pick<SetupService, "status">;
-  github: Pick<GithubService, "auth" | "connection">;
+  github: Pick<GithubService, "connection">;
   factory: Pick<FactoryService, "providerChoices" | "providerRunnableNow">;
   signInCommand: () => string;
   /** The switch that stops every factory. */
@@ -55,14 +56,9 @@ export async function missingHere(
   { fresh }: { fresh: boolean },
 ): Promise<TutorialProblem | null> {
   if (deps.globalStop()) return problem("all_stopped");
-  if (fresh) deps.github.auth.invalidate();
-  const [choices, checks, github, node, name, email] = await Promise.all([
+  const [choices, checks, node, name, email] = await Promise.all([
     agents(deps, fresh),
-    deps.setup.status({ refresh: fresh }).then(
-      (status) => status.checks,
-      () => [],
-    ),
-    deps.github.connection(),
+    checksOf(deps, fresh),
     deps.exec("node", ["--version"], { timeoutMs: 10_000 }).catch(() => null),
     gitLine(deps.exec, deps.home, ["config", "--get", "user.name"]),
     gitLine(deps.exec, deps.home, ["config", "--get", "user.email"]),
@@ -78,13 +74,30 @@ export async function missingHere(
     return problem("node", null, { kind: "install", command: null, url: "https://nodejs.org" });
   const browser = checks.find((c) => c.id === "browser");
   if (browser && browser.state !== "ok") return problem("browser", null, asFix(browser.fix));
-  if (!github.connected) {
-    const login = { kind: "login" as const, command: deps.signInCommand(), url: null };
-    return problem("github", github.message, fixOf("gh") ?? login);
-  }
   if (!name || !email) return problem("git_identity", null, fixOf("git"));
   return null;
 }
+
+/** What signing in to GitHub takes: its own tool first, where that is missing, then its sign-in. */
+export async function signInToGithub(
+  deps: Pick<ReadinessDeps, "setup" | "github" | "signInCommand">,
+  { fresh }: { fresh: boolean },
+): Promise<TutorialProblem> {
+  const [{ message }, checks] = await Promise.all([
+    deps.github.connection(),
+    checksOf(deps, fresh),
+  ]);
+  const tool = checks.find((c) => c.id === "gh");
+  const login = { kind: "login" as const, command: deps.signInCommand(), url: null };
+  return problem("github", message, asFix(tool?.fix) ?? login);
+}
+
+/** What setup found on this computer; nothing when it couldn't look. */
+const checksOf = ({ setup }: Pick<ReadinessDeps, "setup">, refresh: boolean) =>
+  setup.status({ refresh }).then(
+    (status) => status.checks,
+    () => [],
+  );
 
 /** Every agent and whether it can work; after a fix, looked at afresh before it says no. */
 async function agents({ factory }: Pick<ReadinessDeps, "factory">, fresh: boolean) {

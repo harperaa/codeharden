@@ -87,7 +87,7 @@ Run as many sessions as you like, side by side, with different agents on differe
 
 ### 3. A software factory
 
-Turn on the software factory for a project, and the GitHub issues you file become pull requests. You file an issue, and a team of agents takes it from there:
+Turn on the software factory for a project, and the issues you file become pull requests, on GitHub or entirely on your computer. You file an issue, and a team of agents takes it from there:
 
 - **Bugs** are reproduced with a failing test, fixed, and reviewed.
 - **Features** are planned, built to a spec with tests, and reviewed.
@@ -111,7 +111,7 @@ Both factory levels are **experimental**. Try them on a test repository first, o
 
 ### One conversation, your factories around it
 
-**The Den** is a full-screen view for when you'd rather hand work over than steer it. You talk to the orchestrator, and see what you asked for being built, checked and shipped around your words. It can look four ways, from a factory hall lit only by its own work to a single sentence that is always true. [Meet the Den](docs/den.md)
+**The Den** is a full-screen view for when you'd rather hand work over than steer it. You talk to your project's manager, and see what you asked for being built, checked and shipped around your words. It can look four ways, from a factory hall lit only by its own work to a single sentence that is always true. [Meet the Den](docs/den.md)
 
 ## Works with the agents you already use
 
@@ -242,7 +242,7 @@ It stays on your computer, in `~/.codeharden/`. The only network traffic is your
 No. CodeHarden sends no usage data anywhere.
 
 **Does it work without GitHub?**
-Yes. Sessions, the workbench and automations all work on local folders. Issues, pull requests, the factories and cloud sandboxes need GitHub.
+Yes. Sessions, the workbench, automations and the factories all work on local folders; without GitHub, a factory's issues and pull requests [stay on your computer](docs/software-factory.md#without-github). Cloud sandboxes need GitHub.
 
 **Will it mess up my code?**
 No. Agents work in their own copies of your project on their own branches. Your own checkout and branch are never touched.

@@ -10,6 +10,8 @@ export interface ProjectRedetectorDeps {
   repo: SessionRepo;
   /** A project became a GitHub project or moved to another repository: sync it now. */
   onGithubChanged?: (projectId: string) => void;
+  /** A GitHub repository was found for a project with local work, which moves there first. */
+  onGithubPending?: (projectId: string) => void;
   log?: (message: string) => void;
 }
 
@@ -94,6 +96,7 @@ export class ProjectRedetector {
           this.deps.log?.(`projects: ${result.project.name}: ${result.message}`);
           if (github) this.deps.onGithubChanged?.(projectId);
         }
+        if (result.outcome === "github_pending") this.deps.onGithubPending?.(projectId);
         return result;
       })
       .finally(() => {

@@ -5,6 +5,7 @@ import { hallGeometry } from "../gl/hall-structure";
 import type { Lamp } from "../gl/lamp";
 import { Renderer } from "../gl/renderer";
 import type { Letter, LetterStyle } from "../talk/letters";
+import { AtWork } from "./at-work";
 import { Casting } from "./casting";
 import { AMBER } from "./colours";
 import type { HallContext } from "./context";
@@ -32,7 +33,7 @@ export interface PageSide {
   lettersOf(messageId: string): { letters: Letter[]; style: LetterStyle } | null;
   /** The words of that message heat up, are away, or are back as a record. */
   setPouring(messageId: string, state: "hot" | "away" | "back" | null): void;
-  /** Where the orchestrator's last words end, in CSS pixels. */
+  /** Where the last words said to you end, in CSS pixels. */
   mouth(): { x: number; y: number };
   /** The top of the words that show, in CSS pixels: above it the hall may be bright. */
   readingTop(): number;
@@ -55,6 +56,7 @@ export class Hall implements HallContext {
   private readonly loop: FrameLoop;
   private readonly pace: Pace;
   private readonly show: LightShow;
+  private readonly atWork: AtWork;
   private readonly power: Power;
   private readonly door: GreatDoor;
   private readonly lamps: WaitingLamps;
@@ -86,8 +88,8 @@ export class Hall implements HallContext {
       this.renderer,
       this.pace,
       () => this.draw(),
-      () => {
-        this.renderer.quality++;
+      (quality) => {
+        this.renderer.quality = quality;
         this.fit();
       },
       host.giveUp,
@@ -96,6 +98,7 @@ export class Hall implements HallContext {
     this.renderer.add(hallGeometry());
     this.stage = new Stage(this);
     this.show = new LightShow(this, this.stage);
+    this.atWork = new AtWork(this, this.stage, this.show);
     this.power = new Power(this);
     this.door = new GreatDoor(this, this.stage);
     this.lamps = new WaitingLamps(this, this.stage);
@@ -122,7 +125,8 @@ export class Hall implements HallContext {
       this.show.rolling(piece, seconds, direction);
       this.line.hearRolling(piece, seconds);
     };
-    this.stage.onToolMoves = (at, seconds) => this.sound?.play("tools", { at, seconds });
+    this.stage.onArrived = (piece) => this.show.arrived(piece);
+    this.stage.forge.onMoves = (at, seconds) => this.sound?.play("tools", { at, seconds });
   }
 
   /** Gets everything ready to draw. The page goes on meanwhile. */
@@ -169,6 +173,7 @@ export class Hall implements HallContext {
     on("dropped", ({ work }) => this.line.dropped(work));
     on("shipped", ({ work }) => this.line.shipped(work));
     on("message", () => this.line.faceTheQuestion());
+    on("answered", () => this.line.faceTheQuestion());
     on("delta", () => this.voice.speak());
     on("scout", () => this.searchlight.follow());
     on("found", () => this.searchlight.found());
@@ -191,6 +196,7 @@ export class Hall implements HallContext {
       engine.subscribe(() => {
         if (pageHidden()) return;
         this.stage.reconcile(engine.state.works);
+        this.atWork.follow();
         this.searchlight.follow();
       }),
     );
@@ -212,8 +218,10 @@ export class Hall implements HallContext {
     this.line.reset();
     this.show.reset();
     this.power.reset();
-    this.stage.reset(this.engine.state.works);
-    this.lamps.reset();
+    const asked = this.page.askedAbout();
+    this.stage.reset(this.engine.state.works, asked);
+    this.atWork.reset();
+    this.lamps.reset(asked);
     this.searchlight.reset();
     this.door.reset();
     this.signs.reset();
@@ -222,7 +230,9 @@ export class Hall implements HallContext {
   }
 
   setTheme(): void {
-    this.renderer.shared.uDay.value = this.host.theme === "light" ? 1 : 0;
+    const isDay = this.host.theme === "light";
+    this.renderer.shared.uDay.value = isDay ? 1 : 0;
+    this.power.setTheme(isDay);
     this.loop.wake();
   }
 
@@ -331,8 +341,11 @@ export class Hall implements HallContext {
     const { renderer, stage, timeline } = this;
     const flying = renderer.sparks.advance(timeline.now);
     // Sparks need pictures to fly in even when nothing else moves.
-    if (flying && !timeline.busy) timeline.run(0.25, () => {});
-    if (stage.flush()) this.page.piecesMoved();
+    if (flying && timeline.idleFor > 0) timeline.run(0.25, () => {});
+    if (stage.flush()) {
+      this.atWork.place();
+      this.page.piecesMoved();
+    }
     if (stage.solidsMoved) {
       stage.solidsMoved = false;
       this.signs.check();

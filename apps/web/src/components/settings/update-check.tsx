@@ -1,9 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, RotateCcw } from "lucide-react";
-import { canUpdate } from "@/components/shell/update-banner";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
-import { updatesKey, useUpdateActions, useUpdates } from "@/lib/updates";
+import { canUpdate, updatesKey, useUpdateActions, useUpdates } from "@/lib/updates";
 
 /**
  * About (§16): the running version against the latest on npm with "Check now" and "Update

@@ -16,8 +16,11 @@ export interface ScrollOptions {
 
 /** The two ways the conversation scrolls: gliding by itself, and by hand. */
 export class Scroll {
-  /** The person scrolled to an earlier exchange: nothing moves them away from it. */
-  browsing = false;
+  /**
+   * Whether they scrolled to the end of the last exchange. Told by where the scroll went, because
+   * a reply that is still written has a new end a moment later.
+   */
+  isAtEnd = false;
   private glide = 0;
   private rest: ReturnType<typeof setTimeout> | undefined;
 
@@ -40,13 +43,28 @@ export class Scroll {
     });
     log.addEventListener("scroll", () => {
       if (!this.browsing) return;
+      this.lookForEnd();
       if (this.isAtTop) options.atStart();
-      clearTimeout(this.rest);
-      this.rest = setTimeout(() => options.cameToRest(), REST_MS);
+      this.restSoon();
     });
     log.addEventListener("pointermove", () => options.moved(), { passive: true });
   }
 
+  /**
+   * The person has scrolled away from where the conversation goes on: nothing moves them from
+   * there. What they scroll past is all there to read, not only the exchange at the still point.
+   */
+  get browsing(): boolean {
+    return this.log.classList.contains("browsing");
+  }
+  set browsing(on: boolean) {
+    this.log.classList.toggle("browsing", on);
+  }
+
+  private lookForEnd(): void {
+    const { scrollTop, clientHeight, scrollHeight } = this.log;
+    this.isAtEnd = scrollTop + clientHeight >= scrollHeight - 8;
+  }
   private get isAtTop(): boolean {
     return this.log.scrollTop < this.log.clientHeight / 2;
   }
@@ -55,8 +73,16 @@ export class Scroll {
   browse(isBack: boolean): void {
     cancelAnimationFrame(this.glide);
     this.browsing = true;
+    this.lookForEnd();
     // At the very top nothing scrolls any more, so this asks as well.
     if (isBack && this.isAtTop) this.options.atStart();
+    // And where nothing scrolls at all it is over as well.
+    this.restSoon();
+  }
+
+  private restSoon(): void {
+    clearTimeout(this.rest);
+    this.rest = setTimeout(() => this.options.cameToRest(), REST_MS);
   }
 
   to(place: number, smoothly: boolean): void {

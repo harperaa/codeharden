@@ -5,7 +5,7 @@ import { redactSecrets } from "@/lib/redact";
  * What an agent is doing right now (#264): the thought bubble above its head. Each new item in
  * its live transcript becomes a short activity: the tool call's title ("Edit
  * src/factory/queue.ts", "Run pnpm test", "Read DESIGN.md", "Search: withReviewer"), or, when no
- * tool call ran lately, a snippet of its latest reasoning or reply. Only titles are used: a
+ * tool call ran lately, that it thinks or writes, and what came of it. Only titles are used: a
  * command shows its program and subcommand, never its arguments, and every text goes through
  * `redactSecrets`, so the scene can't leak a token. One bubble per agent, changing at most every
  * two seconds and fading a few seconds after it appeared. Pure, so it's unit-tested.
@@ -18,6 +18,8 @@ export interface Activity {
   itemId: string;
   kind: ActivityKind;
   text: string;
+  /** It began before anybody watched: what the agent is at, and nothing that just happened. */
+  past?: true;
 }
 
 /** Bubble text is cut to about this many characters, with an ellipsis. */
@@ -88,7 +90,10 @@ export function activityOf(item: Item): Activity | null {
     const text = item.summary ?? (item.redacted ? "" : item.text);
     return text.trim() ? make("think", text) : make("think", "Thinking…");
   }
-  if (item.kind === "assistant_message") return item.text.trim() ? make("think", item.text) : null;
+  if (item.kind === "assistant_message") {
+    if (item.text.trim()) return make("think", item.text);
+    return item.status === "in_progress" ? make("think", "Writing…") : null;
+  }
   if (item.kind !== "tool_call") return null;
   switch (item.toolKind) {
     case "command":
@@ -122,6 +127,8 @@ export interface AgentActivity {
   shownAt: number;
   /** The next bubble, held back until `BUBBLE_MIN_MS` has passed. */
   pending: Activity | null;
+  /** Reasoning or a reply that began right after a tool call, until that call had its time. */
+  waiting: Activity | null;
   /** When it last ran a tool. */
   toolAt: number;
   /** The latest activities, newest first. */
@@ -132,6 +139,7 @@ export const NO_ACTIVITY: AgentActivity = {
   shown: null,
   shownAt: Number.NEGATIVE_INFINITY,
   pending: null,
+  waiting: null,
   toolAt: Number.NEGATIVE_INFINITY,
   history: [],
 };
@@ -140,19 +148,36 @@ const same = (a: Activity | null, b: Activity) => a?.itemId === b.itemId && a.te
 
 /** Takes in a new activity at `now`. Returns the same state when nothing changes. */
 export function noteActivity(s: AgentActivity, a: Activity, now: number): AgentActivity {
-  if (same(s.history[0] ?? null, a) || same(s.pending, a)) return s;
+  if (same(s.history[0] ?? null, a) || same(s.pending, a) || same(s.waiting, a)) return s;
+  // One that ends while a later one is on: its words may have changed, not what it does now.
+  if (s.history.some((h, at) => at > 0 && h.itemId === a.itemId))
+    return { ...s, history: s.history.map((h) => (h.itemId === a.itemId ? a : h)) };
   const isTool = a.kind !== "think";
-  // A reply or reasoning doesn't push a recent tool call's bubble away.
-  if (!isTool && now - s.toolAt < TOOL_RECENT_MS && s.history[0]?.itemId !== a.itemId) return s;
+  // A reply or reasoning doesn't push a recent tool call's bubble away: it waits for its turn.
+  if (!isTool && now - s.toolAt < TOOL_RECENT_MS && s.history[0]?.itemId !== a.itemId)
+    return { ...s, waiting: a };
   const history = [a, ...s.history.filter((h) => h.itemId !== a.itemId)].slice(0, HISTORY);
-  const next = { ...s, history, toolAt: isTool ? now : s.toolAt };
+  const next = { ...s, history, waiting: null, toolAt: isTool ? now : s.toolAt };
   if (now - s.shownAt >= BUBBLE_MIN_MS) return { ...next, shown: a, shownAt: now, pending: null };
   if (s.shown?.itemId === a.itemId) return { ...next, shown: a };
   return { ...next, pending: a };
 }
 
+/** Takes in what an agent was already at when somebody began to watch: known, without a bubble. */
+export function recallActivity(s: AgentActivity, a: Activity): AgentActivity {
+  if (same(s.history[0] ?? null, a) || same(s.waiting, a)) return s;
+  const history = [
+    { ...a, past: true as const },
+    ...s.history.filter((h) => h.itemId !== a.itemId),
+  ];
+  return { ...NO_ACTIVITY, toolAt: s.toolAt, history: history.slice(0, HISTORY) };
+}
+
 /** Shows a held-back bubble once its turn comes. */
 export function tickActivity(s: AgentActivity, now: number): AgentActivity {
+  const { waiting } = s;
+  if (waiting && now - s.toolAt >= TOOL_RECENT_MS)
+    return noteActivity({ ...s, waiting: null }, waiting, now);
   if (!s.pending || now - s.shownAt < BUBBLE_MIN_MS) return s;
   return { ...s, shown: s.pending, shownAt: now, pending: null };
 }
@@ -182,6 +207,12 @@ export function bubbleOf(
  * or it goes. Null when nothing will change without a new activity.
  */
 export function nextChange(s: AgentActivity, now: number): number | null {
+  const bubble = nextOfBubble(s, now);
+  if (!s.waiting) return bubble;
+  return Math.min(bubble ?? Number.POSITIVE_INFINITY, Math.max(now, s.toolAt + TOOL_RECENT_MS));
+}
+
+function nextOfBubble(s: AgentActivity, now: number): number | null {
   if (s.pending) return Math.max(now, s.shownAt + BUBBLE_MIN_MS);
   if (!s.shown) return null;
   const fade = s.shownAt + BUBBLE_SHOW_MS - FADE_MS;

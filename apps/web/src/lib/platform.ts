@@ -3,6 +3,7 @@ import {
   type CodedenDesktopBrowserApi,
   HARDEN_FAVICON_PATH,
   HARDEN_PRODUCT_NAME,
+  parseLocalWorkUrl,
 } from "@codeden/contracts";
 import { copyText } from "./clipboard";
 import { createDesktopPlatform } from "./platform-desktop";
@@ -124,6 +125,26 @@ export function selectPlatform(
   return target?.codedenDesktop ? createDesktopPlatform(target.codedenDesktop, web) : web;
 }
 
-export const platform: PlatformBridge = selectPlatform(
-  typeof window !== "undefined" ? (window as { codedenDesktop?: CodedenDesktopApi }) : undefined,
+let openWork: ((work: { projectId: string; number: number }) => void) | null = null;
+
+/** How the app shows a work item or change that CodeDen keeps itself (`parseLocalWorkUrl`). */
+export function onOpenLocalWork(open: typeof openWork): void {
+  openWork = open;
+}
+
+/** The addresses of local work lead to a page of this app, everything else out of it. */
+function withLocalWork(bridge: PlatformBridge): PlatformBridge {
+  const leave = bridge.openExternal.bind(bridge);
+  bridge.openExternal = (url) => {
+    const work = parseLocalWorkUrl(url);
+    if (work) openWork?.(work);
+    else leave(url);
+  };
+  return bridge;
+}
+
+export const platform: PlatformBridge = withLocalWork(
+  selectPlatform(
+    typeof window !== "undefined" ? (window as { codedenDesktop?: CodedenDesktopApi }) : undefined,
+  ),
 );

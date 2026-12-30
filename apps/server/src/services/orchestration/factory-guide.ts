@@ -36,7 +36,7 @@ Each project has an autonomy mode, a ladder people climb one step at a time. It 
 
 - **Manual**: the user starts every session, and automations run only when the user starts them. The user merges.
 - **Assisted** (every new project starts here): the project manager and automations find work too. The user merges.
-- **Software factory**: the user, and people they trust, write down what they want as GitHub issues. Agents turn each issue into a reviewed pull request without anyone managing them.
+- **Software factory**: the user, and people they trust, write down what they want as issues. Agents turn each issue into a reviewed pull request without anyone managing them.
 - **Dark factory**: a software factory with a scout that finds the work itself, from the project's vision. The user sets the vision and the limits, then steps away.
 
 In both factory modes the user merges every pull request, until they turn on **auto-merge**. Both are marked experimental.
@@ -51,19 +51,19 @@ Moving down happens at once. From dark to software, the scout starts no new roun
 
 const WORK = `# How work goes through a factory
 
-1. **An issue on GitHub.** It can come from the user, a trusted author or the scout. When the user asks for something in chat, the project's PM files the issue. The factory takes on issues opened after the mode was switched on, and older ones labelled \`codeden-factory\`.
-2. **Is the author trusted?** Anyone can open an issue on a public repository, so the factory works only for the GitHub account CodeDen uses and the logins under Trusted authors. Other issues are listed as ignored until the user lets one in, and that work is never merged automatically.
+1. **An issue**, on GitHub, or in CodeDen for a project that isn't there (\`github\`). It can come from the user, a trusted author or the scout. When the user asks for something in chat, the project's PM files the issue. The factory takes on issues opened after the mode was switched on, and older ones labelled \`codeden-factory\`.
+2. **Is the author trusted?** On GitHub anyone can open an issue on a public repository, so the factory works only for the GitHub account CodeDen uses and the logins under Trusted authors. Other issues are listed as ignored until the user lets one in, and that work is never merged automatically.
 3. **What kind of work is it?** A bug is reproduced, fixed and reviewed. A feature is analyzed (a short spec is posted on the issue), built and reviewed. A documentation change is just made.
 4. **An agent builds it**, on its own branch and copy of the code, and opens a pull request with test results, and screenshots when the interface changed.
 5. **Another agent reviews it**, in a session of its own: ${HARDEN_AUTOMATIC_REVIEWER}, unless the user chose one for reviews (a second provider gives a more independent opinion). If a chosen one is out of action, at its usage limit say, the builder's agent reviews. If it asks for changes, the first agent makes them and it is reviewed again, up to ${tuning.maxReviewRounds} reviews.
-6. **The merge checks.** All must pass: ${HARDEN_GUIDE_CI_CHECK}, the review, tests and their results, security, screenshots, the size of the change, and no protected area touched.
-7. **The merge.** With auto-merge off, the pull request is ready for the user, who merges it on GitHub. With auto-merge on, CodeDen merges trusted work itself, at most ${limits.maxMergesPerDay} a day by default, watches the main branch afterwards, and opens a pull request that undoes a merge which broke it. This needs CI on the main branch.
+6. **The merge checks.** All must pass: ${HARDEN_GUIDE_CI_CHECK}; without GitHub, the \`checks\` in \`.codeden/project.json\` instead, which CodeDen runs on this computer, the review, tests and their results, security, screenshots, the size of the change, and no protected area touched.
+7. **The merge.** With auto-merge off, the pull request is ready for the user, who merges it on GitHub, or in CodeDen for a project that isn't there. With auto-merge on, CodeDen merges trusted work itself, at most ${limits.maxMergesPerDay} a day by default. On GitHub it watches the main branch afterwards, and opens a pull request that undoes a merge which broke it; this needs CI on the main branch. Without GitHub the checks run on the change already merged with the latest main branch, and only what passes there is merged. **Undo** on a merged one takes it back.
 
 The server runs this loop, not an agent: it looks every half minute, and nobody has to push the work along. The user can always talk to the agent on a piece of work, but never needs to.`;
 
 const SCOUT = `# The scout, in a dark factory
 
-The scout is one long-lived agent that looks at the app the way its owner would, compares it with the vision, and files what is worth doing as GitHub issues. Those go through the factory like anyone else's.
+The scout is one long-lived agent that looks at the app the way its owner would, compares it with the vision, and files what is worth doing as issues. Those go through the factory like anyone else's.
 
 - **It works from the vision.** Goals tell it what to look for, and "Out of scope" what to leave alone. A thin vision gives thin ideas, so the vision is worth the most care before a dark factory is switched on.
 - **When it looks.** When fewer than ${tuning.minBacklog} pieces of work are waiting. After a round that found nothing it waits longer, up to every ${tuning.discoveryIntervalMin / 60} hours. "Run scout now" starts a round at once.
@@ -123,7 +123,7 @@ const WATCHING = `# Where to watch it
 - **The Den**: a full-screen view around the conversation with the orchestrator. Work moves behind the words, what needs the user comes into the chat, and typing "stop" there stops the factory. "Open full app" leaves it.
 - **The project's Factory tab**, in the full app: the pipeline with every piece of work at its step (click one to open its agent), pull requests, results, settings and the kill switch.
 - **Factory view**: the same as a full-screen board, or a floor where the agents walk around.
-- **GitHub**: every piece of work is an ordinary issue and pull request, so it can be followed there too.
+- **GitHub**, for a project there: every piece of work is an ordinary issue and pull request, so it can be followed there too. Without GitHub they are under **Work** in the project.
 
 **Looking at the app itself.** "Test app", on the project's Factory tab, starts the merged app on this computer, in its own copy, and picks up each new merge. It needs to know how the app starts: \`devServer\` in \`.codeden/project.json\`, or a \`dev\` or \`start\` script. The user confirms the commands once. While an agent is still working, its own session has a browser and a terminal the user can open to see the change before it is merged.`;
 
@@ -169,9 +169,20 @@ One or two sentences: what this is and who it is for.
 
 Keep it under a page, in the user's own words, with nothing they didn't say or agree to. Leave a section out rather than fill it with phrases. **Show the whole draft in the chat and ask what to change before you save it** with \`write_vision\`. To change one that exists, \`read_vision\` first and touch only what they asked for. Copy the protected areas over as they are: leaving one out or narrowing it asks the user, with a card that names what would lose its protection, and nothing is saved until they say yes to that. ${HARDEN_VISION_ASKS}`;
 
-const GITHUB = `# Connecting GitHub
+const GITHUB = `# GitHub, or without it
 
-A factory works through GitHub: issues are the work, pull requests are the results. CodeDen uses the user's own GitHub sign-in, through the GitHub command-line tool (\`gh\`). It stores no token, and you never ask for, accept or repeat one. If someone pastes one, tell them to revoke it on GitHub.
+A factory works with issues and pull requests: issues are the work, pull requests are the results. Where they are kept is the user's choice, and git on this computer is all a factory needs.
+
+- **On GitHub** (recommend this): a copy of everything off this computer, its history in one place, other people who can join in, and CI on GitHub's machines.
+- **On this computer**: no account and nothing to connect. CodeDen keeps the issues and pull requests, runs the project's \`checks\` here and merges into the local main branch, which is quicker. There is no other copy, so a lost disk is lost work.
+
+**Ask once, and take the answer.** Say in two sentences what each gives them, recommend GitHub, and ask which they want. When they would rather keep it here, or already said so, go on without it and don't bring it up again.
+
+**It can be connected later**, at any time, with the steps below or by adding a GitHub remote themselves. A factory that is running finishes what it has in progress first; then its open issues move to GitHub and it goes on there. If that needs something from the user (signing in, pushing the main branch), the inbox says so. There is no way back to local work while the repository is connected.
+
+**The checks of a local project.** They stand in for CI, so make sure there are some: \`factory_setup_status\` lists them. Without any, a change merges on its review alone. Look at what the project has (type check, lint, tests), agree on them, and have its project manager get them written to \`.codeden/project.json\`. In a new app there is nothing to check yet: add them once the first tests are there.
+
+**Connecting.** CodeDen uses the user's own GitHub sign-in, through the GitHub command-line tool (\`gh\`). It stores no token, and you never ask for, accept or repeat one. If someone pastes one, tell them to revoke it on GitHub.
 
 When \`factory_setup_status\` says GitHub isn't connected:
 
@@ -194,10 +205,10 @@ Start with \`factory_setup_status\` and skip what is done: \`missing\` is the or
 2. **Say what a factory is**, in two sentences, if they haven't seen one (\`modes\`).
 3. **The vision** (\`vision\`): your three to five questions, the draft in the chat, their changes, then \`write_vision\`.
 4. **The first commit**: \`commit_project\`. It holds the vision too.
-5. **GitHub** (\`github\`): already connected? Say as whom and go on. If not, take them through signing in.
-6. **The repository**: agree on the name and who can see it, then \`create_github_repository\`. They answer the card it shows.
-7. **Switch it on**: suggest the software factory, $${SUGGESTED_BUDGET_USD} a day, with them merging. If they asked for a dark factory, say why you would start with a software factory, and let them choose. Then \`set_autonomy_mode\`: they answer the card it shows, which says exactly what will be on. Say how to stop it in the same breath (\`stopping\`). ${HARDEN_SETUP_CI_STEP}
-8. **The first change.** In a new app, the first change is the smallest version that runs, with a \`dev\` or \`start\` script, so they can look at it. In one that runs already, ask for one small thing they would like to see, such as a colour or a name. Pass it to the project's PM, who files it as an issue. Tell them what happens now (\`work\`), where they see it (\`watching\`), and that the pull request will come to them to merge.
+5. **GitHub, or not** (\`github\`): a project that is there already needs no question. Otherwise recommend GitHub and ask once. If they want it, take them through signing in, or say as whom they are signed in.
+6. **The repository**, only for GitHub: agree on the name and who can see it, then \`create_github_repository\`. They answer the card it shows. Without GitHub, agree on the project's checks instead.
+7. **Switch it on**: suggest the software factory, $${SUGGESTED_BUDGET_USD} a day, with them merging. Without GitHub suggest auto-merge too: nothing leaves their computer, and a merge can be undone. If they asked for a dark factory, say why you would start with a software factory, and let them choose. Then \`set_autonomy_mode\`: they answer the card it shows, which says exactly what will be on. Say how to stop it in the same breath (\`stopping\`). ${HARDEN_SETUP_CI_STEP}
+8. **The first change.** In a new app, the first change is the smallest version that runs, with a \`dev\` or \`start\` script, so they can look at it. In one that runs already, ask for one small thing they would like to see, such as a colour or a name. The project's PM files it as an issue (\`create_issue\`, \`requested: true\`): pass it on, or file it if that is you. Tell them what happens now (\`work\`), where they see it (\`watching\`), and that the pull request will come to them to merge.
 9. **When it is merged**, say so and how to look at it. Then, not before, tell them about the dark factory (\`scout\`), and switch to it only if they want it.
 
 If they stop halfway, nothing is lost: next time the status says where you were. If a step is refused, say why in plain words and what they can do. Never work around a refusal.`;

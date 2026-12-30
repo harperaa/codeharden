@@ -186,6 +186,7 @@ export class DraftTarget {
     this.draft ??= this.begin(text);
     const { draft } = this;
     const { told, to } = draft;
+    if (question?.takesAll) return this.go({ need: question.id }, question);
     // Too soon to have been read. This never begins again: only being told something new does.
     if (told && this.now() - told.at < SETTLE_MS) return { goes: false, isNews: false };
     if (to && to.id === question?.id) return this.go({ need: to.id }, question);

@@ -1,4 +1,4 @@
-import type { DenSnapshot, InboxItem } from "@codeden/contracts";
+import type { DenSnapshot, InboxItem, SessionSnapshot } from "@codeden/contracts";
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useClient } from "@/lib/api";
@@ -26,10 +26,13 @@ export function useOpenRequests(sessionIds: readonly string[]): OpenRequest[] {
           turns: 1,
           ...(i.itemId ? { item: i.itemId } : {}),
         });
-        const item = items.find((r) => r.item.id === i.itemId)?.item;
+        const at = items.findIndex((r) => r.item.id === i.itemId);
+        const item = items[at]?.item;
         if (item?.kind !== "approval_request" && item?.kind !== "user_question") return null;
         // Answered since: the inbox says so in a moment.
-        return item.status === "in_progress" ? item : null;
+        if (item.status !== "in_progress") return null;
+        const isPlan = item.kind === "approval_request" && item.action === "plan";
+        return { item, plan: isPlan ? planBefore(items, at) : null };
       },
       staleTime: Number.POSITIVE_INFINITY,
     })),
@@ -41,11 +44,25 @@ export function useOpenRequests(sessionIds: readonly string[]): OpenRequest[] {
     () =>
       asked.map((i, at) => ({
         inbox: i,
-        item: found[at]?.data ?? null,
+        item: found[at]?.data?.item ?? null,
+        plan: found[at]?.data?.plan ?? null,
         failed: found[at]?.isError === true || found[at]?.data === null,
       })),
     [asked, states],
   );
+}
+
+type Items = SessionSnapshot["items"];
+
+/** The plan that is approved at `at`: the last one before it in the same turn. */
+function planBefore(items: Items, at: number): string | null {
+  const { threadId, turnId } = items[at] as Items[number];
+  const plan = items
+    .slice(0, at)
+    .findLast(
+      (r) => r.item.kind === "plan" && r.threadId === threadId && r.turnId === turnId,
+    )?.item;
+  return plan?.kind === "plan" ? plan.text : null;
 }
 
 /** The specs that wait for approval, by item id; null for one that couldn't be read. */

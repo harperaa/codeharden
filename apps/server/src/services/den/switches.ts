@@ -18,14 +18,14 @@ export class DenSwitches {
   constructor(private readonly factory: FactoryService) {}
 
   /** Also the projects that are stopped already: stopping twice does no harm, a gap does. */
-  async stop(mode: KillSwitchMode): Promise<DenStopResult> {
+  async stop(mode: KillSwitchMode, only?: string): Promise<DenStopResult> {
     const result: DenStopResult = {
       ...{ halted: 0, draining: false, inFlight: 0 },
       ...{ failed: [], stillRunning: [] },
     };
     // The global switch has stopped everything at once: there is nothing left to finish.
     if (mode === "drain" && this.globalStop) return result;
-    const projects = this.projects();
+    const projects = this.projects(only);
     const answers = await Promise.allSettled(
       projects.map((p) => this.factory.setKillSwitch(p.id, true, { mode, inDen: true })),
     );
@@ -45,8 +45,8 @@ export class DenSwitches {
     return result;
   }
 
-  async resume(): Promise<DenResumeResult> {
-    const projects = this.projects();
+  async resume(only?: string): Promise<DenResumeResult> {
+    const projects = this.projects(only);
     const held = projects.filter((p) => this.factory.toldToStop(p.id));
     const mine = held.filter((p) => this.loop(p)?.stoppedInDen);
     const answers = await Promise.allSettled(
@@ -74,8 +74,11 @@ export class DenSwitches {
     return this.factory.ctx.settings.get().factory.killSwitch;
   }
 
-  private projects(): Project[] {
-    return this.factory.ctx.projects.list().filter((p) => isFactoryMode(p.autonomyMode));
+  /** Every factory, or `only` that one. */
+  private projects(only?: string): Project[] {
+    return this.factory.ctx.projects
+      .list()
+      .filter((p) => isFactoryMode(p.autonomyMode) && (only === undefined || p.id === only));
   }
 
   private loop(project: Project) {

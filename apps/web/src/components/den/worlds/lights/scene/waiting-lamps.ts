@@ -4,7 +4,7 @@ import { LAMP_SHAPE, type Lamp } from "../gl/lamp";
 import type { Solid } from "../gl/renderer";
 import { AMBER, RED } from "./colours";
 import type { HallContext } from "./context";
-import { flicker, type Vec3 } from "./math";
+import { flicker, mix, type Vec3 } from "./math";
 import { LAMP } from "./plan";
 import type { Piece, Stage } from "./stage";
 import type { Run } from "./timeline";
@@ -13,6 +13,8 @@ import type { Run } from "./timeline";
 const RAISED = 12;
 const SWING = { angle: 0.34, period: 2.5, fades: 1.75, seconds: 7.5 };
 const FULL = 460;
+/** How much light the others keep while the conversation asks about one of them. */
+const NOT_ASKED = 0.3;
 
 interface Hanging {
   solid: Solid;
@@ -20,6 +22,11 @@ interface Hanging {
   light: Lamp | null;
   /** The work it hangs over; null while it is up. */
   workId: string | null;
+  /** How bright it burns by itself, and how much of that it may show. */
+  level: number;
+  share: number;
+  shareTo: number;
+  dimming: Run | null;
   raised: number;
   /** How far it swings now: across, and towards you. */
   across: number;
@@ -34,6 +41,8 @@ interface Hanging {
  */
 export class WaitingLamps {
   readonly hanging: Hanging[];
+  /** The work the conversation asks about right now. */
+  private asked: string | null = null;
 
   constructor(
     private readonly hall: HallContext,
@@ -47,6 +56,10 @@ export class WaitingLamps {
         bulb: hall.renderer.glows.add(bulb),
         light: null,
         workId: null,
+        level: 0,
+        share: 1,
+        shareTo: 1,
+        dimming: null,
         raised: RAISED,
         across: 0,
         towards: 0,
@@ -90,9 +103,33 @@ export class WaitingLamps {
     this.hall.renderer.lamps.move(lamp.light, lamp.bulb.at);
   }
 
+  /** One question at a time: the lamp over what it is about burns, and the others wait their turn. */
+  attend(workId: string | null): void {
+    this.asked = workId;
+    this.share();
+  }
+  private share(atOnce = false): void {
+    const isAnyAsked = this.hanging.some((lamp) => lamp.workId && lamp.workId === this.asked);
+    for (const lamp of this.hanging) {
+      if (!lamp.workId) continue;
+      const to = isAnyAsked && lamp.workId !== this.asked ? NOT_ASKED : 1;
+      if (lamp.shareTo === to) continue;
+      lamp.shareTo = to;
+      this.hall.timeline.stop(lamp.dimming);
+      const from = lamp.share;
+      const dim = (k: number) => {
+        lamp.share = mix(from, to, k);
+        if (lamp.light) this.burn(lamp, lamp.level);
+      };
+      if (atOnce || this.hall.reduced || !lamp.light) dim(1);
+      else lamp.dimming = this.hall.timeline.run(0.7, dim);
+    }
+  }
+
   private burn(lamp: Hanging, level: number): void {
     const { lamps } = this.hall.renderer;
-    lamp.bulb.power = level * 26;
+    lamp.level = level;
+    lamp.bulb.power = level * mix(0.5, 1, lamp.share) * 26;
     if (level > 0)
       lamp.light ??= lamps.add({
         at: lamp.bulb.at,
@@ -104,7 +141,7 @@ export class WaitingLamps {
         bounce: 0.22,
         softness: 0.006,
       });
-    if (lamp.light) lamp.light.power = FULL * level;
+    if (lamp.light) lamp.light.power = FULL * level * lamp.share;
     if (level > 0) return;
     lamps.remove(lamp.light);
     lamp.light = null;
@@ -119,6 +156,7 @@ export class WaitingLamps {
     if (!lamp || lamp.workId === piece.work.id) return;
     timeline.stop(lamp.run);
     lamp.workId = piece.work.id;
+    this.share(still);
     lamp.raised = 0;
     lamp.across = 0;
     lamp.towards = 0;
@@ -192,6 +230,7 @@ export class WaitingLamps {
     const lit = lamp.light !== null;
     if (lit) sound?.play("switch", { at: lamp.bulb.at, weight: 0.7 });
     this.release(lamp);
+    this.share();
     const gone = () => {
       lamp.run = null;
       this.burn(lamp, 0);
@@ -213,9 +252,13 @@ export class WaitingLamps {
   }
 
   /** Every lamp as it should hang now, without swinging. */
-  reset(): void {
+  reset(asked: string | null): void {
+    this.asked = asked;
     this.hanging.forEach((lamp, slot) => {
       this.release(lamp);
+      this.hall.timeline.stop(lamp.dimming);
+      lamp.share = 1;
+      lamp.shareTo = 1;
       this.burn(lamp, 0);
       lamp.raised = RAISED;
       lamp.across = 0;

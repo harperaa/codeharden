@@ -32,9 +32,15 @@ const NOTHING: { answers: Answers; freeText: Record<string, string> } = {
 export function QuestionCard({
   item,
   sessionId,
+  respond,
+  isPlain = false,
 }: {
   item: ItemOf<"user_question">;
   sessionId: string;
+  /** Sends the answer another way than straight to the session. */
+  respond?: (response: RuntimeResponse) => Promise<void>;
+  /** Roomier and without a frame or a heading, where a window around it has them. */
+  isPlain?: boolean;
 }) {
   const client = useClient();
   const errorId = useId();
@@ -47,7 +53,10 @@ export function QuestionCard({
     if (!pending) typed.drop();
   }, [pending]);
   const submit = useMutation({
-    mutationFn: (response: RuntimeResponse) => client.respond(sessionId, item.requestId, response),
+    mutationFn: async (response: RuntimeResponse) => {
+      if (respond) await respond(response);
+      else await client.respond(sessionId, item.requestId, response);
+    },
     onError: (e) => toast.error("Couldn't send your answer", { description: e.message }),
   });
 
@@ -107,18 +116,35 @@ export function QuestionCard({
   const invalid = item.questions.some((q) => problem(q) !== undefined);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-chart-2/30 bg-card animate-rise">
-      <div className="flex items-center gap-2 border-b border-chart-2/15 bg-chart-2/[0.07] px-3.5 py-2">
-        <MessageCircleQuestion className="size-4 text-chart-2" />
-        <span className="text-2xs font-semibold text-chart-2">
-          {item.questions.length > 1 ? `${item.questions.length} questions` : "Question"}
-        </span>
-      </div>
-      <div className="divide-y divide-border">
+    <div
+      className={
+        isPlain
+          ? undefined
+          : "overflow-hidden rounded-xl border border-chart-2/30 bg-card animate-rise"
+      }
+    >
+      {!isPlain && (
+        <div className="flex items-center gap-2 border-b border-chart-2/15 bg-chart-2/[0.07] px-3.5 py-2">
+          <MessageCircleQuestion className="size-4 text-chart-2" />
+          <span className="text-2xs font-semibold text-chart-2">
+            {item.questions.length > 1 ? `${item.questions.length} questions` : "Question"}
+          </span>
+        </div>
+      )}
+      <div className={isPlain ? "space-y-8" : "divide-y divide-border"}>
         {item.questions.map((q, qi) => (
-          <section key={q.id} className="min-w-0 space-y-2 px-3.5 py-3" aria-label={q.question}>
+          <section
+            key={q.id}
+            className={cn("min-w-0 space-y-2", !isPlain && "px-3.5 py-3")}
+            aria-label={q.question}
+          >
             {/* The header chip sits inline, so a long question wraps around it instead of squeezing it. */}
-            <p className="mb-2 text-[14px] font-medium wrap-break-word">
+            <p
+              className={cn(
+                "font-medium wrap-break-word",
+                isPlain ? "mb-3 text-base" : "mb-2 text-[14px]",
+              )}
+            >
               {q.header && (
                 <span className="mr-2 inline-block max-w-full rounded bg-muted px-1.5 py-px text-3xs font-medium text-muted-foreground uppercase">
                   {q.header}
@@ -127,7 +153,7 @@ export function QuestionCard({
               {q.question}
             </p>
             <QuestionDiff diff={q.hardenDiff} />
-            <div className="grid grid-cols-1 gap-1">
+            <div className={cn("grid grid-cols-1", isPlain ? "gap-2" : "gap-1")}>
               {q.options.map((o, oi) => {
                 const selected = answers[q.id]?.includes(o.label) ?? false;
                 return (
@@ -137,7 +163,8 @@ export function QuestionCard({
                     onClick={() => toggle(q.id, o.label, q.multiSelect)}
                     aria-pressed={selected}
                     className={cn(
-                      "flex min-w-0 items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                      "flex min-w-0 items-start rounded-lg border text-left transition-colors",
+                      isPlain ? "gap-3.5 px-4 py-3" : "gap-2.5 px-2.5 py-2",
                       selected
                         ? "border-chart-2/50 bg-chart-2/[0.08]"
                         : "border-border hover:bg-accent/50",
@@ -153,9 +180,16 @@ export function QuestionCard({
                       {selected && <Check className="size-3" strokeWidth={3} />}
                     </span>
                     <span className="min-w-0 flex-1 wrap-break-word">
-                      <span className="block text-[13px]">{o.label}</span>
+                      <span className={cn("block", isPlain ? "text-[15px]" : "text-[13px]")}>
+                        {o.label}
+                      </span>
                       {o.description && (
-                        <span className="block text-2xs text-muted-foreground">
+                        <span
+                          className={cn(
+                            "block text-muted-foreground",
+                            isPlain ? "text-[13px]" : "text-2xs",
+                          )}
+                        >
                           {o.description}
                         </span>
                       )}
@@ -181,7 +215,7 @@ export function QuestionCard({
                 }
                 aria-invalid={problem(q) !== undefined}
                 aria-describedby={problem(q) ? `${errorId}-${qi}` : undefined}
-                className="h-8 text-[13px]"
+                className={isPlain ? "h-12 px-4 text-[15px] md:text-[15px]" : "h-8 text-[13px]"}
               />
             )}
             {problem(q) && (
@@ -192,25 +226,31 @@ export function QuestionCard({
           </section>
         ))}
       </div>
-      <div className="flex items-center justify-end gap-2 border-t border-border bg-muted/30 px-3.5 py-2">
-        <span className="mr-auto text-2xs text-muted-foreground">
+      <div
+        className={cn(
+          "flex items-center justify-end gap-2",
+          isPlain ? "mt-8" : "border-t border-border bg-muted/30 px-3.5 py-2",
+        )}
+      >
+        <span className={cn("mr-auto text-muted-foreground", isPlain ? "text-[13px]" : "text-2xs")}>
           {item.mcpServer
             ? `Your answers go to ${item.mcpServer}. The agent waits until you answer or dismiss.`
             : "The agent is paused until you answer."}
         </span>
         {item.mcpServer && (
           <Button
-            size="sm"
+            size={isPlain ? "lg" : "sm"}
             variant="ghost"
             disabled={submit.isPending || submit.isSuccess}
-            className="text-muted-foreground"
+            className={cn("text-muted-foreground", isPlain && "h-11 px-4.5")}
             onClick={() => submit.mutate({ kind: "cancel" })}
           >
             Dismiss
           </Button>
         )}
         <Button
-          size="sm"
+          size={isPlain ? "lg" : "sm"}
+          className={isPlain ? "h-11 px-4.5" : undefined}
           disabled={!complete || invalid || submit.isPending || submit.isSuccess}
           onClick={() => submit.mutate({ kind: "answer", answers: final() })}
         >

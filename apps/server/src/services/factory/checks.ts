@@ -104,7 +104,7 @@ export function hasTestResults(body: string): boolean {
 
 /** The `ci` check's detail while the PR has merge conflicts (the author is asked to rebase). */
 export const CONFLICTS_DETAIL =
-  "Merge conflicts with the base branch: GitHub runs no CI until they are resolved, so the author is rebasing";
+  "Merge conflicts with the base branch: no CI runs until they are resolved, so the author is rebasing";
 
 /** The `review` check's detail while the reviewer re-checks a conflict resolution. */
 export const RECHECK_DETAIL =

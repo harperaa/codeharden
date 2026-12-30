@@ -1,5 +1,6 @@
 import type { DenEngine, DenWork } from "../../model/engine";
 import { describeWork } from "../../model/work-words";
+import { PhaseTrack } from "../../talk/phase-track";
 import { make } from "./dom";
 import type { Instrument } from "./instrument";
 import { clamp } from "./math";
@@ -22,6 +23,9 @@ export interface HandsOptions {
   stage: Stage;
   /** Esc on a string: back to the line you write on. */
   leave: () => void;
+  /** Whether it waits for the person with a question that isn't asked yet, and asking that. */
+  canAsk: (work: DenWork) => boolean;
+  ask: (work: DenWork) => void;
 }
 
 /**
@@ -32,6 +36,7 @@ export class Hands {
   readonly label = make("div", "label");
   readonly beads = make("div", "beads", { role: "group", "aria-label": "Work on the strings" });
   private readonly title = make("p", "title");
+  private readonly track = new PhaseTrack();
   private readonly detail = make("p", "detail");
   private readonly marks = new Map<string, HTMLButtonElement>();
   private caught: { strand: Strand; side: number } | null = null;
@@ -46,7 +51,7 @@ export class Hands {
 
   constructor(private readonly given: HandsOptions) {
     this.label.hidden = true;
-    this.label.append(this.title, this.detail);
+    this.label.append(this.title, this.track.element, this.detail);
     const { root } = given;
     root.addEventListener("pointermove", this.onMove, { passive: true });
     root.addEventListener("pointerleave", this.onLeave);
@@ -71,7 +76,9 @@ export class Hands {
     }
     clearTimeout(this.forgetting);
     this.told = { work, x, y };
+    this.given.root.style.cursor = this.given.canAsk(work) ? "pointer" : "";
     this.title.textContent = work.title;
+    this.track.show(work);
     this.detail.textContent = detailOf(work);
     this.label.hidden = false;
     const { left, top } = this.beside(x, y);
@@ -103,6 +110,7 @@ export class Hands {
   forget = (): void => {
     if (!this.told) return;
     this.told = null;
+    this.given.root.style.cursor = "";
     this.label.hidden = true;
     this.given.stage.clearings.label = null;
     this.given.stage.request();
@@ -247,12 +255,18 @@ export class Hands {
     }
     const { strand, along } = best;
     this.tell(strand, x, y, 5);
+    if (strand.work) this.press(strand.work);
     if (strand.broken || strand.bend.value > 0.02) return;
     strand.strike(along, 9);
     strand.glow = Math.max(strand.glow, 0.45);
     it.sound.touch(strand, 0.4);
     stage.request();
   };
+
+  /** One that waits for the person says what for. */
+  private press(work: DenWork): void {
+    if (this.given.canAsk(work)) this.given.ask(work);
+  }
 
   // ---- the keyboard, and everyone who can't see the strings ------------------------------------
 
@@ -273,7 +287,9 @@ export class Hands {
     const marks = [...this.marks.values()];
     if (!marks.some((mark) => mark.tabIndex === 0) && marks[0]) marks[0].tabIndex = 0;
     this.beads.hidden = marks.length === 0;
-    if (this.told) this.detail.textContent = detailOf(this.told.work);
+    if (!this.told) return;
+    this.track.show(this.told.work);
+    this.detail.textContent = detailOf(this.told.work);
   }
   private addMark(id: string): HTMLButtonElement {
     const mark = make("button", "bead", { type: "button", tabindex: "-1" });
@@ -281,6 +297,10 @@ export class Hands {
       this.focused = id;
       const strand = this.given.it.working.get(id);
       if (strand) this.tell(strand, strand.beadX, strand.beadY);
+    };
+    mark.onclick = () => {
+      const { work } = this.given.it.working.get(id) ?? {};
+      if (work) this.press(work);
     };
     mark.onblur = () => {
       this.focused = null;

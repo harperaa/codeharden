@@ -51,10 +51,11 @@ export function layoutFor(width: number, height: number): Layout {
   return {
     narrow: false,
     view: { x: 0, y: 5.5, z: 0, fov: 40, acrossAt: mix(0.66, 0.62, wide), downAt: 0.46 },
+    // A gap stays open between the first and the last, where the line can be seen at work.
     front: [
-      [mix(3.6, 4.6, wide), 0, -22.5],
-      [12.4, 0, -33],
-      [-2.6, 0, -38],
+      [mix(3.8, 5.1, wide), 0, -22.5],
+      [12.9, 0, -33],
+      [-3.9, 0, -38],
     ],
     poured: [mix(3.4, 4, wide), 0, -27],
     words: {

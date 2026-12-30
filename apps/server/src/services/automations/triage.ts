@@ -112,7 +112,13 @@ export class TriageService {
     const text = triageRequestText({ automation, run, issue, policy, canStart });
     const res = await this.deps
       .orchestration()
-      .sendToRole("pm", project.id, { text, attachments: [] }, "queue", "automation");
+      .sendToRole(
+        "pm",
+        project.id,
+        { text, attachments: [], from: "automation" },
+        "queue",
+        "automation",
+      );
     return res.sessionId;
   }
 

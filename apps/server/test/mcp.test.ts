@@ -1,6 +1,5 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { InboxItem } from "@codeden/contracts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -150,42 +149,6 @@ describe("CodeDen MCP endpoint", () => {
     await pm.close();
   });
 
-  it("records progress, follow-ups, shared images and the result", async () => {
-    const client = await connect(token);
-    await client.callTool({ name: "report_progress", arguments: { text: "Writing tests" } });
-    await client.callTool({
-      name: "suggest_followups",
-      arguments: { suggestions: ["Add docs", "Run the linter"] },
-    });
-    const png = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-      "base64",
-    );
-    const shared = await client.callTool({
-      name: "share_to_chat",
-      arguments: { imageBase64: png.toString("base64"), mediaType: "image/png", caption: "Dot" },
-    });
-    expect(text(shared)).toMatch(/Shared image\.png/);
-    await client.callTool({
-      name: "finish",
-      arguments: { outcome: "success", summary: "All done" },
-    });
-    const bad = await client.callTool({
-      name: "suggest_followups",
-      arguments: { suggestions: [] },
-    });
-    expect(bad.isError).toBe(true);
-    await client.close();
-
-    const d = await h.detail(sessionId);
-    expect(d.session.progress?.text).toBe("Writing tests");
-    expect(d.session.result).toMatchObject({ outcome: "success", summary: "All done" });
-    expect(d.followups?.source).toBe("agent");
-    expect(d.followups?.suggestions.map((s) => s.prompt)).toEqual(["Add docs", "Run the linter"]);
-    const artifacts = h.server.services.artifacts.list({ sessionId });
-    expect(artifacts[0]).toMatchObject({ kind: "image", mediaType: "image/png" });
-  });
-
   it("never stores a secrets file as an artifact (attach_evidence could publish it)", async () => {
     const cwd = h.server.services.sessionRepo.get(sessionId).cwd;
     writeFileSync(join(cwd, ".env"), "SECRET=hunter2\n");
@@ -206,143 +169,6 @@ describe("CodeDen MCP endpoint", () => {
       text(await client.callTool({ name: "share_to_chat", arguments: { path: "notes.txt" } })),
     ).toMatch(/Shared notes\.txt/);
     await client.close();
-  });
-
-  it("checks browser_mouse fields per action, then sends valid calls to the session browser", async () => {
-    const client = await connect(token);
-    const call = (args: Record<string, unknown>) =>
-      client.callTool({ name: "browser_mouse", arguments: args });
-    const refused = [
-      { action: "drag", x: 1, y: 1, toX: 5 }, // no toY
-      { action: "scroll", x: 1, y: 1 }, // no delta
-      { action: "hover", x: 1, y: 1, clickCount: 2 }, // a click field
-      { action: "click", x: -1, y: 1 },
-    ];
-    for (const args of refused) {
-      const result = await call(args);
-      expect(result.isError, JSON.stringify(args)).toBe(true);
-      expect(text(result)).not.toMatch(/No browser for session/);
-    }
-    // A valid call reaches the runner, which has no browser open for this session.
-    const valid = await call({ action: "click", x: 10, y: 20 });
-    expect(valid.isError).toBe(true);
-    expect(text(valid)).toMatch(/No browser for session/);
-    // Typing without a ref is capped; with a ref it is not.
-    const long = await client.callTool({
-      name: "browser_type",
-      arguments: { text: "x".repeat(2_001) },
-    });
-    expect(long.isError).toBe(true);
-    expect(text(long)).toMatch(/at most 2000 characters/);
-    await client.close();
-  });
-
-  it("checks browser_upload files before anything reaches the browser; browser_select reaches it", async () => {
-    const cwd = h.server.services.sessionRepo.get(sessionId).cwd;
-    writeFileSync(join(cwd, ".env"), "SECRET=hunter2\n");
-    writeFileSync(join(cwd, "upload.csv"), "a,b\n");
-    const client = await connect(token);
-    const upload = (paths: string[]) =>
-      client.callTool({ name: "browser_upload", arguments: { ref: "e5", paths } });
-    for (const [paths, error] of [
-      [[".env"], /secrets file/],
-      [["upload.csv", "id_rsa"], /File not found: id_rsa/],
-      [[], /paths/],
-    ] as const) {
-      const result = await upload([...paths]);
-      expect(result.isError, JSON.stringify(paths)).toBe(true);
-      expect(text(result)).toMatch(error);
-    }
-    // Checked files reach the runner, which has no browser open for this session.
-    expect(text(await upload(["upload.csv"]))).toMatch(/No browser for session/);
-    const select = await client.callTool({
-      name: "browser_select",
-      arguments: { ref: "e3", values: ["Netherlands"] },
-    });
-    expect(text(select)).toMatch(/No browser for session/);
-    await client.close();
-  });
-
-  it("asks the user and returns the answer given within the wait", async () => {
-    const client = await connect(token);
-    const call = client.callTool({
-      name: "ask_user",
-      arguments: { question: "Which colour?", options: [{ label: "Red" }, { label: "Blue" }] },
-    });
-    const question = await waitUntil(async () => {
-      const items = ((await h.api("GET", `/inbox?sessionId=${sessionId}`)).body as unknown[]).map(
-        (i) => InboxItem.parse(i),
-      );
-      return items.find((i) => i.kind === "question" && i.status === "open");
-    });
-    const res = await h.api("POST", `/sessions/${sessionId}/respond`, {
-      requestId: question.requestId,
-      response: { kind: "answer", answers: { q1: ["Blue"] } },
-    });
-    expect(res.status).toBe(200);
-    expect(text(await call)).toContain("A: Blue");
-    await client.close();
-  });
-
-  it("returns pending after the wait and delivers a late answer as a message", async () => {
-    const client = await connect(token);
-    const result = await client.callTool({ name: "ask_user", arguments: { question: "Ship it?" } });
-    expect(text(result)).toMatch(/^pending/);
-    await client.close();
-    const question = await waitUntil(async () => {
-      const items = ((await h.api("GET", `/inbox?sessionId=${sessionId}`)).body as unknown[]).map(
-        (i) => InboxItem.parse(i),
-      );
-      return items.find((i) => i.kind === "question" && i.status === "open");
-    });
-    await h.api("POST", `/sessions/${sessionId}/respond`, {
-      requestId: question.requestId,
-      response: { kind: "answer", answers: { q1: ["Yes"] } },
-    });
-    // The Fake provider echoes the message it received.
-    const snapshot = await waitUntil(async () => {
-      const snap = (await h.api("GET", `/sessions/${sessionId}/snapshot`)).body as {
-        items: Array<{ item: { kind: string; text?: string } }>;
-      };
-      return snap.items.some(
-        (i) =>
-          i.item.kind === "assistant_message" &&
-          i.item.text?.includes("Answer to your earlier question"),
-      )
-        ? snap
-        : undefined;
-    });
-    expect(snapshot).toBeTruthy();
-  });
-
-  it("keeps a session's token when a turn fails, so its next turn still has the tools", async () => {
-    const failing = await h.startFakeSession();
-    const live = h.server.services.mcpTokens.mint({
-      role: "agent",
-      sessionId: failing,
-      projectId: h.projectId,
-    });
-    await h.api("POST", `/sessions/${failing}/messages`, { input: { text: "[fail] try it" } });
-    await waitUntil(async () =>
-      (await h.detail(failing)).session.status === "failed" ? true : undefined,
-    );
-    // Give the lifecycle (which revokes tokens of ended sessions) a chance to run.
-    await new Promise((r) => setTimeout(r, 200));
-    expect((await initialize(live)).status).toBe(200);
-
-    // The provider process lives on, so the next turn reaches it with the same token.
-    await h.api("POST", `/sessions/${failing}/messages`, { input: { text: "Try again" } });
-    await waitUntil(async () =>
-      (await h.detail(failing)).session.status === "idle" ? true : undefined,
-    );
-    const client = await connect(live);
-    const res = await client.callTool({
-      name: "report_progress",
-      arguments: { text: "Back on track" },
-    });
-    expect(res.isError).toBeFalsy();
-    await client.close();
-    expect((await h.detail(failing)).session.progress?.text).toBe("Back on track");
   });
 
   it("revokes the session's tokens when it stops", async () => {

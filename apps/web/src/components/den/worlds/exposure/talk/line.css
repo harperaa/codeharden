@@ -71,6 +71,21 @@
       display: none;
     }
   }
+  /* Right above the line; what goes wrong is said there instead. */
+  .den-doing {
+    --doing-ink: var(--plate-ink);
+    --doing-soft: var(--plate-ink-soft);
+    position: absolute;
+    left: 50%;
+    top: calc(var(--plate-horizon) + 14px);
+    width: max-content;
+    max-width: min(560px, 100% - 32px);
+    transform: translateX(-50%);
+    font-size: 15px;
+  }
+  .den-doing:has(+ .notice.on) {
+    opacity: 0;
+  }
   .notice {
     position: absolute;
     left: 50%;

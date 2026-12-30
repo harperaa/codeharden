@@ -44,26 +44,33 @@ function inShort(words: string): string {
   return `${cut.slice(0, Math.max(40, cut.lastIndexOf(" ")))}…`;
 }
 
-/** Whom the draft is for now. What it says is exactly what the next Enter does. */
-export function toldNotice({ what, question }: Told, toOrchestrator: () => void): Notice {
+/**
+ * Whom the draft is for now. What it says is exactly what the next Enter does. `partner`: whoever
+ * one talks to.
+ */
+export function toldNotice(
+  { what, question }: Told,
+  partner: string,
+  toPartner: () => void,
+): Notice {
   const came = "Not sent yet: a question came up while you were writing.";
   if (what === "answer" && question)
     return {
       text: `${came} Send again and this is your answer to “${inShort(question.question)}”`,
       stays: true,
-      action: { label: "Send it to the orchestrator instead", run: toOrchestrator },
+      action: { label: `Send it to ${partner} instead`, run: toPartner },
     };
   if (what === "beside")
     return {
-      text: `${came} Send again and this goes to the orchestrator, not to the question.`,
+      text: `${came} Send again and this goes to ${partner}, not to the question.`,
       stays: true,
     };
   if (what === "gone")
     return {
-      text: "Not sent yet: the question you were answering isn't on screen any more. Send again and this goes to the orchestrator.",
+      text: `Not sent yet: the question you were answering isn't on screen any more. Send again and this goes to ${partner}.`,
       stays: true,
     };
-  return { text: "This goes to the orchestrator, not to the question.", stays: true };
+  return { text: `This goes to ${partner}, not to the question.`, stays: true };
 }
 
 /** Words that aren't in the field, because what is there now is for somebody else. */
@@ -76,10 +83,12 @@ export interface Kept {
   told?: Told | null;
 }
 
-export function keptNotice({ text, to, trouble }: Kept, putBack: () => void): Notice {
-  const whose = to
-    ? `your answer to “${inShort(to.question)}”`
-    : "your message to the orchestrator";
+export function keptNotice(
+  { text, to, trouble }: Kept,
+  partner: string,
+  putBack: () => void,
+): Notice {
+  const whose = to ? `your answer to “${inShort(to.question)}”` : `your message to ${partner}`;
   return {
     text: `${trouble ? `${trouble} ` : ""}Kept here, ${whose}: “${inShort(text)}”`,
     stays: true,

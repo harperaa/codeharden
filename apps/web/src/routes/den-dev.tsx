@@ -15,8 +15,63 @@ declare global {
 
 type Theme = "light" | "dark";
 
+/** `scene=document`: a reply with a draft and a command in it. */
+const REPLY = `Here's the draft vision:
+
+\`\`\`markdown
+# Vision
+
+draw is a simple canvas app. It runs entirely in the browser and is a **personal tool** for one user.
+
+## Goals
+- Draw rectangles, ellipses, lines and arrows, and place
+  text anywhere
+- Select, move, resize and delete what's on the canvas, with undo
+  and redo
+- Pan and zoom around the canvas
+- Keep the drawing after a refresh or closing the tab, saved in
+  the browser
+
+## Target users
+- Only me, for sketching quick diagrams
+
+## Principles
+1. Simple beats complete
+2. The canvas comes first, and every tool is one key away
+
+## Out of scope
+- A backend, a database, accounts or sign-in
+- More than one canvas
+- Sharing or working together live
+
+## Quality bar
+- The app starts and runs without errors
+- A saved drawing still opens after every change
+
+## Protected areas
+- The format drawings are saved in
+\`\`\`
+
+To look at it yourself:
+
+\`\`\`bash
+pnpm install && pnpm dev  # opens on port 5173
+\`\`\`
+
+Before it starts:
+- **It saves nothing yet:** refreshing the page loses your drawing.
+- You merge the first change yourself.
+
+Shall I save it like this?`;
+
 /** `scene=several`: three things wait at once, one of them on a page of its own. */
 function openScene(engine: DemoEngine, scene: string): void {
+  if (scene === "document") {
+    engine.go("quiet");
+    engine.takeOver();
+    engine.sayMarkdown(REPLY);
+    return;
+  }
   if (scene !== "several") {
     engine.go(DEMO_SCENES.some((s) => s.id === scene) ? (scene as DemoSceneId) : "quiet");
     return;
@@ -68,7 +123,7 @@ function openScene(engine: DemoEngine, scene: string): void {
 /**
  * Where the worlds are built, against the scripted engine (development only):
  * `/den/dev?world=lights&scene=busy&theme=dark&factory=dark&motion=reduced`.
- * `scene` is one of the story's scenes, or `several` for three needs at once. `paused=1` starts
+ * `scene` is one of the story's scenes, `several` for three needs at once, or `document`. `paused=1` starts
  * without the clock. Alt+1 to 7 opens a scene, Alt+T changes the theme, Alt+M the motion, Alt+F the
  * factory and Alt+P plays or pauses. `window.__den` holds the engine, the world and its host.
  */

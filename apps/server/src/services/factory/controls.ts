@@ -14,16 +14,25 @@ import { readVision } from "./vision";
 /** Switching modes and the kill switch (§10.1). */
 
 /**
- * The software and dark factory need a GitHub project, a vision file and limits with a daily
- * budget (sent with the switch, or saved while already in a factory mode).
+ * The software and dark factory need a git repository, a vision file and limits with a daily
+ * budget (sent with the switch, or saved while already in a factory mode). GitHub is recommended,
+ * never required: without it the work is kept on this computer (`services/local-work`).
  */
 export function assertCanEnter(
   ctx: FactoryContext,
   project: Project,
   opts: { limitsSent: boolean; wasFactory: boolean; limits: FactoryLimits },
 ): void {
-  if (!ctx.github.isGithubProject(project.id)) {
-    throw conflict("The software and dark factory need a GitHub project", "not_a_github_project");
+  if (!ctx.github.canRun(project.id)) {
+    throw conflict(
+      "The software and dark factory need git: make the project's folder a git repository first",
+      "not_a_repo",
+    );
+  }
+  const blocked = opts.wasFactory ? null : ctx.github.blockedBy?.(project.id);
+  if (blocked) {
+    const why = `${blocked.charAt(0).toUpperCase()}${blocked.slice(1)}`;
+    throw conflict(`${why}. Update Git, or connect the project to GitHub.`, "git_too_old");
   }
   if (!readVision(project).exists) {
     throw conflict(

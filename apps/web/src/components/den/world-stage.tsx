@@ -24,7 +24,7 @@ export interface WorldStageProps {
   /** The switches the world on screen adds to the panel; empty again when it goes. */
   onSettings: (settings: WorldSetting[]) => void;
   openFullApp: () => void;
-  /** Leaves for a page of the full app that a reply links to; its home without this. */
+  /** Shows a page of CodeDen that a reply links to; without this, the full app. */
   openPage?: (path: string) => void;
   /** The world can't run here: it didn't load, threw while it was set up, or gave up. */
   onFailed: (world: DenWorldId | "plain", reason: unknown) => void;

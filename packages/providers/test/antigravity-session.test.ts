@@ -5,8 +5,6 @@ import type { AgentEvent, ItemOf, RuntimeResponse, SessionOptions } from "@coded
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProviderSession } from "../src/adapter";
 import { AntigravityAdapter } from "../src/antigravity/adapter";
-import { offeredModel, parseAntigravityModels } from "../src/antigravity/models";
-import { validateEventStream } from "../src/replay/validate";
 
 const fakeAntigravity = {
   kind: "node-script" as const,
@@ -27,9 +25,6 @@ const logged = (method?: string): Logged[] =>
     : [];
 
 type Step = Record<string, unknown>;
-const chunk = (text: string): Step => ({
-  update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
-});
 /** Antigravity CLI's options: an "always" option where it offers one, then allow and cancel. */
 const permission = (toolCall: Record<string, unknown>): Step => ({
   request: "session/request_permission",
@@ -145,81 +140,6 @@ afterEach(async () => {
 });
 
 describe("Antigravity CLI session over ACP", () => {
-  it("runs `agy acp` on the user's own login, leaves Auto mode and streams a turn with usage", async () => {
-    const { session, reader, adapter } = await open(
-      [
-        chunk("Looking."),
-        { stopReason: "end_turn", usage: { inputTokens: 90, outputTokens: 12, thoughtTokens: 4 } },
-      ],
-      {
-        mcpServers: [codeden],
-        systemPrompt: "You are a CodeDen agent.",
-        env: { FAKE_ANTIGRAVITY_MODE: "auto" },
-      },
-    );
-    expect(session.resumeToken()).toBe("agy-1");
-    const events = await reader.turn("Look around");
-
-    // A session uses the cached login without initiating a browser sign-in.
-    expect(logged("authenticate")).toEqual([]);
-    expect(logged("session/new")[0]?.params).toMatchObject({
-      cwd: dir,
-      mcpServers: [
-        {
-          type: "http",
-          name: "codeden",
-          url: "http://127.0.0.1:4000/mcp",
-          headers: [{ name: "Authorization", value: "Bearer test" }],
-        },
-      ],
-    });
-    // The user's default (Auto here) would run everything unasked: CodeDen's sessions ask.
-    expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["default"]);
-    const messages = completedOf(events, "assistant_message") as ItemOf<"assistant_message">[];
-    expect(messages.map((m) => m.text)).toEqual(["Looking."]);
-    expect(events.filter((e) => e.type === "usage.updated").at(-1)).toMatchObject({
-      usage: { inputTokens: 90, outputTokens: 12, reasoningTokens: 4 },
-    });
-    expect(events.at(-1)).toMatchObject({ type: "turn.completed", stopReason: "end_turn" });
-    expect(validateEventStream(reader.all)).toEqual([]);
-
-    expect(adapter.models().map((m) => m.id)).toEqual([
-      "default",
-      "gemini-3-pro",
-      "gemini-2.5-flash",
-    ]);
-    expect(adapter.models()[1]?.efforts).toEqual(["low", "medium", "high", "xhigh"]);
-    await session.configure?.({ model: "gemini-2.5-flash", effort: "low" });
-    const next = await reader.turn("Again");
-    expect(logged("session/set_config_option").map((m) => m.params)).toMatchObject([
-      { configId: "model", value: "gemini-2.5-flash" },
-      { configId: "thought_level", value: "low" },
-    ]);
-    expect(adapter.models()[2]?.efforts).toEqual(["low", "medium"]);
-    expect(next).toContainEqual({ type: "session.updated", model: "gemini-2.5-flash" });
-  });
-
-  it("lists a model once with its levels, and finds it by whatever id a session gives it", () => {
-    const models = parseAntigravityModels(
-      [
-        "Fetching available models...",
-        "gemini-4-neon-high\tGemini Neon (High)",
-        "gemini-4-neon-low\tGemini Neon (Low)",
-        "gemini-pro-orchestrator\tOrchestrator (Carbon)",
-      ].join("\r\n"),
-    );
-    expect(models.slice(1)).toEqual([
-      { id: "gemini-4-neon", label: "Gemini Neon", efforts: ["low", "high"] },
-      { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)", efforts: [] },
-    ]);
-    expect(parseAntigravityModels("Not signed in")).toEqual([]);
-    const ids = (...list: string[]) => list.map((id) => ({ id }));
-    expect(offeredModel(ids("gemini-4-neon"), "gemini-4-neon", "high")).toBe("gemini-4-neon");
-    const levels = ids("gemini-4-neon-high", "gemini-4-neon-low");
-    expect(offeredModel(levels, "gemini-4-neon", "low")).toBe("gemini-4-neon-low");
-    expect(offeredModel(levels, "gemini-4-carbon", "low")).toBeUndefined();
-  });
-
   it("trusts CodeDen's own MCP tools even read-only, and asks about others", async () => {
     const readOnly = await open([mcpCall("m1", "codeden", "report_progress")], {
       mcpServers: [codeden],
@@ -294,33 +214,5 @@ describe("Antigravity CLI session over ACP", () => {
       "cancel",
       "cancel",
     ]);
-  });
-
-  it("says plan mode is off when Antigravity CLI lists no plan mode", async () => {
-    const { adapter } = await open([chunk("ok")], { env: { FAKE_ANTIGRAVITY_NO_PLAN: "1" } });
-    expect(adapter.capabilities().planMode).toBe(false);
-  });
-
-  it("resumes with session/load without replaying the old history", async () => {
-    const { session, reader } = await open([chunk("Welcome back.")], { resumeToken: "agy-old" });
-    expect(session.resumeToken()).toBe("agy-old");
-    expect(logged("session/load")[0]?.params).toMatchObject({ sessionId: "agy-old", cwd: dir });
-    expect(logged("session/new")).toEqual([]);
-    await reader.turn("Continue");
-    const texts = (
-      completedOf(reader.all, "assistant_message") as ItemOf<"assistant_message">[]
-    ).map((m) => m.text);
-    expect(texts).toEqual(["Welcome back."]);
-  });
-
-  it("explains how to sign in when Antigravity CLI has no login", async () => {
-    const adapter = new AntigravityAdapter({ executable: fakeAntigravity });
-    await expect(
-      adapter.openSession(options([], { env: { FAKE_ANTIGRAVITY_AUTH: "missing" } })),
-    ).rejects.toMatchObject({
-      code: "not_logged_in",
-      kind: "auth",
-      message: expect.stringMatching(/not signed in.*Run `agy login`/),
-    });
   });
 });

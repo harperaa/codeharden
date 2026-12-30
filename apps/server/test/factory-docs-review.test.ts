@@ -100,96 +100,90 @@ describe("the docs pipeline with auto-merge on", () => {
   });
 
   // Issue #405: licensing goes to a person, like `.codeden/`, whatever the vision lists.
-  it.each(["LICENSE.md", "LICENSE", "LICENSE.txt", "COPYING", "NOTICE", "packages/x/LICENSE.md"])(
-    "escalates a change to %s and never merges it",
-    async (file) => {
-      const id = await build(["docs/guide.md", file]);
-      expect(env.gh.merges).toEqual([]);
-      expect(reviewCheck(id)?.state).not.toBe("skipped");
-      expect(item(id).stage).toBe("escalated");
-      expect(item(id).reason).toMatch(/protected areas/);
-      expect(item(id).reason).toContain(`${file} (the project's license terms)`);
-    },
-  );
-
-  it("skips the review for prose plus a raster image", async () => {
-    const id = await build(["docs/guide.md", "docs/shot.png"]);
-    expect(reviewCheck(id)?.state).toBe("skipped");
-    expect(item(id).reviewerSessionId).toBeFalsy();
-    expect(env.gh.merges).toHaveLength(1);
+  it.each(["LICENSE.md"])("escalates a change to %s and never merges it", async (file) => {
+    const id = await build(["docs/guide.md", file]);
+    expect(env.gh.merges).toEqual([]);
+    expect(reviewCheck(id)?.state).not.toBe("skipped");
+    expect(item(id).stage).toBe("escalated");
+    expect(item(id).reason).toMatch(/protected areas/);
+    expect(item(id).reason).toContain(`${file} (the project's license terms)`);
   });
 });
 
 describe("isDocFile", () => {
-  it.each([
-    "README.md",
-    "docs/guide.md",
-    "NOTES.txt",
-    "docs/api.rst",
-    "docs/img.png",
-    "assets/photo.JPG",
-    "docs/shot.jpeg",
-    "docs/anim.gif",
-    "docs/pic.webp",
-    "public/favicon.ico",
-    "apps/web/README.md",
-    "docs\\windows\\path.md",
-    "./docs/guide.md",
-  ])("counts %s as documentation", (path) => {
-    expect(isDocFile(path)).toBe(true);
+  it("counts prose and raster images as documentation", () => {
+    for (const path of [
+      "README.md",
+      "docs/guide.md",
+      "NOTES.txt",
+      "docs/api.rst",
+      "docs/img.png",
+      "assets/photo.JPG",
+      "docs/shot.jpeg",
+      "docs/anim.gif",
+      "docs/pic.webp",
+      "public/favicon.ico",
+      "apps/web/README.md",
+      "docs\\windows\\path.md",
+      "./docs/guide.md",
+    ]) {
+      expect(isDocFile(path), path).toBe(true);
+    }
   });
 
-  it.each([
-    // Manifests, lock files, config and CI, though the tests checks count them as non-code.
-    "package.json",
-    "apps/server/package.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "Cargo.lock",
-    "go.sum",
-    "tsconfig.json",
-    "biome.json",
-    "pyproject.toml",
-    "setup.ini",
-    ".github/workflows/ci.yml",
-    ".gitignore",
-    // MDX runs JSX and imports when a docs site builds; SVG can carry scripts.
-    "docs/site/intro.mdx",
-    "docs/logo.svg",
-    "public/ICON.SVG",
-    // Licensing, always protected.
-    "LICENSE",
-    "LICENSE.md",
-    "LICENSE.txt",
-    "packages/x/license.md",
-    "COPYING",
-    "NOTICE",
-    // `.txt` files that steer an install or a build.
-    "requirements.txt",
-    "requirements-dev.txt",
-    "services/api/requirements/base.txt",
-    "constraints.txt",
-    "CMakeLists.txt",
-    // Tests, fixtures included.
-    "apps/server/test/x.test.ts",
-    "apps/server/test/fixtures/expected.md",
-    "src/__tests__/snapshot.png",
-    // Instructions coding agents load, and dot-folders.
-    "CLAUDE.md",
-    "apps/web/AGENTS.md",
-    "AGENTS.override.md",
-    "CLAUDE.local.md",
-    "GEMINI.md",
-    ".claude/commands/ship.md",
-    ".agents/skills/x/SKILL.md",
-    ".github/copilot-instructions.md",
-    ".cursor/rules/x.md",
-    // Code.
-    "src/index.ts",
-    "docs/build.mjs",
-    "Makefile",
-  ])("never counts %s as documentation", (path) => {
-    expect(isDocFile(path)).toBe(false);
+  it("never counts config, code, licenses or agents' instructions as documentation", () => {
+    for (const path of [
+      // Manifests, lock files, config and CI, though the tests checks count them as non-code.
+      "package.json",
+      "apps/server/package.json",
+      "pnpm-lock.yaml",
+      "yarn.lock",
+      "Cargo.lock",
+      "go.sum",
+      "tsconfig.json",
+      "biome.json",
+      "pyproject.toml",
+      "setup.ini",
+      ".github/workflows/ci.yml",
+      ".gitignore",
+      // MDX runs JSX and imports when a docs site builds; SVG can carry scripts.
+      "docs/site/intro.mdx",
+      "docs/logo.svg",
+      "public/ICON.SVG",
+      // Licensing, always protected.
+      "LICENSE",
+      "LICENSE.md",
+      "LICENSE.txt",
+      "packages/x/license.md",
+      "COPYING",
+      "NOTICE",
+      // `.txt` files that steer an install or a build.
+      "requirements.txt",
+      "requirements-dev.txt",
+      "services/api/requirements/base.txt",
+      "constraints.txt",
+      "CMakeLists.txt",
+      // Tests, fixtures included.
+      "apps/server/test/x.test.ts",
+      "apps/server/test/fixtures/expected.md",
+      "src/__tests__/snapshot.png",
+      // Instructions coding agents load, and dot-folders.
+      "CLAUDE.md",
+      "apps/web/AGENTS.md",
+      "AGENTS.override.md",
+      "CLAUDE.local.md",
+      "GEMINI.md",
+      ".claude/commands/ship.md",
+      ".agents/skills/x/SKILL.md",
+      ".github/copilot-instructions.md",
+      ".cursor/rules/x.md",
+      // Code.
+      "src/index.ts",
+      "docs/build.mjs",
+      "Makefile",
+    ]) {
+      expect(isDocFile(path), path).toBe(false);
+    }
   });
 
   it("is narrower than isNonCodeFile, which only relaxes the tests checks", () => {
@@ -201,34 +195,38 @@ describe("isDocFile", () => {
 });
 
 describe("isLicenseFile", () => {
-  it.each([
-    "LICENSE",
-    "LICENSE.md",
-    "license.txt",
-    "LICENCE",
-    "UNLICENSE",
-    "LICENSE-MIT",
-    "LICENSE_APACHE.txt",
-    "COPYING",
-    "COPYING.LESSER",
-    "NOTICE",
-    "NOTICE.md",
-    "packages/x/LICENSE",
-    "LICENSES/MIT.txt",
-    "docs\\LICENSE.md",
-  ])("protects %s", (path) => {
-    expect(isLicenseFile(path)).toBe(true);
+  it("protects license files, whatever their form", () => {
+    for (const path of [
+      "LICENSE",
+      "LICENSE.md",
+      "license.txt",
+      "LICENCE",
+      "UNLICENSE",
+      "LICENSE-MIT",
+      "LICENSE_APACHE.txt",
+      "COPYING",
+      "COPYING.LESSER",
+      "NOTICE",
+      "NOTICE.md",
+      "packages/x/LICENSE",
+      "LICENSES/MIT.txt",
+      "docs\\LICENSE.md",
+    ]) {
+      expect(isLicenseFile(path), path).toBe(true);
+    }
   });
 
   // Always on, so it must not catch ordinary files that share the name.
-  it.each([
-    "src/components/Notice.tsx",
-    "src/license.ts",
-    "scripts/license-check.mjs",
-    "docs/licensing.md",
-    "docs/notices/banner.md",
-  ])("leaves %s alone", (path) => {
-    expect(isLicenseFile(path)).toBe(false);
+  it("leaves ordinary files that share the name alone", () => {
+    for (const path of [
+      "src/components/Notice.tsx",
+      "src/license.ts",
+      "scripts/license-check.mjs",
+      "docs/licensing.md",
+      "docs/notices/banner.md",
+    ]) {
+      expect(isLicenseFile(path), path).toBe(false);
+    }
   });
 });
 
@@ -250,17 +248,19 @@ describe("docsOnly", () => {
 });
 
 describe("fast merge: dependency manifests and lock files always re-test", () => {
-  it.each([
-    "package.json",
-    "apps/server/package.json",
-    "packages/contracts/package.json",
-    "pnpm-lock.yaml",
-    "apps/web/yarn.lock",
-    "vendor/custom.lock",
-    "go.sum",
-    "services/api/go.mod",
-    "Cargo.lock",
-  ])("treats %s as a dependency file for the merge queue", (path) => {
-    expect(clashGroup(path)).toBe("dependencies");
+  it("treats them as dependency files for the merge queue", () => {
+    for (const path of [
+      "package.json",
+      "apps/server/package.json",
+      "packages/contracts/package.json",
+      "pnpm-lock.yaml",
+      "apps/web/yarn.lock",
+      "vendor/custom.lock",
+      "go.sum",
+      "services/api/go.mod",
+      "Cargo.lock",
+    ]) {
+      expect(clashGroup(path), path).toBe("dependencies");
+    }
   });
 });

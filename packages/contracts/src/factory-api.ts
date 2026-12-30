@@ -41,6 +41,7 @@ import {
   SpotCheck,
   SpotCheckPercent,
 } from "./factory-spot-checks";
+import { GithubMove } from "./local-work";
 
 /**
  * The factory loop of software-factory and dark-factory projects (§10.1): work items, merge
@@ -64,14 +65,6 @@ export const FactoryScreenshots = z
   )
   .max(24);
 export type FactoryScreenshots = z.infer<typeof FactoryScreenshots>;
-
-/** Modes in which the factory loop runs. */
-export const FACTORY_MODES = ["software_factory", "dark_factory"] as const satisfies AutonomyMode[];
-
-/** True for the software factory and the dark factory. */
-export function isFactoryMode(mode: AutonomyMode): boolean {
-  return (FACTORY_MODES as readonly string[]).includes(mode);
-}
 
 /** Where a work item came from: an issue, the scout, a failed check on main, a revert. */
 export const FactoryItemSource = z.enum(["discovery", "issue", "failed_check", "revert"]);
@@ -1075,6 +1068,14 @@ export type FactoryWip = z.infer<typeof FactoryWip>;
 
 /** `GET /api/projects/:id/factory`: everything the factory panel shows. */
 export const FactoryStatus = z.object({
+  /**
+   * Where its work is kept: GitHub, or CodeDen for a project without a GitHub repository (with the
+   * commands that check its changes there).
+   */
+  tracker: z.enum(["github", "local"]).default("github"),
+  localChecks: z.array(z.string()).default([]),
+  /** The move of its local work to a GitHub repository that was connected since; else null. */
+  moving: GithubMove.nullable().default(null),
   /** Active obstacle with an actionable next step, omitted while the factory is advancing. */
   stallReason: z.string().optional(),
   projectId: Id,

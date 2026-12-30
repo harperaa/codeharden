@@ -21,6 +21,7 @@ import { Project } from "./entities/project";
 import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
+import { LOCAL_WORK_EVENT_PAYLOADS } from "./local-work";
 import { ConflictRecord, Notice } from "./orchestration";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
@@ -173,6 +174,10 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("pr.merged", GITHUB_EVENT_PAYLOADS["pr.merged"]),
   globalEvent("pr.closed", GITHUB_EVENT_PAYLOADS["pr.closed"]),
   globalEvent("review.submitted", GITHUB_EVENT_PAYLOADS["review.submitted"]),
+  // Local work (§9): what a project without GitHub keeps besides its `issue.*` and `pr.*` rows.
+  globalEvent("local.change.saved", LOCAL_WORK_EVENT_PAYLOADS["local.change.saved"]),
+  globalEvent("local.comment.added", LOCAL_WORK_EVENT_PAYLOADS["local.comment.added"]),
+  globalEvent("local.checks.finished", LOCAL_WORK_EVENT_PAYLOADS["local.checks.finished"]),
   // Factory loop (§10.1): the loop record, work items (with merge checks), daily digests, the
   // lessons its reviewers recorded and the user's requests its issues came from.
   globalEvent("factory.loop.updated", FACTORY_EVENT_PAYLOADS["factory.loop.updated"]),
