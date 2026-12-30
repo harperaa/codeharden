@@ -1,4 +1,9 @@
-import type { ItemOf, OwnerGrantCover, RuntimeResponse } from "@codeden/contracts";
+import {
+  type ItemOf,
+  type OwnerGrantCover,
+  type RuntimeResponse,
+  unseenMarked,
+} from "@codeden/contracts";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { items } from "../../db/schema";
@@ -6,7 +11,7 @@ import { defineTool, type ServerToolContext, ToolError } from "../../mcp/define"
 import { asTool } from "../../mcp/tools/factory/shared";
 import type { AppServices } from "../../services/container";
 import { cardCovers, cardIsTheOwners, questionCovers, questionIsTheOwners } from "./card-rules";
-import { shownValue } from "./docs";
+import { isDoc } from "./docs";
 import { informChange } from "./inform";
 import { managedSession } from "./targets";
 import { claimFields } from "./tools-changes";
@@ -44,6 +49,25 @@ interface Input {
   grantId?: string | undefined;
 }
 
+/**
+ * The whole card, as it was answered: nothing in it is shortened, since the owner sees what was
+ * allowed only here. One too long to show is refused before (`cardIsTheOwners`).
+ */
+function cardLines(card: ItemOf<"approval_request">): string[] {
+  const { toolInput: input } = card;
+  // A command's own tool input repeats it.
+  const repeats = isDoc(input) && Object.keys(input).length === 1 && input.command === card.command;
+  return [
+    card.title,
+    ...(card.command ? [`Command: ${card.command}`] : []),
+    ...(card.cwd ? [`In: ${card.cwd}`] : []),
+    ...(card.toolName ? [`Tool: ${card.toolName}`] : []),
+    ...(input === undefined || repeats ? [] : [`Input: ${JSON.stringify(input, null, 2)}`]),
+    ...(card.paths?.length ? [`Files: ${card.paths.join(", ")}`] : []),
+    ...(card.reason ? [`Why it asked: ${card.reason}`] : []),
+  ].map(unseenMarked);
+}
+
 /** What is sent to the agent, what it needs, and how the owner reads it. */
 function answerTo(
   request: Request,
@@ -67,11 +91,7 @@ function answerTo(
       },
       covers: input.decision === "allow_once" ? cardCovers(request) : ["approvals"],
       what: `${input.decision === "allow_once" ? "Allowed once" : "Denied"}: ${request.title}`,
-      lines: [
-        ...(request.command ? [`Command: ${shownValue(request.command)}`] : []),
-        ...(request.paths?.length ? [`Files: ${shownValue(request.paths.join(", "))}`] : []),
-        ...(request.reason ? [`Why it asked: ${shownValue(request.reason)}`] : []),
-      ],
+      lines: cardLines(request),
     };
   }
   const why = questionIsTheOwners(request);
@@ -91,9 +111,7 @@ function answerTo(
     response: { kind: "answer", answers },
     covers: questionCovers(request),
     what: "Answered an agent's question",
-    lines: request.questions.map(
-      (q) => `${shownValue(q.question)} → ${shownValue(answers[q.id]?.[0])}`,
-    ),
+    lines: request.questions.map((q) => `${q.question} → ${answers[q.id]?.[0]}`),
   };
 }
 

@@ -54,18 +54,29 @@ export function leaves(change: Doc, under: string[] = []): { path: string[]; val
 
 export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-const VALUE_MAX = 160;
+const VALUE_MAX = 2000;
 
-/** A value for the owner to read: short, on one line, secrets out. */
+/** A value for the owner to read, secrets out: whole, or, for a file's text, how long it is. */
 export function shownValue(value: unknown): string {
   if (value === undefined) return "not set";
-  const text = redactSecrets(typeof value === "string" ? value : JSON.stringify(value))
-    .replace(/\s+/g, " ")
-    .trim();
-  return text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - 1)}…` : text;
+  const text = redactSecrets(typeof value === "string" ? value : JSON.stringify(value)).trim();
+  if (text.length <= VALUE_MAX) return text;
+  return `${text.slice(0, VALUE_MAX)}… (the first ${VALUE_MAX} of ${text.length} characters)`;
 }
 
-const LINES_MAX = 14;
+/** A list that changed, by what came and went, so nothing in a long one is missed. */
+function listChange(was: unknown, is: unknown): string | null {
+  if (!Array.isArray(was) || !Array.isArray(is)) return null;
+  const without = (a: unknown[], b: unknown[]) => a.filter((x) => !b.some((y) => same(x, y)));
+  const [added, removed] = [without(is, was), without(was, is)];
+  if (added.length + removed.length === 0) return null;
+  return [
+    ...(added.length > 0 ? [`added ${shownValue(added)}`] : []),
+    ...(removed.length > 0 ? [`removed ${shownValue(removed)}`] : []),
+  ].join(", ");
+}
+
+const LINES_MAX = 100;
 
 /** `limits.maxMergesPerDay: 5 → 20`, one line per value that changed, and what didn't take. */
 export function changeLines(
@@ -78,8 +89,10 @@ export function changeLines(
   for (const { path, value } of leaves(change)) {
     const was = at(before, ...path);
     const is = at(after, ...path);
-    if (!same(was, is)) lines.push(`${path.join(".")}: ${shownValue(was)} → ${shownValue(is)}`);
-    else if (!same(is ?? null, value)) notApplied.push(path.join("."));
+    const name = path.join(".");
+    if (!same(was, is)) {
+      lines.push(`${name}: ${listChange(was, is) ?? `${shownValue(was)} → ${shownValue(is)}`}`);
+    } else if (!same(is ?? null, value)) notApplied.push(name);
   }
   return { lines: clipLines(lines), notApplied };
 }

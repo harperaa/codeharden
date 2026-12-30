@@ -22,7 +22,7 @@ const who = (manager: Manager) =>
 /** "Under: “…” (grant 1234abcd, until …)". */
 function under(authority: Authority): string {
   const { grant, quote } = authority;
-  const words = `Your instruction: “${clip(quote, 600)}”`;
+  const words = `Your instruction: “${quote}”`;
   return grant
     ? `${words} (grant ${grant.id.slice(0, 8)}, until ${grant.expiresAt}).`
     : `${words}.`;
@@ -47,7 +47,8 @@ function put(
     notify: "automation",
     ...item,
     title: clip(redactSecrets(item.title), 200),
-    body: item.body === null ? null : clip(redactSecrets(item.body), 6000),
+    // Room for a whole card (`CARD_SHOWN_MAX`) or change, and the owner's words after it.
+    body: item.body === null ? null : clip(redactSecrets(item.body), 60_000),
     threadId: null,
     itemId: null,
     requestId: null,
@@ -97,7 +98,7 @@ export function informGrant(
       grant.parentId
         ? `The orchestrator passed this on to the project manager of ${grantReach(grant, name)}.`
         : `${who(manager)} sees this through without asking again.`,
-      `Your words: “${clip(grant.quote, 600)}”`,
+      `Your words: “${grant.quote}”`,
       `Covers: ${grant.covers.map((c) => OWNER_GRANT_COVER_LABELS[c]).join(", ")}, in ${grantReach(grant, name)}.`,
       `Until the work is done, at the latest ${grant.expiresAt}. End it any time in Settings › General › Owner grants.`,
     ].join("\n"),
