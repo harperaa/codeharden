@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { FactoryLoop } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import {
   HARDEN_NO_CI_ACTION,
@@ -7,6 +8,7 @@ import {
   HARDEN_NO_CI_WAIT,
   hardenKeepsStuckCi,
   hardenNoCiDecision,
+  hardenRequiresCi,
 } from "../src/harden/factory-ci";
 
 /**
@@ -44,6 +46,13 @@ describe("the factory's CI rule", () => {
       expect(hardenNoCiDecision(other, true, true)).toBeNull();
   });
 
+  it("requires CI only of a project on GitHub", () => {
+    const loop = (requireCi: boolean) => ({ tuning: { requireCi } }) as FactoryLoop;
+    expect(hardenRequiresCi(loop(true), { kind: "github" })).toBe(true);
+    expect(hardenRequiresCi(loop(false), { kind: "github" })).toBe(false);
+    expect(hardenRequiresCi(loop(true), { kind: "local" })).toBe(false);
+  });
+
   it("keeps items stuck because CI could never run for the person", () => {
     expect(hardenKeepsStuckCi()).toBe(true);
   });
@@ -54,8 +63,9 @@ const legacyUrl = new URL("../src/services/factory/legacy-ci.ts", import.meta.ur
 const upstream = existsSync(fileURLToPath(watchUrl)) && existsSync(fileURLToPath(legacyUrl));
 
 describe.runIf(upstream)("upstream's factory, guarded", () => {
-  const ctx = { ciGraceMs: 60_000 };
-  const item = { source: "issue", nudges: {} };
+  const on = (kind: string) => ({ ciGraceMs: 60_000, projects: { get: () => ({ kind }) } });
+  const ctx = on("github");
+  const item = { projectId: "p", source: "issue", nudges: {} };
   const pr = { checks: "none", mergeable: "mergeable", mergeState: "clean" };
   const loop = (requireCi: boolean) => ({ tuning: { requireCi, watchTimeoutMin: 60 } });
 
@@ -70,6 +80,21 @@ describe.runIf(upstream)("upstream's factory, guarded", () => {
     // With "Require CI" off the factory skips the CI check, as it always did.
     const off = inspectCi(ctx, loop(false), item, read, { age: 1_000, headAge: 1_000 }, false);
     expect(off).toEqual({ absent: true });
+  });
+
+  it("skips CI in a project without GitHub that lists no checks", async () => {
+    const { inspectCi } = await import(/* @vite-ignore */ watchUrl.href);
+    const read = { pr, expected: "absent" };
+    const times = { age: 90_000, headAge: 90_000 };
+    expect(inspectCi(on("local"), loop(true), item, read, times, false)).toEqual({ absent: true });
+  });
+
+  it("waits for the checks of a project without GitHub that lists some", async () => {
+    const { inspectCi } = await import(/* @vite-ignore */ watchUrl.href);
+    const read = { pr, expected: "configured" };
+    const times = { age: 1_000, headAge: 1_000 };
+    const decided = inspectCi(on("local"), loop(true), item, read, times, false);
+    expect(decided.absent).toBeUndefined();
   });
 
   it("leaves an item stuck because CI could never run as it is", async () => {

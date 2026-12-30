@@ -1,4 +1,4 @@
-import { HARDEN_REQUIRE_CI_LABEL } from "@codeden/contracts";
+import { type FactoryLoop, HARDEN_REQUIRE_CI_LABEL, type Project } from "@codeden/contracts";
 
 /**
  * The factory's CI rule, kept as CodeHarden has it.
@@ -38,6 +38,19 @@ export const HARDEN_NO_CI_ACTION = `${WAYS_OUT}. Then retry the item. If the pro
 export const HARDEN_GUIDE_CI_CHECK = `the project's CI (one without CI stops there, unless "${HARDEN_REQUIRE_CI_LABEL}" is off for the project)`;
 export const HARDEN_SETUP_CI_STEP =
   "When the answer has a `ci` note, the project has no CI and its pull requests would stop: say so, and let them choose with `choose_missing_ci`. If they add CI, that is the first change, and the one below comes after it has merged.";
+
+/**
+ * Whether "Require CI" holds for a project. It is about the checks GitHub runs, so it doesn't for
+ * a project without a GitHub repository: CodeDen checks such a project's changes itself, with the
+ * commands in its `.codeden/project.json`. One that lists none has nothing to wait for, and its
+ * factory settings don't show the switch, so upstream's own decision stands there.
+ */
+export function hardenRequiresCi(
+  loop: Pick<FactoryLoop, "tuning">,
+  project: Pick<Project, "kind">,
+): boolean {
+  return loop.tuning.requireCi && project.kind === "github";
+}
 
 /**
  * What the factory does with a pull request no CI applies to, or null for upstream's own

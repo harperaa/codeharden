@@ -181,7 +181,12 @@ describe("the desktop installers workflow", () => {
 
   it("uses only the actions, at the versions, that upstream's workflows use", () => {
     const uses = (text) => [...text.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
-    const known = new Set([...uses(read("release.yml")), ...uses(read("ci.yml"))]);
+    // Upstream's jobs set the workspace up through this composite action.
+    const setup = readFileSync(
+      new URL("../../.github/actions/setup/action.yml", import.meta.url),
+      "utf8",
+    );
+    const known = new Set([...uses(read("release.yml")), ...uses(read("ci.yml")), ...uses(setup)]);
     for (const action of uses(workflow)) expect(known).toContain(action);
   });
 
