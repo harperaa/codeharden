@@ -48,7 +48,7 @@ describe("where the shell is (#663)", () => {
       'cd "$(pwd)" && pnpm test',
       'cd "$(pwd)/apps/web" && pnpm build',
       'cd "$PWD/apps/web" && pnpm build',
-      `cd "$\{PWD}/apps/web" && make clean`,
+      `cd "\${PWD}/apps/web" && make clean`,
       'ROOT=$(pwd); cd "$ROOT/apps/web" && pnpm build',
       'here=$(pwd); cd apps/web && pnpm build && cd "$here" && git status',
     ];
@@ -112,7 +112,7 @@ describe("where the shell is (#663)", () => {
         'rm -rf "$(pwd)../x"',
         'mkdir "$(pwd).."',
         'rm -rf "$PWD../x"',
-        `rm -rf "$\{PWD}../x"`,
+        `rm -rf "\${PWD}../x"`,
         'd=$(pwd); rm -rf "$d../x"',
         'd=$(pwd)..; rm -rf "$d/x"',
         'cd "$PWD../x" && make clean',
