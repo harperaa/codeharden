@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Publish the checked-out CodeHarden release to npm. A person runs this on their own machine;
-# nothing publishes from CI, and no token is stored anywhere.
+# Publish the checked-out CodeHarden release to npm by hand, on your own machine. The normal way
+# is `scripts/harden/release.sh --publish` (docs/codeharden-release.md). No token is stored.
 #
 #   scripts/harden/publish.sh             build, pack, check, then publish (asks first)
 #   scripts/harden/publish.sh --dry-run   build, pack, check and show what npm would publish

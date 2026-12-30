@@ -1,4 +1,4 @@
-# A stand-in for `gh` in the desktop installers workflow's step tests: sourced before a step's
+# A stand-in for `gh` in the Release CodeHarden workflow's step tests: sourced before a step's
 # script, it defines `gh` as a function that answers `gh api <path>` from the FIXTURE_*
 # variables and applies the step's own `--jq` filter with the real `jq`. An empty fixture is
 # GitHub's "Not Found". It knows only the calls the workflow's check job and the signing jobs'

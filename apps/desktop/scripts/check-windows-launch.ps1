@@ -1,5 +1,5 @@
 # Starts the Windows desktop builds the way a person does, and requires each to come up and to
-# quit (Windows only; .github/workflows/harden-desktop.yml runs it after packaging, before the
+# quit (Windows only; .github/workflows/harden-release.yml runs it after packaging, before the
 # installers are uploaded). It starts:
 #
 #   - the unpacked app (release\win-unpacked\<Product>.exe);

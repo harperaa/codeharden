@@ -101,7 +101,7 @@ describe("the daily sync workflow", () => {
     expect(paths).toContain("scripts/harden/");
     expect(paths).toContain(".github/workflows/sync-cooldown.yml");
     expect(paths).toContain(".github/workflows/sync-waiver.yml");
-    expect(paths).toContain(".github/workflows/harden-desktop.yml");
+    expect(paths).toContain(".github/workflows/harden-release.yml");
     // Where the last release was and what it contained are read from these.
     expect(paths).toContain("VERSION");
     expect(paths).toContain("CODEHARDEN-CHANGELOG.md");
@@ -200,7 +200,7 @@ describe("the quarantine report workflow", () => {
       "upstream-sync-merge.yml",
       "sync-waiver.yml",
       "ci.yml",
-      "harden-desktop.yml",
+      "harden-release.yml",
     ]) {
       expect(workflowFile(name)).not.toMatch(new RegExp(`^\\s+name: ${context}$`, "m"));
     }

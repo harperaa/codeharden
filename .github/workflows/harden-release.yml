@@ -1,0 +1,1078 @@
+name: Release CodeHarden
+# What the run is called in the list, and what scripts/harden/release.sh finds it by.
+run-name: Release ${{ inputs.tag }} ${{ inputs.dry-run && '(dry run)' || '(sign and publish)' }}
+
+# Publishes one CodeHarden release, from its tag to the end, without stopping for a person:
+# the npm package, the desktop installers for Windows, macOS and Linux, and the GitHub
+# release (docs/codeharden-release.md has the whole flow and the one-time setup).
+#
+# This fork's own workflow. Upstream's Release workflow (release.yml) stays disabled. This one
+# never starts by itself: `scripts/harden/release.sh --publish` starts it once the owner has
+# asked for the release, or a person does (Actions > Release CodeHarden, on the default
+# branch), for a tag that already exists.
+#
+#   tag      the release, `v<VERSION>` (`v2026.0105.0518`)
+#   dry-run  on (the default): build and check everything, sign the macOS app ad hoc, publish
+#            nothing. No environment is used, no secret is read, nothing is written.
+#            off (a real run): sign, publish on npm, attach the installers and publish the
+#            GitHub release.
+#
+# What stands in for a person's approval. `check` and `tests` hold no secret, and every job
+# that signs or publishes needs both:
+#   - the run was started on the default branch, and the environment `release` admits that
+#     branch alone (GitHub enforces the second: a job elsewhere gets none of its secrets);
+#   - the tag's commit is on the default branch and its VERSION is the tag's;
+#   - the version is not published yet, and nothing newer is;
+#   - CI, CodeQL and the end-to-end run passed on that commit or, for a release commit, which
+#     changes only the version and changelog files, on its parent. An end-to-end run that has
+#     not happened yet is started and waited for (scripts/harden/release-gate.mjs).
+# Whoever wants a person's approval on top keeps required reviewers on the environment and the
+# repository variable RELEASE_APPROVAL unset; the first step of each job in the environment
+# then also checks the release code (scripts/harden/release-code.mjs).
+#
+# What each job may touch:
+#   job          secrets                      runs repository code   may write
+#   check        none                         no (one script)        nothing
+#   tests        none                         no (one script)        starts the end-to-end run
+#   package      none                         yes                    nothing
+#   build        none                         yes                    nothing
+#   sign         the Developer ID             no (one script)        nothing
+#   pack-mac     none                         yes                    nothing
+#   publish-npm  none; npm trusts this job    no                     the npm package
+#   release      none                         no                     the GitHub release
+#   verify       none                         yes                    nothing
+# "One script" is a single file with no dependencies, read from the commit this run's workflow
+# file came from, which is the default branch. So is every other script a job reads with
+# `gh api`: the tag that is released may be older than it.
+#
+# npm: Trusted Publishing. npm accepts the publish because GitHub vouches (OpenID Connect) that
+# it comes from this file, in this repository, in the environment `release`. There is no npm
+# token anywhere. The file's name and the environment's are registered on npmjs.com: renaming
+# either stops publishing.
+#
+# Running it again. "Re-run failed jobs" continues where a run stopped, with what its finished
+# jobs built. A new run for the same tag works too: it skips npm when the version is there and
+# adds what is missing. Neither publishes anything twice.
+#
+# Which macOS signature a real run needs is the repository variable SIGNED_INSTALLERS: `macos`
+# when unset (a run without the Developer ID secrets stops), or `none` for a fork that
+# publishes an app signed ad hoc. The Windows installer is not signed.
+#
+# A fork builds its own app and package: PACKAGE_NAME must be set outside CodeHarden's
+# repository (scripts/harden/setup-fork.sh).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (v<VERSION>, for example v2026.0105.0518)
+        required: true
+        type: string
+      dry-run:
+        description: Build and check only; sign and publish nothing
+        type: boolean
+        default: true
+
+# Nothing by default; each job asks for what it needs.
+permissions: {}
+
+# One release at a time, and a running one is never cancelled.
+concurrency:
+  group: harden-release
+  cancel-in-progress: false
+
+env:
+  CODEHARDEN_REPO: harperaa/codeharden
+
+jobs:
+  check:
+    name: Check the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # To read the environment's rules and the workflow runs of the release's commit.
+      actions: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      commit: ${{ steps.tag.outputs.commit }}
+      version: ${{ steps.tag.outputs.version }}
+      npm_version: ${{ steps.tag.outputs.npm_version }}
+      package: ${{ steps.tag.outputs.package }}
+      must_sign: ${{ steps.signing.outputs.must_sign }}
+      code_commit: ${{ steps.version.outputs.code_sha }}
+      npm_published: ${{ steps.version.outputs.npm_published }}
+    steps:
+      - name: Check the tag's shape and that it exists
+        id: tag
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PACKAGE_NAME: ${{ vars.PACKAGE_NAME }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v([0-9]{4})\.([0-9]{4})\.([0-9]{4})$ ]]; then
+            echo "::error::The tag must be v<VERSION>, like v2026.0105.0518"; exit 1
+          fi
+          version="${TAG#v}"
+          # The npm form: leading zeros stripped per field (valid semver; what the app carries).
+          npm_version="${BASH_REMATCH[1]}.$((10#${BASH_REMATCH[2]})).$((10#${BASH_REMATCH[3]}))"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --silent 2> /dev/null; then
+            echo "::error::The tag ${TAG} does not exist in ${GITHUB_REPOSITORY}"; exit 1
+          fi
+          # The commit the tag names now. The later jobs build and publish this commit only: a
+          # tag that is moved while the run goes on stops them.
+          sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq '.sha')
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not find the commit ${TAG} names"; exit 1
+          fi
+          # Only a commit of the default branch is released: code that got there the usual way,
+          # not whatever a tag was pushed onto.
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/heads/${DEFAULT_BRANCH}" --jq '.sha')
+          ahead=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${head}...${sha}" --jq '.ahead_by')
+          if [ "$ahead" != "0" ]; then
+            echo "::error::${TAG} is not a commit of ${DEFAULT_BRANCH}: a release tag is made on ${DEFAULT_BRANCH} (scripts/harden/release.sh)"
+            exit 1
+          fi
+          found=$(gh api "repos/${GITHUB_REPOSITORY}/contents/VERSION?ref=${sha}" \
+            -H "Accept: application/vnd.github.raw" | tr -d '[:space:]')
+          if [ "$found" != "$version" ]; then
+            echo "::error::VERSION at ${TAG} is \"${found}\", not ${version}: this is not a CodeHarden release tag"
+            exit 1
+          fi
+          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          if [ "$repo" != "$CODEHARDEN_REPO" ] && [ -z "$PACKAGE_NAME" ]; then
+            echo "::error::Set the repository variable PACKAGE_NAME first (scripts/harden/setup-fork.sh): this fork must not publish as CodeHarden"
+            exit 1
+          fi
+          package="${PACKAGE_NAME:-codeharden}"
+          if [[ ! "$package" =~ ^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$ ]]; then
+            echo "::error::The repository variable PACKAGE_NAME is not an npm package name"; exit 1
+          fi
+          {
+            echo "tag=${TAG}"
+            echo "commit=${sha}"
+            echo "version=${version}"
+            echo "npm_version=${npm_version}"
+            echo "package=${package}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing ${TAG} (${package}@${npm_version}, commit ${sha})"
+          # npm's provenance names the commit the workflow ran from.
+          if [ "${GITHUB_SHA:-}" != "$sha" ]; then
+            echo "::notice::${DEFAULT_BRANCH} has moved on since ${TAG}: npm's provenance will name the commit this run was started on (${GITHUB_SHA:-}), not the tag's (${sha})."
+          fi
+
+      - name: Read whether a real run must sign the macOS app
+        id: signing
+        shell: bash
+        env:
+          SIGNED_INSTALLERS: ${{ vars.SIGNED_INSTALLERS }}
+        run: |
+          set -euo pipefail
+          case "${SIGNED_INSTALLERS:-macos}" in
+            macos) must_sign=macos ;;
+            none) must_sign="" ;;
+            *)
+              echo "::error::The repository variable SIGNED_INSTALLERS must be unset (macos), macos or none. The Windows installer can't be signed by this workflow."
+              exit 1
+              ;;
+          esac
+          echo "must_sign=${must_sign}" >> "$GITHUB_OUTPUT"
+          echo "A real run must sign: ${must_sign:-nothing}"
+
+      # GitHub creates an environment that a workflow names and that does not exist, with no
+      # rules at all. This step refuses to start a real run when the environment is missing or
+      # admits anything but the default branch, and, unless the repository releases without a
+      # person's approval, when nobody would be asked. A dry run reports the same findings as
+      # warnings and goes on: it uses no environment.
+      - name: Check the environment's rules
+        shell: bash
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          docs='docs/codeharden-release.md, "The environment"'
+          docs_code='docs/codeharden-desktop-release.md, "The release code"'
+          problems=0
+          stop() {
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "::warning::A real run would stop here. $1"
+            else
+              echo "::error::$1"
+            fi
+            problems=1
+          }
+          approval="${RELEASE_APPROVAL:-required}"
+          case "$approval" in
+            none | required) ;;
+            *)
+              echo "::error::The repository variable RELEASE_APPROVAL must be unset (required), required or none"
+              exit 1
+              ;;
+          esac
+          # The environment's branch rule looks at the branch a run was started on. This is the
+          # same rule, said early and by name; the environment is what enforces it.
+          if [ "$GITHUB_REF" != "refs/heads/${DEFAULT_BRANCH}" ]; then
+            stop "A real run must be started on ${DEFAULT_BRANCH}; this one was started on ${GITHUB_REF}."
+          fi
+          # How many reviewers; which branches may use it (any, protected ones, or the ones that
+          # match its own rules); whether administrators may skip the review; the people listed
+          # by name, in lower case ("-" for none).
+          if ! rules=$(gh api "repos/${GITHUB_REPOSITORY}/environments/release" --jq \
+            '"\([.protection_rules[]? | (.reviewers // []) | length] | add // 0) \(.deployment_branch_policy | if . == null then "any" elif .custom_branch_policies == true then "selected" elif .protected_branches == true then "protected" else "any" end) \(.can_admins_bypass == true) \([.protection_rules[]? | (.reviewers // [])[] | select(.type == "User") | .reviewer.login // empty | ascii_downcase] | join(",") | if . == "" then "-" else . end)"'); then
+            stop "The environment \"release\" does not exist (or can't be read). Create it and limit it to the branch ${DEFAULT_BRANCH} first (${docs})."
+          else
+            read -r reviewers branches bypass users <<< "$rules"
+            # Only the default branch, by exactly one rule that is its name: a workflow file on
+            # any other branch or tag the environment admits could ask for the secrets.
+            fix="Under \"Deployment branches and tags\" choose \"Selected branches and tags\" with one rule, the branch ${DEFAULT_BRANCH} (${docs})."
+            case "$branches" in
+              selected)
+                if ! allowed=$(gh api "repos/${GITHUB_REPOSITORY}/environments/release/deployment-branch-policies?per_page=100" --jq \
+                  '[.branch_policies[] | "\(.type // "branch") \(.name)"] | join(", ")'); then
+                  stop "The branch rules of the environment \"release\" can't be read. ${fix}"
+                elif [ "$allowed" != "branch ${DEFAULT_BRANCH}" ]; then
+                  stop "The environment \"release\" may be used by: ${allowed:-no branch at all}. Only the branch ${DEFAULT_BRANCH} should be allowed, or a workflow on another branch or tag could ask for its secrets. ${fix}"
+                fi
+                ;;
+              protected)
+                stop "The environment \"release\" lets every protected branch use it (and every branch, when none is protected), so a workflow on another branch could ask for its secrets. ${fix}"
+                ;;
+              *)
+                stop "The environment \"release\" lets every branch use it, so a workflow on any branch could ask for its secrets. ${fix}"
+                ;;
+            esac
+            if [ "$approval" = "none" ]; then
+              [ "$problems" != 0 ] || echo "::notice::RELEASE_APPROVAL is none: a real run signs and publishes when the automatic checks pass, without a person's approval."
+              if [ "$reviewers" != "0" ]; then
+                echo "::warning::The environment \"release\" still has ${reviewers} required reviewer(s), so a real run waits for an approval all the same, and for the release code with it. Take them off the environment to release without one (${docs})."
+              fi
+            else
+              if [ "$reviewers" = "0" ]; then
+                stop "The environment \"release\" has no required reviewers, so nobody would be asked. Add them (${docs_code}), or set the repository variable RELEASE_APPROVAL to none to release on the automatic checks alone."
+              fi
+              if [ "$bypass" = "true" ]; then
+                echo "::warning::The environment \"release\" lets administrators start its jobs without a review (\"Allow administrators to bypass configured protection rules\" is on)."
+              fi
+              # Only the repository owner's approval with the release code counts. A reviewer
+              # reached through a team doesn't show here, so this only warns.
+              owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+              case ",${users}," in
+                *",${owner},"*) ;;
+                *)
+                  echo "::warning::The environment \"release\" does not list ${GITHUB_REPOSITORY_OWNER} as a required reviewer by name. A real run goes on only after ${GITHUB_REPOSITORY_OWNER}, the repository's owner, approves it with the release code (${docs_code})."
+                  ;;
+              esac
+              # Whether the environment has the key can't be seen from here: a workflow's token
+              # has no permission to list an environment's secrets.
+              if [ "$problems" = 0 ]; then
+                echo "::notice::A real run asks for an approval twice, before it signs and before it publishes, each with the current release code as the comment (${docs_code})."
+              fi
+            fi
+          fi
+          if [ "$problems" = 1 ] && [ "$DRY_RUN" != "true" ]; then exit 1; fi
+
+      - name: Check that the version is still to be published
+        id: version
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          SHA: ${{ steps.tag.outputs.commit }}
+          NPM_VERSION: ${{ steps.tag.outputs.npm_version }}
+          PACKAGE_NAME: ${{ steps.tag.outputs.package }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gate="${RUNNER_TEMP}/release-gate.mjs"
+          gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/harden/release-gate.mjs?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$gate"
+          node "$gate" version
+
+      - name: Say where the tests of this code stand (dry run)
+        if: ${{ inputs.dry-run }}
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          SHA: ${{ steps.tag.outputs.commit }}
+          CODE_SHA: ${{ steps.version.outputs.code_sha }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node "${RUNNER_TEMP}/release-gate.mjs" report
+
+  # Waits until the code was tested. It is apart from `check` because it may start the
+  # end-to-end run, which needs a permission nothing else here has.
+  tests:
+    name: Wait for the tests of this code
+    needs: check
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: CI, CodeQL and the end-to-end run passed
+        shell: bash
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+          SHA: ${{ needs.check.outputs.commit }}
+          CODE_SHA: ${{ needs.check.outputs.code_commit }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gate="${RUNNER_TEMP}/release-gate.mjs"
+          gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/harden/release-gate.mjs?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$gate"
+          node "$gate" tests
+
+  package:
+    name: Pack the npm package
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      file: ${{ steps.pack.outputs.file }}
+      integrity: ${{ steps.pack.outputs.integrity }}
+    env:
+      PACKAGE_NAME: ${{ vars.PACKAGE_NAME }}
+      PRODUCT_NAME: ${{ vars.PRODUCT_NAME }}
+      APP_ID: ${{ vars.APP_ID }}
+      DEFAULT_PORT: ${{ vars.DEFAULT_PORT }}
+      HARDEN_BRANCH: ${{ vars.HARDEN_BRANCH }}
+      TEMPLATE_REPOSITORY: ${{ vars.TEMPLATE_REPOSITORY }}
+      TEMPLATE_BRANCH: ${{ vars.TEMPLATE_BRANCH }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.check.outputs.tag }}
+          persist-credentials: false
+      # Only the commit `check` examined is built. Nothing from the repository has run yet, so
+      # a tag that was moved since stops here, before its code runs.
+      - name: Check that the tag still names the commit that was checked
+        shell: bash
+        env:
+          CHECKED: ${{ needs.check.outputs.commit }}
+        run: |
+          set -euo pipefail
+          found=$(git rev-parse HEAD)
+          if [ "$found" != "$CHECKED" ]; then
+            echo "::error::The tag was moved after it was checked: it named ${CHECKED} and names ${found} now. Nothing was built."
+            exit 1
+          fi
+      # No cache in this workflow: what is published is built from what the job downloaded
+      # itself, never from files an earlier run left behind.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # Installs, builds, packs and checks the tarball (scripts/harden/npm-release.mjs), as the
+      # publish by hand does.
+      - name: Build and pack
+        id: pack
+        shell: bash
+        env:
+          PACKAGE: ${{ needs.check.outputs.package }}
+          NPM_VERSION: ${{ needs.check.outputs.npm_version }}
+        run: |
+          set -euo pipefail
+          node scripts/harden/npm-release.mjs pack
+          name="${PACKAGE#@}"
+          file="${name//\//-}-${NPM_VERSION}.tgz"
+          integrity="sha512-$(openssl dgst -sha512 -binary "dist/npm/${file}" | openssl base64 -A)"
+          echo "file=${file}" >> "$GITHUB_OUTPUT"
+          echo "integrity=${integrity}" >> "$GITHUB_OUTPUT"
+          echo "Packed ${file} (${integrity})"
+      - name: Show what npm would publish
+        shell: bash
+        env:
+          NPM_PUBLISHED: ${{ needs.check.outputs.npm_published }}
+        run: |
+          set -euo pipefail
+          if [ "$NPM_PUBLISHED" = "true" ]; then
+            echo "This version is on npm already; npm refuses to rehearse publishing it."
+            exit 0
+          fi
+          node scripts/harden/npm-release.mjs publish --dry-run
+      - name: Check that npx starts the packed package
+        shell: bash
+        env:
+          PACKAGE: ${{ needs.check.outputs.package }}
+          VERSION: ${{ needs.check.outputs.version }}
+          FILE: ${{ steps.pack.outputs.file }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          start="${RUNNER_TEMP}/release-start-check.sh"
+          gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/harden/release-start-check.sh?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$start"
+          bash "$start" "${GITHUB_WORKSPACE}/dist/npm/${FILE}" "${PACKAGE##*/}" "$VERSION"
+      - name: Upload the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: dist/npm/${{ steps.pack.outputs.file }}
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  # The desktop app on its three systems, without any secret. Windows and Linux are finished
+  # here; the macOS app is built and packed, and gets its signature in `sign` and its
+  # installers in `pack-mac`.
+  build:
+    name: Build (${{ matrix.os }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    # A hung step (a launch check that never ends) fails the job instead of running for hours.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      NPM_VERSION: ${{ needs.check.outputs.npm_version }}
+      # The fork's names, for the build (scripts/harden/channel-define.mjs). Empty means the
+      # default; the release repository is always this one.
+      PACKAGE_NAME: ${{ vars.PACKAGE_NAME }}
+      PRODUCT_NAME: ${{ vars.PRODUCT_NAME }}
+      APP_ID: ${{ vars.APP_ID }}
+      DEFAULT_PORT: ${{ vars.DEFAULT_PORT }}
+      HARDEN_BRANCH: ${{ vars.HARDEN_BRANCH }}
+      # The Secure Foundation template (unset: CodeHarden's own; `none`: no such option).
+      TEMPLATE_REPOSITORY: ${{ vars.TEMPLATE_REPOSITORY }}
+      TEMPLATE_BRANCH: ${{ vars.TEMPLATE_BRANCH }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.check.outputs.tag }}
+          persist-credentials: false
+      - name: Check that the tag still names the commit that was checked
+        shell: bash
+        env:
+          CHECKED: ${{ needs.check.outputs.commit }}
+        run: |
+          set -euo pipefail
+          found=$(git rev-parse HEAD)
+          if [ "$found" != "$CHECKED" ]; then
+            echo "::error::The tag was moved after it was checked: it named ${CHECKED} and names ${found} now. Nothing was built."
+            exit 1
+          fi
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+      # Electron fetches its ~100 MB binary from GitHub releases on first use. Retry transient
+      # network errors.
+      - name: Download the Electron binary (with retries)
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if node -e "require('electron')" > /dev/null; then exit 0; fi
+            echo "::warning::Electron download failed (attempt $attempt of 5); retrying"
+            sleep $((attempt * 30))
+          done
+          exit 1
+
+      - name: Build the installers
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --filter @codeden/desktop package --publish never
+          ls -la apps/desktop/release
+
+      # `--dir` stops before the installers: the app of each architecture, signed ad hoc.
+      # HARDEN_RELEASE_PACK keeps the channel strict, which `--dir` alone would not
+      # (scripts/harden/channel-define.mjs).
+      - name: Build the macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          HARDEN_RELEASE_PACK: "1"
+        run: |
+          set -euo pipefail
+          pnpm --filter @codeden/desktop package --publish never --dir --arch arm64 --arch x64
+          mkdir -p "$RUNNER_TEMP/mac-app"
+          ditto -c -k --sequesterRsrc --keepParent apps/desktop/release/mac-arm64/*.app "$RUNNER_TEMP/mac-app/arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent apps/desktop/release/mac/*.app "$RUNNER_TEMP/mac-app/x64.zip"
+          cp apps/desktop/.stage/app/package.json "$RUNNER_TEMP/mac-app/stage-package.json"
+          ls -la "$RUNNER_TEMP/mac-app"
+      - name: Upload the macOS app
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-app-unsigned
+          path: ${{ runner.temp }}/mac-app
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      # The Linux and Windows apps as a person starts them: each must start its server and
+      # runner (Fake provider, a new temporary home, no window) and stop again within a limit.
+      # Linux: the unpacked app and the .AppImage; Windows: the unpacked app and the app the
+      # installer puts in a temporary folder.
+      - name: Check the Linux app starts and quits
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          check="${RUNNER_TEMP}/check-linux-launch.sh"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/apps/desktop/scripts/check-linux-launch.sh?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$check"; then
+            echo "::error::Could not read apps/desktop/scripts/check-linux-launch.sh at ${GITHUB_SHA}, so the Linux app can't be checked."
+            exit 1
+          fi
+          bash "$check" apps/desktop/release
+
+      - name: Check the Windows app starts and quits
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          check="${RUNNER_TEMP}/check-windows-launch.ps1"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/apps/desktop/scripts/check-windows-launch.ps1?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$check"; then
+            echo "::error::Could not read apps/desktop/scripts/check-windows-launch.ps1 at ${GITHUB_SHA}, so the Windows app can't be checked."
+            exit 1
+          fi
+          pwsh -NoProfile -File "$check" apps/desktop/release -Install
+
+      - name: Collect the release files
+        id: files
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd apps/desktop/release
+          files=(*.exe *.AppImage *.deb *.blockmap latest*.yml)
+          if [ ${#files[@]} -eq 0 ]; then echo "::error::no installers were built"; exit 1; fi
+          # The app must carry the release's version, or it would never see its own updates.
+          feeds=(latest*.yml)
+          if [ ${#feeds[@]} -eq 0 ]; then echo "::error::no update file (latest*.yml) was built"; exit 1; fi
+          for feed in "${feeds[@]}"; do
+            if ! grep -qx "version: ${NPM_VERSION}" "$feed"; then
+              echo "::error::${feed} does not say version ${NPM_VERSION}: this tag's packaging does not carry the CodeHarden version"
+              exit 1
+            fi
+          done
+          printf '%s\n' "${files[@]}"
+          mkdir -p "$RUNNER_TEMP/desktop" && cp "${files[@]}" "$RUNNER_TEMP/desktop/"
+          echo "dir=$RUNNER_TEMP/desktop" >> "$GITHUB_OUTPUT"
+      - name: Upload the installers
+        if: runner.os != 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.os }}
+          path: ${{ steps.files.outputs.dir }}
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  # The one job that is given the Developer ID. It checks nothing out and installs nothing: it
+  # signs the app `build` made with one script and Apple's own tools, and has Apple notarize
+  # it. It starts only when the release was checked, its code was tested and everything built.
+  sign:
+    name: Sign and notarize the macOS app
+    needs: [check, tests, package, build]
+    if: ${{ !inputs.dry-run }}
+    environment: release
+    runs-on: macos-latest
+    # Apple's notarization can take most of an hour for an app it has not seen before.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      signed_with: ${{ steps.sign.outputs.signed_with }}
+    steps:
+      # First of all, and only of consequence where a person approves releases: such an
+      # approval must be the repository owner's, with the current code as its comment.
+      - name: Check the release code in the approval
+        shell: bash
+        env:
+          RELEASE_TOTP_SECRET: ${{ secrets.RELEASE_TOTP_SECRET }}
+          RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          checker="${RUNNER_TEMP}/release-code.mjs"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/harden/release-code.mjs?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$checker"; then
+            echo "::error::Could not read scripts/harden/release-code.mjs at ${GITHUB_SHA}, so the release code can't be checked. Nothing was signed or published."
+            exit 1
+          fi
+          if ! approvals=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals"); then
+            echo "::error::Could not read this run's approvals, so the release code can't be checked. Nothing was signed or published."
+            exit 1
+          fi
+          APPROVALS="$approvals" OWNER="$GITHUB_REPOSITORY_OWNER" node "$checker"
+
+      - name: Get the app and the signing script
+        shell: bash
+        env:
+          COMMIT: ${{ needs.check.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          file() {
+            gh api "repos/${GITHUB_REPOSITORY}/contents/$1?ref=$2" -H "Accept: application/vnd.github.raw" > "$3"
+          }
+          file scripts/harden/mac-sign.mjs "$GITHUB_SHA" mac-sign.mjs
+          file scripts/harden/apple-developer-id-ca.pem "$GITHUB_SHA" apple-developer-id-ca.pem
+          file apps/desktop/build/entitlements.mac.plist "$COMMIT" entitlements.mac.plist
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name mac-app-unsigned --dir unsigned
+
+      - name: Sign and notarize
+        id: sign
+        shell: bash
+        env:
+          MUST_SIGN: ${{ needs.check.outputs.must_sign }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          args=(--in unsigned --out signed --entitlements entitlements.mac.plist --certificates apple-developer-id-ca.pem)
+          # A repository that publishes an app without a Developer ID says so in SIGNED_INSTALLERS.
+          if [ -z "$MUST_SIGN" ]; then args+=(--allow-adhoc); fi
+          node mac-sign.mjs "${args[@]}"
+          cp unsigned/stage-package.json signed/
+
+      - name: Upload the signed app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-app-signed
+          path: signed
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  # The macOS installers, from the signed app and without secrets. What electron-builder does
+  # here can't change the app unnoticed: the signature check at the end looks at the app inside
+  # every installer. A dry run has no signed app, so it signs the unsigned one ad hoc first,
+  # with the same script.
+  pack-mac:
+    name: Pack the macOS installers
+    needs: [check, build, sign]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || (inputs.dry-run && needs.sign.result == 'skipped')) }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      NPM_VERSION: ${{ needs.check.outputs.npm_version }}
+      PACKAGE_NAME: ${{ vars.PACKAGE_NAME }}
+      PRODUCT_NAME: ${{ vars.PRODUCT_NAME }}
+      APP_ID: ${{ vars.APP_ID }}
+      DEFAULT_PORT: ${{ vars.DEFAULT_PORT }}
+      HARDEN_BRANCH: ${{ vars.HARDEN_BRANCH }}
+      TEMPLATE_REPOSITORY: ${{ vars.TEMPLATE_REPOSITORY }}
+      TEMPLATE_BRANCH: ${{ vars.TEMPLATE_BRANCH }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.check.outputs.tag }}
+          persist-credentials: false
+      - name: Check that the tag still names the commit that was checked
+        shell: bash
+        env:
+          CHECKED: ${{ needs.check.outputs.commit }}
+        run: |
+          set -euo pipefail
+          found=$(git rev-parse HEAD)
+          if [ "$found" != "$CHECKED" ]; then
+            echo "::error::The tag was moved after it was checked: it named ${CHECKED} and names ${found} now. Nothing was built."
+            exit 1
+          fi
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Get the app and the packing script
+        shell: bash
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          file() {
+            gh api "repos/${GITHUB_REPOSITORY}/contents/$1?ref=${GITHUB_SHA}" -H "Accept: application/vnd.github.raw" > "$2"
+          }
+          file apps/desktop/scripts/harden-pack-signed.mjs apps/desktop/scripts/harden-pack-signed.mjs
+          file scripts/harden/mac-sign.mjs "$RUNNER_TEMP/mac-sign.mjs"
+          file scripts/harden/apple-developer-id-ca.pem "$RUNNER_TEMP/apple-developer-id-ca.pem"
+          if [ "$DRY_RUN" = "true" ]; then name=mac-app-unsigned; else name=mac-app-signed; fi
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP/$name"
+      - name: Sign the app ad hoc (dry run)
+        if: ${{ inputs.dry-run }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$RUNNER_TEMP/mac-sign.mjs" --allow-adhoc --in "$RUNNER_TEMP/mac-app-unsigned" \
+            --out "$RUNNER_TEMP/mac-app-signed" --entitlements apps/desktop/build/entitlements.mac.plist \
+            --certificates "$RUNNER_TEMP/apple-developer-id-ca.pem"
+          cp "$RUNNER_TEMP/mac-app-unsigned/stage-package.json" "$RUNNER_TEMP/mac-app-signed/"
+      - name: Pack the installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          node apps/desktop/scripts/harden-pack-signed.mjs --apps "$RUNNER_TEMP/mac-app-signed"
+          ls -la apps/desktop/release
+      # The .dmg and .zip as a user downloads them: a valid signature with the hardened runtime
+      # and our entitlements, an app that launches, and a Gatekeeper verdict on the quarantined
+      # copy that is never "damaged". An app signed with the Developer ID must also carry the
+      # notarization ticket and be accepted by Gatekeeper.
+      - name: Check the macOS signatures
+        shell: bash
+        env:
+          REQUIRE_DEVELOPER_ID: ${{ needs.sign.outputs.signed_with == 'developer-id' && '1' || '' }}
+        run: bash apps/desktop/scripts/check-mac-signature.sh apps/desktop/release
+      - name: Collect the release files
+        id: files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd apps/desktop/release
+          if ! grep -qx "version: ${NPM_VERSION}" latest-mac.yml; then
+            echo "::error::latest-mac.yml does not say version ${NPM_VERSION}: this tag's packaging does not carry the CodeHarden version"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/desktop" && cp ./*.dmg ./*.zip ./*.blockmap latest-mac.yml "$RUNNER_TEMP/desktop/"
+          echo "dir=$RUNNER_TEMP/desktop" >> "$GITHUB_OUTPUT"
+      - name: Upload the installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-macos-latest
+          path: ${{ steps.files.outputs.dir }}
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  # The one job npm trusts. It runs no code of the repository and installs nothing: it takes
+  # the tarball `package` made, checks that it is that tarball, and publishes it.
+  publish-npm:
+    name: Publish on npm
+    needs: [check, tests, package, build, sign, pack-mac]
+    if: ${{ !inputs.dry-run }}
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      # What npm's Trusted Publishing asks for: this job may request GitHub's OpenID Connect
+      # token, which names the repository, this workflow file and the environment.
+      id-token: write
+    steps:
+      - name: Check the release code in the approval
+        shell: bash
+        env:
+          RELEASE_TOTP_SECRET: ${{ secrets.RELEASE_TOTP_SECRET }}
+          RELEASE_APPROVAL: ${{ vars.RELEASE_APPROVAL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          checker="${RUNNER_TEMP}/release-code.mjs"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/harden/release-code.mjs?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$checker"; then
+            echo "::error::Could not read scripts/harden/release-code.mjs at ${GITHUB_SHA}, so the release code can't be checked. Nothing was published."
+            exit 1
+          fi
+          if ! approvals=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals"); then
+            echo "::error::Could not read this run's approvals, so the release code can't be checked. Nothing was published."
+            exit 1
+          fi
+          APPROVALS="$approvals" OWNER="$GITHUB_REPOSITORY_OWNER" node "$checker"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Get the package and check it is the one that was packed
+        shell: bash
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+          CHECKED: ${{ needs.check.outputs.commit }}
+          PACKAGE: ${{ needs.check.outputs.package }}
+          NPM_VERSION: ${{ needs.check.outputs.npm_version }}
+          FILE: ${{ needs.package.outputs.file }}
+          INTEGRITY: ${{ needs.package.outputs.integrity }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          now=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq '.sha')
+          if [ "$now" != "$CHECKED" ]; then
+            echo "::error::${TAG} was moved while this run was building: it named ${CHECKED} and names ${now} now. Nothing was published."
+            exit 1
+          fi
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name npm-package --dir npm-package
+          found="sha512-$(openssl dgst -sha512 -binary "npm-package/${FILE}" | openssl base64 -A)"
+          if [ "$found" != "$INTEGRITY" ]; then
+            echo "::error::The package is not the one this run packed (${found}, expected ${INTEGRITY}). Nothing was published."
+            exit 1
+          fi
+          named=$(tar -xzOf "npm-package/${FILE}" package/package.json | jq -r '"\(.name)@\(.version)"')
+          if [ "$named" != "${PACKAGE}@${NPM_VERSION}" ]; then
+            echo "::error::The package says it is ${named}, not ${PACKAGE}@${NPM_VERSION}. Nothing was published."
+            exit 1
+          fi
+          echo "${named} ${found}"
+
+      # A version can be published once, ever. So the registry is asked first, and again when
+      # npm reports a failure: a publish whose answer got lost did happen.
+      - name: Publish, unless the version is there already
+        shell: bash
+        env:
+          SPEC: ${{ needs.check.outputs.package }}@${{ needs.check.outputs.npm_version }}
+          FILE: ${{ needs.package.outputs.file }}
+          INTEGRITY: ${{ needs.package.outputs.integrity }}
+          PUBLISHED_BEFORE: ${{ needs.check.outputs.npm_published }}
+        run: |
+          set -euo pipefail
+          registry=https://registry.npmjs.org
+          # Trusted Publishing came with npm 11.5.1.
+          if ! npm --version | awk -F. '{ exit !($1 > 11 || ($1 == 11 && ($2 > 5 || ($2 == 5 && $3 + 0 >= 1)))) }'; then
+            echo "::error::npm $(npm --version) is too old for Trusted Publishing (11.5.1 or newer)"; exit 1
+          fi
+          # The integrity npm has for this version; empty when it has none.
+          on_npm() {
+            local out
+            if out=$(npm view "$SPEC" dist.integrity --registry "$registry" --prefer-online 2> view.log); then
+              printf '%s' "$out"
+            elif ! grep -q E404 view.log; then
+              cat view.log >&2
+              return 1
+            fi
+          }
+          there=$(on_npm)
+          if [ "$there" = "$INTEGRITY" ]; then
+            echo "::notice::${SPEC} is on npm already, exactly as packed here. Nothing to publish."
+            exit 0
+          fi
+          if [ -n "$there" ]; then
+            if [ "$PUBLISHED_BEFORE" = "true" ]; then
+              echo "::notice::${SPEC} was on npm before this run started. It stays as it is."
+              exit 0
+            fi
+            echo "::error::${SPEC} is on npm, but it is not the package this run made (${there}). Find out who published it."
+            exit 1
+          fi
+          if npm publish "./npm-package/${FILE}" --provenance --access public --ignore-scripts --registry "$registry"; then
+            echo "Published ${SPEC}."
+            exit 0
+          fi
+          for _ in 1 2 3 4 5 6; do
+            sleep 10
+            if [ "$(on_npm || true)" = "$INTEGRITY" ]; then
+              echo "::warning::npm reported a failure, but ${SPEC} is published."
+              exit 0
+            fi
+          done
+          echo "::error::npm did not publish ${SPEC}. A 404 or 'not authenticated' above means npm does not trust this workflow: check the package's Trusted Publisher on npmjs.com (docs/codeharden-release.md, \"npm trusts the workflow\"), then run the failed jobs again."
+          exit 1
+
+  # The only job that can write to the repository, and it runs no code from it: it moves the
+  # files the other jobs made onto the release.
+  release:
+    name: Attach the installers and publish the release
+    needs: [check, build, pack-mac, publish-npm]
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.check.outputs.tag }}
+      CHECKED: ${{ needs.check.outputs.commit }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      # The installers were built from the commit `check` found. A tag that was moved since
+      # would get a release whose files are not its own.
+      - name: Check that the tag still names the commit that was built
+        shell: bash
+        run: |
+          set -euo pipefail
+          now=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq '.sha')
+          if [ "$now" != "$CHECKED" ]; then
+            echo "::error::${TAG} was moved while this run was building: it named ${CHECKED} and names ${now} now. Nothing was attached."
+            exit 1
+          fi
+
+      - name: Download the installers of this run
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts files
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'desktop-*' --dir artifacts
+          for dir in artifacts/desktop-*; do
+            for file in "$dir"/*; do
+              name=$(basename "$file")
+              if [ -e "files/$name" ]; then echo "::error::two systems built ${name}"; exit 1; fi
+              cp "$file" "files/$name"
+            done
+          done
+          ls -la files
+
+      - name: Check that every system's files are there
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd files
+          missing=0
+          need() {
+            local matches=($1)
+            if [ ${#matches[@]} -eq 0 ]; then echo "::error::missing: $2 ($1)"; missing=1; fi
+          }
+          need "*.exe" "the Windows installer"
+          need "latest.yml" "the Windows update file"
+          need "*-arm64.dmg" "the macOS (Apple silicon) disk image"
+          need "*-x64.dmg" "the macOS (Intel) disk image"
+          need "*-arm64.zip" "the macOS (Apple silicon) update archive"
+          need "*-x64.zip" "the macOS (Intel) update archive"
+          need "latest-mac.yml" "the macOS update file"
+          need "*.AppImage" "the Linux AppImage"
+          need "*.deb" "the Debian package"
+          need "latest-linux.yml" "the Linux update file"
+          [ "$missing" = 0 ]
+
+      # A draft until everything is attached. A release that already exists is used as it is.
+      - name: Create the release as a draft, if the tag has none
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "The release ${TAG} exists already."
+            exit 0
+          fi
+          # The release's notes: this version's entry in the changelog at the tag.
+          gh api "repos/${GITHUB_REPOSITORY}/contents/CODEHARDEN-CHANGELOG.md?ref=${TAG}" \
+            -H "Accept: application/vnd.github.raw" > changelog.md || : > changelog.md
+          awk -v v="$VERSION" '
+            /^## / { on = (index($0, "## " v " ") == 1 || $0 == "## " v); next }
+            on { print }
+          ' changelog.md > notes.md
+          [ -s notes.md ] || echo "CodeHarden ${VERSION}" > notes.md
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "CodeHarden ${VERSION}" --notes-file notes.md
+
+      # The update files go last: an app acts on `latest*.yml`, so it never finds one that
+      # points at an installer that is not there yet. A release that is published already keeps
+      # the files it has, which people may be downloading, and gets only the missing ones.
+      - name: Attach the installers, then the update files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd files
+          kept=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+            --jq 'if .isDraft then empty else .assets[].name end')
+          feeds=()
+          others=()
+          for file in *; do
+            if grep -qxF -- "$file" <<< "$kept"; then echo "already attached: ${file}"; continue; fi
+            case "$file" in latest*.yml) feeds+=("$file") ;; *) others+=("$file") ;; esac
+          done
+          if [ ${#others[@]} -gt 0 ]; then
+            gh release upload "$TAG" "${others[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+          if [ ${#feeds[@]} -gt 0 ]; then
+            gh release upload "$TAG" "${feeds[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+
+      - name: Publish the release and mark it latest
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+            --jq '"draft=\(.isDraft) assets=\(.assets | length)", (.assets[].name)'
+
+  # What a person gets now, from the public registry and the public release page.
+  verify:
+    name: Verify what was published
+    needs: [check, publish-npm, release]
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PACKAGE_NAME: ${{ vars.PACKAGE_NAME }}
+      PRODUCT_NAME: ${{ vars.PRODUCT_NAME }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
+      TAG: ${{ needs.check.outputs.tag }}
+      VERSION: ${{ needs.check.outputs.version }}
+      PACKAGE: ${{ needs.check.outputs.package }}
+      NPM_VERSION: ${{ needs.check.outputs.npm_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.check.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # The registry can take a few minutes to show a new version everywhere.
+      - name: npm's latest is this version, installs and runs
+        shell: bash
+        run: node scripts/harden/npm-verify.mjs --version "$VERSION" --retries 40 --retry-delay 15
+      - name: npx starts it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          start="${RUNNER_TEMP}/release-start-check.sh"
+          gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/harden/release-start-check.sh?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$start"
+          bash "$start" "${PACKAGE}@${NPM_VERSION}" "${PACKAGE##*/}" "$VERSION"
+      - name: GitHub's latest release is this one
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name')
+          if [ "$latest" != "$TAG" ]; then
+            echo "::error::GitHub's latest release is ${latest}, not ${TAG}"; exit 1
+          fi
+          provenance=$(npm view "${PACKAGE}@${NPM_VERSION}" dist.attestations.provenance.predicateType \
+            --registry https://registry.npmjs.org)
+          if [ -z "$provenance" ]; then
+            echo "::warning::${PACKAGE}@${NPM_VERSION} has no provenance on npm (it was published by hand)."
+          fi
+          echo "Released ${TAG}: ${PACKAGE}@${NPM_VERSION} on npm, and the installers on https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"

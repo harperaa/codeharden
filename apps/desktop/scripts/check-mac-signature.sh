@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks the macOS desktop builds the way a user gets them (macOS only; the "Desktop
-# installers" workflow, harden-desktop.yml, runs it after packaging). For every .dmg (what
+# Checks the macOS desktop builds the way a user gets them (macOS only; the "Release
+# CodeHarden" workflow, harden-release.yml, runs it after packaging). For every .dmg (what
 # people install) and .zip (what the updater downloads) in the release folder, it takes the
 # app out and:
 #

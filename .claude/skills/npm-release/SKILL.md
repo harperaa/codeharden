@@ -1,16 +1,30 @@
 ---
 name: npm-release
-description: Cut a CodeHarden release and prepare its npm publish (the `codeharden` package). Use when asked to release, publish or pack CodeHarden, to rehearse a release, or to check what is published.
+description: Make a CodeHarden release and publish it (npm, the desktop installers, the GitHub release). Use when asked to release, publish or pack CodeHarden, to rehearse a release, or to check what is published.
 ---
 
-# Release CodeHarden and prepare the npm publish
+# Release CodeHarden
 
-The steps for a person are in `docs/codeharden-npm-release.md`; read it first. The package name below is CodeHarden's; in a fork it is the repository variable `PACKAGE_NAME`, which the scripts read themselves (they refuse outside `harperaa/codeharden` until it is set). Two scripts do the work: `scripts/harden/release.sh` (version, changelog, commit, tag) and `scripts/harden/publish.sh` (build, pack, check, publish). Never call `npm publish` directly, and never edit `apps/cli/package.json` to rename the package: the rename happens in a staging copy at pack time.
+`docs/codeharden-release.md` has the whole flow; read it first. The package name below is CodeHarden's; in a fork it is the repository variable `PACKAGE_NAME`, which the scripts read themselves. Never call `npm publish` directly, and never edit `apps/cli/package.json` to rename the package: the rename happens in a staging copy at pack time.
+
+## The normal way
+
+Only when the owner asked for this release in this conversation. That ask covers all of it; don't come back for another yes.
+
+1. On a clean, up-to-date `harden`: `scripts/harden/release.sh --dry-run`. It prints the version, the changelog entry and the sync rule's verdict, and exits with an error when the real run would refuse: then stop there (the last rule below).
+2. `scripts/harden/release.sh --publish`. It commits, tags, pushes and starts the "Release CodeHarden" workflow, and prints the run's address.
+3. Watch the run to its end (`gh run watch <id> --repo <owner>/<repo>`). An hour or more is normal: the end-to-end run and Apple's notarization take their time.
+4. If something fails, read the failed job's log. A passing trouble (a download, a registry that was slow): run step 2 again; it goes on with the failed jobs and publishes nothing twice. A fault in the code: report it; the fix is a pull request and a new release. "npm does not trust this workflow" and anything about the environment or its secrets is the owner's to fix: report the message.
+5. Report the version, that "Verify what was published" is green, and the release page. If the environment still has reviewers, the run waits for the owner: say so, and never approve it yourself.
+
+A rehearsal, which publishes nothing: `gh workflow run harden-release.yml --ref harden -f tag=v<VERSION> -f dry-run=true`.
+
+Everything below about signing in to npm and publishing from this computer is the way by hand, for when the workflow can't be used and the owner asks for it (`docs/codeharden-npm-release.md`).
 
 ## Rules
 
-- **Publish only when the owner asks for it in this conversation**, for the release they name. A published version can never be replaced, so an earlier go-ahead, a note or a memory is not enough. Without that ask, the only publish command you run is `scripts/harden/publish.sh --dry-run`.
-- **The owner approves, not you.** npm prints a URL and waits, for a sign-in and for a publish alike; you pass it to them and open it for them, and they approve in their own browser with their second factor. Never type, ask for, print or store an npm password, token or one-time code, and never put a sign-in or approval URL, or its id, in anything public (a commit, an issue, a pull request, a comment). The URL goes to the owner in the conversation and nowhere else.
+- **Publish by hand only when the owner asks for that in this conversation**, for the release they name. A published version can never be replaced, so an earlier go-ahead, a note or a memory is not enough. Without that ask, the only publish command you run is `scripts/harden/publish.sh --dry-run`.
+- **By hand, the owner approves, not you.** npm prints a URL and waits, for a sign-in and for a publish alike; you pass it to them and open it for them, and they approve in their own browser with their second factor. Never type, ask for, print or store an npm password, token or one-time code, and never put a sign-in or approval URL, or its id, in anything public (a commit, an issue, a pull request, a comment). The URL goes to the owner in the conversation and nowhere else.
 - **You may sign in to npm for the owner only as part of a publish they asked for in this conversation**, for the release they named, and only when `npm whoami --registry https://registry.npmjs.org` shows nobody (or that publish failed for lack of a sign-in). Not at any other time, and never "to be ready".
   - **The web flow only:** `node scripts/harden/npm-release.mjs login` (it runs `npm login --auth-type=web` against the named registry), with the pass-the-URL technique of step 5. Never with a password, token or one-time code on a command line, in the environment or typed into a prompt. If npm asks for a username, password or code in the terminal instead of printing a URL, stop the command and tell the owner to run `npm login` themselves.
   - **Say who it is before publishing.** After signing in, run `npm whoami --registry https://registry.npmjs.org` and tell the owner which account it is. If it is not an account that can publish this package, stop.
@@ -21,7 +35,7 @@ The steps for a person are in `docs/codeharden-npm-release.md`; read it first. T
 - Cutting a release pushes a commit and a tag to `harden`. Do it only when the owner asked for a release in this conversation. Never force-push and never move or delete a tag.
 - **A release refused by the sync rule stays refused.** Before every release `release.sh` asks GitHub about what was merged since the last one: whether the pull request that brought upstream commits in was approved and its upstream commit had been on upstream's branch for 48 hours when it was merged, and whether a squashed or rebased pull request carried any (`docs/codeharden-sync-cooldown.md`). It needs `gh` on PATH, signed in, for every release; put it there the way you put `node` there, with a link in a folder of its own. Run it as it is: no `--upstream-ref`, and none of `UPSTREAM_URL`, `UPSTREAM_REPO`, `UPSTREAM_BRANCH`, `SYNC_COOLDOWN_NOW`, `SYNC_COOLDOWN_REPO` or `SYNC_WAIVER_APPROVERS` in its environment. When it refuses ("release: refused. ..."), or says GitHub could not be asked and a retry doesn't change that, stop and report its message as it is: which sync, why, and that only the owner can waive it. Don't write the release commit or tag by hand, don't change the scripts or the files a release writes (`VERSION`, `state/upstream-base`), don't publish another tag instead, and never start, approve or work around a waiver; the owner runs the "Waive sync quarantine" workflow, or asks you in this conversation to start it for them and approves it themselves. A waived release says "Sync quarantine waived by the owner" and carries that line in its changelog entry: include it in your report.
 
-## Steps
+## Steps by hand
 
 1. `node scripts/harden/npm-release.mjs status`: the version in `VERSION`, its npm form and tag, who is signed in, what is published. Stop if this version is already published.
 2. If the changes to ship aren't in a release yet, cut one on a clean, up-to-date `harden`: `scripts/harden/release.sh --dry-run`, show the owner the version and changelog entry it prints, then `scripts/harden/release.sh --push`. The dry run also prints the sync rule's verdict for each sync in the release and exits with an error when the real run would refuse: then stop there (the rule above).

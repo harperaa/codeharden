@@ -65,10 +65,24 @@ const REMOVED = [
     ],
   },
   {
+    id: "release-by-hand-and-approval",
+    what: 'npm published only by hand, the installers by a separate "Desktop installers" workflow, and every release waiting for the owner\'s approval',
+    replacedBy:
+      '`scripts/harden/release.sh --publish` and the "Release CodeHarden" workflow (`harden-release.yml`), which publishes npm, the installers and the GitHub release on automatic checks; an approval is optional and a publish by hand is the fallback (docs/codeharden-release.md)',
+    phrases: [
+      /\bharden-desktop\.yml\b/,
+      /"?\bDesktop installers\b"? workflow\b/i,
+      /\bnothing (?:here )?(?:publishes|is published|runs)(?: to npm)? (?:from|in) CI\b/i,
+      /\bno Trusted Publishing\b/i,
+      /\bnpm\b[^.\n]{0,40}\bis (?:published|done) by hand\b/i,
+      /\binstallers\b[^.\n]{0,60}\bwaits? for the owner's (?:own )?approval\b/i,
+    ],
+  },
+  {
     id: "release-yml-path",
     what: "upstream's Release workflow (`.github/workflows/release.yml`) as CodeHarden's release path",
     replacedBy:
-      '`scripts/harden/release.sh` for the release, `scripts/harden/publish.sh` for npm and the "Desktop installers" workflow (`harden-desktop.yml`) for the installers; release.yml stays disabled (AGENTS.md "Releasing")',
+      '`scripts/harden/release.sh --publish` for the release, which starts the "Release CodeHarden" workflow (`harden-release.yml`) for npm and the installers; release.yml stays disabled (AGENTS.md "Releasing")',
     phrases: [
       /\brelease\.yml\b[^.\n]{0,40}\b(?:publishes|releases|tags|cuts)\b/i,
       /\bRelease workflow (?:publishes|releases|cuts|makes|tags) (?:CodeHarden|the release|a release|this fork)/i,
@@ -240,6 +254,13 @@ const ALLOWED = [
     pattern: /in CodeDen's own home it asks at every level/,
     reason:
       "upstream's security doc describes upstream's ask; CodeHarden refuses instead, listed in docs/harden/UPSTREAM-DEVIATIONS.md row 17",
+  },
+  {
+    id: "release-yml-path",
+    file: "docs/harden/UPSTREAM-DEVIATIONS.md",
+    pattern:
+      /^\| 44 \| Releasing \| A pushed version tag, or a person, starts the Release workflow/,
+    reason: "the row's Upstream column describes upstream's release, which the fork doesn't use",
   },
   {
     id: "os-temp-writable-without-asking",

@@ -102,7 +102,7 @@ env:
   # separated): scripts/harden/sync-merge.sh reads this line from harden's copy of this file.
   # The last three are what a release writes: where the last release was and which upstream
   # commit it contained are read from them, so a sync never changes them.
-  PROTECTED_PATHS: scripts/harden/ .github/workflows/harden-desktop.yml .github/workflows/sync-cooldown.yml .github/workflows/sync-waiver.yml apps/desktop/scripts/ apps/desktop/electron-builder.config.mjs VERSION CODEHARDEN-CHANGELOG.md state/
+  PROTECTED_PATHS: scripts/harden/ .github/workflows/harden-release.yml .github/workflows/sync-cooldown.yml .github/workflows/sync-waiver.yml apps/desktop/scripts/ apps/desktop/electron-builder.config.mjs apps/desktop/build/entitlements.mac.plist VERSION CODEHARDEN-CHANGELOG.md state/
 
 jobs:
   config:

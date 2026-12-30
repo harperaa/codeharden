@@ -10,11 +10,20 @@
 #
 # No workflow runs it, and no workflow merges a sync: a maintainer runs it after a merge, a
 # sync's (merged on the owner's yes with scripts/harden/sync-merge.sh) or our own, or an agent
-# the owner asked for that release. Publishing to npm is separate (scripts/harden/publish.sh).
+# the owner asked for that release.
 #
 #   scripts/harden/release.sh             commit and tag locally, push nothing
 #   scripts/harden/release.sh --dry-run   print what it would write, change nothing
 #   scripts/harden/release.sh --push      also push the commit and the tag, in one atomic push
+#   scripts/harden/release.sh --publish   also push, and start the workflow that publishes the
+#                                         release to the end: npm, the installers, the GitHub
+#                                         release (.github/workflows/harden-release.yml)
+#
+# Run again after it stopped, --push and --publish go on where they were. A release that was
+# made here but never pushed is taken back and made anew, with every check; one that is pushed
+# is not made twice; and --publish looks for the workflow's run first: one that is under way or
+# done is only reported, one that failed goes on with its failed jobs. When nothing was merged
+# since the last release there is nothing to release; --rebuild makes one all the same.
 #
 # It refuses to run when the tag already exists (here or on the remote), when tracked files
 # have changes, or when the upstream base would move backwards. It never forces a push and
@@ -46,15 +55,19 @@ RELEASE_TZ="${RELEASE_TZ:-America/New_York}"
 
 dry_run=0
 push=0
+publish=0
+rebuild=0
 upstream_ref=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=1 ;;
     --push) push=1 ;;
+    --publish) push=1; publish=1 ;;
+    --rebuild) rebuild=1 ;;
     # A ref that already holds upstream's branch, instead of fetching it. It is checked
     # against the upstream itself, so it saves the fetch and nothing else.
     --upstream-ref) upstream_ref="${2:-}"; shift ;;
-    -h | --help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "release: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -90,6 +103,81 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 fi
 if [ "$(head -n 1 "$CHANGELOG_FILE")" != "$CHANGELOG_TITLE" ]; then
   die "$CHANGELOG_FILE doesn't start with '$CHANGELOG_TITLE'"
+fi
+
+# Starts the workflow that publishes a tag, or goes on with the run it has.
+RELEASE_WORKFLOW="harden-release.yml"
+start_workflow() {
+  local tag="$1" repo="${FORK_REPO:-${GITHUB_REPOSITORY:-}}" runs id status conclusion commit url
+  [ -n "$repo" ] || die "can't tell which GitHub repository to start ${RELEASE_WORKFLOW} in"
+  # The run's title, as the workflow writes it; a dry run's ends otherwise.
+  runs=$(gh run list --repo "$repo" --workflow "$RELEASE_WORKFLOW" --limit 100 \
+    --json databaseId,displayTitle,status,conclusion,headSha,url \
+    --jq ".[] | select(.displayTitle == \"Release ${tag} (sign and publish)\") | \"\\(.databaseId) \\(.status) \\(if (.conclusion // \"\") == \"\" then \"-\" else .conclusion end) \\(.headSha) \\(.url)\"") \
+    || die "couldn't list the runs of ${RELEASE_WORKFLOW}. ${tag} is pushed; run this again to publish it."
+  read -r id status conclusion commit url <<< "$(printf '%s\n' "$runs" | head -n 1)"
+  if [ -n "$id" ] && [ "$status" != "completed" ]; then
+    echo "The workflow is publishing ${tag} already: ${url}"
+    return
+  fi
+  if [ -n "$id" ] && [ "$conclusion" = "success" ]; then
+    echo "${tag} is published: ${url}"
+    return
+  fi
+  # A failed run goes on with its failed jobs, and keeps what the others built. When the branch
+  # has moved since, perhaps to repair the workflow itself, a new run takes it as it is now.
+  if [ -n "$id" ] && [ "$commit" = "$(remote_tip)" ] && gh run rerun "$id" --repo "$repo" --failed; then
+    echo "The workflow goes on with ${tag} where it failed: ${url}"
+    return
+  fi
+  gh workflow run "$RELEASE_WORKFLOW" --repo "$repo" --ref "$TARGET_BRANCH" -f "tag=${tag}" -f dry-run=false \
+    || die "couldn't start ${RELEASE_WORKFLOW}. ${tag} is pushed; run this again to publish it."
+  echo "Started the workflow that publishes ${tag}: https://github.com/${repo}/actions/workflows/${RELEASE_WORKFLOW}"
+}
+
+# Where the released branch is on the remote.
+remote_tip() {
+  git ls-remote "$REMOTE" "refs/heads/${TARGET_BRANCH}" | cut -f 1
+}
+
+if [ "$push" = 1 ]; then
+  git remote get-url "$REMOTE" > /dev/null 2>&1 || die "there is no remote named ${REMOTE} to push to"
+fi
+# Whether the checked-out commit is a release already: its tag, here or on the remote, names it.
+head=$(git rev-parse HEAD)
+here_tag="v$(tr -d '[:space:]' < VERSION)"
+tag_here=$(git rev-parse --verify --quiet "refs/tags/${here_tag}^{commit}") || tag_here=""
+tag_there=""
+has_remote=0
+if git remote get-url "$REMOTE" > /dev/null 2>&1; then
+  has_remote=1
+  # An annotated tag's second line, the one that ends in ^{}, names its commit.
+  tag_there=$(git ls-remote --tags "$REMOTE" "refs/tags/${here_tag}" "refs/tags/${here_tag}^{}" | tail -n 1 | cut -f 1) \
+    || die "couldn't read the release tags of ${REMOTE}"
+fi
+if [ "$rebuild" = 0 ]; then
+  if [ "$tag_there" = "$head" ] || { [ "$has_remote" = 0 ] && [ "$tag_here" = "$head" ]; }; then
+    echo "This is the release ${here_tag} already, and nothing was merged since. (--rebuild makes another release of the same code.)"
+    if [ "$publish" = 1 ] && [ "$dry_run" = 0 ]; then start_workflow "$here_tag"; fi
+    exit 0
+  fi
+fi
+# A release that was made here and never reached the remote is made anew, so that every check
+# below looks at it as it is now and nothing in it was edited by hand.
+if [ "$push" = 1 ] && [ "$dry_run" = 0 ] && [ -z "$tag_there" ] && [ "$tag_here" = "$head" ] \
+  && [ "$(git log -1 --format=%s | cut -d ' ' -f 1-2)" = "release: ${here_tag#v}" ]; then
+  # The upstream base stays as it was in a release without upstream changes.
+  if git diff --name-only HEAD^ HEAD | grep -vxF -e "$CHANGELOG_FILE" -e VERSION -e "$BASE_FILE" > /dev/null; then
+    die "the release ${here_tag} was made here and not pushed, but its commit changes more than a release does. Look at it: git show ${here_tag}"
+  fi
+  git tag -d "$here_tag" > /dev/null
+  git reset --quiet --hard HEAD^
+  echo "The release ${here_tag} was made here but never pushed. It was taken back (its commit was ${head}) and is made anew."
+  head=$(git rev-parse HEAD)
+fi
+# What is pushed is the remote's branch and the release commit, nothing else.
+if [ "$push" = 1 ] && [ "$(remote_tip)" != "$head" ]; then
+  die "this checkout is not where ${TARGET_BRANCH} is on ${REMOTE}. Bring it up to date first (git pull --ff-only), then run this again."
 fi
 
 # Upstream's branch, as it is now. What "upstream" is, is not the caller's to say: a ref the
@@ -170,7 +258,7 @@ done < <(printf '%s\n' "$release_tags" | sort -k 2,2r)
 rm -f "$own_line"
 [ -n "$last_tag" ] || die "no release tag of ${tags_of} is on this branch, so there is no last release to start from"
 if [ "$(tr -d '[:space:]' < VERSION)" != "${last_tag#v}" ]; then
-  die "VERSION says $(tr -d '[:space:]' < VERSION), but the last release ${tags_of} has on this branch is ${last_tag}. A release that was made here is pushed first; VERSION is written by a release only."
+  die "VERSION says $(tr -d '[:space:]' < VERSION), but the last release ${tags_of} has on this branch is ${last_tag}. A release that was made here is pushed first (--push, or --publish); VERSION is written by a release only."
 fi
 prev_base=$(git show "${prev_release}:${BASE_FILE}" 2> /dev/null | tr -d '[:space:]') || prev_base=""
 if ! [[ "$prev_base" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "${prev_base}^{commit}" 2> /dev/null; then
@@ -207,8 +295,6 @@ if git remote get-url "$REMOTE" > /dev/null 2>&1; then
   if git ls-remote --exit-code --tags "$REMOTE" "refs/tags/${tag}" > /dev/null 2>&1; then
     die "tag ${tag} already exists on ${REMOTE}. Nothing was changed; run it again in a minute."
   fi
-elif [ "$push" = 1 ]; then
-  die "there is no remote named ${REMOTE} to push to"
 fi
 
 # The rule, for what was merged since the last release. The quarantine asks about the upstream
@@ -237,8 +323,14 @@ if [ "$rule_code" != 0 ] && [ "$dry_run" = 0 ]; then
   die "nothing was changed"
 fi
 
-upstream_lines=$(git log --no-merges --pretty='- %s' "${prev_base}..${new_base}")
-own_lines=$(git log --no-merges --pretty='- %s' "${prev_release}..HEAD" --not "$new_base")
+# Every upstream commit of the range gets its line; the count below makes sure of it.
+upstream_lines=$(git -c log.showSignature=false log --no-merges --pretty='- %s' "${prev_base}..${new_base}")
+listed=$(printf '%s' "$upstream_lines" | grep -c '^- ' || true)
+in_range=$(git rev-list --count --no-merges "${prev_base}..${new_base}")
+if [ "$listed" != "$in_range" ]; then
+  die "the changelog entry would list ${listed} upstream changes, but there are ${in_range} since the last release"
+fi
+own_lines=$(git -c log.showSignature=false log --no-merges --pretty='- %s' "${prev_release}..HEAD" --not "$new_base")
 short=$(git rev-parse --short=8 "$new_base")
 
 entry() {
@@ -295,6 +387,11 @@ if [ "$push" = 1 ]; then
   # One atomic push, never forced: both the commit and the tag land, or neither.
   git push --atomic "$REMOTE" "HEAD:refs/heads/${TARGET_BRANCH}" "refs/tags/${tag}"
   echo "Pushed ${TARGET_BRANCH} and ${tag} to ${REMOTE}."
+  if [ "$publish" = 1 ]; then
+    start_workflow "$tag"
+  else
+    echo "Not published. To publish it: scripts/harden/release.sh --publish"
+  fi
 else
-  echo "Not pushed. To publish the release: git push --atomic ${REMOTE} HEAD:refs/heads/${TARGET_BRANCH} refs/tags/${tag}"
+  echo "Not pushed. To push it, or to push and publish it: scripts/harden/release.sh --push, or --publish"
 fi

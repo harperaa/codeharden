@@ -161,8 +161,14 @@ describe("release.sh", () => {
     );
     expect(first).not.toContain("### upstream");
 
-    const again = repo.release([], { RELEASE_NOW: "2026.1123.0906 2026-11-23 09:06" });
+    // Running it again makes no second release of the same code, unless that is asked for.
+    const later = { RELEASE_NOW: "2026.1123.0906 2026-11-23 09:06" };
+    const head = repo.git("rev-parse", "HEAD");
+    const again = repo.release([], later);
     expect(again.code).toBe(0);
+    expect(again.out).toContain("This is the release v2026.1123.0905 already");
+    expect(repo.git("rev-parse", "HEAD")).toBe(head);
+    expect(repo.release(["--rebuild"], later).code).toBe(0);
     expect(repo.read("CODEHARDEN-CHANGELOG.md")).toContain(
       "## 2026.1123.0906 — 2026-11-23 09:06\n\n- rebuild only (upstream base or dependency refresh)\n\n## 2026.1123.0905",
     );
@@ -204,6 +210,7 @@ describe("release.sh", () => {
     expect(dirty.release().err).toContain("tracked files have changes");
 
     const badClock = scratch();
+    badClock.commit("own.txt", "fix: only ours");
     expect(badClock.release([], { RELEASE_NOW: "2026.105.518 2026-01-05 05:18" }).err).toContain(
       "is not a version",
     );
