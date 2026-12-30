@@ -3,7 +3,6 @@ import { systemTestJobDeps, TestJob } from "@codeden/providers";
 import type { AppServices } from "../../services/container";
 import { raiseInbox, visionOf } from "../../services/factory/context";
 import { runAudit } from "../../services/factory/outcomes";
-import { pickReviewer } from "../../services/factory/reviewer-choice";
 import { githubCloneUrl } from "../../services/git-broker";
 import type { RunnerPort } from "../../services/runner-port";
 import { sessionWorkdir } from "../../services/sessions/workdir";
@@ -18,6 +17,7 @@ import { readOutside } from "./outside-read";
 import { REGRESSION_LABEL } from "./page-actions";
 import type { VerificationPorts } from "./ports";
 import { readRequiredChecks } from "./required-checks";
+import { pickForVerification } from "./reviewer-pick";
 
 /** Who starts verification's sessions: a mark of its own, outside the factory's. */
 const VERIFY_STARTER = { kind: "pm", id: "harden-verification" } as const;
@@ -478,14 +478,17 @@ export function servicesPorts(s: AppServices): VerificationPorts {
         const backend = s.projects.get(projectId).execution?.backend;
         return backend && (backend === "docker" || isCloudBackendId(backend)) ? backend : null;
       },
-      reviewer: (projectId, author) => {
-        const choice = pickReviewer({
+      reviewer: (projectId, author, opts) => {
+        const choice = pickForVerification(
+          {
+            sessions: ctx.sessions,
+            tuning: ctx.store.loopOrNew(projectId, ctx.now()).tuning,
+            windows: s.usage.rateLimitWindows(),
+            nowMs: ctx.now().getTime(),
+          },
           author,
-          tuning: ctx.store.loopOrNew(projectId, ctx.now()).tuning,
-          available: ctx.sessions.providers(),
-          unavailable: ctx.sessions.unavailable(),
-          name: (id) => ctx.sessions.displayName(id),
-        });
+          opts?.retry ?? false,
+        );
         return choice.wait
           ? { wait: choice.note }
           : { ...choice, crossProvider: choice.provider !== author.provider };
@@ -537,6 +540,13 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           !["running", "starting", "queued"].includes(session.status) &&
           !s.sessions.hasOutbox(sessionId)
         );
+      },
+      failure: (sessionId) => {
+        const session = s.sessionRepo.find(sessionId)?.session;
+        if (session?.status !== "failed") return null;
+        const last = s.sessionRepo.rootTurnIds(session).at(-1);
+        const error = last ? s.sessionRepo.turn(sessionId, last)?.error : null;
+        return error?.message ?? "its session failed";
       },
       usable: (sessionId) => {
         const session = s.sessionRepo.find(sessionId)?.session;

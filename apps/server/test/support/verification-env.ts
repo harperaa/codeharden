@@ -154,6 +154,10 @@ export function createVerificationEnv() {
     outsideReads: 0,
     /** The review provider the scripted choice gives; null: none is available. */
     reviewerProvider: "codex" as string | null,
+    /** The provider only a retry may pick (skipped after an earlier failure); null: none. */
+    retryProvider: null as string | null,
+    /** Sessions whose last turn failed, and why. */
+    failures: new Map<string, string>(),
     /** Calls to `details` (each admission reads it once). */
     detailsCalls: 0,
     /** The head `details` describes; defaults to the pull request's. */
@@ -401,9 +405,14 @@ export function createVerificationEnv() {
       isAncestor: async () => false,
       place: (id) => state.place.get(id) ?? "unknown",
       sandboxFor: () => state.sandbox,
-      reviewer: () =>
-        state.reviewerProvider
-          ? { provider: state.reviewerProvider, model: null, crossProvider: true }
+      failure: (id) => state.failures.get(id) ?? null,
+      reviewer: (_p, _author, opts) =>
+        state.reviewerProvider || (opts?.retry && state.retryProvider)
+          ? {
+              provider: state.reviewerProvider ?? (state.retryProvider as string),
+              model: null,
+              crossProvider: true,
+            }
           : { wait: "no review provider is available" },
       start: async (spec) => {
         if (state.failStart) throw new Error("stopping");

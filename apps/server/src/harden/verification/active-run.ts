@@ -56,6 +56,8 @@ export interface ActiveRun {
   stalls: number;
   /** Why no reviewer can start now (no provider available); the review waits. */
   reviewerWait: string | null;
+  /** Since when it has waited for one (`reviewer-wait.ts`); null while it doesn't. */
+  reviewerWaitSinceMs: number | null;
   /**
    * How this run is reviewed (phase 4): a stored verdict reused, a delta review or a whole one.
    * Decided once before any reviewer starts; null until then, and again after a retarget.
@@ -69,7 +71,7 @@ export interface ActiveRun {
   storedVerdictDiffKey?: string | null;
   verdict: ReviewVerdict | null;
   findings: VerificationFinding[];
-  /** The review goes to a person without a verdict (`no_safe_place`, `reviewer_stalled`). */
+  /** The review goes to a person without a verdict (`no_safe_place`, `reviewer_stalled`, `provider_unavailable`). */
   reviewPerson: { cause: VerificationCause; detail: string } | null;
   audit: { ok: boolean; detail: string } | null;
   auditRunning: boolean;
@@ -138,6 +140,7 @@ export function newActive(
     reviewer: null,
     stalls: 0,
     reviewerWait: null,
+    reviewerWaitSinceMs: null,
     review: null,
     verdict: null,
     findings: [],
