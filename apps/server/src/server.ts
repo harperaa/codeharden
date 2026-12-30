@@ -17,6 +17,7 @@ import type { ExecutionBackend } from "./execution/backend";
 import { DockerBackend } from "./execution/docker/backend";
 import { UpstashBackend } from "./execution/upstash";
 import { stopHardenDashboard } from "./harden/dashboard/routes";
+import { hardenOwnerApi } from "./harden/owner-grants/api-bridge";
 import { stopHardenProdPreviews } from "./harden/prod-preview/routes";
 import { hardenPreviewSecrets } from "./harden/prod-preview/secrets";
 import { hardenPreviewWatchdog } from "./harden/prod-preview/watchdog";
@@ -399,6 +400,7 @@ async function startOwnedServer(
     },
   });
   app.route("/api", api);
+  hardenOwnerApi(services, api);
   const mcp = createMcpHandler({ tokens: services.mcpTokens, registry: services.tools, log });
   app.all("/mcp", (c) => mcp(c.req.raw));
   app.get(

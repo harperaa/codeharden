@@ -1,5 +1,6 @@
 import { INBOX_ACT_NOTIFY, type InboxItem } from "@codeden/contracts";
 import { z } from "zod";
+import { isOwnerNotice } from "../../../harden/owner-grants/inform";
 import { defineTool, ToolError } from "../../define";
 
 /**
@@ -9,7 +10,8 @@ import { defineTool, ToolError } from "../../define";
  * answers its own work's with `answer_question`; the user's sessions' questions and MCP servers'
  * forms are the user's) and every other kind.
  */
-export function pmMayResolve(item: Pick<InboxItem, "kind" | "notify">): boolean {
+export function pmMayResolve(item: Pick<InboxItem, "id" | "kind" | "notify">): boolean {
+  if (isOwnerNotice(item)) return false;
   if (item.kind === "triage") return true;
   return item.kind === "message" && !INBOX_ACT_NOTIFY.includes(item.notify);
 }

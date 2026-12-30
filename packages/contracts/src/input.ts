@@ -145,6 +145,13 @@ export const UserInput = z.object({
    * else's starts it again. Absent on every other message.
    */
   checksRound: z.int().positive().optional(),
+  /**
+   * CodeHarden, set by the server on every message the user sends (`true`: from the computer
+   * running the app, `false`: from another device). What a client sends here is replaced, and an
+   * edit in the queue makes it `false`. Absent on everything the user didn't send themselves, so
+   * only a message that has it can be the owner's instruction (`harden-owner-grants.ts`).
+   */
+  fromThisComputer: z.boolean().optional(),
 });
 export type UserInput = z.infer<typeof UserInput>;
 /** Input shape accepted before defaults are applied (`attachments` optional). */

@@ -1,0 +1,121 @@
+import type { ItemOf, OwnerGrantCover } from "@codeden/contracts";
+import { isSecretPath } from "@codeden/providers";
+
+/**
+ * What an approval card or a question asks for, read from its own text, so a manager answers only
+ * what the owner's instruction covers. Reading more into a card than is there only asks for more:
+ * an unclear card needs a cover too many, never one too few by its plain words. A script's name
+ * hides what it does, so the owner's message always quotes the command.
+ */
+
+type Approval = ItemOf<"approval_request">;
+type Question = ItemOf<"user_question">;
+
+const CREDENTIAL_WORDS =
+  /\b(?:passwords?|passphrases?|passcodes?|credentials?|secrets?|api[ _-]?keys?|private keys?|access tokens?|auth(?:entication)? tokens?|one[- ]time (?:codes?|passwords?)|otp|2fa|keychain|sign(?:ing)?[ -]?in|log(?:ging)?[ -]?in)\b/i;
+
+/**
+ * Each entry: patterns that must all be in the card, anywhere. Never one pattern with `.*` between
+ * two words, which takes quadratic time on a long card that repeats the first.
+ */
+type AllOf = readonly RegExp[];
+const some = (sets: readonly AllOf[], text: string) =>
+  sets.some((all) => all.every((pattern) => pattern.test(text)));
+
+const RELEASE: readonly AllOf[] = [
+  [/\bpublish\b/i],
+  [/\bgh\s+release\b/i],
+  [/\brelease\.(?:sh|mjs)\b/i],
+  [/\bnpm-release\b/i],
+  [/\bgit\s+tag\b/i],
+  [/\bpush\b/i, /--tags\b|--follow-tags\b|\brefs\/tags\/|\bv\d/i],
+  [/\btwine\s+upload\b/i],
+  [/\bgem\s+push\b/i],
+  [/\bdocker\s+push\b/i],
+  [/\bworkflow\s+run\b/i, /release|publish|installers|desktop/i],
+];
+const DEPLOY: readonly AllOf[] = [
+  [/\bdeploy(?:ment)?s?\b/i],
+  [/\bvercel\b/i, /--prod\b/i],
+  [/\bpromote\b/i],
+  [/\bterraform\s+(?:apply|destroy)\b/i],
+  [/\bkubectl\s+(?:apply|delete|rollout|set)\b/i],
+  [/\bhelm\s+(?:install|upgrade|uninstall)\b/i],
+];
+const MERGE: readonly AllOf[] = [
+  [/\bpr\s+merge\b/i],
+  [/\/pulls\/\d+\/merge\b/i],
+  [/\bmergePullRequest\b/i],
+  [/\/merges\b/i],
+  [/\bauto-?merge\b/i],
+];
+
+/** A longer card is read by a person: nobody can tell from it what it does. */
+const CARD_MAX = 20_000;
+
+/** Steps that are the owner's own, whatever they said: a card for one is never answered here. */
+const OWNERS_ALONE: readonly [RegExp, string][] = [
+  [/\s--admin\b/i, "It overrides the repository's protection."],
+  [
+    /pending_deployments|\/deployment_protection|\/runs\/\d+\/(?:approve|approvals)\b/i,
+    "It approves a protected environment, which is the owner's review.",
+  ],
+  [/\bsync-merge\.sh\b/i, "An upstream sync is merged on the owner's own yes for that head."],
+  [/\bsync-waiver|\bWaive sync quarantine\b/i, "The sync quarantine is waived by the owner only."],
+  [
+    /\/branches\/[^\s/]+\/protection|\brulesets?\b|\/environments\/|\bgh\s+(?:secret|auth)\b/i,
+    "It changes who may merge or release, or a stored secret.",
+  ],
+];
+
+const textOf = (card: Approval) =>
+  [
+    card.title,
+    card.reason,
+    card.command,
+    card.toolName,
+    ...(card.paths ?? []),
+    card.toolInput === undefined ? undefined : JSON.stringify(card.toolInput),
+  ]
+    .filter((t): t is string => typeof t === "string")
+    .join("\n");
+
+/** The one place that says why a card stays with the owner; null when a manager may allow it. */
+export function cardIsTheOwners(card: Approval): string | null {
+  if (card.action === "secrets") return "It reaches a secret or a sign-in.";
+  if (card.url) return "It asks a person to open a link, such as a sign-in.";
+  const text = textOf(card);
+  if (text.length > CARD_MAX) return "It is too long to judge from its text.";
+  if (CREDENTIAL_WORDS.test(`${card.title}\n${card.reason ?? ""}`)) {
+    return "It is about a credential or a sign-in.";
+  }
+  const words = `${card.command ?? ""} ${(card.paths ?? []).join(" ")}`.split(/[\s"'`=;|&<>()]+/);
+  if (words.some((w) => w && isSecretPath(w))) return "It names a file that holds secrets.";
+  return OWNERS_ALONE.find(([pattern]) => pattern.test(text))?.[1] ?? null;
+}
+
+/** What allowing a card needs: approvals, and the release, deploy or merge it carries out. */
+export function cardCovers(card: Approval): OwnerGrantCover[] {
+  const text = textOf(card);
+  return [
+    "approvals",
+    ...(some(RELEASE, text) ? (["release"] as const) : []),
+    ...(some(DEPLOY, text) ? (["deploy"] as const) : []),
+    ...(some(MERGE, text) ? (["merge"] as const) : []),
+  ];
+}
+
+export function questionIsTheOwners(question: Question): string | null {
+  if (question.mcpServer) {
+    return `It is a form of the ${question.mcpServer} MCP server: the answers go to that server as data.`;
+  }
+  const asked = question.questions.map((q) => `${q.header ?? ""}\n${q.question}`).join("\n");
+  return CREDENTIAL_WORDS.test(asked) ? "It asks about a credential or a sign-in." : null;
+}
+
+/** A question that shows lines to agree to (the vision) is a decision on a protected file. */
+export function questionCovers(question: Question): OwnerGrantCover[] {
+  return question.questions.some((q) => q.hardenDiff !== undefined)
+    ? ["approvals", "protected_areas"]
+    : ["approvals"];
+}

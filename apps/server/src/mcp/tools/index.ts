@@ -1,3 +1,4 @@
+import { hardenOwnerTools } from "../../harden/owner-grants/tools";
 import { hardenVerificationTools } from "../../harden/verification/tools";
 import type { AnyServerTool } from "../define";
 import { askUser } from "./ask-user";
@@ -63,4 +64,5 @@ export const allTools: AnyServerTool[] = [
   ...factoryTools,
   ...factorySetupTools,
   ...hardenVerificationTools,
+  ...hardenOwnerTools,
 ];

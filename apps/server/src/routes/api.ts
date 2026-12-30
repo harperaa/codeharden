@@ -17,6 +17,7 @@ import { bodyLimit } from "hono/body-limit";
 import { rowToAutomation } from "../db/rows";
 import { automations, inboxItems, sessions } from "../db/schema";
 import { hardenDashboardRoutes } from "../harden/dashboard/routes";
+import { hardenOwnerGrantRoutes } from "../harden/owner-grants/routes";
 import { hardenProdPreviewRoutes } from "../harden/prod-preview/routes";
 import { hardenSandboxRoutes } from "../harden/sandboxes/routes";
 import { hardenStoppedSandboxGuard } from "../harden/sandboxes/stopped-guard";
@@ -129,6 +130,7 @@ export function createApi(ctx: ApiContext) {
       .route("/harden/sandboxes", hardenSandboxRoutes(s))
       .route("/harden/dashboard", hardenDashboardRoutes(s))
       .route("/harden/prod-preview", hardenProdPreviewRoutes(s))
+      .route("/harden/owner-grants", hardenOwnerGrantRoutes(s))
       .route("/execution", executionRoutes(s))
       .route("/projects", projectGithubRoutes(s))
       .route("/projects", projectFactoryRoutes(s))
