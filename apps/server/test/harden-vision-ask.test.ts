@@ -168,6 +168,7 @@ describe("an agent's change to the vision", () => {
   it("says when line endings or the final newline change, which the lines don't show", async () => {
     const crlf = (text: string) => text.replaceAll("\n", "\r\n");
     const lf = before;
+    // Only the first line ends in CRLF, on purpose: a file with mixed line endings.
     const second = lf.indexOf("\n") + 1;
     const mixed = crlf(lf.slice(0, second)) + lf.slice(second);
     const added = "A newline is added at the end of the file.";
