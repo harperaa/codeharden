@@ -9,7 +9,7 @@ export const hardenSuggestedJobs = (jobs: readonly AgentJob[]): AgentJob[] =>
   jobs.filter((job) => job !== "reviewer");
 
 /**
- * What first-run setup preselects (docs/harden/UPSTREAM-DEVIATIONS.md, row 34). Upstream suggests
+ * What first-run setup preselects (docs/harden/UPSTREAM-DEVIATIONS.md, row 35). Upstream suggests
  * one agent for every job, the reviewer included. CodeHarden leaves the reviewer as it is saved,
  * which is Automatic on a new install: another provider than the builder's when one is available.
  * A person can still pick a reviewer there.
@@ -19,6 +19,12 @@ export function hardenSetupSuggestion(suggested: Partial<JobChoices>): Partial<J
   return others;
 }
 
-/** What the page says about that suggestion; `name` is the suggested agent and model. */
-export const hardenSetupIntro = (name: string): string =>
-  `We suggest ${name} for every job except reviews, since you have it set up. Reviews stay on Automatic: another agent when one is available. Change what you like, now or later in Settings.`;
+/**
+ * What the page says about that suggestion; `name` is the suggested agent and model. The sentence
+ * about Automatic is there only while the reviewer is on it.
+ */
+export function hardenSetupIntro(name: string, { provider }: JobChoices["reviewer"]): string {
+  const reviews =
+    provider === "auto" ? " Reviews stay on Automatic: another agent when one is available." : "";
+  return `We suggest ${name} for every job except reviews, since you have it set up.${reviews} Change what you like, now or later in Settings.`;
+}

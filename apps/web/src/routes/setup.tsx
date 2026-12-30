@@ -198,7 +198,7 @@ export function SetupPage() {
         ? `${agents === 1 ? "One coding agent is" : `${agents} coding agents are`} ready to use. Nothing to type.`
         : "Sign in to one coding agent and you're ready.",
     isOpen && suggested
-      ? hardenSetupIntro(suggested.name)
+      ? hardenSetupIntro(suggested.name, choices.reviewer)
       : "Pick an agent and a model. One can do every job, or you choose for each. You can change this later in Settings.",
     "Optional extras. You can change all of these later in Settings.",
     "Pick a folder with your code, or clone a repository.",
