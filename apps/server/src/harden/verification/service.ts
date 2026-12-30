@@ -49,6 +49,8 @@ export const RECHECK_MS = 10 * 60_000;
 /** Why the mode is off and can't be turned on: the switch's tooltip and the 409's message. */
 const NOT_A_FACTORY =
   "Verification mode works only while the project is a software or dark factory.";
+/** The same for a factory whose work is kept on this computer: there is no CI or status to read. */
+const NOT_ON_GITHUB = "Verification mode works only in a project on GitHub.";
 
 export type { RequestResult } from "./request";
 
@@ -172,9 +174,9 @@ export class VerificationService {
     return this.ports.projects().find((p) => p.id === projectId) ?? null;
   }
 
-  /** On (a person's choice, or nobody chose), and the project is a software or dark factory. */
+  /** On (a person's choice, or nobody chose), and the project is a factory on GitHub. */
   modeActive(projectId: string): boolean {
-    return this.isFactory(projectId) && this.choices.of(projectId).mode;
+    return this.blockedBy(projectId) === null && this.choices.of(projectId).mode;
   }
 
   /** The mode as chosen, or its default when nobody chose (`mode-choice.ts`). */
@@ -182,22 +184,24 @@ export class VerificationService {
     return this.choices.of(projectId).mode;
   }
 
-  private isFactory(projectId: string): boolean {
+  /** Why the mode can't apply to the project; null when it can. */
+  private blockedBy(projectId: string): string | null {
     const project = this.project(projectId);
-    return !!project && FACTORY_MODES.has(project.autonomyMode);
+    if (!project || !FACTORY_MODES.has(project.autonomyMode)) return NOT_A_FACTORY;
+    return this.ports.github.isGithubProject(projectId) ? null : NOT_ON_GITHUB;
   }
 
   modeView(projectId: string): VerificationModeView {
     const settings = this.settings.project(projectId);
     const { mode, chosen } = this.choices.of(projectId);
-    const factory = this.isFactory(projectId);
+    const blocked = this.blockedBy(projectId);
     const status = this.db.status();
     return {
       projectId,
       mode,
       chosen,
-      active: mode && factory && status.state === "ok",
-      blocked: factory ? null : NOT_A_FACTORY,
+      active: mode && blocked === null && status.state === "ok",
+      blocked,
       record: status.reason,
       reviewByClass: settings.reviewByClass,
       localTests: settings.localTests,
@@ -230,12 +234,12 @@ export class VerificationService {
 
   /**
    * A person's switch (the settings route, this computer only); no MCP tool reaches it. Turning
-   * it on needs a software or dark factory; turning it off is always allowed, so a setting stored
-   * on before the project left factory mode can still be cleared.
+   * it on needs a software or dark factory on GitHub; turning it off is always allowed, so a
+   * setting stored on before the project left factory mode can still be cleared.
    */
   setMode(projectId: string, mode: boolean): VerificationModeView {
-    if (mode && !this.isFactory(projectId))
-      throw conflict(NOT_A_FACTORY, "verification_not_factory");
+    const blocked = this.blockedBy(projectId);
+    if (mode && blocked) throw conflict(blocked, "verification_not_factory");
     // Choosing what the default already gives is a choice too: it is kept when a default changes.
     const before = this.choices.of(projectId);
     if (!before.chosen || before.mode !== mode) {
@@ -451,9 +455,12 @@ export class VerificationService {
     return this.outside.confirm(f);
   }
 
-  /** Upstream's events: a pull request opened or moved, merged or closed. */
+  /**
+   * Upstream's events: a pull request opened or moved, merged or closed. One of a project whose
+   * work is kept on this computer sends them too; GitHub knows nothing about it.
+   */
   onEvent(type: string, pr: { projectId: string; number: number } | undefined): void {
-    if (!pr) return;
+    if (!pr || !this.ports.github.isGithubProject(pr.projectId)) return;
     if (type === "pr.opened" || type === "pr.updated") void this.consider(pr.projectId, pr.number);
     const running = [...this.active.values()].filter(
       (a) => a.run.projectId === pr.projectId && a.run.prNumber === pr.number,

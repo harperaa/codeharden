@@ -1,4 +1,5 @@
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
+import type { Project } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createVerificationEnv, type VerificationEnv } from "./support/verification-env";
 
@@ -42,6 +43,24 @@ describe("verification on by default", () => {
     expect(env.service.modeView("p1")).toMatchObject({ mode: true, active: false });
     await env.settle();
     expect(env.state.told).toEqual([]);
+  });
+
+  it("isn't in effect in a factory whose work is kept on this computer", async () => {
+    untouched();
+    const { github: _none, ...rest } = env.state.project as Extract<Project, { kind: "github" }>;
+    env.state.project = { ...rest, kind: "local" };
+    const view = env.service.modeView("p1");
+    expect(view).toMatchObject({ mode: true, active: false });
+    expect(view.blocked).toMatch(/on GitHub/);
+    expect(() => env.service.setMode("p1", true)).toThrow(/on GitHub/);
+    // Its own pull requests send the same events; GitHub isn't asked about them.
+    for (const type of ["pr.opened", "pr.merged"]) {
+      env.service.onEvent(type, { projectId: "p1", number: 7 });
+    }
+    await env.settle();
+    expect(env.service.db.runs({ projectId: "p1" })).toEqual([]);
+    expect(env.state.told).toEqual([]);
+    expect(env.state.viewerCalls).toBe(0);
   });
 
   it("keeps an off a person chose, across a restart", async () => {

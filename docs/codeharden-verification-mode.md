@@ -22,6 +22,7 @@ A project in a factory mode where nobody ever chose has verification on. A choic
 - **Nobody is asked anything because of it.** Where verification is only on by default, a missing reviewer or missing CI ends the run [not verified](#not-verified-nothing-could-judge-it) without a question, and the Dashboard's merge rule doesn't count verification's status.
 - **You are told once.** The first time the default takes effect in a project, the inbox gets one message saying that verification is on, that each pull request's review and each fix round uses your provider quota, and where to switch it off. It asks nothing, and clearing it doesn't bring it back.
 - It applies only in the factory modes, as before: a project in another mode is not verified, and gets no message.
+- **It needs a project on GitHub.** A factory whose work is kept on this computer has its own checks and review, and no CI or commit status to read. The switch shows off there, with the note "Only in projects on GitHub", and the project isn't on the Verification page. Once it moves to GitHub, the default takes effect and the message comes.
 
 **Switching it off** leaves nothing waiting. A commit status that the mode's own runs left `pending` on an open pull request becomes `error`, "Not verified: verification was switched off", and what those runs asked in the inbox is resolved. A run still going ends the same way. If GitHub can't be reached then, it is done at the next start. Switching it on again doesn't bring a settled status back: the next push, or a request, verifies the pull request.
 

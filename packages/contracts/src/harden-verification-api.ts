@@ -220,7 +220,7 @@ export const VerificationModeView = z.object({
   mode: z.boolean(),
   /** A person chose `mode`; false: it is the default (or a server before the default was on). */
   chosen: z.boolean().default(false),
-  /** The mode applies now: on, and the project is a software or dark factory. */
+  /** The mode applies now: on, and the project is a software or dark factory on GitHub. */
   active: z.boolean(),
   /** Why the switch can't apply now ("off while the project isn't a factory"); null otherwise. */
   blocked: z.string().nullable(),

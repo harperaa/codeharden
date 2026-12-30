@@ -301,7 +301,7 @@ export function createVerificationEnv(
       return true;
     },
     github: {
-      isGithubProject: () => true,
+      isGithubProject: () => state.project.kind === "github",
       repo: () => ({ fullName: "acme/p1", defaultBranch: "main" }),
       viewerLogin: async () => {
         state.viewerCalls += 1;

@@ -104,4 +104,25 @@ describe("Verification mode switch", () => {
     });
     await waitFor(() => expect(ask.mock.calls.length).toBeGreaterThan(asked));
   });
+
+  it("says that a factory whose work is kept on this computer isn't on GitHub", async () => {
+    const { client } = clientWith(view({ mode: true, chosen: false, blocked: "Not on GitHub." }));
+    const { queryClient } = renderWithClient(<VerificationModeSwitch projectId="p1" />, client);
+    const snapshot = await client.getSnapshot();
+    const local = {
+      ...snapshot.projects[0],
+      id: "p1",
+      kind: "local",
+      autonomyMode: "dark_factory",
+    };
+    queryClient.setQueryData(snapshotKey, { ...snapshot, projects: [local] });
+    await waitFor(() =>
+      expect(screen.getByTestId("verification-mode-note").textContent).toBe(
+        "Only in projects on GitHub",
+      ),
+    );
+    expect(screen.getByTestId("verification-mode-switch").getAttribute("aria-checked")).toBe(
+      "false",
+    );
+  });
 });
