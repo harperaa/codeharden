@@ -408,6 +408,12 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       );
       return;
     }
+    case "release.removed":
+      db.prepare("DELETE FROM releases WHERE project_id = ? AND tag = ?").run(
+        record.payload.projectId,
+        record.payload.tag,
+      );
+      return;
     case "nightly.recorded": {
       const n = record.payload;
       db.prepare(
@@ -532,6 +538,7 @@ export function recordKeys(record: VerificationRecord): {
     case "global_lesson.changed":
     case "shared_check.delivered":
     case "release.recorded":
+    case "release.removed":
     case "nightly.recorded":
       return { prNumber: null, runId: null };
   }

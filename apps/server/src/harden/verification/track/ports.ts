@@ -107,15 +107,22 @@ export interface TrackNpm {
 }
 
 export interface TrackPort {
+  /** How many times this port has asked GitHub or npm since the app started. */
+  asked(): number;
   /** Pull requests as last synced (no API call): the open ones, or the closed and merged ones. */
   prs(projectId: string, state: "open" | "closed"): GithubPr[];
   pr(projectId: string, number: number): GithubPr | null;
+  /** Whether CI passed on its head, as the Dashboard's merge rule answers it; null: not known. */
+  ciPassed(pr: GithubPr): boolean | null;
   /** The pull request's labels now. */
   labels(projectId: string, number: number): Promise<string[]>;
   /** Every path it changes (renamed files' old paths too); `complete` false when cut short. */
   paths(projectId: string, number: number): Promise<{ paths: string[]; complete: boolean }>;
   head(projectId: string, sha: string): Promise<TrackHead>;
-  /** The workflow files at a commit; throws when they can't be read whole. */
+  /**
+   * The workflow files at a commit (none when it has no such folder); throws when GitHub didn't
+   * answer. One that is there and can't be read, however often it is asked for, has no text.
+   */
   workflowFiles(projectId: string, sha: string): Promise<WorkflowFile[]>;
   /** The newest tags, the runs of one workflow file (empty when there is no such file), releases. */
   tags(projectId: string): Promise<TrackTag[]>;

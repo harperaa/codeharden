@@ -2,6 +2,8 @@ import type { GithubPr, VerificationTrackedCheck } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { activeCountOf } from "../src/harden/verification/active-count";
 import { expectedJobs } from "../src/harden/verification/ci-filters";
+import { ASKS_PER_MINUTE } from "../src/harden/verification/track/tracker";
+import { GithubRateLimitError } from "../src/services/github/client";
 import { pr } from "./support/dashboard-env";
 import {
   AFTER_MS,
@@ -178,7 +180,11 @@ describe("every check on a pull request's head", () => {
     world.open = [change(), change({ number: 8, headSha: NEXT, headBranch: "sync/x" })];
     expect(heads(at)).toMatchObject([{ prNumber: 7, state: "open", counts: {} }]);
     await settled();
-    expect(heads(at)).toMatchObject([{ prNumber: 7, counts: { passed: 8, skipped: 1 } }]);
+    expect(heads(at)).toMatchObject([
+      { prNumber: 7, counts: { passed: 8, skipped: 1 }, ciPassed: null },
+    ]);
+    world.ciPassed.set(7, true);
+    expect(heads(at)).toMatchObject([{ prNumber: 7, ciPassed: true }]);
     // Merged outside the app: it stays, as last read, while the window holds it.
     world.open = [];
     world.closed = [change({ state: "merged", mergedAt: at, closedAt: at })];
@@ -193,7 +199,109 @@ describe("every check on a pull request's head", () => {
     expect(calls.head).toBe(head);
     env.restart();
     await tick(1);
+    // The record still stands after a restart, until the pull request's checks change.
+    expect(calls.head).toBe(head);
+    expect(named((await answer()).checks?.checks ?? [], "CI result")?.state).toBe("passed");
     expect(recorded()).toHaveLength(1);
+    world.open = [change({ mergeable: "conflicting" })];
+    env.restart();
+    await tick(1);
+    expect(calls.head).toBeGreaterThan(head ?? 0);
+  });
+
+  it("doesn't settle while the workflow files can't be read, and asks for them again", async () => {
+    const head = prHead(SHA);
+    world.heads.set(SHA, { ...head, runs: head.runs.filter((r) => r.name !== "CI result") });
+    world.failing.set("workflowFiles", new Error("502"));
+    const checks = await settled();
+    expect(named(checks, "Workflow files")).toMatchObject({ state: "queued" });
+    expect(recorded()).toEqual([]);
+    // No files at all, though a workflow ran on this commit, isn't believed either.
+    world.failing.clear();
+    world.workflows = [];
+    await tick(6);
+    expect(recorded()).toEqual([]);
+    world.workflows = WORKFLOWS;
+    await tick(6);
+    const again = (await answer()).checks?.checks ?? [];
+    expect(named(again, "CI result")?.state).toBe("missing");
+    expect(named(again, "Workflow files")).toBeUndefined();
+    expect(recorded()).toHaveLength(1);
+  });
+
+  it("names a workflow file it couldn't read", async () => {
+    const path = ".github/workflows/huge.yml";
+    world.workflows = [...WORKFLOWS, { path, text: null }];
+    expect(named(await settled(), path)).toMatchObject({
+      state: "missing",
+      why: "This workflow file couldn't be read, so its checks aren't known.",
+    });
+  });
+
+  it("keeps reading the others when one pull request can't be read", async () => {
+    world.open = [change(), change({ number: 8, headSha: NEXT, headBranch: "other" })];
+    world.heads.set(NEXT, prHead(NEXT));
+    world.failing.set(`head:${SHA}`, new Error("404"));
+    await tick();
+    expect(env.service.db.headChecks("p1", NEXT)?.settled).toBe(true);
+    expect(env.service.db.headChecks("p1", SHA)).toBeNull();
+    // It waits its turn, then is read.
+    const { head } = calls;
+    await tick(1);
+    expect(calls.head).toBe(head);
+    world.failing.clear();
+    await tick(5);
+    expect(env.service.db.headChecks("p1", SHA)?.settled).toBe(true);
+  });
+
+  it("stops everything at a rate limit", async () => {
+    world.open = [change(), change({ number: 8, headSha: NEXT, headBranch: "other" })];
+    world.failing.set(`head:${SHA}`, new GithubRateLimitError(AFTER_MS + 10 * 60_000));
+    await tick();
+    expect(calls.head).toBe(1);
+    await tick(5);
+    expect(calls.head).toBe(1);
+  });
+
+  it("shows jobs that wait for others as queued while their workflow runs", async () => {
+    const head = prHead(SHA);
+    world.heads.set(SHA, {
+      ...head,
+      runs: head.runs.filter((r) => r.name !== "CI result"),
+      workflows: head.workflows.map((w) => ({ ...w, status: "in_progress", conclusion: null })),
+    });
+    expect(named(await settled(), "CI result")).toMatchObject({
+      state: "queued",
+      why: "It waits for other jobs of its workflow.",
+    });
+    expect(recorded()).toEqual([]);
+  });
+
+  it("says that CI can't run on a pull request that conflicts", async () => {
+    world.open = [change({ mergeable: "conflicting" })];
+    world.heads.set(SHA, { runs: [], statuses: [], workflows: [] });
+    await tick();
+    expect(named((await answer()).checks?.checks ?? [], "CI result")).toMatchObject({
+      state: "missing",
+      why: "The pull request conflicts with its base branch, so CI can't run.",
+    });
+  });
+
+  it("asks GitHub at most so often in a minute, and gets to every one in time", async () => {
+    const many = Array.from({ length: 40 }, (_, i) => {
+      const headSha = `${i + 10}`.padEnd(40, "c");
+      world.heads.set(headSha, prHead(headSha));
+      return change({ number: 100 + i, headSha, headBranch: `b${i}` });
+    });
+    world.open = many;
+    const asked = () => Object.values(calls).reduce((n, c) => n + c, 0);
+    for (let i = 0; i < 6; i += 1) {
+      const before = asked();
+      await tick(1);
+      // The head being read when the minute's share ran out is finished.
+      expect(asked() - before).toBeLessThan(ASKS_PER_MINUTE + 10);
+    }
+    expect(recorded()).toHaveLength(40);
   });
 
   it("calls a workflow GitHub couldn't start missing", async () => {
@@ -234,7 +342,7 @@ describe("every check on a pull request's head", () => {
 describe("the jobs a head's workflows define", () => {
   const on = { paths: ["a.ts"], complete: true, baseBranch: "harden", headBranch: "x" };
   const runs = (list: ReturnType<typeof expectedJobs>, name: string) =>
-    list.find((j) => j.name === name)?.runs;
+    list.jobs.find((j) => j.name === name)?.runs;
 
   it("tells filtered out from expected, and never guesses", () => {
     const compare = "No looser classifier verdicts";
@@ -250,7 +358,10 @@ describe("the jobs a head's workflows define", () => {
     const push = { ...on, headBranch: "harden" };
     expect(runs(expectedJobs(WORKFLOWS, "push", push), "CI result")).toBe("yes");
     expect(runs(expectedJobs(WORKFLOWS, "push", push), compare)).toBeUndefined();
-    expect(expectedJobs([{ path: "x.yml", text: "on: [" }], "pull_request", on)).toEqual([]);
+    expect(expectedJobs([{ path: "x.yml", text: "on: [" }], "pull_request", on)).toEqual({
+      jobs: [],
+      unreadable: ["x.yml"],
+    });
   });
 });
 
@@ -300,6 +411,12 @@ describe("upstream syncs", () => {
     });
     world.heads.set(SHA, { ...prHead(SHA), statuses: [quarantine("success")] });
     await tick(6);
+    world.ciPassed.set(7, false);
+    expect(syncs()[0]).toMatchObject({
+      state: "running",
+      stage: "Approved; a CI check it needs hasn't passed yet.",
+    });
+    world.ciPassed.set(7, true);
     expect(syncs()[0]).toMatchObject({
       state: "needs_you",
       stage: "Approved by the review: the owner decides the merge.",

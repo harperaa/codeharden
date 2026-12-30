@@ -2,7 +2,8 @@ import type { VerificationTrackedCheck, VerificationTrackState } from "@codeden/
 import { SYNC_QUARANTINE_CHECK } from "../../dashboard/facts";
 import { ACTIONS_BOT_LOGIN } from "../../dashboard/services-deps";
 import { VERIFICATION_STATUS_CONTEXT } from "../ci";
-import type { ExpectedJob } from "../ci-filters";
+import type { ExpectedJobs } from "../ci-filters";
+import { fixedParts, type Matcher, templateMatcher } from "../ci-patterns";
 import type { TrackCheckRun, TrackHead, TrackWorkflowRun } from "./ports";
 
 /**
@@ -42,30 +43,16 @@ export const isActive = (s: VerificationTrackState) =>
 export const isBad = (s: VerificationTrackState) => s === "failed" || s === "cancelled";
 
 /** `Test (${{ matrix.shard }}/3)` as shown: `Test (…/3)`. */
-const shown = (name: string) => name.replace(/\$\{\{[^}]*\}\}/g, "…").slice(0, 300);
-
-/** Whether a reported name is the job a workflow file writes with expressions. */
-function isTemplate(template: string, name: string): boolean {
-  if (name === template) return true;
-  // The fixed parts, in order; no pattern is built from the file's text.
-  const parts = template.split(/\$\{\{[^}]*\}\}/);
-  const first = parts[0] as string;
-  const last = parts.at(-1) as string;
-  if (!name.startsWith(first)) return false;
-  let at = first.length;
-  for (const part of parts.slice(1, -1)) {
-    const found = name.indexOf(part, at);
-    if (found < 0) return false;
-    at = found + part.length;
-  }
-  return name.length - last.length >= at && name.endsWith(last);
-}
+const shown = (name: string) => fixedParts(name.slice(0, 1_000)).join("…").slice(0, 300);
 
 export interface HeadContext {
   /** The event whose workflows are expected here. */
   event: "pull_request" | "push";
-  /** The jobs of those workflows (`expectedJobs`); null: the files couldn't be read. */
-  expected: readonly ExpectedJob[] | null;
+  /**
+   * The jobs of those workflows (`expectedJobs`); null: GitHub didn't give the files this time,
+   * so the reading isn't settled and is made again.
+   */
+  expected: ExpectedJobs | null;
   /** The confirmed CI check names (`ciChecks`), expected on a pull request. */
   listed: readonly string[];
   draft: boolean;
@@ -79,7 +66,12 @@ export interface HeadContext {
   approved: boolean;
   /** The head may still get its first reports (nothing is called missing yet). */
   young: boolean;
+  /** The pull request conflicts with its base: GitHub starts no `pull_request` workflow on it. */
+  conflicting: boolean;
 }
+
+/** The row that stands in while GitHub didn't give the workflow files; never a settled one. */
+const FILES_UNREAD = "Workflow files";
 
 const ACTIONS_APP = "github-actions";
 
@@ -190,22 +182,30 @@ export function headChecksOf(head: TrackHead, c: HeadContext): VerificationTrack
 
   // Expected, and nothing by that name: filtered out, still to come, or missing.
   const reported = new Set([...runs.map((r) => r.name), ...contexts]);
-  const absent = (name: string, group: string | null) => {
+  // GitHub reports a job only once the jobs it needs have ended, so while its workflow (`path`;
+  // any workflow when it isn't known) still runs, it waits for them.
+  const going = head.workflows.filter((w) => keep(w) && isActive(stateOf(w)));
+  const absent = (name: string, group: string | null, path: string | null) => {
+    const waits = going.some((w) => path === null || (w.path === path && w.event === c.event));
     out.push(
-      row(name, c.young ? "queued" : "missing", {
+      row(name, waits || (c.young && !c.conflicting) ? "queued" : "missing", {
         group,
-        why: c.young
-          ? "It hasn't reported yet."
-          : "It was expected on this commit and never reported.",
+        why: waits
+          ? "It waits for other jobs of its workflow."
+          : c.conflicting
+            ? "The pull request conflicts with its base branch, so CI can't run."
+            : c.young
+              ? "It hasn't reported yet."
+              : "It was expected on this commit and never reported.",
       }),
     );
   };
-  const covered = new Set<string>();
-  for (const job of c.expected ?? []) {
-    const has = [...reported].some((name) => isTemplate(job.name, name));
-    covered.add(job.name);
-    if (has || job.runs === "unknown") continue;
-    if (job.runs === "yes") absent(job.name, job.workflow);
+  const covered: Matcher[] = [];
+  for (const job of c.expected?.jobs ?? []) {
+    const isJob = templateMatcher(job.name);
+    covered.push(isJob);
+    if (job.runs === "unknown" || [...reported].some(isJob)) continue;
+    if (job.runs === "yes") absent(job.name, job.workflow, job.path);
     else {
       out.push(
         row(job.name, "skipped", {
@@ -216,8 +216,22 @@ export function headChecksOf(head: TrackHead, c: HeadContext): VerificationTrack
     }
   }
   for (const name of c.listed) {
-    if (reported.has(name) || [...covered].some((t) => isTemplate(t, name))) continue;
-    absent(name, null);
+    if (reported.has(name) || covered.some((isJob) => isJob(name))) continue;
+    absent(name, null, null);
+  }
+  for (const path of c.expected?.unreadable ?? []) {
+    out.push(
+      row(path, "missing", {
+        why: "This workflow file couldn't be read, so its checks aren't known.",
+      }),
+    );
+  }
+  if (c.expected === null) {
+    out.push(
+      row(FILES_UNREAD, "queued", {
+        why: "They couldn't be read from GitHub, so a missing check wouldn't show. They are asked for again.",
+      }),
+    );
   }
   // A workflow GitHub couldn't start reports no job at all.
   for (const w of head.workflows) {
@@ -233,7 +247,7 @@ export function headChecksOf(head: TrackHead, c: HeadContext): VerificationTrack
     );
   }
   if (c.sync && !contexts.has(SYNC_QUARANTINE_CHECK)) {
-    if (c.approved) absent(SYNC_QUARANTINE_CHECK, null);
+    if (c.approved) absent(SYNC_QUARANTINE_CHECK, null, "");
     else {
       out.push(
         row(SYNC_QUARANTINE_CHECK, "skipped", {

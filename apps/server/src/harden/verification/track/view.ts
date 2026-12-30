@@ -55,6 +55,7 @@ const HOLD = "sync-hold";
 function syncState(
   pr: GithubPr,
   checks: VerificationHeadChecks | null,
+  ciPassed: boolean | null,
 ): Pick<VerificationSyncView, "state" | "stage"> {
   if (pr.state === "merged") return { state: "merged", stage: "Merged." };
   if (pr.state === "closed") return { state: "closed", stage: "Closed without a merge." };
@@ -83,6 +84,9 @@ function syncState(
     if (quarantine && quarantine.state !== "passed") {
       const why = quarantine.why ? `: ${quarantine.why}` : "";
       return { state: "running", stage: `Approved; the quarantine isn't over${why}`.slice(0, 500) };
+    }
+    if (ciPassed === false) {
+      return { state: "running", stage: "Approved; a CI check it needs hasn't passed yet." };
     }
     return { state: "needs_you", stage: "Approved by the review: the owner decides the merge." };
   }
@@ -118,6 +122,7 @@ export function syncViews(
   isSync: (pr: GithubPr) => boolean,
   checksOf: (sha: string) => VerificationHeadChecks | null,
   from: string,
+  ciPassed: (pr: GithubPr) => boolean | null,
 ): VerificationSyncView[] {
   const recent = ended.filter(
     (p) => Date.parse(p.mergedAt ?? p.closedAt ?? p.updatedAt) >= Date.parse(from),
@@ -131,7 +136,7 @@ export function syncViews(
       title: pr.title,
       url: pr.url,
       headSha: pr.headSha,
-      ...syncState(pr, checks),
+      ...syncState(pr, checks, ciPassed(pr)),
       reviews: syncReviews(pr, checks),
       updatedAt: pr.updatedAt,
       checks,
@@ -152,6 +157,7 @@ export function prHeads(
   isSync: (pr: GithubPr) => boolean,
   checksOf: (sha: string) => VerificationHeadChecks | null,
   from: string,
+  ciPassed: (pr: GithubPr) => boolean | null,
 ): VerificationPrHead[] {
   const newest = (list: readonly GithubPr[]) =>
     list
@@ -167,7 +173,16 @@ export function prHeads(
       counts[c.state] = (counts[c.state] ?? 0) + 1;
     }
     const { number: prNumber, title, url, headSha, state } = pr;
-    return { prNumber, title, url, headSha, state, counts };
+    const live = state === "open" || state === "draft";
+    return {
+      prNumber,
+      title,
+      url,
+      headSha,
+      state,
+      counts,
+      ciPassed: live ? ciPassed(pr) : null,
+    };
   });
 }
 

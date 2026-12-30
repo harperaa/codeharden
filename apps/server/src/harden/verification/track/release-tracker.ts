@@ -4,12 +4,22 @@ import type {
   VerificationNightly,
   VerificationRelease,
 } from "@codeden/contracts";
-import { expectedJobs } from "../ci-filters";
+import { errorMessage } from "../../../services/errors";
+import { GithubRateLimitError } from "../../../services/github/client";
 import { headChecksOf, isActive, isSettled, stateOf } from "./checks";
+import { expectedOn } from "./expected";
 import { recordHead, type TrackCtx } from "./head-tracker";
-import type { TrackCommit, TrackJob, TrackTag, TrackWorkflowRun } from "./ports";
-import { buildRelease, countingRun } from "./release";
+import type {
+  TrackCommit,
+  TrackGithubRelease,
+  TrackJob,
+  TrackNpm,
+  TrackTag,
+  TrackWorkflowRun,
+} from "./ports";
+import { buildRelease } from "./release";
 import { NIGHTLY_WORKFLOW, RELEASE_TAG, RELEASE_WORKFLOWS } from "./release-jobs";
+import { countingRun } from "./release-runs";
 
 /**
  * The project's releases and nightly runs, kept in step with GitHub and npm
@@ -23,8 +33,18 @@ import { NIGHTLY_WORKFLOW, RELEASE_TAG, RELEASE_WORKFLOWS } from "./release-jobs
 export const RELEASES_FOLLOWED = 8;
 /** Nightly runs followed, newest first. */
 export const NIGHTLIES_FOLLOWED = 15;
+/** Tags in one list of GitHub's at most (`TrackPort.tags` asks for one page). */
+const TAGS_LISTED = 100;
 /** How often the newest release's commit is read again once its checks have settled. */
 const NEWEST_AGAIN_MS = 10 * 60_000;
+
+/** What one pass reads once for all of a project's releases. */
+interface Lists {
+  packageName: string;
+  published: TrackGithubRelease[];
+  npm: TrackNpm;
+  runs: TrackWorkflowRun[][];
+}
 
 export class ReleaseTracker {
   /** When each release commit's checks were read by this process, and what they were. */
@@ -32,9 +52,17 @@ export class ReleaseTracker {
   /** Jobs of an ended attempt never change. */
   private readonly endedJobs = new Map<string, TrackJob[]>();
   private readonly commits = new Map<string, TrackCommit>();
+  /** When a pass last read every followed release of a project. */
+  private readonly read = new Map<string, string>();
 
   clear(): void {
     this.heads.clear();
+    this.read.clear();
+  }
+
+  /** When the project's releases were last read whole; null: not since the start. */
+  readAt(projectId: string): string | null {
+    return this.read.get(projectId) ?? null;
   }
 
   /** The newest reading of a release's commit in this process. */
@@ -46,65 +74,123 @@ export class ReleaseTracker {
     const what = ctx.track.releaseOf(projectId);
     if (!what) return;
     const { track } = ctx;
-    const nightlies = await this.nightlies(ctx, projectId);
-    const tags = (await track.tags(projectId))
+    const listed = await track.tags(projectId);
+    if (!ctx.live()) return;
+    this.dropRemoved(ctx, projectId, listed);
+    const tags = listed
       .filter((t) => RELEASE_TAG.test(t.name))
       .sort((a, b) => b.name.localeCompare(a.name))
       .slice(0, RELEASES_FOLLOWED);
-    if (tags.length === 0) return;
-    const published = await track.releases(projectId);
-    const npm = await track.npm(what.packageName);
-    const runs: TrackWorkflowRun[][] = [];
-    for (const file of RELEASE_WORKFLOWS) runs.push(await track.runsOf(projectId, file));
-    for (const [i, tag] of tags.entries()) {
-      const commit = await this.commit(ctx, projectId, tag.sha);
-      const checks = await this.checks(ctx, projectId, tag, i === 0);
-      const counting = runs.flatMap((list) => countingRun(list, tag.name) ?? []);
-      const withJobs = [];
-      for (const run of counting.sort((a, b) => b.id - a.id)) {
-        withJobs.push({ run, jobs: await this.jobs(ctx, projectId, run) });
-      }
-      const nightly =
-        nightlies.find((n) => n.headSha === commit.sha) ??
-        nightlies.find((n) => n.headSha === commit.parent) ??
-        this.recordedNightly(ctx, projectId, commit);
-      const release = buildRelease({
-        projectId,
+    let whole = await this.attempt(ctx, "the nightly runs", () => this.nightlies(ctx, projectId));
+    if (!ctx.live()) return;
+    if (tags.length > 0) {
+      const lists: Lists = {
         packageName: what.packageName,
-        tag,
-        commit,
-        checks: checks.checks,
-        nightly,
-        runs: withJobs,
-        npm,
-        github: published.find((r) => r.tag === tag.name) ?? null,
-        now: ctx.ports.now(),
-      });
-      if (!ctx.live()) return;
-      this.record(ctx, release);
+        published: await track.releases(projectId),
+        npm: await track.npm(what.packageName),
+        runs: [],
+      };
+      for (const file of RELEASE_WORKFLOWS) lists.runs.push(await track.runsOf(projectId, file));
+      for (const [i, tag] of tags.entries()) {
+        // The rest wait for the next minute; what was read so far is kept.
+        if (!ctx.room()) return;
+        const read = await this.attempt(ctx, tag.name, () =>
+          this.release(ctx, projectId, tag, i === 0, lists),
+        );
+        whole = whole && read;
+        if (!ctx.live()) return;
+      }
+    }
+    if (whole) this.read.set(projectId, ctx.ports.now().toISOString());
+  }
+
+  /** One part on its own: what can't be read keeps no other from being read, but a rate limit does. */
+  private async attempt(ctx: TrackCtx, what: string, read: () => Promise<void>): Promise<boolean> {
+    try {
+      await read();
+      return true;
+    } catch (error) {
+      if (error instanceof GithubRateLimitError) throw error;
+      ctx.ports.log(`verification: following ${what}: ${errorMessage(error)}`);
+      return false;
     }
   }
 
-  private record(ctx: TrackCtx, release: VerificationRelease): void {
-    const before = ctx.db.releases(release.projectId).find((r) => r.tag === release.tag);
-    if (before && isDeepStrictEqual(before, release)) return;
+  private async release(
+    ctx: TrackCtx,
+    projectId: string,
+    tag: TrackTag,
+    newest: boolean,
+    lists: Lists,
+  ): Promise<void> {
+    const commit = await this.commit(ctx, projectId, tag.sha);
+    const checks = await this.checks(ctx, projectId, tag, newest);
+    const counting = lists.runs.flatMap((list) => countingRun(list, tag.name) ?? []);
+    const withJobs = [];
+    for (const run of counting.sort((a, b) => b.id - a.id)) {
+      withJobs.push({ run, jobs: await this.jobs(ctx, projectId, run) });
+    }
+    const before = ctx.db.releases(projectId).find((r) => r.tag === tag.name);
+    const kept = before?.commit === tag.sha ? before : undefined;
+    const release = buildRelease({
+      projectId,
+      packageName: lists.packageName,
+      tag,
+      commit,
+      checks: checks.checks,
+      nightly: this.nightlyOf(ctx, projectId, commit, kept),
+      nightlyStep:
+        kept?.state === "passed" ? (kept.steps.find((s) => s.id === "nightly") ?? null) : null,
+      runs: withJobs,
+      npm: lists.npm,
+      github: lists.published.find((r) => r.tag === tag.name) ?? null,
+      now: ctx.ports.now(),
+    });
+    if (!ctx.live() || (before && isDeepStrictEqual(before, release))) return;
     ctx.db.append({
-      projectId: release.projectId,
+      projectId,
       at: ctx.ports.now().toISOString(),
       kind: "release.recorded",
       payload: release,
     });
   }
 
-  /** A nightly run older than those still listed, from the record. */
-  private recordedNightly(
+  /**
+   * Releases whose tag GitHub no longer lists leave the page. A list as long as GitHub gives may
+   * be cut short, and then says nothing about a tag older than the oldest one on it.
+   */
+  private dropRemoved(ctx: TrackCtx, projectId: string, listed: readonly TrackTag[]): void {
+    const names = new Set(listed.map((t) => t.name));
+    const oldest = listed.map((t) => t.name).sort()[0] ?? "";
+    for (const { tag } of ctx.db.releases(projectId)) {
+      if (names.has(tag) || (listed.length >= TAGS_LISTED && tag < oldest)) continue;
+      ctx.db.append({
+        projectId,
+        at: ctx.ports.now().toISOString(),
+        kind: "release.removed",
+        payload: { projectId, tag },
+      });
+    }
+  }
+
+  /**
+   * The nightly run that tested a release: once one is named, always that run (its newest
+   * attempt), so a later night on the same commit changes nothing. Else the first one on the
+   * release's own commit, else the last one on the released code.
+   */
+  private nightlyOf(
     ctx: TrackCtx,
     projectId: string,
     commit: TrackCommit,
+    before: VerificationRelease | undefined,
   ): VerificationNightly | null {
+    // Newest run and attempt first, those just read included.
     const known = ctx.db.nightlies(projectId);
+    const named = before?.steps.find((s) => s.id === "nightly")?.url;
+    const first = known.findLast((n) => n.headSha === commit.sha)?.runId;
     return (
-      known.find((n) => n.headSha === commit.sha) ??
+      (named ? known.find((n) => n.url === named) : undefined) ??
+      known.find((n) => n.runId === first) ??
       known.find((n) => n.headSha === commit.parent) ??
       null
     );
@@ -139,17 +225,15 @@ export class ReleaseTracker {
     const commit = await this.commit(ctx, projectId, tag.sha);
     const branch = ctx.ports.github.repo(projectId).defaultBranch;
     const head = await ctx.track.head(projectId, tag.sha);
-    const workflows = await ctx.track.workflowFiles(projectId, tag.sha).catch(() => null);
+    const expected = await expectedOn(ctx.track, { projectId, sha: tag.sha, head }, "push", {
+      paths: [],
+      complete: false,
+      baseBranch: branch,
+      headBranch: branch,
+    });
     const list = headChecksOf(head, {
       event: "push",
-      expected:
-        workflows &&
-        expectedJobs(workflows, "push", {
-          paths: [],
-          complete: false,
-          baseBranch: branch,
-          headBranch: branch,
-        }),
+      expected,
       listed: [],
       draft: false,
       docsOnly: null,
@@ -158,6 +242,7 @@ export class ReleaseTracker {
       sync: false,
       approved: false,
       young: now.getTime() - Date.parse(commit.at) < 5 * 60_000,
+      conflicting: false,
     });
     const checks: VerificationHeadChecks = {
       projectId,
@@ -168,6 +253,7 @@ export class ReleaseTracker {
       checks: list.slice(0, 500),
       sync: false,
       labels: [],
+      seen: null,
     };
     if (ctx.live()) {
       this.heads.set(key, { at: now.getTime(), checks });
@@ -177,19 +263,16 @@ export class ReleaseTracker {
   }
 
   /** The latest nightly runs, newest first; each attempt recorded once, and again if it changes. */
-  private async nightlies(ctx: TrackCtx, projectId: string): Promise<VerificationNightly[]> {
+  private async nightlies(ctx: TrackCtx, projectId: string): Promise<void> {
     const runs = (await ctx.track.runsOf(projectId, NIGHTLY_WORKFLOW))
       .sort((a, b) => b.id - a.id)
       .slice(0, NIGHTLIES_FOLLOWED);
     const known = new Map(ctx.db.nightlies(projectId).map((n) => [`${n.runId}:${n.attempt}`, n]));
-    const out: VerificationNightly[] = [];
     for (const run of runs) {
       const before = known.get(`${run.id}:${run.attempt}`);
       // An attempt that ended is a fact: it is never read or recorded a second time.
-      if (before && !isActive(before.state) && before.state === stateOf(run)) {
-        out.push(before);
-        continue;
-      }
+      if (before && !isActive(before.state) && before.state === stateOf(run)) continue;
+      if (!ctx.room()) return;
       const jobs = await this.jobs(ctx, projectId, run);
       const nightly: VerificationNightly = {
         projectId,
@@ -213,8 +296,7 @@ export class ReleaseTracker {
           attempt: j.attempt,
         })),
       };
-      out.push(nightly);
-      if (!ctx.live()) return out;
+      if (!ctx.live()) return;
       if (before && isDeepStrictEqual(before, nightly)) continue;
       ctx.db.append({
         projectId,
@@ -223,6 +305,5 @@ export class ReleaseTracker {
         payload: nightly,
       });
     }
-    return out;
   }
 }

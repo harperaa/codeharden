@@ -1,24 +1,29 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { GithubPr, VerificationHeadChecks } from "@codeden/contracts";
+import { errorMessage } from "../../../services/errors";
+import { GithubRateLimitError } from "../../../services/github/client";
+import { hardenWithoutVerification } from "../../ci-checks";
 import { isSyncPr } from "../../dashboard/facts";
 import { testShape } from "../../dashboard/sensitive";
 import { syncRuleStatus } from "../../dashboard/services-deps";
-import { expectedJobs } from "../ci-filters";
 import type { VerificationPorts } from "../ports";
 import type { VerificationRecordDb } from "../record-db";
 import { headChecksOf, isSettled } from "./checks";
+import { expectedOn } from "./expected";
 import type { TrackPort } from "./ports";
 
 /**
  * The checks of pull requests' heads, kept in step with GitHub
  * (`docs/codeharden-verification-page.md`, "Kept in sync"). The app's own GitHub sync says when
  * something about a pull request changed; only then is the head read in full. A settled reading is
- * recorded, once per change; one still going is kept in memory and read again after a restart.
+ * recorded, once per change, and isn't read again after a restart; one still going is kept in
+ * memory and is.
  */
 
 /** How long after a head is first seen its expected checks may still make their first report. */
 const YOUNG_MS = 5 * 60_000;
-/** How often a head that hasn't settled is read again when the sync says nothing new. */
+/** How often a head that hasn't settled, or couldn't be read, is asked for again. */
 const UNSETTLED_MS = 5 * 60_000;
 /** Heads read per pass at most: the rest wait for the next pass, a minute later. */
 const READS_PER_PASS = 8;
@@ -42,6 +47,8 @@ export interface TrackCtx {
   listed(projectId: string): readonly string[];
   /** False once a new record was started after the pass began: nothing of it is written then. */
   live(): boolean;
+  /** Whether GitHub may be asked more in this minute, all projects together. */
+  room(): boolean;
 }
 
 /** Same reading but for when it was read. */
@@ -62,14 +69,29 @@ export function recordHead(ctx: TrackCtx, checks: VerificationHeadChecks): void 
   });
 }
 
-/** What the app's sync knows of a pull request that can change its checks. */
-const printOf = (pr: GithubPr) =>
-  JSON.stringify([pr.headSha, pr.state, pr.baseBranch, pr.updatedAt, pr.checks.checks]);
+/** What the app's sync says of a pull request that decides its head's checks, hashed. */
+function seenOf(pr: GithubPr): string {
+  const { checks } = hardenWithoutVerification(pr).checks;
+  const facts = [pr.headSha, pr.state, pr.baseBranch, pr.mergeable === "conflicting", checks];
+  return createHash("sha256").update(JSON.stringify(facts)).digest("hex").slice(0, 32);
+}
+
+/** The same with its last change: a label moves only that. */
+const printOf = (pr: GithubPr) => `${seenOf(pr)} ${pr.updatedAt}`;
+
+/** Whether a recorded reading still stands: nothing that decides it changed since. */
+function stands(recorded: VerificationHeadChecks | null, pr: GithubPr): boolean {
+  if (!recorded?.settled || recorded.seen !== seenOf(pr)) return false;
+  // A sync's labels are its reviews' verdict, and only its last change says that they moved.
+  return !recorded.sync || Date.parse(recorded.readAt) >= Date.parse(pr.updatedAt);
+}
 
 export class HeadTracker {
   private readonly heads = new Map<string, Live>();
   /** When each head was first seen by this process. */
   private readonly seen = new Map<string, number>();
+  /** When a head couldn't be read: it waits its turn again, and holds up nobody else. */
+  private readonly failed = new Map<string, number>();
 
   clear(): void {
     this.heads.clear();
@@ -91,19 +113,40 @@ export class HeadTracker {
       .slice(0, SYNC_BACKFILL)
       .filter((pr) => pr.headSha && !this.of(ctx, projectId, pr.headSha)?.settled);
     for (const pr of [...open, ...ended]) {
-      if (!pr.headSha) continue;
-      const live = this.heads.get(`${projectId}:${pr.headSha}`);
-      const print = printOf(pr);
-      if (live?.print === print) {
-        // What is still pending an hour after a pull request ended isn't waited for.
-        const over = pr.closedAt !== null && now - Date.parse(pr.closedAt) > 60 * 60_000;
-        if (live.checks.settled || over || now - live.at < UNSETTLED_MS) continue;
-      }
-      if (reads >= READS_PER_PASS) return;
+      if (!pr.headSha || !this.due(ctx, pr, now)) continue;
+      if (reads >= READS_PER_PASS || !ctx.room()) return;
       reads += 1;
-      await this.read(ctx, pr);
+      const key = `${projectId}:${pr.headSha}`;
+      try {
+        await this.read(ctx, pr);
+        this.failed.delete(key);
+      } catch (error) {
+        if (error instanceof GithubRateLimitError) throw error;
+        this.failed.set(key, now);
+        ctx.ports.log(`verification: following #${pr.number}: ${errorMessage(error)}`);
+      }
       if (!ctx.live()) return;
     }
+  }
+
+  /** Whether a pull request's head is to be read in this pass. */
+  private due(ctx: TrackCtx, pr: GithubPr, now: number): boolean {
+    const key = `${pr.projectId}:${pr.headSha}`;
+    const failedAt = this.failed.get(key);
+    if (failedAt !== undefined && now - failedAt < UNSETTLED_MS) return false;
+    const print = printOf(pr);
+    let live = this.heads.get(key);
+    if (!live) {
+      const recorded = ctx.db.headChecks(pr.projectId, pr.headSha as string);
+      if (recorded && stands(recorded, pr)) {
+        live = { checks: recorded, print, at: Date.parse(recorded.readAt) };
+        this.heads.set(key, live);
+      }
+    }
+    if (live?.print !== print) return true;
+    // What is still pending an hour after a pull request ended isn't waited for.
+    const over = pr.closedAt !== null && now - Date.parse(pr.closedAt) > 60 * 60_000;
+    return !live.checks.settled && !over && now - live.at >= UNSETTLED_MS;
   }
 
   /** Read a pull request's head from GitHub now, and record it when it has settled. */
@@ -111,18 +154,26 @@ export class HeadTracker {
     const sha = pr.headSha;
     if (!sha) return null;
     const { track, ports } = ctx;
-    const print = printOf(pr);
     const now = ports.now();
     const key = `${pr.projectId}:${sha}`;
     const first = this.seen.get(key) ?? now.getTime();
     this.seen.set(key, first);
-    const [head, files, labels, workflows] = await Promise.all([
+    const [head, files, labels] = await Promise.all([
       track.head(pr.projectId, sha),
       track.paths(pr.projectId, pr.number),
       track.labels(pr.projectId, pr.number),
-      // Unreadable files: only what reported (and the confirmed names) is listed.
-      track.workflowFiles(pr.projectId, sha).catch(() => null),
     ]);
+    const expected = await expectedOn(
+      track,
+      { projectId: pr.projectId, sha, head },
+      "pull_request",
+      {
+        paths: files.paths,
+        complete: files.complete,
+        baseBranch: pr.baseBranch,
+        headBranch: pr.headBranch,
+      },
+    );
     const quarantine = syncRuleStatus(
       head.statuses.map((s) => ({
         context: s.context,
@@ -131,26 +182,19 @@ export class HeadTracker {
       })),
     ).text;
     const sync = isSyncPr(pr, labels, quarantine);
-    const defaultBranch = ports.github.repo(pr.projectId).defaultBranch;
     const ended = pr.state === "merged" || pr.state === "closed";
     const list = headChecksOf(head, {
       event: "pull_request",
-      expected:
-        workflows &&
-        expectedJobs(workflows, "pull_request", {
-          paths: files.paths,
-          complete: files.complete,
-          baseBranch: pr.baseBranch,
-          headBranch: pr.headBranch,
-        }),
+      expected,
       listed: ctx.listed(pr.projectId),
       draft: pr.state === "draft",
       docsOnly: files.complete ? testShape(files.paths).docsOnly : null,
-      defaultBranch,
+      defaultBranch: ports.github.repo(pr.projectId).defaultBranch,
       baseBranch: pr.baseBranch,
       sync,
       approved: labels.includes("sync-approved"),
       young: !ended && now.getTime() - first < YOUNG_MS,
+      conflicting: !ended && pr.mergeable === "conflicting",
     });
     const checks: VerificationHeadChecks = {
       projectId: pr.projectId,
@@ -161,9 +205,10 @@ export class HeadTracker {
       checks: list.slice(0, 500),
       sync,
       labels: labels.map((l) => l.slice(0, 100)).slice(0, 100),
+      seen: seenOf(pr),
     };
     if (!ctx.live()) return checks;
-    this.heads.set(key, { checks, print, at: now.getTime() });
+    this.heads.set(key, { checks, print: printOf(pr), at: now.getTime() });
     recordHead(ctx, checks);
     return checks;
   }

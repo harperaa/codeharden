@@ -285,6 +285,10 @@ export interface TrackWorld {
   own: boolean;
   /** Every read fails with this while set. */
   fail: Error | null;
+  /** One kind of read (`workflowFiles`), or one of a kind (`head:<sha>`), fails with this. */
+  failing: Map<string, Error>;
+  /** Whether CI passed, by pull request; not known without an entry. */
+  ciPassed: Map<number, boolean>;
   /** While set, `tags` waits for it before it answers. */
   hold: Promise<void> | null;
 }
@@ -322,6 +326,8 @@ export function recordedWorld(): TrackWorld {
     npm: { latest: NPM_VERSION, versions: { [NPM_VERSION]: "2026-12-30T20:09:13.697Z" } },
     own: true,
     fail: null,
+    failing: new Map(),
+    ciPassed: new Map(),
     hold: null,
   };
 }
@@ -363,13 +369,16 @@ export function addRelease(
 
 export function scriptedTrack(world: TrackWorld) {
   const calls: Record<string, number> = {};
-  const count = (name: string) => {
+  const count = (name: string, one?: string) => {
     calls[name] = (calls[name] ?? 0) + 1;
-    if (world.fail) throw world.fail;
+    const failure = world.fail ?? world.failing.get(name) ?? world.failing.get(`${name}:${one}`);
+    if (failure) throw failure;
   };
   const port: TrackPort = {
+    asked: () => Object.values(calls).reduce((n, c) => n + c, 0),
     prs: (_p, state) => (state === "open" ? world.open : world.closed),
     pr: (_p, number) => [...world.open, ...world.closed].find((p) => p.number === number) ?? null,
+    ciPassed: (pr) => world.ciPassed.get(pr.number) ?? null,
     labels: async (_p, number) => {
       count("labels");
       return world.labels.get(number) ?? [];
@@ -379,7 +388,7 @@ export function scriptedTrack(world: TrackWorld) {
       return { paths: world.paths.get(number) ?? ["apps/server/src/a.ts"], complete: true };
     },
     head: async (_p, sha) => {
-      count("head");
+      count("head", sha);
       return structuredClone(world.heads.get(sha) ?? { runs: [], statuses: [], workflows: [] });
     },
     workflowFiles: async () => {

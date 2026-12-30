@@ -40,6 +40,8 @@ export interface ReleaseFacts {
   checks: readonly VerificationTrackedCheck[];
   /** The newest nightly run of the released code; null when none ran on it. */
   nightly: VerificationNightly | null;
+  /** The nightly step of a release that had passed: it stays as it was. */
+  nightlyStep: VerificationReleaseStep | null;
   /** The publishing runs that count, newest first, each with its latest attempt's jobs. */
   runs: ReadonlyArray<{ run: TrackWorkflowRun; jobs: readonly TrackJob[] }>;
   npm: TrackNpm;
@@ -106,27 +108,33 @@ function together(
   return step(id, label, group, worst.state, fromCheck(worst));
 }
 
+function nightlyStep(f: ReleaseFacts): Step {
+  if (f.nightlyStep) return f.nightlyStep;
+  const nightly = f.nightly;
+  if (!nightly) {
+    return step("nightly", "Nightly end-to-end", "checks", "missing", {
+      why: "No nightly end-to-end run tested the released code.",
+    });
+  }
+  return step("nightly", "Nightly end-to-end", "checks", nightly.state, {
+    why:
+      nightly.headSha === f.commit.sha
+        ? null
+        : "Ran on the released code, the commit before the release's own.",
+    url: nightly.url,
+    startedAt: nightly.startedAt,
+    finishedAt: nightly.finishedAt,
+    attempt: nightly.attempt,
+  });
+}
+
 function checkSteps(f: ReleaseFacts): Step[] {
   const named = (re: RegExp) => f.checks.filter((c) => re.test(c.name));
   const never = "It never reported on the release's commit.";
-  const nightly = f.nightly;
   return [
     together("ci", "CI result", "checks", named(RELEASE_CHECKS.ci), never),
     together("codeql", "CodeQL", "checks", named(RELEASE_CHECKS.codeql), never),
-    nightly
-      ? step("nightly", "Nightly end-to-end", "checks", nightly.state, {
-          why:
-            nightly.headSha === f.commit.sha
-              ? null
-              : "Ran on the released code, the commit before the release's own.",
-          url: nightly.url,
-          startedAt: nightly.startedAt,
-          finishedAt: nightly.finishedAt,
-          attempt: nightly.attempt,
-        })
-      : step("nightly", "Nightly end-to-end", "checks", "missing", {
-          why: "No nightly end-to-end run tested the released code.",
-        }),
+    nightlyStep(f),
     together(
       "package_build",
       "Package build and packed install",
@@ -194,8 +202,16 @@ function installerSteps(system: InstallerSystem, job: TrackJob | undefined): Ste
   return [build, ...rest];
 }
 
+/** The release's jobs, each given to one step at most; the ones left over are listed as they are. */
+interface Jobs {
+  /** The job a step is about: the first one so named that wasn't skipped. */
+  of(step: string): TrackJob | undefined;
+  /** What the job was for is there, and yet it failed: it is listed on its own too. */
+  alsoFailed(job: TrackJob | undefined): boolean;
+}
+
 /** npm's facts as steps: the registry says what is published, whatever job or person did it. */
-function npmSteps(f: ReleaseFacts, jobOf: (step: string) => TrackJob | undefined): Step[] {
+function npmSteps(f: ReleaseFacts, jobs: Jobs): Step[] {
   const version = hardenNpmVersion(f.tag.name.replace(/^v/, ""));
   const at = f.npm.versions[version] ?? null;
   const page = `https://www.npmjs.com/package/${f.packageName}/v/${version}`;
@@ -204,17 +220,21 @@ function npmSteps(f: ReleaseFacts, jobOf: (step: string) => TrackJob | undefined
   );
   const terminal = "Published from a terminal: its own checks aren't recorded on GitHub.";
   const recorded = (id: string, label: string, group: Step["group"]): Step => {
-    const job = jobOf(id);
+    const job = jobs.of(id);
     if (job) return step(id, label, group, jobState(job), fromJob(job));
     return at
       ? step(id, label, group, "not_recorded", { why: terminal })
       : step(id, label, group, "queued", { why: "npm doesn't have this version yet." });
   };
-  const publishJob = jobOf("npm_publish");
+  const publishJob = jobs.of("npm_publish");
   const publish = at
     ? step("npm_publish", "npm publish", "npm", "passed", {
         ...(publishJob ? fromJob(publishJob) : {}),
-        why: publishJob ? null : "Published from a terminal; read from the npm registry.",
+        why: jobs.alsoFailed(publishJob)
+          ? "npm has this version, but the job that publishes it didn't pass."
+          : publishJob
+            ? null
+            : "Published from a terminal; read from the npm registry.",
         url: publishJob?.url ?? page,
         finishedAt: new Date(at).toISOString(),
       })
@@ -249,8 +269,9 @@ function npmSteps(f: ReleaseFacts, jobOf: (step: string) => TrackJob | undefined
   ];
 }
 
-function githubStep(f: ReleaseFacts, job: TrackJob | undefined): Step {
+function githubStep(f: ReleaseFacts, jobs: Jobs): Step {
   const id = "github_release";
+  const job = jobs.of(id);
   const label = "GitHub release with its files";
   const more = job ? fromJob(job) : {};
   const r = f.github;
@@ -262,7 +283,9 @@ function githubStep(f: ReleaseFacts, job: TrackJob | undefined): Step {
         ...more,
         url: r.url,
         finishedAt: r.publishedAt,
-        why: `${r.files.length} files.`,
+        why: jobs.alsoFailed(job)
+          ? `${r.files.length} files, but the job that publishes them didn't pass.`
+          : `${r.files.length} files.`,
       });
     }
     return step(id, label, "github", working ? "running" : "failed", {
@@ -283,35 +306,44 @@ function githubStep(f: ReleaseFacts, job: TrackJob | undefined): Step {
 
 /** Every step of a release, in the order it happens. */
 export function releaseSteps(f: ReleaseFacts): Step[] {
-  const jobs = f.runs.flatMap((r) => r.jobs);
+  const all = f.runs.flatMap((r) => r.jobs);
   const used = new Set<TrackJob>();
-  const take = (job: TrackJob | undefined) => {
+  // A run has a job per system that ran and one that was left out (dry run or signed), so the
+  // step's is the newest that wasn't skipped. Any other that ran is listed under its own name.
+  const take = (own: readonly TrackJob[]) => {
+    const job = own.find((j) => jobState(j) !== "skipped");
     if (job) used.add(job);
     return job;
   };
   const isInstaller = (j: TrackJob) => INSTALLER_SYSTEMS.some((s) => s.job.test(j.name));
-  const jobOf = (id: string) => {
-    // The first row that names a job decides which step it is.
-    const mine = jobs.filter(
-      (j) => !isInstaller(j) && RELEASE_JOBS.find((r) => r.job.test(j.name))?.step === id,
-    );
-    for (const j of mine) used.add(j);
-    return mine.find((j) => jobState(j) !== "skipped") ?? mine[0];
+  const jobs: Jobs = {
+    of(id) {
+      // The first row that names a job decides which step it is.
+      const mine = all.filter(
+        (j) => !isInstaller(j) && RELEASE_JOBS.find((r) => r.job.test(j.name))?.step === id,
+      );
+      return take(mine) ?? mine[0];
+    },
+    alsoFailed(job) {
+      if (!job || !isBad(jobState(job))) return false;
+      used.delete(job);
+      return true;
+    },
   };
-  const installers = INSTALLER_SYSTEMS.flatMap((system) => {
-    // A run has a job per system that ran and one that was left out (dry run or signed): the
-    // newest one that wasn't skipped is the release's.
-    const own = jobs.filter((j) => system.job.test(j.name));
-    for (const j of own) used.add(j);
-    return installerSteps(system, take(own.find((j) => jobState(j) !== "skipped")));
-  });
-  const npm = npmSteps(f, jobOf);
-  const github = githubStep(f, jobOf("github_release"));
-  const others = jobs
+  const installers = INSTALLER_SYSTEMS.flatMap((system) =>
+    installerSteps(system, take(all.filter((j) => !used.has(j) && system.job.test(j.name)))),
+  );
+  const npm = npmSteps(f, jobs);
+  const github = githubStep(f, jobs);
+  const names = new Map<string, number>();
+  const others = all
     .filter((j) => !used.has(j) && jobState(j) !== "skipped")
-    .map((j) =>
-      step(`job:${j.name}`.slice(0, 320), j.name.slice(0, 300), "other", jobState(j), fromJob(j)),
-    );
+    .map((j) => {
+      const nth = (names.get(j.name) ?? 0) + 1;
+      names.set(j.name, nth);
+      const id = `job:${j.name.slice(0, 300)}${nth > 1 ? `:${nth}` : ""}`;
+      return step(id, j.name.slice(0, 300), "other", jobState(j), fromJob(j));
+    });
   const [tarball, ...rest] = npm as [Step, ...Step[]];
   return [...checkSteps(f), tarball, ...rest, ...installers, github, ...others];
 }
@@ -374,7 +406,11 @@ export function buildRelease(f: ReleaseFacts): VerificationRelease {
       state = "failed";
       failed = bad;
     } else if (required.some((s) => isActive(s.state))) state = "running";
-    else state = required.some((s) => s.state === "missing") ? "incomplete" : "passed";
+    // A step that was left out verified nothing, so it is no more a pass than one that never came.
+    else {
+      const left = required.some((s) => s.state === "missing" || s.state === "skipped");
+      state = left ? "incomplete" : "passed";
+    }
   } else if (npmOut || githubOut) {
     // One side is out. The other may still be on its way, unless its publishing failed.
     const stopped = steps.find((s) => isBad(s.state) && s.group !== "checks");
@@ -420,28 +456,4 @@ export function buildRelease(f: ReleaseFacts): VerificationRelease {
     url: f.github?.url ?? null,
     lastActivityAt,
   };
-}
-
-/** Whether a workflow run publishes this tag (its title names it, or it ran on it); no dry run. */
-export function publishes(run: TrackWorkflowRun, tag: string): boolean {
-  if (/\bdry[ -]run\b/i.test(run.title)) return false;
-  const named = run.title.split(/[\s(),]+/).includes(tag);
-  return named || run.headBranch === tag;
-}
-
-/**
- * The run of one workflow that counts for a tag: the newest under way, else the newest that
- * succeeded (a later one that was cancelled changed nothing that is out), else the newest.
- */
-export function countingRun(
-  runs: readonly TrackWorkflowRun[],
-  tag: string,
-): TrackWorkflowRun | null {
-  const own = runs.filter((r) => publishes(r, tag)).sort((a, b) => b.id - a.id);
-  return (
-    own.find((r) => isActive(stateOf(r))) ??
-    own.find((r) => stateOf(r) === "passed") ??
-    own[0] ??
-    null
-  );
 }

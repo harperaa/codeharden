@@ -12,6 +12,7 @@ import { HardenSandboxService } from "../sandboxes/wrapper";
 import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { auditHead, dependencyBlobs } from "./audit-head";
 import { VERIFICATION_STATUS_CONTEXT } from "./ci";
+import { WORKFLOW_LIMITS } from "./ci-patterns";
 import { runInSandbox } from "./local-tests-sandbox";
 import { readOutside } from "./outside-read";
 import { REGRESSION_LABEL } from "./page-actions";
@@ -259,6 +260,8 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           }
           return Promise.all(
             files.map(async (f) => {
+              // Too large to judge its filters: every listed check stays required.
+              if (f.size > WORKFLOW_LIMITS.fileChars) return { path: f.path, text: null };
               const { data } = await o.rest.repos.getContent({
                 owner,
                 repo: name,

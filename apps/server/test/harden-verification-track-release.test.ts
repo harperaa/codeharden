@@ -273,6 +273,81 @@ describe("a release", () => {
     expect(release()).toMatchObject({ state: "failed", failedStep: "Something new" });
   });
 
+  const headWith = (name: string, conclusion: string) => {
+    const head = releaseHead();
+    const runs = head.runs.map((r) => (r.name.startsWith(name) ? { ...r, conclusion } : r));
+    world.heads.set(RELEASE_SHA, { ...head, runs });
+  };
+  const jobsWith = (system: string, inner: string) =>
+    desktopJobs().map((j) =>
+      j.name.includes(system)
+        ? {
+            ...j,
+            steps: j.steps.map((s) => (s.name === inner ? { ...s, conclusion: "skipped" } : s)),
+          }
+        : j,
+    );
+  it.each([
+    ["the CI result", "ci", () => headWith("CI result", "skipped")],
+    ["CodeQL", "codeql", () => headWith("Analyze (actions)", "skipped")],
+    ["the package build", "package_build", () => headWith("Build and install", "skipped")],
+    [
+      "the signing check",
+      "installers_macos_signing",
+      () => world.jobs.set(RUN, jobsWith("macos", "Check the macOS signatures")),
+    ],
+    [
+      "a launch check",
+      "installers_linux_launch",
+      () => world.jobs.set(RUN, jobsWith("ubuntu", "Check the Linux app starts and quits")),
+    ],
+  ])("isn't passed when %s was skipped", async (_what, id, skip) => {
+    skip();
+    await tick();
+    expect(step(id)?.state).toBe("skipped");
+    expect(release()).toMatchObject({ state: "incomplete", needsYou: false });
+  });
+
+  it("shows both facts when npm has the version and its job failed", async () => {
+    world.runs.set("harden-release.yml", [
+      workflowRun(60, {
+        title: `Release ${TAG}`,
+        path: ".github/workflows/harden-release.yml",
+        conclusion: "failure",
+      }),
+    ]);
+    world.jobs.set(60, [job("Publish to npm", "failure")]);
+    await tick();
+    expect(step("npm_publish")).toMatchObject({
+      state: "passed",
+      why: "npm has this version, but the job that publishes it didn't pass.",
+    });
+    expect(step("job:Publish to npm")).toMatchObject({ state: "failed" });
+    expect(release()).toMatchObject({ state: "failed", failedStep: "Publish to npm" });
+  });
+
+  it("lists every failed job, one that shares a step's words or another job's name too", async () => {
+    world.jobs.set(RUN, [
+      ...desktopJobs(),
+      job("Publish to npm", "success"),
+      job("Check npm's provenance", "failure"),
+      job("Check the macos archive", "failure"),
+      job("Notify", "failure"),
+      job("Notify", "failure"),
+    ]);
+    await tick();
+    for (const id of [
+      "job:Check npm's provenance",
+      "job:Check the macos archive",
+      "job:Notify",
+      "job:Notify:2",
+    ]) {
+      expect(step(id)?.state, id).toBe("failed");
+    }
+    expect(states()).toMatchObject({ npm_publish: "passed", installers_macos_build: "passed" });
+    expect(release().state).toBe("failed");
+  });
+
   it("waits for the owner's approval in words", async () => {
     world.releases = [];
     world.runs.set(DESKTOP, [workflowRun(RUN, { status: "waiting", conclusion: null })]);
@@ -377,6 +452,88 @@ describe("the backfill", () => {
     expect(records("nightly.recorded")).toHaveLength(2);
     expect(view().nightlies).toMatchObject([{ runId: 9, attempt: 2, state: "passed" }]);
     expect(release().state).toBe("passed");
+  });
+
+  it("keeps a passed release passed, whatever a later night on its commit says", async () => {
+    await tick();
+    const before = release();
+    world.runs.set(NIGHTLY, [
+      nightlyRun(52794259999, RELEASE_SHA, { status: "in_progress", conclusion: null }),
+      nightlyRun(52794259820, CODE_SHA),
+    ]);
+    await tick(1);
+    expect(view().nightlies).toHaveLength(2);
+    expect(release().steps).toEqual(before.steps);
+    world.runs.set(NIGHTLY, [
+      nightlyRun(52794259999, RELEASE_SHA, { conclusion: "failure" }),
+      nightlyRun(52794259820, CODE_SHA, { attempt: 2, conclusion: "failure" }),
+    ]);
+    await tick(1);
+    env.restart();
+    await tick(1);
+    expect(release().state).toBe("passed");
+    expect(records("release.recorded")).toHaveLength(1);
+  });
+
+  it("keeps a failed nightly the release's own, and lets a later one fill a gap", async () => {
+    world.runs.set(NIGHTLY, []);
+    await tick();
+    expect(release().state).toBe("incomplete");
+    const failed = nightlyRun(9, RELEASE_SHA, { conclusion: "failure" });
+    world.runs.set(NIGHTLY, [failed]);
+    await tick(1);
+    expect(release()).toMatchObject({ state: "failed", failedStep: "Nightly end-to-end" });
+    world.runs.set(NIGHTLY, [nightlyRun(10, RELEASE_SHA), failed]);
+    await tick(1);
+    expect(step("nightly")).toMatchObject({ state: "failed", url: failed.url });
+  });
+
+  it("drops a release whose tag GitHub no longer lists, for good", async () => {
+    older();
+    world.releases = [];
+    world.runs.set(DESKTOP, [workflowRun(RUN, { status: "in_progress", conclusion: null })]);
+    await tick();
+    expect(release().state).toBe("running");
+    world.tags = world.tags.filter((t) => t.name !== TAG);
+    await tick(1);
+    expect(view().releases.map((r) => r.tag)).not.toContain(TAG);
+    expect(view().releases).toHaveLength(4);
+    expect(running()).toMatchObject({ releases: 0 });
+    env.restart();
+    env.service.db.rebuild();
+    expect(view().releases).toHaveLength(4);
+    world.tags = [];
+    await tick(1);
+    expect(view().releases).toEqual([]);
+  });
+
+  it("drops nothing older than a full list of tags reaches", async () => {
+    older();
+    await tick();
+    world.tags = [
+      { name: "v2026.1218.0858", sha: "a".repeat(40) },
+      ...Array.from({ length: 99 }, (_, i) => ({ name: `w${i}`, sha: "b".repeat(40) })),
+    ];
+    await tick(1);
+    expect(view().releases.map((r) => r.tag)).toEqual([
+      "v2026.1218.0858",
+      "v2026.1217.1755",
+      "v2026.1201.1514",
+      "v2026.1201.1417",
+    ]);
+  });
+
+  it("reads the others when one release can't be read, and says when it last read them all", async () => {
+    older();
+    const [, second] = world.tags;
+    world.failing.set(`head:${second?.sha}`, new Error("404"));
+    await tick();
+    expect(view().releases).toHaveLength(4);
+    expect(view().releasesReadAt).toBeNull();
+    world.failing.clear();
+    await tick(1);
+    expect(view().releases).toHaveLength(5);
+    expect(view().releasesReadAt).toBe(env.ports.now().toISOString());
   });
 
   it("asks little once it is filled in: ended jobs and older commits aren't read again", async () => {

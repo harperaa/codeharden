@@ -24,8 +24,15 @@ import { nightlyRows, prHeads, releaseViews, syncViews } from "./view";
  * verification is on are followed; what was recorded before stays on the page.
  */
 
+/**
+ * How often GitHub and npm may be asked in one minute, all projects together (one head's reading
+ * already begun is finished). GitHub allows 5,000 requests an hour for everything the app does.
+ */
+export const ASKS_PER_MINUTE = 60;
+
 export interface TrackedProject {
   releases: VerificationReleaseView[];
+  releasesReadAt: string | null;
   nightlies: VerificationNightly[];
   syncs: VerificationSyncView[];
   prs: VerificationPrHead[];
@@ -33,6 +40,7 @@ export interface TrackedProject {
 
 export const emptyTracked = (): TrackedProject => ({
   releases: [],
+  releasesReadAt: null,
   nightlies: [],
   syncs: [],
   prs: [],
@@ -54,8 +62,22 @@ export class Tracker {
   private pausedUntil = 0;
   /** Bumped by a new record: a pass begun before it writes nothing. */
   private epoch = 0;
+  /** The minute under way: when it began, and what the port had asked by then. */
+  private minute = { at: Number.NEGATIVE_INFINITY, asked: 0 };
+  /** The project a pass begins with: the one the last pass had no room left for. */
+  private first: string | null = null;
+  /** Whether this pass reads the releases before the pull requests. */
+  private turn = true;
 
   constructor(private readonly deps: TrackerDeps) {}
+
+  /** Whether this minute has room for another read. */
+  private room(): boolean {
+    const now = this.deps.ports.now().getTime();
+    const asked = this.deps.track.asked();
+    if (now - this.minute.at >= 60_000) this.minute = { at: now, asked };
+    return asked - this.minute.asked < ASKS_PER_MINUTE;
+  }
 
   /** A new record was started: everything is read and recorded again. */
   clear(): void {
@@ -67,7 +89,14 @@ export class Tracker {
   private ctx(): TrackCtx {
     const epoch = this.epoch;
     const { ports, track, db, listed } = this.deps;
-    return { ports, track, db, listed, live: () => this.epoch === epoch };
+    return {
+      ports,
+      track,
+      db,
+      listed,
+      live: () => this.epoch === epoch,
+      room: () => this.room(),
+    };
   }
 
   /** One pass over the followed projects; a pass still going is joined, never doubled. */
@@ -81,14 +110,28 @@ export class Tracker {
   private async pass(): Promise<void> {
     const { ports, db, modeActive } = this.deps;
     if (db.status().state !== "ok" || ports.now().getTime() < this.pausedUntil) return;
-    for (const project of ports.projects()) {
-      if (!modeActive(project.id) || !ports.github.isGithubProject(project.id)) continue;
+    const followed = ports
+      .projects()
+      .filter((p) => modeActive(p.id) && ports.github.isGithubProject(p.id));
+    const start = Math.max(
+      0,
+      followed.findIndex((p) => p.id === this.first),
+    );
+    this.first = null;
+    this.turn = !this.turn;
+    for (const project of [...followed.slice(start), ...followed.slice(0, start)]) {
+      if (!this.room()) {
+        this.first = project.id;
+        return;
+      }
       const ctx = this.ctx();
-      // Each on its own: npm being away doesn't keep the pull requests from being read.
-      for (const [what, run] of [
+      // Each on its own: npm being away doesn't keep the pull requests from being read. They take
+      // turns at going first, so neither uses up every minute.
+      const parts = [
         ["pull requests", () => this.heads.tick(ctx, project.id)],
         ["releases", () => this.releases.tick(ctx, project.id)],
-      ] as const) {
+      ] as const;
+      for (const [what, run] of this.turn ? parts.toReversed() : parts) {
         try {
           await run();
         } catch (error) {
@@ -125,9 +168,10 @@ export class Tracker {
       isSyncPr(pr) || (pr.headSha ? (checksOf(pr.headSha)?.sync ?? false) : false);
     return {
       releases: releaseViews(db.releases(projectId), checksOf, RELEASES_FOLLOWED),
+      releasesReadAt: this.releases.readAt(projectId),
       nightlies: db.nightlies(projectId).slice(0, NIGHTLIES_FOLLOWED),
-      syncs: syncViews(open, ended, isSync, checksOf, from),
-      prs: prHeads(open, ended, isSync, checksOf, from),
+      syncs: syncViews(open, ended, isSync, checksOf, from, track.ciPassed),
+      prs: prHeads(open, ended, isSync, checksOf, from, track.ciPassed),
     };
   }
 

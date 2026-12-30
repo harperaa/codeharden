@@ -18,6 +18,7 @@ import { specPending } from "../../services/factory/spec-approval";
 import { ACTIVE_STAGES, OWNED_STAGES, VIEW_ITEMS } from "../../services/factory/store";
 import { isHardenedForkCheckout } from "../../services/harden/checkout";
 import { retryRunFailed } from "../../services/inbox-retry";
+import { ciAnswersOf } from "../ci-answers";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { recordAcknowledged } from "../verification/page-actions";
 import { verificationOf } from "../verification/routes";
@@ -130,6 +131,7 @@ export function servicesDeps(s: AppServices): DashboardDeps {
     },
     openInbox: () => s.inbox.list({ status: "open" }),
     openPrs: (projectId) => s.github.data.prs(projectId, "open"),
+    ciPassed: (pr) => ciAnswersOf(s).of(pr),
     factory,
     transcriptItem: (sessionId, itemId) => s.sessionRepo.item(sessionId, itemId)?.item ?? null,
     viewerLogin: () => ctx.github.viewerLogin().catch(() => null),

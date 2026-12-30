@@ -1,7 +1,9 @@
 import { HARDEN_PACKAGE_NAME, HARDEN_REPOSITORY } from "@codeden/contracts";
 import type { AppServices } from "../../../services/container";
 import { DEFAULT_REGISTRY, registryPackagePath } from "../../../services/updates/registry";
+import { ciAnswersOf } from "../../ci-answers";
 import type { WorkflowFile } from "../ci-filters";
+import { WORKFLOW_LIMITS } from "../ci-patterns";
 import type {
   TrackGithubRelease,
   TrackJob,
@@ -70,10 +72,15 @@ export function githubTrackPort(s: AppServices, doFetch: typeof fetch = fetch): 
     const { owner, repo } = s.github.githubRepo(projectId);
     return { owner, repo };
   };
-  const run = <T>(fn: Parameters<typeof s.github.client.run<T>>[0]) => s.github.client.run(fn);
+  let asked = 0;
+  const run = <T>(fn: Parameters<typeof s.github.client.run<T>>[0]) => {
+    asked += 1;
+    return s.github.client.run(fn);
+  };
 
   const lists = new Map<string, { etag: string; data: unknown }>();
   const conditional = async <T>(route: string, params: Record<string, unknown>): Promise<T> => {
+    asked += 1;
     const key = JSON.stringify([route, params]);
     const known = lists.get(key);
     const res = await s.github.client.conditionalGet<T>(route, params, known?.etag);
@@ -90,8 +97,10 @@ export function githubTrackPort(s: AppServices, doFetch: typeof fetch = fetch): 
   let npm: { name: string; at: number; data: TrackNpm } | null = null;
 
   return {
+    asked: () => asked,
     prs: (projectId, state) => s.github.data.prs(projectId, state, state === "open" ? 500 : 200),
     pr: (projectId, number) => s.github.data.pr(projectId, number) ?? null,
+    ciPassed: (pr) => ciAnswersOf(s).of(pr),
     labels: async (projectId, number) =>
       (
         await conditional<Array<{ name: string }>>(
@@ -161,16 +170,25 @@ export function githubTrackPort(s: AppServices, doFetch: typeof fetch = fetch): 
     },
     workflowFiles: async (projectId, sha) => {
       const repo = at(projectId);
-      const { data: listing } = await run((o) =>
+      const listing = await run((o) =>
         o.rest.repos.getContent({ ...repo, path: WORKFLOWS_DIR, ref: sha }),
+      ).then(
+        (r) => r.data,
+        (error: unknown) => {
+          // No such folder on this commit: no workflows.
+          if ((error as { status?: unknown }).status === 404) return [];
+          throw error;
+        },
       );
-      if (!Array.isArray(listing)) throw new Error(`${WORKFLOWS_DIR} isn't a folder`);
+      if (!Array.isArray(listing)) return [{ path: WORKFLOWS_DIR, text: null }];
       const files = listing.filter((f) => /\.ya?ml$/.test(f.name));
-      if (files.some((f) => f.type !== "file") || files.length > MAX_WORKFLOW_FILES) {
-        throw new Error(`${WORKFLOWS_DIR} can't be read whole`);
-      }
+      if (files.length > MAX_WORKFLOW_FILES) return [{ path: WORKFLOWS_DIR, text: null }];
       const out: WorkflowFile[] = [];
       for (const f of files) {
+        if (f.type !== "file" || f.size > WORKFLOW_LIMITS.fileChars) {
+          out.push({ path: f.path, text: null });
+          continue;
+        }
         let text = blobs.get(f.sha);
         if (text === undefined) {
           const { data } = await run((o) => o.rest.git.getBlob({ ...repo, file_sha: f.sha }));
@@ -269,6 +287,7 @@ export function githubTrackPort(s: AppServices, doFetch: typeof fetch = fetch): 
     // Only the package's name goes out, as with the app's own update check.
     npm: async (name) => {
       if (npm?.name === name && Date.now() - npm.at < NPM_MS) return npm.data;
+      asked += 1;
       const res = await doFetch(`${DEFAULT_REGISTRY}/${registryPackagePath(name)}`, {
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(15_000),
