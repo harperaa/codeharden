@@ -83,7 +83,7 @@ const SEARCH =
 const COMPARED = /[=!]==?\s*$/;
 const LOOKED_FOR = /^\s*(?:not\s+)?in\s+[A-Za-z_]/;
 const BEFORE_LOOKED_FOR = /(?:\b(?:if|elif|while|assert|and|or|not|return)|[=(,])\s*$/;
-/** `name = ` as a statement of its own, right before a literal. */
+/** `name = ` as a statement of its own, right before a literal or another name. */
 const STORES = new RegExp(
   String.raw`(?:^|[\n;{}])[ \t]*(?:(?:const|let|var|my|our)\s+)?(${NAME})\s*=\s*$`,
 );
@@ -298,10 +298,7 @@ function namePlaceUse({ code, at: starts, literals }: Script, name: string, at: 
     return ownReplace(code, name, value) ? "text" : undefined;
   }
   // `s = s.replace(…)`: the name on the right.
-  const target = new RegExp(
-    `(?:^|[\\n;{}])[ \\t]*(?:(?:const|let|var|my|our)\\s+)?${escaped(name)}\\s*=\\s*$`,
-  );
-  if (target.test(lead) && ownReplace(code, name, at)) return "text";
+  if (STORES.exec(lead)?.[1] === name && ownReplace(code, name, at)) return "text";
   if (ends && SEARCH.test(lead)) return "searched";
   if (LOOKED_FOR.test(rest) && BEFORE_LOOKED_FOR.test(lead)) return "searched";
   return undefined;
@@ -310,8 +307,6 @@ function namePlaceUse({ code, at: starts, literals }: Script, name: string, at: 
 /** The second argument of a write or a replacement whose first is a plain literal. */
 const SECOND =
   /(?:(?:write|append)File(?:Sync)?|file_put_contents|File\.write|\.(?:replace(?:All)?|g?sub))\(\s*(?:"[^"\n]*"|'[^'\n]*')\s*,\s*$/;
-
-const escaped = (name: string): string => name.replace(/\$/g, "\\$&");
 
 /** True when `name.replace(…)` at `at` is the whole value of a statement. */
 function ownReplace(code: string, name: string, at: number): boolean {

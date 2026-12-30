@@ -208,6 +208,20 @@ describe("a path outside the worktree in an inline script", () => {
     );
   });
 
+  it("is still only that when its own name takes the replaced text, whatever that text holds", () => {
+    const use = (...lines: string[]) => scriptTextUse(lines.join("\n"), "/srv/a");
+    for (const name of ["p", "$p", "p$1"]) {
+      const kept = `${name} = ${name}.replace('\\\\', '/')`;
+      expect(use(`${name} = '/srv/a'`, kept, `f.write(${name})`), name).toBe("text");
+      // Another name takes it, or the path goes on past the replacement.
+      const other = `q = ${name}.replace('\\\\', '/')`;
+      expect(use(`${name} = '/srv/a'`, other, "open(q, 'w')"), name).toBeUndefined();
+      expect(use(`${name} = '/srv/a'`, `x${kept}`, `f.write(${name})`), name).toBeUndefined();
+      expect(use(`${name} = '/srv/a'`, `\\${kept}`, `f.write(${name})`), name).toBeUndefined();
+      expect(use(`${name} = '/srv/a'`, kept, `open(${name}, 'w')`), name).toBeUndefined();
+    }
+  });
+
   it("is looked up once: the work grows with the script's length", () => {
     const shapes: ((n: number) => string[])[] = [
       // One path many times, many paths, one name many times, many names, text in one long text.
