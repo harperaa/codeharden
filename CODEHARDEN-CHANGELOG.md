@@ -1,5 +1,51 @@
 # CodeHarden releases
 
+## 2026.1230.1149 — 2026-12-30 11:49
+
+### upstream (leonvanzyl/codeden)
+- chore(release): 0.15.0
+- feat: choose who does what, and one agent is enough (#792)
+- chore(release): 0.14.1
+- feat(den): a guide that shows what it means, and stars that travel in Exposure (#791)
+- chore(release): 0.14.0
+- feat: the Den, a guided factory setup and a tutorial (#789)
+- feat: a clearer, calmer CodeDen, with a better agent browser and factory floor (#788)
+- chore(release): 0.13.4
+- fix(server): stop failed sessions when they are archived, so agents and tokens don't leak (#761)
+- fix(providers): resolve ACP call paths with the policy's platform, so the Unrestricted tests pass on Windows (#762)
+- feat: add an Unrestricted permission level that never asks (#696) — not taken in CodeHarden (docs/harden/UPSTREAM-DEVIATIONS.md)
+- feat: configurable attachment limits and streaming file uploads (#729)
+- feat(cli): require Node.js 24.5.0 for hybrid post-quantum TLS key exchange (#758)
+- chore(release): 0.13.3
+- fix: release worktrees with generated ignored files or missing folders (#757)
+- fix(web): fit the Add project dialog and folder browser on a phone (#739)
+- fix(providers): keep read-only role sessions in Cursor's agent mode (#753)
+- fix(server): store runner events that arrive together in one transaction (#668)
+- feat(web): offer Photos and Files when attaching on a touch screen (#740)
+- feat(projects): create folders from the project picker (#728)
+
+### codeharden
+- feat(server,web): ask before agents change the project vision (#257)
+- test(server): wait for the storage report instead of a fixed number of turns (#260)
+- fix(deps): update parse5 to 8.1.1 and postcss-selector-parser to 7.1.8 (#250)
+- feat(server,web): say when a new factory has no CI, and offer the two ways out (#259)
+- feat(web): leave the reviewer on Automatic in first-run setup (#258)
+- fix(runner): match covered-click failure text in linear time (#256)
+- feat(runner,providers): each session's own temp folder; /tmp writes and Docker socket mounts ask (#235) (#238)
+- fix(contracts,runner,providers): read long lines in one pass (#253)
+- fix(server,runner): make path patterns linear and escape exported link text (#251)
+- feat(providers): one-pass patterns for process and model names (prep for #247) (#252)
+- fix(providers): read more current-folder path forms where they lead (#237)
+- docs: describe the fork's ignored-files rule in DESIGN.md section 9 (#245)
+- fix(server): compare the home as the file system does when creating a folder (#246)
+- fix(providers): ask at every level around the homes, CLI logins and run-time paths (#244)
+- feat(server): guard the factory tutorial and keep the cross-provider automatic reviewer (prep for #247) (#249)
+- test(scripts): prepare the drift guard for upstream 0.15's moved and new places (#248)
+- fix(providers): ask at every level before gh deletes a repository, release or anything via the API (#239)
+- docs: recapture screenshots for today's UI and add the verification and storage images (#233)
+- docs(harden): track upstream #696 as an upstream change not taken (#243)
+- fix(providers): own worktree is not CodeDen's home; refuse the home at every level (#235) (#236)
+
 ## 2026.1218.0858 — 2026-12-18 08:58
 
 ### codeharden
