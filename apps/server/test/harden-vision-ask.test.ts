@@ -168,7 +168,8 @@ describe("an agent's change to the vision", () => {
   it("says when line endings or the final newline change, which the lines don't show", async () => {
     const crlf = (text: string) => text.replaceAll("\n", "\r\n");
     const lf = before;
-    const mixed = lf.replace("\n", "\r\n");
+    const second = lf.indexOf("\n") + 1;
+    const mixed = crlf(lf.slice(0, second)) + lf.slice(second);
     const added = "A newline is added at the end of the file.";
     const cases: [string, string, string[]][] = [
       [lf, crlf(lf), ["No line of its text changes.", "change from LF to CRLF."]],
