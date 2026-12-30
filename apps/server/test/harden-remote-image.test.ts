@@ -16,15 +16,20 @@ let port: number;
 
 beforeAll(async () => {
   images = createServer((req, res) => {
-    const routes: Record<string, () => void> = {
-      "/a.png": () => res.writeHead(200, { "content-type": "image/png" }).end(PNG),
-      "/page": () => res.writeHead(200, { "content-type": "text/html" }).end("<script>1</script>"),
-      "/big": () => res.writeHead(200, { "content-type": "image/png" }).end(Buffer.alloc(64)),
-      "/hop": () => res.writeHead(302, { location: "/a.png" }).end(),
-      "/to-local": () => res.writeHead(302, { location: `http://[::1]:${port}/a.png` }).end(),
-      "/missing": () => res.writeHead(404).end(),
-    };
-    (routes[req.url ?? ""] ?? routes["/missing"])?.();
+    switch (req.url) {
+      case "/a.png":
+        return res.writeHead(200, { "content-type": "image/png" }).end(PNG);
+      case "/page":
+        return res.writeHead(200, { "content-type": "text/html" }).end("<script>1</script>");
+      case "/big":
+        return res.writeHead(200, { "content-type": "image/png" }).end(Buffer.alloc(64));
+      case "/hop":
+        return res.writeHead(302, { location: "/a.png" }).end();
+      case "/to-local":
+        return res.writeHead(302, { location: `http://[::1]:${port}/a.png` }).end();
+      default:
+        return res.writeHead(404).end();
+    }
   });
   await new Promise<void>((resolve) => images.listen(0, "127.0.0.1", resolve));
   port = (images.address() as AddressInfo).port;
