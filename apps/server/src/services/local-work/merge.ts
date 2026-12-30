@@ -64,7 +64,8 @@ export class LocalMerges {
         "New commits were submitted since. Look again.",
       );
     }
-    const { pr, base, tree } = await this.changes.look(project, found, { check: true });
+    const now = await this.changes.look(project, found, { check: true });
+    const { pr, base, tree } = now;
     if (!tree) {
       throw new ServiceError(
         409,
@@ -72,6 +73,8 @@ export class LocalMerges {
         `This pull request conflicts with ${pr.baseBranch}: its agent has to bring it up to date first`,
       );
     }
+    if (req.by === "factory" && now.problem)
+      throw new ServiceError(502, "local_checks_failed", now.problem);
     // The branch moved since its checks passed: they run again on top of it, then it merges.
     if (req.by === "factory" && !["success", "none"].includes(pr.checks.state)) throw mainMoved();
     const title = (req.title ?? pr.title).replace(NUMBER_AT_END, "");

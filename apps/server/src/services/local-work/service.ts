@@ -128,8 +128,7 @@ export class LocalWork {
 
   /** How the last run of a change's checks went, with the end of their output. */
   async checkResults(project: Project, number: number): Promise<LocalCheckResult[]> {
-    const { tree } = await this.changes.look(project, this.changes.get(project.id, number));
-    return (tree && this.checks.results(project, tree)) || [];
+    return (await this.changes.look(project, this.changes.get(project.id, number))).results;
   }
 
   /** `attach_evidence`: files become CodeDen's own artifacts, shown in a comment. */

@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, ExternalLink, GitMerge, MessageSquare, Undo2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { useLocalWorkHere } from "@/components/harden/another-device";
 import { Markdown } from "@/components/thread/markdown";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -226,6 +227,7 @@ export function PrDetailsView({
 }) {
   const files = useOpenFiles();
   const { data: pr, error, isLoading } = usePrDetails(prId);
+  const elsewhere = useLocalWorkHere(pr);
   if (isLoading)
     return (
       <div className="space-y-2">
@@ -251,7 +253,10 @@ export function PrDetailsView({
           </code>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!isFramed && (
+          {!isFramed && elsewhere && (
+            <span className="text-2xs text-muted-foreground">{elsewhere}</span>
+          )}
+          {!isFramed && !elsewhere && (
             <>
               <MergeButton pr={pr} />
               <CloseButton pr={pr} />
