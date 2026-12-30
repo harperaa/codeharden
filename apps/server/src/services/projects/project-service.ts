@@ -41,6 +41,8 @@ export interface ProjectServiceDeps {
   exec: Exec;
   /** Where clones go when the user doesn't pick a folder (`~/codeharden-projects`). */
   projectsDir: string;
+  /** Whether the project keeps work items or changes on this computer (§9, Local projects). */
+  hasLocalWork?: (projectId: string) => boolean;
 }
 
 const CLONE_TIMEOUT_MS = 10 * 60_000;
@@ -319,6 +321,7 @@ export class ProjectService {
       now,
       gitDirPresent: existsSync(join(project.path, ".git")),
       ownCheckout: !detected.gitRoot || sameRealPath(detected.gitRoot, project.path),
+      hasLocalWork: this.deps.hasLocalWork?.(project.id) ?? false,
     });
   }
 

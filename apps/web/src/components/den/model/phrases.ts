@@ -59,6 +59,36 @@ const SHORT: Record<string, "now" | "drain"> = {
 
 export const asksToStop = (text: string) => STOP.has(bare(text));
 
+/** Every factory, also while the Den shows one of them. */
+const ALL = new Set([
+  "stop everything",
+  "stop everything now",
+  "stop it all",
+  "stop the factories",
+  "stop all factories",
+]);
+export const asksToStopAll = (text: string) => ALL.has(bare(text));
+
+/**
+ * The factory a sentence such as "switch to Storefront" asks to see: null for all of them, undefined
+ * when it asks nothing like that.
+ */
+export function asksToSee(
+  text: string,
+  factories: readonly { id: string; name: string }[],
+): string | null | undefined {
+  const name = /^(?:(?:switch|change|go) to|show(?: me)?) (.+)$/.exec(bare(text))?.[1];
+  if (!name) return undefined;
+  if (/^(?:everything|all(?: (?:the |my )?(?:factories|projects))?)$/.test(name)) return null;
+  return factories.find((f) => bare(f.name) === name)?.id;
+}
+
+/** "New project", or "I want to start a new project", and nothing about what it is yet. */
+export const asksForNewProject = (text: string) =>
+  /^(?:(?:(?:i want to|i'd like to|i would like to|let's|can we|can you) )?(?:start|create|make|begin|set up|add) )?(?:a |an |another )?(?:brand )?new (?:project|app)$/.test(
+    bare(text),
+  );
+
 /** Counts only while the factory is stopped or stopping; the caller checks that. */
 export const asksToResume = (text: string) => RESUME.has(bare(text));
 

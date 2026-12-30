@@ -21,9 +21,11 @@ import { errorMessage } from "../../services/errors";
  * apart from `lessons`, whose `project_id` stays required) and `shared_check.delivered` rows. An
  * older file keeps every row; its projections are filled again by replaying them
  * (`openRecordFile`). 8 (phase 4b): `audit.recorded` rows, the audit results a later run may
- * reuse, read from `records` with no table of their own.
+ * reuse, read from `records` with no table of their own. 10: `size.allowed` rows, read from
+ * `records` too (9 belongs to another change: two changes sharing a number would merge silently
+ * and leave a file one of them can't read).
  */
-export const VERIFICATION_SCHEMA_VERSION = 8;
+export const VERIFICATION_SCHEMA_VERSION = 10;
 
 /** Run every time the file is opened; a later version adds to it, never rewrites rows. */
 export const VERIFICATION_SCHEMA = [
@@ -471,6 +473,7 @@ export function recordKeys(record: VerificationRecord): {
     case "escape.recorded":
     case "escape.changed":
     case "process.recorded":
+    case "size.allowed":
       return { prNumber: record.payload.prNumber, runId: null };
     case "proposal.recorded":
     case "proposal.changed":

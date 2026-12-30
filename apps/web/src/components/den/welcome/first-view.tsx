@@ -48,7 +48,7 @@ export function FirstView({ onChoose }: { onChoose: (home: HomeView) => void }) 
         </View>
         <View
           name="The Den"
-          line="For when you'd rather hand it over: you talk to one orchestrator, and factories do the work."
+          line="For when you'd rather hand it over: you talk to your project's manager, and its factory does the work."
           action="Start in the Den"
           disabled={chosen !== null}
           onChoose={choose("den")}

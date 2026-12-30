@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineTool } from "../../define";
-import { inGithubProject } from "./available";
+import { inTrackedProject } from "./available";
 
 /** `attach_evidence` (§8.3, §9): screenshots, files and test output on the PR or issue. */
 export const attachEvidenceTool = defineTool({
@@ -9,7 +9,7 @@ export const attachEvidenceTool = defineTool({
     "Attach evidence to your pull request or an issue: screenshots and files are committed to the repository's `codeden/evidence` branch and embedded in one comment (images render inline), with an optional Markdown summary and raw test output in a collapsed block. This is how images reach GitHub: its API (and so `gh`) can't upload them. Files are paths in your worktree or the temp folder, the `File:` path browser_screenshot prints, or artifact ids; secrets files (`.env`, keys, credentials) are refused. Defaults to your session's PR, then its issue; pass `target` for any other issue or PR. The result lists each file's URL, which you can reuse in an issue or PR description.",
   roles: ["agent"],
   scope: "session",
-  isAvailable: inGithubProject,
+  isAvailable: inTrackedProject,
   alwaysLoad: true,
   input: z
     .object({

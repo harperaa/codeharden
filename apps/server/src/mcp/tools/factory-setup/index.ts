@@ -5,6 +5,7 @@ import {
 } from "@codeden/contracts";
 import { z } from "zod";
 import { HARDEN_VISION_ASKS } from "../../../harden/vision-ask";
+import { isSettingUp } from "../../../services/den/setting-up";
 import { visionVersion } from "../../../services/factory/setup-guide";
 import { FACTORY_GUIDE_TOPICS, factoryGuide } from "../../../services/orchestration/factory-guide";
 import { type AnyServerTool, defineTool } from "../../define";
@@ -56,12 +57,17 @@ const NEXT: Record<FactorySetupStep, string> = {
   mode: "Agree on a daily budget, then set_autonomy_mode, which asks the user for the final yes.",
 };
 
+/** Said until a project without GitHub is a factory: the recommendation, and that it is only one. */
+const CHOICE =
+  "This project isn't on GitHub, which is recommended but not needed. If you haven't asked yet, recommend it once (factory_guide `github`): for GitHub, sign them in and create_github_repository; otherwise go on without it.";
+
 /** What to do now. A repository that is there but empty is finished, and not by everyone. */
-function whatNext({ next, github }: FactorySetupState, role: string): string {
+function whatNext({ next, github, tracker }: FactorySetupState, canPush: boolean): string {
   if (!next) return "Everything is in place.";
+  if (next === "mode" && tracker === "local") return `${CHOICE} ${NEXT.mode}`;
   if (next !== "repository" || !github.repository) return NEXT[next];
   const unfinished = `The project's \`origin\` is ${github.repository}, but GitHub has none of its commits yet.`;
-  return role === "pm"
+  return !canPush
     ? `${unfinished} You have no tool to finish that. Tell the user who can: they push it themselves, in a terminal in the project (\`git push -u origin\` and the branch's name), or they ask the orchestrator, who has create_github_repository.`
     : `${unfinished} Finish it with create_github_repository, without another name: it asks the user, then pushes. Say that it only pushes, and creates nothing.`;
 }
@@ -70,16 +76,18 @@ function whatNext({ next, github }: FactorySetupState, role: string): string {
 export const factorySetupStatus = defineTool({
   name: "factory_setup_status",
   description:
-    "Where a project stands on its way to being a factory, read fresh: git and its commits, the GitHub connection and as whom, the repository, the vision, the mode, the budget, how its app is started, and what is missing next with what to do about it. Call it first, and again after each step.",
+    "Where a project stands on its way to being a factory, read fresh: git and its commits, the GitHub connection and as whom, the repository, where its work is kept (`tracker`), what checks its changes, the vision, the mode, the budget, how its app is started, and what is missing next with what to do about it. Call it first, and again after each step.",
   roles: ["orchestrator", "pm"],
   scope: "global",
   alwaysLoad: true,
   input: z.object({ projectId }),
   handler: async (input, ctx) =>
     asTool(async () => {
-      const state = await ctx.services.factorySetup.state(projectOf(ctx, input.projectId));
+      const id = projectOf(ctx, input.projectId);
+      const state = await ctx.services.factorySetup.state(id);
+      const canPush = ctx.role !== "pm" || isSettingUp(ctx.services, id);
       const ci = await ctx.services.factorySetup.ci.notice(state.projectId);
-      return { ...state, whatNext: whatNext(state, ctx.role), ...ci };
+      return { ...state, whatNext: whatNext(state, canPush), ...ci };
     }),
 });
 

@@ -182,6 +182,12 @@ export function useTranscript(
   opts: { turns?: number; item?: string } = {},
 ): {
   transcript: TranscriptState | undefined;
+  /**
+   * Whether the transcript is as the server has it. False while it is only what was loaded on an
+   * earlier look, or before the connection was lost; the update that makes it true brings what was
+   * said since, all at once.
+   */
+  isCurrent: boolean;
   isLoading: boolean;
   error: Error | null;
 } {
@@ -205,16 +211,22 @@ export function useTranscript(
   const seq = query.data?.seq;
   useEffect(() => {
     if (!sessionId || seq === undefined) return;
-    return client.watchSession(sessionId, seq, (msg) => {
+    const watched = useTranscriptsStore.getState().watch(sessionId);
+    const off = client.watchSession(sessionId, seq, (msg) => {
       if (msg.type === "transcript") useTranscriptsStore.getState().applyTranscript(msg);
       else {
         resynced.current = true;
         void queryClient.invalidateQueries({ queryKey: ["session", sessionId] });
       }
     });
+    return () => {
+      off();
+      watched();
+    };
   }, [client, queryClient, sessionId, seq]);
   const transcript = useTranscriptsStore((s) => (sessionId ? s.byId[sessionId] : undefined));
-  return { transcript, isLoading: query.isLoading, error: query.error };
+  const isCurrent = useTranscriptsStore((s) => Boolean(sessionId && s.current[sessionId]));
+  return { transcript, isCurrent, isLoading: query.isLoading, error: query.error };
 }
 
 /** The root turns before a loaded transcript's earliest one, and loading them a page at a time. */

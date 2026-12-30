@@ -102,7 +102,7 @@
     opacity: 0;
     transition: opacity 0.16s;
   }
-  /* The orchestrator has begun: room for its first line. */
+  /* A reply has begun: room for its first line. */
   .message.den {
     min-height: calc(1.44em + 16px);
   }
@@ -128,13 +128,13 @@
     height: 1px;
     background: currentColor;
   }
-  .message div + div {
+  .message > div + div {
     margin-top: 0.4em;
   }
   .message strong {
     font-weight: 550;
   }
-  .message code,
+  .message code:not(.den-document *),
   .message .code {
     font-family: "Geist Mono Variable", ui-monospace, monospace;
     font-size: 0.84em;
@@ -160,6 +160,16 @@
   }
   .message .new {
     animation: den-strings-appear 0.42s both;
+  }
+
+  .den-doing {
+    --doing-ink: var(--ink);
+    --doing-soft: var(--ink-soft);
+    --doing-lamp: var(--amber);
+    font-size: 0.66em;
+  }
+  .den-doing[data-on] {
+    margin-top: 14px;
   }
 
   /* What a string says about its work, along it or beside it. */

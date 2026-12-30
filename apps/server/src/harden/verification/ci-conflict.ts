@@ -13,7 +13,7 @@ import type { VerificationPorts } from "./ports";
  * gone since never holds the run.
  */
 
-const CONFLICTS = "Merge conflicts with ";
+const CONFLICTS = "Conflicts with ";
 
 /** Whether this `ci` failure is the conflict's (`causeOf`). */
 export function isConflictCheck(check: Pick<MergeCheck, "detail">): boolean {
@@ -54,6 +54,6 @@ export async function ciConflict(
   const why = missing && ci.person ? ` ${ci.person.detail}.` : "";
   return {
     state: "fail",
-    detail: `${CONFLICTS}${base}: GitHub starts no CI until they are resolved.${why} Merge \`origin/${a.baseBranch}\` into the branch, resolve the conflicts and push.`,
+    detail: `${CONFLICTS}${base}, so CI can't run.${why} Merge \`origin/${a.baseBranch}\` into the branch, resolve the conflicts and push.`,
   };
 }

@@ -7,6 +7,7 @@ import { githubCloneUrl } from "../../services/git-broker";
 import type { RunnerPort } from "../../services/runner-port";
 import { sessionWorkdir } from "../../services/sessions/workdir";
 import { syncRuleStatus } from "../dashboard/services-deps";
+import { hasGithubRepository } from "../github-project";
 import { resolveReviewBase } from "../review-base";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
@@ -168,6 +169,7 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       if (open?.status === "open") ctx.inbox.close(open, "resolved", { note });
     },
     inboxOpen: (id) => ctx.inbox.find(id)?.status === "open",
+    inboxRaised: (id) => !!ctx.inbox.find(id),
     tellPm: async (projectId, text, sessionId) => {
       const pm = pmRecipient(
         sessionId ? s.sessionRepo.find(sessionId)?.session : undefined,
@@ -178,7 +180,7 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       return true;
     },
     github: {
-      isGithubProject: (projectId) => ctx.github.isGithubProject(projectId),
+      isGithubProject: (projectId) => hasGithubRepository(s.github, projectId),
       repo: (projectId) => {
         const r = repo(projectId);
         return { fullName: `${r.owner}/${r.repo}`, defaultBranch: r.defaultBranch };

@@ -2,7 +2,7 @@ import { type GithubPr, githubPrId, type OwnerGrantCover, redactSecrets } from "
 import { z } from "zod";
 import { defineTool, type ServerToolContext, ToolError } from "../../mcp/define";
 import { asTool } from "../../mcp/tools/factory/shared";
-import { githubProject } from "../../mcp/tools/shared/helpers";
+import { projectFor } from "../../mcp/tools/shared/helpers";
 import type { AppServices } from "../../services/container";
 import { trustedLogins } from "../../services/factory/trust";
 import { type PrFacts, prFacts, prState } from "../dashboard/facts";
@@ -119,7 +119,12 @@ async function merge(
   const { ownerGrants } = services.orchestration;
   const { number, head } = input;
   const manager = ownerGrants.manager(ctx);
-  const project = githubProject(services, managedProject(services, manager, input.projectId));
+  const project = projectFor(services, managedProject(services, manager, input.projectId));
+  if (project.kind !== "github") {
+    throw new ToolError(
+      `${project.name} isn't on GitHub, so its pull requests have no CI to go by: the owner decides on them, on the project's Work tab.`,
+    );
+  }
   const need = (covers: OwnerGrantCover[]) => ({ projectId: project.id, covers });
   // Nothing is read from GitHub for a manager who may not merge at all.
   ownerGrants.authorize(ctx, need(["merge"]), input);

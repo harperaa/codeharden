@@ -245,6 +245,27 @@
     touch-action: pan-y;
   }
 
+  .den-doing {
+    --doing-ink: var(--sentence-ink);
+    --doing-soft: var(--sentence-soft);
+    position: absolute;
+    right: 160px;
+    bottom: 25px;
+    left: calc(var(--sentence-margin) + 40px);
+    font-size: 16px;
+  }
+  /* The stop has its name beside it now. */
+  &[data-awake="true"] .sentence-stop[data-at="foot"] ~ .den-doing {
+    left: calc(var(--sentence-margin) + 92px);
+  }
+  /* The one full stop is a square, and so are these. */
+  .den-doing-lamps {
+    --lamp: square;
+  }
+  .den-doing:has(+ .sentence-notice:not(:empty)) {
+    opacity: 0;
+  }
+
   .sentence-notice {
     position: absolute;
     right: 160px;
@@ -298,6 +319,12 @@
   }
 
   @media (max-width: 620px) {
+    .den-doing,
+    &[data-awake="true"] .sentence-stop[data-at="foot"] ~ .den-doing {
+      right: var(--sentence-margin);
+      bottom: 64px;
+      left: var(--sentence-margin);
+    }
     .sentence-notice {
       right: var(--sentence-margin);
       bottom: 72px;

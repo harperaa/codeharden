@@ -129,3 +129,39 @@ export function dismissUpdate(version: string): void {
     // private mode: the notice may show again next time
   }
 }
+
+/** The server can install updates itself: an npm install or the desktop app (not a checkout). */
+export function canUpdate(data: UpdateStatus): boolean {
+  return data.source !== "source";
+}
+
+export interface BannerView {
+  kind: "updated" | "handover" | "timeout" | "installing" | "failed" | "installed" | "available";
+  version: string;
+  key: string;
+}
+
+/** Which banner (if any) the status calls for; `key` identifies it for "dismiss". */
+export function bannerView(
+  data: UpdateStatus,
+  phase: HandoverPhase,
+  handoverTarget: string | null,
+): BannerView | null {
+  const version = data.target ?? data.latest ?? data.current;
+  const make = (kind: BannerView["kind"], v = version) => ({
+    kind,
+    version: v,
+    key: `${kind}:${v}`,
+  });
+  if (phase === "timeout" && handoverTarget) return make("timeout", handoverTarget);
+  if (phase === "waiting" && handoverTarget) return make("handover", handoverTarget);
+  if (data.state === "restarting") return make("handover");
+  if (data.state === "installing") return make("installing");
+  if (data.state === "failed") return make("failed");
+  if (data.state === "installed") return make("installed");
+  if (updatedTo && updatedTo === data.current) return make("updated", updatedTo);
+  if (data.updateAvailable && data.latest && !updateDismissed(data.latest)) {
+    return make("available", data.latest);
+  }
+  return null;
+}

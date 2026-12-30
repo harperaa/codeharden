@@ -3,12 +3,15 @@ import type { DenMessage, DenNeed } from "./engine";
 /**
  * What typed words mean, by one rule for every engine. Whom they are for is said by whoever sends
  * them (`Addressee`) and never guessed. "Stop" comes first, whoever it is said to. Then, for a
- * question, its options' own words; then starting again. What is left is here: a question back is
- * for the orchestrator and settles nothing, and anything else is the answer the person sees they
- * are giving.
+ * question, its options' own words; then starting again. What is left is here. A question back
+ * settles nothing and goes to whoever one talks to; unless it is they who ask, and wait for exactly
+ * this answer, or it says what should change ("Can you also add a test?"). Anything else is the
+ * answer the person sees they are giving.
  */
 export function isAnswer(need: DenNeed, text: string): boolean {
-  return need.freeText && !/\?["')\s]*$/.test(text);
+  if (!need.freeText) return false;
+  const isTheirs = need.asker === null || need.kind === "approve_spec";
+  return isTheirs || !/\?["')\s]*$/.test(text);
 }
 
 /**

@@ -1,7 +1,7 @@
 import type { DenState, DenWork } from "../../../model/engine";
 import { doingList, mineClause, titleList } from "./lists";
 import { cardinal, plural } from "./numbers";
-import type { Group, Survey } from "./survey";
+import { type Group, isAboutYours, type Survey } from "./survey";
 import { Clause, join } from "./tokens";
 import { ids, type SentenceView } from "./view";
 
@@ -45,7 +45,7 @@ const doingGroup = (count: Counter, group: Group) =>
 /** The dark factory: its subject is the factory itself, and nobody else is mentioned. */
 export function darkStatement(state: DenState, now: Survey, view: SentenceView): Clause {
   if (view.found) return foundStatement(view.found);
-  if (now.mine) return mineClause(now.mine, view);
+  if (now.mine && isAboutYours(now)) return mineClause(now.mine, view);
   const count = new Counter();
   const doing =
     now.groups.length > 2

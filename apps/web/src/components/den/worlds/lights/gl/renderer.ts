@@ -15,14 +15,15 @@ import {
 } from "three";
 import type { View } from "../scene/layout";
 import type { Vec3 } from "../scene/math";
-import { HALL } from "../scene/plan";
+import { HALL, MAX_PIECES } from "../scene/plan";
+import { DrawCost } from "./draw-cost";
 import { Glows } from "./glows";
 import { GrainStream } from "./grain-stream";
 import { LampPool } from "./lamp-pool";
 import { noiseTexture } from "./noise";
 import { Passes } from "./passes";
 import { always, fullscreenTriangle, mirrored, program, type Uniforms, upright } from "./program";
-import { firstQuality, QUALITIES } from "./quality";
+import { firstQuality, QUALITIES, type Quality } from "./quality";
 import { GROWTH_FRAGMENT, GROWTH_VERTEX } from "./shaders/growth";
 import {
   PIECE_FRAGMENT,
@@ -34,6 +35,7 @@ import {
 } from "./shaders/surface";
 import { Sparks } from "./sparks";
 import { Targets } from "./targets";
+import { WorkLights } from "./work-lights";
 
 type SolidKind = "solid" | "piece" | "growth" | "sign";
 /** The same material for the hall and for its reflection. */
@@ -60,6 +62,7 @@ const FAR = 420;
 export class Renderer {
   readonly lamps: LampPool;
   readonly glows: Glows;
+  readonly workLights: WorkLights;
   readonly sparks: Sparks;
   readonly stream: GrainStream;
   /** Drawn as light over the hall, over its reflection, and over the finished picture. */
@@ -92,9 +95,11 @@ export class Renderer {
     uHazeSteps: { value: 9 },
   };
   quality: number;
+  cost: DrawCost;
   frames = 0;
   width = 1;
   height = 1;
+  private pixelRatio = 1;
   private readonly gl: WebGLRenderer;
   private readonly uniforms: Uniforms;
   private readonly materials: Record<SolidKind, Pair>;
@@ -121,6 +126,7 @@ export class Renderer {
     this.gl.debug.checkShaderErrors = import.meta.env.DEV;
     this.gl.setPixelRatio(1);
     this.quality = firstQuality(this.gl.getContext());
+    this.cost = new DrawCost(this.gl.getContext() as WebGL2RenderingContext);
     this.lamps = new LampPool(this.gl, this.shared);
     const noise = noiseTexture(this.gl.capabilities.getMaxAnisotropy());
     this.owned.push(noise, this.triangle);
@@ -138,6 +144,7 @@ export class Renderer {
     for (const both of Object.values(this.materials)) this.owned.push(...both);
     this.passes = new Passes(this.triangle, this.uniforms);
     this.glows = new Glows(this.uniforms);
+    this.workLights = new WorkLights(this.uniforms, MAX_PIECES);
     this.sparks = new Sparks({ ...this.uniforms, uDepth: { value: null } });
     this.stream = new GrainStream(this.uniforms, this.shared.uDay);
     const { letters, ink, grains, grainInk, reflection } = this.stream.meshes;
@@ -156,7 +163,8 @@ export class Renderer {
     const everything = new Scene();
     const add = (made: Material) => everything.add(new Mesh(this.triangle, made));
     for (const both of Object.values(this.materials)) both.forEach(add);
-    for (const part of [this.passes, this.lamps, this.glows]) part.programs.forEach(add);
+    for (const part of [this.passes, this.lamps, this.glows, this.workLights])
+      part.programs.forEach(add);
     for (const scene of [this.inLight, this.inReflection, this.overPicture])
       scene.traverse((child) => {
         if (child instanceof Mesh) add(child.material as Material);
@@ -202,13 +210,13 @@ export class Renderer {
   }
 
   resize(width: number, height: number, pixelRatio: number): void {
-    const { pixels, hazeSteps, shadowTaps } = QUALITIES[this.quality] ?? QUALITIES[0];
+    const { hazeSteps, shadowTaps } = this.qualityOf(this.quality);
     this.width = width;
     this.height = height;
     this.shared.uHazeSteps.value = hazeSteps;
     this.shared.uShadowTaps.value = shadowTaps;
-    // The hall is drawn a little finer than the screen when it can be; the words always are.
-    const scale = Math.min(Math.max(pixelRatio, 1.25), Math.sqrt(pixels / (width * height)));
+    this.pixelRatio = pixelRatio;
+    const scale = Math.sqrt(this.pixelsAt(this.quality) / (width * height));
     const even = (n: number) => Math.max(2, Math.round((n * scale) / 2) * 2);
     this.targets?.dispose();
     this.targets = new Targets(even(width), even(height));
@@ -216,6 +224,21 @@ export class Renderer {
     this.shared.uSize.value.set(this.targets.width, this.targets.height);
     this.solidsMoved = true;
     this.project();
+  }
+
+  /** The card is back after it lost everything it had, also what it was still to measure. */
+  restored(): void {
+    this.cost = new DrawCost(this.gl.getContext() as WebGL2RenderingContext);
+  }
+
+  private qualityOf(quality: number): Quality {
+    return QUALITIES[quality] ?? QUALITIES[0];
+  }
+
+  /** The hall is drawn a little finer than the screen when it can be; the words always are. */
+  pixelsAt(quality: number): number {
+    const most = this.width * this.height * Math.max(this.pixelRatio, 1.25) ** 2;
+    return Math.min(most, this.qualityOf(quality).pixels);
   }
 
   /** The camera looks straight down the hall; the vanishing point is moved instead, so uprights stay upright. */
@@ -270,6 +293,7 @@ export class Renderer {
     const { gl, passes, targets, camera } = this;
     if (!targets) return;
     this.frames++;
+    this.cost.begin();
     this.lamps.prepare();
     if (this.solidsMoved) this.drawSolids(targets);
 
@@ -281,7 +305,8 @@ export class Renderer {
       uOpen: targets.open.texture,
     });
     passes.reflection.draw(gl, passes.camera, targets.reflection, from(targets.solidBelow));
-    this.glows.draw(gl, camera, "reflection", sizeOf(targets.solidBelow));
+    for (const lights of [this.glows, this.workLights])
+      lights.draw(gl, camera, "reflection", sizeOf(targets.solidBelow));
     this.drawOver(this.inReflection);
     passes.light.draw(gl, passes.camera, targets.lit, {
       ...from(targets.solid),
@@ -293,13 +318,15 @@ export class Renderer {
     const { joined } = targets;
     const parts = { uLit: targets.lit.texture, uHaze: targets.haze.texture, uDepth: depth };
     passes.join.draw(gl, passes.camera, joined, parts, targets.haze);
-    this.glows.draw(gl, camera, "hall", sizeOf(targets.solid));
+    for (const lights of [this.glows, this.workLights])
+      lights.draw(gl, camera, "hall", sizeOf(targets.solid));
     this.sparks.setDepth(depth);
     this.drawOver(this.inLight);
 
     const uBloom = this.bloom(targets);
     passes.film.draw(gl, passes.camera, null, { uPicture: joined.texture, uBloom });
     this.drawOver(this.overPicture);
+    this.cost.end();
   }
 
   private drawSolids(targets: Targets): void {
@@ -364,6 +391,7 @@ export class Renderer {
     this.targets?.dispose();
     this.passes.dispose();
     this.glows.dispose();
+    this.workLights.dispose();
     this.sparks.dispose();
     this.stream.dispose();
     this.lamps.dispose();

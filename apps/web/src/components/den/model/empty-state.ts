@@ -21,7 +21,9 @@ export function emptyState(): DenState {
     },
     stopped: false,
     draining: false,
+    partner: "the orchestrator",
     speaking: false,
+    doing: null,
     earlier: false,
     offline: false,
   };

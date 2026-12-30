@@ -5,6 +5,7 @@ import type {
   PipelineStep,
   WorkType,
 } from "@codeden/contracts";
+import type { DenDocument } from "./documents";
 
 /**
  * What a world of the Den draws from (§13). There are two engines behind this one interface: the
@@ -70,7 +71,7 @@ export interface DenOption {
   primary?: boolean;
   /** Said after the label where there is room (an option's own explanation). */
   hint?: string;
-  /** It opens a page (the pull request, the spec) instead of settling the need here. */
+  /** It opens the Den's window (the pull request, the whole plan) instead of settling the need. */
   opens?: boolean;
 }
 
@@ -80,6 +81,11 @@ export interface DenNeed {
   kind: FactoryNeedKind | "question" | "approval" | "stop";
   workId: string | null;
   /**
+   * Whose it is, for a question the conversation's own agent doesn't ask: "Save a cart (#164)", or
+   * "The project manager of Loam". Always shown with an approval.
+   */
+  asker?: string | null;
+  /**
    * The question in plain words, then what helps to decide it. An approval's `detail` is what is
    * being approved, so show all of it, with its line breaks.
    */
@@ -88,6 +94,10 @@ export interface DenNeed {
   options: DenOption[];
   /** Whether typing an answer in your own words settles it too. */
   freeText: boolean;
+  /** What the message field says while it is asked; without it, that own words answer it too. */
+  hint?: string;
+  /** Whatever is typed is for it, also what was begun before it came up: nothing else is open. */
+  takesAll?: boolean;
 }
 
 /** A link in a message: the words from `start` to `end` of its text lead to `href`. */
@@ -106,6 +116,8 @@ export interface DenMessage {
   links?: readonly DenLink[];
   /** The same as it was written, for a world that shows lists, code and links as such. */
   markdown?: string;
+  /** The texts of their own in it, in order; `DOCUMENT` holds their places in `text`. */
+  documents?: readonly DenDocument[];
   streaming: boolean;
   at: number;
   /** What it asks, shown with its options until `answered` says how it was settled. */
@@ -113,6 +125,22 @@ export interface DenMessage {
   answered: string | null;
   /** Said by the tutorial's guide: CodeDen's own fixed words, never an agent's. */
   guide?: boolean;
+}
+
+/** What somebody does, as far as a small picture can show it. */
+export type DoingAct = ActivityKind | "write" | "ask" | "make" | "crew";
+
+/** What is being done while the person waits, shown for as long as it goes on. */
+export interface DenDoing {
+  /** Whoever the person talks to, in their turn; or, while they rest, the agents at work. */
+  who: "chat" | "agents";
+  act: DoingAct;
+  /** In a few plain words: "Reading README.md". */
+  label: string;
+  /** What more is known, where there is room: "Editing board.ts". */
+  detail: string | null;
+  /** On the engine's clock; null when nobody knows. */
+  since: number | null;
 }
 
 export interface DenToday {
@@ -138,8 +166,15 @@ export interface DenState {
   today: DenToday;
   stopped: boolean;
   draining: boolean;
-  /** The orchestrator is thinking or writing. */
+  /**
+   * Whom the person talks to, as words in a sentence: "the orchestrator", or "the project manager
+   * of Loam". It changes with what is shown, while a world stays mounted.
+   */
+  partner: string;
+  /** They are thinking or writing. */
   speaking: boolean;
+  /** What is being done right now; null once it is the person's turn. */
+  doing: DenDoing | null;
   /** Whether the conversation has more before its first message here (`loadEarlier`). */
   earlier: boolean;
   /** Whether what is shown may be out of date (no connection to the server). */
@@ -183,11 +218,17 @@ export type DenEventName = keyof DenEvents;
 
 /**
  * Whom typed words are for, which only whoever sends them can know: the question the person saw
- * when they wrote them (`DenNeed.id`, one about stopping included), or the orchestrator.
+ * when they wrote them (`DenNeed.id`, one about stopping included), or whoever they talk to, which
+ * is called `orchestrator` here also where that is a project manager (`DenState.partner`).
  */
 export type Addressee = { need: string } | "orchestrator";
 
 export interface DenEngine {
+  /**
+   * What a draft belongs to: another object once another conversation is shown, told of by a
+   * `reset`. Without it there is only one.
+   */
+  readonly room?: object;
   /** The live state; replaced fields, stable identity of `works` entries by id between events. */
   readonly state: DenState;
   on<K extends DenEventName>(name: K, listen: (event: DenEvents[K]) => void): () => void;
@@ -197,10 +238,10 @@ export interface DenEngine {
   now(): number;
   work(id: string): DenWork | undefined;
   /**
-   * What the person typed, and whom it is for. The engine never guesses that: words for the
-   * orchestrator settle no question, whatever they say, and words for a question that isn't open
+   * What the person typed, and whom it is for. The engine never guesses that: words for whoever
+   * they talk to settle no question, whatever they say, and words for a question that isn't open
    * any more settle nothing. Words for a question that don't answer it (a question back, or
-   * anything else where only an option counts) go on to the orchestrator. Stopping comes before all
+   * anything else where only an option counts) go on to them. Stopping comes before all
    * of this ("stop" always means the factory), whoever the words are for.
    *
    * Rejects with the reason when the words didn't get through, or the question is gone, and takes
@@ -208,6 +249,8 @@ export interface DenEngine {
    */
   send(text: string, to: Addressee): Promise<void>;
   choose(needId: string, optionId: string): Promise<void>;
+  /** Asks this question now, also one that was put off or waits behind another. */
+  recall(needId: string): void;
   /** Loads the page of messages before the first one, when a person scrolls back that far. */
   loadEarlier(): void;
   /** Asks here which way to stop: the first of the kill switch's two steps. */
@@ -255,11 +298,11 @@ export interface WorldHost {
   onTheme(listen: () => void): () => void;
   onMotion(listen: () => void): () => void;
   /**
-   * Opens a link of a message by the app's rules: a page of CodeDen in the full app, the
+   * Opens a link of a message by the app's rules: a page of CodeDen in the Den's window, the
    * factories' own repositories at once, and any other address after showing where it goes.
    */
   openLink(href: string): void;
-  /** Leaves for the full app, or opens the page behind an option (`DenOption.opens`). */
+  /** Leaves for the full app, because the person asked for that. Nothing else ever does. */
   openFullApp(): void;
   /**
    * The one settings cog. The world, sound, the factories' settings and the way to the full app

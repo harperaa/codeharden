@@ -22,6 +22,7 @@ import { hardenPreviewAssertOrchestration } from "../../harden/prod-preview/inst
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { isValidTimezone, machineTimezone } from "../automations/cron";
+import { isSettingUp } from "../den/setting-up";
 import { errorMessage } from "../errors";
 import type { TrustedAuthors } from "../github/review-trust";
 import type { InboxService } from "../inbox-service";
@@ -102,7 +103,7 @@ export interface OrchestrationDeps {
 }
 
 const WAKE_TEXT =
-  "Automatic wake-up for the updates above. Act on anything that needs it; otherwise reply in one short line.";
+  "Automatic wake-up for the updates above. Act on anything that needs it. If there is something the user has to know or decide, tell them in a line or two; otherwise reply with exactly: Nothing new.";
 
 /**
  * Orchestration (§8): the orchestrator and PM sessions, the status digest injected on every
@@ -289,6 +290,7 @@ export class OrchestrationService {
         this.projectStatus(session.projectId),
         Date.now(),
         this.timezone(),
+        isSettingUp(this.deps, session.projectId),
       );
     }
     return renderOverviewDigest(

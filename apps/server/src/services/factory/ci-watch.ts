@@ -57,7 +57,7 @@ export function inspectCi(
   if (pr.checks === "pending" && age >= limit)
     return {
       stuck: "CI has not finished within the waiting period.",
-      action: "Check for a stalled runner or pending approval on GitHub, then retry the item.",
+      action: "Check for a stalled runner or a pending approval, then retry the item.",
     };
   if (!expected) return {};
   // A PR that previously reported checks may use an external CI service

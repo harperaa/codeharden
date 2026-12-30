@@ -93,6 +93,8 @@ export interface LimitsProps {
   onTuningChange?: (t: TuningDraft) => void;
   /** Show the dark factory's scout limits. */
   dark?: boolean;
+  /** Its work is kept on this computer: nobody else files issues, and no CI runs elsewhere. */
+  local?: boolean;
   /** The project, so the agent pickers list its own models where a provider has them. */
   projectId?: string;
 }
@@ -150,6 +152,7 @@ export function LimitsEditor({
   onTuningChange,
   githubLogin,
   dark = false,
+  local = false,
   projectId,
 }: LimitsProps & {
   /** The account CodeDen uses on GitHub (always trusted), when known. */
@@ -175,24 +178,26 @@ export function LimitsEditor({
             onChange={(specApproval) => onTuningChange({ ...tuning, specApproval })}
           />
         )}
-        <FactoryRow
-          label="Trusted authors"
-          htmlFor={`${id}-authors`}
-          help={`Only their issues are picked up${githubLogin ? `, plus @${githubLogin}` : ""}. One GitHub login per line.`}
-          hint="The factory only takes on issues these people open, plus the account CodeDen uses on GitHub. On a public repository anyone can open an issue: everyone else's are ignored until you let one in."
-          stacked
-        >
-          <Textarea
-            id={`${id}-authors`}
-            value={authors}
-            placeholder={"octocat\nmy-teammate"}
-            onChange={(e) => {
-              setAuthors(e.target.value);
-              onChange({ ...limits, trustedAuthors: parseLogins(e.target.value) });
-            }}
-            className="min-h-14 font-mono text-[12.5px]"
-          />
-        </FactoryRow>
+        {!local && (
+          <FactoryRow
+            label="Trusted authors"
+            htmlFor={`${id}-authors`}
+            help={`Only their issues are picked up${githubLogin ? `, plus @${githubLogin}` : ""}. One GitHub login per line.`}
+            hint="The factory only takes on issues these people open, plus the account CodeDen uses on GitHub. On a public repository anyone can open an issue: everyone else's are ignored until you let one in."
+            stacked
+          >
+            <Textarea
+              id={`${id}-authors`}
+              value={authors}
+              placeholder={"octocat\nmy-teammate"}
+              onChange={(e) => {
+                setAuthors(e.target.value);
+                onChange({ ...limits, trustedAuthors: parseLogins(e.target.value) });
+              }}
+              className="min-h-14 font-mono text-[12.5px]"
+            />
+          </FactoryRow>
+        )}
       </FactoryGroup>
 
       <FactoryGroup title="Safety" description="Keep the factory in bounds.">
@@ -279,6 +284,7 @@ export function LimitsEditor({
             tuning={tuning}
             onTuningChange={onTuningChange}
             dark={dark}
+            local={local}
             projectId={projectId}
           />
         )}

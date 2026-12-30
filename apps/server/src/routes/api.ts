@@ -106,13 +106,17 @@ export function createApi(ctx: ApiContext) {
       .use(limitJsonBodies)
       .use(
         "*",
-        hardenThisComputer(() => s.settings.get(), {
-          settings: () => s.settings.get().autonomy.default,
-          project: (id) => s.projects.get(id).autonomy,
-          session: (id) => s.sessionRepo.get(id).autonomy,
-          conflict: (id) =>
-            StartSessionRequest.parse(s.orchestration.conflicts.get(id).start).autonomy,
-        }),
+        hardenThisComputer(
+          () => s.settings.get(),
+          {
+            settings: () => s.settings.get().autonomy.default,
+            project: (id) => s.projects.get(id).autonomy,
+            session: (id) => s.sessionRepo.get(id).autonomy,
+            conflict: (id) =>
+              StartSessionRequest.parse(s.orchestration.conflicts.get(id).start).autonomy,
+          },
+          () => s.projects.list(),
+        ),
       )
       .get("/health", (c) => {
         const body: HealthResponse = {

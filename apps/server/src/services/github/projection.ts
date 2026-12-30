@@ -7,7 +7,15 @@ import type {
   Project,
 } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
-import { factoryRequests, githubIssues, githubPrs, githubSyncState } from "../../db/schema";
+import {
+  factoryRequests,
+  githubIssues,
+  githubPrs,
+  githubSyncState,
+  localChanges,
+  localCheckRuns,
+  localComments,
+} from "../../db/schema";
 import type { Tx } from "../../events/projection-db";
 import { sameGithubRepo } from "../projects/reconcile";
 import { issueToRow, prToRow } from "./rows";
@@ -63,6 +71,10 @@ export function resetGithubProjection(tx: Tx, projectId: string): void {
   tx.delete(githubPrs).where(eq(githubPrs.projectId, projectId)).run();
   tx.delete(factoryRequests).where(eq(factoryRequests.projectId, projectId)).run();
   tx.delete(githubSyncState).where(eq(githubSyncState.projectId, projectId)).run();
+  // Local work moved to the repository before the project became its (`local-work/move.ts`).
+  tx.delete(localChanges).where(eq(localChanges.projectId, projectId)).run();
+  tx.delete(localComments).where(eq(localComments.projectId, projectId)).run();
+  tx.delete(localCheckRuns).where(eq(localCheckRuns.projectId, projectId)).run();
 }
 
 /**

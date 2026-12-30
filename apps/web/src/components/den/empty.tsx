@@ -27,9 +27,12 @@ const leaveClass = "min-h-10 px-3 text-sm text-muted-foreground hover:text-foreg
 /** The Den shows factories, and there is none yet: how to get one. */
 export function NoFactory({
   onLeave,
+  onNew,
   onTutorial,
 }: {
   onLeave: () => void;
+  /** Sets a project up in the conversation. */
+  onNew: () => void;
   /** Builds a first small factory right here, step by step. */
   onTutorial: () => void;
 }) {
@@ -44,31 +47,29 @@ export function NoFactory({
           <Button size="lg" className="px-4" onClick={onTutorial}>
             {isAside ? "Carry on with the tutorial" : "Show me with a small app"}
           </Button>
-          {project ? (
+          <Button size="lg" variant="outline" className="px-4" onClick={onNew}>
+            Start a new project
+          </Button>
+          {project && (
             <Button size="lg" variant="outline" className="px-4" asChild>
               <Link
                 to="/projects/$projectId"
                 params={{ projectId: project.id }}
-                search={{ tab: "factory" }}
+                search={{ tab: "settings" }}
               >
                 Set up {project.name}
               </Link>
             </Button>
-          ) : (
-            <Button size="lg" variant="outline" className="px-4" onClick={onLeave}>
-              Add a project
-            </Button>
           )}
-          {project && (
-            <button type="button" className={leaveClass} onClick={onLeave}>
-              Open full app
-            </button>
-          )}
+          <button type="button" className={leaveClass} onClick={onLeave}>
+            Open full app
+          </button>
         </>
       }
     >
       The Den shows projects that run as a software factory or a dark factory. Build a small one
-      together first, or turn one on for a project of yours and it appears here by itself.
+      together first, start one of your own, or turn one on for a project you have. It appears here
+      by itself.
     </Quiet>
   );
 }

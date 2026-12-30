@@ -1,4 +1,5 @@
 import {
+  checksOf,
   type FactoryItem,
   type FactoryItemCost,
   type FactoryLoop,
@@ -13,6 +14,7 @@ import {
   pipelineStep,
   type ScoutStatus,
 } from "@codeden/contracts";
+import { readProjectConfig } from "../projects/project-config";
 import { diagnoseStall, nextDiscovery } from "./backlog";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
 import { drainStatus } from "./drain";
@@ -150,10 +152,13 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
   const spend = budgetSpend(ctx, projectId, today, project.factoryLimits, loop.budgetReset);
   const globalKill = ctx.settings.get().factory.killSwitch;
   const githubLogin = isFactoryMode(project.autonomyMode)
-    ? await ctx.github.viewerLogin().catch(() => null)
+    ? await ctx.github.viewerLogin(projectId).catch(() => null)
     : null;
   return {
     projectId,
+    tracker: project.kind,
+    localChecks: checksOf(readProjectConfig(project.path)).map((c) => c.command),
+    moving: (await ctx.move?.status(project).catch(() => null)) ?? null,
     mode: project.autonomyMode,
     stallReason: diagnoseStall(ctx, project, loop)?.reason,
     experimental: isFactoryMode(project.autonomyMode),

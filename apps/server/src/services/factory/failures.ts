@@ -103,7 +103,8 @@ export async function handleFailure(
         },
       };
     });
-    await ctx.sessions.message(builder.id, fixPrompt(item, failed, conflictsWith));
+    const output = ciRed && item.pr ? await failureOutput(ctx, project, item.pr.number) : null;
+    await ctx.sessions.message(builder.id, fixPrompt(item, failed, conflictsWith, output));
     return loop;
   }
   if (failed.length > 0 && failed.every(notAuthorFixable)) return ciNeverStarted(ctx, loop, item);
@@ -124,6 +125,11 @@ export async function handleFailure(
       .catch((error: unknown) => ctx.log?.(`factory: comment: ${errorMessage(error)}`));
   }
   return next;
+}
+
+/** The end of what the failed checks printed, where CodeDen ran them itself. */
+async function failureOutput(ctx: FactoryContext, project: Project, number: number) {
+  return (await ctx.github.failureOutput?.(project.id, number).catch(() => null)) ?? null;
 }
 
 /** Verified workflow with no result. The recovery budget limits retries. */

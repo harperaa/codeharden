@@ -106,7 +106,7 @@ The merge is recorded as an override ("merged unverified") with the reason, the 
 What a manager can't go past, whatever you said:
 
 - **Something that was found**: by the review, a test, CI, the dependency audit or a security check. It is fixed, or you accept the head. It counts for that head until the same check passes, also when a later run ends early.
-- **A change over the size limit.** The manager has it split, or raises the project's limit under your words for settings and merging, and verification runs again and judges the rest.
+- **A change over the size limit that nobody allowed.** The manager has it split, or allows it with a reason (`allow_large_pull_request`). Verification then goes on by itself and judges the rest, so the size no longer holds the merge and you aren't asked.
 - **A record that can't be used.** The override couldn't be kept, and starting a new record sets the old one aside, so that is yours.
 
 ## Who asked for a release

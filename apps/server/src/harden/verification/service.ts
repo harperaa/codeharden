@@ -1,5 +1,6 @@
 import {
   type ActedForOwner,
+  type AllowLargePullRequestInput,
   type Project,
   ReviewVerdict,
   truncateReviewSummary,
@@ -9,6 +10,7 @@ import {
   type VerificationOverride,
   type VerificationReviewByClass,
   type VerificationReviewSubmission,
+  type VerificationSizeAllowedBy,
   type VerificationStartNewResult,
 } from "@codeden/contracts";
 import { conflict, errorMessage, notFound } from "../../services/errors";
@@ -16,6 +18,7 @@ import { type ActiveRun, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { Admission } from "./admission";
 import { afterRunPass, owedListing, reportLate } from "./alert-run";
 import { settleClosedPr, sweepClosedPrs } from "./closed-pr";
+import { followUpOpenPrs } from "./conflict-follow-up";
 import { RunDriver } from "./driver";
 import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
 import { fixForwardCandidates } from "./fix-forward";
@@ -37,6 +40,7 @@ import { recordReview } from "./review-plan";
 import { qualifies } from "./rules";
 import { RunEnd } from "./run-end";
 import { VerificationSettingsStore } from "./settings";
+import { allowLarge } from "./size-allowance";
 import { StatusOutbox } from "./status-outbox";
 import { VerifiedFiles } from "./verified-files";
 
@@ -321,6 +325,11 @@ export class VerificationService {
     await this.regressions();
     // Whatever the mode says: a run a PM asked for starts again too.
     await this.restarts.tick();
+    if (this.db.status().state === "ok") {
+      for (const p of this.ports.projects()) {
+        if (this.ports.github.isGithubProject(p.id)) await followUpOpenPrs(this.closedCtx(), p.id);
+      }
+    }
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
       const tools = this.settings.project(project.id).outsideReviewers.names;
@@ -592,6 +601,24 @@ export class VerificationService {
     if (!project) return Promise.resolve({ kind: "refused", text: "No such project." });
     const ctx = { ports: this.ports, db: this.db, admission: this.admission };
     return requestRun(ctx, project, number, pmSessionId);
+  }
+
+  /** Allow a pull request's size (`size-allowance.ts`); a run its size stopped starts again. */
+  async allowLarge(
+    projectId: string,
+    input: Omit<AllowLargePullRequestInput, "projectId">,
+    by: VerificationSizeAllowedBy,
+  ): Promise<string> {
+    const project = this.project(projectId);
+    if (!project) throw notFound("No such project", "project_not_found");
+    const generation = this.generation;
+    const live = () => this.generation === generation && this.resetting === null;
+    const text = await allowLarge({ ports: this.ports, db: this.db }, project, input, by, live);
+    // Now rather than on the next pass; one that fails here is tried again there.
+    void this.restarts
+      .tick()
+      .catch((error: unknown) => this.ports.log(`verification: ${errorMessage(error)}`));
+    return text;
   }
 
   /** `get_verification`: the latest run, each check's current result, and its findings. */

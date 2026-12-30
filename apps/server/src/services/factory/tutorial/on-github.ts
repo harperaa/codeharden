@@ -1,4 +1,4 @@
-import type { GitHubPrRef, GithubIssue } from "@codeden/contracts";
+import type { GithubIssue } from "@codeden/contracts";
 import { ServiceError } from "../../errors";
 import type { GithubService } from "../../github/github-service";
 
@@ -30,41 +30,8 @@ export async function hasCommit(
   }
 }
 
-/**
- * Whether the commit an app was started from has a merge in it: that one itself, or a later one.
- * Never told by the time that has passed. Commits don't change, so each pair is asked once.
- */
-export class Merges {
-  private readonly known = new Map<string, boolean>();
-
-  constructor(private readonly github: OnGithub) {}
-
-  async isIn(
-    projectId: string,
-    runs: string | null,
-    { mergeSha, pr }: { mergeSha: string | null; pr: GitHubPrRef | null },
-  ): Promise<boolean> {
-    if (!runs || !pr) return false;
-    if (runs === mergeSha) return true;
-    const pair = `${pr.url} ${mergeSha} ${runs}`;
-    const known = this.known.get(pair);
-    if (known !== undefined) return known;
-    try {
-      // A person who merges it on GitHub leaves no commit here.
-      const commit = mergeSha ?? (await mergeCommit(this.github, projectId, pr.number));
-      if (!commit) return false;
-      const isIn = await hasCommit(this.github, projectId, { commit, branch: runs });
-      this.known.set(pair, isIn);
-      return isIn;
-    } catch {
-      // GitHub didn't answer: not known, so not said. The next look asks again.
-      return false;
-    }
-  }
-}
-
 /** The commit a pull request was merged as; null while it isn't, or when GitHub doesn't say. */
-async function mergeCommit(
+export async function mergeCommit(
   github: OnGithub,
   projectId: string,
   number: number,

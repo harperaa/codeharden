@@ -134,7 +134,7 @@ export function PipelineDiagram({ f }: { f: FactoryStatus }) {
           location="merge"
           title={stepLabel("merge", null)}
           hint={stepHelp("merge", null, autoMerge)}
-          note={autoMerge ? "automatic" : "by you, on GitHub"}
+          note={autoMerge ? "automatic" : "by you"}
           items={live.filter((w) => w.step === "merge")}
           projectId={projectId}
           toneOf={toneOf}

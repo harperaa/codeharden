@@ -123,8 +123,10 @@ export const EXCLUDED: readonly Excluded[] = [
   },
   {
     what: "Work with tools of its own: sessions, messages, answers, pull requests, issues, projects",
-    why: "Use start_session, message_session, merge_pull_request, answer_approval, the GitHub tools and create_project.",
+    why: "Use start_session, message_session, merge_pull_request, allow_large_pull_request, answer_approval, the GitHub tools, create_project and create_app_project.",
     routes: [
+      "POST /harden/dashboard/verification/projects/:id/prs/:n/allow-size",
+      "POST /den/projects",
       "POST /sessions",
       "POST /sessions/:id/messages",
       "POST /sessions/:id/steer",
@@ -142,6 +144,11 @@ export const EXCLUDED: readonly Excluded[] = [
       "POST /projects",
       "* /harden/sandboxes/sessions/:id/handoff*",
     ],
+  },
+  {
+    what: "Closing or undoing a pull request of a project without GitHub",
+    why: "That work has no CI that a manager's decision could rest on, so a person decides on it.",
+    routes: ["POST /prs/:id/close", "POST /prs/:id/undo"],
   },
   {
     what: "Files, commits and the browser of a session",

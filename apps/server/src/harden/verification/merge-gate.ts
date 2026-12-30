@@ -170,7 +170,7 @@ export function mergeGate(
   const size = stands.find((c) => means(c) === "size");
   if (size) {
     return wait(
-      `verification stopped at its size: ${said(size)}. Have it split. When it can't be, raise the project's limit (owner_change, factory.settings) and verify it again (verification.run)`,
+      `verification stopped at its size: ${said(size)}. Have it split. When it can't be, allow it with allow_large_pull_request and your reason: verification then judges the rest (start it with verification.run when it doesn't by itself)`,
     );
   }
   const review = storedReviews(service.db, projectId, number)

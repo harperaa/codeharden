@@ -10,7 +10,7 @@ import {
   shippedStatement,
 } from "./shared";
 import { softwareOpened, softwareStatement, youStatement } from "./software";
-import { type Survey, survey } from "./survey";
+import { isAboutYours, type Survey, survey } from "./survey";
 import { Clause, finish, join, type Token } from "./tokens";
 import { ids, type SentenceView } from "./view";
 
@@ -50,7 +50,9 @@ function say(state: DenState, now: Survey, view: SentenceView): Clause[] {
   const out = [...aside, said];
   if (now.resting.length) out.push(restingStatement(now, state.projects.length));
   if (view.aside) return out;
-  if (now.merged) out.push(shippedStatement(now, nounOf(said)));
+  // Said after what is being worked on, in the place of a number that can wait.
+  if (now.mine && !isAboutYours(now)) out.push(mineClause(now.mine, view));
+  else if (now.merged) out.push(shippedStatement(now, nounOf(said)));
   else if (!now.working.length && !now.mine)
     out.push(new Clause().say("nothing has shipped yet today"));
   if (!isDark) out.push(youStatement(now));

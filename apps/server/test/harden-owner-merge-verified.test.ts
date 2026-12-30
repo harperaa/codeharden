@@ -326,7 +326,9 @@ describe("what the gate reads from the record", () => {
   it("tells the manager how to settle a pull request over the size limit", () => {
     const size = { check: "size", state: "fail", cause: "oversize" } as const;
     run(910, "needs_person", { checks: [size] });
-    expect(read(910)).toMatchObject({ why: expect.stringMatching(/split.*verification\.run/) });
+    expect(read(910)).toMatchObject({
+      why: expect.stringMatching(/split.*allow_large_pull_request/),
+    });
     // Once a run judged the size as fine, it no longer holds the merge.
     run(910, "needs_person", { checks: [{ ...size, state: "pass", cause: null }, STALLED] });
     expect(gate(910)).toBe("broken");

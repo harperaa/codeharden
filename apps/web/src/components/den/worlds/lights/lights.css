@@ -40,6 +40,15 @@
     transition: opacity 0.42s linear;
   }
 
+  .den-doing {
+    --doing-ink: var(--ink);
+    --doing-soft: var(--ink-soft);
+    font-size: calc(var(--size) * 0.66);
+  }
+  .den-doing[data-on] {
+    margin-top: 16px;
+  }
+
   button {
     cursor: pointer;
   }
@@ -63,12 +72,15 @@
     border-radius: 6px;
     cursor: default;
   }
+  .target[data-asks="true"] {
+    cursor: pointer;
+  }
   .label {
     position: absolute;
     top: 0;
     left: 0;
     z-index: 3;
-    max-width: min(360px, calc(100% - 32px));
+    max-width: min(380px, calc(100% - 32px));
     padding: 0 0 0 13px;
     background: color-mix(in oklab, var(--ground) 74%, transparent);
     box-shadow: 0 0 22px 12px color-mix(in oklab, var(--ground) 74%, transparent);

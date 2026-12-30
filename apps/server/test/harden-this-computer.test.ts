@@ -51,13 +51,21 @@ function app(defaultLevel = "auto") {
     .onError((e, c) => errorResponse(e, c))
     .use(
       "*",
-      hardenThisComputer(() => current, {
-        settings: () => defaultLevel,
-        project: levelOf,
-        session: levelOf,
-        conflict: levelOf,
-      }),
+      hardenThisComputer(
+        () => current,
+        {
+          settings: () => defaultLevel,
+          project: levelOf,
+          session: levelOf,
+          conflict: levelOf,
+        },
+        () => [
+          { id: "p-local", kind: "local", isGitRepo: true },
+          { id: "p-github", kind: "github", isGitRepo: true },
+        ],
+      ),
     )
+    .post("/api/prs/:id/:action", (c) => c.json({ id: c.req.param("id") }))
     .post("/api/sessions", async (c) => c.json({ got: await c.req.json() }))
     .patch("/api/sessions/:id", async (c) => c.json({ got: await c.req.json() }))
     .post("/api/projects", async (c) => c.json({ got: await c.req.json() }))
@@ -146,6 +154,21 @@ describe("this-computer settings and actions", () => {
     ] as const) {
       expect(await ask(method, path, PHONE), `${method} ${path}`).toBe(403);
       expect(await ask(method, path, HERE), `${method} ${path}`).toBe(200);
+    }
+  });
+
+  it("keeps merging, closing and undoing local work on this computer", async () => {
+    for (const action of ["merge", "close", "undo"]) {
+      for (const id of ["p-local:3", "p-local%3A3", "p%2Dlocal%3a3"]) {
+        const path = `/api/prs/${id}/${action}`;
+        expect((await call("POST", path, {}, PHONE)).status, path).toBe(403);
+        expect(await call("POST", path, {}, HERE), path).toEqual({
+          status: 200,
+          body: { id: "p-local:3" },
+        });
+      }
+      // A GitHub project's pull request is GitHub's, as before.
+      expect((await call("POST", `/api/prs/p-github%3A3/${action}`, {}, PHONE)).status).toBe(200);
     }
   });
 

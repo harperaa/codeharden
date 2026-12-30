@@ -1,14 +1,21 @@
 import { isFactoryMode } from "@codeden/contracts";
 import type { AppServices } from "../../../services/container";
+import { isSettingUp } from "../../../services/den/setting-up";
 import { ServiceError } from "../../../services/errors";
 import { type ToolAvailabilityContext, ToolError } from "../../define";
 
-/** Whether the caller works in a project running the software or dark factory. */
+/**
+ * Whether the caller works in a project running the software or dark factory, or in one that its
+ * manager is turning into one: an agent reads its list of tools only when its session starts.
+ */
 export function inFactoryProject(services: AppServices, caller?: ToolAvailabilityContext): boolean {
   if (!caller) return true;
   if (!caller.projectId) return false;
   try {
-    return isFactoryMode(services.projects.get(caller.projectId).autonomyMode);
+    return (
+      isFactoryMode(services.projects.get(caller.projectId).autonomyMode) ||
+      isSettingUp(services, caller.projectId)
+    );
   } catch {
     return false;
   }

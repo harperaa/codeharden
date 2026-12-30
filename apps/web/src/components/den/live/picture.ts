@@ -60,13 +60,16 @@ export class Picture {
     } satisfies Partial<DenState>);
   }
 
-  /** A tool call of the agent on a piece of work, as it happens; false when nothing shows it. */
-  activity(sessionId: string, act: { kind: ActivityKind; label: string; weight: number }): boolean {
+  /** What the agent on a piece of work does. `isNew`: it has just begun, and is acted out. */
+  activity(
+    sessionId: string,
+    { kind, label, weight }: { kind: ActivityKind; label: string; weight: number },
+    isNew: boolean,
+  ): void {
     const work = this.state.works.find((w) => w.raw.activeSessionId === sessionId);
-    if (work?.state !== "working") return false;
-    work.doing = act.label;
-    if (!pageHidden()) this.emitter.emit("activity", { work, ...act });
-    return true;
+    if (work?.state !== "working") return;
+    work.doing = label;
+    if (isNew && !pageHidden()) this.emitter.emit("activity", { work, kind, label, weight });
   }
 
   /** What a piece of work asked was answered here, which counts at once. */

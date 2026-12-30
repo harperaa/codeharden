@@ -15,6 +15,10 @@ const GOLDEN = 0.6180339887;
 const RESTING_DEPTH = 0.24;
 const RESTING_OFFSET = 40;
 const QUIET_SHINE = 0.42;
+/** Places on the rim that are remembered, also those of factories that aren't shown now. */
+const MOST_PLACES = 400;
+/** Milliseconds without a tool call after which a string is touched by itself while an agent works. */
+const QUIET_MS = 8000;
 /** With three projects each has its side: above, below right, below left. */
 const THREE_SIDES = [-Math.PI / 2, Math.PI * 0.14, Math.PI * 0.86];
 
@@ -41,7 +45,7 @@ export class Instrument {
   readonly resting: Strand[];
   readonly working = new Map<string, Strand>();
   readonly leaving = new Set<Strand>();
-  /** The orchestrator's own string: the line you write on. */
+  /** The string of whoever you talk to: the line you write on. */
   readonly voice: Strand;
   readonly scouts: Scouts;
   waves: Wave[] = [];
@@ -58,6 +62,8 @@ export class Instrument {
   sayBeside: SayBeside = () => {};
   private later: { at: number; run: () => void }[] = [];
   private seats = new Map<string, number>();
+  /** Where each piece of work was on the rim, so that it is found there again. */
+  private readonly places = new Map<string, number>();
   private readonly rows = new Rows(MOVING);
 
   constructor(
@@ -104,8 +110,24 @@ export class Instrument {
     };
   }
 
+  /** The sides change with which factories are shown, and a place only means something among them. */
+  private keyOf(work: DenWork): string {
+    return [...this.engine.state.projects.map((p) => p.id), work.id].join(" ");
+  }
+  private remember(work: DenWork, angle: number): void {
+    const key = this.keyOf(work);
+    this.places.delete(key);
+    this.places.set(key, angle);
+    for (const oldest of this.places.keys()) {
+      if (this.places.size <= MOST_PLACES) break;
+      this.places.delete(oldest);
+    }
+  }
+
   /** A free place on its project's part of the rim, away from the other strings there. */
   private seat(work: DenWork): number {
+    const before = this.places.get(this.keyOf(work));
+    if (before !== undefined) return before;
     const { middle, width } = this.side(work.projectId);
     const found = work.source === "scout" ? this.scouts.angleOf(work.projectId) : undefined;
     const first = this.seats.get(work.projectId) ?? 0;
@@ -146,6 +168,7 @@ export class Instrument {
   }
   /** What shipped stays: its resting string takes the light from now on. */
   keep(strand: Strand, work: DenWork): void {
+    this.remember(work, strand.angle);
     strand.work = work;
     strand.shineTarget = 1;
     strand.width = 0.95;
@@ -153,6 +176,7 @@ export class Instrument {
 
   add(work: DenWork): Strand {
     const angle = this.seat(work);
+    this.remember(work, angle);
     const strand = this.strand("work", angle);
     strand.work = work;
     strand.width = 1.55;
@@ -205,8 +229,10 @@ export class Instrument {
     for (const [id, strand] of this.working) {
       const work = this.engine.work(id);
       if (!work || strand.arriving) continue;
-      if (work.state === "failed") moments.snap(this, work, true);
-      else if (work.need && !strand.asking) moments.ask(this, work);
+      if (work.state === "failed") {
+        // Without a question it was answered just now, and is being tried again.
+        if (work.need) moments.snap(this, work, true);
+      } else if (work.need && !strand.asking) moments.ask(this, work);
       else if (!work.need && (strand.asking || (strand.broken && !strand.broken.mending)))
         moments.settle(this, work);
     }
@@ -215,7 +241,8 @@ export class Instrument {
   }
   private keepToday(work: DenWork): Strand {
     const { middle, width } = this.side(work.projectId);
-    const strand = this.freeRestingNear(middle + (work.seed - 0.5) * width);
+    const before = this.places.get(this.keyOf(work));
+    const strand = this.freeRestingNear(before ?? middle + (work.seed - 0.5) * width);
     this.keep(strand, work);
     return strand;
   }
@@ -244,7 +271,11 @@ export class Instrument {
       strand.hum = 0;
       strand.slack.jump(state.stopped ? 1 : 0);
     }
-    for (const work of [...state.works].sort((a, b) => a.createdAt - b.createdAt)) {
+    const isNew = (work: DenWork) => (this.places.has(this.keyOf(work)) ? 0 : 1);
+    const inOrder = [...state.works].sort(
+      (a, b) => isNew(a) - isNew(b) || a.createdAt - b.createdAt,
+    );
+    for (const work of inOrder) {
       if (work.state === "dropped") continue;
       if (work.state === "done") {
         this.keepToday(work).shine = 1;
@@ -293,6 +324,29 @@ export class Instrument {
     for (const spring of [this.speaking, this.someone, this.lit])
       if (spring.step(seconds)) busy = true;
     return this.scouts.step(seconds) || busy;
+  }
+
+  /**
+   * Agents are at work, and this says so while none of them does anything to be heard: a light
+   * runs along each of their strings, and the one that was silent the longest is touched.
+   * False when nobody is.
+   */
+  breathe(): boolean {
+    let quietest: Strand | null = null;
+    let isAny = false;
+    for (const strand of this.working.values()) {
+      if (!strand.toneTarget.working || strand.broken || strand.arriving) continue;
+      isAny = true;
+      strand.breath = -0.5 * (strand.work?.seed ?? 0);
+      if (performance.now() - strand.playedAt < QUIET_MS) continue;
+      if (!quietest || strand.playedAt < quietest.playedAt) quietest = strand;
+    }
+    if (quietest) {
+      quietest.playedAt = performance.now();
+      const rest = 1 - quietest.bridge;
+      quietest.pluck(quietest.bridge + rest * 0.4, this.swingFor(quietest, 0.02));
+    }
+    return isAny;
   }
 
   layOut(): void {

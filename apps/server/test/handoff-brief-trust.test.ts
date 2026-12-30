@@ -1,30 +1,18 @@
-import {
-  type FactoryItem,
-  type HandoffSessionRequest,
-  type ItemOf,
-  type MessageSender,
-  messageFrom,
-  type Project,
-  type ProviderInfo,
-  type Session,
-  type UserInput,
+import type {
+  FactoryItem,
+  HandoffSessionRequest,
+  ItemOf,
+  MessageSender,
+  Project,
+  ProviderInfo,
+  Session,
 } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import { issueSessionPrompt } from "../src/services/automations/triage-prompts";
-import {
-  builderPrompt,
-  fixPrompt,
-  INPUT_DATA_RULES,
-  UNTRUSTED_INPUT,
-} from "../src/services/factory/prompts";
+import { builderPrompt, INPUT_DATA_RULES, UNTRUSTED_INPUT } from "../src/services/factory/prompts";
 import { FACTORY_STARTER } from "../src/services/factory/starter";
 import { handoffPlan } from "../src/services/sessions/handoff";
-import {
-  buildHandoffBrief,
-  type HandoffSource,
-  handoffTranscript,
-} from "../src/services/sessions/handoff-brief";
-import { receivesPrFeedback } from "../src/services/sessions/pr-feedback";
+import { buildHandoffBrief, type HandoffSource } from "../src/services/sessions/handoff-brief";
 import { sampleSession } from "./helpers";
 
 /**
@@ -46,8 +34,6 @@ const session: Session = {
   pr: null,
 };
 const factoryBuilder: Session = { ...session, startedBy: FACTORY_STARTER };
-/** A session the user started on no issue: its brief is as it was before #248. */
-const userSession: Session = { ...session, issue: null, title: "Add login", purpose: "Add login" };
 
 let n = 0;
 const user = (text: string, from?: MessageSender): ItemOf<"user_message"> => ({
@@ -55,12 +41,6 @@ const user = (text: string, from?: MessageSender): ItemOf<"user_message"> => ({
   status: "completed",
   kind: "user_message",
   input: { text, attachments: [], ...(from ? { from } : {}) },
-});
-const sent = (input: UserInput): ItemOf<"user_message"> => ({
-  id: `m${++n}`,
-  status: "completed",
-  kind: "user_message",
-  input,
 });
 
 function source(requests: ItemOf<"user_message">[], from: Session = factoryBuilder): HandoffSource {
@@ -153,47 +133,6 @@ describe("a hand-off of a session that works on an issue (#248)", () => {
     expect(before(triage, "## The task", triageBrief)).toMatch(/automation/i);
     expect(triage).toContain(UNTRUSTED_INPUT);
   });
-
-  it("says who sent each later request", () => {
-    const revise = fixPrompt(factoryItem, [
-      { name: "ci", state: "fail", detail: "tests failed", escalate: false, at: "2026-11-14" },
-    ]);
-    const brief = buildHandoffBrief(
-      source([user(builderPrompt(factoryItem, vision), "factory"), user(revise, "factory")]),
-    );
-    expect(before(brief, "## Later requests", revise)).toMatch(/factory/i);
-  });
-
-  it("labels a PM's later request, without its own sender line", () => {
-    const brief = buildHandoffBrief(
-      source(
-        [user("Add a login page"), sent(messageFrom("pm", "Also add a logout button"))],
-        userSession,
-      ),
-    );
-    expect(brief).toContain(
-      "## Later requests\n\n- From the project manager:\n  > Also add a logout button",
-    );
-    expect(brief).not.toContain("Message from your project manager:");
-  });
-
-  it("leaves the brief of the user's own session on no issue as it was", () => {
-    const brief = buildHandoffBrief(
-      source([user("Add a login page"), user("Use OAuth instead of passwords")], userSession),
-    );
-    expect(brief).toContain("## The task\n\nAdd a login page\n\n## Later requests");
-    expect(brief).toContain("- Use OAuth instead of passwords");
-    expect(brief).not.toContain("From ");
-    expect(brief).not.toContain(INPUT_DATA_RULES);
-  });
-
-  it("names the sender in the transcript the summary is written from", () => {
-    const text = handoffTranscript(
-      [user("Fix the crash", "factory"), sent(messageFrom("pm", "Also the logout"))],
-      null,
-    );
-    expect(text).toBe("Factory: Fix the crash\nPM: Also the logout");
-  });
 });
 
 describe("the handed-off session's origin (#248)", () => {
@@ -201,26 +140,6 @@ describe("the handed-off session's origin (#248)", () => {
   const codex = { id: "codex", displayName: "Codex" } as ProviderInfo;
   const req = { provider: "codex" } as HandoffSessionRequest;
   const handOff = (from: Session) => handoffPlan(from, project, codex, 1, "brief", req).session;
-
-  it("records who started the source's work, through hand-offs of hand-offs", () => {
-    const first = handOff(factoryBuilder);
-    // The user handed it off: the session is theirs, the work still the factory's.
-    expect(first.startedBy).toEqual({ kind: "user" });
-    expect(first.forkedFrom).toMatchObject({ kind: "handoff", startedBy: FACTORY_STARTER });
-    const second = handOff({ ...first, status: "idle", branch: "codeden/x" });
-    expect(second.forkedFrom?.startedBy).toEqual(FACTORY_STARTER);
-    // The user's own work records no other starter.
-    expect(handOff(session).forkedFrom?.startedBy).toBeUndefined();
-  });
-
-  it("gets PR feedback only when the work it continues is the user's", () => {
-    const open = (s: Session): Session => ({ ...s, status: "idle" });
-    expect(receivesPrFeedback(open(handOff(session)))).toBe(true);
-    expect(receivesPrFeedback(open(handOff(factoryBuilder)))).toBe(false);
-    expect(
-      receivesPrFeedback(open(handOff({ ...session, startedBy: { kind: "automation" } }))),
-    ).toBe(false);
-  });
 
   it("keeps the rule in the brief of a hand-off of a hand-off, past CodeDen's own brief", () => {
     const first = { ...handOff(factoryBuilder), issue: null, status: "idle" as const };

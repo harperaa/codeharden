@@ -91,7 +91,7 @@ describe("PRs of failed and escalated items", () => {
     pr.ref = { ...pr.ref, state: "merged" };
     later(READY_RECHECK_MS + 1);
     await tick();
-    expect(item(id)).toMatchObject({ stage: "merged", note: "Merged on GitHub" });
+    expect(item(id)).toMatchObject({ stage: "merged", note: "Merged by a person" });
     expect(env.inbox.find(`inbox:factory-ready:${id}`)?.status).not.toBe("open");
   });
 
@@ -104,7 +104,7 @@ describe("PRs of failed and escalated items", () => {
     await tick();
     expect(item(id)).toMatchObject({
       stage: "rejected",
-      reason: "The pull request was closed on GitHub",
+      reason: "The pull request was closed",
     });
   });
 });

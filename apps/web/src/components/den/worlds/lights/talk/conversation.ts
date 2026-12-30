@@ -1,5 +1,7 @@
+import { DOCUMENT } from "../../../model/documents";
 import type { DenEngine, DenMessage, DenNeed, DenOption } from "../../../model/engine";
 import { troubleText } from "../../../model/trouble";
+import { DocumentBlocks } from "../../../talk/document-block";
 import { isInSight } from "../../../talk/in-sight";
 import { scrollable } from "../../../talk/keys";
 import { type Notice, showNotice } from "../../../talk/notice";
@@ -28,6 +30,7 @@ interface Row {
   words: HTMLElement;
   /** Its question, while that is open. */
   asking: Asking | null;
+  documents: DocumentBlocks;
 }
 
 /**
@@ -112,6 +115,7 @@ export class Conversation {
       if (this.recalled) this.recall();
     });
     cleanup.add(() => {
+      for (const { documents } of this.rows.values()) documents.destroy();
       clearTimeout(this.leaving);
       clearTimeout(this.closing);
       clearTimeout(this.rest);
@@ -157,7 +161,10 @@ export class Conversation {
   }
 
   reset(messages: readonly DenMessage[]): void {
-    for (const { asking } of this.rows.values()) asking?.remove();
+    for (const { asking, documents } of this.rows.values()) {
+      asking?.remove();
+      documents.destroy();
+    }
     this.log.replaceChildren();
     this.rows.clear();
     this.held = false;
@@ -181,10 +188,21 @@ export class Conversation {
 
   private append(message: DenMessage): Row {
     const element = make("div", `row ${message.from}`);
-    const who = make("span", "sr-only", message.from === "you" ? "You: " : "The orchestrator: ");
+    const { partner } = this.engine.state;
+    const name =
+      message.from === "you" ? "You" : partner.charAt(0).toUpperCase() + partner.slice(1);
+    const who = make("span", "sr-only", `${name}: `);
     const words = make("div", "words");
     element.append(who, words);
-    const row: Row = { message, element, words, asking: null };
+    const documents = new DocumentBlocks({
+      resized: () => this.toEnd(),
+      // It opens where it is; the page stays there until something new is said.
+      toggled: () => {
+        this.held = Math.abs(this.log.scrollTop - this.restsAt()) > 40;
+        this.on.shaped();
+      },
+    });
+    const row: Row = { message, element, words, asking: null, documents };
     this.rows.set(message.id, row);
     this.write(row);
     this.log.append(element);
@@ -214,30 +232,43 @@ export class Conversation {
   }
 
   /** Writes what has arrived. While more follows it stays plain, and is set properly at the end. */
-  private write({ message, words, element }: Row): void {
+  private write({ message, words, element, documents }: Row): void {
     const { text, streaming } = message;
+    documents.show(message.documents);
     element.classList.toggle("long", text.length > LONG_TEXT);
     if (streaming) {
       this.log.setAttribute("aria-busy", "true");
-      words.replaceChildren(make("p", "", text));
+      const parts = text.split(/\n{2,}/).map((part) => ({ part, isDocument: part === DOCUMENT }));
+      let next = 0;
+      words.replaceChildren(
+        ...parts.map(({ part, isDocument }) =>
+          isDocument ? documents.at(next++) : make("p", "", part),
+        ),
+      );
     } else if (message.from === "you") words.replaceChildren(make("p", "", text));
-    else words.replaceChildren(...prose(message, this.on.openLink));
+    else words.replaceChildren(...prose(message, this.on.openLink, (i) => documents.at(i)));
   }
 
   /** More words of a message, fading in where the last ones stopped. */
   extend(message: DenMessage, delta: string): void {
     const row = this.rows.get(message.id);
     if (!row) return;
+    row.documents.show(message.documents);
     const [first = "", ...rest] = delta.split(/\n{2,}/);
     let paragraph = row.words.lastElementChild;
-    if (!paragraph) {
+    if (first && !paragraph?.matches("p")) {
       paragraph = make("p");
       row.words.append(paragraph);
     }
     const append = (to: Element, text: string) =>
       to.append(this.reduced() ? text : make("span", "said", text));
-    append(paragraph, first);
+    if (first && paragraph) append(paragraph, first);
     for (const text of rest) {
+      if (text === DOCUMENT) {
+        const before = row.words.querySelectorAll(":scope > .den-document-place").length;
+        row.words.append(row.documents.at(before));
+        continue;
+      }
       const next = make("p");
       append(next, text);
       row.words.append(next);

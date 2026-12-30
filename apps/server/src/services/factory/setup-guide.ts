@@ -56,7 +56,7 @@ export { visionVersion } from "./setup-vision";
 
 export interface FactorySetupDeps
   extends Omit<SetupRepositoryDeps, "auth" | "client" | "login">,
-    Omit<SetupStateDeps, "github" | "factory" | "isFilled">,
+    Omit<SetupStateDeps, "github" | "factory" | "isFilled" | "started">,
     Omit<NewAppDeps, "projects"> {
   projects: ProjectService;
   github: Pick<GithubService, "auth" | "client" | "connection">;

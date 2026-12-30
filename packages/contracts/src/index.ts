@@ -95,6 +95,7 @@ export * from "./hook-output";
 export * from "./images-api";
 export * from "./input";
 export * from "./items";
+export * from "./local-work";
 export * from "./mcp-status";
 export * from "./network";
 export * from "./node-runtime";

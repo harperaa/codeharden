@@ -1,4 +1,4 @@
-import type { Project, Session } from "@codeden/contracts";
+import { type Project, type Session, tracksWork } from "@codeden/contracts";
 import { CODEDEN_HOME_RULE, rolePrompt } from "../services/orchestration/prompts";
 import { allowedLevel } from "../services/sessions/permissions";
 
@@ -8,8 +8,8 @@ export const MCP_SERVER_NAME = "codeden";
 /** What the CodeDen system prompt depends on: who started the session and where it works. */
 export type PromptSession = Pick<Session, "role" | "startedBy" | "worktreePath" | "autonomy">;
 
-/** The session's project, when it has one: GitHub projects get the pull request flow. */
-export type PromptProject = Pick<Project, "kind"> | null;
+/** The session's project, when it has one: one that tracks work gets the pull request flow. */
+export type PromptProject = Pick<Project, "kind" | "isGitRepo" | "autonomyMode"> | null;
 
 /**
  * The decisions that are the user's to make. Everything else an agent decides itself, states
@@ -31,6 +31,16 @@ CodeDen tools are on the \`${MCP_SERVER_NAME}\` MCP server:
 - If a CodeDen tool fails with "CodeDen server unreachable", CodeDen is restarting: wait a few seconds and call the same tool again.
 - \`finish\`: record the outcome and a short summary once your assigned task is done.
 - \`suggest_followups\`: 2 to 4 short next prompts the user might send, including optional next steps you would otherwise ask about. Call it as the last action of every turn.`;
+
+/** How issues and pull requests work in a factory without a GitHub repository (§9). */
+const LOCAL_WORK = `## Issues and pull requests in this project
+
+This project has no GitHub repository and no remote: CodeDen keeps its issues and pull requests on this computer, with numbers of its own. There is nothing to fetch or push, and \`gh\` has nothing to show.
+
+- \`create_pull_request\` submits the commits on your branch as a pull request. Nothing leaves this computer. Call it again to submit new commits.
+- \`get_issue\` reads an issue with its comments; \`comment_on_issue\`, \`attach_evidence\` and \`get_pr_status\` work as described above.
+- The default branch is the local one: start from it, rebase onto it and compare with it. Never merge into it, move it or check it out yourself: CodeDen merges.
+- CI is the \`checks\` in \`.codeden/project.json\`. CodeDen runs them on your branch merged into the default branch, after you submit it.`;
 
 /** Where the agent works: its own worktree, or a folder it shares with the user. */
 function workspaceLine(session: PromptSession): string {
@@ -70,7 +80,7 @@ function gitLines(session: PromptSession, project: PromptProject): string[] {
   const lines = [
     "- This worktree and its branch are yours: edit files, run the project's checks and commit as you go without asking, unless your brief says otherwise.",
   ];
-  if (project?.kind !== "github") return lines;
+  if (!project || !tracksWork(project)) return lines;
   lines.push(
     session.startedBy.kind === "user"
       ? "- Open a pull request with `create_pull_request` when the user asks for one; otherwise offer it with `suggest_followups` instead of asking."
@@ -114,6 +124,7 @@ export function agentPrompt(session: PromptSession, project: PromptProject): str
     ...lines,
     "",
     TOOLS,
+    ...(project?.kind === "local" && tracksWork(project) ? ["", LOCAL_WORK] : []),
   ].join("\n");
 }
 

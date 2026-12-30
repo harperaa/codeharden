@@ -1,8 +1,15 @@
 import type { Tutorial, TutorialAnswerRequest } from "@codeden/contracts";
-import type { LiveEngine } from "../live/engine";
 import { reasonFor } from "../live/reach";
+import type { Rooms } from "../live/rooms";
 import { createEmitter } from "../model/emitter";
-import type { Addressee, DenEngine, DenMessage, DenNeed, DenState } from "../model/engine";
+import type {
+  Addressee,
+  DenDoing,
+  DenEngine,
+  DenMessage,
+  DenNeed,
+  DenState,
+} from "../model/engine";
 import { asksToResume, asksToStop, sameWords } from "../model/phrases";
 import { ASKED_AGAIN, isAnswer, questionToRepeat } from "../model/typed";
 import type { Pointed } from "../pointing";
@@ -25,6 +32,15 @@ const AWAY_MS = 2 * 60_000;
 
 /** The line a question becomes once it is answered (`OpenQuestion.id`). */
 const lineOf = (questionId: string) => questionId.split("~")[0] ?? questionId;
+
+/** While the guide is about to say more, or an answer to it is on its way. */
+const GUIDE_THINKS: DenDoing = {
+  who: "chat",
+  act: "think",
+  label: "One moment",
+  detail: null,
+  since: null,
+};
 
 /** Why an answer that was given on top of another isn't sent. */
 const ONE_AT_A_TIME = "Your last answer is still on its way.";
@@ -54,7 +70,7 @@ export class GuidedEngine implements DenEngine {
   private readonly offs: (() => void)[];
 
   constructor(
-    readonly inner: LiveEngine,
+    readonly inner: Rooms,
     private readonly actions: GuideActions,
   ) {
     this.talk = new GuideTalk(inner, this.emitter, () => this.askNext());
@@ -65,6 +81,7 @@ export class GuidedEngine implements DenEngine {
       get: (state, field: keyof DenState) => {
         if (field === "messages") return talk.messages;
         if (field === "speaking") return state.speaking || isBusy();
+        if (field === "doing") return state.doing ?? (isBusy() ? GUIDE_THINKS : null);
         return state[field];
       },
     });
@@ -92,6 +109,10 @@ export class GuidedEngine implements DenEngine {
   now = () => this.inner.now();
   work = (id: string) => this.inner.work(id);
   loadEarlier = () => this.inner.loadEarlier();
+  recall = (needId: string) => this.inner.recall(needId);
+  get room(): object {
+    return this.inner.room;
+  }
   askStop = () => this.inner.askStop();
   stop = (how: "drain" | "now") => this.pass(this.inner.stop(how));
   resume = () => this.pass(this.inner.resume());
@@ -149,7 +170,7 @@ export class GuidedEngine implements DenEngine {
     this.tutorial = tutorial;
     this.question = questionOf(tutorial);
     const lines = this.history(linesOf(tutorial));
-    if (was === null && lines.length > 0) this.recall(tutorial, lines);
+    if (was === null && lines.length > 0) this.catchUp(tutorial, lines);
     else {
       this.talk.tell(lines);
       if (follows && was.status === "active" && tutorial.status === "left") this.putAside(tutorial);
@@ -166,7 +187,7 @@ export class GuidedEngine implements DenEngine {
   }
 
   /** What was said before this page opened: shown as it is, never played again. */
-  private recall(t: Tutorial, lines: GuideLine[]): void {
+  private catchUp(t: Tutorial, lines: GuideLine[]): void {
     this.emitter.silently(() => {
       // Its word on how things stand would only be in between, and "nothing waits on you" untrue.
       const opening = this.inner.state.messages.at(-1);

@@ -11,6 +11,16 @@ export function coversTranscript(have: TranscriptState, next: TranscriptState): 
 }
 
 /**
+ * Whether turns are missing between the two: `next` is newer, and begins after `have` ends. That
+ * happens when nobody watched the session for longer than one page of turns.
+ */
+export function leavesGap(have: TranscriptState, next: TranscriptState): boolean {
+  if (next.seq < have.seq || !have.rootThreadId) return false;
+  const loaded = have.threads[have.rootThreadId]?.turnIds.length ?? 0;
+  return next.earlierTurns > have.earlierTurns + loaded;
+}
+
+/**
  * Merge a newly loaded snapshot of a session (an earlier page, or one reaching further back to
  * a search hit) into the transcript already loaded. Both are runs of the latest root turns, so
  * the union is too. Where both hold a thread, turn or item, the newer one (by seq) wins; turns

@@ -213,16 +213,24 @@ function clock(now: number, timeZone: string): string {
   return `at="${at.toISOString()}" tz="${timeZone}" local="${localDateTime(at, timeZone)}"`;
 }
 
-/** The PM's digest for its project; `timeZone` is the user's IANA timezone. */
+/** Said to the PM of a project that was started in the Den until its factory is on. */
+const SETTING_UP =
+  "The user started this project in the Den, a view where they see only their conversation with you: nobody else sets it up. Its folder is there, and nothing is in it yet. Take them from what it should be to its first change yourself, as factory_guide `setup` describes (from its step 2 on), one question at a time.";
+
+/**
+ * The PM's digest for its project; `timeZone` is the user's IANA timezone. `isNew`: it was started
+ * in the Den and is still being set up.
+ */
 export function renderProjectDigest(
   s: ProjectStatus,
   now = Date.now(),
   timeZone = machineTimezone(),
+  isNew = false,
 ): string {
   return block(
     `<codeden_status project=${quote(neutralizeTags(s.project.name))} mode="${s.project.mode}" ${clock(now, timeZone)}>`,
     "</codeden_status>",
-    projectLines(s, now),
+    [...(isNew ? [SETTING_UP] : []), ...projectLines(s, now)],
   );
 }
 

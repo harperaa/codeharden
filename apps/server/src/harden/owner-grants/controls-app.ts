@@ -2,6 +2,7 @@ import {
   CliUpdateRequest,
   DashboardSettings,
   DeleteHardenSandbox,
+  DenResumeRequest,
   DenStopRequest,
   HideProviderHistoryRequest,
   KillSwitchRequest,
@@ -65,7 +66,7 @@ export const APP_CONTROLS: readonly Control[] = [
   },
   {
     name: "den.stop",
-    what: "Stop every factory and automation from the Den.",
+    what: "Stop every factory and automation from the Den, or one project's (projectId).",
     method: "POST",
     path: "/den/stop",
     target: "app",
@@ -73,10 +74,11 @@ export const APP_CONTROLS: readonly Control[] = [
   },
   {
     name: "den.resume",
-    what: "Undo den.stop.",
+    what: "Undo den.stop, for one project (projectId) or all of them.",
     method: "POST",
     path: "/den/resume",
     target: "app",
+    body: DenResumeRequest,
     rule: factoriesStartRule,
   },
   {

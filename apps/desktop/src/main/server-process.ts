@@ -65,6 +65,12 @@ export interface ServerProcessOptions {
 }
 
 /**
+ * How long the server may take to start. The first start of a version is the slowest: it may
+ * update a big database, and an Intel build on Apple silicon is translated first (a minute).
+ */
+const STARTUP_TIMEOUT_MS = 3 * 60_000;
+
+/**
  * The server the app starts (§17): `dist/server.js` forked on the app's own binary as Node.js
  * (Electron's `fork` sets `ELECTRON_RUN_AS_NODE` and, on macOS, uses the helper binary so no
  * second dock icon appears). It is a normal child: when the app goes away it closes, while
@@ -117,7 +123,7 @@ export class ServerProcess {
       const deadline = setTimeout(() => {
         fail("The server exceeded its startup deadline");
         child.kill("SIGKILL");
-      }, this.opts.startupTimeoutMs ?? 60_000);
+      }, this.opts.startupTimeoutMs ?? STARTUP_TIMEOUT_MS);
       child.on("error", (error: NodeJS.ErrnoException) => {
         this.opts.log(`server: child process error (${error.code ?? "unknown"})`);
         if (!ready) fail("The server child process failed", error.code ?? null);

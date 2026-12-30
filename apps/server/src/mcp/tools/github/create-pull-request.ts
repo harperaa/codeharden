@@ -2,11 +2,11 @@ import { z } from "zod";
 import { hardenPreflight } from "../../../harden/verification/preflight-hook";
 import type { AppServices } from "../../../services/container";
 import { defineTool, type ToolAvailabilityContext } from "../../define";
-import { inGithubProject } from "./available";
+import { inTrackedProject } from "./available";
 
-/** Listed in GitHub projects, except to sessions with read-only permissions (§11.2). */
+/** Listed in projects with pull requests, except to sessions with read-only permissions (§11.2). */
 function available(services: AppServices, caller?: ToolAvailabilityContext): boolean {
-  if (!inGithubProject(services, caller)) return false;
+  if (!inTrackedProject(services, caller)) return false;
   if (!caller?.sessionId) return true;
   try {
     return services.sessions.detail(caller.sessionId).session.autonomy !== "read_only";
@@ -19,7 +19,7 @@ function available(services: AppServices, caller?: ToolAvailabilityContext): boo
 export const createPullRequestTool = defineTool({
   name: "create_pull_request",
   description:
-    "Push your branch and open a pull request for your work (or update the title/body of the one already open for your branch). The body gets `Fixes #<issue>` for your session's issue (or `issue`) and a link to this CodeDen session. Commit your changes first, or pass `commitMessage` to commit everything that is uncommitted. Use `draft: true` for work that is not ready for review. Only for GitHub projects.",
+    "Push your branch and open a pull request for your work (or update the title/body of the one already open for your branch). The body gets `Fixes #<issue>` for your session's issue (or `issue`) and a link to this CodeDen session. Commit your changes first, or pass `commitMessage` to commit everything that is uncommitted. Use `draft: true` for work that is not ready for review. In a project without GitHub nothing is pushed: CodeDen keeps the pull request on this computer.",
   roles: ["agent"],
   scope: "session",
   isAvailable: available,

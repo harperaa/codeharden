@@ -34,7 +34,7 @@ One pass, in order:
 
 1. **Kill switch.** If one is on, the pass stops here: nothing moves and nothing merges.
 2. **A new day.** At midnight (local time) it writes the daily digest, resets today's merge count, and lifts a pause caused by the daily budget.
-3. **Tidy up.** Work whose issue was closed on GitHub is settled, and work that failed for a reason outside its code (a session that died, a provider that dropped out) is put back.
+3. **Tidy up.** Work whose issue was closed is settled, and work that failed for a reason outside its code (a session that died, a provider that dropped out) is put back.
 4. **Per-item cap.** With a per-item cap set, work that has spent it stops: its running sessions are stopped and it waits for you (see [Spend per item](#spend-per-item)).
 5. **Move every item one step:** CI watched on the default branch after a merge, builds, reviews and merge checks, then **the merge queue**: every pull request that is ready merges.
 6. **Clean up.** Pull requests replaced by newer ones are closed, and finished work's sessions are archived.

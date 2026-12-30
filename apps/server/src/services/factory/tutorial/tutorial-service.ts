@@ -34,11 +34,12 @@ import {
   type NewMoment,
   problem,
   stopSince,
+  takenOnAs,
 } from "./machine";
-import { Merges } from "./on-github";
 import { missingHere, type ReadinessDeps, readyAgents } from "./readiness";
 import { TutorialSteps, type TutorialStepsDeps } from "./steps";
 import type { TutorialStore } from "./store";
+import { WorkRecord } from "./work-record";
 
 /**
  * The factory tutorial (§13): keeps where it is, moves it on when something really happened
@@ -74,7 +75,7 @@ const STOP_MS = 5_000;
 
 export class TutorialService {
   private readonly steps: TutorialSteps;
-  private readonly merges: Merges;
+  private readonly record: WorkRecord;
   private chain: Promise<unknown> = Promise.resolve();
   private timer: NodeJS.Timeout | undefined;
   private nextAt = 0;
@@ -84,8 +85,9 @@ export class TutorialService {
   private seenAt = Number.NEGATIVE_INFINITY;
 
   constructor(private readonly deps: TutorialDeps) {
-    this.steps = new TutorialSteps(deps, (t) => this.save(t));
-    this.merges = new Merges(deps.github);
+    const { github, projects, readiness } = deps;
+    this.record = new WorkRecord({ github, projects, exec: readiness.exec });
+    this.steps = new TutorialSteps(deps, (t) => this.save(t), this.record);
   }
 
   current(): Tutorial | null {
@@ -308,14 +310,15 @@ export class TutorialService {
         : null;
     if (!t.projectId) return { ...none, missing };
     const known = {
-      issue: filedIssue(t)?.number ?? null,
+      issue: filedIssue(t),
+      item: takenOnAs(t),
       darkSince: darkSince(t),
       stopSince: stopSince(t),
     };
     const facts = readFacts(this.deps, t.projectId, known);
     const { app, change } = facts;
     if (change?.stage === "merged" && app?.running)
-      change.live = await this.merges.isIn(t.projectId, app.sha, change);
+      change.live = await this.record.isMergeIn(t.projectId, app.sha, change);
     return { ...facts, missing };
   }
 
@@ -399,8 +402,12 @@ export class TutorialService {
 const same = (a: Tutorial, b: Tutorial) =>
   a === b || JSON.stringify({ ...a, updatedAt: "" }) === JSON.stringify({ ...b, updatedAt: "" });
 
-/** What is missing on this computer is looked for again only when the person asks. */
-const waitsForCheck = (t: Tutorial) => t.step === "ready" && t.problem !== null;
+/**
+ * What is missing on this computer is looked for again only when the person asks. One that was saved
+ * while GitHub had to be signed in for this step goes on by itself: it doesn't any more.
+ */
+const waitsForCheck = (t: Tutorial) =>
+  t.step === "ready" && t.problem !== null && t.problem.kind !== "github";
 
 /** Whether an event is about the tutorial's project, or about every factory. */
 function isAbout({ type, payload }: RawEventEnvelope, projectId: string): boolean {
