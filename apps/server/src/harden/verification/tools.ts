@@ -1,4 +1,5 @@
 import {
+  AllowLargePullRequestInput,
   GetVerificationInput,
   VerificationReviewSubmission,
   VerifyPullRequestInput,
@@ -6,6 +7,7 @@ import {
 import { type AnyServerTool, defineTool } from "../../mcp/define";
 import { asTool, forSession } from "../../mcp/tools/factory/shared";
 import { inGithubProject } from "../../mcp/tools/github/available";
+import { conflict } from "../../services/errors";
 import { REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { verificationOf } from "./routes";
 
@@ -87,6 +89,23 @@ export const getVerification = defineTool({
     }),
 });
 
+/** `allow_large_pull_request`: the PM lets one pull request go over the size limit. */
+export const allowLargePullRequest = defineTool({
+  name: "allow_large_pull_request",
+  description:
+    "Let one pull request outside the factory go over the size limit, because the work can't be split (an initial scaffold, a stack migration). Give the reason, and the pull request's number, or, when `create_pull_request` stopped a session before its pull request exists, that session's id: it then carries over to the pull request the session opens. Verification shows the size as allowed with your reason and goes on; one that stopped on its size starts again by itself. Size only: CI, the review, tests and protected areas still apply. Prefer having the work split when it can be. A factory item's uses `factory_allow_large_change`.",
+  roles: ["pm"],
+  scope: "project",
+  isAvailable: inGithubProject,
+  input: AllowLargePullRequestInput,
+  handler: async (input, { services, projectId, sessionId }) =>
+    asTool(() => {
+      // Who allowed it is part of the record.
+      if (!sessionId) throw conflict("Only a project manager's session can allow it", "no_session");
+      return verificationOf(services).allowLarge(projectId, input, sessionId);
+    }),
+});
+
 /** `verification_submit_review`: the verification reviewer's verdict (its work key only). */
 export const verificationSubmitReview = defineTool({
   name: "verification_submit_review",
@@ -107,5 +126,6 @@ export const verificationSubmitReview = defineTool({
 export const hardenVerificationTools: AnyServerTool[] = [
   verifyPullRequest,
   getVerification,
+  allowLargePullRequest,
   verificationSubmitReview,
 ];

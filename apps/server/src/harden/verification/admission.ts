@@ -24,8 +24,9 @@ export type AdmitOptions = Pick<PrRun, "trigger" | "requestedBy" | "previousRunI
      */
     stillDue?: () => boolean;
     /**
-     * A review handed over because no provider could take it, started again on the same head
-     * (`restart-review.ts`): only while `previousRunId` is still the latest run.
+     * Started again on the same head (`restart-review.ts`): a review handed over because no
+     * provider could take it, or a run stopped on a size the PM allowed since. Only while
+     * `previousRunId` is still the latest run.
      */
     restart?: true;
   };

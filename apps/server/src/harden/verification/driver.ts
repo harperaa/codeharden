@@ -21,6 +21,7 @@ import { decideReview } from "./review-plan";
 import { briefOutsideReviewer, startReviewer } from "./reviewer-start";
 import { reviewerFound } from "./reviewer-wait";
 import { failedAndFixed, type RunEnd } from "./run-end";
+import { sizeAllowance, takeAllowance, tellManagerOfSize } from "./size-allowance";
 
 /** How long a reviewer whose turn failed is left to its session's own retry. */
 const FAILED_REVIEWER_MINUTES = 5;
@@ -97,6 +98,11 @@ export class RunDriver {
     }
     const nowMs = this.ports.now().getTime();
     const tuning = this.ports.tuning(run.projectId);
+    const allowed = sizeAllowance(this.db, {
+      projectId: run.projectId,
+      prNumber: run.prNumber,
+      sessionId: a.owner?.id ?? null,
+    });
     const evaluate = (
       checks: ChecksState,
       failed: string[],
@@ -117,7 +123,7 @@ export class RunDriver {
         ciTimedOut: nowMs - a.firstSeenMs >= this.ports.ciGraceMs,
         limits: a.project.factoryLimits,
         tuning,
-        largeChange: null,
+        largeChange: allowed?.reason ?? null,
         revert: false,
         areas: this.ports.areas(run.projectId),
         now: this.ports.now().toISOString(),
@@ -125,6 +131,7 @@ export class RunDriver {
 
     // Stage 0: protected paths and size stop the run before any model call.
     if (!a.stage0Done) {
+      takeAllowance({ ports: this.ports, db: this.db }, a, allowed);
       const first = evaluate("pending", [], null).checks;
       const stops = first.filter(
         (c) => (c.name === "protected_paths" || c.name === "size") && c.state === "fail",
@@ -134,7 +141,9 @@ export class RunDriver {
           this.record(a, c, []);
         }
         const why = stops.map((c) => c.detail ?? c.name).join("; ");
-        return this.end.finish(a, "needs_person", why, first);
+        // A manager's session that is only too large goes to that manager, not to a person.
+        const told = await tellManagerOfSize(this.ports, a, stops);
+        return this.end.finish(a, told ? "failed" : "needs_person", why, first);
       }
       a.stage0Done = true;
     }

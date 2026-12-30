@@ -1,4 +1,5 @@
 import {
+  type AllowLargePullRequestInput,
   type Project,
   ReviewVerdict,
   truncateReviewSummary,
@@ -34,6 +35,7 @@ import { recordReview } from "./review-plan";
 import { qualifies } from "./rules";
 import { RunEnd } from "./run-end";
 import { VerificationSettingsStore } from "./settings";
+import { allowLarge } from "./size-allowance";
 import { StatusOutbox } from "./status-outbox";
 import { VerifiedFiles } from "./verified-files";
 
@@ -566,6 +568,25 @@ export class VerificationService {
     if (!project) return Promise.resolve({ kind: "refused", text: "No such project." });
     const ctx = { ports: this.ports, db: this.db, admission: this.admission };
     return requestRun(ctx, project, number, pmSessionId);
+  }
+
+  /** `allow_large_pull_request` (`size-allowance.ts`); a run its size stopped starts again. */
+  async allowLarge(
+    projectId: string,
+    input: AllowLargePullRequestInput,
+    pmSessionId: string,
+  ): Promise<string> {
+    const project = this.project(projectId);
+    if (!project) throw notFound("No such project", "project_not_found");
+    if (this.resetting !== null) {
+      throw conflict("A new record is being started: ask again", "verification_record");
+    }
+    const text = await allowLarge({ ports: this.ports, db: this.db }, project, input, pmSessionId);
+    // Now rather than on the next pass; one that fails here is tried again there.
+    void this.restarts
+      .tick()
+      .catch((error: unknown) => this.ports.log(`verification: ${errorMessage(error)}`));
+    return text;
   }
 
   /** `get_verification`: the latest run, each check's current result, and its findings. */
