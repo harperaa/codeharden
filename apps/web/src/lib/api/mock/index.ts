@@ -8,6 +8,7 @@ import {
 import { providerAvailability } from "@/components/composer/model-picker/logic";
 import type { CodeDenClient } from "../client";
 import { mockDevPreviewApi } from "../dev-preview-api";
+import { mockOwnerGrantsApi } from "../harden-owner-grants-api";
 import { ApiRequestError } from "../http";
 import { mockSecureFoundationApi } from "../secure-foundation-api";
 import { startAmbient } from "./ambient";
@@ -116,6 +117,7 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
     secureFoundation: mockSecureFoundationApi(),
     hardenSandboxes: mockHardenSandboxesApi(world),
     dashboard: lazyMockDashboardApi(),
+    ownerGrants: mockOwnerGrantsApi(),
     prodPreview: mockProdPreviewApi(),
     devPreview: mockDevPreviewApi({
       projectOf: (sessionId) =>

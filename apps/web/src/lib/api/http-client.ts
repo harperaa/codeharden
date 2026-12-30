@@ -63,6 +63,7 @@ import type { CodeDenClient, SendMode } from "./client";
 import { httpDevPreviewApi } from "./dev-preview-api";
 import { httpFactoryApi } from "./factory-api";
 import { httpDashboardApi } from "./harden-dashboard-api";
+import { httpOwnerGrantsApi } from "./harden-owner-grants-api";
 import { httpProdPreviewApi } from "./harden-prod-preview-api";
 import { httpHardenSandboxesApi } from "./harden-sandboxes-api";
 import { createFetcher } from "./http";
@@ -281,6 +282,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     devPreview: httpDevPreviewApi(http),
     hardenSandboxes: httpHardenSandboxesApi(http),
     dashboard: httpDashboardApi(http),
+    ownerGrants: httpOwnerGrantsApi(http),
     prodPreview: httpProdPreviewApi(http),
     async completeSetup() {
       await post("/setup/complete");

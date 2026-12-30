@@ -6,6 +6,7 @@ import { KillSwitchButton } from "@/components/factory/kill-switch";
 import { AgentClisSettingsSection } from "@/components/harden/agent-clis";
 import { DecisionStyleSettingsSection } from "@/components/harden/decision-style";
 import { FactoryAppPreviewSettingsSection } from "@/components/harden/factory-app-preview";
+import { OwnerGrantsSettingsSection } from "@/components/harden/owner-grants";
 import { AUTONOMY } from "@/components/thread/autonomy";
 import { useSnapshotData } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -129,6 +130,7 @@ export function GeneralSettings() {
         </SettingRow>
       </SettingsSection>
       <DecisionStyleSettingsSection />
+      <OwnerGrantsSettingsSection />
       <FactoryAppPreviewSettingsSection />
       <AgentClisSettingsSection />
       <TokenSaverSettingsSection />

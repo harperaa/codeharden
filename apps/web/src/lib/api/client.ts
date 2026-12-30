@@ -95,6 +95,7 @@ import type {
   VoiceApi,
 } from "./feature-apis";
 import type { DashboardApi } from "./harden-dashboard-api";
+import type { OwnerGrantsApi } from "./harden-owner-grants-api";
 import type { ProdPreviewApi } from "./harden-prod-preview-api";
 import type { HardenSandboxesApi } from "./harden-sandboxes-api";
 import type { AuthApi, NetworkApi } from "./network-api";
@@ -335,6 +336,8 @@ export interface CodeDenClient {
   readonly hardenSandboxes: HardenSandboxesApi;
   /** The Dashboard: everything that waits on you, across projects. */
   readonly dashboard: DashboardApi;
+  /** What the managers may finish on the owner's word (CodeHarden). */
+  readonly ownerGrants: OwnerGrantsApi;
   /** Prod preview: a session's worktree built and run beside the app (CodeHarden). */
   readonly prodPreview: ProdPreviewApi;
   loginCommand(tool: LoginToolId): Promise<LoginCommandResponse>;
