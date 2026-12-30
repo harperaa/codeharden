@@ -49,16 +49,19 @@ export interface CheckLine
   name: string;
 }
 
-/** One line per check or step. */
+/** One line per check or step; on a narrow screen its reason goes on a line of its own below. */
 export function CheckLines({ lines, testId }: { lines: CheckLine[]; testId: string }) {
   return (
-    <table className="w-full text-xs" data-testid={testId}>
-      <tbody>
+    <table className="w-full text-xs max-sm:block" data-testid={testId}>
+      <tbody className="max-sm:block">
         {lines.map((l) => {
           const finished = l.finishedAt ? new Date(l.finishedAt).toLocaleString() : undefined;
           return (
-            <tr key={l.key} className="border-b border-border/40 align-top">
-              <td className="py-0.5 pr-2">
+            <tr
+              key={l.key}
+              className="border-b border-border/40 align-top max-sm:flex max-sm:flex-wrap"
+            >
+              <td className="min-w-0 py-0.5 pr-2 break-words">
                 <JobLink url={l.url}>{l.name}</JobLink>
                 {l.attempt !== null && l.attempt > 1 && (
                   <span className="text-muted-foreground"> (attempt {l.attempt})</span>
@@ -70,7 +73,9 @@ export function CheckLines({ lines, testId }: { lines: CheckLine[]; testId: stri
               <td className="py-0.5 pr-2 tabular-nums" title={finished}>
                 {took(l)}
               </td>
-              <td className="py-0.5 break-words text-muted-foreground">{l.why}</td>
+              <td className="py-0.5 break-words text-muted-foreground empty:hidden max-sm:basis-full sm:empty:table-cell">
+                {l.why}
+              </td>
             </tr>
           );
         })}

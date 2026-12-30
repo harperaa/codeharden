@@ -85,9 +85,19 @@ function releaseText(r: VerificationReleaseView): string {
     const absent = r.steps.find((s) => s.label === r.failedStep)?.state === "missing";
     return `${text}: ${r.failedStep} ${absent ? "is missing" : "failed"}`;
   }
+  if (r.state === "running") {
+    return r.steps.some((s) => s.state === "waiting") ? "waits for approval on GitHub" : text;
+  }
   if (r.state !== "incomplete") return text;
-  const missing = r.steps.filter((s) => s.state === "missing").map((s) => s.label);
-  return missing.length ? `${text}: ${missing.slice(0, 3).join(", ")} missing` : text;
+  const left = (state: "missing" | "skipped") => {
+    const names = r.steps.filter((s) => s.state === state && s.group !== "other");
+    if (names.length === 0) return [];
+    const more = names.length > 3 ? ` and ${names.length - 3} more` : "";
+    const shown = names.slice(0, 3).map((s) => s.label);
+    return [`${shown.join(", ")}${more} ${state}`];
+  };
+  const why = [...left("missing"), ...left("skipped")].join("; ");
+  return why ? `${text}: ${why}` : text;
 }
 
 function Release({ r }: { r: VerificationReleaseView }) {
@@ -134,7 +144,13 @@ function Release({ r }: { r: VerificationReleaseView }) {
   );
 }
 
-function Releases({ releases }: { releases: VerificationReleaseView[] }) {
+function Releases({
+  releases,
+  readAt,
+}: {
+  releases: VerificationReleaseView[];
+  readAt: string | null;
+}) {
   const [all, setAll] = useState(false);
   // One that waits for you is never behind "Show more".
   const shown = releases.filter((r, i) => all || i < RELEASES_SHOWN || r.needsYou);
@@ -150,6 +166,15 @@ function Releases({ releases }: { releases: VerificationReleaseView[] }) {
           Show {releases.length - shown.length} more
         </Button>
       )}
+      <p
+        className="text-muted-foreground"
+        data-testid="verification-releases-read"
+        title={readAt ? new Date(readAt).toLocaleString() : undefined}
+      >
+        {readAt
+          ? `Read from GitHub and npm ${ago(readAt)}.`
+          : "Not read since the app started: this is what was last recorded."}
+      </p>
     </Row>
   );
 }
@@ -267,6 +292,10 @@ function PrHeads({ prs, onOpen }: { prs: VerificationPrHead[]; onOpen: (n: numbe
             <span className={cn((p.counts.failed ?? 0) > 0 && "text-status-failed")}>
               {countsSummary(p.counts)}
             </span>
+            {p.ciPassed && <span className="text-status-done">CI passed</span>}
+            {p.ciPassed === false && (
+              <span className="text-status-waiting">a CI check it needs hasn't passed</span>
+            )}
           </li>
         ))}
       </ul>
@@ -301,7 +330,7 @@ export function FollowedRows({
         </p>
       )}
       {prs.length > 0 && <PrHeads prs={prs} onOpen={onOpenPr} />}
-      {releases.length > 0 && <Releases releases={releases} />}
+      {releases.length > 0 && <Releases releases={releases} readAt={view.releasesReadAt} />}
       <Nightlies nightlies={nightlies} />
       {syncs.length > 0 && <Syncs syncs={syncs} />}
     </>

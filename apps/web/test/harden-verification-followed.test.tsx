@@ -46,7 +46,9 @@ describe("followed work on the Verification page", () => {
     const list = await screen.findByTestId("verification-releases");
     const rows = within(list).getAllByTestId("verification-release");
     expect(rows).toHaveLength(3);
-    expect(rows[0]?.textContent).toMatch(/v2026\.1230\.1149running/);
+    // One of its jobs waits there; nothing on this page approves it.
+    expect(rows[0]?.textContent).toContain("waits for approval on GitHub");
+    expect(screen.getByTestId("verification-releases-read").textContent).toMatch(/^Read from/);
     expect(rows[1]?.textContent).toContain("partly published: npm publish is missing");
     expect(rows[1]?.textContent).toContain("needs you");
     expect(rows[1]?.textContent).toContain("scripts/harden/publish.sh");
@@ -55,6 +57,34 @@ describe("followed work on the Verification page", () => {
     expect(failed?.textContent).toContain("failed at npm publish");
     // A newer release is out: this one waits for nobody.
     expect(failed?.textContent).not.toContain("needs you");
+  });
+
+  it("names what an incomplete release left out, skipped steps too", async () => {
+    const page = scenario();
+    const [first] = project().releases;
+    if (!first) throw new Error("no release");
+    const skipped = new Set(["codeql", "npx_start"]);
+    const steps = first.steps.map((s) => ({
+      ...s,
+      state: skipped.has(s.id) ? ("skipped" as const) : ("passed" as const),
+    }));
+    const releases = [{ ...first, state: "incomplete" as const, steps }];
+    show({
+      ...page,
+      projects: page.projects.map((p) => ({ ...p, releases, releasesReadAt: null })),
+    });
+    const row = await screen.findByTestId("verification-release");
+    expect(row.textContent).toContain("incomplete: CodeQL, Starts with npx skipped");
+    expect(screen.getByTestId("verification-releases-read").textContent).toContain(
+      "Not read since",
+    );
+  });
+
+  it("says whether all of a pull request's CI passed", async () => {
+    show();
+    const list = await screen.findByTestId("verification-prs");
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((r) => /CI passed/.test(r.textContent ?? ""))).toEqual([false, true, false]);
   });
 
   it("opens a release to every step with its state and job", async () => {

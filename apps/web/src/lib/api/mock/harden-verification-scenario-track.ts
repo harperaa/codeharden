@@ -75,6 +75,7 @@ export function mockHeadChecks(
     ],
     sync: false,
     labels: [],
+    seen: null,
     ...over,
   };
 }
@@ -249,6 +250,7 @@ export function storefrontTrack(): Partial<VerificationProjectView> {
         { npm_publish: "failed" },
       ),
     ],
+    releasesReadAt: iso(2 * MIN),
     nightlies: [nightly(902, 0, "passed"), nightly(901, 1, "failed")],
     syncs: [
       sync(141, { title: "Sync upstream to 0.18.0" }),
@@ -277,6 +279,16 @@ export function storefrontTrack(): Partial<VerificationProjectView> {
         headSha: sha("a"),
         state: "open",
         counts: { passed: 5, failed: 1, missing: 1, skipped: 2 },
+        ciPassed: null,
+      },
+      {
+        prNumber: 138,
+        title: "Show the delivery date at checkout",
+        url: `${REPO}/pull/138`,
+        headSha: sha("f"),
+        state: "open",
+        counts: { passed: 7, skipped: 2 },
+        ciPassed: true,
       },
       {
         prNumber: 137,
@@ -285,6 +297,7 @@ export function storefrontTrack(): Partial<VerificationProjectView> {
         headSha: sha("e"),
         state: "merged",
         counts: { passed: 7, skipped: 2 },
+        ciPassed: null,
       },
     ],
   };

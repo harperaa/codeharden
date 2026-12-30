@@ -105,6 +105,13 @@ export function foldSummary(view: VerificationProjectView, days: number): FoldFi
       bad: true,
       hint: "Now: open pull requests whose latest run failed, however long ago it ended, and upstream syncs with a failed check",
     });
+  const unjudged = count("not_verified");
+  if (unjudged > 0)
+    out.push({
+      key: "notVerified",
+      text: `${unjudged} not verified`,
+      hint: "Now: open pull requests whose latest run had no CI or no reviewer to judge them, so nothing was found wrong and nothing waits for you",
+    });
   if (findings + candidates > 0)
     out.push({
       key: "decide",

@@ -83,6 +83,7 @@ function openItem(over: Partial<VerificationOpenItem>, now: Date): VerificationO
     runId: `run-${over.prNumber ?? 1}`,
     headSha: sha("a"),
     state: "needs_person",
+    why: null,
     failures: [],
     fixRounds: 0,
     startedAt: new Date(now.getTime() - 3 * 60 * 60_000).toISOString(),
@@ -272,6 +273,17 @@ export function verificationScenario(variant: VerificationVariant) {
         }),
         series: trend(days_, 3),
         causes: [{ cause: "type_error", counts: days_.map((_, i) => (i % 9 === 1 ? 1 : 0)) }],
+        open: [
+          openItem(
+            {
+              prNumber: 58,
+              state: "not_verified",
+              why: "ci: No CI check reported on this commit",
+              failures: [{ check: "ci", cause: "ci_not_started" }],
+            },
+            now,
+          ),
+        ],
       },
       days_,
     );
