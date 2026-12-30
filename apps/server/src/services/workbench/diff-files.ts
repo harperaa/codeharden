@@ -1,4 +1,5 @@
 import type { DiffFile, DiffFileStat } from "@codeden/contracts";
+import { FILE_START, hardenAfter, hardenPatchHeader } from "../../harden/patch-lines";
 
 const CHANGE: Record<DiffFileStat["status"], DiffFile["change"]> = {
   added: "add",
@@ -12,7 +13,7 @@ const CHANGE: Record<DiffFileStat["status"], DiffFile["change"]> = {
 /** Split a unified `git diff` into per-file patches keyed by the new (or deleted) path. */
 export function splitPatch(diff: string): Map<string, string> {
   const out = new Map<string, string>();
-  const chunks = diff.split(/^(?=diff --git )/m).filter((c) => c.startsWith("diff --git "));
+  const chunks = diff.split(FILE_START).filter((c) => c.startsWith("diff --git "));
   for (const chunk of chunks) {
     const path = patchPath(chunk);
     if (path !== undefined) out.set(path, chunk);
@@ -22,12 +23,13 @@ export function splitPatch(diff: string): Map<string, string> {
 
 /** Path a file patch belongs to: `+++ b/<path>`, or `--- a/<path>` for deletions. */
 function patchPath(chunk: string): string | undefined {
-  const plus = /^\+\+\+ b\/(.+)$/m.exec(chunk)?.[1];
+  const lines = hardenPatchHeader(chunk);
+  const plus = hardenAfter(lines, "+++ b/");
   if (plus) return unquote(plus);
-  const minus = /^--- a\/(.+)$/m.exec(chunk)?.[1];
+  const minus = hardenAfter(lines, "--- a/");
   if (minus) return unquote(minus);
   // Binary files and pure renames carry no ---/+++ lines.
-  const header = /^diff --git a\/(.+) b\/(.+)$/m.exec(chunk);
+  const header = /^diff --git a\/(.+) b\/(.+)$/s.exec(lines[0] ?? "");
   return header?.[2] ? unquote(header[2]) : undefined;
 }
 
@@ -59,21 +61,23 @@ export function statsFromPatch(diff: string): DiffFileStat[] {
       if (line.startsWith("+") && !line.startsWith("+++")) additions++;
       else if (line.startsWith("-") && !line.startsWith("---")) deletions++;
     }
-    const status: DiffFileStat["status"] = /^new file mode/m.test(chunk)
+    const header = hardenPatchHeader(chunk);
+    const has = (start: string) => hardenAfter(header, start) !== undefined;
+    const status: DiffFileStat["status"] = has("new file mode")
       ? "added"
-      : /^deleted file mode/m.test(chunk)
+      : has("deleted file mode")
         ? "deleted"
-        : /^rename from/m.test(chunk)
+        : has("rename from")
           ? "renamed"
           : "modified";
-    const oldPath = /^rename from (.+)$/m.exec(chunk)?.[1];
+    const oldPath = hardenAfter(header, "rename from ");
     stats.push({
       path,
       ...(oldPath ? { oldPath } : {}),
       status,
       additions,
       deletions,
-      binary: /^Binary files /m.test(chunk),
+      binary: has("Binary files "),
     });
   }
   return stats;
