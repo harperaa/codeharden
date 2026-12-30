@@ -69,6 +69,18 @@ describe("the Verification page's contracts", () => {
               finishedAt: at,
               accepted: false,
             },
+            {
+              prNumber: 8,
+              runId: "r8",
+              headSha: sha,
+              state: "not_verified",
+              why: "ci: No CI check reported",
+              failures: [{ check: "ci", cause: "ci_not_started" }],
+              fixRounds: 0,
+              startedAt: at,
+              finishedAt: at,
+              accepted: false,
+            },
           ],
           escapes: [
             {

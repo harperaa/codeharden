@@ -57,6 +57,11 @@ export const VerificationHeadChecks = z.object({
   /** The pull request is an upstream sync, and its labels then; empty otherwise. */
   sync: z.boolean().default(false),
   labels: z.array(z.string().max(100)).max(100).default([]),
+  /**
+   * What the app's GitHub sync said of the pull request at this reading, hashed: while it still
+   * says that, a settled head isn't read again after a restart. Null for a release's commit.
+   */
+  seen: z.string().max(100).nullable().default(null),
 });
 export type VerificationHeadChecks = z.infer<typeof VerificationHeadChecks>;
 
@@ -87,8 +92,8 @@ export type VerificationReleaseStep = z.infer<typeof VerificationReleaseStep>;
 
 /**
  * Where a release stands. `partly_published`: npm has it and the installers are missing, or the
- * reverse. `incomplete`: nothing failed, but a check never reported (or nothing was published),
- * so it isn't a pass.
+ * reverse. `incomplete`: nothing failed, but a check never reported or was skipped (or nothing was
+ * published), so it isn't a pass.
  */
 export const VerificationReleaseState = z.enum([
   "running",
@@ -125,6 +130,13 @@ export const VerificationRelease = z.object({
   lastActivityAt: Timestamp,
 });
 export type VerificationRelease = z.infer<typeof VerificationRelease>;
+
+/** `release.removed`: a release whose tag GitHub no longer lists. */
+export const VerificationReleaseRemoved = z.object({
+  projectId: Id,
+  tag: z.string().min(1).max(200),
+});
+export type VerificationReleaseRemoved = z.infer<typeof VerificationReleaseRemoved>;
 
 /** One attempt of a nightly end-to-end run (`nightly.recorded`, once per run and attempt). */
 export const VerificationNightly = z.object({
@@ -193,6 +205,11 @@ export const VerificationPrHead = z.object({
   state: z.enum(["draft", "open", "merged", "closed"]),
   /** Checks by state; empty until the head was read. */
   counts: z.partialRecord(VerificationTrackState, z.int().nonnegative()),
+  /**
+   * Whether every CI check the project lists or requires passed on the head of an open pull
+   * request, the same answer the Dashboard's merge rule uses; null while it isn't known.
+   */
+  ciPassed: z.boolean().nullable().default(null),
 });
 export type VerificationPrHead = z.infer<typeof VerificationPrHead>;
 

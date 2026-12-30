@@ -40,6 +40,7 @@ const head = {
   checks: [check],
   sync: false,
   labels: [],
+  seen: null,
 };
 const release = {
   projectId: "p1",
@@ -105,13 +106,15 @@ describe("what the Verification page follows", () => {
     expect(roundTrip(VerificationPrChecks, answer)).toEqual(answer);
     const { prNumber, title, url } = sync;
     const pr = { prNumber, title, url, headSha: sha, state: "merged", counts: { passed: 2 } };
-    expect(roundTrip(VerificationPrHead, pr)).toEqual(pr);
+    expect(roundTrip(VerificationPrHead, pr)).toEqual({ ...pr, ciPassed: null });
+    expect(roundTrip(VerificationPrHead, { ...pr, ciPassed: false }).ciPassed).toBe(false);
   });
 
   it("takes them as records", () => {
     for (const [kind, payload] of [
-      ["head_checks.recorded", head],
+      ["head_checks.recorded", { ...head, seen: "0123456789abcdef" }],
       ["release.recorded", release],
+      ["release.removed", { projectId: "p1", tag: release.tag }],
       ["nightly.recorded", nightly],
     ]) {
       const record = { seq: 1, projectId: "p1", at, kind, payload };
@@ -129,6 +132,8 @@ describe("what the Verification page follows", () => {
     expect(shape.releases.parse(undefined)).toEqual([]);
     expect(shape.nightlies.parse(undefined)).toEqual([]);
     expect(shape.syncs.parse(undefined)).toEqual([]);
+    expect(shape.releasesReadAt.parse(undefined)).toBeNull();
+    expect(shape.releasesReadAt.parse(at)).toBe(at);
     // Written before the choice was dated: nobody is taken to have chosen.
     expect(VerificationProjectSettings.parse({ mode: false }).modeChosenAt).toBeNull();
   });

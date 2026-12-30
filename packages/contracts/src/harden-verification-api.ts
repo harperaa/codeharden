@@ -400,12 +400,14 @@ export const VerificationTrendPoint = z.object({
 });
 export type VerificationTrendPoint = z.infer<typeof VerificationTrendPoint>;
 
-/** A pull request whose latest run hasn't finished, needs a person, or failed (`open`). */
+/** A pull request whose latest run hasn't finished, needs a person, failed or couldn't verify it. */
 export const VerificationOpenItem = z.object({
   prNumber: z.int().positive(),
   runId: Id,
   headSha: z.string().min(1),
-  state: z.enum(["running", "needs_person", "failed"]),
+  state: z.enum(["running", "needs_person", "failed", "not_verified"]),
+  /** Why it ended `not_verified`; null otherwise. */
+  why: z.string().max(1000).nullable().default(null),
   /** The checks that failed on the run, with their causes. */
   failures: z
     .array(z.object({ check: VerificationCheckName, cause: VerificationCause.nullable() }))
@@ -467,6 +469,8 @@ export const VerificationProjectView = z.object({
   mergeOrder: z.array(VerificationMergeOrderEntry).max(VERIFICATION_MERGE_ORDER_MAX).default([]),
   /** The project's latest releases, newest first (`harden-verification-track.ts`). */
   releases: z.array(VerificationReleaseView).max(30).default([]),
+  /** When the releases were last read from GitHub and npm; null: not since the app started. */
+  releasesReadAt: Timestamp.nullable().default(null),
   /** The latest nightly end-to-end runs, newest first, each run's newest attempt. */
   nightlies: z.array(VerificationNightly).max(30).default([]),
   /** Upstream sync pull requests: the open ones, and those that ended in the window. */

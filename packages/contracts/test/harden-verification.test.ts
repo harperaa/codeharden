@@ -315,6 +315,7 @@ describe("verification records", () => {
     expect(() => VerificationRun.parse({ ...preflight, prNumber: 12 })).toThrow();
     expect(() => VerificationRun.parse({ ...preflight, headSha: sha })).toThrow();
     expect(() => VerificationRun.parse({ ...preflight, state: "needs_person" })).toThrow();
+    expect(() => VerificationRun.parse({ ...preflight, state: "not_verified" })).toThrow();
     expect(() => VerificationRun.parse({ ...preflight, state: "superseded" })).toThrow();
     expect(() => VerificationRun.parse({ ...run, prNumber: null, headSha: null })).toThrow();
     expect(() => VerificationRun.parse({ ...run, changeKey: "k" })).toThrow();
@@ -466,6 +467,7 @@ describe("verification records", () => {
       ["run.started", run],
       ["check.finished", check],
       ["run.finished", { ...run, state: "needs_person", finishedAt: at }],
+      ["run.finished", { ...run, state: "not_verified", finishedAt: at }],
       ["fix.started", fix],
       [
         "fix.finished",
