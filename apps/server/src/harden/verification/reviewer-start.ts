@@ -5,6 +5,7 @@ import { withReviewerLessons } from "./brief-lessons";
 import type { PrRead, VerificationPorts } from "./ports";
 import { deltaReviewerBrief, outsideReviewerBrief, reviewerBrief } from "./prompts";
 import { reviewerForClass, startEffort } from "./review-class";
+import { reviewerFound, reviewerRetryDue, reviewerWaits } from "./reviewer-wait";
 
 /**
  * A run's reviewer (`docs/codeharden-verification-design.md` §3.1): started on exactly the run's
@@ -52,18 +53,18 @@ export async function startReviewer(
   if (!used) {
     // Picked again while it waits: a provider that became available starts the review, and the
     // run keeps the one it used (recorded with the run's end).
-    const choice = sessions.reviewer(a.run.projectId, {
-      provider: a.owner?.provider ?? null,
-      model: a.owner?.model ?? null,
-    });
-    if ("wait" in choice) {
-      a.reviewerWait = choice.wait;
-      return;
-    }
+    // The wait is said and ends: a retry, then a person (`reviewer-wait.ts`).
+    const nowMs = ports.now().getTime();
+    const choice = sessions.reviewer(
+      a.run.projectId,
+      { provider: a.owner?.provider ?? null, model: a.owner?.model ?? null },
+      { retry: reviewerRetryDue(a, nowMs) },
+    );
+    if ("wait" in choice) return reviewerWaits(ports, a, choice.wait, nowMs);
     // With the person's model and effort for the run's class (phase 4b; never a sensitive one).
     used = reviewerForClass(choice, a.settings.reviewByClass, a.run.changeClass);
     a.run = { ...a.run, reviewerUsed: used };
-    a.reviewerWait = null;
+    reviewerFound(a);
   }
   // A head in another repository (a fork) is outside whatever else is true, and the base
   // repository's branches don't hold it: its reviewer starts on the base branch in a sandbox and

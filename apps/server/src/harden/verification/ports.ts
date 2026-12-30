@@ -250,10 +250,14 @@ export interface VerificationSessions {
   place(sessionId: string): "sandbox" | "local" | "unknown";
   /** The sandbox backend an outside reviewer may use in this project; null when none is set up. */
   sandboxFor(projectId: string): string | null;
-  /** `pickReviewer` over the providers available now. */
+  /**
+   * `pickReviewer` over the providers available now (detected again when that is old). `retry`:
+   * the run has waited a while, so a provider only skipped after an earlier failure counts too.
+   */
   reviewer(
     projectId: string,
     author: { provider: string | null; model: string | null },
+    opts?: { retry?: boolean },
   ): { provider: string; model: string | null; crossProvider: boolean } | { wait: string };
   /** The new session's id; a start queued behind a sandbox's limit is accepted work too. */
   start(spec: StartSpec): Promise<string>;
@@ -262,6 +266,8 @@ export interface VerificationSessions {
   stop(sessionId: string): Promise<void>;
   /** Not working, nothing queued for it. */
   idle(sessionId: string): boolean;
+  /** Why the session's last turn failed, while it stands failed; null otherwise. */
+  failure(sessionId: string): string | null;
   /** Exists, isn't archived, and its provider can take work now. */
   usable(sessionId: string): boolean;
   /** Model cost of these sessions so far (USD); null when unknown. */

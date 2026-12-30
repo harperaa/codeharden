@@ -39,14 +39,14 @@ export const verifyPullRequest = defineTool({
 export const getVerification = defineTool({
   name: "get_verification",
   description:
-    "Where a pull request's verification stands: its latest run (head, state, change class, reviewer), every recorded check with its result and cause, and the reviewer's findings.",
+    "Where a pull request's verification stands: its latest run (head, state, change class, reviewer and its session, or why no reviewer could start yet), every recorded check with its result and cause, and the reviewer's findings.",
   roles: ["pm"],
   scope: "project",
   isAvailable: inGithubProject,
   input: GetVerificationInput,
   handler: async (input, { services, projectId }) =>
     asTool(() => {
-      const { run, checks, findings } = verificationOf(services).get(projectId, input.number);
+      const { run, checks, findings, live } = verificationOf(services).get(projectId, input.number);
       if (!run) return `#${input.number} hasn't been verified yet.`;
       return {
         run: {
@@ -56,6 +56,9 @@ export const getVerification = defineTool({
           trigger: run.trigger,
           changeClass: run.changeClass,
           reviewer: run.reviewerUsed,
+          // While it runs: the reviewer's session, or why none could start yet.
+          reviewerSession: live?.reviewerSession ?? null,
+          reviewerWaitsBecause: live?.waiting ?? null,
           startedAt: run.startedAt,
           finishedAt: run.finishedAt,
         },

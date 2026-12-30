@@ -555,9 +555,12 @@ export class VerificationService {
   /** `get_verification`: the latest run, each check's current result, and its findings. */
   get(projectId: string, number: number) {
     const run = this.db.runs({ projectId, prNumber: number }).at(-1);
-    if (!run) return { run: null, checks: [], findings: [] };
+    if (!run) return { run: null, checks: [], findings: [], live: null };
+    const a = this.active.get(run.id);
     return {
-      run,
+      // The record names the reviewer when the run ends; one chosen since it started is known here.
+      run: a ? { ...run, reviewerUsed: a.run.reviewerUsed } : run,
+      live: a ? { reviewerSession: a.reviewer?.sessionId ?? null, waiting: a.reviewerWait } : null,
       checks: latestPerCheck(this.db.checks({ runId: run.id })),
       findings: this.db.findings({ projectId, prNumber: number }).filter((f) => f.runId === run.id),
     };

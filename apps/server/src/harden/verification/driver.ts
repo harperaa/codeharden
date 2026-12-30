@@ -18,7 +18,11 @@ import type { Recorder } from "./recorder";
 import { DECIDED_BY_VERDICT } from "./reuse";
 import { decideReview } from "./review-plan";
 import { briefOutsideReviewer, startReviewer } from "./reviewer-start";
+import { reviewerFound } from "./reviewer-wait";
 import { failedAndFixed, type RunEnd } from "./run-end";
+
+/** How long a reviewer whose turn failed is left to its session's own retry. */
+const FAILED_REVIEWER_MINUTES = 5;
 
 /**
  * One step of a run on its head (`docs/codeharden-verification-design.md` §3.1, "What one run
@@ -381,8 +385,11 @@ export class RunDriver {
       return;
     }
     r.idleSinceMs ??= nowMs;
-    if (nowMs - r.idleSinceMs < a.settings.stallMinutes * 60_000) return;
-    if (!r.nudged) {
+    // One that failed won't answer a nudge: it is replaced once its own retry had time to run.
+    const failure = sessions.failure(r.sessionId);
+    const wait = failure === null ? a.settings.stallMinutes : FAILED_REVIEWER_MINUTES;
+    if (nowMs - r.idleSinceMs < Math.min(wait, a.settings.stallMinutes) * 60_000) return;
+    if (!r.nudged && failure === null) {
       await sessions.message(r.sessionId, REVIEW_NUDGE);
       r.nudged = true;
       r.idleSinceMs = null;
@@ -394,7 +401,7 @@ export class RunDriver {
     if (a.stalls >= 2) {
       a.reviewPerson = {
         cause: "reviewer_stalled",
-        detail: "Two reviewers stopped without a verdict: a person reviews it",
+        detail: `Two reviewers stopped without a verdict${failure ? ` (the last one failed: ${failure.slice(0, 200)})` : ""}: a person reviews it`,
       };
     }
   }
@@ -418,6 +425,7 @@ export class RunDriver {
     a.findings = [];
     a.reviewPerson = null;
     a.stalls = 0;
+    reviewerFound(a);
     a.failSinceMs = null;
     if (r) {
       await this.ports.sessions
