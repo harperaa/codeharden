@@ -333,6 +333,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     runner: opts.runner,
     runners,
     inbox,
+    store: opts.store,
     artifacts,
     settings: opts.settings,
     launcher,
