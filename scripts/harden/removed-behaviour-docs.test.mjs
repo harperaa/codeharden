@@ -17,6 +17,18 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Behaviour that was removed: the phrases that described it and what replaced it. */
 const REMOVED = [
   {
+    id: "managers-always-ask",
+    what: "the orchestrator and the PMs ask the user for every merge, release and approval card, also when the user already asked for the work",
+    replacedBy:
+      "one yes from the user covers finishing the work (docs/codeharden-owner-grants.md, `apps/server/src/harden/owner-grants/`)",
+    phrases: [
+      /\bthe PM (?:can't|cannot|never) merges? (?:on its own|pull requests)\b/i,
+      /\bIt never merges on its own\b/,
+      /\bask you to act always wait for you\b/i,
+      /\bmerges, releases, protected areas, untrusted authors and approvals follow the same rules as before\b/i,
+    ],
+  },
+  {
     id: "sync-auto-merge",
     what: 'the "Upstream sync merge" workflow merges an approved sync by itself',
     replacedBy:

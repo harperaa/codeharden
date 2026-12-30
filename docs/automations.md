@@ -50,7 +50,7 @@ Choose **Starts off** or **Starts on** in the header, then **Save**, or **Save a
 
 **From the PM.** Ask your PM ("run the linter every night and tell me what fails") and it can create the automation with `create_automation`, or change one with `update_automation`, using the same validation. PM-created automations start off and say **Created by the PM**, so you can check the prompt and permissions before switching them on.
 
-- **A change to what an automation does switches it off.** When the PM changes the trigger, the action (the prompt, agent or permissions included) or the guards of an automation that's on, it's switched off in the same change, and your inbox gets **Automation switched off: the project manager changed "…"**, listing each setting's old and new value. It runs again only once you switch it on.
+- **A change to what an automation does switches it off.** When the PM changes the trigger, the action (the prompt, agent or permissions included) or the guards of an automation that's on, it's switched off in the same change, and your inbox gets **Automation switched off: the project manager changed "…"**, listing each setting's old and new value. It runs again only once you switch it on. When you asked the PM for the change and its [owner grant](codeharden-owner-grants.md) covers it, the automation stays on and the inbox tells you what changed.
 - **Renaming it, a new description or a new work key keeps it on.**
 - **Some automations are yours alone.** The PM can't change automations for all projects, or automations defined in a `.md` file (those are edited in the file).
 
@@ -159,7 +159,7 @@ Guards are checked in this order every time a trigger fires:
 
 Every outcome is recorded as a run: `queued`, `running`, `completed`, `failed`, `skipped` or `cancelled`. Skipped runs carry a reason: `overlap`, `concurrency`, `quiet_hours`, `daily_cap`, `disabled`, `skipped_by_pm`, `conflict_skip` or `factory_intake`. Session runs follow their session, and link to it both ways. Skipped runs send an `automation.skipped` notice to the PM, which may take over or adjust the schedule.
 
-PMs manage automations with `list_automations`, `create_automation` and `update_automation` (created off; changing what one that's on does switches it off; automations for all projects and files are yours to change, see [From the PM](#create-an-automation)), `run_automation`, `list_scheduled_runs`, `skip_next_run`, `pause_automation` / `resume_automation` (no cron or event runs while paused) and `cancel_queued_run`.
+PMs manage automations with `list_automations`, `create_automation` and `update_automation` (created off; changing what one that's on does switches it off, unless an [owner grant](codeharden-owner-grants.md) covers it; automations for all projects and files are yours to change, see [From the PM](#create-an-automation)), `run_automation`, `list_scheduled_runs`, `skip_next_run`, `pause_automation` / `resume_automation` (no cron or event runs while paused) and `cancel_queued_run`.
 
 ## The file format
 
