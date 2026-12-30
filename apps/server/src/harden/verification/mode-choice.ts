@@ -120,7 +120,7 @@ export function noticeDefaultOn(
     id: `harden-verification-default-on:${projectId}`,
     projectId,
     title: `Verification is on for ${projectName}`,
-    body: "Every pull request opened outside the factory is now verified: CI, tests, an independent review and fix rounds. Releases and upstream syncs are followed on the Verification page too. Verification is on by default in software and dark factory projects; nobody had chosen for this one. To switch it off, use the Verification mode switch in the strip above this project's PM thread.",
+    body: "Every pull request this project's sessions open outside the factory is now verified: CI, tests, an independent review and fix rounds. The Verification page shows each one, with every check GitHub reports on it. Verification is on by default in software and dark factory projects; nobody had chosen for this one. To switch it off, use the Verification mode switch in the strip above this project's PM thread.",
   });
   const now = ports.now();
   settings.setProject(projectId, { ...current, modeNoticeAt: now.toISOString() }, now);
