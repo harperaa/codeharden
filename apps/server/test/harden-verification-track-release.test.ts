@@ -19,6 +19,7 @@ import {
   RELEASE_SHA,
   recordedWorld,
   releaseHead,
+  releaseRun,
   scriptedTrack,
   TAG,
   type TrackWorld,
@@ -136,7 +137,9 @@ describe("a release", () => {
       failedStep: "GitHub release with its files",
       needsYou: true,
     });
-    expect(release().todo).toMatch(/Start the "Release CodeHarden" workflow/);
+    // This commit has no other workflow that publishes.
+    expect(release().todo).toMatch(/Start the "Desktop installers" workflow/);
+    expect(release().todo).not.toContain("Release CodeHarden");
     expect(states()).toMatchObject({
       npm_publish: "passed",
       installers_macos_build: "missing",
@@ -174,6 +177,7 @@ describe("a release", () => {
       installers_macos_signing: "failed",
       installers_windows_build: "passed",
     });
+    expect(release().todo).toMatch(/re-run its failed jobs.*"Desktop installers" again/);
   });
 
   it("follows a re-run after a failure, and keeps one release", async () => {
@@ -301,17 +305,82 @@ describe("a release", () => {
     expect(release().state).toBe("failed");
   });
 
-  it("waits for the owner's approval in words", async () => {
+  it("waits for the owner's approval in words, however long it takes, and isn't failed", async () => {
     world.releases = [];
     world.runs.set(DESKTOP, [workflowRun(RUN, { status: "waiting", conclusion: null })]);
+    const waiting = { status: "waiting", startedAt: null };
     world.jobs.set(RUN, [
-      job("build and sign (macos-latest)", null, { status: "waiting", startedAt: null }),
+      job("Check the tag", "success"),
+      buildJob("ubuntu"),
+      job("build and sign (macos-latest)", null, waiting),
+      job("build and sign (windows-latest)", null, waiting),
     ]);
+    await tick(24 * 60);
+    expect(release()).toMatchObject({ state: "running", needsYou: false, todo: null });
+    for (const id of ["installers_macos_build", "installers_windows_build"]) {
+      expect(step(id)).toMatchObject({ state: "waiting", why: expect.stringMatching(/approval/) });
+    }
+    expect(states()).toMatchObject({
+      npm_publish: "passed",
+      installers_linux_launch: "passed",
+      github_release: "queued",
+    });
+  });
+
+  it("shows its dry run as a rehearsal, which never changes how it stands", async () => {
+    const dry = { title: `Desktop installers ${TAG} (dry run)` };
+    env.ports.github.repo = () => ({ fullName: "acme/p1", defaultBranch: "harden" });
+    world.releases = [];
+    world.npm = { latest: null, versions: {} };
+    world.runs.set(DESKTOP, [
+      workflowRun(RUN - 1, { ...dry, status: "in_progress", conclusion: null }),
+      workflowRun(RUN - 2, { ...dry, conclusion: "failure" }),
+      // Another branch's version of the workflow rehearses that branch.
+      workflowRun(RUN + 5, { ...dry, headBranch: "rehearsal/x", conclusion: "failure" }),
+    ]);
+    env.state.nowMs = Date.parse("2026-12-30T17:00:00.000Z");
     await tick();
-    expect(release().state).toBe("running");
-    expect(step("installers_macos_build")).toMatchObject({
-      state: "waiting",
-      why: expect.stringMatching(/approval/),
+    expect(release()).toMatchObject({
+      state: "running",
+      rehearsal: { state: "running", startedBy: "harperaa" },
+    });
+    expect(running()).toMatchObject({ releases: 1 });
+    expect(states()).toMatchObject({ installers_macos_build: "queued" });
+    // Then the real one.
+    const { runs, releases, npm } = recordedWorld();
+    Object.assign(world, { releases, npm });
+    const own = runs.get(DESKTOP) ?? [];
+    world.runs.set(DESKTOP, [...own, workflowRun(RUN - 1, { ...dry, conclusion: "failure" })]);
+    env.state.nowMs = AFTER_MS;
+    await tick();
+    expect(release()).toMatchObject({ state: "passed", rehearsal: { state: "failed" } });
+  });
+
+  describe("where the repository has the release workflow too", () => {
+    const FILE = "harden-release.yml";
+    beforeEach(() => {
+      const path = `.github/workflows/${FILE}`;
+      world.workflows = [...world.workflows, { path, text: "on: workflow_dispatch\njobs: {}\n" }];
+    });
+
+    it("asks for none of that workflow's jobs of a release made without it", async () => {
+      await tick();
+      expect(release()).toMatchObject({ state: "passed", startedBy: { how: "terminal" } });
+      expect(step("release_check")).toBeUndefined();
+    });
+
+    it("asks for none of them either when its run stopped and the release was made without it", async () => {
+      world.runs.set(FILE, [releaseRun(RUN - 1, { conclusion: "failure" })]);
+      world.jobs.set(RUN - 1, [job("Check the release", "failure")]);
+      await tick();
+      expect(release()).toMatchObject({ state: "passed", startedBy: { how: "terminal" } });
+    });
+
+    it("names it as the way to go on", async () => {
+      world.npm = { latest: null, versions: {} };
+      await tick(3 * 60);
+      expect(release()).toMatchObject({ state: "partly_published", failedStep: "npm publish" });
+      expect(release().todo).toMatch(/Start the "Release CodeHarden" workflow/);
     });
   });
 });

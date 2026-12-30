@@ -24,7 +24,9 @@ import {
   RELEASE_FILES,
   RELEASE_WORKFLOW_JOBS,
 } from "./release-jobs";
+import { runsThatCount } from "./release-runs";
 import { fromJob, jobState, type Step, step } from "./release-step";
+import { todoOf } from "./release-todo";
 import { isReleaseWorkflow, unprovenJobs, workflowJob, workflowSteps } from "./release-workflow";
 
 /**
@@ -46,6 +48,10 @@ export interface ReleaseFacts {
   nightlyStep: VerificationReleaseStep | null;
   /** The publishing runs that count, newest first, each with its latest attempt's jobs. */
   runs: ReadonlyArray<{ run: TrackWorkflowRun; jobs: readonly TrackJob[] }>;
+  /** The newest dry run for the tag: shown, and never part of how the release stands. */
+  rehearsal: TrackWorkflowRun | null;
+  /** The repository has "Release CodeHarden" at the release's commit. */
+  releaseWorkflow: boolean;
   npm: TrackNpm;
   github: TrackGithubRelease | null;
   now: Date;
@@ -344,35 +350,6 @@ function releaseSteps(f: ReleaseFacts): Step[] {
     : terminalRelease(f, all);
 }
 
-/** What to do about a release, by the step it stopped at. */
-function todoOf(f: ReleaseFacts, at: Step | undefined, state: VerificationReleaseState) {
-  const tag = f.tag.name;
-  const rerun = `Open the job, fix the cause and re-run its failed jobs on GitHub`;
-  if (!at || (state !== "failed" && state !== "partly_published")) return null;
-  const inRun = at.attempt !== null && isBad(at.state);
-  if (at.id === "npm_latest") return `Check \`latest\` on npm and point it at ${tag}.`;
-  const again = `${rerun}, or start "Release CodeHarden" again for ${tag}: it skips what is out.`;
-  switch (at.group) {
-    case "npm":
-    case "package":
-      if (at.id === "package_build") break;
-      return inRun
-        ? again
-        : `Publish ${tag} to npm: scripts/harden/publish.sh on a clean checkout of the tag.`;
-    case "pipeline":
-    case "installers":
-    case "github":
-      return inRun
-        ? again
-        : `Start the "Release CodeHarden" workflow for ${tag} with the dry run off: it adds what is missing.`;
-    case "other":
-      return `${rerun}.`;
-    default:
-      break;
-  }
-  return `Open the check and fix the cause on the branch. If it was a passing fault, re-run it; otherwise cut a new release: ${tag} keeps its commit.`;
-}
-
 /** The newest time anything is known to have happened to the release. */
 function lastActivity(f: ReleaseFacts, steps: readonly Step[]): string {
   const times = [
@@ -386,9 +363,7 @@ function lastActivity(f: ReleaseFacts, steps: readonly Step[]): string {
 
 /** The release as it stands. */
 export function buildRelease(facts: ReleaseFacts): VerificationRelease {
-  // The release workflow does all of it, so where it ran for a tag, its run is the one that counts.
-  const whole = facts.runs.filter((r) => isReleaseWorkflow(r.run));
-  const f = whole.length > 0 ? { ...facts, runs: whole } : facts;
+  const f = { ...facts, runs: runsThatCount(facts.runs) };
   let steps = releaseSteps(f);
   const lastActivityAt = lastActivity(f, steps);
   const underWay = f.runs.some((r) => isActive(stateOf(r.run)));
@@ -439,7 +414,7 @@ export function buildRelease(facts: ReleaseFacts): VerificationRelease {
       s.state === "queued" && s.url === null ? { ...s, state: "missing" as const } : s,
     );
   }
-  const workflow = whole[0]?.run;
+  const workflow = f.runs.find((r) => isReleaseWorkflow(r.run))?.run;
   return {
     projectId: f.projectId,
     tag: f.tag.name,
@@ -454,6 +429,12 @@ export function buildRelease(facts: ReleaseFacts): VerificationRelease {
     failedStep: failed?.label ?? null,
     todo: todoOf(f, failed, state),
     steps: steps.slice(0, 200),
+    rehearsal: f.rehearsal && {
+      state: stateOf(f.rehearsal),
+      startedBy: f.rehearsal.actor,
+      startedAt: f.rehearsal.createdAt,
+      url: f.rehearsal.url,
+    },
     url: f.github?.url ?? null,
     lastActivityAt,
   };

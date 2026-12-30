@@ -48,6 +48,10 @@ describe("followed work on the Verification page", () => {
     expect(rows).toHaveLength(3);
     // One of its jobs waits there; nothing on this page approves it.
     expect(rows[0]?.textContent).toContain("waits for approval on GitHub");
+    // Its dry run is named for what it was, apart from the release's own state.
+    expect(
+      within(rows[0] as HTMLElement).getByTestId("verification-release-rehearsal").textContent,
+    ).toMatch(/^Rehearsal \(dry run\)\s*passed/);
     expect(screen.getByTestId("verification-releases-read").textContent).toMatch(/^Read from/);
     expect(rows[1]?.textContent).toContain("partly published: npm publish is missing");
     expect(rows[1]?.textContent).toContain("needs you");

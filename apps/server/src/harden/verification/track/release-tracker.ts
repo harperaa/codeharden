@@ -19,8 +19,9 @@ import type {
   TrackWorkflowRun,
 } from "./ports";
 import { buildRelease } from "./release";
-import { NIGHTLY_WORKFLOW, RELEASE_TAG, RELEASE_WORKFLOWS } from "./release-jobs";
-import { countingRun } from "./release-runs";
+import { NIGHTLY_WORKFLOW, RELEASE_TAG, RELEASE_WORKFLOW, RELEASE_WORKFLOWS } from "./release-jobs";
+import { countingRun, rehearsalOf } from "./release-runs";
+import { isReleaseWorkflow } from "./release-workflow";
 
 /**
  * The project's releases and nightly runs, kept in step with GitHub and npm
@@ -53,6 +54,8 @@ export class ReleaseTracker {
   /** Jobs of an ended attempt never change. */
   private readonly endedJobs = new Map<string, TrackJob[]>();
   private readonly commits = new Map<string, TrackCommit>();
+  /** Whether a release's commit has the release workflow; a commit's files never change. */
+  private readonly withWorkflow = new Map<string, boolean>();
   /** When a pass last read every followed release of a project. */
   private readonly read = new Map<string, string>();
 
@@ -143,6 +146,13 @@ export class ReleaseTracker {
       nightlyStep:
         kept?.state === "passed" ? (kept.steps.find((s) => s.id === "nightly") ?? null) : null,
       runs: withJobs,
+      rehearsal: rehearsalOf(
+        lists.runs.flat(),
+        tag.name,
+        ctx.ports.github.repo(projectId).defaultBranch,
+      ),
+      releaseWorkflow:
+        counting.some(isReleaseWorkflow) || (await this.hasWorkflow(ctx, projectId, tag.sha)),
       npm: lists.npm,
       github: lists.published.find((r) => r.tag === tag.name) ?? null,
       now: ctx.ports.now(),
@@ -201,6 +211,21 @@ export class ReleaseTracker {
     const known = this.commits.get(sha) ?? (await ctx.track.commit(projectId, sha));
     this.commits.set(sha, known);
     return known;
+  }
+
+  /** Whether the repository has the release workflow at this commit; asked again if unanswered. */
+  private async hasWorkflow(ctx: TrackCtx, projectId: string, sha: string): Promise<boolean> {
+    const known = this.withWorkflow.get(sha);
+    if (known !== undefined) return known;
+    try {
+      const files = await ctx.track.workflowFiles(projectId, sha);
+      const has = files.some((f) => f.path.endsWith(`/${RELEASE_WORKFLOW}`));
+      this.withWorkflow.set(sha, has);
+      return has;
+    } catch (error) {
+      if (error instanceof GithubRateLimitError) throw error;
+      return false;
+    }
   }
 
   private async jobs(ctx: TrackCtx, projectId: string, run: TrackWorkflowRun) {

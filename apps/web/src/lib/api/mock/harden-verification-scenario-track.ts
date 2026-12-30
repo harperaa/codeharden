@@ -128,6 +128,7 @@ function release(
     failedStep: null,
     todo: null,
     steps: steps(states, why),
+    rehearsal: null,
     url: `${REPO}/releases/tag/${tag}`,
     lastActivityAt: iso(daysAgo * DAY),
     needsYou: false,
@@ -149,14 +150,7 @@ function release(
 }
 
 const TERMINAL = "Published from a terminal: its own checks aren't recorded on GitHub.";
-
-const queued: StepStates = {
-  npm_latest: "queued",
-  npx_start: "queued",
-  installers_windows_build: "queued",
-  installers_windows_launch: "queued",
-  github_release: "queued",
-};
+const APPROVAL = "Waiting for the owner's approval on GitHub.";
 
 function nightly(runId: number, daysAgo: number, state: VerificationTrackState) {
   const run: VerificationNightly = {
@@ -214,15 +208,35 @@ export function storefrontTrack(): Partial<VerificationProjectView> {
       release(
         "v2026.1230.1149",
         0,
-        { state: "running", startedBy: { login: "sam", how: "workflow" }, url: null },
         {
-          ...queued,
-          npm_publish: "running",
-          installers_macos_build: "waiting",
-          installers_macos_signing: "queued",
-          installers_macos_launch: "queued",
+          state: "running",
+          rehearsal: {
+            state: "passed",
+            startedBy: "sam",
+            startedAt: iso(35 * MIN),
+            url: `${REPO}/actions/runs/2`,
+          },
+          url: null,
         },
-        { installers_macos_build: "Waiting for the owner's approval on GitHub." },
+        {
+          tarball: "not_recorded",
+          npx_start: "not_recorded",
+          installers_macos_build: "waiting",
+          installers_macos_signing: "waiting",
+          installers_macos_launch: "waiting",
+          installers_windows_build: "waiting",
+          installers_windows_launch: "waiting",
+          github_release: "queued",
+        },
+        {
+          tarball: TERMINAL,
+          npx_start: TERMINAL,
+          installers_macos_build: APPROVAL,
+          installers_macos_signing: APPROVAL,
+          installers_macos_launch: APPROVAL,
+          installers_windows_build: APPROVAL,
+          installers_windows_launch: APPROVAL,
+        },
       ),
       release(
         partly,

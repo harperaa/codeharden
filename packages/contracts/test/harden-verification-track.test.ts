@@ -66,6 +66,12 @@ const release = {
       attempt: null,
     },
   ],
+  rehearsal: {
+    state: "passed",
+    startedBy: "me",
+    startedAt: at,
+    url: null,
+  },
   url: null,
   lastActivityAt: at,
 };
@@ -98,6 +104,8 @@ describe("what the Verification page follows", () => {
   it("round-trips a head's checks, a release, a nightly run and a sync", () => {
     expect(roundTrip(VerificationHeadChecks, head)).toEqual(head);
     expect(roundTrip(VerificationRelease, release)).toEqual(release);
+    const unrehearsed = { ...release, rehearsal: undefined };
+    expect(roundTrip(VerificationRelease, unrehearsed).rehearsal).toBeNull();
     const view = { ...release, needsYou: true, supersededBy: null, checks: head };
     expect(roundTrip(VerificationReleaseView, view)).toEqual(view);
     expect(roundTrip(VerificationNightly, nightly)).toEqual(nightly);

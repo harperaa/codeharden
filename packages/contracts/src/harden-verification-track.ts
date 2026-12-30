@@ -126,6 +126,16 @@ export const VerificationRelease = z.object({
   /** What to do about it; null when there is nothing to do. */
   todo: z.string().max(1000).nullable(),
   steps: z.array(VerificationReleaseStep).max(200),
+  /** Its newest dry run, which publishes nothing and never changes `state`; null without one. */
+  rehearsal: z
+    .object({
+      state: VerificationTrackState,
+      startedBy: z.string().max(100).nullable(),
+      startedAt: Timestamp,
+      url: z.string().max(2000).nullable(),
+    })
+    .nullable()
+    .default(null),
   /** The release's page on GitHub; null while it has none. */
   url: z.string().max(2000).nullable(),
   /** When something last happened to it, by GitHub's and npm's times. */

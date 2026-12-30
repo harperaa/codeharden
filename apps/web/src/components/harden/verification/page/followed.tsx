@@ -100,6 +100,21 @@ function releaseText(r: VerificationReleaseView): string {
   return why ? `${text}: ${why}` : text;
 }
 
+/** The release's dry run: what it tried out, apart from how the release itself stands. */
+function Rehearsal({ of }: { of: NonNullable<VerificationReleaseView["rehearsal"]> }) {
+  return (
+    <p className="flex flex-wrap gap-x-2" data-testid="verification-release-rehearsal">
+      <span>Rehearsal (dry run)</span>
+      <TrackStateText state={of.state} />
+      <span className="text-muted-foreground" title={new Date(of.startedAt).toLocaleString()}>
+        {ago(of.startedAt)}
+        {of.startedBy && `, started by ${of.startedBy}`}
+      </span>
+      {of.url && <JobLink url={of.url}>Open run</JobLink>}
+    </p>
+  );
+}
+
 function Release({ r }: { r: VerificationReleaseView }) {
   const who = r.startedBy.login ?? "someone";
   const how = r.startedBy.how === "workflow" ? "with the release workflow" : "from a terminal";
@@ -123,6 +138,7 @@ function Release({ r }: { r: VerificationReleaseView }) {
           {r.codeCommit && `, releasing ${r.codeCommit.slice(0, 7)}`}. Started by {who} {how}.
           {r.supersededBy && ` ${r.supersededBy} is out since, so nothing here waits for you.`}
         </p>
+        {r.url && r.rehearsal && <Rehearsal of={r.rehearsal} />}
         <CheckLines
           lines={r.steps.map((s) => ({ ...s, key: s.id, name: s.label }))}
           testId="verification-release-steps"
@@ -139,6 +155,12 @@ function Release({ r }: { r: VerificationReleaseView }) {
           </div>
         )}
       </Folding>
+      {/* Until the release is on GitHub, its rehearsal is news; after that, a detail. */}
+      {!r.url && r.rehearsal && (
+        <div className="pl-4">
+          <Rehearsal of={r.rehearsal} />
+        </div>
+      )}
       {r.todo && <p className="pl-4 text-muted-foreground">{r.todo}</p>}
     </li>
   );

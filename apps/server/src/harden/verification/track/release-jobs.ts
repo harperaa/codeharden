@@ -8,10 +8,16 @@
 /** The nightly end-to-end workflow. */
 export const NIGHTLY_WORKFLOW = "harden-e2e.yml";
 
-/** "Release CodeHarden": npm, the installers and the GitHub release in one run. */
+/**
+ * "Release CodeHarden": npm, the installers and the GitHub release in one run, for a repository
+ * that has this workflow. Its jobs are asked for only of a release it made.
+ */
 export const RELEASE_WORKFLOW = "harden-release.yml";
 
-/** The workflows that publish a release: that one, and "Desktop installers", which it replaced. */
+/**
+ * The workflows that publish a release: that one, and "Desktop installers", which builds the
+ * installers and publishes the GitHub release of a tag whose npm package came from a terminal.
+ */
 export const RELEASE_WORKFLOWS = [RELEASE_WORKFLOW, "harden-desktop.yml"] as const;
 
 /**
