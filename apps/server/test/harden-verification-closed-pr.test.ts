@@ -208,6 +208,23 @@ describe("a pull request nothing could judge", () => {
     expect(env.state.posted).toEqual([]);
   });
 
+  it("posts none there either when the app restarted during the run", async () => {
+    env.close();
+    env = createVerificationEnv({ untouched: true });
+    env.ports.github.mergedHeads = async () => [];
+    env.state.checks.set(SHA_A, { runs: [], statuses: [] });
+    await env.service.consider("p1", 7);
+    await env.settle();
+    env.restart();
+    await env.service.resume();
+    await env.settle();
+    env.minutes(6);
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle(2);
+    expect(env.service.db.runs().map((r) => r.state)).toEqual(["not_verified"]);
+    expect(env.state.posted).toEqual([]);
+  });
+
   it("posts one as soon as something reports on its head", async () => {
     env.close();
     env = createVerificationEnv({ untouched: true });
