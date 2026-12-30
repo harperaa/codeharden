@@ -97,6 +97,15 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
 }
 
+/**
+ * Wait until `reached`. The cleanup reads the real disk, which takes a busy machine more turns
+ * than `settle` gives it. No timers involved, since some tests fake them.
+ */
+async function until(reached: () => boolean): Promise<void> {
+  const deadline = performance.now() + 10_000;
+  while (!reached() && performance.now() < deadline) await new Promise((r) => setImmediate(r));
+}
+
 interface Setup {
   /** The archived session's worktree removal never answers. */
   hang?: boolean;
@@ -182,6 +191,7 @@ describe("a new session's start and an unrelated worktree removal (#224)", () =>
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { id, launched } = await startBesideRemoval({ hang: true });
     // The cleanup reached the unrelated removal, which hangs.
+    await until(removalAsked);
     expect(removalAsked()).toBe(true);
     expect(env.repo.get(id).status).toBe("starting");
     // A server that restarted now would launch it again with its first message.
@@ -213,6 +223,7 @@ describe("a new session's start and an unrelated worktree removal (#224)", () =>
       return 0;
     };
     const { id } = await startBesideRemoval({ meter });
+    await until(() => prepared(id));
     expect(removalAsked()).toBe(true);
     expect(prepared(id)).toBe(true);
   });
