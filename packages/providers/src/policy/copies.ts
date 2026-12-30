@@ -1,3 +1,4 @@
+import { isSystemTempRoot } from "../harden/system-temp";
 import { isScriptBlock, joinScriptBlocks, namedArg, scriptBlockWords } from "./command-words";
 import { isTempRoot, isWin, type PathContext } from "./paths";
 import type { ShellDialect } from "./shell";
@@ -102,7 +103,8 @@ function copyDestination(bin: string, words: string[], ctx: CopyContext): string
  * writes the copied names inside it, so they are checked instead (a secrets file there asks).
  */
 function copyTargets(bin: string, args: string[], dest: string, ctx: CopyContext): string[] {
-  if (!COPIES.includes(bin) || !isTempRoot(dest, ctx)) return [dest];
+  const intoTemp = isTempRoot(dest, ctx) || isSystemTempRoot(dest, ctx);
+  if (!COPIES.includes(bin) || !intoTemp) return [dest];
   const sources = operands(bin, args, ctx).filter((a) => a !== dest);
   const names = sources
     .map(

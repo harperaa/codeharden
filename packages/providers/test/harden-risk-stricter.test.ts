@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
+import { askAboutRunTimePathsInThisFile } from "./support/harden-home-asks";
+
+askAboutRunTimePathsInThisFile();
 
 const posix: RiskContext = {
   cwd: "/work/repo",

@@ -14,7 +14,7 @@ import {
 
 /** Why Unrestricted needs a confirmation (§11.2), shown before it is chosen. */
 export const UNRESTRICTED_WARNING =
-  "The agent, and every subagent it runs, stops asking for approval, also outside its worktree: it can change anything on this machine your account can. CodeDen's own home and credentials stay refused, and only the agent CLIs' logins, the agents' own allow-lists, places only known when a command runs and deletes on GitHub with gh still ask. Sessions the factory, a PM or an automation starts stay at Full. Use it only on a machine or sandbox you can afford to lose.";
+  "The agent, and every subagent it runs, stops asking for approval, also outside its worktree: it can change anything on this machine your account can. CodeDen's own home and the files that hold a sign-in stay refused, and only a few things still ask, such as the agents' own allow-lists, a change to your whole home folder and deleting a GitHub repository. Sessions the factory, a PM or an automation starts stay at Full. Use it only on a machine or sandbox you can afford to lose.";
 
 /**
  * Guard a permission picker's `onChange`: choosing Unrestricted from another level opens one

@@ -1,3 +1,4 @@
+import { outsideVerdict } from "../harden/outside-verdict";
 import { agentPermissionsWrite } from "./agent-permissions";
 import { type RiskAssessment, risky, SAFE } from "./assessment";
 import type { FunctionTable } from "./blocks";
@@ -6,7 +7,6 @@ import {
   codedenAccess,
   credentialsRisk,
   forReading,
-  outsideGuards,
   touchesCodedenCredentials,
   touchesCodedenHome,
 } from "./codeden-home";
@@ -68,8 +68,7 @@ export function classifyWrite(target: string, ctx: RiskContext): RiskAssessment 
   const permissions = agentPermissionsWrite(target, ctx);
   if (permissions) return permissions;
   if (!isWritable(target, ctx)) {
-    const outside = risky("outside_worktree", `Writes ${target}, outside the worktree`);
-    return { ...outside, ...outsideGuards(target, ctx) };
+    return outsideVerdict(target, `Writes ${target}, outside the worktree`, ctx);
   }
   if (isSecretPath(target) && !isInWorkspace(target, ctx)) {
     return risky("outside_worktree", `Writes the secrets file ${target}, outside the worktree`);
@@ -85,7 +84,9 @@ export function classifyWrite(target: string, ctx: RiskContext): RiskAssessment 
 export function classifyRead(target: string, ctx: RiskContext): RiskAssessment {
   const access = codedenAccess(target, forReading(ctx));
   if (access) return credentialsRisk(`Reads ${CODEDEN_WHAT[access]}: ${target}`);
-  if (touchesProviderLogin(target, ctx)) return loginRisk(`Reads an agent CLI's login: ${target}`);
+  if (touchesProviderLogin(target, ctx)) {
+    return loginRisk(`Reads an agent CLI's login: ${target}`, target, ctx);
+  }
   if (isSecretPath(target)) return risky("secrets", `Reads the secrets file ${target}`);
   return SAFE;
 }

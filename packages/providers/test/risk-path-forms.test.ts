@@ -3,6 +3,9 @@ import { ClaudePolicy } from "../src/claude/permissions";
 import { levelAllows } from "../src/codex/policy";
 import { fromDevicePath } from "../src/policy/device-paths";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
+import { askAboutRunTimePathsInThisFile } from "./support/harden-home-asks";
+
+askAboutRunTimePathsInThisFile();
 
 /**
  * Path forms that name another place than they seem to (#663 review): Windows device paths

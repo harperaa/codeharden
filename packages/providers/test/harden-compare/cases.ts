@@ -31,7 +31,7 @@ export interface Case {
 /** A verdict as both classifiers give it: structurally the classifier's `RiskAssessment`. */
 export type Verdict =
   | { risky: false }
-  | { risky: true; action: string; reason: string; codeden?: true; always?: true };
+  | { risky: true; action: string; reason: string; codeden?: true; always?: true; login?: true };
 
 /**
  * How severe a verdict is: the highest permission level that still asks about it. The same
@@ -41,13 +41,14 @@ export type Verdict =
  */
 export function severityOf(verdict: Verdict): number {
   if (!verdict.risky) return 0;
-  if (verdict.codeden === true) return 4;
+  // A sign-in is refused at every level too (`src/harden/login-files.ts`).
+  if (verdict.codeden === true || verdict.login === true) return 4;
   if (verdict.always === true) return 3;
   return verdict.action === "outside_worktree" ? 2 : 1;
 }
 
 /** The severity's name, for reports. */
-export const SEVERITY_NAMES = ["safe", "auto-asks", "full-asks", "always-asks", "codeden"] as const;
+export const SEVERITY_NAMES = ["safe", "auto-asks", "full-asks", "always-asks", "refused"] as const;
 
 /** One line for a verdict: severity, action and reason. */
 export function describeVerdict(verdict: Verdict): string {

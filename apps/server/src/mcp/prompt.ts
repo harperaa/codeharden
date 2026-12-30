@@ -55,7 +55,7 @@ function permissionLine(session: PromptSession): string {
     case "full":
       return `- Your permission level is Full: edits and commands inside ${where} are pre-approved, so go ahead. Anything outside it is refused or goes to the user for approval automatically, so you don't need to ask first.`;
     case "unrestricted":
-      return "- Your permission level is Unrestricted: edits and commands are pre-approved inside and outside your worktree, so go ahead and keep to what your brief asks. CodeDen's own home is refused, and the few things every level asks about (the agent CLIs' logins, for example) go to the user for approval automatically.";
+      return "- Your permission level is Unrestricted: edits and commands are pre-approved inside and outside your worktree, so go ahead and keep to what your brief asks. CodeDen's own home and the files that hold a sign-in are refused, and the few things every level asks about (deleting a GitHub repository, for example) go to the user for approval automatically.";
   }
 }
 

@@ -20,6 +20,13 @@ export type RiskAssessment =
        * (`./provider-logins`), which would hand over the user's account.
        */
       always?: true;
+      /**
+       * CodeHarden: reads or changes a sign-in of an agent CLI or the user, which is refused at
+       * every level instead of asked about (`../harden/home-refusal`). Set together with `always`.
+       */
+      login?: true;
+      /** CodeHarden: a place only known when the command runs (`../harden/run-time-paths`). */
+      runTime?: true;
     };
 
 export const SAFE: RiskAssessment = { risky: false };
@@ -50,6 +57,8 @@ export const asksAtEveryLevel = (risk: RiskAssessment): boolean =>
 function severity(risk: RiskAssessment): number {
   if (!risk.risky) return 0;
   if (risk.codeden === true) return 4;
+  // CodeHarden: a refusal is never hidden by something every level only asks about.
+  if (risk.login === true) return 3.5;
   if (risk.always === true) return 3;
   return risk.action === "outside_worktree" ? 2 : 1;
 }

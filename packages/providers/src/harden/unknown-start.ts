@@ -1,19 +1,21 @@
-import type { RiskAssessment } from "../policy/assessment";
+import { mostSevere, type RiskAssessment, SAFE } from "../policy/assessment";
 import { binName, unwrap } from "../policy/command-words";
 import { isInside, isWin, type PathContext, pathApi } from "../policy/paths";
 import { DATA } from "../policy/secrets";
 import type { SimpleCommand } from "../policy/shell";
 import { holdsSubstitution, holdsVariable, UNRESOLVED } from "../policy/variables";
+import { runTimeRisk } from "./run-time-paths";
 
 /**
  * A path that starts with a value only known when the command runs (§11.2). This module is
  * CodeHarden's: upstream's `classifyActions` (`../policy/risk`) asks it in one line.
  *
  * Plain `$X/file` is judged as before: a build sets such variables all the time, and where `$X`
- * points is not known. When the rest of the path leaves the variable's own folder (`$X/../y`) or
- * names CodeDen's home by its folder names (`$X/.codeden/…`, `$X/wt/<project>/…`), where it leads
- * is not known either, so it asks at every level (`always`), Unrestricted included, as a write to
- * a place only known when the command runs does (`unresolvedRisk`).
+ * points is not known. When the rest of the path may lead to CodeDen's home, every level asks
+ * (`always`): it names the home by its folder names (`$X/.codeden/…`, `$X/wt/<project>/…`), or
+ * climbs as far as the home is above a session's worktree (`$X/../../..`). When it climbs less
+ * (`$SCRIPT_DIR/../lib`), only Auto asks, unless the command also points at a guarded place
+ * (`./run-time-paths`). A write or delete through such a path is judged by `unresolvedTarget` too.
  */
 
 /** A variable, parameter or cmd variable at the start of a word, before a separator. */
@@ -60,18 +62,22 @@ function afterUnknown(word: string, win: boolean): string | undefined {
   return value.slice(sub);
 }
 
+/** How many folders CodeDen's home is above a session's worktree in it (`wt/<project>/<session>`). */
+const HOME_ABOVE = 3;
+
 /**
- * True when the names in `rest` climb above the folder they start in. On Windows a name's
+ * How many folders the names in `rest` climb above the one they start in. On Windows a name's
  * trailing spaces and dots are dropped, so `.. ` and `...` count as `..` there too.
  */
-function climbs(rest: string, win: boolean): boolean {
+function climbs(rest: string, win: boolean): number {
   let depth = 0;
+  let up = 0;
   for (const name of rest.split(/[\\/]+/)) {
     if (name === ".." || (win && /^\.\.[ .]+$/.test(name))) depth--;
     else if (name !== "" && name !== ".") depth++;
-    if (depth < 0) return true;
+    up = Math.max(up, -depth);
   }
-  return false;
+  return up;
 }
 
 /**
@@ -108,14 +114,18 @@ export function unknownStartRisk(cmd: SimpleCommand, ctx: PathContext): RiskAsse
   if (!cmd.vars?.size) return undefined;
   const { tokens } = unwrap(cmd.words);
   const args = DATA.has(binName(tokens[0])) ? [] : tokens.slice(1);
+  let found: RiskAssessment | undefined;
   for (const word of [...args, ...cmd.writes, ...(cmd.input ?? [])]) {
     if (!cmd.vars.has(word)) continue;
     const win = isWin(ctx);
     const rest = afterUnknown(word, win);
-    if (rest !== undefined && (climbs(rest, win) || namesHome(rest, ctx))) {
-      const reason = `Reaches ${word}, ${UNRESOLVED}`;
-      return { risky: true, action: "outside_worktree", reason, always: true };
+    if (rest === undefined) continue;
+    const reason = `Reaches ${word}, ${UNRESOLVED}`;
+    const up = climbs(rest, win);
+    if (namesHome(rest, ctx) || up >= HOME_ABOVE) {
+      return { risky: true, action: "outside_worktree", reason, always: true, runTime: true };
     }
+    if (up > 0) found = mostSevere([found ?? SAFE, runTimeRisk(reason, ctx)]);
   }
-  return undefined;
+  return found;
 }

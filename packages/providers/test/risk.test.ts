@@ -9,6 +9,9 @@ import {
   classifyWrite,
   type RiskContext,
 } from "../src/policy/risk";
+import { askAboutRunTimePathsInThisFile } from "./support/harden-home-asks";
+
+askAboutRunTimePathsInThisFile();
 
 const posix: RiskContext = {
   cwd: "/work/repo",

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { levelAllows } from "../src/codex/policy";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
+import { askAboutRunTimePathsInThisFile } from "./support/harden-home-asks";
+
+askAboutRunTimePathsInThisFile();
 
 /**
  * Paths and scripts a command line only shows when it is read the way its shell reads it:

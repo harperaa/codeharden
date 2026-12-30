@@ -14,6 +14,9 @@ import { readOnlyCommandDenial } from "../src/policy/read-only";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
 import { holdsSubstitution, holdsVariable } from "../src/policy/variables";
 import { unknownWorkdirRisk, workdirRisk } from "../src/policy/workdir";
+import { askAboutRunTimePathsInThisFile } from "./support/harden-home-asks";
+
+askAboutRunTimePathsInThisFile();
 
 const posix: RiskContext = {
   cwd: "/work/repo",

@@ -1,0 +1,246 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import type { AutonomyLevel } from "@codeden/contracts";
+import { describe, expect, it } from "vitest";
+import { ClaudePolicy } from "../src/claude/permissions";
+import { homeRefusal } from "../src/harden/home-refusal";
+import { classifyCommand, type RiskContext } from "../src/policy/risk";
+
+/**
+ * What asks at which level outside the worktree (docs/harden/UPSTREAM-DEVIATIONS.md rows 17, 19, 22
+ * and 23): a place only known when the command runs, sign-ins, `sed -i` and inline scripts.
+ */
+const posix: RiskContext = {
+  cwd: "/Users/me/.codeharden/wt/proj/s1",
+  platform: "darwin",
+  home: "/Users/me",
+  tempRoots: ["/tmp"],
+  codedenHome: "/Users/me/.codeharden",
+  sessionTemp: ["/Users/me/.codeharden/wt/proj/s1/.tmp"],
+  env: {},
+};
+const windows: RiskContext = {
+  cwd: "D:\\work\\repo",
+  platform: "win32",
+  home: "C:\\Users\\me",
+  tempRoots: ["C:\\Users\\me\\AppData\\Local\\Temp"],
+  codedenHome: "C:\\Users\\me\\.codeharden",
+  env: {},
+};
+
+type Verdict = "allow" | "ask" | "deny";
+function verdict(level: AutonomyLevel, command: string, ctx: RiskContext = posix): Verdict {
+  const policy = new ClaudePolicy(level, ctx);
+  const tool = ctx === windows ? "PowerShell" : "Bash";
+  if (policy.denial(tool, { command })) return "deny";
+  return policy.gate(tool, { command }).ask ? "ask" : "allow";
+}
+/** The verdicts at Auto, Full and Unrestricted. */
+const levels = (command: string, ctx?: RiskContext) =>
+  (["auto", "full", "unrestricted"] as const).map((l) => verdict(l, command, ctx)).join("/");
+const check = (rows: string[], expected: string, ctx?: RiskContext) => {
+  for (const command of rows) expect(levels(command, ctx), command).toBe(expected);
+};
+
+/** Asked about or refused at every level. */
+const never = (rows: string[]) => {
+  for (const command of rows) expect(levels(command), command).not.toContain("allow");
+};
+
+describe("a change to a place only known when the command runs", () => {
+  it("asks at Auto alone when nothing in the command points at a guarded place", () => {
+    check(
+      [
+        'rm -rf "$OUT"',
+        'echo x > "$LOG"',
+        'cp a.txt "$OUT"',
+        'cd "$DIR" && make clean',
+        'for f in $(ls src); do rm "$f"; done',
+        'find "$D" -name x -delete',
+        'cat "$SCRIPT_DIR/../lib/a.sh"',
+        'cp ~/projects/x/a.txt "$OUT"',
+        'export PATH="$HOME/.nvm/bin:$PATH"; echo x > "$OUT"',
+        `cp /Users/me/.codeharden/wt/proj/s1/a.txt "$OUT"`,
+      ],
+      "ask/allow/allow",
+    );
+    check(["Remove-Item -Recurse $out", "Set-Content $log x"], "ask/allow/allow", windows);
+  });
+
+  it("never runs unasked when the command also points at one", () => {
+    never([
+      'cp ~/.codex/config.toml "$OUT"',
+      'H=$HOME; rm -rf "$H/$X"',
+      'D=$(ls -d ~/.c*); cat a > "$D/x"',
+      'rm -rf "/Users/$USER/$X"',
+      'rm -rf "$X/.codeharden"',
+      'echo x > "$X/.codex/config.toml"',
+      "D=$(cat /etc/passwd | cut -d: -f6 | tail -1); rm -rf $D/x",
+      'tar cf o.tar "$X/../../.."',
+    ]);
+    check(["Remove-Item -Recurse $env:APPDATA\\$x"], "ask/ask/ask", windows);
+    // Straight below the user's home, the name may be CodeDen's own home.
+    check(['$p = "$HOME\\$x"; Remove-Item -Recurse $p'], "deny/deny/deny", windows);
+  });
+
+  it("still weighs what is written: another target, and the part before the variable", () => {
+    check(
+      ['rm -rf "$OUT" /etc/x', "rm -rf /etc/$NAME", 'echo x > "/usr/local/$N"'],
+      "ask/ask/allow",
+    );
+    check(['rm -rf "$OUT" ~/.codex'], "deny/deny/deny");
+  });
+
+  it("asks at every level about a path that climbs as far as the home is above a worktree", () => {
+    const outside = { ...posix, cwd: "/work/repo", sessionTemp: ["/work/repo/.tmp"] };
+    check(['cat "$X/../a"', 'cat "$X/../../a"'], "ask/allow/allow", outside);
+    check(['tar cf o.tar "$X/../../.."', 'cat "$X/a/../../../../b"'], "ask/ask/ask", outside);
+    check(['cat "$X/../install-token"', 'cat "$X/wt/../.codeharden/a"'], "ask/ask/ask", outside);
+  });
+
+  it("has a test-only switch that nothing in the product uses", () => {
+    const src = path.resolve(import.meta.dirname, "../src");
+    const users = readdirSync(src, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".ts"))
+      .filter((file) =>
+        readFileSync(path.join(src, file), "utf8").includes("askAboutRunTimePathsInTests"),
+      )
+      .map((file) => file.split(path.sep).join("/"));
+    expect(users).toEqual(["harden/run-time-paths.ts"]);
+  });
+});
+
+describe("sign-ins of the agent CLIs and the user", () => {
+  it("are refused at every level, with what to do instead", () => {
+    check(
+      [
+        "cat ~/.codex/auth.json",
+        "echo x > ~/.codex/auth.json",
+        "rm -rf ~/.claude",
+        "cat ~/.config/gh/hosts.yml",
+        "echo x > ~/.npmrc",
+        "echo x >> ~/.netrc",
+        "echo x >> ~/.ssh/authorized_keys",
+        "rm -rf ~/.ssh",
+        "rm ~/.ssh/id_*",
+        "sed -i '' '/x/d' ~/.aws/credentials",
+      ],
+      "deny/deny/deny",
+    );
+    const message = homeRefusal(classifyCommand("cat ~/.codex/auth.json", posix));
+    expect(message).toContain("ask the user to sign in");
+    expect(message).toContain("Run the tool itself");
+  });
+
+  it("leaves the project's own files, and the files beside a sign-in, to the other rules", () => {
+    check(["echo x > .npmrc", "cat package.json"], "allow/allow/allow");
+    check(["echo x >> ~/.ssh/config", "echo x > ~/.ssh/known_hosts"], "ask/ask/allow");
+    check(["cat ~/.ssh/id_rsa"], "ask/allow/allow");
+    check(["echo x > ~/.codex/config.toml"], "ask/ask/ask");
+    check(["cat .claude/oauth-notes.md"], "ask/ask/ask");
+  });
+});
+
+describe("sed", () => {
+  it("edits files of the worktree without asking, in BSD's and GNU's forms", () => {
+    check(
+      [
+        "sed -i '' '/pattern/s/a/b/' docs/DESIGN.md",
+        `sed -i '' '/^import { fileURLToPath } from "node:url";$/d' scripts/a.test.mjs; shellcheck scripts/a.sh; git add -A; git status --short`,
+        "git status && (sed -i '' '/x/d' a.txt && sed -i '' '/x/,/y/s/a/b/g' a.txt b.txt) | tail -3",
+        "sed -i '/pattern/s/a/b/' docs/DESIGN.md",
+        "sed -i '' -e '/pattern/s/a/b/' -e '/x/d' docs/DESIGN.md",
+        "sed -i -e '/pattern/s/a/b/' docs/DESIGN.md",
+        "sed -i .bak '/pattern/s/a/b/' docs/DESIGN.md",
+        "sed -i.bak -E '/pattern/s/a/b/' docs/DESIGN.md",
+        "sed -I '' '/pattern/s/a/b/' docs/DESIGN.md",
+        "sed --in-place=.bak '/pattern/s/a/b/' docs/DESIGN.md",
+        "sed -n '/pattern/p' /etc/hosts",
+      ],
+      "allow/allow/allow",
+    );
+  });
+
+  it("asks when a file it edits, or one its script writes, is outside", () => {
+    check(
+      [
+        "sed -i '' '/pattern/s/a/b/' /etc/hosts",
+        "git status; sed -i '' '/x/d' a.txt /etc/hosts; git add -A",
+        "sed -i '/pattern/s/a/b/' docs/DESIGN.md /etc/hosts",
+        "sed -i '' -e '/pattern/s/a/b/' /etc/hosts",
+        "sed -i .bak '/pattern/s/a/b/' /etc/hosts",
+        "sed -i '' '/x/w /etc/foo' a.txt",
+        "sed -n -e 's/a/b/w /etc/foo' a.txt",
+      ],
+      "ask/ask/allow",
+    );
+  });
+});
+
+describe("inline scripts that name a path outside the worktree", () => {
+  const py = (...lines: string[]) => ["python3 -I - <<'EOF'", ...lines, "EOF"].join("\n");
+
+  it("run when the path is text inside a text the script writes", () => {
+    check(
+      [
+        py(
+          "import pathlib",
+          "p = pathlib.Path('test/a.test.ts')",
+          "s = p.read_text()",
+          "s = s.replace('home: \"/home/you\"', 'home: \"/home/other\"')",
+          "p.write_text(s)",
+        ),
+        py(
+          "s = '''const ctx = { home: \"/srv/other/a\" };",
+          "'''",
+          "open('test/a.test.ts', 'w').write(s)",
+        ),
+      ],
+      "allow/allow/allow",
+    );
+  });
+
+  it("ask at Auto alone when they only mention it", () => {
+    check(
+      [
+        `python3 -c "x='/usr/local/bin/x'; open('a.txt','w').write(x)"`,
+        `node -e "require('fs').writeFileSync('a.json', JSON.stringify({p:'/usr/local/bin/x'}))"`,
+      ],
+      "ask/allow/allow",
+    );
+  });
+
+  it("ask at Full too when they change it, or run text", () => {
+    check(
+      [
+        `python3 -c "open('/usr/local/x','w').write('a')"`,
+        `python3 -c "p='/usr/local/x'; open(p,'w').write('a')"`,
+        `python3 -c "from pathlib import Path; Path('/usr/local/x').write_text('a')"`,
+        `python3 -c "import shutil; shutil.rmtree('/usr/local/x')"`,
+        `python3 -c "import shutil; shutil.copy('a', '/usr/local/x')"`,
+        `node -e "require('fs').writeFileSync('/usr/local/x','a')"`,
+        `perl -e 'open(F, ">/usr/local/x"); print F "a"'`,
+        `ruby -e "p='/usr/local/x'; File.write(p, 'a')"`,
+      ],
+      "ask/ask/allow",
+    );
+    check(
+      [`node -e "require('fs').writeFileSync('/Users/me/.codex/auth.json','')"`],
+      "deny/deny/deny",
+    );
+  });
+
+  it("are read in time that grows with their length: long lines, many paths and names", () => {
+    const n = 25_000;
+    for (const lines of [
+      ["p = '/srv/x'", `${"open ".repeat(n / 10)}"${"a".repeat(n / 2)}`, "f.write(p)"],
+      ["p = '/srv/x'", `open "${"b".repeat(n)}`, "f.write(p)"],
+      Array.from({ length: n / 25 }, (_, i) => `p${i}='/srv/x${i}';cp(p${i})`),
+      Array.from({ length: n / 12 }, (_, i) => (i % 2 ? `p${i}='/srv/x'` : `cp(q${i})`)),
+      [`s = '''${`"/srv/x" `.repeat(n / 10)}'''`, "open('a', 'w').write(s)"],
+      ["p = '/srv/x'", `f.write(${" ".repeat(n)}`, `x.replace(${"a".repeat(1_000)}`],
+    ]) {
+      expect(classifyCommand(py(...lines), posix).risky).toBeDefined();
+    }
+  });
+});
