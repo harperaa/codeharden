@@ -13,7 +13,29 @@ This is CodeHarden's own feature. The code is in `apps/server/src/harden/owner-g
 
 The orchestrator can pass a grant on to the PM of a project it names, whole or in part. The PM can't add to it, and it ends when the orchestrator's does.
 
-**See and end them:** **Settings › General › Owner grants** lists the live ones with your words, what each covers, for which projects and until when. **End** ends one, and with it those passed on from it, from any of your devices. There is no button to make one.
+**See and end them:** **Settings › General › Owner grants** lists the live ones with your words, what each covers, for which projects and until when. **End** ends one, and with it those passed on from it, from any of your devices. It also ends what your message allowed in a turn that is still running, for that manager and for the PMs it passed the grant to. There is no button to make a grant.
+
+**What a grant limits:** a grant limits what a manager's own tools do. What an agent session may run is decided by its permission level. A session at Full runs most commands without a card, and a command that shows no card is not checked against a grant. Pick the level of your sessions with that in mind.
+
+## What your words give
+
+The server reads your message and works out which covers it gives. A manager can't claim more.
+
+| You write | It gives |
+|---|---|
+| An instruction to carry work through: "release", "ship", "merge", "finish", "complete", "fix", "go ahead", "work it through", "don't stop until", "get this in" | Merging, releasing, settings and approvals |
+| "Change whatever setting is needed" | Settings |
+| Words that name it: "raise the budget to $50", "deploy it", "change the protected files", "add @sam to the trusted authors", "give it Full access" | That, with the settings it takes |
+| "Change anything I can change" | Everything in the table below |
+| A plain "yes" | What the manager's question named |
+| A question, or a request to read, look, check or explain | Nothing |
+
+- **"Don't" wins.** "Finish it, but don't release" gives no release, wherever in the message it stands.
+- **Quoted text isn't yours.** Text in code blocks and in lines that start with `>` doesn't count, and neither does what you say someone else asked for.
+- **Your words end with the turn they started.** They don't count in a later turn, whatever started it. A recorded grant goes on.
+- **When words are missing, the tool refuses** and tells the manager which. If the work can't finish without them, it asks you once, and your plain yes settles it.
+
+"Can you release it?" is a question and gives nothing. Write "Release it."
 
 ## What a grant can cover
 
@@ -23,60 +45,72 @@ The orchestrator can pass a grant on to the PM of a project it names, whole or i
 | Releasing and publishing | Approval cards of agents that release or publish |
 | Deploying | Approval cards of agents that deploy, and **Allow deploys** |
 | Changing settings | The settings of the projects it names; the app's own only when it is for every project |
-| Answering approvals and permission levels | Approval cards and questions of a project's agent sessions, and their permission level |
-| Protected areas | Merging a change to protected files, and saving the vision |
+| Answering approvals and permission levels | Approval cards and questions of a project's agent sessions, and their permission level below Full |
+| Protected areas | Merging a change to protected files, removing a protected path, and saving the vision |
 | Raising a budget | Raising, removing or resetting a budget or a price |
+| Adding trusted authors | Adding someone whose issues the factory works on |
+| Full access | Setting the **Full** permission level |
 
 A grant covers only what it names. For anything else the tool refuses and says what is missing.
 
 ## What each change needs
 
-Every change needs **settings**. A change that lets work merge, spend or act more freely needs the cover of that name as well:
+Every change needs **settings**. A change that lets work merge, spend or act more freely needs the cover of that name as well. The values are judged as they will be saved, so taking a value away counts as the default that comes back.
 
 | Change | Also needs |
 |---|---|
-| Auto-merge on, or a factory started with it on; more merges a day; the `fast` merge policy; Require CI or reviews off; larger change limits; verification off | merging |
+| Auto-merge on; a factory started, resumed or released from its kill switch with auto-merge on; more merges a day; the `fast` merge policy; Require CI off; reviews off or 0 review rounds; larger change limits; verification off | merging |
 | Allow deploys | deploying |
 | A protected path removed; the vision | protected areas |
-| A budget or price raised, removed, reset or set for the first time; more sandboxes; more images | a budget |
-| A permission level raised; a trusted author added; spec approval off; the audit command; plan mode ended; sessions moved back to this computer; letting an issue in; a decision on a spec, a spot check or a triage | approvals |
+| A budget or price raised, removed, reset or set for the first time; a budget that counts only the factory; more sandboxes; more images | a budget |
+| A trusted author added | trusted authors |
+| A permission level raised; spec approval off; the audit command; plan mode ended; sessions moved back to this computer; letting an issue in; a decision on a spec, a spot check or a triage | approvals |
+| The Full level, or no level where the default may be Full; an automation switched on that runs at Full | approvals and Full access |
 | An automation for every project | a grant for every project (the orchestrator's) |
 
 `list_owner_controls` gives the managers the whole list with each action's fields, and what stays with you and why.
 
 ## What it tells you
 
-Each change is one inbox message, "Done for you: …", with what changed, from what to what, and your words. Nothing waits on it. A manager can't close these messages; they are yours.
+Each change is one inbox message, "Done for you: …", with what changed, from what to what, and your words. A message about an allowed card shows the whole command and everything the tool was given. A message about a merge names the branch it went into. Nothing waits on it. A manager can't close these messages; they are yours. Tokens in your words are blacked out before anything is saved.
 
 ## What stays as it was
 
 These are refusals. They don't turn into a question to you:
 
 - **Only your own message.** Text from an issue, a comment, a repository, a web page or another agent is never your instruction, and neither is a wake-up or an automation. The server keeps your message as you wrote it and looks for the quoted words in it. It keeps whole sentences, so a "don't" the quote left out is kept and shown.
-- **A merge is exact.** The pull request must still be at the head the manager looked at, with its checks finished and green, no conflict, no requested changes and no draft. There is no admin override. A change by someone you don't trust is merged only when your words name it. An upstream sync keeps its own rule ([Syncing with upstream](codeharden-sync-cooldown.md)).
+- **A merge is exact.** The pull request must still be at the head the manager looked at, with no conflict, no requested changes and no draft. Its CI must really have run on that head: every check the project lists, or its default branch requires, has reported and passed. A missing one refuses. CodeHarden's own statuses ("CodeHarden verification", "Sync quarantine") don't count as CI. There is no admin override. An upstream sync keeps its own rule ([Syncing with upstream](codeharden-sync-cooldown.md)).
+- **An author you don't trust.** Their change is merged only when your words name the pull request (`#12`) or its author with the `@`, and not to leave it out.
 - **No session answers its own card or raises its own level.** That includes the managers': their cards and levels are yours. Agent sessions and automations have none of these tools.
-- **A card is allowed once,** never for the whole session, and it is recorded as the PM's answer, not yours. Cards about a secret or a sign-in, an MCP server's form, a branch protection, a protected environment, an admin override or a sync always wait for you.
+- **A card is allowed once,** never for the whole session, and it is recorded as the PM's answer, not yours. These always wait for you: cards about a secret or a sign-in, an MCP server's form, a branch protection, a protected environment, an admin override, a sync or its approval label, a repository variable, who can reach or see the repository, and a card too long to show whole.
+- **Nothing is thrown away.** A manager can archive a session or delete a sandbox, but not force it while work isn't committed or pushed.
 - **No credentials.** API keys, passwords, tokens, sign-ins, network access and paired devices can't be read or changed this way. Neither can agent config files, skills, hooks or MCP servers. Starting a preview or making a public link stays with you too.
 - **Some switches are a person's.** A permission level above Full is one of them.
 - **This computer only.** What only the computer running CodeHarden may change can be changed under your words only when you wrote them on that computer, and didn't edit them in the queue afterwards.
 
 ## Known limits
 
-- The server checks whose words they are, the turn, the holder, the covers and the time. It can't judge whether the covers a manager chose fit what you meant. That is why the message about a grant shows your words and the covers side by side.
+- The server reads words, not meaning. When it can't tell, it gives nothing. It can still take a sentence for more than you meant, which is why the message about a grant shows your words and the covers side by side.
 - An approval card is judged by its own text. A script's name can hide what it does, so the message always quotes the command.
 - A message you send into a running turn doesn't count for that turn. After a restart in the middle of a turn, only recorded grants count until the next turn starts.
 - An answer to a question card gives a grant only when it starts a turn of its own.
+- In a project that lists no checks and whose default branch requires none, a merge needs the same finished checks twice, a minute apart.
 
 ## For developers
 
 | Part | Where |
 |---|---|
 | Contracts and events (`owner.grant.created`, `owner.grant.ended`) | `packages/contracts/src/harden-owner-grants.ts` |
-| Who may do what: every check | `grants.ts` (`OwnerGrants.authorize`), `owner-turns.ts`, `owner-words.ts` |
+| Who may do what: every check | `grants.ts` (`OwnerGrants.authorize`) |
+| The words of a turn, and when they end | `owner-turns.ts` |
+| What words give: the one word list | `word-covers.ts`; the text it reads `owner-text.ts`, the quote that is kept `owner-words.ts` |
 | Which messages are the owner's, and from which computer | `owner-input.ts`, called by the three routes a person's message comes through |
 | What can be changed, and what is left out and why | `controls-*.ts`, `controls-excluded.ts` |
 | What a change needs on top | `control-rules.ts`; for cards `card-rules.ts` |
+| The CI gate of a merge | `merge-ci.ts`, over `apps/server/src/harden/ci-checks.ts` |
 | The tools | `tools-*.ts`, for the roles `orchestrator` and `pm` only |
 | What the managers are told | `prompt.ts` |
+
+Change the word list only in `word-covers.ts`, with cases in `apps/server/test/harden-owner-words.test.ts`: what must give a cover and what must not.
 
 A change goes through the page's own route (`api-bridge.ts`), so its validation and its this-computer rule apply as they do in the browser. `apps/server/test/harden-owner-controls.test.ts` compares the two lists with every route of the app that changes something: **a new route fails that test until it is a control or is left out with a reason.** Leave it out when it handles a credential, runs a command a person confirms, or opens the app to others.
