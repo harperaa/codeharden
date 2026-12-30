@@ -796,6 +796,8 @@ const CALL_SITES = [
   ["apps/server/src/services/factory/legacy-ci.ts", "an item stuck because CI could never run stays stuck until the person retries it (`hardenKeepsStuckCi`, harden/factory-ci.ts)", holds('import { hardenKeepsStuckCi } from "../../harden/factory-ci";'), holds("if (hardenKeepsStuckCi()) return false;")],
   ["apps/server/src/services/updates/cli-updates.ts", "an agent CLI's release is offered once 48 hours public, installed without install scripts when it declares none, and only by a command that names it (harden/cli-update-wait.ts)", holds('import { hardenAgedRelease, hardenCliPlan } from "../../harden/cli-update-wait";'), holds("return hardenAgedRelease(DEFAULT_REGISTRY, pkg, latest, fetcher);"), holds("({ command, error } = hardenCliPlan(command, error, latest));")],
   ["packages/providers/src/antigravity/adapter.ts", "Antigravity doesn't start in a workspace with a repository's own agent config unless the person allowed it (`hardenCheckWorkspaceConfig`, harden/workspace-config.ts)", holds('import { hardenCheckWorkspaceConfig } from "../harden/workspace-config";'), holds("hardenCheckWorkspaceConfig(opts, this.displayName);")],
+  ["apps/web/src/routes/setup.tsx", "first-run setup leaves the reviewer on Automatic (components/harden/setup-reviewer.ts; docs/harden/UPSTREAM-DEVIATIONS.md, row 34)", holds("hardenSetupSuggestion(forAll(suggested.choice))"), holds("hardenSetupIntro(suggested.name)")],
+  ["apps/web/src/components/settings/agent-defaults.tsx", "the suggestion link leaves the reviewer as it is (components/harden/setup-reviewer.ts; docs/harden/UPSTREAM-DEVIATIONS.md, row 34)", holds("const offered = hardenSuggestedJobs(jobs);"), holds("onClick={() => onChange(forAll(suggested.choice, offered))}")],
   // --- the vision the project manager reads: the fork's own text in a file upstream ships too
   [".codeden/VISION.md", "the fork's own vision (a conflict on this file is resolved to the fork's text)", visionOpensWithTheForksSentence],
   // --- upstream changes not taken (docs/harden/UPSTREAM-DEVIATIONS.md, "Upstream changes not taken"); NOT_TAKEN below holds the rest
@@ -823,7 +825,7 @@ const CALL_SITES_ON_ARRIVAL = [
 
 /**
  * More rows of CALL_SITES_ON_ARRIVAL, checked with it: the call sites of the fork's tutorial guard
- * and of its automatic reviewer (#247; docs/harden/UPSTREAM-DEVIATIONS.md, rows 27, 28 and 34). A table
+ * and of its automatic reviewer (#247; docs/harden/UPSTREAM-DEVIATIONS.md, rows 27 and 28). A table
  * of their own only so that the two pull requests that prepare that sync don't conflict.
  */
 // biome-ignore format: one entry per line, read as a table
@@ -834,8 +836,6 @@ const GUARD_CALL_SITES_ON_ARRIVAL = [
   ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/server/src/services/orchestration/factory-guide.ts", "the orchestrator's guide says who reviews on Automatic", "HARDEN_AUTOMATIC_REVIEWER"],
   ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/web/src/components/factory/agents-tuning.tsx", "a factory's settings say who reviews on Automatic", /hint=\{`Automatic: [^`]*\$\{HARDEN_AUTOMATIC_REVIEWER\}/, /autoDescription=\{`Automatic: [^`]*\$\{HARDEN_AUTOMATIC_REVIEWER\}/],
   ["apps/server/src/services/factory/tutorial/tutorial-service.ts", "apps/web/src/components/settings/agent-defaults.tsx", "the app's settings say who reviews on Automatic", /auto: `Automatic: \$\{HARDEN_AUTOMATIC_REVIEWER\}`,/],
-  ["apps/web/src/components/settings/suggested-agent.ts", "apps/web/src/routes/setup.tsx", "first-run setup leaves the reviewer on Automatic (components/harden/setup-reviewer.ts; row 34)", holds("hardenSetupSuggestion(forAll(suggested.choice))"), holds("hardenSetupIntro(suggested.name)")],
-  ["apps/web/src/components/settings/suggested-agent.ts", "apps/web/src/components/settings/agent-defaults.tsx", "the suggestion link leaves the reviewer as it is (components/harden/setup-reviewer.ts; row 34)", holds("const offered = hardenSuggestedJobs(jobs);"), holds("onClick={() => onChange(forAll(suggested.choice, offered))}")],
 ];
 
 /**
