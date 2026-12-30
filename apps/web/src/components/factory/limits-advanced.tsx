@@ -1,4 +1,8 @@
-import type { MergePolicy } from "@codeden/contracts";
+import {
+  HARDEN_REQUIRE_CI_HELP,
+  HARDEN_REQUIRE_CI_LABEL,
+  type MergePolicy,
+} from "@codeden/contracts";
 import { useId } from "react";
 import { NumberField } from "@/components/common/number-field";
 import { Input } from "@/components/ui/input";
@@ -80,8 +84,8 @@ export function AdvancedSettings({
             </FactoryRow>
             {!local && (
               <SwitchRow
-                label="Wait for configured CI"
-                help="CodeDen skips CI automatically when no checks apply. Failed checks always block merging."
+                label={HARDEN_REQUIRE_CI_LABEL}
+                help={HARDEN_REQUIRE_CI_HELP}
                 checked={tuning.requireCi}
                 onChange={(requireCi) => onTuningChange({ ...tuning, requireCi })}
               />

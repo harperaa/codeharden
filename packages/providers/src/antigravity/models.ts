@@ -1,6 +1,7 @@
 import { type ModelInfo, ReasoningEffort } from "@codeden/contracts";
 import { type AcpModel, findOption, modelsOf, optionValues } from "../acp/config";
 import type { AcpSessionSetup } from "../acp/protocol";
+import { LABEL_LEVEL, modelLine } from "../harden/one-pass-patterns";
 import { DEFAULT_MODEL_ID } from "../util/model";
 
 const DEFAULT_MODEL: ModelInfo = {
@@ -32,7 +33,7 @@ function oneByModel(listed: readonly AcpModel[]): ModelInfo[] {
     const label = name || id;
     models.set(level?.model ?? id, {
       id: level?.model ?? id,
-      label: level ? label.replace(/\s*\([^()]*\)$/, "") : label,
+      label: level ? label.replace(LABEL_LEVEL, "") : label,
       ...(description ? { description } : {}),
       efforts: level ? [level.effort] : [],
     });
@@ -49,8 +50,8 @@ function oneByModel(listed: readonly AcpModel[]): ModelInfo[] {
  */
 export function parseAntigravityModels(text: string): ModelInfo[] {
   const listed = text.split(/\r?\n/).flatMap((line) => {
-    const [, id, name] = /^([A-Za-z0-9][\w.:/-]*)\t+(.+?)\s*$/.exec(line) ?? [];
-    return id && name ? [{ id, name }] : [];
+    const model = modelLine(line);
+    return model ? [model] : [];
   });
   return listed.length > 0 ? [DEFAULT_MODEL, ...oneByModel(listed)] : [];
 }

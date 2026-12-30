@@ -383,7 +383,11 @@ const FactoryTuningFields = z.object({
   maxChangedLines: z.int().positive().nullable().default(5_000),
   /** Most files changed (same files not counted). `null` (the default): no limit. */
   maxChangedFiles: z.int().positive().nullable().default(null),
-  /** Wait for CI to report when configured. Reported checks always gate the merge. */
+  /**
+   * "Require CI": a pull request merges only once CI has reported, and one no CI applies to stops
+   * for the person. Off: it can merge before any check has reported, even in a project with CI.
+   * Reported checks always gate the merge, and a revert always needs CI.
+   */
   requireCi: z.boolean().default(true),
   /** Security/dependency scan run in the builder's worktree (e.g. `pnpm audit --prod`). */
   auditCommand: z.string().min(1).nullable().default(null),
@@ -482,7 +486,8 @@ const FactoryTuningFields = z.object({
   scoutSpeed: ModelSpeed.nullable().optional(),
   /**
    * Provider for the independent reviewer. `auto` (the default): the app's default for reviewers
-   * (`Settings.factory.reviewer`), else the builder's. Another one gives a more independent review.
+   * (`Settings.factory.reviewer`), else another provider than the builder's
+   * when one is available, else the builder's own (`HARDEN_AUTOMATIC_REVIEWER`).
    */
   reviewerProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
   /** Model for reviewers on `reviewerProvider`; `null` (the default): that provider's default. */

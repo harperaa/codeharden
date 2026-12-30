@@ -1,4 +1,6 @@
 import type { ApprovalAction, AutonomyLevel } from "@codeden/contracts";
+import { homeRefusal } from "../harden/home-refusal";
+import { hardenReadOnlyShellAsk } from "../harden/read-only-ask";
 import { asksAtEveryLevel, mostSevere, touchesCodeden } from "../policy/assessment";
 import { resolveAgainst } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
@@ -117,8 +119,9 @@ export class OpenCodePolicy {
     if (this.isReadOnly) {
       if (touchesCodeden(risk)) return this.credentialsDenial();
       // Agent sessions at `read_only` may run the project's checks; read-only roles may not.
-      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly });
-      return reason ? { kind: "deny", message: `This session is read-only: ${reason}.` } : ALLOW;
+      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" });
+      if (reason) return { kind: "deny", message: `This session is read-only: ${reason}.` };
+      return hardenReadOnlyShellAsk(risk) ?? ALLOW;
     }
     return this.gate(risk, "command");
   }
@@ -166,6 +169,9 @@ export class OpenCodePolicy {
   ): PolicyDecision {
     const codeden = touchesCodeden(risk);
     if (codeden && this.isReadOnly) return this.credentialsDenial();
+    // CodeHarden: CodeDen's own home is refused at every level (`../harden/home-refusal`).
+    const refused = homeRefusal(risk);
+    if (refused) return { kind: "deny", message: refused };
     if (this.autonomy === "supervised") {
       if (risk.risky) return { kind: "ask", action: risk.action, reason: risk.reason };
       if (supervisedAction) {

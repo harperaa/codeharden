@@ -4,11 +4,12 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRight, GripVertical, Plus } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 import { StatusDot } from "@/components/common/status-dot";
+import { PmRow, useProjectRowActive } from "@/components/harden/pm-row";
 import { statusTone } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
 import { ArchiveProjectDialog } from "./archive-project-dialog";
-import { childGroup, rowActive, rowBase, useIsActive } from "./nav-row";
+import { childGroup, rowActive, rowBase } from "./nav-row";
 import { type GroupPosition, useProjectMenu } from "./project-menu";
 import { RowMenu, RowMenuButton, useRowMenu } from "./row-menu";
 import { SessionRow } from "./session-row";
@@ -64,9 +65,9 @@ export interface ProjectDrag {
 }
 
 /**
- * One project in the sidebar: its name opens it, and its active sessions are listed under it.
- * The rest of the project (its manager, automations, instructions) is on the project's own tabs.
- * The chevron folds the sessions away. The row drags after a few pixels (so clicks still open),
+ * One project in the sidebar: its name opens it, and its manager and active sessions are listed
+ * under it. The rest of the project (automations, instructions) is on the project's own tabs.
+ * The chevron folds them away. The row drags after a few pixels (so clicks still open),
  * a grip in the gutter starts a keyboard move, and its menu pins, moves and archives the project.
  */
 export function ProjectGroup({
@@ -83,7 +84,7 @@ export function ProjectGroup({
   const open = useLayoutStore((s) => s.expandedProjects[project.id] ?? false);
   const toggle = useLayoutStore((s) => s.toggleProject);
   const [showAll, setShowAll] = useState(false);
-  const active = useIsActive(`/projects/${project.id}`, false);
+  const active = useProjectRowActive(project.id, open);
   const menu = useRowMenu();
   const [archiving, setArchiving] = useState(false);
   const entries = useProjectMenu(project, position, () => setArchiving(true));
@@ -99,7 +100,7 @@ export function ProjectGroup({
       data-project-id={project.id}
       className={cn(
         "flex flex-col gap-px",
-        open && agents.length > 0 && "pb-2",
+        open && "pb-2",
         drag.isDragging &&
           "relative z-10 rounded-md bg-sidebar shadow-md ring-1 ring-sidebar-border",
       )}
@@ -124,7 +125,7 @@ export function ProjectGroup({
             onPointerDown={(e) => e.stopPropagation()}
             className="group/fold relative ml-1.5 flex size-6 shrink-0 items-center justify-center rounded-md outline-none hover:bg-sidebar-border focus-visible:ring-2 focus-visible:ring-sidebar-ring pointer-coarse:size-9"
             aria-expanded={open}
-            aria-label={open ? `Hide ${project.name} sessions` : `Show ${project.name} sessions`}
+            aria-label={`${open ? "Hide" : "Show"} ${project.name} project manager and sessions`}
           >
             {/* The tile turns into the fold arrow under the pointer, so the row stays quiet. */}
             <ProjectTile
@@ -189,8 +190,9 @@ export function ProjectGroup({
         onOpenChange={setArchiving}
       />
 
-      {open && agents.length > 0 && (
+      {open && (
         <div className={childGroup}>
+          <PmRow projectId={project.id} sessions={sessions} />
           {visible.map((s) => (
             <SessionRow key={s.id} session={s} />
           ))}

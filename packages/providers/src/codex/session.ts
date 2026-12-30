@@ -9,19 +9,14 @@ import type {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
+import { hardenCodexConfig, hardenCodexSandbox } from "../harden/codex-temp";
+import { sessionTempContext } from "../harden/session-temp";
 import { type AgentProcesses, CLOSE_KILL_MS } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { interruptWithDeadline } from "../util/interrupt";
 import { explicitModel } from "../util/model";
 import { handleServerRequest } from "./approvals";
-import {
-  codexConfigOverrides,
-  codexEffort,
-  codexPolicy,
-  codexSandboxMismatch,
-  codexSandboxPolicy,
-  toCodexInput,
-} from "./config";
+import { codexEffort, codexPolicy, codexSandboxMismatch, toCodexInput } from "./config";
 import { archiveThread, archiveThreadOnce, isThreadNotFound } from "./history";
 import { CodexEventMapper, type TurnOutcome } from "./mapper";
 import { startAppServer } from "./process";
@@ -327,7 +322,7 @@ export class CodexSession implements ProviderSession {
     const opts = this.currentOptions();
     return {
       approvalPolicy: codexPolicy(opts.autonomy, opts.readOnly).approvalPolicy,
-      sandboxPolicy: codexSandboxPolicy(opts),
+      sandboxPolicy: hardenCodexSandbox(opts),
     };
   }
 
@@ -388,6 +383,7 @@ export class CodexSession implements ProviderSession {
               ...(this.opts.codedenHome ? { codedenHome: this.opts.codedenHome } : {}),
               ...(this.opts.artifactsDir ? { artifactsDir: this.opts.artifactsDir } : {}),
               ...(this.opts.env ? { env: { ...process.env, ...this.opts.env } } : {}),
+              ...sessionTempContext(this.opts),
             },
             autonomy: () => (this.opts.readOnly ? "read_only" : this.autonomy),
             ctx: (threadId, turnId) => this.mapper.requestCtx(threadId, turnId),
@@ -426,7 +422,7 @@ export class CodexSession implements ProviderSession {
         cwd: this.opts.cwd,
         approvalPolicy,
         sandbox,
-        config: codexConfigOverrides(opts),
+        config: hardenCodexConfig(opts),
         // "Default" is left out so Codex uses the model from the user's config.
         ...(explicitModel(this.opts.model) ? { model: explicitModel(this.opts.model) } : {}),
         ...(this.opts.systemPrompt ? { developerInstructions: this.opts.systemPrompt } : {}),
@@ -465,7 +461,7 @@ export class CodexSession implements ProviderSession {
    * the right sandbox all the same, since each `turn/start` sets it.
    */
   private checkSandbox(reported: SandboxPolicy | undefined): void {
-    const message = codexSandboxMismatch(reported, codexSandboxPolicy(this.currentOptions()));
+    const message = codexSandboxMismatch(reported, hardenCodexSandbox(this.currentOptions()));
     if (message && message !== this.sandboxMismatch) {
       this.noticeOutsideTurn("sandbox_mismatch", message);
     }

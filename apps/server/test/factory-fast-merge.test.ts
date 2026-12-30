@@ -1,8 +1,13 @@
-import type { FactoryLimits } from "@codeden/contracts";
+import { agentEventToNewEvent, type FactoryLimits } from "@codeden/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fastMergeVerdict } from "../src/services/factory/fast-merge";
+import {
+  clashGroup,
+  fastMergeVerdict,
+  strictProtectionInboxId,
+} from "../src/services/factory/fast-merge";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 import { factorySteps } from "./support/factory-steps";
+import type { FakePr } from "./support/fake-factory-github";
 
 /**
  * The merge queue's fast policy (#301): every queued PR that is ready merges on the same tick,
@@ -52,10 +57,45 @@ async function approveInOrder(...ids: string[]) {
 
 const updated = () => env.gh.updates.map((u) => u.number);
 const merged = () => env.gh.merges.map((m) => m.number);
+const refusals = (id: string) =>
+  Object.keys(item(id).nudges).filter((k) => k.startsWith("refused_"));
 const loop = () => env.factory.data.loopOrNew(env.project.id);
 const MIGRATION = (name: string) => `apps/server/drizzle/${name}/migration.sql`;
 
 describe("which changes are tested on top of each other", () => {
+  it("groups dependency files and migrations, and nothing else", () => {
+    for (const path of [
+      "pnpm-lock.yaml",
+      "apps/web/package-lock.json",
+      "package.json",
+      "apps/web/package.json",
+      "pnpm-workspace.yaml",
+      "services/api/go.mod",
+      "requirements-dev.txt",
+      "vendor/custom.lock",
+      "go.sum",
+    ])
+      expect(clashGroup(path), path).toBe("dependencies");
+    for (const path of [
+      "apps/server/drizzle/0042_fast.sql",
+      "db/migrations/001_init.sql",
+      "src/db/add-user-migration.ts",
+      "prisma/schema.prisma",
+    ])
+      expect(clashGroup(path), path).toBe("migrations");
+    for (const path of [
+      "apps/server/src/services/factory/queue.ts",
+      "packages/contracts/src/index.ts",
+      ".github/workflows/ci.yml",
+      "tsconfig.json",
+      "apps/web/vite.config.ts",
+      "docs/software-factory.md",
+      "apps/server/test/migrations.test.ts",
+      "test/config.test.ts",
+    ])
+      expect(clashGroup(path), path).toBeNull();
+  });
+
   it("merges fast unless both sides changed the same kind of clashing files", () => {
     const pr = { files: ["src/a.ts"], mergeState: "clean" as const };
     const main = { behind: 2, files: ["src/b.ts"], complete: true };
@@ -152,6 +192,101 @@ describe("the fast merge policy", () => {
     });
   });
 
+  it("streams 100 ready heads in bounded batches, without one stalled PR blocking the queue", async () => {
+    env = createFactoryEnv({ limits: { maxConcurrentSessions: 100, maxMergesPerDay: 100 } });
+    env.gh.actions = false;
+    // CodeHarden merges without checks only with "Require CI" off (`harden/factory-ci.ts`).
+    await enable("dark_factory", { tuning: { reviews: false, requireCi: false } });
+    const prs = Array.from({ length: 100 }, (_, index) => {
+      const title = `Feature ${index}`;
+      const work = backlogItem(title, index + 1);
+      const pr = env.gh.openPr({
+        sessionId: null,
+        title,
+        files: [`src/f${index}.ts`, `test/f${index}.test.ts`],
+        checks: "none",
+        mergeable: index === 1 ? "unknown" : "mergeable",
+      });
+      env.factory.data.updateItem(work.id, (i) => ({ ...i, stage: "verifying", pr: pr.ref }));
+      return pr.ref.number;
+    });
+    const pages: number[] = [];
+    const atPage: number[] = [];
+    let active = 0;
+    let peak = 0;
+    env.factory.ctx.github.verificationReads = async (projectId, numbers) => {
+      pages.push(numbers.length);
+      atPage.push(merged().length);
+      return new Map(
+        numbers.map((n) => [
+          n,
+          async () => {
+            active++;
+            peak = Math.max(peak, active);
+            const result = await env.gh.prDetails(projectId, n);
+            active--;
+            return result;
+          },
+        ]),
+      );
+    };
+    await tick();
+    expect(merged()).toEqual(prs.filter((_, i) => i !== 1));
+    expect(pages).toEqual([20, 20, 20, 20, 20]);
+    expect(atPage[1]).toBe(19);
+    expect(peak).toBe(4);
+    expect(updated()).toEqual([]);
+  });
+
+  it("steers only overlapping live builders once across a burst and rechecks a pending PR", async () => {
+    await start();
+    const a = await build("First", 3, ["src/counter.ts"]);
+    const b = await build("Second", 4, ["src/counter.ts"]);
+    const c = await build("Waiting", 5, ["src/counter.ts"]);
+    c.pr.checks = "pending";
+    const matching = backlogItem("Change shared code", 6);
+    const unrelated = backlogItem("Edit src/timer.ts", 7);
+    await tick();
+    const builder = item(matching.id).builderSessionId as string;
+    const root = env.repo.get(builder).worktreePath;
+    env.store.append([
+      agentEventToNewEvent(builder, { type: "thread.started", thread: { id: "t1" } }),
+      agentEventToNewEvent(builder, { type: "turn.started", threadId: "t1", turnId: "u1" }),
+      agentEventToNewEvent(builder, {
+        type: "item.started",
+        threadId: "t1",
+        turnId: "u1",
+        item: {
+          id: "edit1",
+          kind: "tool_call",
+          toolKind: "file_edit",
+          toolName: "Edit",
+          status: "completed",
+          changes: [
+            { change: "rename", path: "src/new.ts", previousPath: `${root}/src/counter.ts` },
+          ],
+        },
+      }),
+    ]);
+    expect(item(unrelated.id).builderSessionId).toBeTruthy();
+    env.queueWhenBusy = true;
+    const steer = vi.spyOn(env.factory.ctx.sessions, "steerMerge");
+    const merge = env.gh.merge.bind(env.gh);
+    vi.spyOn(env.gh, "merge").mockImplementation(async (...args) => {
+      const result = await merge(...args);
+      c.pr.mergeable = "conflicting";
+      return result;
+    });
+    await review(a.id);
+    await review(b.id);
+    await tick();
+    expect(merged()).toEqual([a.pr.ref.number, b.pr.ref.number]);
+    expect(steer.mock.calls).toEqual([[builder, b.pr.ref.number]]);
+    expect(item(matching.id).nudges.merge_hint).toBeDefined();
+    expect(env.queued.filter((m) => m.sessionId === builder)).toEqual([]);
+    expect(item(c.id).nudges.rebase_1).toBeDefined();
+  });
+
   it("requests a rebase on the same pass that exposes a conflict and merges the next clean PR", async () => {
     await start();
     const a = await build("First", 3, ["src/counter.ts"]);
@@ -169,6 +304,57 @@ describe("the fast merge policy", () => {
     expect(item(b.id).nudges.rebase_1).toBeDefined();
     expect(item(b.id).attempts).toBe(0);
     expect(item(b.id).checks.find((ch) => ch.name === "ci")?.state).toBe("pending");
+  });
+
+  it("gives GitHub a moment to work out the next PR after a merge, then merges it", async () => {
+    await start();
+    const a = await build("Add a counter", 3, ["src/counter.ts"]);
+    const b = await build("Add a timer", 4, ["src/timer.ts"]);
+    const c = await build("Add a clock", 5, ["src/clock.ts"]);
+    await approveInOrder(a.id, b.id);
+    // After a merge the other PRs read "unknown" twice: the pass waits and reads again.
+    env.gh.settleReads = 2;
+    await tick();
+    expect(merged()).toEqual([a.pr.ref.number, b.pr.ref.number]);
+
+    // GitHub takes longer than the pass waits: C merges on the next tick, never re-tested.
+    const d = await build("Add a calendar", 6, ["src/calendar.ts"]);
+    await approveInOrder(c.id, d.id);
+    env.gh.settleReads = 5;
+    await tick();
+    expect(merged()).toEqual([a.pr.ref.number, b.pr.ref.number, c.pr.ref.number]);
+    expect(item(d.id).note).toBe("Every check passed; waiting for the merge to be worked out");
+    await tick();
+    expect(merged()).toContain(d.pr.ref.number);
+    expect(updated()).toEqual([]);
+  });
+
+  it("tries again when GitHub says the base branch was modified, without counting a refusal", async () => {
+    await start();
+    const b = await build("Add a timer", 4, ["src/timer.ts"]);
+    env.gh.pushMain(["docs/notes.md"]);
+    env.gh.baseMovedRefusals = 1;
+    review(b.id);
+    await tick();
+    expect(updated()).toEqual([]);
+    expect(refusals(b.id)).toEqual([]);
+    expect(merged()).toEqual([b.pr.ref.number]);
+    expect(item(b.id).mergePath).toBe("fast");
+  });
+
+  it("doesn't hold ready PRs behind one that waits for CI on a new head", async () => {
+    await start();
+    const a = await build("Add a counter", 3, ["src/counter.ts"]);
+    const b = await build("Add a timer", 4, ["src/timer.ts"]);
+    await approveInOrder(a.id, b.id);
+    // A's branch gets a new head with the same change (its approval stands); CI runs again.
+    env.gh.rebase(a.pr, "rebased-a", "pending");
+    await tick();
+    expect(merged()).toEqual([b.pr.ref.number]);
+    a.pr.checks = "success";
+    await tick();
+    expect(merged()).toEqual([b.pr.ref.number, a.pr.ref.number]);
+    expect(updated()).toEqual([]);
   });
 
   it("tests two migrations one on top of the other, and lets the rest merge meanwhile", async () => {
@@ -206,6 +392,141 @@ describe("the fast merge policy", () => {
       fastMerges7d: 1,
       retestedMerges7d: 2,
     });
+  });
+
+  it.each<{ case: string; files: string[]; onMain: string[]; pr?: Partial<FakePr> }>([
+    {
+      case: "a lockfile change in the PR only",
+      files: ["src/timer.ts", "pnpm-lock.yaml"],
+      onMain: ["docs/notes.md"],
+    },
+    {
+      case: "a migration on main only",
+      files: ["src/timer.ts"],
+      onMain: ["apps/server/drizzle/0042_fast.sql"],
+    },
+    {
+      case: "a shared barrel changed on both sides",
+      files: ["src/timer.ts", "packages/contracts/src/index.ts"],
+      onMain: ["packages/contracts/src/index.ts"],
+    },
+    {
+      case: "a merge state that lags behind its checks",
+      files: ["src/timer.ts"],
+      onMain: ["docs/notes.md"],
+      pr: { mergeState: "unstable" },
+    },
+  ])("merges on its own CI despite $case", async ({ files, onMain, pr }) => {
+    await start();
+    const b = await build("Add a timer", 4, files);
+    Object.assign(b.pr, pr ?? {});
+    env.gh.pushMain(onMain);
+    review(b.id);
+    await tick();
+    expect(merged()).toEqual([b.pr.ref.number]);
+    expect(updated()).toEqual([]);
+    expect(item(b.id).mergePath).toBe("fast");
+  });
+
+  it.each<{
+    case: string;
+    files: string[];
+    onMain: string[];
+    pr?: Partial<FakePr>;
+    why: RegExp;
+  }>([
+    {
+      case: "dependency changes on both sides",
+      files: ["src/timer.ts", "pnpm-lock.yaml"],
+      onMain: ["apps/web/package.json"],
+      why: /it and main both changed dependency files \(pnpm-lock\.yaml; on main: apps\/web\/package\.json\)/,
+    },
+    {
+      case: "a migration on both sides",
+      files: ["src/timer.ts", "apps/server/drizzle/0043_timer.sql"],
+      onMain: ["apps/server/drizzle/0042_fast.sql"],
+      why: /it and main both changed database migrations/,
+    },
+    {
+      case: "a merge state a merge can't pass",
+      files: ["src/timer.ts"],
+      onMain: ["docs/notes.md"],
+      pr: { mergeState: "blocked" },
+      why: /GitHub reports its merge state as blocked/,
+    },
+    {
+      case: "more files than GitHub lists",
+      files: ["src/timer.ts"],
+      onMain: ["docs/notes.md"],
+      pr: { changedFiles: 3001 },
+      why: /too many changed files to compare/,
+    },
+  ])("re-tests on $case", async ({ files, onMain, pr, why }) => {
+    await start();
+    const b = await build("Add a timer", 4, files);
+    Object.assign(b.pr, pr ?? {});
+    env.gh.pushMain(onMain);
+    review(b.id);
+    await tick();
+    expect(merged()).toEqual([]);
+    expect(updated()).toEqual([b.pr.ref.number]);
+    expect(item(b.id).note).toMatch(/^Re-testing against main \(/);
+    expect(item(b.id).note).toMatch(why);
+  });
+
+  it("goes strict without counting a refusal when branch protection wants PRs up to date, and says so once", async () => {
+    await start();
+    env.gh.requireUpToDate = true;
+    const b = await build("Add a timer", 4, ["src/timer.ts"]);
+    env.gh.pushMain(["docs/notes.md"]);
+    review(b.id);
+    await tick();
+    // GitHub reports the merge state `behind`: the strict path, and the user hears why.
+    expect(merged()).toEqual([]);
+    expect(updated()).toEqual([b.pr.ref.number]);
+    expect(item(b.id).note).toMatch(/branch protection requires it to be up to date with main/);
+    expect(refusals(b.id)).toEqual([]);
+    const notice = env.inbox.find(strictProtectionInboxId(env.project.id));
+    expect(notice).toMatchObject({ status: "open", notify: "factory", priority: "low" });
+    env.inbox.close(notice as NonNullable<typeof notice>, "dismissed", { note: "seen" });
+    b.pr.checks = "success";
+    await tick();
+    await tick();
+    expect(merged()).toEqual([b.pr.ref.number]);
+    expect(item(b.id).mergePath).toBe("retested");
+
+    // GitHub's merge state lags and says clean, but it refuses the merge: no refusal counted,
+    // the same head goes strict at once, and the notice isn't raised again.
+    const c = await build("Add a clock", 5, ["src/clock.ts"]);
+    c.pr.mergeState = "clean";
+    env.gh.pushMain(["docs/more-notes.md"]);
+    review(c.id);
+    await tick();
+    expect(merged()).toEqual([b.pr.ref.number]);
+    expect(updated()).toEqual([b.pr.ref.number, c.pr.ref.number]);
+    expect(refusals(c.id)).toEqual([]);
+    expect(item(c.id).note).toMatch(
+      /GitHub didn't merge it on its own CI: Head branch is out of date/,
+    );
+    expect(env.inbox.find(strictProtectionInboxId(env.project.id))?.status).toBe("dismissed");
+  });
+
+  it("re-tests one PR at a time where branch protection wants PRs up to date", async () => {
+    await start();
+    env.gh.requireUpToDate = true;
+    const a = await build("Add a counter", 3, ["src/counter.ts"]);
+    const b = await build("Add a timer", 4, ["src/timer.ts"]);
+    env.gh.pushMain(["docs/notes.md"]);
+    await approveInOrder(a.id, b.id);
+    await tick();
+    // Each merge puts the others behind again, so only the first in line is brought up to date.
+    expect(updated()).toEqual([a.pr.ref.number]);
+    expect(item(b.id).note).toBe("Every check passed; queued to merge (number 2 in line)");
+    a.pr.checks = "success";
+    await tick();
+    await tick();
+    expect(merged()).toEqual([a.pr.ref.number]);
+    expect(updated()).toEqual([a.pr.ref.number, b.pr.ref.number]);
   });
 
   it("reverts a fast merge that breaks main, then re-tests every PR until main is green", async () => {
@@ -290,5 +611,31 @@ describe("the fast merge policy", () => {
     expect(item(b.id).note).toMatch(
       new RegExp(`#${a.pr.ref.number} merged before it, broke it and is being reverted`),
     );
+  });
+});
+
+describe("the strict merge policy", () => {
+  it("always brings a PR behind main up to date first, one at a time", async () => {
+    await start({ mergePolicy: "strict" });
+    const a = await build("Add a counter", 3, ["src/counter.ts"]);
+    const b = await build("Add a timer", 4, ["src/timer.ts"]);
+    const c = await build("Add a clock", 5, ["src/clock.ts"]);
+    await approveInOrder(a.id, b.id, c.id);
+    await tick();
+    expect(merged()).toEqual([a.pr.ref.number]);
+    expect(updated()).toEqual([b.pr.ref.number]);
+    expect(item(b.id).note).toBe(
+      "Updating it with main (1 commit behind), then CI runs on the new head",
+    );
+    expect(item(c.id).note).toBe("Every check passed; queued to merge (number 2 in line)");
+    await tick();
+    expect(updated()).toEqual([b.pr.ref.number]);
+    b.pr.checks = "success";
+    await tick();
+    await tick();
+    expect(merged()).toEqual([a.pr.ref.number, b.pr.ref.number]);
+    expect(item(b.id).mergePath).toBe("retested");
+    expect(updated()).toEqual([b.pr.ref.number, c.pr.ref.number]);
+    expect(loop().fastMergeHold).toBeNull();
   });
 });

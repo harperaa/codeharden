@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowRightLeft, Bot, GitBranch, GitFork, HardDrive, ScanSearch } from "lucide-react";
 import { memo } from "react";
 import { StatusDot } from "@/components/common/status-dot";
+import { SandboxChip } from "@/components/harden/sandboxes/sandbox-chip";
 import { ReadOnlyBadge } from "@/components/orchestration/role-badge";
 import { MobileNavButton } from "@/components/shell/mobile-nav";
 import { SessionCostChip } from "@/components/usage/session-cost";
@@ -161,6 +162,7 @@ export const ThreadHeader = memo(function ThreadHeader({
           </span>
         )}
         <SessionCostChip sessionId={session.id} className="hidden @[46rem]:inline-flex" />
+        <SandboxChip session={session} className="hidden @[40rem]:inline-flex" />
         {/* Agents show their permissions under the message box; the PM and the orchestrator
             have no permission picker there, so their read-only badge stays. */}
         {session.role !== "agent" && <ReadOnlyBadge />}

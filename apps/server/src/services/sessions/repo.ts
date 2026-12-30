@@ -1,5 +1,6 @@
 import {
   agentEventToNewEvent,
+  type ChecksAsked,
   type Item,
   type ItemOf,
   type ItemRecord,
@@ -65,6 +66,8 @@ export interface PendingStart {
 export type StoredStartMeta = SessionStartMeta & {
   pending?: PendingStart | null;
   prFeedback?: Record<string, { rounds: number; keys: string[] }>;
+  /** CodeHarden: pull requests whose passing checks wake this session (`harden/ci-wake.ts`). */
+  hardenChecksAsked?: ChecksAsked;
   /**
    * Whether the turn this role session's last accepted delivery started carries the user's
    * request (false while a delivery is in flight), so a turn that outlives a server restart
@@ -125,7 +128,7 @@ export type StoredStartMeta = SessionStartMeta & {
 export function folderKey(folder: string): string {
   return folder
     .replace(/\\/g, "/")
-    .replace(/\/+$/, "")
+    .replace(/(?<!\/)\/+$/, "")
     .replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 

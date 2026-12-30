@@ -1,5 +1,6 @@
 import type { InboxItem, RawEventEnvelope, RespondRequest, Session } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
+import { HARDEN_UNWATCHED_APPROVAL_WAIT_MS } from "../../harden/approval-wait";
 import { errorMessage } from "../errors";
 import { UNATTENDED_APPROVAL, unattendedSession } from "../factory/unattended";
 import type { InboxService } from "../inbox-service";
@@ -38,7 +39,7 @@ export interface UnwatchedApprovalsDeps {
   inbox: InboxService;
   /** Sends the decision to the agent (the session service's `respond`). */
   respond: (sessionId: string, req: RespondRequest) => Promise<void>;
-  /** Default {@link UNWATCHED_APPROVAL_WAIT_MS}. */
+  /** Default {@link HARDEN_UNWATCHED_APPROVAL_WAIT_MS} (upstream: {@link UNWATCHED_APPROVAL_WAIT_MS}). */
   waitMs?: number;
   now?: () => number;
   log?: (message: string) => void;
@@ -50,9 +51,8 @@ export interface UnwatchedApprovalsDeps {
  * (`cancel`, no data sent), so the agent carries on instead of waiting forever (fail closed).
  * - The PM and the factory's sessions in a dark factory are answered at once, as their questions
  *   are answered at once.
- * - Sessions started by an automation, a PM or the factory otherwise wait
- *   {@link UNWATCHED_APPROVAL_WAIT_MS} for the user. A scheduled run then finishes instead of
- *   blocking the next ones.
+ * - Sessions started by an automation, a PM or the factory otherwise wait for the user as long as
+ *   the session is alive (CodeHarden, `harden/approval-wait.ts`), or for `waitMs` when it is set.
  * Sessions the user started wait for the user, however long. The agent's own questions are left
  * to the factory's rules (`answerProviderQuestion`).
  */
@@ -103,7 +103,9 @@ export class UnwatchedApprovals {
       return;
     }
     if (!isUnwatched(session)) return;
-    const waitMs = this.deps.waitMs ?? UNWATCHED_APPROVAL_WAIT_MS;
+    const waitMs = this.deps.waitMs ?? HARDEN_UNWATCHED_APPROVAL_WAIT_MS;
+    // CodeHarden: the card stays open as long as its session is alive.
+    if (waitMs === null) return;
     const age = (this.deps.now?.() ?? Date.now()) - Date.parse(item.createdAt);
     const timer = setTimeout(
       () => {

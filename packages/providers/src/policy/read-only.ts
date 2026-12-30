@@ -1,3 +1,5 @@
+import { type HardenReadOnlyOptions, hardenReadOnlySplit } from "./harden-read-only-split";
+import { MAX_COMMAND_CHARS } from "./harden-scan";
 import { gitDenial } from "./read-only-git";
 import { groupingDenial, optionSensitive, writingOptionDenial } from "./read-only-options";
 import { ghDenial, sedDenial } from "./read-only-tools";
@@ -182,7 +184,7 @@ export function onlyReads(name: string, args: string[]): boolean {
 }
 
 /** Options of `readOnlyCommandDenial`. */
-export interface ReadOnlyCommandOptions {
+export interface ReadOnlyCommandOptions extends HardenReadOnlyOptions {
   /**
    * Also allow the project's checks (`pnpm test`, `tsc --noEmit`, `cargo check`, ...) without
    * fix, write or snapshot-update flags. On for agent sessions with the `read_only` level; off
@@ -196,10 +198,15 @@ export function readOnlyCommandDenial(
   command: string,
   options: ReadOnlyCommandOptions = {},
 ): string | undefined {
+  if (command.length > MAX_COMMAND_CHARS) {
+    return "A command this long is not checked, so it is not allowed in a read-only session";
+  }
   if (/\$\(|`|<\(|>\(/.test(command)) {
     return "Command substitution is not allowed in a read-only session";
   }
-  for (const simple of splitCommands(command)) {
+  const simples = hardenReadOnlySplit(command, options, splitCommands, unquoted);
+  if (typeof simples === "string") return simples;
+  for (const simple of simples) {
     if (redirectsToFile(simple)) return "Writing files is not allowed in a read-only session";
     const { words, expands } = parseShellWords(simple);
     if (expands) {

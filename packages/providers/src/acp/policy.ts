@@ -1,4 +1,7 @@
 import type { ApprovalAction, AutonomyLevel, SessionOptions } from "@codeden/contracts";
+import { homeRefusal } from "../harden/home-refusal";
+import { hardenReadOnlyShellAsk } from "../harden/read-only-ask";
+import { sessionTempContext } from "../harden/session-temp";
 import { asksAtEveryLevel, mostSevere, touchesCodeden } from "../policy/assessment";
 import { pathApi } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
@@ -32,6 +35,7 @@ export function policyFor(opts: SessionOptions): AcpPolicy {
       ...(opts.codedenHome ? { codedenHome: opts.codedenHome } : {}),
       ...(opts.artifactsDir ? { artifactsDir: opts.artifactsDir } : {}),
       ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+      ...sessionTempContext(opts),
     },
     opts.readOnly ?? false,
     trustedServers(opts),
@@ -144,9 +148,9 @@ export class AcpPolicy {
     if (this.isReadOnly || this.planning) {
       if (touchesCodeden(risk) && this.isReadOnly) return this.credentialsDenial();
       // Agent sessions (read-only level, or planning) may run the project's checks; roles may not.
-      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly });
+      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" });
       if (reason) return { kind: "deny", message: `${this.readOnlyPrefix()}: ${reason}.` };
-      if (this.isReadOnly) return ALLOW;
+      if (this.isReadOnly) return hardenReadOnlyShellAsk(risk) ?? ALLOW;
     }
     return this.gate(risk, "command");
   }
@@ -207,6 +211,9 @@ export class AcpPolicy {
   ): AcpPolicyDecision {
     const codeden = touchesCodeden(risk);
     if (codeden && this.isReadOnly) return this.credentialsDenial();
+    // CodeHarden: CodeDen's own home is refused at every level (`../harden/home-refusal`).
+    const refused = homeRefusal(risk);
+    if (refused) return { kind: "deny", message: refused };
     if (this.autonomy === "supervised") {
       if (risk.risky) return { kind: "ask", action: risk.action, reason: risk.reason };
       if (supervisedAction) {

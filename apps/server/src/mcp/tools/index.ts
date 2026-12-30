@@ -1,3 +1,5 @@
+import { wakeOnChecks } from "../../harden/ci-wake-tool";
+import { hardenVerificationTools } from "../../harden/verification/tools";
 import type { AnyServerTool } from "../define";
 import { askUser } from "./ask-user";
 import {
@@ -61,4 +63,6 @@ export const allTools: AnyServerTool[] = [
   ...githubTools,
   ...factoryTools,
   ...factorySetupTools,
+  ...hardenVerificationTools,
+  wakeOnChecks,
 ];

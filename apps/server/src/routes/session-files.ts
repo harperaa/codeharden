@@ -1,5 +1,6 @@
 import { SessionFileQuery } from "@codeden/contracts";
 import { Hono } from "hono";
+import { hardenWake } from "../harden/sandboxes/hooks";
 import type { AppServices } from "../services/container";
 import { listSessionFiles, readSessionFile } from "../services/files/session-files";
 import { queryOf } from "./validate";
@@ -11,7 +12,10 @@ import { queryOf } from "./validate";
 export function sessionFileRoutes(s: AppServices) {
   const files = (id: string) => s.workspaceFs(s.sessionRepo.get(id));
   return new Hono()
-    .get("/:id/files", async (c) => c.json(await listSessionFiles(files(c.req.param("id")))))
+    .get("/:id/files", async (c) => {
+      await hardenWake(s.sandboxes, c.req.param("id"));
+      return c.json(await listSessionFiles(files(c.req.param("id"))));
+    })
     .get("/:id/files/content", queryOf(SessionFileQuery), async (c) =>
       c.json(await readSessionFile(files(c.req.param("id")), c.req.valid("query").path)),
     );

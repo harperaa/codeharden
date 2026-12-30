@@ -1,3 +1,7 @@
+import { dockerSocketRisk } from "../harden/docker-socket";
+import { ghDestructiveCommand } from "../harden/gh-destructive";
+import { inlineScriptWrite } from "../harden/inline-script-reason";
+import { unknownStartRisk } from "../harden/unknown-start";
 import { currentGitBranch } from "../util/git-head";
 import { agentPermissionsCommand } from "./agent-permissions";
 import { asksAtEveryLevel, mostSevere, type RiskAssessment, risky, SAFE } from "./assessment";
@@ -12,6 +16,15 @@ import { dumpsEnvironment } from "./env-dumps";
 import { type ListOutput, namesOnly } from "./env-names";
 import { feedOf, firstInList, TOO_MANY_LOCATIONS, withKept } from "./first-in-list";
 import { classifyGit } from "./git";
+import { withPreviewGuard } from "./harden-preview-guard";
+import {
+  bounded,
+  followedBy,
+  freshPass,
+  MAX_COMMAND_CHARS,
+  TOO_INVOLVED,
+  TOO_LONG,
+} from "./harden-scan";
 import { inlineCodePaths, inlineCodeWrites } from "./inline-code";
 import { inlineScripts } from "./inline-scripts";
 import { classifyInstall } from "./installs";
@@ -43,7 +56,8 @@ import { classifyRead, classifyWrite, type RiskContext } from "./targets";
 import { UNRESOLVED, unresolvedRisk, unresolvedTarget } from "./variables";
 import { gitWrites, toolWrites } from "./write-tools";
 
-export { classifyFetch, classifyGlob, classifyRead, classifyWrite } from "./targets";
+export { classifyGlob, classifyRead, classifyWrite } from "../harden/file-judgements";
+export { classifyFetch } from "./harden-preview-guard";
 /**
  * Risky-action classifier for the `auto` and `full` autonomy levels (§11.2). Provider-neutral:
  * adapters translate their tool calls into `classifyCommand` / `classifyWrite` /
@@ -66,6 +80,25 @@ const UNKNOWN = "Runs a command that is only known when it runs";
  * earlier ordinary risk (`cat .env; …`) can't hide them.
  */
 export function classifyCommand(command: string, given: RiskContext): RiskAssessment {
+  if (command.length > MAX_COMMAND_CHARS) return TOO_LONG;
+  return bounded(() => previewGuarded(command, given), TOO_INVOLVED, command);
+}
+
+/**
+ * Both readings of a prod preview (`./harden-preview-guard`), as one judgement's: one limit for
+ * the extra readings, and each reading its own work limit.
+ */
+function previewGuarded(command: string, given: RiskContext): RiskAssessment {
+  return withPreviewGuard(given, (ctx) => classifyBounded(command, ctx));
+}
+
+/** `classifyWithin` within a work limit of its own (`./harden-scan`). */
+function classifyBounded(command: string, given: RiskContext): RiskAssessment {
+  return freshPass(() => classifyWithin(command, given), TOO_INVOLVED);
+}
+
+/** `classifyCommand` for a command short enough to read, within the work limit (`./harden-scan`). */
+function classifyWithin(command: string, given: RiskContext): RiskAssessment {
   // `CDPATH` sends a `cd` to a relative folder anywhere it lists, and `GIT_DIR`, `GIT_WORK_TREE`
   // or another `PATH` a `cd` to the repository's top folder elsewhere (#614). A function or an
   // alias may make `pwd`, `Get-Location` or `git` print any folder (#663).
@@ -82,8 +115,11 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
   // downloaded script, a force push) must not hide a later write outside the worktree.
   const found: RiskAssessment[] = [];
   if (
-    /\b(iex|invoke-expression)\b[^|]*\b(irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b/i.test(
+    followedBy(
       command,
+      /\b(iex|invoke-expression)\b/gi,
+      /\b(irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b/gi,
+      "|",
     )
   ) {
     found.push(risky("network", "Executes a downloaded script"));
@@ -102,7 +138,8 @@ export function classifyCommand(command: string, given: RiskContext): RiskAssess
       firstInList(list, ctx, 0, codedenCommand) ??
       firstInList(list, ctx, 0, (cmd, here) => codedenFolderRisk(cmd, here)) ??
       firstInList(list, ctx, 0, (cmd, here) => providerLoginCommand(cmd, here)) ??
-      firstInList(list, ctx, 0, (cmd, here) => agentPermissionsCommand(cmd, here));
+      firstInList(list, ctx, 0, (cmd, here) => agentPermissionsCommand(cmd, here)) ??
+      firstInList(list, ctx, 0, ghDestructiveCommand);
     found.push(always ?? classifyList(list, ctx, 0));
   }
   return mostSevere(found);
@@ -248,6 +285,8 @@ function classifyActions(
   // A risk that was read comes before one that is only "unknown".
   const unknown = (r: RiskAssessment) => r.risky && r.reason.startsWith(UNKNOWN);
   found.push(...ran.filter((r) => !unknown(r)), ...ran.filter(unknown));
+  // CodeHarden: a path that starts with a value only known when it runs (`../harden/unknown-start`).
+  found.push(unknownStartRisk(cmd, ctx) ?? SAFE);
 
   // A target a variable only names when the command runs counts as outside (`./variables`).
   const write = (target: string, where: RiskContext): RiskAssessment =>
@@ -278,6 +317,8 @@ function classifyActions(
       args.map((a) => a.toLowerCase()),
     ),
   );
+  // CodeHarden: a container given the Docker socket asks at Auto (`../harden/docker-socket`).
+  found.push(dockerSocketRisk(tokens[0] ?? "", args, here) ?? SAFE);
   found.push(classifyDelete(cmd, ctx, at.source));
   const registry = registryChange(bin, args, tokens);
   if (registry) found.push(registry);
@@ -306,7 +347,7 @@ function classifyActions(
   // every path it names, read as `cat` would read it.
   for (const text of code.code) {
     for (const target of inlineCodeWrites(text)) {
-      const write = classifyWrite(target, here);
+      const write = inlineScriptWrite(target, classifyWrite(target, here));
       if (write.risky && write.action !== "file_change") found.push(write);
     }
     for (const item of inlineCodePaths(text)) found.push(classifyRead(item, here));

@@ -11,6 +11,7 @@ import {
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
 import type { SandboxService } from "../../execution/sandboxes";
+import { hardenKeepsWorktree } from "../../harden/worktree-cleanup";
 import { badRequest, errorMessage } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
@@ -84,6 +85,7 @@ const outcome = (
  * worktree it is not using. A PR protects its branch independently of the working directory.
  */
 export function cleanupDue(session: Session, now: Date, settings: Settings["worktrees"]): boolean {
+  if (hardenKeepsWorktree(session)) return false;
   if (session.role !== "agent" || !session.projectId) return false;
   if (!session.worktreePath || session.worktreeRemovedAt) return false;
   if (IN_USE.has(session.status) || session.workspace?.pinned) return false;
@@ -371,6 +373,12 @@ export class WorktreeCleanup {
       discarded = result.discardedChanges === true;
     } catch (error) {
       if (repo.get(id).workspace?.releasing) await this.reconcile(repo.get(id));
+      // CodeHarden: the folder went although the runner's answer didn't come (a timeout, a restart,
+      // an error after the move): the removal succeeded, so nothing is reported.
+      if (repo.get(id).worktreeRemovedAt) {
+        this.clearFailure(id);
+        return done(outcome("removed"));
+      }
       const message = errorMessage(error);
       if (runnerErrorCode(error) === "worktree_dirty" || /modified or untracked/.test(message)) {
         return done(

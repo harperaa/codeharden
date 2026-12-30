@@ -3,6 +3,9 @@ import { NumberField } from "@/components/common/number-field";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import { KillSwitchButton } from "@/components/factory/kill-switch";
+import { AgentClisSettingsSection } from "@/components/harden/agent-clis";
+import { DecisionStyleSettingsSection } from "@/components/harden/decision-style";
+import { FactoryAppPreviewSettingsSection } from "@/components/harden/factory-app-preview";
 import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
 import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
 import { useSnapshotData } from "@/lib/queries";
@@ -126,6 +129,9 @@ export function GeneralSettings() {
           />
         </SettingRow>
       </SettingsSection>
+      <DecisionStyleSettingsSection />
+      <FactoryAppPreviewSettingsSection />
+      <AgentClisSettingsSection />
       <TokenSaverSettingsSection />
       <AgentEnvironmentSettings />
       <SettingsSection title="Background work">
@@ -185,7 +191,7 @@ export function ProviderSettings() {
 
 export function AutonomySettings() {
   const { settings, update } = useSettings();
-  const { choose, dialog } = useUnrestrictedConfirm(settings.autonomy.default, (level) =>
+  const { choose, dialog, blocked } = useUnrestrictedConfirm(settings.autonomy.default, (level) =>
     update({ autonomy: { default: level } }),
   );
   return (
@@ -202,9 +208,10 @@ export function AutonomySettings() {
             <button
               key={level}
               type="button"
+              disabled={danger && blocked !== null}
               onClick={() => choose(level)}
               className={cn(
-                "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors",
+                "flex items-start gap-3 rounded-lg border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
                 active ? "border-primary/50 bg-primary/[0.06]" : "border-border hover:bg-accent/40",
                 active && danger && "border-destructive/60 bg-destructive/[0.06]",
               )}
@@ -221,7 +228,9 @@ export function AutonomySettings() {
                     </span>
                   )}
                 </span>
-                <span className="block text-2xs text-muted-foreground">{a.description}</span>
+                <span className="block text-2xs text-muted-foreground">
+                  {(danger && blocked) || a.description}
+                </span>
               </span>
             </button>
           );

@@ -139,7 +139,7 @@ export function AutonomyPicker({
   disabled?: boolean;
 }) {
   const a = AUTONOMY[value];
-  const { choose, dialog } = useUnrestrictedConfirm(value, onChange);
+  const { choose, dialog, blocked } = useUnrestrictedConfirm(value, onChange);
   return (
     <>
       <DropdownMenu>
@@ -159,11 +159,16 @@ export function AutonomyPicker({
           <DropdownMenuLabel className="text-2xs">{heading}</DropdownMenuLabel>
           {AUTONOMY_LEVELS.map((level) => {
             const o = AUTONOMY[level];
-            const unavailable = level === "read_only" && !readOnlySupported;
+            const unavailable =
+              level === "read_only" && !readOnlySupported
+                ? "This provider can't enforce read-only."
+                : level === "unrestricted"
+                  ? blocked
+                  : null;
             return (
               <DropdownMenuItem
                 key={level}
-                disabled={unavailable}
+                disabled={unavailable !== null}
                 onSelect={() => choose(level)}
                 className="items-start py-1.5"
               >
@@ -178,7 +183,7 @@ export function AutonomyPicker({
                     {o.label}
                   </span>
                   <span className="block text-2xs text-muted-foreground">
-                    {unavailable ? "This provider can't enforce read-only." : o.description}
+                    {unavailable ?? o.description}
                   </span>
                 </span>
                 {level === value && <Check className="mt-0.5 size-3.5" />}

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import { HARDEN_SANDBOX_BACKEND_IDS } from "./harden-sandboxes";
 
 /**
  * Runners the server drives (`docs/remote-runners.md` §8). The
@@ -17,7 +18,12 @@ export const HOME_RUNNER_ID = "home";
  * - `docker`: inside a container on this machine (or the Docker host the CLI points at);
  * - `upstash-box`: inside an Upstash Box in the cloud.
  */
-export const RunnerBackendId = z.enum(["local", "docker", "upstash-box"]);
+export const RunnerBackendId = z.enum([
+  "local",
+  "docker",
+  "upstash-box",
+  ...HARDEN_SANDBOX_BACKEND_IDS,
+]);
 export type RunnerBackendId = z.infer<typeof RunnerBackendId>;
 
 /**

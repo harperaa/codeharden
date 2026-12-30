@@ -4,12 +4,14 @@ import {
   PutVisionRequest,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { HARDEN_VISION_ASKS } from "../../../harden/vision-ask";
 import { isSettingUp } from "../../../services/den/setting-up";
 import { visionVersion } from "../../../services/factory/setup-guide";
 import { FACTORY_GUIDE_TOPICS, factoryGuide } from "../../../services/orchestration/factory-guide";
 import { type AnyServerTool, defineTool } from "../../define";
 import { currentTurn } from "../../transcript";
 import { asTool } from "../factory/shared";
+import { chooseMissingCi } from "./harden-ci";
 import { setAutonomyMode } from "./mode";
 import { createGithubRepository } from "./repository";
 import { assertUserAsked, beforeGithub, projectOf } from "./shared";
@@ -18,9 +20,9 @@ import { assertUserAsked, beforeGithub, projectOf } from "./shared";
  * Explaining and setting up software and dark factories (§10.1), for the orchestrator, who walks
  * the user through it, and for a project's PM. Every tool calls `FactorySetupService`. Steps that
  * change something need the user's own message behind the turn. Creating a repository
- * (`repository.ts`), whatever lets a factory do more by itself (`mode.ts`) and a vision that
- * protects less also need their own answer to a question CodeDen asks, since that turn may have
- * read text anyone wrote.
+ * (`repository.ts`), whatever lets a factory do more by itself (`mode.ts`) and every change to the
+ * vision also need their own answer to a question CodeDen asks, since that turn may have read text
+ * anyone wrote.
  */
 
 const projectId = z
@@ -84,7 +86,8 @@ export const factorySetupStatus = defineTool({
       const id = projectOf(ctx, input.projectId);
       const state = await ctx.services.factorySetup.state(id);
       const canPush = ctx.role !== "pm" || isSettingUp(ctx.services, id);
-      return { ...state, whatNext: whatNext(state, canPush) };
+      const ci = await ctx.services.factorySetup.ci.notice(state.projectId);
+      return { ...state, whatNext: whatNext(state, canPush), ...ci };
     }),
 });
 
@@ -145,8 +148,10 @@ export const readVisionTool = defineTool({
 /** `write_vision`: write the vision the user agreed to. */
 export const writeVisionTool = defineTool({
   name: "write_vision",
-  description:
+  description: [
     "Save a project's vision, after you showed the user the whole text in the chat and they agreed. It replaces the file, which is their document: to change a vision that exists, read it first with read_vision, keep everything they didn't ask you to change, and pass its version as basedOn. CodeDen refuses it in a turn the user's own message didn't start, and when the file changed since you read it. A text that leaves out or narrows one of its protected areas asks the user: CodeDen shows a question that names what would lose its protection, and saves nothing until they say yes to it. If it returns `pending`, end your turn, and when their answer arrives call this again with the same text and version; `declined` means nothing was saved, and `answer` is what they said. In a GitHub project a save also opens a pull request the user merges.",
+    HARDEN_VISION_ASKS,
+  ].join(" "),
   roles: ["orchestrator", "pm"],
   scope: "session",
   input: z.object({
@@ -203,4 +208,5 @@ export const factorySetupTools: AnyServerTool[] = [
   commitProject,
   createGithubRepository,
   setAutonomyMode,
+  chooseMissingCi,
 ];

@@ -1,5 +1,6 @@
-import type { RoleDefaults, Settings } from "@codeden/contracts";
+import { HARDEN_AUTOMATIC_REVIEWER, type RoleDefaults, type Settings } from "@codeden/contracts";
 import { AgentPicker } from "@/components/factory/agents-tuning";
+import { hardenSuggestedJobs } from "@/components/harden/setup-reviewer";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -48,7 +49,7 @@ const JOBS = [
     id: "reviewer",
     label: "Reviewers",
     help: "Check what a factory built before it goes in.",
-    auto: "Automatic: the agent that built it, in a fresh session",
+    auto: `Automatic: ${HARDEN_AUTOMATIC_REVIEWER}`,
     meanwhile: "the agent that built it reviews, in a fresh session",
   },
   {
@@ -120,17 +121,19 @@ export function AgentRows({
   const first = choices[jobs[0] ?? "agent"];
   const isOne = (choice: RoleDefaults) => jobs.every((job) => isSame(choice, choices[job], job));
   const isAlike = isOne(first);
+  // CodeHarden: our suggestion leaves the reviewer as it is (harden/setup-reviewer.ts).
+  const offered = hardenSuggestedJobs(jobs);
   return (
     <>
       <AgentPicker
         label="All of these"
         help="The same agent and model for every job below."
         note={
-          suggested && !isOne(suggested.choice) ? (
+          suggested && !offered.every((job) => isSame(suggested.choice, choices[job], job)) ? (
             <button
               type="button"
               className="rounded-sm text-left underline underline-offset-2 hover:text-foreground"
-              onClick={() => onChange(forAll(suggested.choice, jobs))}
+              onClick={() => onChange(forAll(suggested.choice, offered))}
             >
               Use {suggested.name}, our suggestion for what you have set up
             </button>

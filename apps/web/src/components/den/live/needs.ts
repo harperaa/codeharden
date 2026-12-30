@@ -151,6 +151,8 @@ function questionAsk(item: ItemOf<"user_question">, sessionId: Id, asker: Asker)
     item.questions.length === 1 &&
     !first.multiSelect &&
     !item.mcpServer &&
+    // CodeHarden: its changed lines are read on the card in the chat.
+    !first.hardenDiff &&
     first.options.length <= MAX_OPTIONS &&
     first.options.every((o) => labelOf(o.label) !== "") &&
     (first.options.length > 0 || first.allowFreeText);

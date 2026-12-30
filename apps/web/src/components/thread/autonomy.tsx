@@ -42,7 +42,7 @@ export const AUTONOMY: Record<
   unrestricted: {
     label: "Unrestricted",
     short: "Unrestricted",
-    description: "Never asks, also outside its worktree; CodeDen's credentials still ask.",
+    description: "Never asks, also outside its worktree; CodeDen's credentials stay refused.",
     icon: ShieldX,
     tone: "text-destructive",
   },

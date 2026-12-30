@@ -74,7 +74,7 @@ function Rules({ f }: { f: FactoryStatus }) {
     ["Deploys", f.limits.allowDeploys ? "allowed" : "off"],
     isLocal
       ? ["Checks", f.localChecks.join(", ") || "none"]
-      : ["CI", f.tuning.requireCi ? "required when found" : "optional"],
+      : ["CI", f.tuning.requireCi ? "required" : "optional"],
     [
       "Largest change",
       f.tuning.maxChangedLines !== null

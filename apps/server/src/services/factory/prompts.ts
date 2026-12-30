@@ -6,6 +6,7 @@ import {
   type ReviewVerdict,
   type WorkType,
 } from "@codeden/contracts";
+import { type ReviewBase, reviewBaseLine } from "../../harden/review-base";
 import { CODEDEN_HOME_RULE } from "../orchestration/prompts";
 import { commentersText, type UntrustedCommenter } from "./comment-trust";
 import { SPEC_PENDING_STEP, specFeedback, specResumeStep } from "./prompts-spec";
@@ -297,10 +298,15 @@ export function reviewerPrompt(
   localBase: string | null,
   autoMerge: boolean,
   lessons: BriefLessons = NO_LESSONS,
+  /** CodeHarden (#230): the exact commits to diff, fetched before the start; null: by branch. */
+  base: ReviewBase | null = null,
 ): string {
   const pr = item.pr ? `#${item.pr.number} (${item.pr.url})` : "the pull request";
+  const local = base
+    ? `${reviewBaseLine(base)} Read the code around it; run the tests.`
+    : `\`git diff ${localBase}...HEAD\`, \`git log --oneline ${localBase}..HEAD\`, and the code around it; run the tests.`;
   const read = localBase
-    ? `You are in the author's worktree, on the PR branch. Read the change locally and offline: \`git diff ${localBase}...HEAD\`, \`git log --oneline ${localBase}..HEAD\`, and the code around it; run the tests. Do not use the network for git or GitHub (no \`gh\`, no fetch); installing the project's dependencies is fine. Do not modify tracked files, commit or push.`
+    ? `You are in the author's worktree, on the PR branch. Read the change locally and offline: ${local} Do not use the network for git or GitHub (no \`gh\`, no fetch); installing the project's dependencies is fine. Do not modify tracked files, commit or push.`
     : `Read the change (for example \`gh pr diff ${item.pr?.number ?? ""}\` and \`gh pr view ${item.pr?.number ?? ""}\`; \`gh pr checks ${item.pr?.number ?? ""}\` shows CI on its head), and the code around it. Do not modify tracked files, commit, push or comment on GitHub.`;
   const type = item.type ?? "feature";
   return [

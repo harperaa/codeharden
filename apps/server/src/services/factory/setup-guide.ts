@@ -10,6 +10,7 @@ import {
   type RepositoryVisibility,
   type SwitchModeResult,
 } from "@codeden/contracts";
+import { HardenSetupCi } from "../../harden/factory-setup-ci";
 import { conflict } from "../errors";
 import { GithubNotConnectedError } from "../github/client";
 import type { GithubService } from "../github/github-service";
@@ -50,7 +51,7 @@ export { visionVersion } from "./setup-vision";
  * The orchestrator and the project managers call it through their setup tools and the UI may call
  * it directly; each step goes through the service that already owns it. The tools check whose turn
  * it is; what an agent's word is not enough for (a repository, what works, merges or spends by
- * itself, and a vision that protects less) the person is asked here (`setup-agreement.ts`).
+ * itself, and any change to the vision) the person is asked here (`setup-agreement.ts`).
  */
 
 export interface FactorySetupDeps
@@ -68,6 +69,8 @@ export class FactorySetupService {
   private readonly repository: SetupRepository;
   private readonly mode: SetupMode;
   private readonly vision: SetupVision;
+  /** CodeHarden: a factory that requires CI in a project that has none. */
+  readonly ci: HardenSetupCi;
 
   constructor(private readonly deps: FactorySetupDeps) {
     this.repository = new SetupRepository({
@@ -84,6 +87,7 @@ export class FactorySetupService {
     removeLeftovers(deps.home);
     this.mode = new SetupMode(deps);
     this.vision = new SetupVision(deps);
+    this.ci = new HardenSetupCi(deps);
   }
 
   /** Where the project stands and what is missing next, read fresh from its folder and GitHub. */
@@ -108,8 +112,8 @@ export class FactorySetupService {
   }
 
   /**
-   * The same for an agent. A text that protects less than the project does now waits for the
-   * person's own yes to exactly that (`setup-vision.ts`).
+   * The same for an agent. Every change waits for the person's own yes to exactly that text
+   * (`setup-vision.ts`, `harden/vision-ask.ts`).
    */
   changeVision(
     projectId: string,

@@ -86,7 +86,7 @@ Every pull request carries its test results, and screenshots when UI files chang
 
 ### Review
 
-- **The independent reviewer** is a separate agent session, on the builder's agent unless you chose another one for reviews (see [Reviewers and providers](#reviewers-and-providers)). It checks the pull request against the issue, the spec and the vision. A docs change that touches only documentation (prose and images) skips it; one that also touches config, manifests, lock files, workflows, tests or code does not.
+- **The independent reviewer** is a separate agent session, on a different provider from the builder's when one is available, unless you chose one for reviews (see [Reviewers and providers](#reviewers-and-providers)). It checks the pull request against the issue, the spec and the vision. A docs change that touches only documentation (prose and images) skips it; one that also touches config, manifests, lock files, workflows, tests or code does not.
 - **The merge checks** run beside it: protected areas, size, CI, review, tests, test results, security and screenshots. CI on the pull request is the authority for the full test suite.
 - **Revise rounds.** A review that asks for changes, or a failed check, sends the work back to the same builder to fix in the same branch. The reviewer may review up to **3 times** (**Review rounds**), and a failed check gets up to **2 revise rounds** (**Fix rounds**). After that the item stops (see [When things go wrong](#when-things-go-wrong)).
 - **Reviews are optional.** With **Review pull requests** off in the settings, or **Review rounds** at 0, pull requests go to the merge checks without an agent review. CI and the automatic checks still apply, fix rounds still run, and work from an untrusted author still waits for you. Work already in review finishes its review. The diagram greys out the review steps: "Reviews have been disabled in the settings." (see [Turning reviews off](software-factory.md#turning-reviews-off)).
@@ -143,7 +143,7 @@ Get the default branch green and **Resume** the loop: the reverted work goes bac
 With auto-merge on, a pull request whose checks all pass joins a queue, and on every pass the factory merges **every pull request that is ready**, seconds apart:
 
 - **Order:** a revert goes first, then the pull request whose checks passed first.
-- **Ready** means CI passed on its head commit or CodeDen confirmed no checks apply, any required approval covers that exact commit, and GitHub reports no merge conflict. The factory checks all three again right before each merge. If the head moved, nothing merges until the new commits are reviewed.
+- **Ready** means CI passed on its head commit (or, with **Require CI** off, no check has reported yet, even if the project has CI), any required approval covers that exact commit, and GitHub reports no merge conflict. The factory checks all three again right before each merge. If the head moved, nothing merges until the new commits are reviewed.
 - **Behind the default branch?** It merges anyway, on its own green CI, the way it would if you merged it on GitHub yourself. GitHub reports a conflict when the two changes can't be combined, and CI on the default branch is watched after every merge (see [Watching main after a merge](#watching-main-after-a-merge)).
 - **A pull request that waits doesn't hold up the others.** One whose CI is still running, or that waits for a re-review or a rebase, is passed over, and the ready ones behind it merge.
 - **Seconds apart.** Each merge is a squash merge pinned to the head commit. After one, GitHub needs a moment to work out the next pull request against the new default branch, so the factory waits a couple of seconds and reads it again.
@@ -186,7 +186,7 @@ Within each, what waited longest goes first. **Reviews, fixes and rebases come b
 
 ## Reviewers and providers
 
-**Who reviews.** With the reviewer provider on **Automatic** (the default), the review runs on the agent you chose for **Reviewers** in **Settings → Providers → Defaults per role**. If that is on Automatic too, the agent that built the change reviews it, in a fresh session that knows nothing of the first. So one provider is enough. If you have a second one, choosing it for reviews gives a more independent opinion. For one project, pick a provider, model and effort in the factory **Settings**, under **Agents**.
+**Who reviews.** With the reviewer provider on **Automatic** (the default), the review runs on the agent you chose for **Reviewers** in **Settings → Providers → Defaults per role**. If that is on Automatic too, the review runs on a different provider from the builder's: Codex reviews Claude Code's work and Claude Code reviews Codex's, or any other available provider. With only one provider, the agent that built the change reviews it, in a fresh session that knows nothing of the first. So one provider is enough. For one project, pick a provider, model and effort in the factory **Settings**, under **Agents**.
 
 **Available** means a provider can take new work now. It isn't when:
 
@@ -208,7 +208,7 @@ Providers are checked again every few minutes. These skips are kept across a res
 - **Review on any available provider**;
 - **Wait until it is available again**.
 
-With the first setting, a review never goes to another agent that merely happens to be installed: when the builder's is out of action too, it waits for either. Other work goes on meanwhile: that pull request doesn't count toward **PRs open at most**.
+With the first setting, a review whose chosen provider is out never goes to another agent that merely happens to be installed: when the builder's is out of action too, it waits for either. Other work goes on meanwhile: that pull request doesn't count toward **PRs open at most**.
 
 A reviewer that fails for another reason is tried once more. If it fails again, that review skips its provider and the same setting decides who takes over. When a review fails for good, the item says on which provider and why, in the provider's own words. **Retry** starts it afresh.
 
@@ -238,7 +238,7 @@ Failures outside the work's code never count toward the pause. The factory puts 
 
 - the builder's or reviewer's session died, or its provider dropped out: it goes back once a provider can work again;
 - the builder's session is gone: a fresh builder picks the work up, or an integrator looks after its open pull request;
-- **Configured CI never started** on the head commit within 10 minutes. The factory tries to start it again by updating the branch or pushing an empty commit. When no CI checks apply, CodeDen skips this step automatically.
+- **Configured CI never started** on the head commit within 10 minutes. The factory tries to start it again by updating the branch or pushing an empty commit. When the project has no CI at all, there is nothing to start: with **Require CI** on (the default) the item stops and comes to you, and with it off CI is skipped. With it off, a pull request in a project that has CI doesn't wait for it to start either.
 
 ### Spend per item
 

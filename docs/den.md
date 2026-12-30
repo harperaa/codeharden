@@ -119,6 +119,8 @@ Press **Alt+Shift+D**, or choose **Open full app** behind the cog. Your work car
 
 If you have never run a factory, let the Den show you one with a real little app. Plan for 20 to 30 minutes; it depends on your agents. Choose **Show me with a small app** in the Den, or behind the cog.
 
+Before you start, turn on **Settings → General → Factory app preview**: CodeHarden keeps it off by default, and the tutorial runs its app through it. While it is off, the tutorial stops with a message before it makes anything; turn it on and choose **Try again**.
+
 First it tells you exactly what it will make, and nothing exists until you say yes:
 
 - a small to-do app in a new folder on your computer,
@@ -146,7 +148,7 @@ If something goes wrong, you can also choose **Start over**. You get a new app i
 
 ## On a phone
 
-The Den works on a phone over [your own network](remote-access.md): same conversation, same questions, same stop. Tap an empty spot for the controls. The tutorial's app runs on the computer CodeDen is on, so you can only open it there.
+The Den works on a phone over [your own network](remote-access.md): same conversation, same questions, same stop. Tap an empty spot for the controls. The tutorial works only on the computer CodeDen is on, where its app runs.
 
 ## Keyboard and screen readers
 

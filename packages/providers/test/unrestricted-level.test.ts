@@ -15,6 +15,10 @@ import type { OpenCodeEventMapper } from "../src/opencode/mapper";
 import { OpenCodePolicy, type PermissionCall } from "../src/opencode/policy";
 import { asksAtEveryLevel } from "../src/policy/assessment";
 import { classifyCommand, classifyWrite, type RiskContext } from "../src/policy/risk";
+import { askAboutCodedenHomeInThisFile } from "./support/harden-home-asks";
+
+// CodeHarden refuses CodeDen's home at this level too (`harden-own-worktree.test.ts`).
+askAboutCodedenHomeInThisFile();
 
 /**
  * #695: Unrestricted skips approvals only. What Full asks about besides (writes and commands

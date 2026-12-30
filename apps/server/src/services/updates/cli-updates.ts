@@ -9,6 +9,7 @@ import {
   type SetupCheck,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { hardenAgedRelease, hardenCliPlan } from "../../harden/cli-update-wait";
 import { conflict, forbidden, ServiceError } from "../errors";
 import type { Exec } from "../exec";
 import type { SetupService } from "../setup/setup-service";
@@ -56,7 +57,7 @@ async function release(pkg: string, channel: string, fetcher: typeof fetch): Pro
       const body: unknown = await response.json();
       const parsed = z.object({ [channel]: RELEASE }).safeParse(body);
       const latest = parsed.success && parsed.data[channel];
-      if (latest) return { latest, error: null };
+      if (latest) return hardenAgedRelease(DEFAULT_REGISTRY, pkg, latest, fetcher);
     }
   } catch {
     // One offline or malformed feed shouldn't hide the other results.
@@ -116,6 +117,7 @@ export class CliUpdateService {
     } else if (updateAvailable || toolId === "cursor" || toolId === "antigravity") {
       command = await cliCommand(toolId, executablePath, latest, this.deps.exec, this.deps.home);
       if (!command) error = "Update this copy with its original installer, then check again.";
+      ({ command, error } = hardenCliPlan(command, error, latest));
     }
     return {
       command,

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Checks the macOS desktop builds the way a user gets them (macOS only; release.yml runs it
-# after packaging). For every .dmg (what people install) and .zip (what the updater
-# downloads) in the release folder, it takes the app out and:
+# Checks the macOS desktop builds the way a user gets them (macOS only; the "Desktop
+# installers" workflow, harden-desktop.yml, runs it after packaging). For every .dmg (what
+# people install) and .zip (what the updater downloads) in the release folder, it takes the
+# app out and:
 #
 #   1. verifies the code signature (codesign --verify --deep --strict), that it uses the
 #      hardened runtime with our entitlements, and that every executable and native module
@@ -20,17 +21,33 @@
 # The launch runs before the quarantine is added: macOS would ask a person to allow a
 # downloaded app first (Privacy & Security > Open Anyway), which a CI job can't answer.
 #
+# REQUIRE_DEVELOPER_ID=1 (set when a Developer ID is configured) makes it stricter: the app
+# must be signed with a Developer ID, carry a stapled notarization ticket, and be accepted by
+# Gatekeeper as downloaded. An ad-hoc or un-notarized app then fails.
+#
 #   bash apps/desktop/scripts/check-mac-signature.sh [release-dir]
 #
 # Written for the bash 3.2 that ships with macOS.
 set -euo pipefail
 
 release="${1:-apps/desktop/release}"
+require_id="${REQUIRE_DEVELOPER_ID:-}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/codeden-mac-check.XXXXXX")"
 pids=""
 
+# The machine's own architecture. `uname -m` says x86_64 to a shell that itself runs in Rosetta.
+host_arch() {
+  if [ "$(sysctl -n hw.optional.arm64 2> /dev/null || true)" = 1 ]; then echo arm64; else uname -m; fi
+}
+host="$(host_arch)"
+
 cleanup() {
   for pid in $pids; do kill "$pid" 2> /dev/null || true; done
+  # The app's server and runner outlive it by design, and a check that failed or was stopped
+  # early never learned their ids. Whatever still runs from this check's own folder ends here.
+  # By the folder's unique name, not its path: macOS's TMPDIR ends in a slash, so $work holds
+  # "//", and a process started through its resolved path shows /private/... with one slash.
+  pkill -KILL -f "${work##*/}/" 2> /dev/null || true
   for mnt in "$work"/mnt-*; do
     [ -d "$mnt" ] && hdiutil detach -quiet -force "$mnt" 2> /dev/null || true
   done
@@ -65,6 +82,12 @@ check_signature() {
   echo "$info" | grep -E '^(Identifier|Format|CodeDirectory|Signature|Authority|TeamIdentifier|Runtime Version)' || true
   if echo "$info" | grep -q 'Authority=Developer ID Application'; then
     echo "$label: signed with a Developer ID"
+    if [ "$require_id" = 1 ]; then
+      xcrun stapler validate "$app" ||
+        fail "$label: no notarization ticket is stapled to the app"
+    fi
+  elif [ "$require_id" = 1 ]; then
+    fail "$label: signing is configured, but the app is not signed with a Developer ID"
   elif echo "$info" | grep -q 'Signature=adhoc'; then
     echo "$label: signed ad hoc (no Developer ID configured)"
   else
@@ -108,12 +131,25 @@ check_signature() {
   [ "$helpers" -gt 0 ] || fail "$label: node-pty's spawn-helper is missing"
 }
 
+# The one .app in a folder (its name is the product's, which a fork sets).
+app_in() {
+  local found
+  for found in "$1"/*.app; do
+    if [ -d "$found" ]; then
+      echo "$found"
+      return 0
+    fi
+  done
+  fail "no .app in $1"
+  return 1
+}
+
 # --- 2. Architecture and launch --------------------------------------------------------------
 # Every native module must have a build for the app's architecture: npm installs the build
 # machine's own, and a missing one only shows when the app starts on the other kind of Mac.
 check_modules() {
   local app="$1" label="$2" archs dir file found
-  archs="$(lipo -archs "$app/Contents/MacOS/CodeDen")"
+  archs="$(lipo -archs "$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")")"
   for dir in node-pty @napi-rs; do
     found=0
     while IFS= read -r -d '' file; do
@@ -126,12 +162,13 @@ check_modules() {
 
 check_launch() {
   local app="$1" label="$2"
-  local bin="$app/Contents/MacOS/CodeDen"
+  local bin
+  bin="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
   local modules="$app/Contents/Resources/app/node_modules"
   local archs
   archs="$(lipo -archs "$bin")"
-  if [ "$archs" != "$(uname -m)" ]; then
-    echo "$label: not launched, this machine is $(uname -m)"
+  if [ "$archs" != "$host" ]; then
+    echo "$label: not launched, this machine is $host"
     return
   fi
   local limit=90
@@ -233,6 +270,8 @@ check_gatekeeper() {
     fail "$label: Gatekeeper would report the downloaded app as damaged"
   elif echo "$out" | grep -q ': accepted'; then
     echo "$label: Gatekeeper accepts it (Developer ID, notarized)"
+  elif [ "$require_id" = 1 ]; then
+    fail "$label: signing is configured, but Gatekeeper does not accept the downloaded app (not notarized?)"
   elif echo "$out" | grep -q ': rejected'; then
     echo "$label: Gatekeeper rejects it as unnotarized, as expected without a Developer ID (the user allows it once under Privacy & Security > Open Anyway)"
   else
@@ -255,12 +294,14 @@ for dmg in "$release"/*.dmg; do
   with_timeout 300 hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" > /dev/null
   dest="$work/dmg-$label"
   mkdir -p "$dest"
-  ditto "$mnt/CodeDen.app" "$dest/CodeDen.app"
+  src="$(app_in "$mnt")" || { hdiutil detach -quiet "$mnt"; continue; }
+  app="$dest/$(basename "$src")"
+  ditto "$src" "$app"
   hdiutil detach -quiet "$mnt"
-  check_signature "$dest/CodeDen.app" "$label"
-  check_modules "$dest/CodeDen.app" "$label"
-  check_launch "$dest/CodeDen.app" "$label"
-  check_gatekeeper "$dest/CodeDen.app" "$label"
+  check_signature "$app" "$label"
+  check_modules "$app" "$label"
+  check_launch "$app" "$label"
+  check_gatekeeper "$app" "$label"
 done
 
 for zip in "$release"/*.zip; do
@@ -271,8 +312,9 @@ for zip in "$release"/*.zip; do
   dest="$work/zip-$label"
   mkdir -p "$dest"
   ditto -x -k "$zip" "$dest"
-  check_signature "$dest/CodeDen.app" "$label"
-  check_gatekeeper "$dest/CodeDen.app" "$label"
+  app="$(app_in "$dest")" || continue
+  check_signature "$app" "$label"
+  check_gatekeeper "$app" "$label"
 done
 
 if [ "$dmg_count" -eq 0 ] || [ "$zip_count" -eq 0 ]; then

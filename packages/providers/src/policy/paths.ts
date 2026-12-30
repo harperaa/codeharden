@@ -1,6 +1,9 @@
 import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gluedHere } from "../harden/here-glued";
+import { comparedName } from "../harden/name-fold";
+import { ownTempRoots } from "../harden/session-temp";
 import { currentFolderLength } from "./current-folder";
 import { fromDevicePath } from "./device-paths";
 import type { ShellDialect } from "./shell-builder";
@@ -49,6 +52,11 @@ export interface PathContext {
   extraRoots?: readonly string[];
   /** The OS temp directories. Defaults to `osTempRoots()` for the running platform. */
   tempRoots?: readonly string[];
+  /**
+   * CodeHarden: the session's own temp folder, by each of its names (`../harden/session-temp`).
+   * When set, it replaces `tempRoots`: the system temp folders are outside like any other folder.
+   */
+  sessionTemp?: readonly string[];
   /**
    * Folders outside the worktree where the agent keeps its own notes (Claude's plans and
    * auto-memory). Writable like temp, and like temp a secrets file there still asks.
@@ -102,8 +110,9 @@ export function homeOf(ctx: PathContext): string {
   return ctx.home ?? process.env.HOME ?? process.env.USERPROFILE ?? "";
 }
 
-function tempRootsOf(ctx: PathContext): readonly string[] {
-  return ctx.tempRoots ?? osTempRoots(ctx.platform);
+/** The temp folders the rules use: the session's own when it has one (CodeHarden), else the OS's. */
+export function tempRootsOf(ctx: PathContext): readonly string[] {
+  return ownTempRoots(ctx) ?? ctx.tempRoots ?? osTempRoots(ctx.platform);
 }
 
 /**
@@ -152,6 +161,8 @@ function expand(target: string, ctx: PathContext): string {
   if (isWin(ctx)) value = fromDevicePath(value);
   const here = hereLength(value, ctx);
   if (here > 0) value = (ctx.dir ?? ctx.cwd) + value.slice(here);
+  // CodeHarden: glued to more of a name (`$PWD../x`), it names a folder beside this one.
+  else value = gluedHere(value, ctx);
   const home = homeOf(ctx);
   if (value === "~" || value.startsWith("~/") || value.startsWith("~\\")) {
     value = home + value.slice(1);
@@ -208,7 +219,7 @@ export function isKnownFolder(target: string, ctx: PathContext): boolean {
   const here = hereLength(written, ctx);
   const raw = here > 0 ? `.${written.slice(here)}` : written;
   if (/^[+-]\d*$/.test(raw) || /^~[^\\/]/.test(raw)) return false;
-  if (/[*?[`]|^\(|\{[^}]*\}/.test(raw)) return false;
+  if (/[*?[`]|^\(|\{[^{}]*\}/.test(raw)) return false;
   const value = expand(target, ctx);
   if (/[$%]/.test(value)) return false;
   if (rooted(value, ctx)) return true;
@@ -251,7 +262,8 @@ function climbsOut(rel: string): boolean {
 
 function relative(root: string, target: string, ctx: PathContext): string {
   const p = pathApi(ctx);
-  const norm = (s: string) => (isWin(ctx) ? p.resolve(s).toLowerCase() : p.resolve(s));
+  const norm = (s: string) =>
+    comparedName(isWin(ctx) ? p.resolve(s).toLowerCase() : p.resolve(s), ctx);
   return p.relative(norm(root), norm(target));
 }
 

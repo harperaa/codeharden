@@ -247,7 +247,7 @@ export function toolCallItem(state: ToolState, ctx: ToolMapContext): ToolCallIte
 export function subagentSummary(text: string): string {
   return text
     .replace(/^\s*<subagent\b[^>]*>\s*/i, "")
-    .replace(/\s*<\/subagent>\s*$/i, "")
+    .replace(/(?<!\s)\s*<\/subagent>\s*$/i, "")
     .trim();
 }
 

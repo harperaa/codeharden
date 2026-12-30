@@ -43,9 +43,13 @@ export async function appPage(changes: readonly string[]): Promise<string> {
   const list = (await file("list.js")).replaceAll("export function", "function");
   const script = `${list}\n${app.replace(/^import .*$/m, "")}
 new BroadcastChannel("${NEWS}").onmessage = ({ data }) => location.replace(data);`;
+  // CodeHarden: the script's tag as index.html writes it, not a pattern for script tags.
   const page = html
     .replace(/<link rel="stylesheet"[^>]*>/, `<style>${css}</style>`)
-    .replace(/<script[^>]*><\/script>/, `<script type="module">${script}</script>`);
+    .replace(
+      '<script type="module" src="app.js"></script>',
+      `<script type="module">${script}</script>`,
+    );
   const url = URL.createObjectURL(new Blob([page], { type: "text/html" }));
   new BroadcastChannel(NEWS).postMessage(url);
   return url;

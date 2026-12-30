@@ -5,6 +5,7 @@ import { ArrowRight, Check, Loader2, Mic, Volume2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { saveDen } from "@/components/den/welcome/save";
+import { hardenSetupIntro, hardenSetupSuggestion } from "@/components/harden/setup-reviewer";
 import { FirstView } from "@/components/on-demand";
 import {
   AgentRows,
@@ -22,6 +23,7 @@ import { useClaudeSdkStatus, useInstallClaudeSdk } from "@/components/setup/clau
 import { LocalWhisperCard } from "@/components/setup/local-whisper-card";
 import { NotificationsRow } from "@/components/setup/notifications-row";
 import { Logo } from "@/components/shell/logo";
+import { Wordmark } from "@/components/shell/wordmark";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useClient } from "@/lib/api";
@@ -114,7 +116,7 @@ export function SetupPage() {
   const isOpen = isAllAutomatic(saved) && !settings.setup.completed;
   const choices: JobChoices = {
     ...saved,
-    ...(isOpen && suggested ? forAll(suggested.choice) : {}),
+    ...(isOpen && suggested ? hardenSetupSuggestion(forAll(suggested.choice)) : {}),
     ...picked,
   };
   const save = (chosen: Partial<JobChoices>) => {
@@ -196,7 +198,7 @@ export function SetupPage() {
         ? `${agents === 1 ? "One coding agent is" : `${agents} coding agents are`} ready to use. Nothing to type.`
         : "Sign in to one coding agent and you're ready.",
     isOpen && suggested
-      ? `We suggest ${suggested.name} for every job, since you have it set up. Change what you like, now or later in Settings.`
+      ? hardenSetupIntro(suggested.name, choices.reviewer)
       : "Pick an agent and a model. One can do every job, or you choose for each. You can change this later in Settings.",
     "Optional extras. You can change all of these later in Settings.",
     "Pick a folder with your code, or clone a repository.",
@@ -223,7 +225,13 @@ export function SetupPage() {
               className={cn("mb-4 size-12", step === VIEW && "[@media(max-height:44rem)]:hidden")}
             />
             <h1 className="text-2xl font-semibold tracking-tight">
-              {step === VIEW ? "How would you like to work?" : "Welcome to CodeDen"}
+              {step === VIEW ? (
+                "How would you like to work?"
+              ) : (
+                <>
+                  Welcome to <Wordmark />
+                </>
+              )}
             </h1>
             <p className="mt-1.5 max-w-md text-sm text-muted-foreground">{intro}</p>
           </div>

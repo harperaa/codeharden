@@ -126,8 +126,11 @@ function redactionNote(count: number): string | null {
 
 // ---------------------------------------------------------------- header
 
+/** `text` as a link's text: every character that Markdown reads inside a link shows as itself. */
 function linkText(text: string): string {
-  return oneLine(text).replace(/[[\]]/g, "\\$&");
+  return oneLine(text)
+    .replace(/[\\`[\]]/g, "\\$&")
+    .replace(/</g, "&lt;");
 }
 
 /** The session's cost from the ledger, labelled as the app labels it (§12.6). */

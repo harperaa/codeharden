@@ -1,4 +1,4 @@
-import type { InstallSource, UpdateMode } from "@codeden/contracts";
+import { HARDEN_PRODUCT_NAME, type InstallSource, type UpdateMode } from "@codeden/contracts";
 import {
   Select,
   SelectContent,
@@ -11,15 +11,15 @@ import { SettingRow, useSettings } from "./settings-ui";
 
 /** Help text for where this install gets its updates from. */
 export function updateModeHelp(mode: UpdateMode, source: InstallSource | undefined): string {
-  if (mode === "off") return "Checks for CodeDen and provider CLI updates are off.";
+  if (mode === "off") return `Checks for ${HARDEN_PRODUCT_NAME} and provider CLI updates are off.`;
   const desktop = source === "desktop";
   const app =
     mode === "notify"
-      ? "CodeDen offers an update when one is available."
+      ? `${HARDEN_PRODUCT_NAME} offers an update when one is available.`
       : desktop
-        ? "CodeDen downloads updates and installs them when you quit."
-        : "CodeDen downloads updates for the next launch.";
-  return `Checks ${desktop ? "GitHub Releases" : "npm"} for CodeDen and npm for provider CLIs on launch and every 6 hours. ${app} CLI updates always need your approval in Providers.`;
+        ? `${HARDEN_PRODUCT_NAME} downloads updates and installs them when you quit.`
+        : `${HARDEN_PRODUCT_NAME} downloads updates for the next launch.`;
+  return `Checks ${desktop ? "GitHub Releases" : "npm"} for ${HARDEN_PRODUCT_NAME} and npm for provider CLIs on launch and every 6 hours. ${app} CLI updates always need your approval in Providers.`;
 }
 
 /** Settings > General > Updates (§16, §17): off, notify, or install automatically. */

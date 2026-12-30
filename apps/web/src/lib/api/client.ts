@@ -50,6 +50,7 @@ import type {
   RestoreFilesRequest,
   RestoreFilesResponse,
   RestoreInboxResponse,
+  RetryWaitingResult,
   ReviewSessionRequest,
   ReviewSessionResponse,
   Role,
@@ -69,6 +70,7 @@ import type {
   SpeechSummaryResponse,
   StartSessionRequestInit,
   StartSessionResponse,
+  StorageAdmission,
   StorageReport,
   SystemUsage,
   ToolOutputResponse,
@@ -83,6 +85,7 @@ import type {
   WorkspaceResult,
 } from "@codeden/contracts";
 import type { AutomationsApi } from "./automations-api";
+import type { DevPreviewApi } from "./dev-preview-api";
 import type { FactoryApi } from "./factory-api";
 import type {
   AgentConfigApi,
@@ -93,8 +96,12 @@ import type {
   SecretsApi,
   VoiceApi,
 } from "./feature-apis";
+import type { DashboardApi } from "./harden-dashboard-api";
+import type { ProdPreviewApi } from "./harden-prod-preview-api";
+import type { HardenSandboxesApi } from "./harden-sandboxes-api";
 import type { AuthApi, NetworkApi } from "./network-api";
 import type { QueueApi } from "./queue-api";
+import type { SecureFoundationApi } from "./secure-foundation-api";
 import type { TutorialApi } from "./tutorial-api";
 import type { MentionCandidate, OpenTerminalOptions, TerminalChannel } from "./types";
 import type { UpdatesApi } from "./updates-api";
@@ -272,6 +279,10 @@ export interface CodeDenClient {
    * can't be used; with `projectId`, also whether that project may use it.
    */
   storage(): Promise<StorageReport>;
+  /** CodeHarden (#224): whether new worktrees may be made, for the storage banner. */
+  storageAdmission(): Promise<StorageAdmission>;
+  /** CodeHarden (#224): start waiting queued sessions now and relaunch orphaned starts. */
+  retryWaitingSessions(): Promise<RetryWaitingResult>;
   boxAccount(input: BoxAccountRequest): Promise<BoxAccountResult>;
   workspaceAction(input: WorkspaceAction): Promise<WorkspaceResult>;
   executionBackends(query?: {
@@ -332,6 +343,15 @@ export interface CodeDenClient {
   getSystemUsage(): Promise<SystemUsage>;
   /** One-click self-update: install, restart, roll back, release notes (§16). */
   readonly updates: UpdatesApi;
+  /** The "Secure Foundation" add-project option. */
+  readonly secureFoundation: SecureFoundationApi;
+  readonly devPreview: DevPreviewApi;
+  /** Settings › Sandboxes (CodeHarden). */
+  readonly hardenSandboxes: HardenSandboxesApi;
+  /** The Dashboard: everything that waits on you, across projects. */
+  readonly dashboard: DashboardApi;
+  /** Prod preview: a session's worktree built and run beside the app (CodeHarden). */
+  readonly prodPreview: ProdPreviewApi;
   loginCommand(tool: LoginToolId): Promise<LoginCommandResponse>;
   /** Ask a provider for its models again (a model was released, the CLI was updated). */
   refreshModels(providerId: string): Promise<RefreshModelsResponse>;

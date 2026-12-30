@@ -1,4 +1,6 @@
-import { FactoryLimits, FactoryTuning } from "@codeden/contracts";
+import { FactoryLimits, FactoryTuning, HARDEN_AUTOMATIC_REVIEWER } from "@codeden/contracts";
+import { HARDEN_GUIDE_CI_CHECK, HARDEN_SETUP_CI_STEP } from "../../harden/factory-ci";
+import { HARDEN_VISION_ASKS } from "../../harden/vision-ask";
 
 /**
  * What the orchestrator and the PMs know about software and dark factories (§10.1), read by topic
@@ -53,8 +55,8 @@ const WORK = `# How work goes through a factory
 2. **Is the author trusted?** On GitHub anyone can open an issue on a public repository, so the factory works only for the GitHub account CodeDen uses and the logins under Trusted authors. Other issues are listed as ignored until the user lets one in, and that work is never merged automatically.
 3. **What kind of work is it?** A bug is reproduced, fixed and reviewed. A feature is analyzed (a short spec is posted on the issue), built and reviewed. A documentation change is just made.
 4. **An agent builds it**, on its own branch and copy of the code, and opens a pull request with test results, and screenshots when the interface changed.
-5. **Another agent reviews it**, in a session of its own: the same coding agent as the builder unless the user chose another one for reviews (a second provider gives a more independent opinion). If a chosen one is out of action, at its usage limit say, the builder's agent reviews. If it asks for changes, the first agent makes them and it is reviewed again, up to ${tuning.maxReviewRounds} reviews.
-6. **The merge checks.** All must pass: the project's CI when it has any (without GitHub, the \`checks\` in \`.codeden/project.json\`, which CodeDen runs on this computer), the review, tests and their results, security, screenshots, the size of the change, and no protected area touched.
+5. **Another agent reviews it**, in a session of its own: ${HARDEN_AUTOMATIC_REVIEWER}, unless the user chose one for reviews (a second provider gives a more independent opinion). If a chosen one is out of action, at its usage limit say, the builder's agent reviews. If it asks for changes, the first agent makes them and it is reviewed again, up to ${tuning.maxReviewRounds} reviews.
+6. **The merge checks.** All must pass: ${HARDEN_GUIDE_CI_CHECK}; without GitHub, the \`checks\` in \`.codeden/project.json\` instead, which CodeDen runs on this computer, the review, tests and their results, security, screenshots, the size of the change, and no protected area touched.
 7. **The merge.** With auto-merge off, the pull request is ready for the user, who merges it on GitHub, or in CodeDen for a project that isn't there. With auto-merge on, CodeDen merges trusted work itself, at most ${limits.maxMergesPerDay} a day by default. On GitHub it watches the main branch afterwards, and opens a pull request that undoes a merge which broke it; this needs CI on the main branch. Without GitHub the checks run on the change already merged with the latest main branch, and only what passes there is merged. **Undo** on a merged one takes it back.
 
 The server runs this loop, not an agent: it looks every half minute, and nobody has to push the work along. The user can always talk to the agent on a piece of work, but never needs to.`;
@@ -165,7 +167,7 @@ One or two sentences: what this is and who it is for.
 - \`path/or/glob/**\` for files, or a topic such as payments
 \`\`\`
 
-Keep it under a page, in the user's own words, with nothing they didn't say or agree to. Leave a section out rather than fill it with phrases. **Show the whole draft in the chat and ask what to change before you save it** with \`write_vision\`. To change one that exists, \`read_vision\` first and touch only what they asked for. Copy the protected areas over as they are: leaving one out or narrowing it asks the user, with a card that names what would lose its protection, and nothing is saved until they say yes to that.`;
+Keep it under a page, in the user's own words, with nothing they didn't say or agree to. Leave a section out rather than fill it with phrases. **Show the whole draft in the chat and ask what to change before you save it** with \`write_vision\`. To change one that exists, \`read_vision\` first and touch only what they asked for. Copy the protected areas over as they are: leaving one out or narrowing it asks the user, with a card that names what would lose its protection, and nothing is saved until they say yes to that. ${HARDEN_VISION_ASKS}`;
 
 const GITHUB = `# GitHub, or without it
 
@@ -205,7 +207,7 @@ Start with \`factory_setup_status\` and skip what is done: \`missing\` is the or
 4. **The first commit**: \`commit_project\`. It holds the vision too.
 5. **GitHub, or not** (\`github\`): a project that is there already needs no question. Otherwise recommend GitHub and ask once. If they want it, take them through signing in, or say as whom they are signed in.
 6. **The repository**, only for GitHub: agree on the name and who can see it, then \`create_github_repository\`. They answer the card it shows. Without GitHub, agree on the project's checks instead.
-7. **Switch it on**: suggest the software factory, $${SUGGESTED_BUDGET_USD} a day, with them merging. Without GitHub suggest auto-merge too: nothing leaves their computer, and a merge can be undone. If they asked for a dark factory, say why you would start with a software factory, and let them choose. Then \`set_autonomy_mode\`: they answer the card it shows, which says exactly what will be on. Say how to stop it in the same breath (\`stopping\`).
+7. **Switch it on**: suggest the software factory, $${SUGGESTED_BUDGET_USD} a day, with them merging. Without GitHub suggest auto-merge too: nothing leaves their computer, and a merge can be undone. If they asked for a dark factory, say why you would start with a software factory, and let them choose. Then \`set_autonomy_mode\`: they answer the card it shows, which says exactly what will be on. Say how to stop it in the same breath (\`stopping\`). ${HARDEN_SETUP_CI_STEP}
 8. **The first change.** In a new app, the first change is the smallest version that runs, with a \`dev\` or \`start\` script, so they can look at it. In one that runs already, ask for one small thing they would like to see, such as a colour or a name. The project's PM files it as an issue (\`create_issue\`, \`requested: true\`): pass it on, or file it if that is you. Tell them what happens now (\`work\`), where they see it (\`watching\`), and that the pull request will come to them to merge.
 9. **When it is merged**, say so and how to look at it. Then, not before, tell them about the dark factory (\`scout\`), and switch to it only if they want it.
 

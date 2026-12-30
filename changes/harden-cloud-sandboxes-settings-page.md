@@ -1,0 +1,6 @@
+---
+section: added
+---
+
+- **Settings › Sandboxes.** One page for where agent sessions run: the default place for new sessions, Docker (whether it is running and the size every container gets), and each cloud sandbox backend with its state (off, not set up, signed out, available, test failed), a connection test that makes no sandbox, an on/off switch, its credentials, region, size, run cap, how many run at once, when an idle one stops, and its outbound network (restricted to GitHub, package registries and the agents' API hosts plus hosts you add, or the open internet). Projects can override the network and package install scripts. Credentials are kept only in the OS keychain and never shown again; they, turning a backend on and opening a sandbox's network can be changed only on the computer running the app, while another device sees the page, can make settings stricter, and can stop and delete sandboxes.
+- **Live sandboxes.** Every sandbox of this install, on Docker and the cloud backends, with its session, state, age, time left in its run and cost so far, and Open, Stop (keeps its disk) and Delete…, which keeps a sandbox whose clone holds work that isn't pushed and offers "Delete anyway" with what would be lost. Sandboxes no live session uses are marked as orphans.

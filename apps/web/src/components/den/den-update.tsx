@@ -1,6 +1,7 @@
+import { HARDEN_PRODUCT_NAME } from "@codeden/contracts";
 import { ArrowDownToLine, Check, Loader2, RotateCw, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { WhatsNewDialog } from "@/components/shell/whats-new-dialog";
+import { WhatsNewDialog } from "@/components/harden/whats-new/whats-new-dialog";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -24,7 +25,7 @@ const LOOKS: Record<BannerView["kind"], { icon: ReactNode; label: (version: stri
   failed: { icon: <TriangleAlert className="text-status-failed" />, label: () => "Update failed" },
   timeout: {
     icon: <TriangleAlert className="text-status-failed" />,
-    label: () => "Restart CodeDen",
+    label: () => `Restart ${HARDEN_PRODUCT_NAME}`,
   },
   updated: { icon: <Check className="text-status-done" />, label: (v) => `Updated to ${v}` },
 };
@@ -80,7 +81,7 @@ export function DenUpdate() {
           className="w-80 gap-0 rounded-2xl p-5 shadow-2xl"
         >
           <p className="text-[15px] font-semibold">
-            {kind === "available" ? `CodeDen ${version} is here` : label(version)}
+            {kind === "available" ? `${HARDEN_PRODUCT_NAME} ${version} is here` : label(version)}
           </p>
           <p className="mt-1.5 leading-relaxed wrap-anywhere text-muted-foreground">
             {wordsFor(view, data)}
@@ -139,19 +140,22 @@ function wordsFor({ kind }: BannerView, data: Status): string {
     case "available":
       return data.source === "source"
         ? "You're running from source: pull and rebuild to update."
-        : `You have ${data.current}. It takes a moment and restarts CodeDen. Your agents carry on where they left off.`;
+        : `You have ${data.current}. It takes a moment and restarts ${HARDEN_PRODUCT_NAME}. Your agents carry on where they left off.`;
     case "installing":
-      return data.progress ?? "It's being downloaded. CodeDen restarts by itself when it's ready.";
+      return (
+        data.progress ??
+        `It's being downloaded. ${HARDEN_PRODUCT_NAME} restarts by itself when it's ready.`
+      );
     case "handover":
       return "This page comes back by itself in a moment.";
     case "installed":
       return data.canRestart
-        ? "It's ready, and starts the next time you open CodeDen."
-        : `It's ready. Restart CodeDen to finish: ${data.restartCommand}`;
+        ? `It's ready, and starts the next time you open ${HARDEN_PRODUCT_NAME}.`
+        : `It's ready. Restart ${HARDEN_PRODUCT_NAME} to finish: ${data.restartCommand}`;
     case "failed":
       return data.installError ?? "Something went wrong.";
     case "timeout":
-      return `The update is installed. Restart CodeDen to finish: ${data.restartCommand}`;
+      return `The update is installed. Restart ${HARDEN_PRODUCT_NAME} to finish: ${data.restartCommand}`;
     case "updated":
       return "Your agents carry on where they left off.";
   }

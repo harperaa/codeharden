@@ -1,6 +1,7 @@
 import { BrowserWsQuery } from "@codeden/contracts";
 import { upgradeWebSocket } from "@hono/node-server";
 import type { Hono } from "hono";
+import { hardenBrowserViewer } from "../harden/sandboxes/browser-viewer";
 import type { AppServices } from "../services/container";
 import { BrowserBridge } from "./browser";
 
@@ -25,7 +26,9 @@ export function mountBrowserSockets(
       return c.json({ error: { code: "bad_request", message: "Invalid browser query" } }, 400);
     if (!services.sessionRepo.find(query.data.sessionId))
       return c.json({ error: { code: "session_not_found", message: "No such session" } }, 404);
-    return upgradeWebSocket(() => bridge.handlers(query.data))(c, next);
+    return upgradeWebSocket(() =>
+      hardenBrowserViewer(services, query.data.sessionId, () => bridge.handlers(query.data)),
+    )(c, next);
   });
   app.get(
     "/ws/browser-host",

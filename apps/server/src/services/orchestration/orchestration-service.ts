@@ -16,6 +16,7 @@ import {
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
+import { hardenPreviewAssertOrchestration } from "../../harden/prod-preview/instance";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { isValidTimezone, machineTimezone } from "../automations/cron";
@@ -25,6 +26,7 @@ import type { TrustedAuthors } from "../github/review-trust";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
+import { holdsPmWakes } from "../secure-foundation/quiet";
 import { inArchivedProject } from "../sessions/archived-project";
 import { mayHaveStarted } from "../sessions/input-decorator";
 import type { SessionRepo } from "../sessions/repo";
@@ -319,6 +321,7 @@ export class OrchestrationService {
     text: string,
     origin: MessageOrigin,
   ): Promise<RoleMessageResponse | HeldMessage> {
+    hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(origin));
     await this.roles.ensure("pm", projectId);
     const forUser = this.loops.humanLed(origin);
     const askedFor = this.requests.passedOn(origin);
@@ -343,6 +346,7 @@ export class OrchestrationService {
     question: string,
     opts: { origin: MessageOrigin; timeoutMs?: number; signal?: AbortSignal },
   ): Promise<(AskOutcome & { pmSessionId: string }) | HeldMessage> {
+    hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(opts.origin));
     const pm = await this.roles.ensure("pm", projectId);
     const forUser = this.loops.humanLed(opts.origin);
     const askedFor = this.requests.passedOn(opts.origin);
@@ -481,6 +485,8 @@ export class OrchestrationService {
     if (this.notices.undelivered(role, projectId).length === 0) return "empty";
     // An archived project's sessions take no input (§13): its PM isn't woken, or started.
     if (inArchivedProject(this.deps.projects, { projectId })) return "empty";
+    // CodeHarden: a quiet Secure Foundation project's manager is not woken; its notices wait.
+    if (holdsPmWakes(this.deps, projectId)) return "empty";
     const session = await this.roles.ensure(role, projectId);
     if (isActiveSession(session)) return "busy";
     await this.deps.sessions.send(

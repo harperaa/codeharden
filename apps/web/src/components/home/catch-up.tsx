@@ -23,6 +23,7 @@ const ASK: Record<InboxItemKind, string> = {
   spot_check: "Spot-check",
   run_failed: "Failed",
   cleanup_failed: "Clean-up failed",
+  storage_blocked: "Free up space",
   triage: "Decide",
   automation_result: "Read",
   message: "Read",

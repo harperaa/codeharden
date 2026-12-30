@@ -1,4 +1,4 @@
-import { CODEDEN_VERSION } from "@codeden/contracts";
+import { formatHardenVersion } from "@codeden/contracts";
 import { Link, useCanGoBack, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   AppWindow,
@@ -12,6 +12,7 @@ import {
   Keyboard,
   type LucideIcon,
   Mic,
+  MonitorPlay,
   Settings2,
   ShieldCheck,
   Smartphone,
@@ -19,6 +20,8 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { SectionLabel } from "@/components/common/bits";
+import { DevPreviewLimitsSettings } from "@/components/harden/dev-preview/limits-settings";
+import { hardenSandboxesSection } from "@/components/harden/sandboxes/section";
 import {
   AutonomySettings,
   GeneralSettings,
@@ -36,6 +39,7 @@ import { StorageSettings } from "@/components/settings/storage";
 import { UpdateCheck } from "@/components/settings/update-check";
 import { Logo } from "@/components/shell/logo";
 import { ShortcutList } from "@/components/shell/shortcuts";
+import { WordmarkLine } from "@/components/shell/wordmark";
 import { isMockMode } from "@/lib/api";
 import { useCliUpdates } from "@/lib/cli-updates";
 import { platform } from "@/lib/platform";
@@ -44,8 +48,8 @@ import { cn } from "@/lib/utils";
 import { PageHeader } from "./page-header";
 
 function About() {
-  // The server's version (the web bundle's constant may be older after a relabelled build).
-  const version = useSnapshot().data?.serverVersion ?? CODEDEN_VERSION;
+  // The server's versions (the web bundle's own may be older after a relabelled build).
+  const versionLine = formatHardenVersion(useSnapshot().data);
   return (
     <SettingsSection title="About">
       {/* A narrow card (a phone, a squeezed column): the logo above the text, which keeps the width. */}
@@ -53,11 +57,8 @@ function About() {
         <div className="flex flex-col items-start gap-3 p-5 @[30rem]:flex-row @[30rem]:items-center @[30rem]:gap-4">
           <Logo className="size-10 @[30rem]:size-12" />
           <div className="min-w-0">
-            <div className="text-[15px] font-semibold">
-              CodeDen{" "}
-              <span className="font-mono text-xs font-normal text-muted-foreground">
-                v{version}
-              </span>
+            <div className="text-[15px] font-semibold" data-testid="version-line">
+              <WordmarkLine text={versionLine} />
             </div>
             <p className="mt-0.5 text-[13px] text-muted-foreground">
               A local-first harness for coding agents. Open source under the MIT license. No
@@ -139,6 +140,13 @@ const GROUPS: { label: string; sections: Section[] }[] = [
         render: () => <NetworkSettings />,
       },
       {
+        id: "dev-previews",
+        label: "Dev previews",
+        icon: MonitorPlay,
+        render: () => <DevPreviewLimitsSettings />,
+      },
+      hardenSandboxesSection,
+      {
         id: "storage",
         label: "Storage & runners",
         icon: HardDrive,
@@ -199,6 +207,13 @@ export function SettingsPage({ section }: { section: string }) {
             </optgroup>
           ))}
         </select>
+        {/* The side nav's fork entry, which the picker's sections don't include. */}
+        <Link
+          to="/secure-foundation-setup"
+          className="mt-2 flex h-10 items-center gap-2.5 px-1 text-[13px] text-muted-foreground"
+        >
+          <ShieldCheck className="size-4" /> Secure Foundation Setup
+        </Link>
       </div>
       <div className="flex min-h-0 flex-1">
         <nav
@@ -230,9 +245,14 @@ export function SettingsPage({ section }: { section: string }) {
                 </Link>
               ))}
               {g.label === "Help" && (
-                <Link to="/setup" className={navItem}>
-                  <Sparkles className="size-4" /> First-run setup
-                </Link>
+                <>
+                  <Link to="/setup" className={navItem}>
+                    <Sparkles className="size-4" /> First-run setup
+                  </Link>
+                  <Link to="/secure-foundation-setup" className={navItem}>
+                    <ShieldCheck className="size-4" /> Secure Foundation Setup
+                  </Link>
+                </>
               )}
             </div>
           ))}

@@ -1,5 +1,11 @@
 import { statSync } from "node:fs";
-import type { BudgetStatus, InboxItem, RateLimitWindow, UsageSettings } from "@codeden/contracts";
+import type {
+  BudgetStatus,
+  InboxItem,
+  RateLimitWindow,
+  UsageBudget,
+  UsageSettings,
+} from "@codeden/contracts";
 import { inArray, max } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { inboxItems, projects } from "../../db/schema";
@@ -24,6 +30,8 @@ export interface BudgetWatchOptions {
   now: () => number;
   /** The latest reading of every provider's rate-limit windows. */
   windows: () => RateLimitWindow[];
+  /** CodeHarden: what a budget's sandboxes cost from the day `start` to `day`. */
+  compute: (start: string, day: string, budget: UsageBudget) => number;
   /** Delay before a check after usage arrives (default 1.5 s). */
   delayMs?: number;
   log?: (message: string) => void;
@@ -82,7 +90,7 @@ export class BudgetWatch {
     return this.opts.settings().budgets.map((b) => {
       const start = periodStart(b.period, day);
       const spent = this.opts.totals.spent(daysBetween(start, day), today, b.projectId);
-      return budgetStatus(b, spent, start);
+      return budgetStatus(b, spent + this.opts.compute(start, day, b), start);
     });
   }
 

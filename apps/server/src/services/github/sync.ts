@@ -7,6 +7,7 @@ import {
   type Project,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
+import { hardenPreviewHolds } from "../../harden/prod-preview/instance";
 import { errorMessage } from "../errors";
 import { type GithubClient, GithubNotConnectedError, GithubRateLimitError } from "./client";
 import { diffIssue, diffPr, type RestIssue, toGithubIssue } from "./diff";
@@ -109,6 +110,7 @@ export class GithubSync {
     if (!this.timer) return; // stopped (the database may be closed)
     const now = this.now();
     for (const project of this.githubProjects()) {
+      if (hardenPreviewHolds(project.id)) continue;
       const schedule = this.schedule(project.id);
       if (now >= schedule.nextAt && !this.running.has(project.id)) {
         void this.syncProject(project.id).catch(() => undefined);

@@ -25,9 +25,9 @@ export type Role = z.infer<typeof Role>;
  * - `auto`: edits and normal commands in the worktree run freely; risky actions ask (default).
  * - `full`: no approvals inside the worktree.
  * - `unrestricted`: skips every approval, writes outside the worktree included, for the session
- *   and the subagents it runs. What every level asks about still asks (CodeDen's own home and
- *   credentials, the agent CLIs' logins, agents' own allow-lists), and refusals still refuse.
- *   Opt-in only, chosen by a person behind a warning, and only for an agent session a person
+ *   and the subagents it runs. What every level asks about still asks (the agent CLIs' logins,
+ *   agents' own allow-lists, `gh` deletes), and refusals still refuse (CodeDen's own home and
+ *   credentials). Opt-in only, chosen by a person at this computer behind a warning, and only for an agent session a person
  *   starts: sessions the factory, a PM, the orchestrator or an automation starts, and read-only
  *   roles, run at Full at most, and automations can't ask for it (`AutomationLevel`).
  */

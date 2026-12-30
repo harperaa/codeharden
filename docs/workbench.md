@@ -18,6 +18,7 @@ Everything an agent touches sits next to its chat. Open the right panel with **C
 - **Plans and todos**, **subagents**, **approvals** and **questions** get their own cards. Approvals and questions are answered right in the card (or from the inbox).
 - **Subagents** run as child threads. Their card shows live status and, once the subagent finishes, what it cost and the tokens, tool calls and time it used (e.g. `≈ $0.42 · 48.2k tokens · 23 tool calls · 1m 12s`) when the provider reports them. Hover the figures for the cost per model, split into input, output, cache reads and cache writes. The cost is priced like the session's: `≈` marks an estimate from list prices, and with a subscription login it is the API-equivalent cost. It is part of the turn's cost, not added on top. Click the card to open the child thread in a side panel. Approvals raised inside a subagent surface in the parent and in the inbox.
 - Each turn's footer shows how long it worked and, where available, its cost and tokens. The session header shows the running total.
+- **Timestamps** (CodeHarden): your message shows when you sent it, under the bubble on the right, and each turn's footer starts, at its left end, with when the agent finished, e.g. `6:49 PM (3 min ago)`; a running turn shows `started 6:49 PM (2 min ago)` beside Working. Times are in your browser's time zone and locale (12- or 24-hour as it has it), with the date on another day and the year in another year; hover one for the full date and zone. They come from the recorded events, and the "ago" part updates every minute. Tool calls carry no timestamp, and exports are unchanged.
 
 ## The composer
 
@@ -25,7 +26,7 @@ Open the model picker in a new or existing session to set **Speed** when the sel
 
 - Text, pasted images and file attachments.
 - `@` to mention files, `/` for commands and skills.
-- Pickers for **provider**, **model** and **reasoning effort**, plus the session's **Permissions** (Read-only, Supervised, Auto or Full; see [Security](security.md#permissions)). Model and effort can be changed mid-session; they apply from the next turn. Permissions can be changed too: the level is saved on the session and applies from the next tool call on Claude Code, OpenCode, Cursor and Antigravity CLI, and from the next turn on Codex (the composer tells you which).
+- Pickers for **provider**, **model** and **reasoning effort**, plus the session's **Permissions** (Read-only, Supervised, Auto, Full or Unrestricted; see [Security](security.md#permissions)). Model and effort can be changed mid-session; they apply from the next turn. Permissions can be changed too: the level is saved on the session and applies from the next tool call on Claude Code, OpenCode, Cursor and Antigravity CLI, and from the next turn on Codex (the composer tells you which).
 - **Plan** (agent sessions, on providers with a plan mode: Claude Code, Cursor and Antigravity CLI today): the agent explores and proposes a plan before it changes anything. Turn it on in the composer, in a new session before its first message or any time after. The plan arrives as a card: **Approve plan** and the agent implements it with the session's permissions, or **Keep planning** with a note on what to change. While it plans, edits and writing commands are refused (see [Security](security.md#plan-mode)). On Codex and OpenCode, Plan is disabled, and hovering, focusing or tapping it says why. In a new session, Plan you turned on stays chosen while you try such a provider (struck through, since it is off there) and is on again when you switch back to one that can plan.
 - **Your own models in the picker:** star models to pin them to Favourites, hide the ones you never use, and add **custom model ids** a provider doesn't list yet (Settings › Providers › Custom models). A custom id is marked *Custom*, gets the effort levels of the provider's default model, and is sent to the provider unchanged; if the provider doesn't know it, the turn fails with the provider's error.
 - **While a turn runs:** Enter **queues** your message for when it ends. With providers that support it, you can **steer** instead, injecting the message into the running turn.
@@ -36,7 +37,7 @@ Open the model picker in a new or existing session to set **Speed** when the sel
 
 When a turn completes, two to four suggested next prompts appear as chips above the composer. The agent proposes them with `suggest_followups` as its last action; if it didn't, the [utility model](#the-utility-model) suggests some from the final message and the turn's changes. A click fills the composer so you can edit before sending; **Settings → General** can make a click send straight away, or turn chips off.
 
-![Follow-up chips after a turn, next to the diff](images/session.png)
+![A finished turn in a sample project: the Add tests and Open a PR chips above the composer, and the Diff panel with the files the turn changed](images/readme/session.png)
 
 ## Diffs and checkpoints
 
@@ -148,13 +149,15 @@ Ordinary words, file paths and hashes such as commit SHAs are left alone. Redact
 
 A tree of the worktree with a syntax-highlighted viewer. Binary files are detected and skipped.
 
+![The Files tab in a sample project: the worktree's tree with changed files marked M and A, and a test file open in the viewer](images/harden/files.png)
+
 ## Terminal
 
 Terminals are real PTYs (node-pty) owned by the **runner**, so they survive a server restart and keep their scrollback. Each session has a terminal in its worktree, and you can open more. **Ctrl/Cmd+J** toggles a bottom terminal drawer.
 
-The shell is PowerShell on Windows and your `$SHELL` elsewhere. Set `CODEDEN_SHELL` to use another (for example `pwsh.exe` or `C:\Program Files\Git\bin\bash.exe`).
+The shell is PowerShell on Windows and your `$SHELL` elsewhere. Set `CODEDEN_SHELL` to use another (for example `pwsh.exe` or `C:\Program Files\Git\bin\bash.exe`). On macOS, zsh, bash, sh, ksh, dash, fish, tcsh and csh start as a login shell (`-l`), as in the system's Terminal, so what `~/.zprofile` or `~/.bash_profile` puts on your PATH (Homebrew, nvm and the like) is there. Everything else those files do happens in each terminal too, and a login bash reads `~/.bash_profile` (or `~/.bash_login`, or `~/.profile`) instead of `~/.bashrc`. Any other shell starts with no arguments, as on Linux and Windows.
 
-![A terminal in the session's worktree](images/terminal.png)
+![The Terminal tab in a sample project's session: the worktree's latest commit on the session's branch, then npm test with three passing tests](images/harden/terminal.png)
 
 ## Archiving and worktree cleanup
 
@@ -169,6 +172,8 @@ Nothing is lost unless you choose **Remove anyway**: the branch and the turn che
 ## Browser
 
 The runner launches one Chromium (your installed **Edge** or **Chrome**; Edge first on Windows, Chrome first elsewhere) and gives every session its own browser context, so cookies, storage and tabs never cross sessions.
+
+![The Browser tab beside a session's chat, showing a sample page on localhost laid out at the panel's size](images/harden/browser-panel.png)
 
 - **Follow the agent.** The toolbar shows the latest action, such as navigating, reading the page or typing: as words when the panel is wide, else as an icon with a tooltip. An orange pointer moves to the target and pulses on clicks. It fades on its own and stays out of screenshots taken with `browser_screenshot`. You can still interact with the page. When the agent works in another tab, the panel follows its input and navigation.
 - **You see the page** live in the Browser tab, edge to edge. The page is laid out at the panel's own size and pixel density, so it is sharp and re-flows as you resize the panel (pick a fixed device size under **⋯ > Page size** instead if you want one). Clicks, typing and scrolling always go straight to the page, even while an agent is using it.
@@ -200,8 +205,6 @@ The runner launches one Chromium (your installed **Edge** or **Chrome**; Edge fi
 - **Dev servers** running on your machine are discovered, so you and the agents can open them from the address bar's list.
 - Screenshots can be shared to the chat (`share_to_chat`) or attached to a PR or issue as [evidence](github.md#evidence).
 - Files on disk (`file://`), `chrome://`, `edge://`, `devtools://` and `javascript:` addresses are refused, for you and for agents. To look at a local HTML file, serve its folder.
-
-![The browser panel filling the right side, with the page laid out at the panel's size](images/browser-panel.png)
 
 ## System usage
 
