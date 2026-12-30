@@ -220,6 +220,15 @@ export function verificationScenario(variant: VerificationVariant) {
             },
             now,
           ),
+          openItem(
+            {
+              prNumber: 129,
+              state: "failed",
+              failures: [{ check: "size", cause: "oversize" }],
+              headSha: sha("f"),
+            },
+            now,
+          ),
           openItem({ prNumber: 135, state: "running", finishedAt: null, headSha: sha("d") }, now),
           openItem({ prNumber: 136, state: "running", finishedAt: null, headSha: sha("e") }, now),
         ],
@@ -368,6 +377,24 @@ export function verificationScenario(variant: VerificationVariant) {
       ],
       overrides: [],
       escapes: [],
+      // #135 went over the size limit with its project manager's yes.
+      sizeAllowances:
+        prNumber === 135
+          ? [
+              {
+                id: "size-135",
+                projectId,
+                prNumber,
+                sessionId: null,
+                reason: "One generated client: it can't be split",
+                allowedBy: { kind: "pm", sessionId: "pm-storefront" },
+                measured: { lines: 5421, files: 48 },
+                ceiling: { lines: 6506, files: 58 },
+                carriedFrom: null,
+                at: started,
+              },
+            ]
+          : [],
     });
   };
 

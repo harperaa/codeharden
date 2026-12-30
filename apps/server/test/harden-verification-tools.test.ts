@@ -3,19 +3,26 @@ import { hardenVerificationTools } from "../src/harden/verification/tools";
 import { allTools } from "../src/mcp/tools";
 
 /**
- * Verification's MCP tools (`docs/codeharden-verification-design.md` §4): the PM's two and the
+ * Verification's MCP tools (`docs/codeharden-verification-design.md` §4): the PM's three and the
  * reviewer's one, in `allTools` through call site 2. No tool changes the mode: only a person does,
  * through the settings route on this computer.
  */
 describe("verification's MCP tools", () => {
-  it("are the PM's verify and get, and the reviewer's submit, all listed", () => {
+  it("are the PM's verify, get and allow, and the reviewer's submit, all listed", () => {
     expect(hardenVerificationTools.map((t) => t.name)).toEqual([
       "verify_pull_request",
       "get_verification",
+      "allow_large_pull_request",
       "verification_submit_review",
     ]);
     for (const tool of hardenVerificationTools) expect(allTools).toContain(tool);
-    expect(hardenVerificationTools.map((t) => t.roles)).toEqual([["pm"], ["pm"], ["agent"]]);
+    // Never an agent's: nobody allows the size of their own work.
+    expect(hardenVerificationTools.map((t) => t.roles)).toEqual([
+      ["pm"],
+      ["pm"],
+      ["orchestrator", "pm"],
+      ["agent"],
+    ]);
   });
 
   it("include none that sets the mode or any verification setting", () => {
