@@ -58,6 +58,7 @@ const publish = (env = {}) =>
     AFTER: "",
     REGISTRY: "up",
     PUBLISH_EXIT: "0",
+    RUNNER_TEMP: "/runner-temp",
     ...env,
   });
 
@@ -66,7 +67,7 @@ describe("publishing on npm, run as written", () => {
     const run = publish();
     expect(run.status).toBe(0);
     expect(run.calls).toEqual([
-      "publish ./npm-package/example-2026.105.518.tgz --provenance --access public --ignore-scripts --registry https://registry.npmjs.org",
+      "publish /runner-temp/npm-package/example-2026.105.518.tgz --provenance --access public --ignore-scripts --registry https://registry.npmjs.org",
     ]);
   });
 

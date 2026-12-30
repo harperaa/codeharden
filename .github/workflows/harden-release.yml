@@ -836,13 +836,14 @@ jobs:
             echo "::error::${TAG} was moved while this run was building: it named ${CHECKED} and names ${now} now. Nothing was published."
             exit 1
           fi
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name npm-package --dir npm-package
-          found="sha512-$(openssl dgst -sha512 -binary "npm-package/${FILE}" | openssl base64 -A)"
+          # Outside the folder npm runs in, and read without unpacking it.
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name npm-package --dir "$RUNNER_TEMP/npm-package"
+          found="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/npm-package/${FILE}" | openssl base64 -A)"
           if [ "$found" != "$INTEGRITY" ]; then
             echo "::error::The package is not the one this run packed (${found}, expected ${INTEGRITY}). Nothing was published."
             exit 1
           fi
-          named=$(tar -xzOf "npm-package/${FILE}" package/package.json | jq -r '"\(.name)@\(.version)"')
+          named=$(tar -C "$RUNNER_TEMP/npm-package" -xzOf "$RUNNER_TEMP/npm-package/${FILE}" package/package.json | jq -r '"\(.name)@\(.version)"')
           if [ "$named" != "${PACKAGE}@${NPM_VERSION}" ]; then
             echo "::error::The package says it is ${named}, not ${PACKAGE}@${NPM_VERSION}. Nothing was published."
             exit 1
@@ -888,7 +889,7 @@ jobs:
             echo "::error::${SPEC} is on npm, but it is not the package this run made (${there}). Find out who published it."
             exit 1
           fi
-          if npm publish "./npm-package/${FILE}" --provenance --access public --ignore-scripts --registry "$registry"; then
+          if npm publish "$RUNNER_TEMP/npm-package/${FILE}" --provenance --access public --ignore-scripts --registry "$registry"; then
             echo "Published ${SPEC}."
             exit 0
           fi
