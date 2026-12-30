@@ -13,8 +13,13 @@ import type { VerificationPorts } from "./ports";
  * and is tried again on the next step.
  */
 export async function ciNotApplicable(
-  ports: VerificationPorts,
-  a: ActiveRun,
+  ports: Pick<VerificationPorts, "log"> & {
+    github: Pick<VerificationPorts["github"], "workflowFiles">;
+  },
+  a: Pick<ActiveRun, "pr" | "baseBranch" | "ciWorkflows"> & {
+    run: Pick<ActiveRun["run"], "projectId" | "prNumber" | "headSha">;
+    settings: Pick<ActiveRun["settings"], "ciChecks">;
+  },
   head: HeadChecks,
 ): Promise<string[]> {
   const listed = a.settings.ciChecks?.names ?? [];
