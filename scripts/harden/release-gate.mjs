@@ -32,10 +32,14 @@ export const REQUIRED_RUNS = [
   },
 ];
 
-const POLL_SECONDS = 30;
+/** A look takes about seven requests, and GitHub allows a workflow 1,000 an hour. */
+const POLL_SECONDS = 60;
 /** How long a run that nobody has started yet may take to show up. */
 const APPEAR_SECONDS = 10 * 60;
 const WAIT_SECONDS = 90 * 60;
+/** The waits before a question is asked again that got a 5xx or no answer; then it is an error. */
+const RETRY_SECONDS = [5, 15, 30, 60];
+const PER_PAGE = 100;
 
 /** Compares two versions of the form `2026.105.518`; negative when `a` is older. */
 export function compareVersions(a, b) {
@@ -118,32 +122,55 @@ export function verdict(runs, required, { sha, codeSha }) {
   return parent;
 }
 
-/** GitHub's and npm's answers, by plain HTTPS. */
-export function client(env) {
+/**
+ * GitHub's and npm's answers, by plain HTTPS. A question that gets a 5xx, no answer or half of
+ * one is asked again a few times, and is an error after that: never an empty answer.
+ */
+export function client(env, { fetch = globalThis.fetch, sleep }) {
   const base = `${env.GITHUB_API_URL || "https://api.github.com"}/repos/${env.GITHUB_REPOSITORY}`;
-  const request = async (path, init = {}) => {
-    const response = await fetch(`${base}${path}`, {
-      ...init,
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: `Bearer ${env.GH_TOKEN}`,
-        "x-github-api-version": "2022-11-28",
-      },
-    });
-    if (response.status === 404 && !init.method) return null;
-    if (!response.ok) throw new Error(`GitHub answered ${response.status} to ${path}`);
-    return response.status === 204 ? null : response.json().catch(() => null);
+  const headers = {
+    accept: "application/vnd.github+json",
+    authorization: `Bearer ${env.GH_TOKEN}`,
+    "x-github-api-version": "2022-11-28",
+  };
+  const send = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(60_000) });
+  const read = async (who, url, init) => {
+    for (const wait of [...RETRY_SECONDS, null]) {
+      let problem;
+      try {
+        const response = await send(url, init);
+        if (response.ok) return await response.json();
+        if (response.status === 404) return null;
+        problem = `${who} answered ${response.status} to ${url}`;
+        if (response.status < 500) throw Object.assign(new Error(problem), { final: true });
+      } catch (error) {
+        if (error.final) throw error;
+        problem = `${who} did not answer ${url} (${error.message})`;
+      }
+      if (wait === null) throw new Error(`${problem}, ${RETRY_SECONDS.length + 1} times in a row`);
+      await sleep(wait);
+    }
   };
   return {
-    get: (path) => request(path),
-    post: (path, body) => request(path, { method: "POST", body: JSON.stringify(body) }),
-    npmDocument: async (name) => {
-      const url = `https://registry.npmjs.org/${encodeURIComponent(name).replace(/^%40/, "@")}`;
-      const response = await fetch(url, { headers: { "cache-control": "no-cache" } });
-      if (response.status === 404) return null;
-      if (!response.ok) throw new Error(`npm answered ${response.status} for ${name}`);
-      return response.json();
+    get: (path) => read("GitHub", `${base}${path}`, { headers }),
+    // Sent once: whether it arrived is for the caller to find out (`unsure`).
+    post: async (path, body) => {
+      const init = { method: "POST", headers, body: JSON.stringify(body) };
+      const response = await send(`${base}${path}`, init).catch((error) => {
+        throw Object.assign(new Error(`GitHub did not answer ${path} (${error.message})`), {
+          unsure: true,
+        });
+      });
+      if (!response.ok) {
+        throw Object.assign(new Error(`GitHub answered ${response.status} to ${path}`), {
+          unsure: response.status >= 500,
+        });
+      }
     },
+    npmDocument: (name) =>
+      read("npm", `https://registry.npmjs.org/${encodeURIComponent(name).replace(/^%40/, "@")}`, {
+        headers: { "cache-control": "no-cache" },
+      }),
   };
 }
 
@@ -161,11 +188,32 @@ export async function checkVersion(env, api) {
   return { ...state, codeSha: testedCommit(commit) };
 }
 
-async function runsOn(api, { sha, codeSha }) {
+/** Every entry of a list GitHub hands out in pages. */
+async function allPages(api, path, name) {
   const found = [];
-  for (const commit of new Set([sha, codeSha])) {
-    const page = await api.get(`/actions/runs?head_sha=${commit}&per_page=100`);
-    found.push(...(page?.workflow_runs ?? []));
+  for (let page = 1; ; page++) {
+    const mark = path.includes("?") ? "&" : "?";
+    const answer = await api.get(`${path}${mark}per_page=${PER_PAGE}&page=${page}`);
+    if (!Array.isArray(answer?.[name])) throw new Error(`GitHub has no list at ${path}`);
+    found.push(...answer[name]);
+    if (answer[name].length < PER_PAGE) return found;
+  }
+}
+
+/**
+ * The runs of the required workflows on the two commits. Each workflow is asked for its own: a
+ * busy commit has hundreds of runs of others, which would push these off the list.
+ */
+async function runsOn(api, { sha, codeSha }) {
+  const workflows = await allPages(api, "/actions/workflows", "workflows");
+  const found = [];
+  for (const { path } of REQUIRED_RUNS) {
+    const workflow = workflows.find((one) => one.path === path);
+    if (!workflow) continue;
+    for (const commit of new Set([sha, codeSha])) {
+      const runs = `/actions/workflows/${workflow.id}/runs?head_sha=${commit}`;
+      found.push(...(await allPages(api, runs, "workflow_runs")));
+    }
   }
   return found;
 }
@@ -174,6 +222,7 @@ async function runsOn(api, { sha, codeSha }) {
 export async function waitForRuns(env, api, { sleep, log }) {
   const commits = { sha: env.SHA, codeSha: env.CODE_SHA };
   let started = false;
+  let unsure = 0;
   const said = new Map();
   for (let waited = 0; ; waited += POLL_SECONDS) {
     const runs = await runsOn(api, commits);
@@ -193,8 +242,15 @@ export async function waitForRuns(env, api, { sleep, log }) {
       }
       if (state === "none" && required.start && !started) {
         log(`${required.name}: starting it on ${env.TAG}`);
-        await api.post(`/actions/workflows/${E2E_WORKFLOW}/dispatches`, { ref: env.TAG });
-        started = true;
+        try {
+          await api.post(`/actions/workflows/${E2E_WORKFLOW}/dispatches`, { ref: env.TAG });
+          started = true;
+        } catch (error) {
+          // It may have arrived all the same: the next look finds the run, or starts it again.
+          unsure += 1;
+          if (!error.unsure || unsure > RETRY_SECONDS.length) throw error;
+          log(`${error.message}; looking again`);
+        }
       } else if (state === "none" && waited >= APPEAR_SECONDS) {
         throw new Error(
           `${required.name} has no run on this release's code (${env.CODE_SHA}). Nothing was signed or published.`,
@@ -238,10 +294,9 @@ export async function main(command, env, api, { sleep, log }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    await main(process.argv[2], process.env, client(process.env), {
-      sleep: (seconds) => sleepFor(seconds * 1000),
-      log: console.log,
-    });
+    const sleep = (seconds) => sleepFor(seconds * 1000);
+    const api = client(process.env, { sleep });
+    await main(process.argv[2], process.env, api, { sleep, log: console.log });
   } catch (error) {
     console.error(`::error::${error.message}`);
     process.exitCode = 1;

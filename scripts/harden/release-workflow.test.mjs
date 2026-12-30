@@ -29,8 +29,6 @@ const APPLE = [
 /** The value of a job's own key (`    key: value`), as written. */
 const key = (job, name) => new RegExp(`^ {4}${name}: (.+)$`, "m").exec(all[job])?.[1];
 const needs = (job) => (key(job, "needs") ?? "").replace(/[[\]]/g, "").split(", ").filter(Boolean);
-/** Every job a job waits for, however far back. */
-const ancestors = (job) => new Set(needs(job).flatMap((name) => [name, ...ancestors(name)]));
 const secretsIn = (text) => [...text.matchAll(/\bsecrets\.([A-Z_]+)/g)].map((m) => m[1]);
 /** What can bring the repository's or a dependency's code into a job. */
 const RUNS_REPOSITORY_CODE =
@@ -69,6 +67,7 @@ describe("the release workflow", () => {
         check: ["contents: read", "actions: read"],
         // To start the end-to-end run.
         tests: ["contents: read", "actions: write"],
+        unit: ["contents: read"],
         package: ["contents: read"],
         build: ["contents: read"],
         sign: ["contents: read", "actions: read"],
@@ -114,10 +113,11 @@ describe("the release workflow", () => {
   });
 
   it("signs and publishes only after every automatic check, in this order", () => {
-    expect(ancestors("sign")).toEqual(new Set(["check", "tests", "package", "build"]));
-    expect(ancestors("publish-npm")).toEqual(
-      new Set(["check", "tests", "package", "build", "sign", "pack-mac"]),
-    );
+    expect(needs("sign")).toEqual(["check", "tests", "unit", "package", "build"]);
+    expect(needs("publish-npm")).toEqual([
+      ...["check", "tests", "unit", "package", "build"],
+      ...["sign", "pack-mac"],
+    ]);
     expect(needs("release")).toEqual(["check", "build", "pack-mac", "publish-npm"]);
     expect(needs("verify")).toEqual(["check", "publish-npm", "release"]);
     // None of them runs after a failure: only `pack-mac` has a condition of its own, for the
@@ -128,7 +128,9 @@ describe("the release workflow", () => {
     expect(key("pack-mac", "if")).toBe(
       `${D}{{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || (inputs.dry-run && needs.sign.result == 'skipped')) }}`,
     );
-    for (const job of ["check", "package", "build"]) expect(key(job, "if")).toBeUndefined();
+    for (const job of ["check", "unit", "package", "build"]) {
+      expect(key(job, "if")).toBeUndefined();
+    }
   });
 
   it("checks the release code first in both jobs of the environment", () => {
@@ -167,7 +169,7 @@ describe("the release workflow", () => {
   });
 
   it("builds only the commit that was checked, without keeping the job's credentials", () => {
-    for (const job of ["package", "build", "pack-mac"]) {
+    for (const job of ["unit", "package", "build", "pack-mac"]) {
       expect(all[job].match(/actions\/checkout/g)).toHaveLength(1);
       expect(all[job]).toContain("persist-credentials: false");
       const steps = [...all[job].matchAll(/^ {6}- (?:name: (.+)|uses: (\S+).*|run: (.+))$/gm)].map(
@@ -199,6 +201,10 @@ describe("the release workflow", () => {
     // A job that runs again uploads the same name again.
     expect(workflow.match(/actions\/upload-artifact@/g)?.length).toBe(
       workflow.match(/overwrite: true/g)?.length,
+    );
+    // As long as GitHub lets a run be run again.
+    expect(new Set(workflow.match(/retention-days: \d+/g))).toEqual(
+      new Set(["retention-days: 30"]),
     );
   });
 

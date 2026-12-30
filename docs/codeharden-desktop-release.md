@@ -23,7 +23,7 @@ gh workflow run harden-release.yml --repo harperaa/codeharden --ref harden -f ta
 gh run watch --repo harperaa/codeharden
 ```
 
-Or **Actions › Release CodeHarden › Run workflow**, on the branch `harden`, with **dry-run** ticked (the default). It builds on all three systems and checks everything a real run checks except the Developer ID: the macOS app is signed ad hoc. The installers stay artifacts of the run for 14 days (`desktop-windows-latest`, `desktop-macos-latest`, `desktop-ubuntu-latest`), and no release is created or changed. The tag must be one whose packaging the workflow knows: old tags (`v2026.1122.2240` and earlier) build an app that is still named CodeDen.
+Or **Actions › Release CodeHarden › Run workflow**, on the branch `harden`, with **dry-run** ticked (the default). It builds on all three systems and checks everything a real run checks except the Developer ID: the macOS app is signed ad hoc. The installers stay artifacts of the run for 30 days (`desktop-windows-latest`, `desktop-macos-latest`, `desktop-ubuntu-latest`), and no release is created or changed. The tag must be one whose packaging the workflow knows: old tags (`v2026.1122.2240` and earlier) build an app that is still named CodeDen.
 
 ## How the macOS app is signed
 

@@ -37,13 +37,14 @@ An agent runs step 2 only when the owner asks for that release in the conversati
 |---|---|---|---|---|
 | Check the release | The [automatic checks](#what-is-checked-before-anything-is-signed-or-published) except the test runs | none | no | nothing |
 | Wait for the tests of this code | Waits for CI, CodeQL and the end-to-end run; starts the last one when it hasn't run | none | no | starts that run |
+| Unit tests (three machines) | Runs `pnpm test` on the released commit, split in three | none | yes | nothing |
 | Pack the npm package | Builds, packs and checks the package, and starts it with `npx` | none | yes | nothing |
 | Build (three systems) | Builds the desktop app; on Windows and Linux also the installers, which it starts | none | yes | nothing |
 | Sign and notarize the macOS app | Signs with the Developer ID and has Apple notarize it | the Developer ID | no | nothing |
 | Pack the macOS installers | Makes the `.dmg` and `.zip` files from the signed app and checks the signatures | none | yes | nothing |
 | Publish on npm | Checks that the package is the one packed above, then publishes it with provenance | none: npm trusts this job | no | the npm package |
-| Attach the installers and publish the release | Creates the GitHub release as a draft, attaches the files, publishes it last | none | no | the GitHub release |
-| Verify what was published | What a person gets now, from the public registry and release page | none | yes | nothing |
+| Attach the installers and publish the release | Stops when a newer release is out; creates the GitHub release as a draft, attaches the files, publishes it last | none | no | the GitHub release |
+| Verify what was published | What a person gets now, from the public registry and release page: the package installs and starts and has its provenance, and every installer is the one the update files name | none | yes | nothing |
 
 "No" in the third column means that the job checks nothing out: it runs only what is in the workflow file and, where it needs one, a single script without dependencies, read from the commit of `harden` the run was started on. The jobs that sign or publish are all of that kind.
 
@@ -62,10 +63,11 @@ No job that signs or publishes starts unless all of this holds:
 - **The run was started on `harden`.** The environment `release` enforces it: GitHub gives its secrets, and npm its trust, only to a job in that environment, and the environment admits only `harden`. The first job checks that the environment exists and has exactly that rule.
 - **The tag is a release of `harden`:** its commit is on `harden`, and `VERSION` there is the tag's.
 - **The version is new:** npm and GitHub don't both have it, and npm has nothing newer.
-- **The code was tested.** CI, CodeQL and the end-to-end run succeeded on the tag's commit. A release commit changes only `VERSION`, `CODEHARDEN-CHANGELOG.md` and `state/upstream-base`; when that is so, runs on its parent count. An end-to-end run that hasn't happened is started and waited for. A failed one stops the release.
+- **The code was tested.** CI, CodeQL and the end-to-end run succeeded on the tag's commit. A release commit changes only `VERSION`, `CODEHARDEN-CHANGELOG.md` and `state/upstream-base`; when that is so, runs on its parent count. An end-to-end run that hasn't happened is started and waited for. A failed one stops the release. When GitHub can't be asked, the check tries again a few times and then stops; it never goes on without an answer.
+- **The unit tests pass on the tag's commit.** The workflow runs them itself, because CI runs them on pull requests only.
 - **Everything built, and the built apps and the package started.**
 
-Each later job builds, or publishes, exactly the commit the first one checked. A tag that is moved while the run goes on stops it.
+Each later job builds, or publishes, exactly the commit the first one checked. A tag that is moved while the run goes on stops it. What one job hands to the next is checked too: the npm package by its SHA-512, the macOS app and every installer by its SHA-256, and only files with the names this version's installers have are attached.
 
 ## When something stops
 
@@ -79,7 +81,9 @@ Run the same command again: `scripts/harden/release.sh --publish`. It goes on wh
 | The run failed | Runs its failed jobs again (GitHub allows that for 30 days) |
 | Nothing was merged since the last release | Says that there is nothing to release (`--rebuild` makes one all the same) |
 
-Nothing is published twice. npm is asked before a publish, and again when a publish reports a failure. A GitHub release that is already published keeps the files it has and gets only the missing ones. "Re-run failed jobs" on the run's page does the same.
+Nothing is published twice. npm is asked before a publish, and again when a publish reports a failure. A GitHub release that is already published keeps the files it has and gets only the missing ones. "Re-run failed jobs" on the run's page does the same, a failed part of the unit tests included; what the finished jobs built is kept for the same 30 days.
+
+An older release is never made the latest again. When a newer one is out, a run that is continued for the older one stops: npm refuses the older version, and the job that publishes the GitHub release stops before it creates or attaches anything.
 
 If the fault is in the released code, fix it on `harden` and make a new release. A version on npm can't be replaced; mark a bad one with `npm deprecate`.
 
@@ -132,6 +136,22 @@ gh api repos/harperaa/codeharden/environments/release
 gh api repos/harperaa/codeharden/environments/release/deployment-branch-policies
 ```
 
+### Release tags stay where they are
+
+A ruleset on the tags `v*`: nobody can move or delete one, and nobody may bypass it, the owner included. Creating a tag stays allowed, which is all a release does: `release.sh` pushes a new tag once and never moves or deletes one that was pushed. The ruleset is in `scripts/harden/release-tags-ruleset.json`; run this once, from a checkout of `harden`:
+
+```sh
+gh api --method POST repos/harperaa/codeharden/rulesets --input scripts/harden/release-tags-ruleset.json
+```
+
+Then look at the result. The new ruleset "Release tags stay" must have the target `tag` and the enforcement `active`:
+
+```sh
+gh api repos/harperaa/codeharden/rulesets
+```
+
+To remove a tag that was pushed by mistake, the owner switches the ruleset off first (Settings › Rules › Rulesets), and on again afterwards.
+
 ### With a person's approval
 
 A repository that wants a person to approve each release leaves `RELEASE_APPROVAL` unset and gives the environment required reviewers. A real run then waits twice, before it signs and before it publishes on npm, and each approval must be the repository owner's, with the current code of an authenticator app as its comment. [The release code](codeharden-desktop-release.md#the-release-code) has the setup. To go back to it, unset the variable and add the reviewer again; the secret `RELEASE_TOTP_SECRET` can stay in the environment meanwhile.
@@ -149,6 +169,5 @@ A fork registers its own package, repository and owner with npm, needs `PACKAGE_
 
 - **The sync rule is asked by `release.sh`, not by the workflow.** A tag made and pushed by hand goes around it ([Where it is enforced](codeharden-sync-cooldown.md#where-it-is-enforced)).
 - **CodeQL counts as passed when its run succeeded.** Open alerts don't stop a release.
-- **The unit tests run on pull requests**, not again on `harden` after the merge. CI on `harden` builds, type-checks, lints and starts the packed app.
 - **Whoever administers the repository can change all of this:** the workflow on `harden`, the environment and the variables. The same is true of anything that acts with the owner's GitHub sign-in. What reaches `harden` is what gets released, so the review of a pull request is the place where a person looks.
 - **The Windows installer is not signed**; Windows warns once.

@@ -17,15 +17,16 @@ run-name: Release ${{ inputs.tag }} ${{ inputs.dry-run && '(dry run)' || '(sign 
 #            off (a real run): sign, publish on npm, attach the installers and publish the
 #            GitHub release.
 #
-# What stands in for a person's approval. `check` and `tests` hold no secret, and every job
-# that signs or publishes needs both:
+# What stands in for a person's approval. `check`, `tests` and `unit` hold no secret, and every
+# job that signs or publishes needs all three:
 #   - the run was started on the default branch, and the environment `release` admits that
 #     branch alone (GitHub enforces the second: a job elsewhere gets none of its secrets);
 #   - the tag's commit is on the default branch and its VERSION is the tag's;
 #   - the version is not published yet, and nothing newer is;
 #   - CI, CodeQL and the end-to-end run passed on that commit or, for a release commit, which
 #     changes only the version and changelog files, on its parent. An end-to-end run that has
-#     not happened yet is started and waited for (scripts/harden/release-gate.mjs).
+#     not happened yet is started and waited for (scripts/harden/release-gate.mjs);
+#   - the unit tests pass on the tag's commit, here (CI runs them on pull requests only).
 # Whoever wants a person's approval on top keeps required reviewers on the environment and the
 # repository variable RELEASE_APPROVAL unset; the first step of each job in the environment
 # then also checks the release code (scripts/harden/release-code.mjs).
@@ -34,8 +35,9 @@ run-name: Release ${{ inputs.tag }} ${{ inputs.dry-run && '(dry run)' || '(sign 
 #   job          secrets                      runs repository code   may write
 #   check        none                         no (one script)        nothing
 #   tests        none                         no (one script)        starts the end-to-end run
+#   unit         none                         yes                    nothing
 #   package      none                         yes                    nothing
-#   build        none                         yes                    nothing
+#   build       none                         yes                    nothing
 #   sign         the Developer ID             no (one script)        nothing
 #   pack-mac     none                         yes                    nothing
 #   publish-npm  none; npm trusts this job    no                     the npm package
@@ -52,7 +54,10 @@ run-name: Release ${{ inputs.tag }} ${{ inputs.dry-run && '(dry run)' || '(sign 
 #
 # Running it again. "Re-run failed jobs" continues where a run stopped, with what its finished
 # jobs built. A new run for the same tag works too: it skips npm when the version is there and
-# adds what is missing. Neither publishes anything twice.
+# adds what is missing. Neither publishes anything twice, and neither makes an older release the
+# latest one again: npm refuses that itself, and `release` stops before it touches anything.
+# What a job hands to a later one is an artifact, kept as long as a run can be run again (30
+# days), and its SHA-256, which travels apart from it as an output of the job.
 #
 # Which macOS signature a real run needs is the repository variable SIGNED_INSTALLERS: `macos`
 # when unset (a run without the Developer ID secrets stops), or `none` for a fork that
@@ -333,6 +338,51 @@ jobs:
             -H "Accept: application/vnd.github.raw" > "$gate"
           node "$gate" tests
 
+  # The unit tests on the commit that is released, split over three machines as CI does. CI runs
+  # them on pull requests only, and two that each passed may not pass together. The name is not
+  # CI's `Test (1/3)`, by which the sync reviews know its jobs.
+  unit:
+    name: Unit tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      # The others finish, so that only the failed one has to run again.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.check.outputs.tag }}
+          persist-credentials: false
+      - name: Check that the tag still names the commit that was checked
+        shell: bash
+        env:
+          CHECKED: ${{ needs.check.outputs.commit }}
+        run: |
+          set -euo pipefail
+          found=$(git rev-parse HEAD)
+          if [ "$found" != "$CHECKED" ]; then
+            echo "::error::The tag was moved after it was checked: it named ${CHECKED} and names ${found} now. Nothing was tested."
+            exit 1
+          fi
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Run the unit tests
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          pnpm test --shard="$SHARD"
+
   package:
     name: Pack the npm package
     needs: check
@@ -424,7 +474,7 @@ jobs:
           name: npm-package
           path: dist/npm/${{ steps.pack.outputs.file }}
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
           overwrite: true
 
   # The desktop app on its three systems, without any secret. Windows and Linux are finished
@@ -442,6 +492,11 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+    # The SHA-256 of what each system uploads.
+    outputs:
+      windows: ${{ steps.files.outputs.sums_Windows }}
+      linux: ${{ steps.files.outputs.sums_Linux }}
+      mac_app: ${{ steps.mac-app.outputs.sums }}
     env:
       NPM_VERSION: ${{ needs.check.outputs.npm_version }}
       # The fork's names, for the build (scripts/harden/channel-define.mjs). Empty means the
@@ -504,6 +559,7 @@ jobs:
       # HARDEN_RELEASE_PACK keeps the channel strict, which `--dir` alone would not
       # (scripts/harden/channel-define.mjs).
       - name: Build the macOS app
+        id: mac-app
         if: runner.os == 'macOS'
         shell: bash
         env:
@@ -516,6 +572,8 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent apps/desktop/release/mac/*.app "$RUNNER_TEMP/mac-app/x64.zip"
           cp apps/desktop/.stage/app/package.json "$RUNNER_TEMP/mac-app/stage-package.json"
           ls -la "$RUNNER_TEMP/mac-app"
+          sums=$(cd "$RUNNER_TEMP/mac-app" && shasum -a 256 arm64.zip x64.zip stage-package.json)
+          printf 'sums<<END_OF_SUMS\n%s\nEND_OF_SUMS\n' "$sums" >> "$GITHUB_OUTPUT"
       - name: Upload the macOS app
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -523,7 +581,7 @@ jobs:
           name: mac-app-unsigned
           path: ${{ runner.temp }}/mac-app
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
           overwrite: true
 
       # The Linux and Windows apps as a person starts them: each must start its server and
@@ -582,6 +640,10 @@ jobs:
           printf '%s\n' "${files[@]}"
           mkdir -p "$RUNNER_TEMP/desktop" && cp "${files[@]}" "$RUNNER_TEMP/desktop/"
           echo "dir=$RUNNER_TEMP/desktop" >> "$GITHUB_OUTPUT"
+          # Each system under a name of its own: the systems' outputs end up in one job's. On
+          # Windows sha256sum marks a file with a star.
+          sums=$(sha256sum "${files[@]}" | sed 's/ \*/  /')
+          printf 'sums_%s<<END_OF_SUMS\n%s\nEND_OF_SUMS\n' "$RUNNER_OS" "$sums" >> "$GITHUB_OUTPUT"
       - name: Upload the installers
         if: runner.os != 'macOS'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -589,7 +651,7 @@ jobs:
           name: desktop-${{ matrix.os }}
           path: ${{ steps.files.outputs.dir }}
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
           overwrite: true
 
   # The one job that is given the Developer ID. It checks nothing out and installs nothing: it
@@ -597,7 +659,7 @@ jobs:
   # it. It starts only when the release was checked, its code was tested and everything built.
   sign:
     name: Sign and notarize the macOS app
-    needs: [check, tests, package, build]
+    needs: [check, tests, unit, package, build]
     if: ${{ !inputs.dry-run }}
     environment: release
     runs-on: macos-latest
@@ -608,6 +670,7 @@ jobs:
       actions: read
     outputs:
       signed_with: ${{ steps.sign.outputs.signed_with }}
+      mac_app: ${{ steps.sign.outputs.sums }}
     steps:
       # First of all, and only of consequence where a person approves releases: such an
       # approval must be the repository owner's, with the current code as its comment.
@@ -635,6 +698,7 @@ jobs:
         shell: bash
         env:
           COMMIT: ${{ needs.check.outputs.commit }}
+          SUMS: ${{ needs.build.outputs.mac_app }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -652,6 +716,11 @@ jobs:
             from="$RUNNER_TEMP/download/$name"
             if [ ! -f "$from" ] || [ -L "$from" ]; then
               echo "::error::The macOS app of this run has no file ${name}. Nothing was signed."
+              exit 1
+            fi
+            expected=$(awk -v name="$name" '$2 == name { print $1 }' <<< "$SUMS")
+            if [ "$(shasum -a 256 "$from" | cut -d ' ' -f 1)" != "$expected" ]; then
+              echo "::error::${name} is not the file this run built. Nothing was signed."
               exit 1
             fi
             mv "$from" "$RUNNER_TEMP/mac-app-unsigned/$name"
@@ -676,6 +745,8 @@ jobs:
           if [ -z "$MUST_SIGN" ]; then args+=(--allow-adhoc); fi
           node "$RUNNER_TEMP/mac-sign.mjs" "${args[@]}"
           cp "$RUNNER_TEMP/mac-app-unsigned/stage-package.json" "$RUNNER_TEMP/mac-app-signed/"
+          sums=$(cd "$RUNNER_TEMP/mac-app-signed" && shasum -a 256 arm64.zip x64.zip stage-package.json)
+          printf 'sums<<END_OF_SUMS\n%s\nEND_OF_SUMS\n' "$sums" >> "$GITHUB_OUTPUT"
 
       - name: Upload the signed app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -683,7 +754,7 @@ jobs:
           name: mac-app-signed
           path: ${{ runner.temp }}/mac-app-signed
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
           overwrite: true
 
   # The macOS installers, from the signed app and without secrets. What electron-builder does
@@ -699,6 +770,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      installers: ${{ steps.files.outputs.sums }}
     env:
       NPM_VERSION: ${{ needs.check.outputs.npm_version }}
       PACKAGE_NAME: ${{ vars.PACKAGE_NAME }}
@@ -735,6 +808,7 @@ jobs:
         shell: bash
         env:
           DRY_RUN: ${{ inputs.dry-run }}
+          SUMS: ${{ inputs.dry-run && needs.build.outputs.mac_app || needs.sign.outputs.mac_app }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -751,6 +825,11 @@ jobs:
             from="$RUNNER_TEMP/download/$part"
             if [ ! -f "$from" ] || [ -L "$from" ]; then
               echo "::error::The macOS app of this run has no file ${part}. Nothing was packed."
+              exit 1
+            fi
+            expected=$(awk -v name="$part" '$2 == name { print $1 }' <<< "$SUMS")
+            if [ "$(shasum -a 256 "$from" | cut -d ' ' -f 1)" != "$expected" ]; then
+              echo "::error::${part} is not the file this run made. Nothing was packed."
               exit 1
             fi
             mv "$from" "$RUNNER_TEMP/$name/$part"
@@ -791,20 +870,22 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/desktop" && cp ./*.dmg ./*.zip ./*.blockmap latest-mac.yml "$RUNNER_TEMP/desktop/"
           echo "dir=$RUNNER_TEMP/desktop" >> "$GITHUB_OUTPUT"
+          sums=$(cd "$RUNNER_TEMP/desktop" && shasum -a 256 *)
+          printf 'sums<<END_OF_SUMS\n%s\nEND_OF_SUMS\n' "$sums" >> "$GITHUB_OUTPUT"
       - name: Upload the installers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-macos-latest
           path: ${{ steps.files.outputs.dir }}
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
           overwrite: true
 
   # The one job npm trusts. It runs no code of the repository and installs nothing: it takes
   # the tarball `package` made, checks that it is that tarball, and publishes it.
   publish-npm:
     name: Publish on npm
-    needs: [check, tests, package, build, sign, pack-mac]
+    needs: [check, tests, unit, package, build, sign, pack-mac]
     if: ${{ !inputs.dry-run }}
     environment: release
     runs-on: ubuntu-latest
@@ -959,6 +1040,33 @@ jobs:
       CHECKED: ${{ needs.check.outputs.commit }}
       VERSION: ${{ needs.check.outputs.version }}
     steps:
+      # First, because this job may run long after `check` did: run again on an older release, it
+      # would make that one the latest and send every installed app back to it. The tags have
+      # leading zeros, so the later one is the greater one as text.
+      - name: Check that no newer release is out
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/latest-release.log"
+          if latest=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name // empty' 2> "$log"); then
+            if [ -z "$latest" ]; then
+              echo "::error::GitHub names no tag for its latest release. Nothing was attached."
+              exit 1
+            fi
+          elif grep -q 'HTTP 404' "$log"; then
+            latest=""
+          else
+            cat "$log" >&2
+            echo "::error::GitHub could not say which release is the latest. Nothing was attached; run this job again."
+            exit 1
+          fi
+          LC_ALL=C
+          if [[ "$latest" > "$TAG" ]]; then
+            echo "::error::${latest} is out and newer than ${TAG}. Nothing was attached: publishing ${TAG} now would make it the latest again."
+            exit 1
+          fi
+          echo "The latest release is ${latest:-none yet}."
+
       # The installers were built from the commit `check` found. A tag that was moved since
       # would get a release whose files are not its own.
       - name: Check that the tag still names the commit that was built
@@ -973,25 +1081,37 @@ jobs:
 
       - name: Download the installers of this run
         shell: bash
+        env:
+          NPM_VERSION: ${{ needs.check.outputs.npm_version }}
+          WINDOWS: ${{ needs.build.outputs.windows }}
+          LINUX: ${{ needs.build.outputs.linux }}
+          MACOS: ${{ needs.pack-mac.outputs.installers }}
         run: |
           set -euo pipefail
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'desktop-*' --dir "$RUNNER_TEMP/download"
           files="$RUNNER_TEMP/release-files"
           mkdir "$files"
-          # Plain names of installers and update files only: `gh release upload` would read a
-          # leading dash as an option and what follows a # as a label.
-          plain='^([A-Za-z0-9][A-Za-z0-9._-]*\.(exe|dmg|zip|AppImage|deb|blockmap)|latest(-mac|-linux)?\.yml)$'
-          for dir in "$RUNNER_TEMP"/download/desktop-*; do
-            for file in "$dir"/*; do
-              name="${file##*/}"
-              if ! [[ "$name" =~ $plain ]] || [ ! -f "$file" ] || [ -L "$file" ]; then
-                printf '::error::Not an installer or an update file: %q. Nothing was attached.\n' "$name"
-                exit 1
+          stop() { printf '::error::%s. Nothing was attached.\n' "$1"; exit 1; }
+          # One system's files: the ones its job named, each with the SHA-256 it had there and a
+          # name this version's installers have. Plain names, because `gh release upload` would
+          # read a leading dash as an option and what follows a # as a label.
+          take() {
+            local from="$RUNNER_TEMP/download/$1" sums="$2" names="$3" sum name
+            while read -r sum name; do
+              if ! [[ "$name" =~ $names ]]; then stop "$1 names a file that is not one of its installers or update files"; fi
+              if [ ! -f "$from/$name" ] || [ -L "$from/$name" ]; then stop "$1 has no file ${name}"; fi
+              if [ "$(shasum -a 256 "$from/$name" | cut -d ' ' -f 1)" != "$sum" ]; then
+                stop "${name} is not the file this run built"
               fi
-              if [ -e "$files/$name" ]; then echo "::error::two systems built ${name}"; exit 1; fi
-              mv "$file" "$files/$name"
-            done
-          done
+              mv "$from/$name" "$files/$name"
+            done <<< "$sums"
+            if [ -n "$(ls -A "$from")" ]; then stop "$1 holds more than the files its job named"; fi
+          }
+          app='[A-Za-z0-9][A-Za-z0-9._-]*'
+          version="${NPM_VERSION//./\\.}"
+          take desktop-windows-latest "$WINDOWS" "^(${app}-Setup-${version}\.exe(\.blockmap)?|latest\.yml)\$"
+          take desktop-macos-latest "$MACOS" "^(${app}-${version}-(arm64|x64)\.(dmg|zip)(\.blockmap)?|latest-mac\.yml)\$"
+          take desktop-ubuntu-latest "$LINUX" "^(${app}-${version}-x86_64\.AppImage(\.blockmap)?|${app}_${version}_amd64\.deb|latest-linux\.yml)\$"
           ls -la "$files"
 
       - name: Check that every system's files are there
@@ -1002,8 +1122,9 @@ jobs:
           cd "$RUNNER_TEMP/release-files"
           missing=0
           need() {
+            # A name without a star stays in the list when there is no such file.
             local matches=($1)
-            if [ ${#matches[@]} -eq 0 ]; then echo "::error::missing: $2 ($1)"; missing=1; fi
+            if [ ${#matches[@]} -eq 0 ] || [ ! -f "${matches[0]}" ]; then echo "::error::missing: $2 ($1)"; missing=1; fi
           }
           need "*.exe" "the Windows installer"
           need "latest.yml" "the Windows update file"
@@ -1108,6 +1229,24 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/harden/release-start-check.sh?ref=${GITHUB_SHA}" \
             -H "Accept: application/vnd.github.raw" > "$start"
           bash "$start" "${PACKAGE}@${NPM_VERSION}" "${PACKAGE##*/}" "$VERSION"
+      - name: npm shows where the package was built
+        shell: bash
+        env:
+          PUBLISHED_BEFORE: ${{ needs.check.outputs.npm_published }}
+        run: |
+          set -euo pipefail
+          for _ in 1 2 3 4 5 6; do
+            provenance=$(npm view "${PACKAGE}@${NPM_VERSION}" dist.attestations.provenance.predicateType \
+              --prefer-online --registry https://registry.npmjs.org)
+            if [ -n "$provenance" ]; then echo "Provenance: ${provenance}"; exit 0; fi
+            if [ "$PUBLISHED_BEFORE" = "true" ]; then
+              echo "::warning::${PACKAGE}@${NPM_VERSION} has no provenance on npm. It was there before this run, published by hand."
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::This run published ${PACKAGE}@${NPM_VERSION}, but npm shows no provenance for it. Find out who published it, and how."
+          exit 1
       - name: GitHub's latest release is this one
         shell: bash
         env:
@@ -1118,9 +1257,14 @@ jobs:
           if [ "$latest" != "$TAG" ]; then
             echo "::error::GitHub's latest release is ${latest}, not ${TAG}"; exit 1
           fi
-          provenance=$(npm view "${PACKAGE}@${NPM_VERSION}" dist.attestations.provenance.predicateType \
-            --registry https://registry.npmjs.org)
-          if [ -z "$provenance" ]; then
-            echo "::warning::${PACKAGE}@${NPM_VERSION} has no provenance on npm (it was published by hand)."
-          fi
+      - name: The installers people download are the ones the update files name
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          verify="${RUNNER_TEMP}/release-verify-files.mjs"
+          gh api "repos/${GITHUB_REPOSITORY}/contents/scripts/harden/release-verify-files.mjs?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "$verify"
+          node "$verify"
           echo "Released ${TAG}: ${PACKAGE}@${NPM_VERSION} on npm, and the installers on https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  client,
   compareVersions,
   E2E_WORKFLOW,
   main,
@@ -36,19 +37,36 @@ const run = (path, sha = PARENT, more = {}) => ({
 });
 const passed = () => [run(CI), run(CODEQL), run(E2E)];
 
+/** The workflows GitHub lists; a run's `path` tells whose it is. */
+const WORKFLOWS = [".github/workflows/other.yml", CI, CODEQL, E2E];
+/** GitHub's answer to a question about workflows or their runs, newest first and in pages. */
+function listed(path, runs, workflows = WORKFLOWS) {
+  const { pathname, searchParams } = new URL(path, "https://github.example");
+  const size = Number(searchParams.get("per_page"));
+  const from = (Number(searchParams.get("page")) - 1) * size;
+  if (pathname === "/actions/workflows") {
+    const all = workflows.map((one, id) => ({ id, path: one }));
+    return { workflows: all.slice(from, from + size) };
+  }
+  const [, id] = /^\/actions\/workflows\/(\d+)\/runs$/.exec(pathname);
+  const mine = runs
+    .filter((r) => r.path === workflows[id] && r.head_sha === searchParams.get("head_sha"))
+    .sort((a, b) => b.id - a.id);
+  return { workflow_runs: mine.slice(from, from + size) };
+}
+
 /** Waits on `steps`, the runs GitHub lists at each look; the last one stays. */
-async function wait(steps, env = {}) {
+async function wait(steps, { post, workflows, ...env } = {}) {
   const posts = [];
   const lines = [];
   let look = 0;
   let slept = 0;
   const api = {
-    get: async (path) => {
-      const sha = /head_sha=([0-9a-f]+)/.exec(path)[1];
-      const runs = steps[Math.min(look, steps.length - 1)];
-      return { workflow_runs: runs.filter((r) => r.head_sha === sha) };
+    get: async (path) => listed(path, steps[Math.min(look, steps.length - 1)], workflows),
+    post: async (path, body) => {
+      posts.push([path, body]);
+      await post?.(posts.length);
     },
-    post: async (path, body) => posts.push([path, body]),
   };
   const error = await waitForRuns({ SHA, CODE_SHA: PARENT, TAG: "v2026.0105.0518", ...env }, api, {
     sleep: async (seconds) => {
@@ -161,7 +179,61 @@ describe("waiting for the tests of a release's code", () => {
       [...going, run(CI, PARENT, { status: "in_progress", conclusion: null })],
       [...going, run(CI)],
     ]);
-    expect(result).toMatchObject({ error: null, slept: 30 });
+    expect(result).toMatchObject({ error: null, slept: 60 });
+  });
+
+  it("finds the runs of a busy commit, whatever else ran on it and however often", async () => {
+    // Hundreds of newer runs of another workflow, and of the same one that say nothing.
+    const other = { event: "issue_comment" };
+    const many = (path, more) => Array.from({ length: 250 }, () => run(path, PARENT, more));
+    const noise = () => [
+      ...many(".github/workflows/other.yml", other),
+      ...many(CI, { event: "pull_request" }),
+    ];
+    expect(await wait([[...passed(), ...noise()]])).toMatchObject({ error: null, slept: 0 });
+    const others = passed().filter((r) => r.path !== CI);
+    const failed = [...others, run(CI, PARENT, { conclusion: "failure" }), ...noise()];
+    expect((await wait([failed])).error).toContain("CI did not pass");
+    // The workflows themselves come in pages too.
+    const workflows = [...Array.from({ length: 120 }, (_, i) => `${i}.yml`), CI, CODEQL, E2E];
+    expect((await wait([passed()], { workflows })).error).toBeNull();
+  });
+
+  it("never takes a missing workflow or list for a pass", async () => {
+    const gone = await wait([passed()], { workflows: [CI, E2E] });
+    expect(gone.error).toContain("CodeQL has no run");
+    const env = { SHA, CODE_SHA: PARENT, TAG: "v1" };
+    for (const answer of [null, {}, { workflows: null }]) {
+      const api = { get: async () => answer };
+      await expect(waitForRuns(env, api, { log() {} })).rejects.toThrow("has no list");
+    }
+  });
+
+  it("looks again when GitHub does not say whether it started the end-to-end run", async () => {
+    const rest = passed().filter((r) => r.path !== E2E);
+    const unsure = Object.assign(new Error("GitHub answered 502"), { unsure: true });
+    // It had arrived: the run is there at the next look, and is not started twice.
+    const mine = run(E2E, SHA, { event: "workflow_dispatch" });
+    const post = async () => {
+      throw unsure;
+    };
+    const arrived = await wait([rest, [...rest, mine]], { post });
+    expect(arrived.error).toBeNull();
+    expect(arrived.posts).toHaveLength(1);
+    // It had not: it is started again, and given up in the end.
+    const second = async (n) => {
+      if (n === 1) throw unsure;
+    };
+    const again = await wait([rest, rest, [...rest, mine]], { post: second });
+    expect(again.error).toBeNull();
+    expect(again.posts).toHaveLength(2);
+    expect((await wait([rest], { post })).error).toContain("502");
+    const refused = async () => {
+      throw new Error("GitHub answered 403");
+    };
+    const no = await wait([rest], { post: refused });
+    expect(no.error).toContain("403");
+    expect(no.posts).toHaveLength(1);
   });
 
   it("starts the end-to-end run on the tag when the code has none, once, and waits for it", async () => {
@@ -209,13 +281,81 @@ describe("waiting for the tests of a release's code", () => {
   });
 });
 
+describe("asking GitHub and npm", () => {
+  const env = { GH_TOKEN: "t", GITHUB_REPOSITORY: "example/app" };
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+  /** Answers in turn: a response, or an error for a dropped connection. The last one stays. */
+  function asked(...answers) {
+    const waits = [];
+    let calls = 0;
+    const fetch = async () => {
+      const answer = answers[Math.min(calls, answers.length - 1)]();
+      calls += 1;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    const api = client(env, { fetch, sleep: async (seconds) => waits.push(seconds) });
+    return { api, waits, calls: () => calls };
+  }
+  const dropped = () => new TypeError("fetch failed");
+  const half = () => new Response('{"workflow_runs": [');
+
+  it("asks again after a 5xx, a dropped connection and half an answer", async () => {
+    const { api, waits } = asked(
+      () => json({}, 502),
+      dropped,
+      half,
+      () => json({ ok: 1 }),
+    );
+    expect(await api.get("/x")).toEqual({ ok: 1 });
+    expect(waits).toEqual([5, 15, 30]);
+    const npm = asked(
+      () => json({}, 503),
+      () => json({ versions: {} }),
+    );
+    expect(await npm.api.npmDocument("example")).toEqual({ versions: {} });
+  });
+
+  it("is an error, never an empty answer, when that goes on", async () => {
+    for (const answer of [() => json({}, 500), dropped, half]) {
+      const { api, calls } = asked(answer);
+      await expect(api.get("/x")).rejects.toThrow("5 times in a row");
+      expect(calls()).toBe(5);
+      await expect(api.npmDocument("example")).rejects.toThrow("5 times in a row");
+    }
+  });
+
+  it('takes only a 404 for "there is none", and any other refusal at its word', async () => {
+    expect(await asked(() => json({}, 404)).api.get("/x")).toBeNull();
+    for (const status of [401, 403, 422]) {
+      const { api, calls } = asked(() => json({}, status));
+      await expect(api.get("/x")).rejects.toThrow(`GitHub answered ${status}`);
+      expect(calls()).toBe(1);
+    }
+  });
+
+  it("sends a request to start something once, and says when it can't tell what became of it", async () => {
+    for (const [answer, unsure] of [
+      [() => json({}, 502), true],
+      [dropped, true],
+      [() => json({}, 422), false],
+    ]) {
+      const { api, calls } = asked(answer);
+      const error = await api.post("/x", {}).catch((e) => e);
+      expect(Boolean(error.unsure)).toBe(unsure);
+      expect(calls()).toBe(1);
+    }
+    await asked(() => new Response(null, { status: 204 })).api.post("/x", {});
+  });
+});
+
 describe("the commands", () => {
   const published = { "dist-tags": { latest: "2026.105.518" }, versions: { "2026.105.518": {} } };
   const api = (release, runs = []) => ({
     npmDocument: async () => published,
     get: async (path) => {
       if (path.startsWith("/releases/tags/")) return release;
-      if (path.startsWith("/actions/runs")) return { workflow_runs: runs };
+      if (path.startsWith("/actions/")) return listed(path, runs);
       return {
         sha: SHA,
         parents: [{ sha: PARENT }],

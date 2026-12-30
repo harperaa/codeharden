@@ -123,6 +123,11 @@ function tarball(name, version) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+/** `files` (name to content) as `shasum -a 256` lists them, which is what the jobs hand on. */
+const sums = (files) =>
+  Object.entries(files)
+    .map(([name, text]) => `${createHash("sha256").update(text).digest("hex")}  ${name}`)
+    .join("\n");
 const integrity = (bytes) => `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
 
 describe.skipIf(!hasJq)("taking the npm package, run as written", () => {
@@ -199,10 +204,25 @@ describe("taking the macOS app, run as written", () => {
       [PACK, { DRY_RUN: "true" }, "mac-app-unsigned"],
       [PACK, { DRY_RUN: "false" }, "mac-app-signed"],
     ]) {
-      const run = runStep(step, { ...APP, ...PLANTED }, env);
+      const run = runStep(step, { ...APP, ...PLANTED }, { SUMS: sums(APP), ...env });
       expect(run.status, run.log).toBe(0);
       expect(run.folder[folder]).toEqual(["arm64.zip", "stage-package.json", "x64.zip"]);
       expect(run.workspace).toEqual(["apps"]);
+    }
+  });
+
+  it("stops on a file that is not the one the job before made, and without its SHA-256", () => {
+    for (const step of [SIGN, PACK]) {
+      const env = { DRY_RUN: "false", SUMS: sums(APP) };
+      for (const name of Object.keys(APP)) {
+        const run = runStep(step, { ...APP, [name]: "other" }, env);
+        expect(run.status, name).toBe(1);
+        expect(run.log).toContain(`${name} is not the file this run`);
+      }
+      const { "x64.zip": _, ...some } = APP;
+      for (const known of ["", sums(some)]) {
+        expect(runStep(step, APP, { ...env, SUMS: known }).status).toBe(1);
+      }
     }
   });
 
@@ -210,7 +230,7 @@ describe("taking the macOS app, run as written", () => {
     const { "x64.zip": _, ...missing } = APP;
     for (const files of [missing, { ...APP, "x64.zip": { linkTo: "/etc/hosts" } }]) {
       for (const step of [SIGN, PACK]) {
-        const run = runStep(step, files, { DRY_RUN: "false" });
+        const run = runStep(step, files, { DRY_RUN: "false", SUMS: sums(APP) });
         expect(run.status).toBe(1);
         expect(run.log).toContain("has no file x64.zip");
       }
@@ -224,8 +244,78 @@ describe("taking the macOS app, run as written", () => {
   });
 });
 
+describe("handing on the SHA-256 of what a job made", () => {
+  it("is an output of the job that made it, read by the job that takes it", () => {
+    for (const [job, line] of [
+      ["build", "windows: $E{{ steps.files.outputs.sums_Windows }}"],
+      ["build", "linux: $E{{ steps.files.outputs.sums_Linux }}"],
+      ["build", "mac_app: $E{{ steps.mac-app.outputs.sums }}"],
+      ["sign", "SUMS: $E{{ needs.build.outputs.mac_app }}"],
+      ["sign", "mac_app: $E{{ steps.sign.outputs.sums }}"],
+      [
+        "pack-mac",
+        "SUMS: $E{{ inputs.dry-run && needs.build.outputs.mac_app || needs.sign.outputs.mac_app }}",
+      ],
+      ["pack-mac", "installers: $E{{ steps.files.outputs.sums }}"],
+      ["release", "WINDOWS: $E{{ needs.build.outputs.windows }}"],
+      ["release", "LINUX: $E{{ needs.build.outputs.linux }}"],
+      ["release", "MACOS: $E{{ needs.pack-mac.outputs.installers }}"],
+    ]) {
+      expect(all[job]).toContain(` ${line.replace("$E", "$")}\n`);
+    }
+  });
+
+  // The Linux runner has it; a Mac may not.
+  it.skipIf(spawnSync("sha256sum", ["--version"]).status !== 0)(
+    "lists each file the way the release job reads it",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "codeharden-collect-step-"));
+      try {
+        const release = join(dir, "apps/desktop/release");
+        mkdirSync(release, { recursive: true });
+        const made = { "App-1.2.3-x86_64.AppImage": "l", "latest-linux.yml": "version: 1.2.3\n" };
+        for (const [name, text] of Object.entries(made)) writeFileSync(join(release, name), text);
+        const output = join(dir, "output");
+        const script = stepScript(all.build, "Collect the release files");
+        const env = { NPM_VERSION: "1.2.3", RUNNER_OS: "Linux", RUNNER_TEMP: dir };
+        const run = spawnSync("bash", ["-c", script], {
+          cwd: dir,
+          encoding: "utf8",
+          env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, ...env },
+        });
+        expect(run.status, run.stderr).toBe(0);
+        expect(readFileSync(output, "utf8")).toContain(
+          `sums_Linux<<END_OF_SUMS\n${sums(made)}\nEND_OF_SUMS\n`,
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
 describe("taking the installers, run as written", () => {
-  const take = (files) => runStep("Download the installers of this run", files);
+  /** The SHA-256 lists of the three systems in `files` (`desktop-<system>/<name>` to content). */
+  const lists = (files) => {
+    const of = (folder) =>
+      sums(
+        Object.fromEntries(
+          Object.entries(files)
+            .filter(([path]) => path.startsWith(`${folder}/`))
+            .map(([path, text]) => [path.slice(folder.length + 1), text]),
+        ),
+      );
+    return {
+      WINDOWS: of("desktop-windows-latest"),
+      MACOS: of("desktop-macos-latest"),
+      LINUX: of("desktop-ubuntu-latest"),
+    };
+  };
+  const take = (files, known = MADE) =>
+    runStep("Download the installers of this run", files, {
+      NPM_VERSION: "1.2.3",
+      ...lists(known),
+    });
   const MADE = {
     "desktop-windows-latest/App-Setup-1.2.3.exe": "w",
     "desktop-windows-latest/App-Setup-1.2.3.exe.blockmap": "w",
@@ -249,16 +339,46 @@ describe("taking the installers, run as written", () => {
     expect(run.workspace).toEqual(["apps"]);
   });
 
-  it("stops on anything else, and on a file two systems made", () => {
-    for (const name of ["--draft.exe", "App.exe#Label.exe", "a b.exe", "run.sh", "other.yml"]) {
-      const run = take({ ...MADE, [`desktop-ubuntu-latest/${name}`]: "" });
-      expect(run.status, name).toBe(1);
-      expect(run.log).toContain("Not an installer or an update file");
+  it("stops on a changed file, a missing one, a link and one its job did not name", () => {
+    // One file of each system: every one goes through the same lines.
+    for (const path of [
+      "desktop-windows-latest/latest.yml",
+      "desktop-macos-latest/App-1.2.3-arm64.zip",
+      "desktop-ubuntu-latest/app_1.2.3_amd64.deb",
+    ]) {
+      const name = path.split("/")[1];
+      const changed = take({ ...MADE, [path]: "other" });
+      expect(changed.status, path).toBe(1);
+      expect(changed.log).toContain(`${name} is not the file this run built`);
+      const { [path]: _, ...rest } = MADE;
+      expect(take(rest).log).toContain(`has no file ${name}`);
+      expect(take({ ...MADE, [path]: { linkTo: "/etc/hosts" } }).log).toContain("has no file");
     }
-    const link = take({ ...MADE, "desktop-ubuntu-latest/x.deb": { linkTo: "/etc/hosts" } });
-    expect(link.log).toContain("Not an installer or an update file");
-    const twice = take({ ...MADE, "desktop-ubuntu-latest/latest.yml": "" });
-    expect(twice).toMatchObject({ status: 1 });
-    expect(twice.log).toContain("two systems built latest.yml");
+    for (const name of ["x.deb", ".npmrc", "latest.yml"]) {
+      const more = take({ ...MADE, [`desktop-ubuntu-latest/${name}`]: "" });
+      expect(more.status, name).toBe(1);
+      expect(more.log).toContain("holds more than the files its job named");
+    }
+    // Nothing named at all is not "nothing to check".
+    expect(take(MADE, {}).status).toBe(1);
+  });
+
+  it("stops on a name this version's installers don't have, even when its job named it", () => {
+    for (const path of [
+      "desktop-windows-latest/--Setup-1.2.3.exe",
+      "desktop-windows-latest/App#x-Setup-1.2.3.exe",
+      "desktop-windows-latest/a b-Setup-1.2.3.exe",
+      "desktop-windows-latest/App-Setup-1.2.4.exe",
+      "desktop-windows-latest/App-Setup-1x2.3.exe",
+      "desktop-windows-latest/App-1.2.3-arm64.dmg",
+      "desktop-macos-latest/latest.yml",
+      "desktop-ubuntu-latest/run.sh",
+      "desktop-ubuntu-latest/other.yml",
+    ]) {
+      const files = { ...MADE, [path]: "x" };
+      const run = take(files, files);
+      expect(run.status, path).toBe(1);
+      expect(run.log).toContain("not one of its installers or update files");
+    }
   });
 });
