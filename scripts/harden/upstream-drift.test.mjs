@@ -542,6 +542,7 @@ const CALL_SITES = [
   ["apps/server/src/routes/api.ts", "the Dashboard's routes", /\.route\("\/harden\/dashboard", hardenDashboardRoutes\(s\)\)/],
   ["apps/server/src/harden/dashboard/routes.ts", "the Dashboard's routes sit behind /api's sign-in and refuse what is this computer only", "isRemoteRequest", "DashboardService"],
   ["apps/web/src/components/shell/sidebar/sidebar.tsx", "the Dashboard entry, directly above the Inbox in the sidebar", /<DashboardNavRow \/>\n\s+<NavRow href="\/inbox"/],
+  ["apps/web/src/components/shell/sidebar/project-group.tsx", "the Project manager row, first under every unfolded project, and the only one highlighted on its page", /const active = useProjectRowActive\(project\.id, open\);/, /\{open && \(\n\s+<div className=\{childGroup\}>\n\s+<PmRow projectId=\{project\.id\} sessions=\{sessions\} \/>/],
   ["apps/web/src/router.tsx", "the Dashboard page, as a lazy route", /import\("@\/components\/harden\/dashboard\/page"\)/, /path: "\/dashboard", component: DashboardPage/],
   ["apps/web/src/lib/api/client.ts", "the web client has the Dashboard's calls", holds("readonly dashboard: DashboardApi;")],
   ["apps/web/src/lib/api/http-client.ts", "the web client's Dashboard calls", /dashboard: httpDashboardApi\(http\)/],

@@ -34,7 +34,7 @@ Only a change of that role setting moves them. Changing a project's **Default ag
 ## Talking to them
 
 - **Orchestrator:** in the sidebar (**Alt+O**), or in [the Den](den.md), a full-screen view of the same conversation with your factories around it (**Alt+Shift+D**). Try "What's going on across my projects?", "Create a project for C:\code\api", or "Ask the storefront PM to look at issue 12".
-- **PM:** the **Project manager** tab of each project, or **Project manager** in the project's menu in the sidebar.
+- **PM:** **Project manager**, the first row under each project in the sidebar (unfold the project with the arrow on its tile), with a dot that shows whether it is waiting on you, working or idle. The project's **Project manager** tab and the project's menu in the sidebar open it too.
 
 Both roles only read your code: agents they start make the changes. The running cost is at the top of each chat, and the model in the message box.
 
