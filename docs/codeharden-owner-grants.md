@@ -1,6 +1,8 @@
 # Owner grants: one yes is enough
 
-Tell the orchestrator or a project manager (PM) to do something, and that is all it needs from you. "Fix the export bug and release it" covers the merge, the release and any setting that has to change on the way. They work it through, tell you what they changed, and report at the end. They don't come back for a yes to each step.
+Tell the orchestrator or a project manager (PM) to do something, and your yes covers the work to the end. "Fix the export bug and release it" covers the merge, starting the release and any setting that has to change on the way. They work it through, tell you what they changed, and report at the end. They don't come back for a yes to each step.
+
+Approvals that the release itself asks a person for stay yours, such as npm's approval of a publish or the approval of a protected GitHub environment. The manager carries on up to that point and tells you what waits.
 
 This is CodeHarden's own feature. The code is in `apps/server/src/harden/owner-grants/`.
 
@@ -45,7 +47,7 @@ The server reads your message and works out which covers it gives. A manager can
 | Cover | What it allows |
 |---|---|
 | Merging pull requests | `merge_pull_request`, and settings that let more be merged |
-| Releasing and publishing | Approval cards of agents that release or publish |
+| Releasing and publishing | Approval cards of agents that release or publish; not npm's own approval or a protected environment's |
 | Deploying | Approval cards of agents that deploy, and **Allow deploys** |
 | Changing settings | The settings of the projects it names; the app's own only when it is for every project |
 | Answering approvals and permission levels | Approval cards and questions of a project's agent sessions, and their permission level below Full |
@@ -126,6 +128,7 @@ These are refusals. They don't turn into a question to you:
 - **An author you don't trust.** Their change is merged only when your words name the pull request (`#12`) or its author with the `@`, and not to leave it out.
 - **No session answers its own card or raises its own level.** That includes the managers': their cards and levels are yours. Agent sessions and automations have none of these tools.
 - **A card is allowed once,** never for the whole session, and it is recorded as the PM's answer, not yours. These always wait for you: cards about a secret or a sign-in, an MCP server's form, a branch protection, a protected environment, an admin override, a sync or its approval label, a repository variable, who can reach or see the repository, and a card too long to show whole.
+- **A release's own approvals.** Approving a publish on npm and approving a run that waits on a protected GitHub environment are done by you, on those sites. No words and no grant stand in for them.
 - **Nothing is thrown away.** A manager can archive a session or delete a sandbox, but not force it while work isn't committed or pushed.
 - **No credentials.** API keys, passwords, tokens, sign-ins, network access and paired devices can't be read or changed this way. Neither can agent config files, skills, hooks or MCP servers. Starting a preview or making a public link stays with you too.
 - **Unrestricted is a person's.** No words and no grant let a manager set it, for a session, a project or the app. A project that has a level of its own isn't put back on the app's default either, since that may be Unrestricted: the manager names a level. Lowering an Unrestricted session or project is fine.
