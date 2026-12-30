@@ -242,12 +242,6 @@ const ALLOWED = [
       "upstream's security doc describes upstream's ask; CodeHarden refuses instead, listed in docs/harden/UPSTREAM-DEVIATIONS.md row 17",
   },
   {
-    id: "home-asks-at-every-level",
-    file: "docs/harden/UPSTREAM-DEVIATIONS.md",
-    pattern: /^\| 16 \| Approval check: names that start with dots \| A relative name/,
-    reason: "the row's Upstream column describes upstream's behaviour, which the fork replaced",
-  },
-  {
     id: "os-temp-writable-without-asking",
     file: "docs/DESIGN.md",
     pattern: /^- \*\*The OS temp directory\*\* \(`os\.tmpdir\(\)`/,

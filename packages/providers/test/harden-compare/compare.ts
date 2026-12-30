@@ -113,7 +113,7 @@ export function failureReport(comparison: Comparison): string {
   if (comparison.looser.length > 0) {
     parts.push(
       `${comparison.looser.length} case(s) get a looser verdict on the head than on the base.`,
-      "The classifier may only add asks. Make the change stricter, or, if the loosening is",
+      "No verdict gets looser unlisted. Make the change stricter, or, if the loosening is",
       "intended, add an entry to packages/providers/test/harden-compare/allowances.json naming",
       "the case, the context and the input, with the reason.",
       "",

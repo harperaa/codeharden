@@ -46,7 +46,7 @@ Take them from the repository, never from memory: source `scripts/harden/fork-co
 
 ## Upstream changes not taken
 
-The owner has decided that this fork does not take some upstream changes. `docs/harden/UPSTREAM-DEVIATIONS.md` lists them (rows marked "not taken", and its section "Upstream changes not taken"); read it every run. Today that is upstream #696, the Unrestricted permission level (owner decision 2026-12-21). For each of them:
+The owner can decide that this fork does not take an upstream change. `docs/harden/UPSTREAM-DEVIATIONS.md` lists those (rows marked "not taken", and its section "Upstream changes not taken"); read it every run. When it lists none, a sync takes everything and this section asks nothing of you. For each one it lists:
 
 - In step 2, look for upstream commits that change its code or build on it (that name it, its files or its functions, or depend on it to work), and treat each as part of it.
 - In step 3, leave it out in the merge resolution, with everything that is part of it: contracts, server checks, provider policy branches, classifier changes, UI, settings text, docs and tests. A sync that brings any of it is a merge commit even when nothing conflicts, so that the resolution can leave it out. Adapt upstream code that only needs it to compile, as little as you can. This is the one exception to "nothing that is in neither parent": add nothing else.

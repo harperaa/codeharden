@@ -2,7 +2,8 @@ import { gluedSubstitution, hereFor } from "../harden/here-glued";
 import { hardenWithoutNameParts } from "../harden/name-parts";
 import type { RiskAssessment } from "./assessment";
 import { binName, CD, unwrap } from "./command-words";
-import { isWin, type PathContext } from "./paths";
+import { namesCurrentFolder } from "./current-folder";
+import { hereLength, isWin, type PathContext } from "./paths";
 import type { SimpleCommand } from "./shell";
 
 /**
@@ -36,6 +37,8 @@ const MENTION = /^([A-Za-z_]\w*)(\+=.*|\[.*)?$/s;
 const PS_TARGET = /^\s*(?:\[[^\]]*\]\s*)*\$(?:\w+:)?(\w+)\s*=\s*$/;
 /** A whole substitution: `$(…)` or backticks. */
 const SUBSTITUTION = /^(?:\$\(.*\)|`.*`)$/s;
+/** `$(pwd)` or `` `pwd` `` at the start of a value, followed by its end or a `/`. */
+const HERE = /^(?:\$\(\s*pwd\s*\)|`\s*pwd\s*`)(?=$|\/)/;
 
 /**
  * `list` with the variables it assigns filled in where later commands expand them, also inside
@@ -75,6 +78,10 @@ export function resolveVariables(list: SimpleCommand[], table: Table = new Map()
  * - `every`: each value a repeated command assigns is kept, and one of these variables set in a
  *   way that isn't a plain value (`read`, `unset`, `+=`, a substitution) leaves a write or delete
  *   through it a path only known when the command runs.
+ * - `keepHere`: where the shell is (`$PWD`, `x=$(pwd)`) stays as written for `./paths` to fill in
+ *   where it is used (`./current-folder`, #665), which knows when the command line may change what
+ *   `pwd` prints. The other readings write it as `.`, so every rule that reads a word as a path
+ *   sees where `"$x/../y"` leads.
  *
  * The extra readings are judged beside the first, and the most severe verdict counts
  * (`./shell-readings`), so they only ever add a question. `seen` says whether the first reading
@@ -83,10 +90,11 @@ export function resolveVariables(list: SimpleCommand[], table: Table = new Map()
 interface Variant {
   keepAmbient?: true;
   every?: true;
-  seen: { ambient: boolean; spread: boolean };
+  keepHere?: true;
+  seen: { ambient: boolean; spread: boolean; here: boolean };
 }
 /** The reading being made: `resolveVariables` and what it calls run to the end before another. */
-let how: Variant = { seen: { ambient: false, spread: false } };
+let how: Variant = { seen: { ambient: false, spread: false, here: false } };
 
 /**
  * The readings of one parsed command line by how its variables are followed: as written, and,
@@ -97,7 +105,7 @@ export function variableReadings(
   parse: () => SimpleCommand[],
   scope?: ReadonlyMap<string, readonly string[] | null>,
 ): SimpleCommand[][] {
-  const seen = { ambient: false, spread: false };
+  const seen = { ambient: false, spread: false, here: false };
   const read = (variant: Omit<Variant, "seen">): SimpleCommand[] => {
     const before = how;
     how = { ...variant, seen };
@@ -110,6 +118,7 @@ export function variableReadings(
   const readings = [read({})];
   if (seen.ambient) readings.push(read({ keepAmbient: true }));
   if (seen.ambient || seen.spread) readings.push(read({ every: true }));
+  if (seen.here) readings.push(read({ keepHere: true }));
   return readings;
 }
 
@@ -156,7 +165,7 @@ function substitute(
   const fill = (word: string): string => {
     if (!cmd.vars?.has(word)) return word;
     let maybe = false;
-    const glued = gluedSubstitution(word);
+    const glued = how.keepHere ? word : gluedSubstitution(word);
     const text = glued.replace(TEMP_DEFAULT, "$TMPDIR").replace(REFERENCE, (ref, ...args) => {
       const [braced, bare, at, whole] = args as [
         string | undefined,
@@ -169,7 +178,11 @@ function substitute(
       // CodeHarden: where the shell is, glued to more of a name, is not `.` (`./here-glued`).
       const rest = whole.slice(at + ref.length);
       // `$PWD` is where the shell is, unless the command line set it.
-      if (name === undefined) return written === "PWD" ? hereFor(rest) : ref;
+      if (name === undefined) {
+        if (written !== "PWD") return ref;
+        how.seen.here = true;
+        return how.keepHere ? ref : hereFor(rest);
+      }
       const known = value(name);
       if (known !== undefined || !how.every || !ambient(name) || table.get(name) !== null) {
         return known === "." ? hereFor(rest) : (known ?? ref);
@@ -250,13 +263,19 @@ function assigned(
   given: string[],
 ): string[] | null {
   if (isPlain(cmd, word)) return [value];
-  // `d=$(pwd)/dist`: a path from where the shell is (CodeHarden: glued, `./here-glued`).
+  // `here=$(pwd)`, `d=$(pwd)/dist`: a path from where the shell is, as written (`keepHere`).
+  const named = HERE.exec(value)?.[0].length ?? 0;
+  if (named > 0) {
+    how.seen.here = true;
+    const rest = value.slice(named);
+    if (how.keepHere && !holdsVariable(rest) && !holdsSubstitution(rest)) return [value];
+  }
+  // The same as `.` (CodeHarden: glued, `./here-glued`).
   const here = value.replace(/\$\(pwd\)|`pwd`/g, (form: string, at: number, all: string) =>
     hereFor(all.slice(at + form.length)),
   );
-  if (/\$\(pwd\)|`pwd`/.test(value) && !holdsVariable(here) && !holdsSubstitution(here)) {
-    return [here];
-  }
+  const others = value.replace(/\$\(pwd\)|`pwd`/g, "");
+  if (others !== value && !holdsVariable(others) && !holdsSubstitution(others)) return [here];
   // `tmp=$(mktemp -d)`: a new folder in temp. `here=$(pwd)`: where the shell is.
   const [inner] = cmd.nested;
   const ran = inner?.length === 1 ? unwrap((inner[0] as SimpleCommand).words).tokens : [];
@@ -344,14 +363,25 @@ function set(table: Table, name: string, values: string[] | null): void {
 }
 
 /**
+ * Where a name of where the shell is (`$PWD`, `$(pwd)`) may end: the end, a separator, a quote,
+ * a space or the shell's punctuation. Followed by anything else (`$PWD../x`), it is part of another
+ * name, only known when the command runs.
+ */
+const ENDS = String.raw`(?=$|[\\/"'\s;&|)])`;
+
+/**
  * Variables whose value the path rules know (`./paths`), or that name where the shell is or what
- * a pipe hands a block (`$_`): not a path built when the command runs.
+ * a pipe hands a block (`$_`): not a path built when the command runs. PowerShell's own values
+ * (`$_`, `$PSItem`, with properties, `$null`, `$true`, `$false`) only as a whole word
+ * (`Remove-Item $_`, `> $null`): `./paths` puts no folder in their place, and a POSIX shell (or
+ * PowerShell, for `$null`) expands them to nothing, so `"$null/home/me/x"` is `/home/me/x`.
  */
 const KNOWN = [
   /\$(?:HOME|\{HOME\})(?!\w)/gi,
   /\$(?:env:(?:USERPROFILE|TEMP|TMP|CODEDEN_HOME)|\{env:(?:USERPROFILE|TEMP|TMP|CODEDEN_HOME)\})(?!\w)/gi,
-  /\$(?:TMPDIR|TEMP|TMP|PWD|CODEDEN_HOME|\{(?:TMPDIR|TEMP|TMP|PWD|CODEDEN_HOME)\})(?!\w)/g,
-  /\$(?:_|PSItem|null|true|false|pwd)(?!\w)/gi,
+  /\$(?:TMPDIR|TEMP|TMP|CODEDEN_HOME|\{(?:TMPDIR|TEMP|TMP|CODEDEN_HOME)\})(?!\w)/g,
+  new RegExp(String.raw`\$(?:PWD|\{PWD\})${ENDS}`, "gi"),
+  /(?<![^\s"'=(,;|{])\$(?:(?:_|PSItem)(?:\.\w+)*|null|true|false)(?=$|[\s"'),;|}])/gi,
   /%(?:USERPROFILE|TEMP|TMP|CODEDEN_HOME|CD)%/gi,
 ];
 /** A variable or a parameter: `$x`, `${x…}`, `$1`, `$@`, `$*`. */
@@ -367,10 +397,13 @@ export const holdsVariable = (text: string): boolean => VARIABLE.test(withoutKno
 
 /**
  * Substitutions whose output stays where the path already points: the folder the shell is in, the
- * repository's top folder, a new temp file, or a part of a name (`log-$(date +%F).txt`).
+ * repository's top folder or a new temp file, ending there (`ENDS`), or a part of a name
+ * (`log-$(date +%F).txt`).
  */
-const KNOWN_OUTPUT =
-  /\$\((?:pwd|Get-Location|git rev-parse --show-toplevel|mktemp(?: -d)?(?: ([\w.-]+))?|date(?: [^()`$]*)?|basename [^()`$]*|\$(?:PWD(?:\.Path)?|env:TE?MP|(?:_|PSItem)(?:\.\w+)*))\)|`pwd`/gi;
+const KNOWN_OUTPUT = new RegExp(
+  String.raw`(?:\$\((?:pwd|Get-Location|git rev-parse --show-toplevel|mktemp(?: -d)?(?: ([\w.-]+))?|\$(?:PWD(?:\.Path)?|env:TE?MP))\)|${"`"}pwd${"`"})${ENDS}|\$\((?:date(?: [^()${"`"}$]*)?|basename [^()${"`"}$]*|\$(?:_|PSItem)(?:\.\w+)*)\)`,
+  "gi",
+);
 
 /** True when `text` holds a substitution whose output isn't known: `$(cat list)`, backticks. */
 export const holdsSubstitution = (text: string): boolean =>
@@ -384,15 +417,22 @@ export const holdsSubstitution = (text: string): boolean =>
 
 /**
  * True when `target`, a path `cmd` writes or deletes, still holds a variable, a parameter or a
- * substitution the shell fills in when the command runs: where it points is only known then.
+ * substitution the shell fills in when the command runs: where it points is only known then. A
+ * name of where the shell is at its start (`$(pwd)/dist`) is known only where `./paths` can put
+ * that folder in its place (`hereLength`): not `$pwd` in a POSIX shell, `$PWD../x`, or `$(pwd)`
+ * once the command line redefines `pwd`.
  */
 export function unresolvedTarget(cmd: SimpleCommand, target: string, ctx: PathContext): boolean {
-  if (isWin(ctx) && CMD_VARIABLE.test(withoutKnown(target))) return true;
+  const here = hereLength(target, ctx);
+  if (isWin(ctx) && CMD_VARIABLE.test(withoutKnown(target.slice(here)))) return true;
   for (const word of (cmd as Marked).unsure ?? []) {
     if (word.includes(target) || target.includes(word)) return true;
   }
-  const known = hardenWithoutNameParts(target, ctx);
-  if ((!holdsVariable(known) && !holdsSubstitution(known)) || !cmd.vars) return false;
+  // A part that gives one name is never at the start, where `here` is.
+  const known = hardenWithoutNameParts(target, ctx).slice(here);
+  const built =
+    (here === 0 && namesCurrentFolder(target)) || holdsVariable(known) || holdsSubstitution(known);
+  if (!built || !cmd.vars) return false;
   for (const word of cmd.vars) if (word.includes(target) || target.includes(word)) return true;
   return false;
 }
@@ -402,7 +442,7 @@ export const UNRESOLVED = "a path only known when the command runs";
 
 /**
  * A change to a place only known when the command runs. It could be CodeDen's home or an agent
- * CLI's login, so every level asks (#695).
+ * CLI's login, so every level asks, Unrestricted included (#695).
  */
 export function unresolvedRisk(reason: string): RiskAssessment {
   return { risky: true, action: "outside_worktree", reason, always: true };

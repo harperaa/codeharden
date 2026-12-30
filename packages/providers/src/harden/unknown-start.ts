@@ -1,4 +1,4 @@
-import { type RiskAssessment, risky } from "../policy/assessment";
+import type { RiskAssessment } from "../policy/assessment";
 import { binName, unwrap } from "../policy/command-words";
 import { isInside, isWin, type PathContext, pathApi } from "../policy/paths";
 import { DATA } from "../policy/secrets";
@@ -12,8 +12,8 @@ import { holdsSubstitution, holdsVariable, UNRESOLVED } from "../policy/variable
  * Plain `$X/file` is judged as before: a build sets such variables all the time, and where `$X`
  * points is not known. When the rest of the path leaves the variable's own folder (`$X/../y`) or
  * names CodeDen's home by its folder names (`$X/.codeden/…`, `$X/wt/<project>/…`), where it leads
- * is not known either, so it asks, at Auto and at Full, as a write outside the worktree does. A
- * write or delete through such a path asks already (`unresolvedTarget`).
+ * is not known either, so it asks at every level (`always`), Unrestricted included, as a write to
+ * a place only known when the command runs does (`unresolvedRisk`).
  */
 
 /** A variable, parameter or cmd variable at the start of a word, before a separator. */
@@ -113,7 +113,8 @@ export function unknownStartRisk(cmd: SimpleCommand, ctx: PathContext): RiskAsse
     const win = isWin(ctx);
     const rest = afterUnknown(word, win);
     if (rest !== undefined && (climbs(rest, win) || namesHome(rest, ctx))) {
-      return risky("outside_worktree", `Reaches ${word}, ${UNRESOLVED}`);
+      const reason = `Reaches ${word}, ${UNRESOLVED}`;
+      return { risky: true, action: "outside_worktree", reason, always: true };
     }
   }
   return undefined;

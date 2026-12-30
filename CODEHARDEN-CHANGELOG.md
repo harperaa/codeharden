@@ -13,7 +13,7 @@
 - chore(release): 0.13.4
 - fix(server): stop failed sessions when they are archived, so agents and tokens don't leak (#761)
 - fix(providers): resolve ACP call paths with the policy's platform, so the Unrestricted tests pass on Windows (#762)
-- feat: add an Unrestricted permission level that never asks (#696) — not taken in CodeHarden (docs/harden/UPSTREAM-DEVIATIONS.md)
+- feat: add an Unrestricted permission level that never asks (#696) — not in this release; CodeHarden takes it from the release after 2026.1230.1149 on (docs/harden/UPSTREAM-DEVIATIONS.md)
 - feat: configurable attachment limits and streaming file uploads (#729)
 - feat(cli): require Node.js 24.5.0 for hybrid post-quantum TLS key exchange (#758)
 - chore(release): 0.13.3
