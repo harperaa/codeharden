@@ -58,9 +58,15 @@ const withBudget = (set: boolean, budgetGiB = 1): Settings => {
 };
 
 const item = () => env.inbox.find(HARDEN_STORAGE_INBOX_ID);
-const settle = async () => {
-  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
-};
+
+/**
+ * Wait until `reached`. The gate doesn't wait for its report to the inbox, which first reads the
+ * real disk's free space: that has no fixed number of turns on a busy machine.
+ */
+async function until(reached: () => boolean): Promise<void> {
+  const deadline = performance.now() + 10_000;
+  while (!reached() && performance.now() < deadline) await new Promise((r) => setImmediate(r));
+}
 
 beforeEach(() => {
   env = createGithubEnv();
@@ -81,7 +87,7 @@ describe("starts refused for storage (#224)", () => {
     const { meter, admission } = make();
     await meter.refresh();
     await expect(admission.gate()).resolves.toBeUndefined();
-    await settle();
+    await until(() => item() !== undefined);
     expect(item()).toMatchObject({ kind: "storage_blocked", status: "open", priority: "normal" });
     expect((await admission.status()).state).toBe("over_default_budget");
   });
@@ -89,10 +95,15 @@ describe("starts refused for storage (#224)", () => {
   it("refuses over a budget a person set, with one item that clears once starts work", async () => {
     settings = withBudget(true);
     const { meter, admission } = make();
+    // Each refusal's report reads the status once, then writes the item in the same turn.
+    const status = vi.spyOn(admission, "status");
+    const reported = () => status.mock.settledResults.filter((r) => r.type === "fulfilled").length;
     await meter.refresh();
     await expect(admission.gate()).rejects.toMatchObject({ code: "workspace_limit" });
     await expect(admission.gate()).rejects.toThrow(STORAGE_FIX);
-    await settle();
+    // Both reports are in, so the second one had its chance to add an item of its own.
+    await until(() => reported() === 2);
+    expect(reported()).toBe(2);
     const open = env.inbox.list().filter((i) => i.kind === "storage_blocked");
     expect(open).toHaveLength(1);
     expect(open[0]).toMatchObject({ status: "open", priority: "high" });
@@ -100,7 +111,7 @@ describe("starts refused for storage (#224)", () => {
 
     settings = withBudget(true, 20);
     await expect(admission.gate()).resolves.toBeUndefined();
-    await settle();
+    await until(() => item()?.status === "resolved");
     expect(item()?.status).toBe("resolved");
   });
 
