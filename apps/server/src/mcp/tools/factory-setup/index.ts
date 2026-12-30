@@ -10,6 +10,7 @@ import { FACTORY_GUIDE_TOPICS, factoryGuide } from "../../../services/orchestrat
 import { type AnyServerTool, defineTool } from "../../define";
 import { currentTurn } from "../../transcript";
 import { asTool } from "../factory/shared";
+import { chooseMissingCi } from "./harden-ci";
 import { setAutonomyMode } from "./mode";
 import { createGithubRepository } from "./repository";
 import { assertUserAsked, beforeGithub, projectOf } from "./shared";
@@ -77,7 +78,8 @@ export const factorySetupStatus = defineTool({
   handler: async (input, ctx) =>
     asTool(async () => {
       const state = await ctx.services.factorySetup.state(projectOf(ctx, input.projectId));
-      return { ...state, whatNext: whatNext(state, ctx.role) };
+      const ci = await ctx.services.factorySetup.ci.notice(state.projectId);
+      return { ...state, whatNext: whatNext(state, ctx.role), ...ci };
     }),
 });
 
@@ -198,4 +200,5 @@ export const factorySetupTools: AnyServerTool[] = [
   commitProject,
   createGithubRepository,
   setAutonomyMode,
+  chooseMissingCi,
 ];

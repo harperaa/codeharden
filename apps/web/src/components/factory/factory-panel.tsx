@@ -67,7 +67,7 @@ function Rules({ f }: { f: FactoryStatus }) {
     ["Auto-merge", f.limits.autoMerge ? "on" : "off"],
     ["Protected areas", f.limits.protectedPaths.join(", ") || "from the vision"],
     ["Deploys", f.limits.allowDeploys ? "allowed" : "off"],
-    ["CI", f.tuning.requireCi ? "required when found" : "optional"],
+    ["CI", f.tuning.requireCi ? "required" : "optional"],
     [
       "Largest change",
       f.tuning.maxChangedLines !== null

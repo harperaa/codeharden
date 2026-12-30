@@ -145,6 +145,7 @@ describe("CodeDen MCP endpoint", () => {
       "commit_project",
       "create_github_repository",
       "set_autonomy_mode",
+      "choose_missing_ci",
     ]);
     await pm.close();
   });

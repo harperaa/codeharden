@@ -117,7 +117,7 @@ Agents see only the tools for their role; everything else isn't listed at all. T
 | PM: automations | `list_automations`, `run_automation`, `list_scheduled_runs`, `skip_next_run`, `pause_automation`, `resume_automation`, `cancel_queued_run` |
 | PM: issues and PRs | `list_issues`, `get_issue`, `triage_issue`, `create_issue`, `report_triage`, `comment_on_issue`, `get_pr_status` |
 | PM: inbox | `list_inbox_items`, `resolve_inbox_item` |
-| Orchestrator and PM: factory setup | `factory_guide`, `factory_setup_status`, `read_vision`, `write_vision`, `commit_project`, `create_github_repository`, `set_autonomy_mode`; the orchestrator also `create_app_project` |
+| Orchestrator and PM: factory setup | `factory_guide`, `factory_setup_status`, `read_vision`, `write_vision`, `commit_project`, `create_github_repository`, `set_autonomy_mode`, `choose_missing_ci`; the orchestrator also `create_app_project` |
 | PM: other | `message_orchestrator`, `read_project_notes`, `update_project_notes` (`.codeden/notes.md`), `ask_user`, `schedule_wakeup`, `list_wakeups`, `cancel_wakeup` |
 | Agent | `report_progress`, `ask_user`, `share_to_chat`, `suggest_followups`, `finish`, `create_pull_request`, `attach_evidence`, `comment_on_issue`, `get_pr_status`, the `browser_*` tools |
 | Everyone | `generate_image` (when an image engine is available) |
