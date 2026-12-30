@@ -1,5 +1,6 @@
 import type { Page } from "playwright-core";
 import { CommandError } from "../errors";
+import { COVERED, coveringElement } from "../harden/covering-element";
 
 /**
  * Why an action on a page failed, in words an agent can act on. Playwright's error is a headline
@@ -19,11 +20,11 @@ const MAX_ELEMENT = 160;
 /** The log lines that name a cause, with what to do about it. */
 const CAUSES: [pattern: RegExp, describe: (match: RegExpExecArray) => string][] = [
   [
-    /^(.+?)(?: from .+ subtree)? intercepts pointer events$/,
+    COVERED,
     (m) =>
       /^<(?:html|body)\b/.test(m[1] ?? "")
         ? "it doesn't take clicks itself (pointer-events), so the page behind it would get them. Act on another element"
-        : `${clip(m[1] ?? "another element")} covers it. Close or dismiss what covers it, then try again`,
+        : `${clip(coveringElement(m[1] ?? "another element"))} covers it. Close or dismiss what covers it, then try again`,
   ],
   [
     /^element is not visible$/,
