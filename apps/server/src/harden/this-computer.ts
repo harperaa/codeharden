@@ -1,3 +1,4 @@
+import { isLocalGitProject, type Project, parseGithubPrId } from "@codeden/contracts";
 import type { MiddlewareHandler } from "hono";
 import { isRemoteRequest } from "../security";
 import { forbidden } from "../services/errors";
@@ -39,6 +40,33 @@ export const THIS_COMPUTER_ACTIONS: readonly { method: string; path: string }[] 
 ];
 
 export const THIS_COMPUTER_MESSAGE = "Change this on the computer running CodeHarden.";
+
+/** What a paired device reads when it tries to decide about work kept on this computer. */
+export const THIS_COMPUTER_LOCAL_WORK_MESSAGE =
+  "This project's work is kept on the computer running CodeHarden. Merge, close or undo it there.";
+
+/** The routes that decide about a pull request (`<projectId>:<number>`, upstream 0.16+). */
+const PULL_REQUEST_DECISION = /^\/prs\/([^/]+)\/(?:merge|close|undo)$/;
+
+/**
+ * The project whose pull request a request merges, closes or undoes; null for any other request.
+ * A paired device can't do that in a project without GitHub, where it changes the person's own
+ * repository on this computer. In a GitHub project it can merge, as before.
+ */
+export function pullRequestDecisionProject(method: string, path: string): string | null {
+  const id = method === "POST" ? PULL_REQUEST_DECISION.exec(path)?.[1] : undefined;
+  if (!id) return null;
+  return parseGithubPrId(decoded(id))?.projectId ?? null;
+}
+
+/** A path parameter as the route handler reads it. */
+function decoded(param: string): string {
+  try {
+    return decodeURIComponent(param);
+  } catch {
+    return param;
+  }
+}
 
 /** The API path without its `/api` mount, so the guard works mounted or not (tests). */
 function apiPath(path: string): string {
@@ -91,11 +119,12 @@ function objectAt(value: unknown, key: string): Record<string, unknown> | undefi
  * The guard. `settings` reads the current settings (compared with a patch, so a paired device
  * may still save a form that leaves these values as they are). `levels` does the same for the
  * Unrestricted permission level (`./unrestricted-here`). The JSON body is read through Hono's
- * request, which keeps it for the route handler.
+ * request, which keeps it for the route handler. `projects` tells whose work is kept here.
  */
 export function hardenThisComputer(
   settings: () => unknown,
   levels: CurrentLevels,
+  projects: () => readonly Pick<Project, "id" | "kind" | "isGitRepo">[],
 ): MiddlewareHandler {
   return async (c, next) => {
     if (!isRemoteRequest(c)) return next();
@@ -104,6 +133,10 @@ export function hardenThisComputer(
     const method = c.req.method === "HEAD" ? "GET" : c.req.method;
     if (THIS_COMPUTER_ACTIONS.some((a) => a.method === method && a.path === path)) {
       throw forbidden(THIS_COMPUTER_MESSAGE);
+    }
+    const decidedIn = pullRequestDecisionProject(method, path);
+    if (decidedIn && projects().some((p) => p.id === decidedIn && isLocalGitProject(p))) {
+      throw forbidden(THIS_COMPUTER_LOCAL_WORK_MESSAGE);
     }
     if (mayCarryLevel(method, path)) {
       const body: unknown = await c.req.json().catch(() => undefined);

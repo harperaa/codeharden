@@ -1,4 +1,5 @@
 import { withoutBidi } from "@codeden/contracts";
+import { type DenDocument, DOCUMENT, takeDocuments } from "../model/documents";
 import type { DenLink } from "../model/engine";
 import { BARE_ADDRESS, linkTarget } from "../model/links";
 
@@ -7,6 +8,8 @@ export interface PlainReply {
   text: string;
   /** In order; absent when there are none. */
   links?: DenLink[];
+  /** In order; absent when there are none. `text` holds their places. */
+  documents?: DenDocument[];
 }
 
 /** Around the words of a link while the marks are taken out: characters no text holds. */
@@ -20,17 +23,25 @@ const LINKS = new RegExp(
 
 /**
  * The orchestrator writes Markdown; the worlds set words. This gives them the words: marks go,
- * links keep their words and their address, lists keep their lines. While a message is still
- * arriving, only what can't change any more is given: whole words, and a link once it is
- * complete, so the text only ever grows.
+ * links keep their words and their address, lists keep their lines, and what is in a fence becomes a
+ * document. While a message is still arriving, only what can't change any more is given: whole
+ * words, and a link once it is complete, so the text only ever grows.
  */
 export function readReply(markdown: string, streaming = false): PlainReply {
+  const { rest, documents } = takeDocuments(withoutBidi(markdown), streaming);
+  // Nothing can change in front of a document any more.
+  const isSettled = !streaming || rest.trimEnd().endsWith(DOCUMENT);
+  const reply = wordsOf(isSettled ? rest.trimEnd() : settledPart(rest), streaming);
+  return documents.length > 0 ? { ...reply, documents } : reply;
+}
+
+/** Only the words, for what is said without links. */
+export const plainText = (markdown: string): string => wordsOf(withoutBidi(markdown)).text;
+
+function wordsOf(markdown: string, streaming = false): PlainReply {
   const hrefs: string[] = [];
-  const settled = withoutBidi(streaming ? settledPart(markdown) : markdown).replace(
-    /[\uE000\uE001]/g,
-    "",
-  );
-  const marked = settled
+  const marked = markdown
+    .replace(/[\uE000\uE001]/g, "")
     .replace(/\r\n?/g, "\n")
     // Code fences: the marks and the language go, the code stays.
     .replace(/^[ \t]*(```|~~~).*$/gm, "")
@@ -53,9 +64,6 @@ export function readReply(markdown: string, streaming = false): PlainReply {
     .replace(/\n{3,}/g, "\n\n");
   return withRanges(streaming ? marked.trimStart() : marked.trim(), hrefs);
 }
-
-/** Only the words, for what is said without links. */
-export const plainText = (markdown: string): string => readReply(markdown).text;
 
 /** Takes the link marks out, and says where they were. */
 function withRanges(marked: string, hrefs: readonly string[]): PlainReply {

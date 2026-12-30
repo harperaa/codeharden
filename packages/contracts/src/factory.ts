@@ -30,6 +30,14 @@ export const AutonomyMode = z.preprocess(
 );
 export type AutonomyMode = z.infer<typeof AutonomyMode>;
 
+/** Modes in which the factory loop runs. */
+export const FACTORY_MODES = ["software_factory", "dark_factory"] as const satisfies AutonomyMode[];
+
+/** True for the software factory and the dark factory. */
+export function isFactoryMode(mode: AutonomyMode): boolean {
+  return (FACTORY_MODES as readonly string[]).includes(mode);
+}
+
 /** Default location of a project's vision file, relative to the repo root. */
 export const DEFAULT_VISION_PATH = ".codeden/VISION.md";
 

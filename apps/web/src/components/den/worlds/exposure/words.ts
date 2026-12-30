@@ -1,16 +1,7 @@
 import type { DenState, DenWork } from "../../model/engine";
-import { plural, words } from "../../model/words";
+import { whatNow } from "../../model/phase";
+import { words } from "../../model/words";
 import { clockText, type Day, minuteOf } from "./sky/day";
-
-const DOING: Partial<Record<DenWork["step"], string>> = {
-  intake: "being sorted",
-  queued: "waiting for a free agent",
-  analyze: "being planned",
-  reproduce: "being reproduced",
-  implement: "being built",
-  review: "in review",
-  merge: "waiting for its checks",
-};
 
 /** What stands under a title beside its star: where it is from and how it is, in a few words. */
 export function aboutWork(work: DenWork, state: DenState, day: Day): string {
@@ -30,22 +21,12 @@ export function aboutWork(work: DenWork, state: DenState, day: Day): string {
     }
     case "dropped":
       return `${name}, dropped`;
-    case "failed":
-      return work.attempts
-        ? `${name}, stopped after ${plural(work.attempts, "round")} of review`
-        : `${name}, stopped`;
     case "needs":
       return since < day.start
-        ? `${name}, waiting for you`
-        : `${name}, waiting for you since ${at(since)}`;
-    case "halted":
-      return `${name}, standing still`;
-    default: {
-      const doing =
-        work.state === "working" && work.doing ? lowerFirst(work.doing) : DOING[work.step];
-      const round = work.attempts ? `, round ${words(work.attempts + 1)}` : "";
-      return `${name}, ${doing ?? "in progress"}${round}`;
-    }
+        ? `${name}. ${whatNow(work)}`
+        : `${name}. ${whatNow(work)} since ${at(since)}`;
+    default:
+      return `${name}. ${whatNow(work)}`;
   }
 }
 
@@ -57,9 +38,6 @@ function askedAt(work: DenWork, state: DenState): number | null {
   const asked = work.raw.askedFor;
   return asked ? Date.parse(asked.at) : work.createdAt;
 }
-
-const lowerFirst = (text: string) =>
-  /^[A-Z][a-z]/.test(text) ? `${text.charAt(0).toLowerCase()}${text.slice(1)}` : text;
 
 /** What stands at the still point before anyone has said anything. Always true, never a message. */
 export function firstWords(state: DenState): string {

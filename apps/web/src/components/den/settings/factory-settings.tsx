@@ -135,7 +135,7 @@ export function FactorySettings({
               params={{ projectId: project.id }}
               search={{ tab: "factory" }}
             >
-              <span className="block font-medium">Its page in the full app</span>
+              <span className="block font-medium">Its page</span>
               <span className="block text-xs text-muted-foreground">
                 Every issue, pull request and result
               </span>
@@ -157,7 +157,7 @@ export function FactorySettings({
   );
 }
 
-/** A row that leaves for a page of the full app. */
+/** A row that opens a page, in the Den's window. */
 function PageLink({ children }: { children: ReactNode }) {
   return (
     <div className="flex items-center gap-3 text-sm hover:bg-muted/40 [&>a]:min-w-0 [&>a]:flex-1 [&>a]:py-2.5">

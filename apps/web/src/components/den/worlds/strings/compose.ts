@@ -16,7 +16,7 @@ import {
 } from "./renderer";
 import { EXPOSURES, LIGHTS } from "./shaders";
 import { NODES, pointAt, type Space } from "./space";
-import type { Strand } from "./strand";
+import { BREATH_SECONDS, type Strand } from "./strand";
 import { drawThread, type Thread, WEAVING } from "./thread";
 
 /** A sentence that is being pulled into a string. */
@@ -38,6 +38,10 @@ export interface Clearings {
     sin: number;
   } | null;
 }
+
+/** How far the light along a string has come, 0..1; null while there is none. */
+const breathOf = ({ breath }: Strand): number | null =>
+  breath === null || breath < 0 ? null : clamp(breath / BREATH_SECONDS);
 
 const middleOf = (box: Box, grow: number) => [
   (box.left + box.right) / 2,
@@ -176,6 +180,10 @@ export class Composer {
     const arriving = strand.arriving ? clamp(1.4 - strand.arriving.t.value * 1.4) : 0;
     const overWords = voice ? 1 : Math.max(arriving, bent * 0.6, tone.shipped);
     const width = strand.width * (work ? 1 + 0.5 * tone.working + 0.3 * tone.asking : 1);
+    const share = breathOf(strand);
+    const passing = share === null ? 0 : this.space.along(line, lerp(strand.place.value, 1, share));
+    const reach =
+      share === null ? 0 : this.space.along(line, lerp(strand.place.value, 1, share) + 0.05);
     picture.strings.set(
       [
         ...line.near,
@@ -198,6 +206,10 @@ export class Composer {
         slack,
         shadow,
         overWords,
+        passing,
+        reach - passing,
+        share === null ? 0 : 1.15 * Math.sin(Math.PI * share) * tone.working,
+        0,
       ],
       picture.stringCount * STRING_FLOATS,
     );
@@ -227,7 +239,19 @@ export class Composer {
         lerp(look.steel[1], color[1], lit),
         lerp(look.steel[2], color[2], lit),
       ];
-      const size = (2.2 + 1.3 * tone.working + 2.2 * tone.asking) * Math.sqrt(at.scale);
+      const breath = breathOf(strand) ?? 1;
+      const swell = 0.9 * Math.sin(Math.PI * clamp(breath * 2.5)) * tone.working;
+      const size = (2.2 + 1.3 * tone.working + 2.2 * tone.asking + swell) * Math.sqrt(at.scale);
+      // An agent is on it: a soft light around the bead, for as long as that is so.
+      if (tone.working > 0.05)
+        this.addBead(
+          at.x,
+          at.y,
+          size * 1.5,
+          size * 2.4,
+          color,
+          (look.ink ? 0.13 : 0.2) * (1 + swell) * tone.working * opacity * it.lit.value,
+        );
       this.addBead(
         at.x,
         at.y,
@@ -341,7 +365,7 @@ export class Composer {
     // The more strings there are, the less each has to shine.
     const crowd = clamp(1.06 - it.working.size * 0.009, 0.6, 1);
     picture.edge = (0.12 + 0.88 * lit) * this.veil * crowd;
-    // Resting strings only glitter while the orchestrator speaks, so that work reads first.
+    // Resting strings only glitter while somebody speaks to you, so that work reads first.
     const speaking = clamp(Math.max(it.speaking.value, picture.flare));
     const alone = it.working.size === 0 && !it.engine.state.stopped ? 0.6 : 0;
     picture.glint = lerp(look.glint, 1, Math.max(speaking, alone));

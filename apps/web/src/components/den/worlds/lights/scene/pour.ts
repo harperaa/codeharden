@@ -14,7 +14,7 @@ import type { Run } from "./timeline";
 /** The most of a message that flies. What is beyond it goes dark with the rest of the page. */
 export const MAX_LETTERS = 400;
 /** Grains by how fine a picture the graphics card draws (`gl/quality.ts`). */
-const GRAINS = [13_000, 9000, 5500, 2500];
+const GRAINS = [13_000, 13_000, 9000, 5500, 2500];
 /** How far in front of you the page is, in the hall. */
 const PAGE = 9;
 /** The empty carriage: how long it rolls in from the dark behind you, and how long it waits. */

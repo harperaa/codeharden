@@ -22,7 +22,10 @@ import { EventStore } from "../../src/events/store";
 import { ServiceError } from "../../src/services/errors";
 import type { Exec, ExecResult } from "../../src/services/exec";
 import type { RateLimitReading } from "../../src/services/factory/availability";
-import { FactoryService } from "../../src/services/factory/factory-service";
+import {
+  FactoryService,
+  type FactoryServiceDeps,
+} from "../../src/services/factory/factory-service";
 import type { LedgerTurn } from "../../src/services/factory/item-cost";
 import { VISION_TEMPLATE } from "../../src/services/factory/vision";
 import { InboxService } from "../../src/services/inbox-service";
@@ -121,6 +124,17 @@ export interface FactoryEnv {
   close: () => Promise<void>;
 }
 
+/** What a test builds its own parts of the factory from (`createFactoryEnv` `parts`). */
+export interface FactoryParts {
+  dir: string;
+  db: Database;
+  store: EventStore;
+  repo: SessionRepo;
+  inbox: InboxService;
+  projects: ProjectService;
+  exec: Exec;
+}
+
 /** Statuses of a session in a turn: a message to it waits in its queue (`queueWhenBusy`). */
 const MID_TURN = new Set<string>(["created", "queued", "starting", "running", "waiting"]);
 
@@ -133,6 +147,10 @@ export function createFactoryEnv(
      * midnight. A test that already fakes `Date` (`vi.useFakeTimers`) keeps its own clock.
      */
     startAt?: Date;
+    /** Real commands instead of the recorded ones, for a project with a real repository. */
+    exec?: Exec;
+    /** Other parts for the factory, over this environment's own database (`local-env.ts`). */
+    parts?: (env: FactoryParts) => Partial<FactoryServiceDeps>;
   } = {},
 ): FactoryEnv {
   // Before anything is stamped: the project, its events and every session run on this clock.
@@ -144,10 +162,11 @@ export function createFactoryEnv(
   const inbox = new InboxService(db.db, store, () => async () => {});
   const settings = new SettingsStore(join(dir, "settings.json"));
   const execs: FactoryEnv["execs"] = [];
-  const exec: Exec = async (command, args, opts): Promise<ExecResult> => {
-    execs.push({ command, args, cwd: opts?.cwd });
+  const exec: Exec = async (command, args, o): Promise<ExecResult> => {
+    execs.push({ command, args, cwd: o?.cwd });
+    if (opts.exec) return opts.exec(command, args, o);
     // Like spawning a real process: a working directory that doesn't exist can't start.
-    if (opts?.cwd && !existsSync(opts.cwd)) throw new Error(`spawn ${command} ENOENT`);
+    if (o?.cwd && !existsSync(o.cwd)) throw new Error(`spawn ${command} ENOENT`);
     return { code: 0, stdout: "", stderr: "", notFound: false, timedOut: false, path: null };
   };
   const projects = new ProjectService({ db: db.db, store, exec, projectsDir: dir });
@@ -329,6 +348,7 @@ export function createFactoryEnv(
     },
   } as unknown as RunnerPort;
 
+  const parts = opts.parts?.({ dir, db, store, repo, inbox, projects, exec });
   const build = () =>
     new FactoryService({
       db: db.db,
@@ -369,6 +389,7 @@ export function createFactoryEnv(
         }));
       },
       options: { autoTick: false, now: () => env.now(), ciGraceMs: 60_000, settleMs: 0 },
+      ...parts,
     });
   env.factory = build();
   env.restart = () => {

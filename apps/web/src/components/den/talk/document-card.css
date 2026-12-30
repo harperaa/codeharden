@@ -1,0 +1,158 @@
+/* A document or some code in the conversation, in the ink of whichever world it stands in. */
+.den-document {
+  --document-line: color-mix(in oklab, currentColor 17%, transparent);
+  --document-soft: color-mix(in oklab, currentColor 62%, transparent);
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--document-line);
+  border-radius: 14px;
+  background: color-mix(in oklab, currentColor 5%, transparent);
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 1.55;
+  letter-spacing: 0;
+  text-align: left;
+  text-wrap: wrap;
+  user-select: text;
+  -webkit-user-select: text;
+
+  & :is(button, .den-document-name) {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    color: inherit;
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  & button {
+    border-radius: 9px;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+  & button:hover {
+    background: color-mix(in oklab, currentColor 8%, transparent);
+  }
+  & button:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -3px;
+  }
+  & svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    stroke-width: 1.75;
+    color: var(--document-soft);
+  }
+}
+
+.den-document-head {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-bottom: 1px solid var(--document-line);
+}
+.den-document-name {
+  flex: 1;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 11px;
+  text-align: left;
+}
+.den-document-name > span:first-of-type {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.den-document .den-document-writing {
+  flex: none;
+  color: var(--document-soft);
+  animation: den-document-writing 1.6s ease-in-out infinite alternate;
+}
+.den-document-copy {
+  flex: none;
+  gap: 7px;
+  padding: 0 11px;
+}
+
+.den-document-body {
+  overflow: hidden;
+}
+.den-document[data-state="closed"] .den-document-body {
+  height: var(--document-preview);
+  mask-image: linear-gradient(#000 calc(100% - 110px), transparent);
+}
+.den-document-text {
+  padding: 15px 18px 18px;
+}
+.den-document .den-document-more {
+  justify-content: center;
+  gap: 6px;
+  width: calc(100% - 6px);
+  margin: 0 3px 3px;
+}
+.den-document[data-state="open"] .den-document-more svg {
+  rotate: 180deg;
+}
+
+.den-document pre.den-document-code {
+  margin: 0;
+  overflow-x: auto;
+  font-family: "Geist Mono Variable", ui-monospace, monospace;
+  font-size: 13.5px;
+  line-height: 1.6;
+  white-space: pre;
+  scrollbar-width: thin;
+  scrollbar-color: var(--document-line) transparent;
+}
+.den-document .den-document-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The app's own Markdown, set in the world's ink. */
+.den-document .markdown {
+  --reading-size: 1em;
+  color: inherit;
+  line-height: inherit;
+
+  & :is(h1, h2, h3, h4) {
+    margin-top: 1.35em;
+    color: inherit;
+    font-weight: 600;
+    font-size: 1em;
+    letter-spacing: -0.005em;
+  }
+  & > :first-child,
+  & > :first-child > :first-child {
+    margin-top: 0;
+  }
+  & :is(h1, h2, h3, h4) + * {
+    margin-top: 0.35em;
+  }
+  & [data-streamdown="strong"] {
+    color: inherit;
+  }
+  & :is(ul, ol) {
+    padding-left: 1.25em;
+    list-style-position: outside;
+  }
+  & li::marker {
+    color: var(--document-soft);
+  }
+  /* Amber means that something waits for you; an address only leads somewhere. */
+  & [data-streamdown="link"] {
+    color: inherit;
+    text-decoration-color: var(--document-soft);
+  }
+}
+
+@keyframes den-document-writing {
+  from {
+    opacity: 0.45;
+  }
+}
+[data-motion="reduced"] .den-document .den-document-writing {
+  animation: none;
+}

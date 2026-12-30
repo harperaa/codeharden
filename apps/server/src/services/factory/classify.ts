@@ -53,7 +53,7 @@ export function heuristicType(title: string, body: string): { type: WorkType; ra
 
 /** System prompt of the classification call. */
 export const CLASSIFY_SYSTEM = [
-  "You classify GitHub issues for a software factory. Each issue goes down exactly one pipeline:",
+  "You classify issues for a software factory. Each issue goes down exactly one pipeline:",
   '- "bug": existing behaviour is broken or wrong (crashes, errors, regressions, incorrect results).',
   '- "feature": a request for new or changed behaviour, an API, an option, a UI or performance improvement.',
   '- "docs": only documentation, comments, READMEs, guides or examples need to change.',

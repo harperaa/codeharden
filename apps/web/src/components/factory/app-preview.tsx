@@ -25,7 +25,7 @@ import { platform } from "@/lib/platform";
 
 const label: Record<FactoryPreview["phase"], string> = {
   idle: "Stopped",
-  syncing: "Syncing with GitHub",
+  syncing: "Getting the latest version",
   ready: "Ready to start",
   installing: "Setting up",
   starting: "Starting server",
@@ -87,8 +87,8 @@ export function AppPreviewButton({
             <MonitorPlay className="size-4 text-muted-foreground" /> Test app locally
           </DialogTitle>
           <DialogDescription>
-            Run the merged app in a separate checkout on this computer. It follows GitHub and
-            restarts after merges, even when this window is closed.
+            Run the merged app in a separate checkout on this computer. It follows every merge and
+            restarts with it, even when this window is closed.
           </DialogDescription>
         </DialogHeader>
         {state && (

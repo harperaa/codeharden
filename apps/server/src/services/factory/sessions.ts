@@ -26,6 +26,7 @@ import {
   type Unavailable,
 } from "./availability";
 import { type BriefLessons, builderPrompt, NO_LESSONS, reviewerPrompt } from "./prompts";
+import { localBrief } from "./prompts-local";
 import { revertPrompt } from "./prompts-revert";
 import { FACTORY_STARTER, isFactorySession } from "./starter";
 
@@ -46,6 +47,19 @@ export interface ProviderChoice extends ProviderRunnable {
  */
 function brief(text: string): UserInput {
   return { text, attachments: [], from: "factory" };
+}
+
+/** A start in a project without a remote: every branch it names is in its own repository. */
+function here(req: StartSessionRequestInit): StartSessionRequestInit {
+  const { input, workspace } = req;
+  const baseRef = workspace?.baseRef?.replace(/^origin\//, "");
+  return {
+    ...req,
+    ...(input ? { input: { ...input, text: localBrief(input.text ?? "") } } : {}),
+    ...(workspace
+      ? { workspace: { ...workspace, fetch: false, ...(baseRef ? { baseRef } : {}) } }
+      : {}),
+  };
 }
 
 /** Where a factory session starts: a provider, and a model and effort when one is chosen. */
@@ -112,6 +126,8 @@ export interface FactorySessionsDeps {
   disabled: () => readonly string[];
   /** Whether an agent may start on this work now: not when stopped, nor beside one that is left. */
   mayStart?: (projectId: string, workKey: string | null) => boolean;
+  /** Whether the project's work is kept on this computer: no remote to fetch from (§9). */
+  isLocal?: (projectId: string) => boolean;
   /**
    * CodeHarden (#230): fetch a review's base and head into the repository the reviewer's worktree
    * uses and name the exact commits (`harden/review-base.ts`); `cwd` null is the project's own
@@ -540,7 +556,10 @@ export class FactorySessions {
       await this.deps.sessions.steer(
         sessionId,
         brief(
-          `PR #${number} merged while you worked and may overlap your edits. At the next safe point before opening your PR, fetch the latest default branch and compare the overlapping changes. Preserve your work and theirs. Integrate only if necessary, then rerun affected tests. Never discard edits or force-push.`,
+          this.said(
+            sessionId,
+            `PR #${number} merged while you worked and may overlap your edits. At the next safe point before opening your PR, fetch the latest default branch and compare the overlapping changes. Preserve your work and theirs. Integrate only if necessary, then rerun affected tests. Never discard edits or force-push.`,
+          ),
         ),
       );
       return true;
@@ -552,7 +571,14 @@ export class FactorySessions {
   /** Send a follow-up to a session (queued behind a running turn). */
   async message(sessionId: string, text: string): Promise<void> {
     this.assertRunning(sessionId);
-    await this.deps.sessions.send(sessionId, { input: brief(text), whenBusy: "queue" }, "factory");
+    const input = brief(this.said(sessionId, text));
+    await this.deps.sessions.send(sessionId, { input, whenBusy: "queue" }, "factory");
+  }
+
+  /** A message as it reads in the session's project (`prompts-local.ts`). */
+  private said(sessionId: string, text: string): string {
+    const projectId = this.deps.repo.find(sessionId)?.session.projectId;
+    return projectId && this.deps.isLocal?.(projectId) ? localBrief(text) : text;
   }
 
   /** A message wakes a session, also one that was just stopped: not while the factory is stopped. */
@@ -612,7 +638,7 @@ export class FactorySessions {
     this.assertRunning(sessionId);
     const res = await this.deps.sessions.send(
       sessionId,
-      { input: brief(text), whenBusy: "reject" },
+      { input: brief(this.said(sessionId, text)), whenBusy: "reject" },
       "factory",
     );
     if (res.status !== "sent") throw new Error(`The message was ${res.status}, not sent`);
@@ -696,7 +722,7 @@ export class FactorySessions {
         role: "agent",
         startedBy: FACTORY_STARTER,
         workspace: { mode: "worktree" },
-        ...req,
+        ...(req.projectId && this.deps.isLocal?.(req.projectId) ? here(req) : req),
       }),
     );
   }

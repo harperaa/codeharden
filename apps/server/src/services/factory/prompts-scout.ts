@@ -9,7 +9,7 @@ import { UNTRUSTED_INPUT, visionBlock } from "./prompts";
 
 /**
  * Prompts of the dark factory's scout (§10.1): a long-lived agent that, on a schedule, reviews
- * the app against the vision and files the work worth doing as GitHub issues. It may ask for a
+ * the app against the vision and files the work worth doing as issues. It may ask for a
  * few area reviewers: long-lived reviewer sessions, one per review area, that keep what they
  * learned between rounds so nothing is read twice. (The code calls them lenses.)
  */
@@ -78,7 +78,7 @@ export function scoutPlanPrompt(opts: {
   const held = opts.followUps ?? [];
   const intro = opts.firstRound
     ? [
-        "You are the **scout** of this project's dark factory. Nobody is watching, so you find the work: on a schedule you review the app against its vision and file the few improvements most worth doing as GitHub issues. The software factory then classifies, builds, reviews and ships them.",
+        "You are the **scout** of this project's dark factory. Nobody is watching, so you find the work: on a schedule you review the app against its vision and file the few improvements most worth doing as issues. The software factory then classifies, builds, reviews and ships them.",
         "You are long-lived: you keep what you learned between rounds, so don't re-read what you already know and don't file the same thing twice.",
         "",
         visionBlock(opts.vision),

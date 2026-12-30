@@ -1,5 +1,6 @@
 import type { DenMessage } from "../../../model/engine";
 import { linkedNodes } from "../../../model/links";
+import { DocumentBlocks } from "../../../talk/document-block";
 import type { Word } from "./prose";
 import { rawWordsOf, settledPart, wordsOf } from "./prose";
 
@@ -15,10 +16,12 @@ export interface SpeechOptions {
   openLink(href: string): void;
   /** The element grew or shrank by a line or more. */
   resized(): void;
+  /** Somebody opened or closed a document in it: what they look at stays where it is. */
+  toggled(): void;
 }
 
 /**
- * What the orchestrator says. Words develop like a print in its tray, a whole line at a time: a line
+ * What is said to the person. Words develop like a print in its tray, a whole line at a time: a line
  * is laid out unseen as its words arrive and appears once it is full, so centred text never jumps and
  * nothing depends on how the message will end.
  */
@@ -29,8 +32,17 @@ export class Speech {
   private patience: ReturnType<typeof setTimeout> | undefined;
   private height = 0;
   private streaming = true;
+  private readonly documents: DocumentBlocks;
+  private documentsShown = 0;
 
   constructor(private readonly options: SpeechOptions) {
+    this.documents = new DocumentBlocks({
+      resized: () => this.measure(),
+      toggled: () => {
+        this.height = this.element.offsetHeight;
+        options.toggled();
+      },
+    });
     this.element.className = "den";
     this.element.dataset.size = "spoken";
   }
@@ -46,6 +58,7 @@ export class Speech {
     const settled = streaming ? settledPart(text, isReply) : text;
     const words = isReply ? wordsOf(settled) : rawWordsOf(settled);
     this.element.dataset.size = this.sizeFor(words, text.length);
+    this.documents.show(message.documents);
     for (const word of words.slice(this.spans.length)) this.add(word, message);
     clearTimeout(this.patience);
     if (streaming) {
@@ -59,16 +72,25 @@ export class Speech {
 
   destroy(): void {
     clearTimeout(this.patience);
+    this.documents.destroy();
   }
 
   private sizeFor(words: Word[], length: number): string {
-    const isList = words.some((word) => word.kind !== "text");
+    const isList = words.some(({ kind }) => kind === "item" || kind === "code");
     const before = this.element.dataset.size;
     if (length > LETTER_FROM || isList || before === "letter") return "letter";
     return length > SMALLER_FROM || before === "smaller" ? "smaller" : "spoken";
   }
 
   private add(word: Word, message: DenMessage): void {
+    if (word.kind === "document") {
+      const element = this.documents.at(this.documentsShown++);
+      element.classList.add("word");
+      this.element.append(element);
+      this.block = null;
+      this.spans.push({ element, shown: false });
+      return;
+    }
     if (this.block?.number !== word.block) this.block = this.newBlock(word);
     const { element } = this.block;
     if (word.newLine) element.append(document.createElement("br"));

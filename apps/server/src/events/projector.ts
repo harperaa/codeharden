@@ -16,6 +16,7 @@ import {
   githubRepoChanged,
   resetGithubProjection,
 } from "../services/github/projection";
+import { applyLocalWorkProjection } from "../services/local-work/projection";
 import { applyOrchestrationProjection } from "../services/orchestration/projection";
 import { indexUnfinishedItems } from "../services/search/index-writer";
 import { applyUsageReport } from "../services/usage/ledger";
@@ -126,6 +127,11 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "pr.closed":
     case "review.submitted":
       applyGithubProjection(tx, e);
+      return [];
+    case "local.change.saved":
+    case "local.comment.added":
+    case "local.checks.finished":
+      applyLocalWorkProjection(tx, e);
       return [];
     case "factory.loop.updated":
     case "factory.item.updated":

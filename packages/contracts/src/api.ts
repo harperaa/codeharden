@@ -19,7 +19,7 @@ import { ProjectExecutionBackend } from "./execution";
 import { HARDEN_SANDBOX_SECRET_KEYS } from "./harden-sandboxes-settings";
 import { HARDEN_START_SESSION_FIELDS } from "./harden-sandboxes-start";
 import { UserInput } from "./input";
-import { FollowupsItem } from "./items";
+import { FollowupsItem, Item } from "./items";
 import { BrokenExecutable, ProjectModels, ProviderInfo, RuntimeResponse } from "./provider";
 import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
@@ -886,6 +886,16 @@ export const WatchSession = z.object({
 
 export const UnwatchSession = z.object({ type: z.literal("unwatch_session"), sessionId: Id });
 
+/**
+ * Follow what the agents of these sessions do, for a label each: the acts themselves
+ * (`ActivityMessage`), never the text as it is written. It replaces the sessions followed before;
+ * none ends it. The server answers with the act each of them is in now, then sends new ones.
+ */
+export const WatchActivity = z.object({
+  type: z.literal("watch_activity"),
+  sessionIds: z.array(Id),
+});
+
 /** Everything the UI may send over `/ws`. */
 export const UiClientMessage = z.discriminatedUnion("type", [
   UiSubscribe,
@@ -895,6 +905,7 @@ export const UiClientMessage = z.discriminatedUnion("type", [
   ),
   WatchSession,
   UnwatchSession,
+  WatchActivity,
 ]);
 export type UiClientMessage = z.infer<typeof UiClientMessage>;
 
@@ -919,11 +930,29 @@ export const TranscriptResyncMessage = z.object({
   seq: z.int().nonnegative(),
 });
 
+/** Something an agent does: a tool call, reasoning or a reply that began, changed or ended. */
+export const AgentAct = z.object({
+  sessionId: Id,
+  /** Enough of the item to name it: no input, output or diffs, and only the start of a text. */
+  item: Item,
+  /** It began a while before this was asked for: what the agent is at, and no news. */
+  past: z.boolean(),
+});
+export type AgentAct = z.infer<typeof AgentAct>;
+
+/** What the agents of the followed sessions do (`WatchActivity`), in the order it happened. */
+export const ActivityMessage = z.object({
+  type: z.literal("activity"),
+  acts: z.array(AgentAct),
+});
+export type ActivityMessage = z.infer<typeof ActivityMessage>;
+
 /** Everything the server may send over `/ws`. */
 export const UiServerMessage = z.discriminatedUnion("type", [
   ...ServerToClientMessage.options,
   TranscriptMessage,
   TranscriptResyncMessage,
+  ActivityMessage,
 ]);
 export type UiServerMessage = z.infer<typeof UiServerMessage>;
 

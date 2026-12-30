@@ -38,6 +38,7 @@ import {
   type SetAutonomyModeRequest,
   type SetAutonomyModeResponse,
   type StepTimeRange,
+  tracksWork,
   type VisionResponse,
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
@@ -48,6 +49,7 @@ import type { SettingsStore } from "../../settings-store";
 import { errorMessage, notFound } from "../errors";
 import type { Exec } from "../exec";
 import type { InboxService } from "../inbox-service";
+import type { LocalMove } from "../local-work/move";
 import type { NoticeDraft } from "../orchestration/notices";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
@@ -135,6 +137,8 @@ export interface FactoryServiceDeps {
   archiveSession: (sessionId: string) => Promise<unknown>;
   options?: FactoryOptions;
   onMerged?: (projectId: string) => void;
+  /** The move of local work to GitHub, over this service's own records. */
+  move?: (items: FactoryStore) => LocalMove;
   log?: (message: string) => void;
 }
 
@@ -203,6 +207,7 @@ export class FactoryService {
           log: deps.log,
         }),
         disabled: () => deps.settings.get().providers.disabled,
+        isLocal: (projectId) => deps.projects.get(projectId).kind === "local",
         mayStart: (projectId, workKey) => {
           if (isStopped(this.ctx, projectId)) return false;
           const left = this.data.loop(projectId)?.stillRunning ?? [];
@@ -235,6 +240,7 @@ export class FactoryService {
       setKillSwitch: (projectId, on) => this.switches.write(projectId, on),
       now: deps.options?.now ?? (() => new Date()),
       recheckSoon: (id) => this.soon(id),
+      move: deps.move?.(this.data),
       onMerged: (id) => {
         this.soon(id);
         deps.onMerged?.(id);
@@ -384,14 +390,15 @@ export class FactoryService {
   }
 
   /**
-   * Save the vision in the main checkout (the factory reads it from there), then, in a GitHub
-   * project, commit it through a small PR (`codeden/vision`) so agent worktrees get it too.
-   * A failed commit keeps the local save and reports `shareError`.
+   * Save the vision in the main checkout (the factory reads it from there), then commit it so
+   * agent worktrees get it too: in a GitHub project through a small PR (`codeden/vision`), in a
+   * factory whose work is kept here on the default branch itself. A failed commit keeps the local
+   * save and reports `shareError`.
    */
   async putVision(projectId: string, contents: string): Promise<VisionResponse> {
     const project = this.deps.projects.get(projectId);
     const saved = writeVision(project, contents);
-    if (project.kind !== "github" || !this.ctx.github.isGithubProject(projectId)) return saved;
+    if (!tracksWork(project) || !this.ctx.github.canRun(projectId)) return saved;
     try {
       const path = saved.path.replaceAll("\\", "/").replace(/^\.\//, "");
       const pr = await this.ctx.github.shareVision(projectId, path, saved.contents);
@@ -403,7 +410,7 @@ export class FactoryService {
   }
 
   /**
-   * Change the autonomy mode. The software and dark factory need a GitHub project, a vision
+   * Change the autonomy mode. The software and dark factory need a git repository, a vision
    * file and limits with a daily budget (in the request, or saved while already in a factory
    * mode); a request without them throws at once. The tuning in the request is merged into the
    * saved one after the ticks already queued, so a tick in flight never overwrites it.

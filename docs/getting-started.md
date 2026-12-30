@@ -9,7 +9,7 @@ From `npx codeharden` to your first agent session in a couple of minutes, withou
 | Node.js 24.5.0 or newer | `node --version` | CodeDen refuses to start on older versions (24.5.0 is the first 24.x with post-quantum TLS key exchange) |
 | git | `git --version` | Set `user.name` and `user.email`: `git config --global user.name "Your Name"` |
 | Claude Code, Codex CLI, OpenCode 2.2+, the Cursor CLI and/or Antigravity CLI 1.5.30+ | `claude --version`, `codex --version`, `opencode --version`, `agent --version`, `agy --version` | At least one, **signed in** (`claude auth login`, `codex login`, `opencode auth login`, `agent login`, or `agy login`; OpenCode's own free models work without an account) |
-| GitHub CLI *(optional)* | `gh auth status` | Needed for issues, PRs, evidence, triage and the factory |
+| GitHub CLI *(optional)* | `gh auth status` | For projects on GitHub: issues, PRs, evidence and triage. Factories also work [without it](software-factory.md#without-github) |
 | Edge or Chrome *(optional)* | | For the browser panel and the agents' browser tools |
 
 CodeDen uses your installed CLIs and their logins, including claude.ai, ChatGPT, Cursor and Google subscriptions. It never asks for a provider password or stores a provider token.
@@ -69,7 +69,7 @@ CodeDen also re-checks silently on every launch and warns when something changes
 
 Click **+** next to **Projects** in the sidebar and choose:
 
-- **Local folder.** Browse your disk with the built-in folder picker. Any folder works; GitHub features switch on when it has a GitHub remote, including one added later (by you or an agent, see [GitHub](github.md#when-a-folder-gets-a-github-remote-later)). Use **New folder** in the CodeDen folder browser to create and select a child folder before adding the project.
+- **Local folder.** Browse your disk with the built-in folder picker. Any folder works, and with git it can be a factory too; GitHub features switch on when it has a GitHub remote, including one added later (by you or an agent, see [GitHub](github.md#when-a-folder-gets-a-github-remote-later)). Use **New folder** in the CodeDen folder browser to create and select a child folder before adding the project.
 - **Clone from GitHub.** Paste a repository URL or `owner/repo` and CodeDen clones it.
 
 CodeDen then opens the new project's **New session** view, ready for your first task. During first-run setup it first asks how you would like to work (next step).

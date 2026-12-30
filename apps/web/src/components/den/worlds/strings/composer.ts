@@ -13,13 +13,13 @@ export interface ComposerOptions {
   leafs: (isBack: boolean) => void;
   /** The field became taller or shorter, or something is said next to it. */
   onChange: () => void;
-  /** The draft answers a question, or goes to the orchestrator again. */
+  /** The draft answers a question, or is a message of its own again. */
   onAnswering: () => void;
   /** A key was pressed on the line, this many pixels from its left. */
   onType: (x: number) => void;
 }
 
-/** The line you write on. What you send goes to the orchestrator, or answers its question. */
+/** The line you write on. What you send is a message, or answers what is asked. */
 export class Composer {
   readonly element = make("form", "say");
   readonly field = make("textarea", "field", {

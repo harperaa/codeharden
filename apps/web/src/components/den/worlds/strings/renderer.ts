@@ -6,7 +6,7 @@ import { NODES, type Space } from "./space";
 /** How many strings can swing at once, and how many can be drawn. */
 export const MOVING = 48;
 export const STRINGS = 260;
-export const STRING_FLOATS = 28;
+export const STRING_FLOATS = 32;
 export const BEADS = 200;
 export const BEAD_FLOATS = 8;
 export const WIRE_PIECES = 9000;

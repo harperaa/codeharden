@@ -1,6 +1,11 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { HARDEN_PROJECTS_DIRNAME, messageFrom, type Session } from "@codeden/contracts";
+import {
+  HARDEN_PROJECTS_DIRNAME,
+  isFactoryMode,
+  messageFrom,
+  type Session,
+} from "@codeden/contracts";
 import { createImageEngineRegistry, type ImageEngineRegistry } from "@codeden/providers";
 import type { Db } from "../db/client";
 import type { EventStore } from "../events/store";
@@ -22,9 +27,11 @@ import { BrowserService } from "./browser/browser-service";
 import { DenService } from "./den/den-service";
 import { DenSwitches } from "./den/switches";
 import { createDevPreview, type DevPreviewService } from "./dev-preview";
+import { errorMessage } from "./errors";
 import { type Exec, runTool } from "./exec";
 import { type FactoryOptions, FactoryService } from "./factory/factory-service";
 import { type FactoryGithub, GithubFactoryPort } from "./factory/github-port";
+import { RoutedFactoryPort } from "./factory/routed-port";
 import { runnerAudit } from "./factory/runner-audit";
 import { FactorySetupService } from "./factory/setup-guide";
 import { StartedRepositories } from "./factory/setup-record";
@@ -38,6 +45,10 @@ import { projectTrustedAuthors } from "./github/review-trust";
 import { ImageService } from "./images/image-service";
 import { InboxService } from "./inbox-service";
 import { RunFailedSettler } from "./inbox-settle";
+import { LocalFactoryPort } from "./local-work/factory-port";
+import { LocalMove } from "./local-work/move";
+import { LocalWork } from "./local-work/service";
+import { commitVisionWith } from "./local-work/vision";
 import { GithubServicePort } from "./orchestration/github-port";
 import {
   type OrchestrationOptions,
@@ -259,7 +270,13 @@ export function createServices(opts: ServicesOptions): AppServices {
       oneShot: runnerOneShot(opts.runner),
     });
   const projectsDir = opts.projectsDir ?? join(userHome, HARDEN_PROJECTS_DIRNAME);
-  const projects = new ProjectService({ db: opts.db, store: opts.store, exec, projectsDir });
+  const projects = new ProjectService({
+    db: opts.db,
+    store: opts.store,
+    exec,
+    projectsDir,
+    hasLocalWork: (projectId) => factory.ctx.move?.isNeeded(projectId) ?? false,
+  });
   const sessionRepo = new SessionRepo(opts.db, opts.store);
   const uploads = new UploadStore(opts.paths.uploads);
   const artifacts = new ArtifactService(opts.db, opts.store, opts.paths.artifacts, uploads);
@@ -325,6 +342,13 @@ export function createServices(opts: ServicesOptions): AppServices {
     store: opts.store,
     repo: sessionRepo,
     onGithubChanged: (projectId) => github.sync.soon(projectId, { now: true }),
+    onGithubPending: (projectId) => {
+      const project = projects.get(projectId);
+      if (isFactoryMode(project.autonomyMode)) return factory.soon(projectId);
+      factory.ctx.move
+        ?.finish(project)
+        .catch((error: unknown) => opts.log?.(`moving to GitHub: ${errorMessage(error)}`));
+    },
     log: opts.log,
   });
   sessions = new SessionService({
@@ -390,7 +414,20 @@ export function createServices(opts: ServicesOptions): AppServices {
     tokens: mcpTokens,
     log: opts.log,
   });
+  const local = new LocalWork({
+    db: opts.db,
+    events: opts.store,
+    projects,
+    repo: sessionRepo,
+    artifacts,
+    exec,
+    home: opts.paths.home,
+    runner: opts.runner,
+    runners,
+    log: opts.log,
+  });
   const github = new GithubService({
+    local,
     db: opts.db,
     store: opts.store,
     projects,
@@ -407,7 +444,12 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   // The factory and issue triage share it, so both trust the same issue authors.
-  const factoryGithub = opts.factory?.github ?? new GithubFactoryPort(github);
+  const factoryGithub =
+    opts.factory?.github ??
+    new RoutedFactoryPort(
+      new GithubFactoryPort(github),
+      new LocalFactoryPort(local, commitVisionWith(exec, opts.paths.home)),
+    );
   const trustedAuthors = projectTrustedAuthors(projects);
   const setup = new SetupService({
     exec,
@@ -514,6 +556,17 @@ export function createServices(opts: ServicesOptions): AppServices {
   );
   const factory = new FactoryService({
     onMerged: (id) => previews.merged(id),
+    move: (items) =>
+      new LocalMove({
+        work: local,
+        items,
+        events: opts.store,
+        repo: sessionRepo,
+        github,
+        exec,
+        globalStop: () => opts.settings.get().factory.killSwitch,
+        log: opts.log,
+      }),
     placement: (project, id, trusted) =>
       sandboxes.pools.capacity(project, sandboxes.target(project), id, trusted),
     db: opts.db,

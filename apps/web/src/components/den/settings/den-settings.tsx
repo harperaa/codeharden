@@ -19,6 +19,8 @@ export interface DenSettingsProps {
   example?: boolean;
   onReplay?: () => void;
   closePanel?: () => void;
+  /** The one factory the Den shows; null: all of them. */
+  factory?: string | null;
 }
 
 /** What the cog holds, in this order: the world, its own switches, the factories, the tutorials. */
@@ -30,6 +32,7 @@ export function DenSettings({
   example = false,
   onReplay,
   closePanel,
+  factory = null,
 }: DenSettingsProps) {
   /** One factory's whole settings fill the panel; everything else waits behind "Back". */
   const [all, setAll] = useState(false);
@@ -55,7 +58,7 @@ export function DenSettings({
           </span>
         </div>
       )}
-      {!example && <Factories all={all} onAll={setAll} />}
+      {!example && <Factories all={all} onAll={setAll} only={factory} />}
       {!all && onReplay && (
         <button
           type="button"

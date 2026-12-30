@@ -1,4 +1,5 @@
 import {
+  isLocalWorkUrl,
   type Tutorial,
   type TutorialMoment,
   tutorialMomentId,
@@ -11,11 +12,12 @@ import {
   connectedQuestion,
   darkQuestion,
   endQuestion,
+  isKeptHere,
   leaveQuestion,
   lookQuestion,
   offerQuestion,
   placeOf,
-  repositoryQuestion,
+  placeQuestion,
   STOPPED,
   settingsOf,
   stopLine,
@@ -65,6 +67,13 @@ function saidAt(m: TutorialMoment, t: Tutorial): Said[] {
       ];
     case "repository_connected":
       return [you(LABELS.use(m.repository))];
+    case "kept_local":
+      return [
+        you(LABELS.keepHere),
+        den(
+          "Then it all stays here, its issues and pull requests too. If you want it on GitHub later, just ask for it here.",
+        ),
+      ];
     case "factory_on":
       return [den(switchedOn(m, t))];
     case "asked":
@@ -72,7 +81,7 @@ function saidAt(m: TutorialMoment, t: Tutorial): Said[] {
     case "filed":
       return [
         den(
-          `Your request is issue #${m.number} on GitHub now, and the factory takes it from here. ${settingsOf(t).autoMerge ? "There is nothing for you to do but watch, and I'll tell you what happens at each step." : "I'll tell you what happens at each step, and once it has passed, you merge it."}`,
+          `Your request is issue #${m.number}${isLocalWorkUrl(m.url) ? "" : " on GitHub"} now, and the factory takes it from here. ${settingsOf(t).autoMerge ? "There is nothing for you to do but watch, and I'll tell you what happens at each step." : "I'll tell you what happens at each step, and once it has passed, you merge it."}`,
         ),
       ];
     case "picked_up":
@@ -242,7 +251,7 @@ function asksAt(m: TutorialMoment, t: Tutorial): string | null {
       return visionQuestion(t).text;
     case "vision_kept":
       if (t.connected) return connectedQuestion(t.connected).text;
-      return t.proposal ? repositoryQuestion(t.proposal).text : null;
+      return placeQuestion(t).text;
     case "app_running":
       return askQuestion("running").text;
     case "dropped":
@@ -297,7 +306,7 @@ export function waitingFor(t: Tutorial): string | null {
   if (t.step === "change")
     switch (last) {
       case "asked":
-        return "Your change is on its way to GitHub.";
+        return `Your change is on its way to ${isKeptHere(t) ? "the factory" : "GitHub"}.`;
       case "filed":
         return "Your change waits for a free agent.";
       case "picked_up":

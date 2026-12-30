@@ -7,6 +7,8 @@ export const LABELS = {
   keepVision: "Looks good",
   create: (visibility: RepositoryVisibility, repository: string) =>
     `Create ${visibility} ${repository}`,
+  onGithub: "Put it on GitHub",
+  keepHere: "Keep it on this computer",
   use: (repository: string) => `Use ${repository}`,
   looked: "I've had a look",
   goDark: "Switch it for me",

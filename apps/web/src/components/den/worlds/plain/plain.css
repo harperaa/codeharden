@@ -16,6 +16,17 @@
   .you {
     color: var(--muted-foreground);
   }
+  .log .words {
+    white-space: pre-line;
+  }
+  .log pre {
+    margin-block: 0.5rem;
+    padding: 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .log > div {
     margin-bottom: 0.75rem;
   }

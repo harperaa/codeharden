@@ -17,6 +17,8 @@ export interface Parts {
   stop: HTMLButtonElement;
   stopLabel: HTMLElement;
   log: HTMLElement;
+  /** What is being done, beside the full stop where that waits at the foot. */
+  doing: HTMLElement;
   /** Something went wrong, or there is no connection. */
   notice: HTMLElement;
   /** Shown only when a person reaches for them. */
@@ -24,7 +26,7 @@ export interface Parts {
   earlier: HTMLButtonElement;
 }
 
-export function buildParts(controls: HTMLElement): Parts {
+export function buildParts(controls: HTMLElement, doing: HTMLElement): Parts {
   const make = <K extends keyof HTMLElementTagNameMap>(
     tag: K,
     name: string,
@@ -38,7 +40,7 @@ export function buildParts(controls: HTMLElement): Parts {
   const root = make("div", "page");
   const field = make("textarea", "field", {
     rows: 1,
-    ariaLabel: "Talk to the orchestrator",
+    ariaLabel: "Write a message",
     spellcheck: false,
   });
   field.setAttribute("enterkeyhint", "send");
@@ -75,7 +77,7 @@ export function buildParts(controls: HTMLElement): Parts {
   const foot = make("div", "controls");
   foot.append(earlier, controls);
 
-  root.append(spoken, field, rules, words, caret, hits, reading, stop, log, notice, foot);
+  root.append(spoken, field, rules, words, caret, hits, reading, stop, log, doing, notice, foot);
   return {
     root,
     field,
@@ -91,6 +93,7 @@ export function buildParts(controls: HTMLElement): Parts {
     stop,
     stopLabel,
     log,
+    doing,
     notice,
     controls: foot,
     earlier,

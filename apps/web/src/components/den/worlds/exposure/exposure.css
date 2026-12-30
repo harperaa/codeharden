@@ -40,6 +40,46 @@
     height: var(--plate-height);
   }
 
+  /*
+   * ---- what an agent works on right now -------------------------------------------------------
+   * A star moves too slowly to show it, so a fine ring turns around it, as a telescope follows one.
+   */
+  .at-work {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+
+    i {
+      --ring: 23px;
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: var(--ring);
+      height: var(--ring);
+      margin: calc(var(--ring) / -2) 0 0 calc(var(--ring) / -2);
+      transition: opacity 0.9s;
+    }
+    i::before,
+    i::after {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      content: "";
+    }
+    i::before {
+      box-shadow: inset 0 0 0 1px var(--status-running);
+      opacity: 0.3;
+    }
+    i::after {
+      background: conic-gradient(transparent 50%, var(--status-running));
+      mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+      animation: exposure-at-work 6s linear infinite;
+    }
+  }
+  &.unseen .at-work i::after {
+    animation-play-state: paused;
+  }
+
   /* ---- only when somebody reaches for them --------------------------------------------------- */
 
   .controls {
@@ -150,7 +190,7 @@
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 3;
     }
-    span {
+    .about {
       display: block;
       margin-top: 4px;
       font-size: 13.5px;
@@ -169,7 +209,7 @@
       font-size: 25px;
       letter-spacing: -0.018em;
     }
-    &.born span {
+    &.born .about {
       font-size: 15px;
     }
     &.shipped,
@@ -183,8 +223,8 @@
       letter-spacing: -0.028em;
       line-height: 1.12;
     }
-    &.shipped span,
-    &.day span {
+    &.shipped .about,
+    &.day .about {
       margin-top: 10px;
       font-size: 17px;
     }
@@ -220,6 +260,8 @@
     /* biome-ignore lint/style/noDescendingSpecificity: the opening hides the clock, also while the controls are awake. */
     .clock,
     .log,
+    .newer,
+    .at-work,
     .label {
       opacity: 0;
       transition: none;
@@ -251,9 +293,20 @@
     .options {
       transform: none;
     }
-    .thinking,
-    .you.spent {
+    .you.spent,
+    .newer {
       animation: none;
     }
+    .at-work i::before {
+      opacity: 0.85;
+    }
+    .at-work i::after {
+      display: none;
+    }
+  }
+}
+@keyframes exposure-at-work {
+  to {
+    transform: rotate(1turn);
   }
 }

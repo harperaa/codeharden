@@ -34,7 +34,7 @@ export interface MessageFieldOptions {
   tell: (notice: Notice | null) => void;
 }
 
-/** By engine, because a world can change while words are on their way. */
+/** By room, because a world, or the room, can change while words are on their way. */
 interface Desk {
   field: MessageField | null;
   /** What didn't get through, for the field that is there by then. */
@@ -44,33 +44,43 @@ interface Desk {
   /** What was half written when a question had to take the whole page. */
   away: Kept[];
 }
-const desks = new WeakMap<DenEngine, Desk>();
-function deskOf(engine: DenEngine): Desk {
-  const desk = desks.get(engine) ?? { field: null, returned: [], kept: [], away: [] };
-  desks.set(engine, desk);
+const desks = new WeakMap<object, Desk>();
+const roomOf = (engine: DenEngine): object => engine.room ?? engine;
+function deskOf(room: object): Desk {
+  const desk = desks.get(room) ?? { field: null, returned: [], kept: [], away: [] };
+  desks.set(room, desk);
   return desk;
 }
 
-/** Whether another world was on screen before, for the same engine. */
-export const isAnotherWorld = (engine: DenEngine): boolean => desks.has(engine);
+/** Whether another world was on screen before, for the same room. */
+export const isAnotherWorld = (engine: DenEngine): boolean => desks.has(roomOf(engine));
+
+/** Words that never got to whoever they were for: in the field again, once their room is shown. */
+export function giveBack(room: object, text: string, trouble: string): void {
+  const desk = deskOf(room);
+  desk.returned.push({ text, to: null, trouble });
+  desk.field?.takeUp();
+}
 
 /**
  * What the message field of every world does: whom a draft is for, sending it, and giving it back
  * when that fails. How the field looks is the world's own.
  */
 export class MessageField {
-  private readonly target: DraftTarget;
-  private readonly desk: Desk;
+  private target: DraftTarget;
+  private room: object;
+  private desk: Desk;
   private notice: Notice | null = null;
   /** All that is in the field is about to be replaced. */
   private isReplaced = false;
   private wasOffline: boolean;
-  private readonly offBack: () => void;
+  private readonly offs: (() => void)[];
 
   constructor(private readonly given: MessageFieldOptions) {
     const { engine, field, keys = true } = given;
-    this.target = new DraftTarget(engine);
-    this.desk = deskOf(engine);
+    this.room = roomOf(engine);
+    this.target = new DraftTarget(this.room);
+    this.desk = deskOf(this.room);
     this.desk.field = this;
     for (const type of ["beforeinput", "compositionstart"])
       field.addEventListener(type, this.onBefore);
@@ -82,7 +92,7 @@ export class MessageField {
     window.addEventListener("scroll", this.onScroll, { capture: true, passive: true });
     this.look();
     this.wasOffline = engine.state.offline;
-    this.offBack = engine.subscribe(this.heedBack);
+    this.offs = [engine.subscribe(this.heedBack), engine.on("reset", () => this.follow())];
     // Once the draft of the world before has been put into this one.
     queueMicrotask(() => {
       this.desk.returned.push(...this.desk.away.splice(0));
@@ -94,8 +104,29 @@ export class MessageField {
     window.removeEventListener("keydown", this.holdKeys, true);
     window.removeEventListener("keydown", this.catchTyping);
     window.removeEventListener("scroll", this.onScroll, true);
-    this.offBack();
+    for (const off of this.offs) off();
     if (this.desk.field === this) this.desk.field = null;
+  }
+
+  /** Another conversation is shown: its own draft is in the field, and the other one waits there. */
+  private follow(): void {
+    const room = roomOf(this.given.engine);
+    if (room === this.room) return;
+    const { field, changed } = this.given;
+    const text = field.value.trim();
+    const { to, told, trouble } = this.target;
+    this.desk.field = null;
+    if (text) this.desk.away.push({ text, to, told, trouble });
+    this.room = room;
+    this.target = new DraftTarget(room);
+    this.desk = deskOf(room);
+    this.desk.field = this;
+    field.value = "";
+    this.notice = null;
+    this.look();
+    this.desk.returned.push(...this.desk.away.splice(0));
+    this.takeUp();
+    changed();
   }
 
   focus(): void {
@@ -121,7 +152,7 @@ export class MessageField {
     this.describe();
   }
 
-  /** Whom the draft is for; null is the orchestrator. */
+  /** Whom the draft is for; null is whoever one talks to. */
   get to(): DenNeed | null {
     return this.target.to;
   }
@@ -153,7 +184,8 @@ export class MessageField {
   say(notice: Notice | null): void {
     this.notice = notice;
     const [kept] = this.desk.kept;
-    const beside = kept && keptNotice(kept, () => this.putBack());
+    const { partner } = this.given.engine.state;
+    const beside = kept && keptNotice(kept, partner, () => this.putBack());
     this.given.tell(
       notice && beside ? { ...notice, stays: true, beside } : (notice ?? beside ?? null),
     );
@@ -192,6 +224,8 @@ export class MessageField {
 
   private async deliver(text: string, to: Addressee, question: DenNeed | null): Promise<void> {
     const { engine, field, leaves, changed } = this.given;
+    const { desk } = this;
+    const { partner } = engine.state;
     field.value = "";
     this.say(null);
     this.describe();
@@ -203,9 +237,9 @@ export class MessageField {
       this.describe();
     } catch (reason) {
       // An answer can fail because its question is settled, and then the reason says so.
-      const what = question ? "That wasn't sent." : "That didn't reach the orchestrator.";
-      this.desk.returned.push({ text, to: question, trouble: troubleText(what, reason) });
-      this.desk.field?.takeUp();
+      const what = question ? "That wasn't sent." : `That didn't reach ${partner}.`;
+      desk.returned.push({ text, to: question, trouble: troubleText(what, reason) });
+      desk.field?.takeUp();
     }
   }
 
@@ -213,7 +247,7 @@ export class MessageField {
    * Nothing typed is ever lost: what came back stands before whatever was typed since. If that is
    * for somebody else, it waits beside it: words for one must never go out with those for another.
    */
-  private takeUp(): void {
+  takeUp(): void {
     const { desk, target } = this;
     if (desk.field !== this) return;
     const { field, returned } = this.given;
@@ -261,10 +295,12 @@ export class MessageField {
     if (!told) return;
     // Without a question on screen nobody would think that it is for one.
     const isPlain = told.what === "aside" && !told.question && !this.given.question();
-    if (!isPlain) this.say(toldNotice(told, () => void this.sendToOrchestrator()));
+    const { partner } = this.given.engine.state;
+    if (!isPlain) this.say(toldNotice(told, partner, () => void this.sendToThem()));
   }
 
-  private async sendToOrchestrator(): Promise<void> {
+  /** To whoever one talks to, and not to the question. */
+  private async sendToThem(): Promise<void> {
     this.target.setAside();
     this.focus();
     await this.send();
@@ -339,7 +375,7 @@ export class MessageField {
     event.stopImmediatePropagation();
   };
 
-  /** Typing anywhere in this world is typing to the orchestrator. */
+  /** Typing anywhere in this world is typing a message. */
   private catchTyping = (event: KeyboardEvent): void => {
     const { field } = this.given;
     const { activeElement: at } = document;
@@ -366,11 +402,13 @@ export class MessageField {
     const { engine, field, hint } = this.given;
     if (hint === null) return;
     const { addressed, isAside } = this.target;
-    const message = "Message the orchestrator";
+    const { partner } = engine.state;
+    const message = `Message ${partner}`;
     const usual = isAside ? message : hasWritten(engine) ? "" : hint;
-    const shown = this.answering ? "Or in your own words" : usual;
-    const beside = addressed ? "Your answer, or a message to the orchestrator" : message;
-    const label = this.answering ? "Your answer" : beside;
+    const { answering } = this;
+    const shown = answering ? (answering.hint ?? "Or in your own words") : usual;
+    const beside = addressed ? `Your answer, or a message to ${partner}` : message;
+    const label = answering ? "Your answer" : beside;
     if (field.placeholder !== shown) field.placeholder = shown;
     if (field.getAttribute("aria-label") !== label) field.setAttribute("aria-label", label);
   }

@@ -2,7 +2,7 @@ import type { DenLink, DenMessage } from "../../model/engine";
 import { type Token, wordsOf } from "./grammar/tokens";
 
 /**
- * How much of what the orchestrator says fits the page at full scale. A short reply is the page.
+ * How much of what somebody says fits the page at full scale. A short reply is the page.
  * A long one, or one with paragraphs, lists or code, keeps its first sentence at full scale and
  * goes on below it at a reading size, with all its structure (`reader.tsx`). Nothing is cut off.
  */

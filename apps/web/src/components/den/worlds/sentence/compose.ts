@@ -1,4 +1,5 @@
 import { answersKey } from "../../model/answer-guard";
+import { wholeText } from "../../model/documents";
 import type { DenNeed, DenWork } from "../../model/engine";
 import type { Director } from "./director";
 import { livingSentence } from "./grammar/sentence";
@@ -6,7 +7,7 @@ import { asideStatement } from "./grammar/shared";
 import { shorten, tidy } from "./grammar/titles";
 import { finish, textOf } from "./grammar/tokens";
 import type { SentenceView } from "./grammar/view";
-import { isLoading, isPutOff, openNeeds } from "./needs";
+import { isAsked, isLoading, isReply, openNeeds } from "./needs";
 import { askPage, type Page, stopPage, talkPage } from "./pages";
 import { draftWords, fitsPage } from "./reply";
 
@@ -30,7 +31,7 @@ export class Composer {
     const { aside, recalled } = this.director;
     const { state } = this;
     const isDue = (need: DenNeed) =>
-      !isLoading(need) && !aside.has(need.id) && (recalled.has(need.id) || !isPutOff(state, need));
+      !isLoading(need) && !aside.has(need.id) && (recalled.has(need.id) || isAsked(state, need));
     return openNeeds(state).find(isDue) ?? null;
   }
   get waiting(): number {
@@ -101,11 +102,23 @@ export class Composer {
     const work = need.workId ? engine.work(need.workId) : undefined;
     const number = work?.number ? ` #${work.number}` : "";
     const about = work ? `${work.projectName}${number}, ${shorten(tidy(work.title))}` : null;
-    const asked = state.messages.findLast((message) => message.need?.id === need.id);
+    const at = state.messages.findLastIndex((message) => message.need?.id === need.id);
+    const asked = state.messages[at];
     const said = asked && !asked.streaming ? asked.text : null;
+    const before = state.messages[at - 1];
+    // The page of an approval says itself who asks.
+    const asks = need.asker && need.kind !== "approval" ? `${need.asker} asks` : null;
+    // Whom one talks to often explains first and then asks: the question alone would cover that.
+    const isTheirs = !work && !need.asker && before !== undefined && isReply(before);
     const page = isStop
       ? stopPage(need, state.today.inFlight)
-      : askPage(need, { who: work?.projectName ?? null, about, said, more: after.length });
+      : askPage(need, {
+          who: work?.projectName ?? need.asker ?? state.partner,
+          about: about ?? asks,
+          said,
+          before: isTheirs ? wholeText(before) : null,
+          more: after.length,
+        });
     const stopped = state.stopped ? this.besides(0) : { stopAt: "main" as const };
     return { ...stopped, ...page, kind: "ask", caret: { at: "end" }, max: 190, tail: 0.3 };
   }
@@ -126,7 +139,7 @@ export class Composer {
       main.push({ text: "…", key: THINKING, glued: true, live: [THINKING] });
     }
     const isWhole = den !== null && !den.streaming && !page.body && main.length > 0;
-    // The orchestrator's sentence ends with the one full stop there is.
+    // A reply ends with the one full stop there is.
     if (isWhole && last)
       main[main.length - 1] = { ...last, text: last.text.replace(/([^.])\.$/, "$1") };
     const besides = this.besides(this.waiting);

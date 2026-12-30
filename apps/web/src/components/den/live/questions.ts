@@ -1,20 +1,26 @@
 import type { DenMessage } from "../model/engine";
-import { ASKED_AGAIN, isAnswer, questionToRepeat } from "../model/typed";
+import { ASKED_AGAIN, isAnswer, questionToRepeat, SETTLED } from "../model/typed";
 import { AskQueue } from "./ask-queue";
 import type { Conversation } from "./conversation";
-import { LATER, type LiveNeed, type NeedCall, optionSaid } from "./needs";
+import { LATER, type LiveNeed, optionSaid, type SettlingCall } from "./needs";
 import type { Picture } from "./picture";
 import type { LiveActions } from "./ports";
+import { Reading } from "./reading";
+
+/** A reply that takes longer than this no longer keeps the next question waiting. */
+const REPLY_MS = 2 * 60_000;
 
 /** What the questions need of the engine around them. */
 export interface QuestionsHost {
   picture: Picture;
   actions: Pick<LiveActions, "call" | "open" | "refresh">;
   now(): number;
-  /** Whether the orchestrator is in a turn. */
+  /** Whether whoever one talks to is in a turn that is for the person. */
   isInTurn(): boolean;
   /** Something changed: tell whoever renders. */
   settle(): void;
+  /** The reply on screen has been read: what waited behind it can come. */
+  read(): void;
   /** An answer didn't get through: puts back what it changed, and gives the reason to throw. */
   undone(message: DenMessage, error: unknown): Error;
 }
@@ -25,30 +31,71 @@ export interface QuestionsHost {
  */
 export class Questions {
   readonly queue = new AskQueue();
+  /** The reply on screen, which no question covers before it can have been read. */
+  readonly reading: Reading;
 
   constructor(
     private readonly talk: Conversation,
     private readonly on: QuestionsHost,
-  ) {}
+  ) {
+    this.reading = new Reading(() => on.read());
+  }
+
+  destroy(): void {
+    this.reading.destroy();
+  }
 
   /** Asks the oldest thing that waits, one at a time, and closes what was settled elsewhere. */
   askNext(): void {
     for (const message of this.talk.messages) {
       const { need } = message;
       if (!need || need.kind === "stop" || message.answered !== null) continue;
-      const now = this.queue.current(need);
-      if (now) message.need = now;
+      const current = this.queue.current(need);
+      if (current) message.need = current;
       else this.talk.answered(message, "Settled");
     }
-    this.repeatQuestion();
-    if (this.talk.asking("need") || this.talk.asking("stop")) return;
-    const next = this.queue.next(this.on.now());
-    if (next) this.talk.say(next.said, next);
+    const now = this.on.now();
+    const isRead = !this.reading.isOn(this.talk.messages, now);
+    if (this.talk.asking("stop")) return;
+    const next = this.queue.next(now);
+    const open = this.talk.asking("need");
+    const isDue = next && (next.asker === null || next.id === this.queue.wanted);
+    if (next && isDue && next.id !== open?.need?.id) {
+      // They can't go on before that is answered, whatever else waits; or it was asked for.
+      if (open) this.talk.answered(open, ASKED_AGAIN);
+      this.talk.say(next.said, next);
+      return;
+    }
+    if (!isRead) return;
+    const isAnswering = this.on.isInTurn() || this.talk.underway;
+    if (!isAnswering) this.repeatQuestion();
+    if (!next || this.talk.asking("need")) return;
+    // Whoever has just said something sees the answer to that first.
+    const said = this.talk.messages.findLast((m) => m.from === "you");
+    if (isAnswering && said && now - said.at < REPLY_MS) return;
+    this.talk.say(next.said, next);
+  }
+
+  /** Whether what one was told last is still being read. */
+  get isReading(): boolean {
+    return this.reading.isOn(this.talk.messages, this.on.now());
+  }
+
+  /** The person wants to see this question now, whatever else is on screen. */
+  recall(needId: string): void {
+    if (!this.queue.find(needId) || this.talk.asking("need")?.need?.id === needId) return;
+    this.queue.want(needId);
+    this.askNext();
+    this.on.settle();
+  }
+
+  /** What whoever one talks to waits for, so that nothing else said to them would be heard. */
+  get theirs(): LiveNeed | undefined {
+    return this.queue.waiting.find((n) => n.asker === null && !n.loading);
   }
 
   /** After a reply to something else, the open question is the last thing on screen again. */
   private repeatQuestion(): void {
-    if (this.on.isInTurn() || this.talk.underway || this.talk.asking("stop")) return;
     const open = questionToRepeat(this.talk.messages);
     if (!open?.need) return;
     this.talk.answered(open, ASKED_AGAIN);
@@ -71,18 +118,20 @@ export class Questions {
     const option = need?.options.find((o) => o.id === optionId);
     if (!need || !option) return;
     const call = need.calls[option.id];
-    if (call?.do === "open") {
-      this.on.actions.open(call.page);
-      this.putOff(need, "Opened");
-    } else if (call) await this.answer(need, call, option.label);
+    // It stays the question on screen: looking at something answers nothing.
+    if (call?.do === "open") this.on.actions.open(call.page, need);
+    else if (call) await this.answer(need, call, option.label);
+  }
+
+  /** It was decided in the window that an option opened (`window/`). */
+  async decide(needId: string, call: SettlingCall, said: string): Promise<void> {
+    const need = this.queue.find(needId);
+    if (!need) throw new Error(SETTLED);
+    await this.answer(need, call, said);
   }
 
   /** Settles a need with `call`, shown at once. Throws if it doesn't get through. */
-  private async answer(
-    need: LiveNeed,
-    call: Exclude<NeedCall, { do: "open" }>,
-    said: string,
-  ): Promise<void> {
+  private async answer(need: LiveNeed, call: SettlingCall, said: string): Promise<void> {
     if (this.queue.isSettling(need.id)) return;
     this.queue.settle(need.id);
     const open = this.talk.asking("need");

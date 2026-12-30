@@ -52,7 +52,7 @@ export class Guide {
     private readonly signal: AbortSignal,
     private readonly onPoint: (at: Pointed | null) => void,
   ) {
-    const { on, subscribe, now, work, loadEarlier, askStop, stop, resume } = demo;
+    const { on, subscribe, now, work, recall, loadEarlier, askStop, stop, resume } = demo;
     // Once something else is being talked about, what was lit goes out. It lights up again when its
     // line is said again.
     demo.on("message", ({ message }) => {
@@ -62,7 +62,7 @@ export class Guide {
       get state() {
         return demo.state;
       },
-      ...{ on, subscribe, now, work, loadEarlier, askStop, stop, resume },
+      ...{ on, subscribe, now, work, recall, loadEarlier, askStop, stop, resume },
       send: (text, to) => this.send(text, to),
       choose: (needId, optionId) => this.choose(needId, optionId),
     };

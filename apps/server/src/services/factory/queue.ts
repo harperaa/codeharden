@@ -132,7 +132,7 @@ export function note(ctx: FactoryContext, item: FactoryItem, text: string): void
 }
 
 /** The note of a ready PR while GitHub works out whether it still merges cleanly. */
-const SETTLING_NOTE = "Every check passed; waiting for GitHub to work out the merge";
+const SETTLING_NOTE = "Every check passed; waiting for the merge to be worked out";
 
 /** Notes the queue writes on a PR it brings up to date (they stand until the new head comes). */
 export const UPDATE_NOTE = /^(Re-testing against|Updating it with) /;
@@ -434,7 +434,7 @@ function failed(
     ctx,
     loop,
     leaveQueue(ctx, current),
-    `${doing} ${n} times in a row; GitHub said: ${why}`,
+    `${doing} ${n} times in a row; the answer was: ${why}`,
     `Look at pull request #${head.pr?.number ?? "?"} on GitHub (branch protection, required checks or reviews, merge settings), then merge it yourself or retry the item. The pull requests queued behind it merge meanwhile.`,
   );
 }

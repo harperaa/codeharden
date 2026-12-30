@@ -17,9 +17,9 @@ export const FACTORY_SETUP_STEPS = [
   "git_identity",
   /** Make the first commit, or commit the vision to a repository that has commits already. */
   "commit",
-  /** Sign in to GitHub (`gh auth login`, by the person in a terminal). */
+  /** Sign in to GitHub, only for a project whose repository is there already. */
   "github_login",
-  /** Create the GitHub repository and push. */
+  /** Push to the project's GitHub repository, only when it has one that is still empty. */
   "repository",
   /** Switch the software or dark factory on. */
   "mode",
@@ -58,6 +58,13 @@ export const FactorySetupState = z.object({
     /** Whether the file as it is now is in the project's last commit. */
     committed: z.boolean(),
   }),
+  /**
+   * Where the factory's work is kept: GitHub's issues and pull requests, or CodeDen itself for a
+   * project without a GitHub repository. GitHub is recommended, never required.
+   */
+  tracker: z.enum(["github", "local"]),
+  /** The commands that check a change (`.codeden/project.json` `checks`). */
+  checks: z.array(z.string()),
   mode: AutonomyMode,
   dailyBudget: FactoryLimits.shape.dailyBudget,
   autoMerge: z.boolean(),
