@@ -86,7 +86,9 @@ describe("a factory without CI", () => {
     };
     expect(await answered([HARDEN_ADD_CI])).toMatchObject({
       status: "add_ci",
-      next: expect.stringContaining("first issue"),
+      next: expect.stringMatching(
+        /first issue.*may need them to merge it, even with auto-merge on/,
+      ),
     });
     expect(await answered(["Not now"])).toEqual({ status: "declined", answer: "Not now" });
     expect(await answered([HARDEN_CI_OFF, "but not yet"])).toMatchObject({ status: "declined" });

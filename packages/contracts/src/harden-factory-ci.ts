@@ -7,4 +7,4 @@ export const HARDEN_REQUIRE_CI_LABEL = "Require CI";
 
 /** The setting's help. */
 export const HARDEN_REQUIRE_CI_HELP =
-  "A pull request without CI stops and waits for you. Off: CI is skipped when a project has none. Failed checks always block merging.";
+  "A pull request without CI stops and waits for you. Off: a pull request can merge before any check has reported, even if the project has CI. Turn it on once you add CI. Failed checks always block merging.";

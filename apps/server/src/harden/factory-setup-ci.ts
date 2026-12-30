@@ -27,7 +27,7 @@ export const HARDEN_MISSING_CI_NOTICE = `This project has no CI workflow and "${
 
 /** What the agent does after "add CI". */
 export const HARDEN_ADD_CI_NEXT =
-  "Nothing was changed yet. Have this filed as the factory's first issue (a PM: create_issue with requested: true; the orchestrator: pass it to the project's PM): a GitHub Actions workflow in .github/workflows/ that runs the project's checks on pull requests and on pushes to the default branch, and passes while there is little to check yet. The factory builds it, and its pull request runs the new workflow itself. File other changes once it has merged: until then they stop for want of CI.";
+  "Nothing was changed yet. Have this filed as the factory's first issue (a PM: create_issue with requested: true; the orchestrator: pass it to the project's PM): a GitHub Actions workflow in .github/workflows/ that runs the project's checks on pull requests and on pushes to the default branch, and passes while there is little to check yet. The factory builds it, and its pull request runs the new workflow itself. Tell the user that this pull request may need them to merge it, even with auto-merge on: the starter vision protects .github/workflows/**. File other changes once it has merged: until then they stop for want of CI.";
 
 /** A pull request as the factory opens them, before any exists: does CI apply to it? */
 const NEXT_PR: FactoryPr = {
@@ -68,12 +68,13 @@ export function missingCiQuestion(project: Pick<Project, "id" | "name" | "path">
       options: [
         {
           label: HARDEN_ADD_CI,
-          description: "It becomes the factory's first issue, and comes back as a pull request",
+          description:
+            "It becomes the factory's first issue, and comes back as a pull request. That one may wait for you to merge it, even with auto-merge on, because the starter vision protects workflow files",
         },
         {
           label: HARDEN_CI_OFF,
           description:
-            "Pull requests go on without CI, and merge without it while auto-merge is on. You can turn it on again in the factory settings",
+            "Pull requests can merge before any check has reported, even if you add CI later. Turn it on again in the factory settings once you have CI",
         },
         { label: "Not now", description: "Nothing changes: pull requests stop until you decide" },
       ],

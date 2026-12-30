@@ -42,8 +42,8 @@ export const HARDEN_SETUP_CI_STEP =
 /**
  * What the factory does with a pull request no CI applies to, or null for upstream's own
  * decision. With "Require CI" on it never merges without checks: it waits for the grace period,
- * then the item is stuck and goes to the person. With it off, upstream skips the CI check, as the
- * factory always did.
+ * then the item is stuck and goes to the person. With it off, upstream skips the CI check whenever
+ * no check has reported yet, in a project with CI too, as the factory always did.
  */
 export function hardenNoCiDecision(
   expected: string | undefined,
