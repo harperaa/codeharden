@@ -12,19 +12,20 @@ import {
   type ProjectCheck,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
+import { hardenConfigAt } from "../../harden/local-work";
 import { errorMessage } from "../errors";
 import type { Exec } from "../exec";
 import { git, runGit } from "../factory/setup-git";
 import { EMPTY_CHECKS } from "../github/rows";
-import { readProjectConfig } from "../projects/project-config";
 import type { RunnerPort } from "../runner-port";
 import type { LocalWorkStore } from "./store";
 
 /**
  * The CI of a project without GitHub (§9, Local projects): the `checks` of its
- * `.codeden/project.json`, run on this computer in a checkout of their own, so neither the person's
- * folder nor an agent's worktree is in the way. One checkout per project is kept between runs, with
- * what its `setup` installed, and its runs go one after the other.
+ * `.codeden/project.json` on the default branch, at the commit a change would merge into, run on
+ * this computer in a checkout of their own, so neither the person's folder nor an agent's worktree
+ * is in the way. One checkout per project is kept between runs, with what its `setup` installed,
+ * and its runs go one after the other.
  *
  * What ran is remembered by the exact files it ran on (git's tree id), so the same files are never
  * checked twice: a change checked on top of the default branch is still checked once it merged.
@@ -46,6 +47,8 @@ export interface LocalChecksDeps {
 export interface CheckRequest {
   asker: string;
   tree: string;
+  /** The commands to run (`commandsAt`). */
+  commands: Command[];
   /** Makes a commit of the tree, only when it is really checked. */
   commit: () => Promise<string>;
 }
@@ -61,19 +64,18 @@ interface Running {
 const ANSWER_MS = 30_000;
 const SETUP_MS = 15 * 60_000;
 
-interface Command extends ProjectCheck {
+export interface Command extends ProjectCheck {
   isSetup: boolean;
 }
 
-/** The commands of a run: what sets the checkout up, then the checks themselves. */
-function commandsOf(project: Project): Command[] {
-  const config = readProjectConfig(project.path);
-  const checks = checksOf(config).map((c) => ({ ...c, isSetup: false }));
-  if (checks.length === 0) return [];
-  const timeoutSec = SETUP_MS / 1000;
-  const setup = (config?.setup ?? []).map((command) => ({ command, timeoutSec, isSetup: true }));
-  return [...setup, ...checks];
-}
+const namesOf = (commands: readonly Command[]) => commands.map((c) => c.command);
+
+const isList = (ran: readonly string[], commands: readonly Command[]) =>
+  ran.join("\0") === namesOf(commands).join("\0");
+
+/** Whether what runs now is these commands on these files. */
+const isFor = (now: Running, tree: string, commands: readonly Command[]) =>
+  now.request.tree === tree && isList(now.commands, commands);
 
 export class LocalChecks {
   private readonly running = new Map<string, Running>();
@@ -83,38 +85,44 @@ export class LocalChecks {
 
   constructor(private readonly deps: LocalChecksDeps) {}
 
-  /** The commands that check a project's changes; none: changes merge on their review alone. */
-  commands(project: Project): string[] {
-    return checksOf(readProjectConfig(project.path)).map((c) => c.command);
+  /**
+   * The commands that check what merges into `commit`, as that commit has them: what sets the
+   * checkout up, then the checks themselves. None: changes merge on their review alone.
+   */
+  async commandsAt(project: Project, commit: string): Promise<Command[]> {
+    return (await this.listAt(project, commit)).commands;
+  }
+
+  /** `commandsAt`, with why the list can't be used; null when it can, or there is none. */
+  async listAt(project: Project, commit: string) {
+    const { config, problem } = await hardenConfigAt(this.deps.exec, project.path, commit);
+    const checks = checksOf(config).map((c) => ({ ...c, isSetup: false }));
+    if (checks.length === 0) return { commands: [], problem };
+    const timeoutSec = SETUP_MS / 1000;
+    const setup = (config?.setup ?? []).map((command) => ({ command, timeoutSec, isSetup: true }));
+    return { commands: [...setup, ...checks], problem };
   }
 
   /** Checks nobody ran yet: they wait, or there are none. */
-  expected(project: Project): GithubChecksSummary {
-    const commands = commandsOf(project).map((c) => c.command);
-    return commands.length > 0 ? summary(commands, [], null) : EMPTY_CHECKS;
+  expected(commands: Command[]): GithubChecksSummary {
+    return commands.length > 0 ? summary(namesOf(commands), [], null) : EMPTY_CHECKS;
   }
 
   /** What is known about a tree, without starting anything. */
-  state(project: Project, tree: string): GithubChecksSummary {
-    const commands = commandsOf(project).map((c) => c.command);
+  state(project: Project, tree: string, commands: Command[]): GithubChecksSummary {
     if (commands.length === 0) return EMPTY_CHECKS;
     const run = this.finished(project.id, tree, commands);
-    if (run) return summary(run.commands, run.results, null);
+    if (run) return summaryOf(run);
     const now = this.running.get(project.id);
-    const current = now?.request.tree === tree ? now : null;
-    return summary(commands, current?.results ?? [], current ? current.results.length : null);
+    const current = now && isFor(now, tree, commands) ? now : null;
+    const at = current ? current.results.length : null;
+    return summary(namesOf(commands), current?.results ?? [], at);
   }
 
-  /** The finished run of a tree with the project's commands as they are now. */
-  private finished(projectId: string, tree: string, commands: string[]): LocalCheckRun | undefined {
+  /** The finished run of a tree with these commands. */
+  finished(projectId: string, tree: string, commands: Command[]): LocalCheckRun | undefined {
     const run = this.deps.store.checkRun(projectId, tree);
-    return run && run.commands.join("\0") === commands.join("\0") ? run : undefined;
-  }
-
-  /** The results of a tree's run, for its output; null when it wasn't checked. */
-  results(project: Project, tree: string): LocalCheckResult[] | null {
-    const commands = commandsOf(project).map((c) => c.command);
-    return this.finished(project.id, tree, commands)?.results ?? null;
+    return run && isList(run.commands, commands) ? run : undefined;
   }
 
   /** Why a tree couldn't be checked the last time; null when nothing went wrong. */
@@ -125,11 +133,11 @@ export class LocalChecks {
 
   /** Check a tree unless it was checked, is being checked or waits for it already. */
   request(project: Project, request: CheckRequest): void {
-    const commands = commandsOf(project).map((c) => c.command);
+    const { commands } = request;
     if (commands.length === 0 || this.finished(project.id, request.tree, commands)) return;
     const { id } = project;
     const now = this.running.get(id);
-    if (now?.request.tree === request.tree && !now.isCancelled) return;
+    if (now && isFor(now, request.tree, commands) && !now.isCancelled) return;
     // What the asker wanted checked before is no longer what it would merge.
     if (now?.request.asker === request.asker) this.cancel(id, now);
     const others = (this.waiting.get(id) ?? []).filter((r) => r.asker !== request.asker);
@@ -174,10 +182,10 @@ export class LocalChecks {
     const [request, ...rest] = this.waiting.get(id) ?? [];
     if (!request) return;
     this.waiting.set(id, rest);
-    const checks = commandsOf(project);
+    const checks = request.commands;
     const now: Running = {
       request,
-      commands: checks.map((c) => c.command),
+      commands: namesOf(checks),
       results: [],
       isCancelled: false,
     };
@@ -273,6 +281,9 @@ export class LocalChecks {
 
 /** The runner runs one check at a time for each id. */
 const sessionOf = (projectId: string) => `checks-${projectId}`;
+
+/** A finished run as the checks of a pull request. */
+export const summaryOf = (run: LocalCheckRun) => summary(run.commands, run.results, null);
 
 /** A run as the checks of a pull request; `at` is the command under way, null when none is. */
 function summary(

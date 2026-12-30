@@ -1,5 +1,4 @@
 import {
-  checksOf,
   type FactoryItem,
   type FactoryItemCost,
   type FactoryLoop,
@@ -14,7 +13,7 @@ import {
   pipelineStep,
   type ScoutStatus,
 } from "@codeden/contracts";
-import { readProjectConfig } from "../projects/project-config";
+import { hardenShownChecks } from "../../harden/local-work";
 import { diagnoseStall, nextDiscovery } from "./backlog";
 import { budgetSpend, type FactoryContext, visionOf } from "./context";
 import { drainStatus } from "./drain";
@@ -157,7 +156,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
   return {
     projectId,
     tracker: project.kind,
-    localChecks: checksOf(readProjectConfig(project.path)).map((c) => c.command),
+    localChecks: await hardenShownChecks(ctx.exec, project),
     moving: (await ctx.move?.status(project).catch(() => null)) ?? null,
     mode: project.autonomyMode,
     stallReason: diagnoseStall(ctx, project, loop)?.reason,

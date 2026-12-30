@@ -5,6 +5,7 @@ import { ExternalLink, Eye, GitMerge, GitPullRequest, Play, RotateCcw, Undo2 } f
 import { toast } from "sonner";
 import { SPOT_CHECKS_ANCHOR } from "@/components/factory/spot-checks";
 import { ChecksBadge, ReviewDecisionBadge } from "@/components/github/github-bits";
+import { LOCAL_WORK_HERE, useAnotherDevice } from "@/components/harden/another-device";
 import { Button } from "@/components/ui/button";
 import { useClient } from "@/lib/api";
 import { platform } from "@/lib/platform";
@@ -73,6 +74,7 @@ export function InboxActions({ item }: { item: InboxItem }) {
   const navigate = useNavigate();
   const openTab = useLayoutStore((s) => s.openRightTab);
   const fail = (e: Error) => toast.error("Couldn't update the item", { description: e.message });
+  const isElsewhere = useAnotherDevice() && !!item.pr && isLocalWorkUrl(item.pr.url);
   const dismiss = useMutation({
     mutationFn: () => client.resolveInbox(item.id, { status: "dismissed" }),
     onError: fail,
@@ -149,9 +151,13 @@ export function InboxActions({ item }: { item: InboxItem }) {
       };
       return (
         <>
-          <Button size="sm" onClick={() => merge.mutate()} disabled={busy || !prIdOf(item)}>
-            <GitMerge /> {merge.isPending ? "Merging…" : "Merge"}
-          </Button>
+          {isElsewhere ? (
+            <span className="text-2xs text-muted-foreground">{LOCAL_WORK_HERE}</span>
+          ) : (
+            <Button size="sm" onClick={() => merge.mutate()} disabled={busy || !prIdOf(item)}>
+              <GitMerge /> {merge.isPending ? "Merging…" : "Merge"}
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={openPr}>
             <GitPullRequest /> Open PR
           </Button>

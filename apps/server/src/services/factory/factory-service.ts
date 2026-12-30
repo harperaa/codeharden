@@ -213,13 +213,16 @@ export class FactoryService {
           const left = this.data.loop(projectId)?.stillRunning ?? [];
           return !left.some((id) => deps.repo.find(id)?.session.workKey === workKey);
         },
-        // CodeHarden (#230): fetched into the repository the reviewer's worktree uses.
+        // CodeHarden (#230): fetched into the repository the reviewer's worktree uses. A project
+        // without GitHub merges into its own branch here: the prompt names that one.
         reviewBase: (projectId, { cwd, ...req }) =>
-          resolveReviewBase(
-            deps.exec,
-            { ...req, cwd: cwd ?? deps.projects.get(projectId).path },
-            (message) => deps.log?.(`factory: ${message}`),
-          ),
+          deps.projects.get(projectId).kind === "local"
+            ? Promise.resolve(null)
+            : resolveReviewBase(
+                deps.exec,
+                { ...req, cwd: cwd ?? deps.projects.get(projectId).path },
+                (message) => deps.log?.(`factory: ${message}`),
+              ),
         log: deps.log,
       }),
       projects: deps.projects,
