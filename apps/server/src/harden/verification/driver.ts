@@ -5,6 +5,7 @@ import type { ActiveRun } from "./active-run";
 import { AuditStep } from "./audit-reuse";
 import { computeCi } from "./ci";
 import { ciNotApplicable } from "./ci-applicable";
+import { ciConflict } from "./ci-conflict";
 import { flakyNote } from "./ci-rerun";
 import { ciWithRerun } from "./ci-rerun-step";
 import { LocalTests } from "./local-tests";
@@ -163,6 +164,8 @@ export class RunDriver {
     if (a.ended) return;
     // One re-run of CI's failed jobs per head (phase 4b): pending while it runs, flaky if it passes.
     const { ci, flaky } = await ciWithRerun(this.ports, a, computed, head, nowMs);
+    // GitHub starts no CI on a pull request that conflicts: its author resolves that.
+    const conflict = await ciConflict(this.ports, a, ci, nowMs);
     const evidence = await gh.evidence(run.projectId, run.prNumber);
     // Superseded or let go while GitHub answered: nothing more of this run is recorded or sent.
     if (a.ended) return;
@@ -219,6 +222,7 @@ export class RunDriver {
         const scan = `Code scanning: ${named.join("; ")}`;
         return { ...c, state: "fail", detail: c.detail ? `${scan}; ${c.detail}` : scan };
       }
+      if (c.name === "ci" && conflict) return { ...c, ...conflict };
       if (c.name === "ci" && c.state === "pending" && ci.pendingWhy) {
         return ci.person
           ? { ...c, state: "fail", escalate: true, detail: ci.person.detail }

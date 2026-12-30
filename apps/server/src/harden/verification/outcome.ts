@@ -6,6 +6,7 @@ import type {
   VerificationProjectSettings,
 } from "@codeden/contracts";
 import { type ChecksOutcome, notAuthorFixable } from "../../services/factory/checks";
+import { isConflictCheck } from "./ci-conflict";
 
 /**
  * What a run's checks add up to, and why each failed (`docs/codeharden-verification-design.md`
@@ -78,6 +79,7 @@ export function causeOf(
     case "local_tests":
       return "test_failure";
     case "ci":
+      if (isConflictCheck(check)) return "conflict";
       if (notAuthorFixable(check as MergeCheck)) return "ci_not_started";
       return ciCause(ctx.failedCi, ctx.ciCauseNames);
     case "tests":
