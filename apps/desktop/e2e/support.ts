@@ -14,11 +14,14 @@ import WebSocket from "ws";
 
 const root = resolve(import.meta.dirname, "..");
 
-/** The unpacked app electron-builder made for this OS (`pnpm desktop:build`). */
+/**
+ * The unpacked app electron-builder made for this OS (`pnpm desktop:build`). On a Mac, only the
+ * one for its own architecture (`mac` is the Intel app): never the Intel app through Rosetta.
+ */
 export function unpackedApp(): string {
   const candidates = {
     win32: [join(root, "release", "win-unpacked", `${HARDEN_PRODUCT_NAME}.exe`)],
-    darwin: ["mac-arm64", "mac", "mac-universal"].map((d) =>
+    darwin: [process.arch === "arm64" ? "mac-arm64" : "mac", "mac-universal"].map((d) =>
       join(
         root,
         "release",

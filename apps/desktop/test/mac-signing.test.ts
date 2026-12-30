@@ -83,12 +83,13 @@ describe("native modules in the packed app (afterPack)", () => {
     const { config, out, modules, stage, context } = await packedApp();
     try {
       expect(config.default.afterPack).toBe(config.prepareNativeModules);
-      const helpers = ["prebuilds/darwin-arm64", "prebuilds/darwin-x64"].map((d) => {
+      const helpers = ["build/Release", "prebuilds/darwin-x64"].map((d) => {
         mkdirSync(join(modules, "node-pty", d), { recursive: true });
         const helper = join(modules, "node-pty", d, "spawn-helper");
         writeFileSync(helper, "", { mode: 0o644 });
         return helper;
       });
+      writeFileSync(join(modules, "node-pty", "prebuilds", "darwin-x64", "pty.node"), "");
       mkdirSync(join(modules, "@napi-rs", "keyring-darwin-x64"), { recursive: true });
       mkdirSync(stage, { recursive: true });
       await config.prepareNativeModules(context);
