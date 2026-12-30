@@ -1,10 +1,12 @@
 import {
+  type ActedForOwner,
   type Project,
   ReviewVerdict,
   truncateReviewSummary,
   type VerificationFinding,
   type VerificationLocalTestsInput,
   type VerificationModeView,
+  type VerificationOverride,
   type VerificationReviewByClass,
   type VerificationReviewSubmission,
   type VerificationStartNewResult,
@@ -19,6 +21,7 @@ import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "
 import { fixForwardCandidates } from "./fix-forward";
 import { runIntake } from "./intake";
 import { startNewRecord } from "./lesson-import";
+import { type ManagerMerge, ManagerMerges } from "./merge-gate";
 import { MergeKeeper } from "./merge-keeper";
 import { OutsideReview } from "./outside-review";
 import { seenTools } from "./outside-tools";
@@ -67,6 +70,8 @@ export class VerificationService {
   private readonly outside: OutsideReview;
   /** Verified pull requests kept mergeable after each merge (phase 4b). */
   readonly keeper: MergeKeeper;
+  /** Managers' merges for the owner that verification couldn't pass (`merge-gate.ts`). */
+  readonly managerMerges = new ManagerMerges(this);
   /** Reviews no provider could take, started again once one can. */
   private readonly restarts: RestartReviews;
   /** Verified heads' files, for the merge order (phase 4b). */
@@ -110,7 +115,7 @@ export class VerificationService {
         if (state === "error") this.considered.delete(`${a.run.projectId}:${a.run.prNumber}`);
       },
       (id) => this.modeActive(id),
-      (projectId, number) => mergedAfterEnd(ports, this.db, this.recorder, projectId, number),
+      (projectId, number) => this.mergedAfterEnd(projectId, number),
     );
     this.outside = new OutsideReview(ports, this.db);
     this.driver = new RunDriver(
@@ -150,6 +155,21 @@ export class VerificationService {
       };
     });
     this.verifiedFiles = new VerifiedFiles(ports, () => this.db);
+  }
+
+  private mergedAfterEnd(projectId: string, number: number): Promise<void> {
+    const managed = this.managerMerges.of.bind(this.managerMerges);
+    return mergedAfterEnd(this.ports, this.db, this.recorder, projectId, number, managed);
+  }
+
+  /** A manager's merge past a verification that couldn't finish (`merge-gate.ts`). */
+  recordOverride(
+    pr: { projectId: string; number: number; head: string },
+    checks: VerificationOverride["checks"],
+    by: ManagerMerge,
+  ): VerificationOverride {
+    const on = { projectId: pr.projectId, prNumber: pr.number, headSha: pr.head };
+    return this.recorder.override(on, "merged_unverified", checks, by.reason, by.through);
   }
 
   private project(projectId: string): Project | null {
@@ -207,11 +227,12 @@ export class VerificationService {
   }
 
   /**
-   * A person's switch (the settings route, this computer only); no MCP tool reaches it. Turning
-   * it on needs a software or dark factory; turning it off is always allowed, so a setting stored
-   * on before the project left factory mode can still be cleared.
+   * A person's switch (the settings route, this computer only), or a manager's on the owner's
+   * words (`through`; `owner-grants/`); no other session reaches it. Turning it on needs a
+   * software or dark factory; turning it off is always allowed, so a setting stored on before the
+   * project left factory mode can still be cleared.
    */
-  setMode(projectId: string, mode: boolean): VerificationModeView {
+  setMode(projectId: string, mode: boolean, through?: ActedForOwner): VerificationModeView {
     if (mode && !this.isFactory(projectId))
       throw conflict(NOT_A_FACTORY, "verification_not_factory");
     const current = this.settings.project(projectId);
@@ -222,7 +243,7 @@ export class VerificationService {
           projectId,
           at: this.ports.now().toISOString(),
           kind: "mode.changed",
-          payload: { mode, by: "person" },
+          payload: { mode, by: "person", ...(through ? { through } : {}) },
         });
       } catch (error) {
         this.ports.log(`verification: record the mode change: ${errorMessage(error)}`);
@@ -433,7 +454,7 @@ export class VerificationService {
       // A run that had already ended (a person needed, a failure) isn't active: its merge is
       // recorded from the record instead.
       if (running.length === 0) {
-        void mergedAfterEnd(this.ports, this.db, this.recorder, pr.projectId, pr.number);
+        void this.mergedAfterEnd(pr.projectId, pr.number);
       }
     }
   }

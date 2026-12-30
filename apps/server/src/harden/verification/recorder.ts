@@ -370,6 +370,7 @@ export class Recorder {
     kind: VerificationOverride["kind"],
     checks: VerificationOverride["checks"],
     reason: string,
+    through?: VerificationOverride["through"],
   ): VerificationOverride {
     const payload: VerificationOverride = {
       id: randomUUID(),
@@ -380,6 +381,7 @@ export class Recorder {
       kind,
       checks,
       reason: short(reason),
+      ...(through ? { through } : {}),
       at: this.at(),
     };
     this.db.append({

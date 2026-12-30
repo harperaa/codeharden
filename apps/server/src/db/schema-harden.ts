@@ -1,4 +1,4 @@
-import type { OwnerGrant } from "@codeden/contracts";
+import type { OwnerGrant, OwnerRelease } from "@codeden/contracts";
 import { index, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
@@ -15,4 +15,16 @@ export const ownerGrants = sqliteTable(
     endedAt: text("ended_at"),
   },
   (t) => [index("harden_owner_grants_live").on(t.endedAt, t.expiresAt)],
+);
+
+/** Releases a manager started because the owner asked (`owner.release.started`). */
+export const ownerReleases = sqliteTable(
+  "harden_owner_releases",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    at: text("at").notNull(),
+    release: text("release", { mode: "json" }).$type<OwnerRelease>().notNull(),
+  },
+  (t) => [index("harden_owner_releases_project").on(t.projectId, t.at)],
 );

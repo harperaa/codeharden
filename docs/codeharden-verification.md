@@ -385,7 +385,7 @@ The cheapest checks come first, everything inside a stage runs in parallel, and 
 
 **Today** (phases 2a, #133, and 2b, #144; [Verification mode](codeharden-verification-mode.md) has the details)
 
-- A **Verification mode** switch on the project manager's strip, off by default and usable in the software factory and dark factory modes. Only a person changes it, on the computer running the app; no agent tool does.
+- A **Verification mode** switch on the project manager's strip, off by default and usable in the software factory and dark factory modes. A person changes it, on the computer running the app, or a manager on their words ([Owner grants](codeharden-owner-grants.md)).
 - When on, every pull request a session of the project opened (a person's, the project manager's, the orchestrator's or an automation's), into the default branch, ready for review and owned by that session, goes through the factory's checks, an independent review in a session of its own and fix rounds (up to the factory's `maxFixAttempts`, the fixer chosen by code), reported as the commit status `CodeHarden verification`. It never merges anything. Upstream syncs and factory items keep their own process.
 - On or off, the project manager verifies a named pull request once with `verify_pull_request` and reads where it stands with `get_verification`; a pull request from outside the project's sessions is reviewed read-only, in a sandbox only.
 - Every run is recorded from the first one: checks with their causes, fix rounds and what turned green, the reviewer's findings, lessons (listed; they reach briefs through [the learning loop](codeharden-verification-learning.md)), merges before verification passed and reverts of verified work.

@@ -102,6 +102,66 @@ export function ownerGrantLive(
   return grant.endedAt === null && Date.parse(grant.expiresAt) > now;
 }
 
+/**
+ * Under what a manager acted for the owner: kept beside a fact (a merge past verification, the
+ * verification switch, a release), so a page can say who asked for it.
+ */
+export const ActedForOwner = z.object({
+  /** The manager that did it. */
+  role: z.enum(["orchestrator", "pm"]),
+  sessionId: Id,
+  /** The grant it used; null: the owner's own message, in the turn that message started. */
+  grantId: Id.nullable(),
+  /** The owner's words, tokens blacked out. */
+  quote: z.string().min(1).max(2000),
+});
+export type ActedForOwner = z.infer<typeof ActedForOwner>;
+
+/**
+ * `owner.release.started`: a manager started a release (or a publish) because the owner asked.
+ * Recorded when the work is handed to the session that releases, or when that session's release
+ * card is allowed, so before the tag exists.
+ */
+export const OwnerRelease = z.object({
+  id: Id,
+  projectId: Id,
+  /** The release's tag, when it was known then. */
+  tag: z.string().min(1).max(200).nullable(),
+  /** The agent session that does the release; null when it wasn't named. */
+  releaseSessionId: Id.nullable(),
+  askedBy: ActedForOwner,
+  at: Timestamp,
+});
+export type OwnerRelease = z.infer<typeof OwnerRelease>;
+
+/** `GET /api/harden/owner-grants/releases?projectId=`: newest first. */
+export const OwnerReleasesResponse = z.object({ releases: z.array(OwnerRelease) });
+export type OwnerReleasesResponse = z.infer<typeof OwnerReleasesResponse>;
+
+/**
+ * Who asked for a release, from `started` (any order): the one that named its tag, else the
+ * newest one without a tag from the day before the tag was made, unless an earlier release was
+ * tagged after it (`otherTagTimes`), which then was its release. Null: nobody is known.
+ */
+export function releaseAskedBy(
+  release: { tag: string; taggedAt: string },
+  started: readonly OwnerRelease[],
+  otherTagTimes: readonly string[] = [],
+): OwnerRelease | null {
+  const newest = [...started].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const named = newest.find((r) => r.tag === release.tag);
+  if (named) return named;
+  const tagged = Date.parse(release.taggedAt);
+  const found = newest.find((r) => {
+    const age = tagged - Date.parse(r.at);
+    return r.tag === null && age >= 0 && age <= 24 * 60 * 60 * 1000;
+  });
+  if (!found) return null;
+  const from = Date.parse(found.at);
+  const taken = otherTagTimes.some((t) => Date.parse(t) >= from && Date.parse(t) < tagged);
+  return taken ? null : found;
+}
+
 /** `GET /api/harden/owner-grants`: the live grants, newest first. */
 export const OwnerGrantsResponse = z.object({ grants: z.array(OwnerGrant) });
 export type OwnerGrantsResponse = z.infer<typeof OwnerGrantsResponse>;

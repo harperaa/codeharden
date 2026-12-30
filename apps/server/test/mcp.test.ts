@@ -153,6 +153,7 @@ describe("CodeDen MCP endpoint", () => {
       "list_owner_controls",
       "merge_pull_request",
       "answer_approval",
+      "release_for_owner",
     ]);
     await pm.close();
   });

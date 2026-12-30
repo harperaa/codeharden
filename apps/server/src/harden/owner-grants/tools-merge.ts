@@ -1,4 +1,4 @@
-import { type GithubPr, githubPrId, type OwnerGrantCover } from "@codeden/contracts";
+import { type GithubPr, githubPrId, type OwnerGrantCover, redactSecrets } from "@codeden/contracts";
 import { z } from "zod";
 import { defineTool, type ServerToolContext, ToolError } from "../../mcp/define";
 import { asTool } from "../../mcp/tools/factory/shared";
@@ -10,8 +10,16 @@ import { changedPathsOf } from "../dashboard/files";
 import { mergeAcknowledgements, mergeBlockers } from "../dashboard/merge-rule";
 import { holdReader } from "../dashboard/rollup-parts";
 import { servicesDeps } from "../dashboard/services-deps";
+import { verificationOf } from "../verification/routes";
+import { actedFor } from "./acted";
 import { informChange } from "./inform";
 import { ciPassedForMerge } from "./merge-ci";
+import {
+  gateOf,
+  type OverrideInput,
+  verifiedForMerge,
+  withoutPendingVerification,
+} from "./merge-verified";
 import { managedProject } from "./targets";
 import { claimFields } from "./tools-changes";
 
@@ -30,7 +38,8 @@ async function readFacts(
   head: string,
 ): Promise<{ facts: PrFacts; blockers: string[]; pr: GithubPr }> {
   const deps = servicesDeps(services);
-  const pr = await services.github.getPrStatus(projectId, number);
+  // Whether verification is waited for is the gate's to say (`merge-verified.ts`), not its status's.
+  const pr = withoutPendingVerification(await services.github.getPrStatus(projectId, number));
   if (pr.state === "merged") throw new ToolError(`#${number} is merged already.`);
   if (pr.state === "closed") throw new ToolError(`#${number} is closed.`);
   const moved = (now: string | null) =>
@@ -100,6 +109,7 @@ async function merge(
     projectId?: string | undefined;
     number: number;
     head: string;
+    verificationOverride?: OverrideInput | undefined;
     instruction?: string | undefined;
     grantId?: string | undefined;
   },
@@ -120,6 +130,8 @@ async function merge(
       `#${number} brings upstream commits. A sync is merged only by the documented procedure (docs/codeharden-sync-cooldown.md, scripts/harden/sync-merge.sh) on the owner's yes for that head, never here.`,
     );
   }
+  const gate = gateOf(services, pr, head);
+  if (gate.state === "wait") blockers.push(gate.why);
   if (blockers.length > 0) {
     throw new ToolError(`#${number} isn't merged: ${blockers.join("; ")}. Nothing was changed.`);
   }
@@ -138,16 +150,28 @@ async function merge(
   }
   // Our own gate: GitHub may let an administrator's merge past the branch's protection.
   const passed = await ciPassedForMerge(services, pr);
+  // Asked last, so what verification found while GitHub answered counts too.
+  const verified = verifiedForMerge(services, pr, head, input.verificationOverride);
   // The head goes along, so GitHub refuses too when it moves now. Never an admin override.
-  const done = await services.github.mergePr(githubPrId(project.id, number), {
-    method: facts.mergeMethod,
-    sha: head,
-  });
+  const mergeNow = () =>
+    services.github.mergePr(githubPrId(project.id, number), {
+      method: facts.mergeMethod,
+      sha: head,
+    });
+  const done = verified.override
+    ? await verificationOf(services).managerMerges.run(
+        { projectId: project.id, number, head },
+        { reason: redactSecrets(verified.override), through: actedFor(authority) },
+        mergeNow,
+      )
+    : { ...(await mergeNow()), recorded: true };
   if (!done.merged) throw new ToolError(`GitHub did not merge #${number}.`);
   informChange(services.inbox, authority, {
     what: `Merged #${number} into ${pr.baseBranch}`,
     lines: [
       `${pr.title} (${project.name}) into ${pr.baseBranch}, at ${head.slice(0, 12)}, with ${passed} CI ${passed === 1 ? "check" : "checks"} passed.`,
+      ...(verified.note ? [verified.note] : []),
+      ...(done.recorded ? [] : ["The Verification page's record couldn't be written."]),
       ...acks.map((a) => a.reason),
       ...(protectedFiles ? [`Files: ${facts.ackFiles.map((f) => f.path).join(", ")}`] : []),
     ],
@@ -164,7 +188,7 @@ async function merge(
 export const mergePullRequest = defineTool({
   name: "merge_pull_request",
   description:
-    "Merge a pull request for the owner, at exactly the head you looked at. Only in a turn the owner's own message started, with their words in `instruction`, or under a live grant that covers merging (changes to protected or sensitive files need protected areas too). It reads GitHub now and refuses a moved head, a failed, missing or running check, a head whose CI didn't really run, conflicts, requested changes, a draft, a hold and an upstream sync. There is no override: fix the reason, then call it again.",
+    "Merge a pull request for the owner, at exactly the head you looked at. Only in a turn the owner's own message started, with their words in `instruction`, or under a live grant that covers merging (changes to protected or sensitive files need protected areas too). It reads GitHub now and refuses a moved head, a failed, missing or running check, a head whose CI didn't really run, conflicts, requested changes, a draft, a hold and an upstream sync. While the project's verification is on, it waits for a passed verification of that head; only when verification itself couldn't finish does it take `verificationOverride`. There is no other override: fix the reason, then call it again.",
   roles: ["orchestrator", "pm"],
   scope: "global",
   input: z.object({
@@ -174,6 +198,19 @@ export const mergePullRequest = defineTool({
       .string()
       .regex(/^[0-9a-f]{40}$/)
       .describe("The full head commit you reviewed (get_pr_status)"),
+    verificationOverride: z
+      .object({
+        reason: z.string().trim().min(10).max(300).describe("Why it can't wait, for the record"),
+        reviewSessionId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "The finished session that reviewed this head independently; its last message ends with the line APPROVED <head>",
+          ),
+      })
+      .optional()
+      .describe("Only after a refusal said that verification couldn't finish"),
     ...claimFields,
   }),
   handler: (input, ctx) => asTool(() => merge(input, ctx)),

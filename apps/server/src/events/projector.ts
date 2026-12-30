@@ -9,7 +9,10 @@ import {
   projects,
   sessions,
 } from "../db/schema";
-import { applyOwnerGrantProjection } from "../harden/owner-grants/projection";
+import {
+  applyOwnerGrantProjection,
+  applyOwnerReleaseProjection,
+} from "../harden/owner-grants/projection";
 import { applyFactoryProjection } from "../services/factory/projection";
 import { applyTutorialProjection } from "../services/factory/tutorial/store";
 import {
@@ -142,6 +145,9 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "owner.grant.created":
     case "owner.grant.ended":
       applyOwnerGrantProjection(tx, e);
+      return [];
+    case "owner.release.started":
+      applyOwnerReleaseProjection(tx, e);
       return [];
     case "runner.registered":
     case "runner.deleted":

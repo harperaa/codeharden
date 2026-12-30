@@ -21,7 +21,7 @@ import { Project } from "./entities/project";
 import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
-import { OwnerGrant, OwnerGrantsEnded } from "./harden-owner-grants";
+import { OwnerGrant, OwnerGrantsEnded, OwnerRelease } from "./harden-owner-grants";
 import { ConflictRecord, Notice } from "./orchestration";
 import { PtyId } from "./runner/commands";
 import { RunnerDeletedPayload, RunnerRecordRef, RunnerRegisteredPayload } from "./runners";
@@ -187,6 +187,7 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   // CodeHarden: what the owner told a manager to see through, and its end (`harden-owner-grants.ts`).
   globalEvent("owner.grant.created", z.object({ grant: OwnerGrant })),
   globalEvent("owner.grant.ended", OwnerGrantsEnded),
+  globalEvent("owner.release.started", z.object({ release: OwnerRelease })),
 ]);
 export type EventEnvelope = z.infer<typeof EventEnvelope>;
 export type EventType = EventEnvelope["type"];

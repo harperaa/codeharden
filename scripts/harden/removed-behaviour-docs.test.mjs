@@ -29,6 +29,16 @@ const REMOVED = [
     ],
   },
   {
+    id: "verification-switch-person-only",
+    what: "only a person switches verification mode, and no agent tool does",
+    replacedBy:
+      "a person, or the orchestrator or a PM on the owner's own words that name it (docs/codeharden-owner-grants.md)",
+    phrases: [
+      /\bno (?:agent|MCP) tool changes it, (?:and from another device|so no agent can switch)\b/i,
+      /\bOnly a person changes it, on the computer running the app\b/i,
+    ],
+  },
+  {
     id: "sync-auto-merge",
     what: 'the "Upstream sync merge" workflow merges an approved sync by itself',
     replacedBy:

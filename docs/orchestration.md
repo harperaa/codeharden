@@ -120,7 +120,7 @@ Agents see only the tools for their role; everything else isn't listed at all. T
 | PM: issues and PRs | `list_issues`, `get_issue`, `triage_issue`, `create_issue`, `report_triage`, `comment_on_issue`, `get_pr_status`, `wake_on_checks` |
 | PM: inbox | `list_inbox_items`, `resolve_inbox_item` |
 | Orchestrator and PM: factory setup | `factory_guide`, `factory_setup_status`, `read_vision`, `write_vision`, `commit_project`, `create_github_repository`, `set_autonomy_mode`, `choose_missing_ci`; the orchestrator also `create_app_project` |
-| Orchestrator and PM: what you asked for | `record_owner_grant`, `list_owner_grants`, `end_owner_grant`, `list_owner_controls`, `owner_change`, `merge_pull_request`, `answer_approval`; the orchestrator also `pass_owner_grant` ([Owner grants](codeharden-owner-grants.md)) |
+| Orchestrator and PM: what you asked for | `record_owner_grant`, `list_owner_grants`, `end_owner_grant`, `list_owner_controls`, `owner_change`, `merge_pull_request`, `answer_approval`, `release_for_owner`; the orchestrator also `pass_owner_grant` ([Owner grants](codeharden-owner-grants.md)) |
 | PM: other | `message_orchestrator`, `read_project_notes`, `update_project_notes` (`.codeden/notes.md`), `ask_user`, `schedule_wakeup`, `list_wakeups`, `cancel_wakeup` |
 | Agent | `report_progress`, `ask_user`, `share_to_chat`, `suggest_followups`, `finish`, `create_pull_request`, `attach_evidence`, `comment_on_issue`, `get_pr_status`, `wake_on_checks`, the `browser_*` tools |
 | Everyone | `generate_image` (when an image engine is available) |

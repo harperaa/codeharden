@@ -1,5 +1,7 @@
+import type { ActedForOwner } from "@codeden/contracts";
 import { ToolError } from "../../mcp/define";
 import type { AppServices } from "../../services/container";
+import type { ActedEnv } from "./acted";
 
 /**
  * The managers' changes go through the web app's own API routes (`controls.ts`), so every check a
@@ -27,6 +29,8 @@ export interface OwnerCall {
   body?: unknown;
   /** Whether the owner's instruction was written on the computer running the app. */
   thisComputer: boolean;
+  /** Under what a change is made, for a route that keeps it (`acted.ts`). */
+  acted?: ActedForOwner;
 }
 
 /** Call a route as the page would; a refusal is the tool's error, in the route's own words. */
@@ -45,7 +49,8 @@ export async function callApi(services: AppServices, call: OwnerCall): Promise<u
       incoming: {
         socket: { remoteAddress: call.thisComputer ? "127.0.0.1" : OTHER_DEVICE_ADDRESS },
       },
-    },
+      actedForOwner: call.acted,
+    } satisfies ActedEnv & { incoming: object },
   );
   const text = await res.text();
   let value: unknown = null;

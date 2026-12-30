@@ -18,7 +18,7 @@ import { z } from "zod";
 import type { Control } from "./control";
 import { factoryRule, factoryStartsRule, projectRule, verificationRule } from "./control-rules";
 import type { Doc } from "./docs";
-import { unnamedIn } from "./named-changes";
+import { unnamedIn, unnamedVerification } from "./named-changes";
 
 const factoryRead = {
   path: "/projects/:project/factory",
@@ -222,6 +222,7 @@ export const PROJECT_CONTROLS: readonly Control[] = [
     }),
     keys: ["mode", "reviewByClass"],
     rule: verificationRule,
+    unnamed: unnamedVerification,
     read: { path: "/harden/dashboard/verification/projects/:project/settings" },
   },
   {

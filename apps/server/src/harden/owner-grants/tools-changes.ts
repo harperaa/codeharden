@@ -2,6 +2,7 @@ import type { OwnerGrantCover } from "@codeden/contracts";
 import { z } from "zod";
 import { defineTool, type ServerToolContext, ToolError } from "../../mcp/define";
 import { asTool } from "../../mcp/tools/factory/shared";
+import { actedFor } from "./acted";
 import { callApi } from "./api-bridge";
 import type { Control } from "./control";
 import { CONTROLS, controlNamed } from "./controls";
@@ -185,7 +186,7 @@ export const ownerChange = defineTool({
       const unnamed = control.unnamed?.(change, before ?? {}, authority.quote) ?? [];
       if (unnamed.length > 0) {
         throw new ToolError(
-          `The owner's words don't name ${unnamed.join(" and ")}. Nothing was changed. Quote the sentence that does, or use set_autonomy_mode (for CI: choose_missing_ci), which shows them a card with exactly what will be on.`,
+          `The owner's words don't name ${unnamed.join(" and ")}. Nothing was changed. Quote the sentence that does${control.name === "verification.settings" ? "" : ", or use set_autonomy_mode (for CI: choose_missing_ci), which shows them a card with exactly what will be on"}.`,
         );
       }
       await callApi(services, {
@@ -193,6 +194,7 @@ export const ownerChange = defineTool({
         path,
         ...(control.body ? { body: bodyOf(control, change, before) } : {}),
         thisComputer: authority.thisComputer,
+        acted: actedFor(authority),
       });
       // It is done: whatever happens from here, the owner is told.
       const after = await currentValue(ctx, control, ids, authority.thisComputer).catch(() => null);

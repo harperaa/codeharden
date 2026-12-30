@@ -13,6 +13,7 @@ import type { AppServices } from "../../services/container";
 import { cardCovers, cardIsTheOwners, questionCovers, questionIsTheOwners } from "./card-rules";
 import { isDoc } from "./docs";
 import { informChange } from "./inform";
+import { recordOwnerRelease } from "./releases";
 import { managedSession } from "./targets";
 import { claimFields } from "./tools-changes";
 
@@ -138,6 +139,10 @@ async function answer(input: Input, ctx: ServerToolContext) {
     { requestId: item.requestId, response: reply.response },
     "pm",
   );
+  if (reply.covers.includes("release") && session.projectId) {
+    const { projectId, id } = session;
+    recordOwnerRelease(services, authority, { projectId, tag: null, releaseSessionId: id });
+  }
   informChange(services.inbox, authority, {
     what: reply.what,
     lines: [`Session: ${session.title ?? session.purpose}`, ...reply.lines],

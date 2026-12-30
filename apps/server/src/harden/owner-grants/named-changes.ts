@@ -73,6 +73,28 @@ const MODES: Record<AutonomyMode, number> = {
   dark_factory: 3,
 };
 
+/** Whether a sentence says to do without `what`. */
+const saysOff = (s: Said, what: RegExp) =>
+  gives(s, "merge") &&
+  what.test(s.text) &&
+  /\b(?:off|disable|without)\b/.test(s.text) &&
+  !/n't\b|\bnot\b|\bnever\b|\bleave\b|\bkeep\b|\bunless\b|\bif\b/.test(s.text);
+
+/**
+ * Verification switched off, which the owner's words must name: carrying work through waits for
+ * verification, it doesn't take it away.
+ */
+export function unnamedVerification(change: Doc, now: Doc, quote: string): string[] {
+  if (change.mode !== false || now.mode === false) return [];
+  const said = saidIn(quote);
+  const theirs = said.some(
+    (s) =>
+      (gives(s, "settings") && ANY_SETTING.test(s.text)) ||
+      (s.covers !== "agreed" && gives(s, "budget") && ANYTHING.test(s.text)),
+  );
+  return theirs || said.some((s) => saysOff(s, /\bverification\b/)) ? [] : ["verification off"];
+}
+
 /** What of a factory change shows a card and isn't named in `quote`; empty: none is left. */
 export function unnamedIn(change: Doc, now: Doc, quote: string): string[] {
   const said = saidIn(quote);
@@ -114,11 +136,8 @@ export function unnamedIn(change: Doc, now: Doc, quote: string): string[] {
 
   const ciOff =
     at(change, "tuning", "requireCi") === false && at(now, "tuning", "requireCi") !== false;
-  const saysCiOff = (s: Said) =>
-    gives(s, "merge") &&
-    CI.test(s.text) &&
-    /\b(?:off|disable|without)\b/.test(s.text) &&
-    !/n't\b|\bnot\b|\bnever\b|\bleave\b|\bkeep\b|\bunless\b|\bif\b/.test(s.text);
-  if (ciOff && !settingsAreTheirs && !said.some(saysCiOff)) out.push("“Require CI” off");
+  if (ciOff && !settingsAreTheirs && !said.some((s) => saysOff(s, CI))) {
+    out.push("“Require CI” off");
+  }
   return out;
 }

@@ -12,6 +12,7 @@ import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { badRequest, errorMessage, forbidden } from "../../services/errors";
+import { actedForOwner } from "../owner-grants/acted";
 import { activeCountOf } from "./active-count";
 import { decideEscape } from "./fix-forward";
 import { learningRoutes, startHardenLearning, stopHardenLearning } from "./learning-routes";
@@ -84,7 +85,8 @@ export function stopHardenVerification(s: AppServices): void {
 
 /**
  * `/api/harden/dashboard/verification` (design §4, "Routes"): the project's mode for the PM
- * strip's switch. Changing it is for this computer only, and no MCP tool reaches it.
+ * strip's switch. Changing it is for this computer only; a manager changes it only on the owner's
+ * words (`owner-grants/`), and no other session does.
  */
 export function verificationRoutes(s: AppServices) {
   const prOf = (raw: string) => {
@@ -174,7 +176,7 @@ export function verificationRoutes(s: AppServices) {
       }
       const view =
         patch.mode !== undefined
-          ? verificationOf(s).setMode(id, patch.mode)
+          ? verificationOf(s).setMode(id, patch.mode, actedForOwner(c))
           : verificationOf(s).modeView(id);
       return c.json(view);
     })

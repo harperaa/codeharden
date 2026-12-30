@@ -1,7 +1,14 @@
 import type { EventOf } from "@codeden/contracts";
 import { eq, inArray } from "drizzle-orm";
-import { ownerGrants } from "../../db/schema-harden";
+import { ownerGrants, ownerReleases } from "../../db/schema-harden";
 import type { Tx } from "../../events/projection-db";
+
+/** The same for a release a manager started for the owner (`releases.ts`). */
+export function applyOwnerReleaseProjection(tx: Tx, e: EventOf<"owner.release.started">): void {
+  const { release } = e.payload;
+  const { id, projectId, at } = release;
+  tx.insert(ownerReleases).values({ id, projectId, at, release }).onConflictDoNothing().run();
+}
 
 /** Project owner grants inside the append transaction, so they can be rebuilt from the log. */
 export function applyOwnerGrantProjection(

@@ -81,7 +81,27 @@ CodeHarden shows you a card, with exactly what will be on, before a manager lets
 
 "Finish it" names none of these. "If a factory setting needs changing, change it" names auto-merge and **Require CI**, but not a mode or an amount. The change is then made at once and you get a message. `owner_change` follows the same rule, and leaves the mode to `set_autonomy_mode`.
 
+**Switching verification off** works the same way, without a card: your words must name it ("turn verification off"), or leave the settings to the manager. "Release it" waits for verification; it doesn't take it away. Switching it on needs only settings. The Verification record keeps on whose words it was switched.
+
 `list_owner_controls` gives the managers the whole list with each action's fields, and what stays with you and why.
+
+## Merging while verification is on
+
+While a project's [verification mode](codeharden-verification-mode.md) is on, a manager's merge waits for a passed verification of exactly that head. Your accept of the head on the Verification page counts too. A factory item goes by the factory's own checks and review.
+
+When verification itself couldn't finish, the manager may merge on green CI and an independent review instead. The server reads this from the record; the manager can't declare it:
+
+- It ran past its time limit: the project's `ciPendingMinutes`, 120 minutes unless changed, from the first run on that head.
+- It ended in an error, also when it was tried again.
+- It needs a person only because a reviewer, a provider, GitHub or the CI didn't answer.
+
+The review is verification's own, if it approved that head before the rest broke. Otherwise it is a finished agent session that didn't make the change and whose last message ends with `APPROVED <head>`. The manager also gives a reason.
+
+The merge is recorded as an override ("merged unverified") with the reason, the reviewer and your words, and your inbox message says so. Something verification **found** is never merged past: it is fixed, or you accept the head. The same goes for a change that verification leaves to a person, such as one to protected files. When the record can't be used, nothing is merged, since the override couldn't be kept.
+
+## Who asked for a release
+
+When a manager hands a release to an agent session, it records that with `release_for_owner`: the project, the tag and session when they are known, and the grant or your message behind it. Allowing an agent's release card records it too. It starts nothing, and nothing of it goes into the tag or to GitHub.
 
 ## What it tells you
 
@@ -107,13 +127,15 @@ These are refusals. They don't turn into a question to you:
 - An approval card is judged by its own text. A script's name can hide what it does, so the message always quotes the command.
 - A message you send into a running turn doesn't count for that turn. After a restart in the middle of a turn, only recorded grants count until the next turn starts.
 - An answer to a question card gives a grant only when it starts a turn of its own.
+- That a review was independent is judged by who made the change, not by how well it was read.
+- A release a person starts themselves has no record of who asked. A release recorded without its tag is matched to the next tag within a day.
 - In a project that lists no checks and whose default branch requires none, a merge needs the same finished checks twice, a minute apart.
 
 ## For developers
 
 | Part | Where |
 |---|---|
-| Contracts and events (`owner.grant.created`, `owner.grant.ended`) | `packages/contracts/src/harden-owner-grants.ts` |
+| Contracts and events (`owner.grant.created`, `owner.grant.ended`, `owner.release.started`) | `packages/contracts/src/harden-owner-grants.ts` |
 | Who may do what: every check | `grants.ts` (`OwnerGrants.authorize`) |
 | The words of a turn, and when they end | `owner-turns.ts` |
 | What words give: the one word list | `word-covers.ts`; the text it reads `owner-text.ts`, the quote that is kept `owner-words.ts` |
@@ -122,7 +144,10 @@ These are refusals. They don't turn into a question to you:
 | What a change needs on top | `control-rules.ts`; for cards `card-rules.ts` |
 | Factory changes that show a card unless they are named | `named-changes.ts`; `factory-asks.ts` for `set_autonomy_mode` and `choose_missing_ci` |
 | The CI gate of a merge | `merge-ci.ts`, over `apps/server/src/harden/ci-checks.ts` |
-| The tools | `tools-*.ts`, for the roles `orchestrator` and `pm` only |
+| Verification before a merge, and the override | `apps/server/src/harden/verification/merge-gate.ts` (what the record says), `merge-verified.ts` (the review and the reason) |
+| Who asked for a release | `releases.ts`; read it with `GET /api/harden/owner-grants/releases?projectId=` or `ownerReleasesOf`, and match a tag with `releaseAskedBy` (contracts) |
+| On whose words a fact was made | `acted.ts`; `through` on the record's `override.recorded` and `mode.changed` |
+| The tools | `tools-*.ts` and `releases.ts`, for the roles `orchestrator` and `pm` only |
 | What the managers are told | `prompt.ts` |
 
 Change the word list only in `word-covers.ts`, with cases in `apps/server/test/harden-owner-words.test.ts`: what must give a cover and what must not.

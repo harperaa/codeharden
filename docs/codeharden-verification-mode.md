@@ -9,7 +9,7 @@ It is part of [How CodeHarden verifies changes](codeharden-verification.md) (pri
 The project manager's thread has a strip at the top. In a project in the **software factory** or **dark factory** mode, it carries a **Verification mode** switch beside **Dev preview**.
 
 - It is off by default.
-- Only a person changes it, on the computer running the app. No agent tool changes it, and from another device the change is refused.
+- You change it, on the computer running the app; from another device the change is refused. The orchestrator or the PM changes it for you when your own words say so ([Owner grants](codeharden-owner-grants.md)). Agent sessions and automations can't.
 - In any other autonomy mode the switch shows off, with the note "Only in software or dark factory mode" (the full reason is its tooltip), and it can't be turned on: the server refuses that too (409 `verification_not_factory`). A setting stored on from before is kept, so it applies again when the project goes back to a factory mode. The switch stays clickable while that is so, to turn the stored setting off.
 
 ## Which pull requests it verifies
@@ -45,7 +45,7 @@ A preflight is recorded as a run, with the same records as every run: `run.start
 
 ## The reviewer per change class
 
-Code puts every run in a class from the diff alone: `sensitive` (a protected path, a sensitive area, a workflow, a dependency or migration file), else `docs_only`, else `small` (at most 50 changed lines and no new file), else `ordinary`. A person may give the `docs_only`, `small` and `ordinary` classes a reviewer model and a reasoning effort of their own, on the Verification page (a project's **Reviewer** row, **Set reviewers…**) or with `PATCH /api/harden/dashboard/verification/projects/<id>/settings` and `{ "reviewByClass": { "docs_only": { "model": "<model>", "effort": "low" } } }`, on the computer running the app only; the record is replaced whole, and `{}` clears it. No agent tool can set it.
+Code puts every run in a class from the diff alone: `sensitive` (a protected path, a sensitive area, a workflow, a dependency or migration file), else `docs_only`, else `small` (at most 50 changed lines and no new file), else `ordinary`. A person may give the `docs_only`, `small` and `ordinary` classes a reviewer model and a reasoning effort of their own, on the Verification page (a project's **Reviewer** row, **Set reviewers…**) or with `PATCH /api/harden/dashboard/verification/projects/<id>/settings` and `{ "reviewByClass": { "docs_only": { "model": "<model>", "effort": "low" } } }`, on the computer running the app only; the record is replaced whole, and `{}` clears it. A manager sets it only on your words ([Owner grants](codeharden-owner-grants.md)).
 
 - The provider is still the one the factory picks (its reviewer provider, another provider than the author's when it can); the class's model, when set, is used on that provider, and its effort, when set, is the reviewer session's reasoning effort. Left empty, each falls back to the factory's own: the tuning's reviewer model and the provider's default effort.
 - **A sensitive change always gets the factory's reviewer as it is.** There is no setting for that class, and the server refuses one.
