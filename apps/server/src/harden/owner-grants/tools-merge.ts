@@ -69,11 +69,14 @@ async function readFacts(
   return { facts, blockers: mergeBlockers(facts, state, { hold }), title: pr.title };
 }
 
-/** Whether the owner's words name the pull request or its author. */
-function names(quote: string, number: number, author: string | null): boolean {
-  const words: string[] = quote.toLowerCase().match(/[a-z0-9_-]+/g) ?? [];
+/** Whether the owner's words name the pull request or its author. A number alone may be anything. */
+export function names(quote: string, number: number, author: string | null): boolean {
+  const text = quote.toLowerCase();
+  const words: string[] = text.match(/[a-z0-9_-]+/g) ?? [];
+  const numbered = [...text.matchAll(/(?:#|\/pull\/|\b(?:pr|merge|pull request) )(\d+)\b/g)];
   return (
-    words.includes(String(number)) || (author !== null && words.includes(author.toLowerCase()))
+    numbered.some((m) => Number(m[1]) === number) ||
+    (author !== null && words.includes(author.toLowerCase()))
   );
 }
 

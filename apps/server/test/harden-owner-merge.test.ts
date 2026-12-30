@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { names } from "../src/harden/owner-grants/tools-merge";
 import type { FakeCheck, FakePrFile } from "./support/fake-github";
 import { createOwnerEnv, type OwnerEnv } from "./support/owner-env";
 
@@ -123,6 +124,20 @@ describe("merging for the owner", () => {
     env.granted("pm", ["merge", "protected_areas"]);
     expect((await merge(number)).isError).toBe(false);
     expect(env.told()[0]?.body).toContain(".github/workflows/ci.yml");
+  });
+
+  it("takes a number for a pull request only when it is written as one", () => {
+    for (const said of [
+      "Merge #3",
+      "merge 3",
+      "take PR 3",
+      "pull request 3",
+      "see /pull/3",
+      "Ann's",
+    ])
+      expect(names(said, 3, "ann"), said).toBe(true);
+    for (const said of ["Fix 3 bugs", "Merge #31", "release v3", "PR 13"])
+      expect(names(said, 3, "stranger"), said).toBe(false);
   });
 
   it("leaves a stranger's pull request until the owner names it", async () => {
