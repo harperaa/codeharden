@@ -37,9 +37,10 @@ export function reviewerWaits(
     a.reviewerWait = why;
   }
   if (waitedMinutes(a, nowMs) < REVIEWER_WAIT_MINUTES) return;
-  // Started again by itself once per head (`restart-review.ts`), so a second time a person asks.
+  // Started again by itself once per head (`restart-review.ts`), so a second time a person asks;
+  // an alert run never is.
   const next =
-    a.run.trigger === "retry"
+    a.run.trigger === "retry" || a.run.trigger === "alert"
       ? "a person reviews it, or asks for verification again once a provider can work"
       : "a person reviews it, unless a provider can work again first: verification then starts again by itself, once for this commit";
   a.reviewPerson = {

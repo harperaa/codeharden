@@ -27,10 +27,14 @@ export interface RestartCtx {
   live: () => boolean;
 }
 
-/** The run ended needing a person because no provider could take its review. */
+/**
+ * The run ended needing a person because no provider could take its review. Never an alert run:
+ * its head reads as failed until a person has looked, and a new run would set that to pending.
+ */
 function handedOver(db: VerificationRecordDb, run: PrRun): boolean {
   return (
     run.origin === "verification" &&
+    run.trigger !== "alert" &&
     run.state === "needs_person" &&
     latestPerCheck(db.checks({ runId: run.id })).some(
       (c) => c.check === "review" && c.state === "fail" && c.cause === "provider_unavailable",

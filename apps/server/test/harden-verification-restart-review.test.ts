@@ -62,17 +62,13 @@ describe("a review no provider could take", () => {
 
   it("does so once per head, across a restart of the app, and again on a new head", async () => {
     await requestedAndHandedOver();
-    env.state.reviewerProvider = "codex";
-    await env.settle();
-    env.state.reviewerProvider = null;
-    // The restarted run loses its reviewer twice over: nobody can take it, so a person is asked.
-    env.state.busy.delete(env.reviewer());
-    env.state.failures.set(env.reviewer(), "usage limit");
-    await env.settle();
-    env.minutes(5);
-    await env.settle(2);
-    env.minutes(30);
-    await env.settle();
+    // A provider is there for one look only, then gone before the second run picks one.
+    const pick = env.ports.sessions.reviewer;
+    env.ports.sessions.reviewer = () => {
+      env.ports.sessions.reviewer = pick;
+      return { provider: "codex", model: null, crossProvider: true };
+    };
+    await handOver();
     expect(runs().map((r) => r.state)).toEqual(["needs_person", "needs_person"]);
     expect(env.state.inbox.at(-1)?.body).toContain("asks for verification again");
 
