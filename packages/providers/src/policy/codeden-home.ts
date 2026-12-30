@@ -253,8 +253,8 @@ export function touchesCodedenHome(target: string, ctx: PathContext): boolean {
  * anything in that folder (logins, Codex's rules) or a folder holding it, or the user's home,
  * which holds them all (`always`); and a path only known when the command runs (below
  * `UNKNOWN_DIR`), which could be any of these. `cp -r x/. ~`, `rm -rf ~/.codex`, `tar -C ~ …`
- * or `echo x > ~/.codex/auth.json` change them, so the verdict asks at every level, ranked above
- * a plain write outside the worktree.
+ * or `echo x > ~/.codex/auth.json` change them, so the verdict asks at every level,
+ * Unrestricted included, which a plain write outside the worktree doesn't.
  */
 export function outsideGuards(target: string, ctx: PathContext): { codeden?: true; always?: true } {
   if (!target.trim()) return {};

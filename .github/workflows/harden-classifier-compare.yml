@@ -1,6 +1,6 @@
 name: Classifier comparison
 
-# CodeHarden (issue #107): the approval classifier may only add asks. On a pull request into the
+# CodeHarden (issue #107): the approval classifier gets no unlisted looser verdict. On a pull request into the
 # working branch that changes the classifier (`packages/providers/src/policy/`,
 # `packages/providers/src/harden/`) or this check, every case of the comparison harness
 # (`packages/providers/test/harden-compare/`) is judged by the base branch's classifier and by the

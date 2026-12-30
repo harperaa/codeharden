@@ -9,7 +9,7 @@ import { isUnknownDir, type PathContext } from "../policy/paths";
  * right before a separator or at the end (`$PWD/src` is `./src`). Glued to more of a name it is
  * not: `$PWD../x` is `<folder>../x`, a folder beside this one, and `$PWD-old` is `<folder>-old`,
  * while `.` with the same text after it (`.../x`, `.-old`) names something inside it. Since a name
- * of three or more dots counts as a name in the folder (`./dot-names`), such a word would read as
+ * of three or more dots counts as a name in the folder (`../policy/paths`), such a word would read as
  * inside. So where the shell is, glued to more of a name, stays `$PWD` (`hereFor`; a leading
  * `$(pwd)` glued so becomes `$PWD` too, `gluedSubstitution`), and `$PWD`, `$(pwd)` or `` `pwd` ``
  * at the start of a path, glued, is read as the folder's own path followed by the rest
