@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { computeCi, type HeadCheckRun } from "../src/harden/verification/ci";
 import {
@@ -245,7 +247,7 @@ describe("the size of workflow files read", () => {
     ["a file", [{ ...ci, text: ci.text + filler(WORKFLOW_LIMITS.fileChars) }]],
     [
       "all files together",
-      list(3, (i) => ({ path: `${i}.yml`, text: ci.text + filler(60 * 1024) })),
+      list(3, (i) => ({ path: `${i}.yml`, text: ci.text + filler(100 * 1024) })),
     ],
     [
       "the jobs of a file",
@@ -272,6 +274,21 @@ describe("the size of workflow files read", () => {
     expect(unreadable).toEqual(files.map((f) => f.path));
     const all = [...files, classifier()];
     expect(notApplicableChecks(input({ refs: [all] }))).toEqual([]);
+  });
+
+  it("leaves this repository's own files room to grow", () => {
+    const dir = resolve(import.meta.dirname, "../../../.github/workflows");
+    const files = readdirSync(dir)
+      .filter((f) => /\.ya?ml$/.test(f))
+      .map((f) => ({ path: f, text: readFileSync(resolve(dir, f), "utf8") }));
+    expect(files.length).toBeGreaterThan(0);
+    // When this fails, raise the limits before the files reach them: over one, nothing is read.
+    for (const f of files) {
+      expect(f.text.length, f.path).toBeLessThan(WORKFLOW_LIMITS.fileChars * 0.75);
+    }
+    const total = files.reduce((n, f) => n + f.text.length, 0);
+    expect(total).toBeLessThan(WORKFLOW_LIMITS.totalChars * 0.75);
+    expect(expectedJobs(files, "pull_request", change).unreadable).toEqual([]);
   });
 
   it("reads the other files when one can't be", () => {

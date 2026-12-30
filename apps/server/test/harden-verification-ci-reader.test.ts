@@ -71,7 +71,7 @@ function scripted() {
     await flush();
     for (const [then, ms] of [...timers]) if (ms === READ_MS) then();
   };
-  return { world, threads, timers, limit, reader: new ThreadReader(deps) };
+  return { world, threads, timers, flush, limit, reader: new ThreadReader(deps) };
 }
 
 describe("the workflow file reader", () => {
@@ -87,20 +87,36 @@ describe("the workflow file reader", () => {
     expect(timers.size).toBe(0);
   });
 
-  it("ends a thread that takes too long, and doesn't read those files again", async () => {
+  it("ends a thread that takes too long twice, and doesn't read those files again", async () => {
     const { world, reader, threads, limit } = scripted();
     world.stuck = true;
     const slow = reader.expected([CI], "pull_request", change);
     await limit();
+    await limit();
     expect(await slow).toBe(TOO_LONG);
-    expect(threads.map((t) => t.ended)).toEqual([true]);
+    expect(threads.map((t) => t.ended)).toEqual([true, true]);
     world.stuck = false;
     expect(await reader.expected([CI], "pull_request", change)).toBe(TOO_LONG);
-    expect(threads).toHaveLength(1);
+    expect(threads).toHaveLength(2);
     // Another version of the files is read, in a new thread.
     const next = { ...CI, text: `${CI.text}# newer\n` };
     expect(await reader.expected([next], "pull_request", change)).toMatchObject({ unreadable: [] });
+    expect(threads).toHaveLength(3);
+  });
+
+  it("asks once more when the time passed, and keeps nothing against files that answer", async () => {
+    const { world, reader, threads, timers, flush, limit } = scripted();
+    world.stuck = true;
+    const slow = reader.expected([CI], "pull_request", change);
+    await flush();
+    world.stuck = false;
+    await limit();
+    const read = { jobs: [{ name: "CI result", runs: "yes" }], unreadable: [] };
+    expect(await slow).toMatchObject(read);
+    expect(threads.map((t) => t.ended)).toEqual([true, false]);
+    expect(await reader.expected([CI], "pull_request", change)).toMatchObject(read);
     expect(threads).toHaveLength(2);
+    expect(timers.size).toBe(0);
   });
 
   it("requires every check when the filters take too long, whichever is asked about", async () => {
@@ -113,10 +129,11 @@ describe("the workflow file reader", () => {
     world.stuck = true;
     const slow = reader.notApplicable(asked);
     await limit();
+    await limit();
     expect(await slow).toEqual([]);
     world.stuck = false;
     expect(await reader.notApplicable({ ...asked, names: ["other", "CI result"] })).toEqual([]);
-    expect(threads).toHaveLength(1);
+    expect(threads).toHaveLength(2);
   });
 
   it("goes on in a new thread when one breaks", async () => {

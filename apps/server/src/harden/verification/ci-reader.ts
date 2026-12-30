@@ -9,15 +9,16 @@ import type { WorkflowAnswer, WorkflowQuestion } from "./ci-worker";
 /**
  * Reading workflow files with a bound on the work as a whole: parsing them and matching their
  * filters happens in a thread of its own (`ci-worker.ts`), one question at a time, and a question
- * that takes longer than `READ_MS` ends the thread. Its answer is then `TOO_LONG`, which is never
- * a pass and never "nothing is required", and it is kept: the same files with the same change
- * aren't read again.
+ * that takes longer than `READ_MS` ends the thread. It is asked once more in a new one, because
+ * the time also passes while this process is busy and an answer waits to be taken. After that its
+ * answer is `TOO_LONG`, which is never a pass and never "nothing is required", and it is kept: the
+ * same files with the same change aren't read again.
  */
 
 /** The files couldn't be read within the limit, and won't be tried again. */
 export const TOO_LONG = "too_long";
 
-/** How long one question may take. This repository's own files take a small part of it. */
+/** How long one try of a question may take. This repository's own files take a small part of it. */
 export const READ_MS = 2_000;
 /** How long the thread may take to start: on a busy computer that says nothing about the files. */
 const START_MS = 60_000;
@@ -105,6 +106,15 @@ export class ThreadReader implements WorkflowReader {
   private async answer(q: WorkflowQuestion): Promise<WorkflowAnswer | typeof TOO_LONG> {
     const key = keyOf(q);
     if (this.tooLong.has(key)) return TOO_LONG;
+    let answer = await this.once(q);
+    if (answer === "over") answer = await this.once(q);
+    if (answer !== "over" && answer !== "broke") return answer;
+    this.keep(key);
+    return TOO_LONG;
+  }
+
+  /** One try: `over` when the time passed, `broke` when the thread ended on it. */
+  private async once(q: WorkflowQuestion): Promise<WorkflowAnswer | "over" | "broke"> {
     this.thread ??= this.start();
     const thread = await this.thread.catch((error: unknown) => {
       // It didn't start, which says nothing about the files: the next question tries again.
@@ -112,24 +122,25 @@ export class ThreadReader implements WorkflowReader {
       throw error;
     });
     return new Promise((done) => {
-      const over = (answer: WorkflowAnswer | typeof TOO_LONG) => {
+      const end = (answer: WorkflowAnswer | "over" | "broke") => {
         callOff();
-        thread.off("message", over);
-        thread.off("error", giveUp);
-        thread.off("exit", giveUp);
+        thread.off("message", end);
+        thread.off("error", broke);
+        thread.off("exit", broke);
         done(answer);
       };
-      // Too long, or the thread broke on it (out of memory, say): the next question gets a new one.
-      const giveUp = () => {
+      // Whatever is asked next gets a new thread.
+      const giveUp = (why: "over" | "broke") => {
         this.thread = null;
-        this.keep(key);
-        over(TOO_LONG);
+        end(why);
         void thread.terminate();
       };
-      const callOff = this.deps.after(READ_MS, giveUp);
-      thread.on("message", over);
-      thread.on("error", giveUp);
-      thread.on("exit", giveUp);
+      // Out of memory, say.
+      const broke = () => giveUp("broke");
+      const callOff = this.deps.after(READ_MS, () => giveUp("over"));
+      thread.on("message", end);
+      thread.on("error", broke);
+      thread.on("exit", broke);
       thread.postMessage(q);
     });
   }

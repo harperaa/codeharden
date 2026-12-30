@@ -9,13 +9,13 @@
 export class Unreadable extends Error {}
 
 /**
- * What is read of a repository's workflow files. This repository's largest file is 56 KB, all of
- * them together 122 KB. `ci-reader.ts` bounds the time it all may take.
+ * What is read of a repository's workflow files. This repository's own have room to grow under
+ * both sizes (a test fails before they reach them). `ci-reader.ts` bounds the time it all may take.
  */
 export const WORKFLOW_LIMITS = {
-  fileChars: 64 * 1024,
+  fileChars: 128 * 1024,
   /** All of one commit's files together. */
-  totalChars: 128 * 1024,
+  totalChars: 256 * 1024,
   jobsPerFile: 200,
   jobs: 500,
   nameChars: 300,
