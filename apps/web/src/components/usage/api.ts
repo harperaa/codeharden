@@ -2,6 +2,8 @@ import {
   BudgetsResponse,
   ProjectSpend,
   RateLimitsResponse,
+  type SessionSubagent,
+  SessionSubagents,
   SessionUsage,
   type UsageQuery,
   UsageReport,
@@ -18,6 +20,8 @@ import { mockUsageApi } from "./mock-data";
 export interface UsageApi {
   report(q: UsageQuery): Promise<UsageReport>;
   session(sessionId: string): Promise<SessionUsage>;
+  /** Every subagent run of a session, whichever turn started it (§7.3). */
+  subagents(sessionId: string): Promise<SessionSubagents>;
   project(projectId: string): Promise<ProjectSpend>;
   limits(): Promise<RateLimitsResponse>;
   budgets(): Promise<BudgetsResponse>;
@@ -41,6 +45,8 @@ export function createHttpUsageApi(origin: string): UsageApi {
   return {
     report: (q) => http.get(`/usage/report?${queryString(q)}`, (v) => UsageReport.parse(v)),
     session: (id) => http.get(`/usage/sessions/${enc(id)}`, (v) => SessionUsage.parse(v)),
+    subagents: (id) =>
+      http.get(`/usage/sessions/${enc(id)}/subagents`, (v) => SessionSubagents.parse(v)),
     project: (id) => http.get(`/usage/projects/${enc(id)}`, (v) => ProjectSpend.parse(v)),
     limits: () => http.get("/usage/limits", (v) => RateLimitsResponse.parse(v)),
     budgets: () => http.get("/usage/budgets", (v) => BudgetsResponse.parse(v)),
@@ -65,6 +71,8 @@ export const usageKeys = {
   all: ["usage"] as const,
   report: (q: UsageQuery) => ["usage", "report", q] as const,
   session: (id: string) => ["usage", "session", id] as const,
+  /** Under the session's own key, so a transcript resync asks for it again too. */
+  subagents: (id: string) => ["session", id, "subagents"] as const,
   project: (id: string) => ["usage", "project", id] as const,
   limits: ["usage", "limits"] as const,
   budgets: ["usage", "budgets"] as const,
@@ -89,6 +97,24 @@ export function useSessionUsage(sessionId: string | undefined) {
     queryFn: () => api.session(sessionId ?? ""),
     enabled: Boolean(sessionId),
     staleTime: 10_000,
+  });
+}
+
+/** How often the list is asked for again while `poll` says it can't be kept current live. */
+const SUBAGENTS_POLL_MS = 5_000;
+
+/** Every subagent run of a session; asked for again every few seconds while `poll` says so. */
+export function useSessionSubagents(
+  sessionId: string,
+  poll: (list: readonly SessionSubagent[]) => boolean,
+) {
+  const api = useUsageApi();
+  return useQuery({
+    queryKey: usageKeys.subagents(sessionId),
+    queryFn: () => api.subagents(sessionId),
+    staleTime: 10_000,
+    refetchInterval: (query) =>
+      query.state.data && poll(query.state.data.subagents) ? SUBAGENTS_POLL_MS : false,
   });
 }
 

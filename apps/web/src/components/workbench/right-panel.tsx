@@ -100,6 +100,7 @@ export function RightPanel({
             sessionId={sessionId}
             threadId={child.threadId}
             focusItemId={child.focusItemId}
+            itemId={child.itemId}
           />
         )}
       </div>

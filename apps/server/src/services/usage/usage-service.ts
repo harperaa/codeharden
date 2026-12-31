@@ -6,6 +6,7 @@ import {
   type ProjectSpend,
   type RateLimitsResponse,
   type RateLimitWindow,
+  type SessionSubagents,
   type SessionUsage,
   type UsageBudget,
   type UsageQuery,
@@ -22,7 +23,7 @@ import type { EventStore } from "../../events/store";
 import { hardenComputeUsd } from "../../harden/sandboxes/compute";
 import { writeJsonFile } from "../../json-file";
 import { loadUserJsonFile } from "../../user-json-file";
-import { badRequest } from "../errors";
+import { badRequest, notFound } from "../errors";
 import { FILE_RESET_NOTICES, reportFileReset } from "../file-reset-notice";
 import {
   addDays,
@@ -42,7 +43,7 @@ import { DayTotals } from "./day-totals";
 import { BUNDLED_PRICES } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
 import { atOnce, each, inSlices, type Job } from "./slices";
-import { subagentCosts } from "./subagents";
+import { sessionSubagents, subagentCosts } from "./subagents";
 
 export interface UsageServiceOptions {
   db: Db;
@@ -190,6 +191,17 @@ export class UsageService {
       // Display only: what each subagent cost, for its card (§7.3); never part of the totals.
       subagents: session ? subagentCosts(this.opts.db, sessionId, session, prices) : [],
     };
+  }
+
+  /** Every subagent run of a session, for the list in Session details (§7.3). */
+  sessionSubagents(sessionId: string): SessionSubagents {
+    const session = this.opts.db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    if (!session) throw notFound("No such session", "session_not_found");
+    return { sessionId, subagents: sessionSubagents(this.opts.db, sessionId) };
   }
 
   async projectSpend(projectId: string): Promise<ProjectSpend> {
