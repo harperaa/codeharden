@@ -80,6 +80,8 @@ export const OwnerNamed = z.object({
   /** “Require CI” off. */
   ciOff: z.boolean().optional(),
   verificationOff: z.boolean().optional(),
+  /** The factory's audit command, changed or removed. */
+  auditCommand: z.boolean().optional(),
   /** Pull requests by number, and authors (lower case, without the @). */
   pullRequests: z.array(z.int().nonnegative()).max(100).optional(),
   authors: z.array(z.string().min(1).max(100)).max(100).optional(),

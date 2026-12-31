@@ -211,7 +211,7 @@ describe("recording a grant", () => {
     expect(record("orc", { quote: "Finish the export", covers: rest }).covers).toEqual(rest);
   });
 
-  it("gives a budget and trusted authors only for the first line of the message", () => {
+  it("gives a budget and trusted authors only for a message of one line", () => {
     const more = "raise the budget to $500 and add @stranger to the trusted authors.";
     const covers: OwnerGrantCover[] = ["budget", "trusted_authors", "settings"];
     for (const text of [
@@ -224,7 +224,10 @@ describe("recording a grant", () => {
         expect(() => record("orc", { quote, covers }), text).toThrow(/don't ask for raising a/);
       }
     }
-    ownerSays("orc", `Please ${more}\n\nThanks`);
+    const first = `Please ${more}`;
+    ownerSays("orc", `${first}\n\nWhat do you think of this issue?`);
+    expect(() => record("orc", { quote: first, covers })).toThrow(/don't ask for raising a/);
+    ownerSays("orc", first);
     const grant = record("orc", { quote: `Please ${more}`, covers });
     expect(grant.named).toEqual({ dailyBudgetUsd: 500, authors: ["stranger"] });
   });

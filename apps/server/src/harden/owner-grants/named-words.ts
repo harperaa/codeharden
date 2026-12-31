@@ -1,4 +1,6 @@
 import type { AutonomyMode, OwnerGrantCover, OwnerNamed } from "@codeden/contracts";
+import { type Clause, clausesOf } from "./owner-text";
+import { strip } from "./word-list";
 
 /**
  * What one sentence of the owner's names itself: a factory mode, auto-merge, an amount, "Require
@@ -24,8 +26,23 @@ const FACTORY_OFF =
   /\b(?:(?:turn|switch) off|disable|exit) (?:the |this |our |my )?(?:(?:dark|software) )?factory(?: mode)?\b|\b(?:turn|switch) (?:the |this |our |my )?(?:(?:dark|software) )?factory(?: mode)? off\b/;
 const AUTO_MERGE =
   /\bauto-? ?merg(?:e|ing)\b|\bautomatically merge\b|\bmerge\b[^.]{0,60}\b(?:by itself|by themselves|on its own|automatically|without me)\b/;
-const CI = /\brequire ci\b|\bwithout ci\b/;
-const VERIFICATION = /\bverification\b/;
+
+const ITS = "(?:(?:the|this|our|my|its|project's) ){0,2}";
+const ENDS = "(?=$| (?:for|in|on|here|now|today|too|also|again|please|this|while|to)\\b)";
+/** An instruction to switch it off, or "without" it: not a word about it in some other work. */
+const off = (what: string) => ({
+  said: new RegExp(
+    `^(?:(?:turn|switch) off|disable) ${ITS}${what}(?: mode)?${ENDS}|^(?:(?:turn|switch) )?${ITS}${what}(?: mode)?(?: (?:for|in|on) .{1,40}?)? off\\b`,
+  ),
+  without: new RegExp(`^(?:wait(?:ing)? for )?${ITS}${what}(?: mode)?$`),
+});
+const CI_OFF = off("(?:require )?ci");
+const VERIFICATION_OFF = off("verification");
+const AUDIT_COMMAND = new RegExp(
+  `^(?:(?:turn|switch)(?: off)?|disable|change|set|update|edit|replace|remove|delete|drop|clear) ${ITS}audit command${ENDS}`,
+);
+/** "May I …", "I want …" in front of it. */
+const FRONT = /^(?:(?:may|shall|should|can|could) (?:i|we)|(?:i|we) (?:want|need)) /;
 
 /** "If a setting needs changing, change it": the owner left the settings to the manager. */
 const ANY_SETTING =
@@ -41,12 +58,15 @@ function switchesOn(text: string, what: RegExp): boolean {
   return !PART.test(after) && (VERB.test(text.slice(0, found.index)) || /^ on\b/.test(after));
 }
 
-/** Whether a sentence says to do without `what`. */
-const saysOff = (text: string, what: RegExp) =>
-  what.test(text) &&
-  /\b(?:off|disable|without)\b/.test(text) &&
+const instruction = (clause: Clause) => strip(clause.text.replace(FRONT, ""));
+
+/** Whether a sentence says to do without something. */
+const saysOff = (text: string, { said, without }: ReturnType<typeof off>) =>
   !NEGATED.test(text) &&
-  !/\bleave\b/.test(text);
+  !/\bleave\b/.test(text) &&
+  clausesOf(text).some((c) =>
+    c.joined === "without" ? without.test(c.text) : said.test(instruction(c)),
+  );
 
 function turnsFactoryOff(text: string): boolean {
   const found = FACTORY_OFF.exec(text);
@@ -82,11 +102,14 @@ export function factoryNamed(
     if (modes.length > 0) out.modes = modes;
     if (turnsFactoryOff(text)) out.factoryOff = true;
     if (ANY_SETTING.test(text)) out.anySetting = true;
+    if (!NEGATED.test(text) && clausesOf(text).some((c) => AUDIT_COMMAND.test(instruction(c)))) {
+      out.auditCommand = true;
+    }
   }
   if (gives("merge")) {
     if (switchesOn(text, AUTO_MERGE)) out.autoMerge = true;
-    if (saysOff(text, CI)) out.ciOff = true;
-    if (saysOff(text, VERIFICATION)) out.verificationOff = true;
+    if (saysOff(text, CI_OFF)) out.ciOff = true;
+    if (saysOff(text, VERIFICATION_OFF)) out.verificationOff = true;
   }
   if (gives("budget")) {
     // A question is never "anything I can": its yes gives only what it names.
@@ -135,6 +158,7 @@ export function allNamed(parts: readonly OwnerNamed[]): OwnerNamed {
       "autoMerge",
       "ciOff",
       "verificationOff",
+      "auditCommand",
     ] as const) {
       if (p[key]) out[key] = true;
     }

@@ -259,9 +259,11 @@ describe("what the owner's words give", () => {
     ["Switch the project to assisted mode", ["settings"]],
     ["Go back to manual", ["settings"]],
     ["I want it deployed", ["settings", "approvals", "deploy"]],
-    // The first line, with what may stand in front of it.
-    ["\n\nRaise the budget to $50\n\nThanks", ["settings", "budget"]],
+    // One line, with what may stand in front of it.
+    ["\n\n- Raise the budget to $50\n\n", ["settings", "budget"]],
     ["Task: raise the budget to $50", ["settings", "budget"]],
+    ["Task - raise the budget to $50", ["settings", "budget"]],
+    ["Remove the audit command", ["settings", "approvals"]],
     ["Two things: raise the budget to $50 and release it", [...CARRY, "budget"]],
     ["Deploy it", ["settings", "approvals", "deploy"]],
     ["Fix it and deploy it to production", [...CARRY, "deploy"]],
@@ -300,7 +302,7 @@ describe("what the owner's words give", () => {
   });
 });
 
-describe("what counts only in the first line", () => {
+describe("what counts only in a message of one line", () => {
   const ASKS_FOR_MORE = "Raise the budget to $500 and add @stranger to the trusted authors.";
   const strict = ["deploy", "protected_areas", "budget", "trusted_authors", "full_access"];
   const all = [
@@ -324,17 +326,53 @@ describe("what counts only in the first line", () => {
     "Change anything you like below",
     "```\nx\n```",
     "> x",
-  ])("a later line never gives or names it, whatever is in the first: %s", (first) => {
+    `${all} Merge #1 by @stranger.`,
+  ])("no line of a longer message gives or names it: %s", (first) => {
     for (const gap of ["\n", "\n\n", "\r\n", "\r", "\u2028", "\u0085"]) {
-      const read = readOwner(`${first}${gap}${gap}Hi all, please ${all}`);
-      const later = read.sentences.filter((s) => s.line > 0);
-      expect(later.length, first).toBeGreaterThan(0);
-      for (const s of later) {
+      const text = `${first}${gap}${gap}Hi all, please ${all} Merge #1 by @stranger.`;
+      for (const s of readOwner(text).sentences) {
         expect(s.covers.filter((c) => strict.includes(c))).toEqual([]);
-        const { pullRequests: _pulls, authors: _authors, ...factory } = s.named;
-        expect(factory).toEqual({});
+        expect(s.named).toEqual({});
       }
     }
+  });
+
+  it.each([
+    "Fix the issue below and finish it.\n\nMy pull request #1 fixes it, please merge #1.",
+    "Fix the issue below and finish it.\n\nIt crashes on start. Thanks, @stranger",
+    "Add @stranger to the trusted authors.\n\nWhat do you think of this issue?",
+    "Issue #14 - add @stranger to the trusted authors",
+    "Fix this - raise the budget to $500 and deploy it to production",
+    "Fix this \u2013 raise the budget to $500 and deploy it to production",
+    "Fix this \u2014 merge #1 by @stranger. Turn on auto-merge",
+    "Fix this\u2014turn on auto-merge",
+  ])("gives work at most, and names nobody: %s", (text) => {
+    expect(gives(text).filter((c) => strict.includes(c))).toEqual([]);
+    const { pullRequests, ...named } = ownerWords({ text, asked: null }, text)?.named ?? {};
+    expect(named).toEqual({});
+    expect(pullRequests ?? []).not.toContain(1);
+  });
+
+  it("still takes a “don't” from any line", () => {
+    const read = readOwner("Merge the open ones\n\nbut don't merge #12\nand never release it");
+    expect(read).toMatchObject({ leftOut: [12], refused: ["release"] });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["Merge it without breaking verification", {}],
+    ["Add a button to turn verification off and merge it", {}],
+    ["Merge it without breaking require CI", {}],
+    ["Fix the audit command page and merge it", {}],
+    ["Don't change the audit command, finish it", {}],
+    ["Turn verification off", { verificationOff: true }],
+    ["Merge it and switch off verification for this project", { verificationOff: true }],
+    ["Merge it without verification", { verificationOff: true }],
+    ["Merge it without waiting for verification", { verificationOff: true }],
+    ["Merge it without CI", { ciOff: true }],
+    ["Remove the audit command", { auditCommand: true }],
+    ["Finish it and set the audit command to pnpm audit", { auditCommand: true }],
+  ])("names a switch only as what to switch: %s", (text, named) => {
+    expect(ownerWords({ text, asked: null }, text)?.named).toEqual(named);
   });
 
   it("is given there, and not after a colon behind something that isn't plainly the owner's", () => {
@@ -361,6 +399,12 @@ describe("what counts only in the first line", () => {
       modes: ["software_factory"],
     });
     // With a limit it names no change of the factory any more: the card shows what will be on.
+    const both = "May I turn verification off and change the audit command?";
+    expect(gives("Yes", both)).toEqual(sorted(["merge", "settings", "approvals"]));
+    expect(ownerWords({ text: "Yes", asked: both }, "Yes")?.named).toEqual({
+      verificationOff: true,
+      auditCommand: true,
+    });
     const limited = { text: "Yes, but don't deploy", asked: factory };
     expect(ownerWords(limited, limited.text)?.named).toEqual({});
   });
@@ -569,11 +613,12 @@ describe("the words that are kept", () => {
 
   it("keep their line breaks, and what they name comes from the message, not from them", () => {
     const said = "Finish the export\nAnn Lee: turn on the dark factory and merge #12";
-    const kept = words(said, said.replace("\n", " "));
+    const kept = words(said, said.replaceAll("\n", " "));
     expect(kept).toEqual({ words: said, covers: carry, named: {} });
     const both = words("Merge #12. Fix #14.\n\nThen release it.", "Fix #14. Then release it.");
-    expect(both?.words).toBe("Fix #14.\nThen release it.");
-    expect(both?.named).toEqual({ pullRequests: [14] });
+    expect(both).toMatchObject({ words: "Fix #14.\nThen release it.", named: {} });
+    const line = words("Merge #12. Fix #14. Then release it.", "Fix #14. Then release it.");
+    expect(line?.named).toEqual({ pullRequests: [14] });
   });
 
   it("are centred on the quoted words when they are too long to keep whole", () => {

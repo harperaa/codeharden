@@ -1,6 +1,13 @@
 import type { OwnerGrantCover, OwnerNamed } from "@codeden/contracts";
 import { allNamed, factoryNamed, pullsNamed } from "./named-words";
-import { type Clause, clausesOf, type Sentence, sentencesOf, withoutQuoted } from "./owner-text";
+import {
+  type Clause,
+  clausesOf,
+  isOneLine,
+  type Sentence,
+  sentencesOf,
+  withoutQuoted,
+} from "./owner-text";
 import * as W from "./word-list";
 
 /**
@@ -9,7 +16,7 @@ import * as W from "./word-list";
  * with words for a release or for carrying on to the end also the release and settings. What
  * costs money or opens something up must be named as the thing to change. A question, a request
  * to read, explain or plan, and what someone else says give nothing; "don't …" takes away what
- * it names. What must be named counts only in the first line of the message. The words are in
+ * it names. What must be named counts only in a message of a single line. The words are in
  * `word-list.ts`. A message is read here once: what it gives and names is kept with the turn
  * and the grant, and never worked out again from the quote that is kept for showing.
  */
@@ -305,34 +312,34 @@ function readSentence(sentence: Pick<Sentence, "text" | "read">): Read {
   return out;
 }
 
-// --- the first line -----------------------------------------------------------------------------
+// --- what must be named -------------------------------------------------------------------------
 
 const WORK_COVERS: ReadonlySet<OwnerGrantCover> = new Set(W.CARRY);
 
 /**
- * The part of a sentence that may name what costs money or opens something up. That counts only
- * in the first line of the message, where nobody's pasted text can be mistaken for the owner's,
- * and there only up to a colon, unless what stands before it is plainly their own.
+ * The part of a sentence that may name what costs money or opens something up, a change of the
+ * factory, a pull request or an author. That counts only when the whole message is one line, so
+ * nothing pasted below the owner's words is taken for theirs, and there only up to a colon or a
+ * dash, unless what stands before it is plainly their own.
  */
 function namingPart(read: string): string {
   if (read.length > MAX_SENTENCE) return "";
   let from = 0;
-  for (const m of read.matchAll(/:(?=\s|$)/g)) {
+  for (const m of read.matchAll(/:(?=\s|$)|(?<=\s)[-\u2013\u2014]+(?=\s|$)|\u2014/g)) {
     if (!W.OWN_COLON.test(W.strip(read.slice(from, m.index).trim()))) return read.slice(0, m.index);
-    from = m.index + 1;
+    from = m.index + m[0].length;
   }
   return read;
 }
 
-/** What a sentence gives and names where it stands. */
+/** What a sentence gives, and names in its `naming` part; null: nothing in it may name. */
 function placed(sentence: Sentence, read: Read, naming: string | null) {
   const works = read.covers.filter((c) => WORK_COVERS.has(c));
-  const pulls = pullsNamed(ownPart(sentence).own);
-  if (naming === null) return { covers: works, named: pulls };
+  if (naming === null) return { covers: works, named: {} };
   const { covers } = naming === sentence.read ? read : readSentence({ text: naming, read: naming });
   return {
     covers: [...works, ...covers.filter((c) => !WORK_COVERS.has(c))],
-    named: allNamed([pulls, factoryNamed(naming, covers)]),
+    named: allNamed([pullsNamed(naming), factoryNamed(naming, covers)]),
   };
 }
 
@@ -377,14 +384,14 @@ function readAll(text: string, asked: string | null): OwnerReading {
   const refused = new Set<OwnerGrantCover>();
   const leftOut = new Set<number>();
   let others = false;
-  let naming = true;
+  let naming = isOneLine(text);
   const sentences = all.map((sentence, index) => {
     if (others) return { ...sentence, covers: [], named: {} };
     const read = readSentence(sentence);
     for (const cover of read.refused) refused.add(cover);
     for (const number of read.leftOut) leftOut.add(number);
     others = read.others;
-    const part = naming && sentence.line === 0 ? namingPart(sentence.read) : null;
+    const part = naming ? namingPart(sentence.read) : null;
     naming = part === sentence.read;
     const own = placed(sentence, read, part);
     if (index > 0 || yes === null || asks.length === 0) {

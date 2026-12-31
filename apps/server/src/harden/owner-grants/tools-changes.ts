@@ -19,8 +19,10 @@ import {
   sentLines,
   shownValue,
 } from "./docs";
+import { verificationApplies } from "./factory-asks";
 import type { Authority } from "./grants";
 import { informChange } from "./inform";
+import { howToName } from "./named-changes";
 import { targetOf } from "./targets";
 
 /**
@@ -183,10 +185,11 @@ export const ownerChange = defineTool({
         need(control.rule?.(change, before ?? {}) ?? []),
         input,
       );
-      const unnamed = control.unnamed?.(change, before ?? {}, authority.named) ?? [];
+      const verification = !target.projectId || verificationApplies(services, target.projectId);
+      const unnamed = control.unnamed?.(change, { ...before, verification }, authority.named) ?? [];
       if (unnamed.length > 0) {
         throw new ToolError(
-          `The owner's words don't name ${unnamed.join(" and ")}. Nothing was changed. Quote the sentence that does${control.name === "verification.settings" ? "" : ", or use set_autonomy_mode (for CI: choose_missing_ci), which shows them a card with exactly what will be on"}.`,
+          `The owner's words don't name ${unnamed.join(" and ")}. Nothing was changed. ${howToName(unnamed)}`,
         );
       }
       await callApi(services, {

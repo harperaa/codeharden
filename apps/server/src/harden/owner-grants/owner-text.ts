@@ -16,12 +16,16 @@ export interface Sentence {
   text: string;
   /** What is read: lower case, with a lone "x" for each quoted part and inline code. */
   read: string;
-  /** Lines after the message's first one that isn't empty; 0: it is in that first line. */
+  /** The line of the message it stands in. */
   line: number;
 }
 
 /** Every kind of line break ends a line. */
 const linesOf = (text: string) => text.split(/\r\n?|[\n\v\f\u0085\u2028\u2029]/);
+
+/** Whether the whole message is one line; empty lines around it don't count. */
+export const isOneLine = (text: string) =>
+  linesOf(text).filter((line) => line.trim() !== "").length === 1;
 
 /** The text without fenced code blocks (an open one runs to the end) and `>` lines. */
 export function ownText(text: string): string {
@@ -93,8 +97,6 @@ function hideQuoted(text: string): string {
 export function sentencesOf(text: string): Sentence[] {
   const own = ownText(text);
   const hidden = hideQuoted(own);
-  // Counted in what they sent, so a quote or a code block on top is the first line too.
-  const first = linesOf(text).findIndex((line) => line.trim() !== "");
   const out: Sentence[] = [];
   let from = 0;
   for (const [index, line] of hidden.split("\n").entries()) {
@@ -102,7 +104,7 @@ export function sentencesOf(text: string): Sentence[] {
     for (const part of line.split(/(?<=[.!?\u2026]\s)/)) {
       const shown = squash(own.slice(from, from + part.length));
       const read = squash(part.replace(HIDDEN_RUN, " x ")).toLowerCase();
-      if (shown !== "") out.push({ text: shown, read, line: index - first });
+      if (shown !== "") out.push({ text: shown, read, line: index });
       from += part.length;
     }
     from += 1;

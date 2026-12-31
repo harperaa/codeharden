@@ -108,7 +108,7 @@ export const OWN_LABEL =
   /^(?:tasks?|goals?|to-?dos?|steps?(?: \d+)?|next(?: steps?)?|part \d+|important|urgent|reminder|priority|notes?|fyi|ps|p\.s|today|tomorrow|tonight|asks?|requests?|instructions?|work|scope|action|actions|result|context|idea|summary|update|then|also|finally|after that)$/;
 /** A label of the owner's own too, but what follows describes: it names no change by itself. */
 export const BUG_LABEL = /^bugs?(?: \d+)?$/;
-/** What may stand before a colon in the first line and still leave the rest plainly theirs. */
+/** What may stand before a colon or a dash and still leave the rest plainly theirs. */
 export const OWN_COLON =
   /^(?:tasks?|goals?|to-?dos?|steps?(?: \d+)?|next(?: steps?)?|part \d+|important|urgent|reminder|priority|today|tomorrow|tonight|actions?|then|also|finally|after that|(?:do|and do|take care of) (?:this|these|the following|both|all of this)|(?:one|two|three|four|a few|some|these) (?:more |other )?things?)$/;
 export const POINTS_BELOW = /\b(?:this|these|the following|below)\b/;
@@ -350,14 +350,9 @@ export function looserSettings(text: string): OwnerGrantCover[] {
   if (/\bauto[- ]?merg(?:e|ing)\b/.test(text) && !less) out.push("merge");
   if (/\b(?:require ci|ci|reviews?|verification)\b/.test(text) && less) out.push("merge");
   if (/\bmerge policy\b.*\bfast\b/.test(text)) out.push("merge");
-  if (
-    /\b(?:app preview|antigravity|audit command|on this computer|to (?:auto|supervised))\b/.test(
-      text,
-    ) &&
-    !less
-  ) {
-    out.push("approvals");
-  }
+  const more = /\b(?:app preview|antigravity|on this computer|to (?:auto|supervised))\b/.test(text);
+  // Taking the audit command away needs what setting one does.
+  if ((more && !less) || /\baudit command\b/.test(text)) out.push("approvals");
   return out;
 }
 export const SPEAKS_OF_SETTINGS = /\bsettings?\b/;

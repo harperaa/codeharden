@@ -432,6 +432,35 @@ describe("what the gate reads from the record", () => {
   });
 });
 
+describe("the audit command while verification is on", () => {
+  const audit = (command: string | null) => ({
+    action: "factory.settings",
+    change: { tuning: { auditCommand: command } },
+  });
+  const now = () => env.s.factory.ctx.store.loopOrNew(env.projectId).tuning.auditCommand;
+  const says = (text: string, command: string | null) => {
+    env.ownerSays("pm", text);
+    return env.call("pm", "owner_change", { ...audit(command), instruction: text });
+  };
+
+  it("is changed or removed only on words that name it; a first one is just a setting", async () => {
+    const release = "release codeharden when ready";
+    const first = await says(release, "pnpm audit");
+    expect(first.isError, first.text).toBe(false);
+    for (const command of [null, "true"]) {
+      const res = await says(release, command);
+      expect(res.text).toMatch(/don't name the audit command.*“May I change the audit command\?”/);
+    }
+    expect(now()).toBe("pnpm audit");
+    active = false;
+    expect((await says(release, "pnpm audit --prod")).isError).toBe(false);
+    active = true;
+    const res = await says("Remove the audit command", null);
+    expect(res.isError, res.text).toBe(false);
+    expect(now()).toBeNull();
+  });
+});
+
 describe("the verification switch", () => {
   const off = { action: "verification.settings", change: { mode: false } };
   it("goes off only on words that name it, and says on whose", async () => {
