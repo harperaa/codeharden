@@ -87,6 +87,22 @@ export interface PathContext {
    * `CLAUDE_CONFIG_DIR`, `XDG_*`, ...; `./provider-logins`). Defaults to `process.env`.
    */
   env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * CodeHarden: whether the command being read points at a place every level guards
+   * (`../harden/run-time-paths`): then a path only known when it runs asks at every level. Not set
+   * outside a command line, which counts as pointing at one.
+   */
+  namesGuarded?: boolean;
+  /**
+   * CodeHarden: whether the command being read names a path outside the session's folders
+   * (`../harden/named-outside`), for a delete of a path only known when it runs.
+   */
+  namesOutside?: () => boolean;
+  /**
+   * CodeHarden: the change sets a sign-in of the user's own up (`mkdir -p ~/.ssh`,
+   * `../harden/login-files`), which asks as upstream does.
+   */
+  settingUp?: true;
 }
 
 /** A location saved on the shell's location stack: `PathContext`'s `dir` and `psDrive`. */

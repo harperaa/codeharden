@@ -1,3 +1,4 @@
+import { isSystemTempRoot } from "../harden/system-temp";
 import { isScriptBlock, joinScriptBlocks, namedArg, scriptBlockWords } from "./command-words";
 import { isTempRoot, isWin, type PathContext } from "./paths";
 import type { ShellDialect } from "./shell";
@@ -62,6 +63,16 @@ function operands(bin: string, args: string[], ctx: CopyContext): string[] {
   return args.filter((a) => !a.startsWith("-") && !isSwitch(bin, a, ctx));
 }
 
+/** CodeHarden: the files a copy or move reads: its path-like words but the destination `dest`. */
+export function copySources(
+  bin: string,
+  args: string[],
+  dest: readonly string[],
+  ctx: CopyContext,
+): string[] {
+  return operands(bin, args, ctx).filter((word) => !dest.includes(word));
+}
+
 /** `cp -t DIR a b` and `mv --target-directory=DIR a b` name the destination first. */
 function targetDirectory(bin: string, args: string[]): string | undefined {
   if (bin !== "cp" && bin !== "mv") return undefined;
@@ -102,7 +113,8 @@ function copyDestination(bin: string, words: string[], ctx: CopyContext): string
  * writes the copied names inside it, so they are checked instead (a secrets file there asks).
  */
 function copyTargets(bin: string, args: string[], dest: string, ctx: CopyContext): string[] {
-  if (!COPIES.includes(bin) || !isTempRoot(dest, ctx)) return [dest];
+  const intoTemp = isTempRoot(dest, ctx) || isSystemTempRoot(dest, ctx);
+  if (!COPIES.includes(bin) || !intoTemp) return [dest];
   const sources = operands(bin, args, ctx).filter((a) => a !== dest);
   const names = sources
     .map(

@@ -8,8 +8,8 @@ import type { RiskContext } from "../src/policy/risk";
 
 /**
  * #235: the session's own temp folder (`src/harden/session-temp.ts`). The runner points the agent's
- * `TMPDIR` at it, so it is the only temp folder the rules know: writing there runs, an explicit
- * write to the system temp folders asks (Full too), and reading them is unchanged.
+ * `TMPDIR` at it, so it is the session's only temp folder: writing there runs, an explicit write to the
+ * system temp folders asks at Auto (`src/harden/system-temp.ts`), and reading them is unchanged.
  */
 
 const HOME = "/Users/me/.codeharden";
@@ -54,21 +54,36 @@ const TABLE: Record<string, { ctx: RiskContext; rows: Row[] }> = {
       [["Write", { file_path: `${WT}/.tmp/notes.md`, content: "x" }], "allow", "allow"],
     ],
   },
-  "explicit writes to the system temp folders: ask": {
+  "explicit writes to the system temp folders: only Auto asks": {
     ctx: INSIDE,
     rows: [
-      [bash("echo x > /tmp/x"), "ask", "ask"],
-      [bash("cp dist/app.tgz /tmp"), "ask", "ask"],
-      [bash("cp dist/app.tgz /tmp/"), "ask", "ask"],
-      [bash("mkdir /tmp/x"), "ask", "ask"],
-      [bash("mkdir -p /tmp/r235 && echo x > /tmp/r235/a"), "ask", "ask"],
-      [bash("git worktree add --detach /tmp/publish-1 v2026.1218.0858"), "ask", "ask"],
-      [bash("touch /private/tmp/x"), "ask", "ask"],
-      [bash("echo x > /var/folders/xy/T/x"), "ask", "ask"],
-      [bash("curl -fsSL -o /tmp/install.sh https://example.com/install.sh"), "ask", "ask"],
-      [bash("pnpm test 2>&1 | tee /tmp/test.log"), "ask", "ask"],
-      [bash("rm -rf /tmp/build-cache"), "ask", "ask"],
-      [["Write", { file_path: "/tmp/notes.md", content: "x" }], "ask", "ask"],
+      [bash("echo x > /tmp/x"), "ask", "allow"],
+      [bash("cp dist/app.tgz /tmp"), "ask", "allow"],
+      [bash("cp dist/app.tgz /tmp/"), "ask", "allow"],
+      [bash("mkdir /tmp/x"), "ask", "allow"],
+      [bash("mkdir -p /tmp/r235 && echo x > /tmp/r235/a"), "ask", "allow"],
+      [bash("git worktree add --detach /tmp/publish-1 v2026.1218.0858"), "ask", "allow"],
+      [bash("touch /private/tmp/x"), "ask", "allow"],
+      [bash("echo x > /var/folders/xy/T/x"), "ask", "allow"],
+      [bash("curl -fsSL -o /tmp/install.sh https://example.com/install.sh"), "ask", "allow"],
+      [bash("pnpm test 2>&1 | tee /tmp/test.log"), "ask", "allow"],
+      [bash("rm -rf /tmp/build-cache"), "ask", "allow"],
+      [["Write", { file_path: "/tmp/notes.md", content: "x" }], "ask", "allow"],
+      [bash("(pnpm test > /tmp/none 2>/dev/null || true) 2>/dev/null; true"), "ask", "allow"],
+      [bash("{ pnpm test; } > /tmp/none; if true; then echo a > /tmp/b; fi"), "ask", "allow"],
+      [bash("export TMPDIR=/tmp/x; echo a > $TMPDIR/y"), "ask", "allow"],
+      [bash("cd /tmp && git clone https://example.com/x/y"), "ask", "allow"],
+    ],
+  },
+  "what stays asked about in the system temp folders": {
+    ctx: INSIDE,
+    rows: [
+      [bash("rm -rf /tmp"), "ask", "ask"],
+      [bash("rm -rf /tmp/*"), "ask", "ask"],
+      [bash("rm -rf /tmp/harden-tmp-*"), "ask", "ask"],
+      [bash("echo x > /tmp/harden-tmp-Zz9999/a.log"), "ask", "ask"],
+      [bash("echo x > /tmp/../etc/x"), "ask", "ask"],
+      [bash("cp .env /tmp/"), "ask", "ask"],
     ],
   },
   "reading the system temp folders: unchanged": {
@@ -91,7 +106,7 @@ const TABLE: Record<string, { ctx: RiskContext; rows: Row[] }> = {
       [bash("echo x > /tmp/harden-tmp-AbC123/a.log"), "allow", "allow"],
       [bash("echo x > /tmp/harden-tmp-Zz9999/a.log"), "ask", "ask"],
       [bash("cat /tmp/harden-tmp-Zz9999/a.log"), "allow", "allow"],
-      [bash("echo x > /tmp/x"), "ask", "ask"],
+      [bash("echo x > /tmp/x"), "ask", "allow"],
     ],
   },
   "a session the runner gave no temp folder: upstream's rule, unchanged": {

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { levelAllows } from "../src/codex/policy";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
+import { askAboutRunTimePathsInThisFile } from "./support/harden-home-asks";
+
+askAboutRunTimePathsInThisFile();
 
 /**
  * Forms of the same commands one step removed: input a subshell or a block inherits, scripts and

@@ -3,23 +3,20 @@ import { redactAndCount, unseenMarked } from "@codeden/contracts";
 import { structuredPatch } from "diff";
 import { badRequest, forbidden } from "../services/errors";
 import type { Proposal } from "../services/factory/setup-agreement";
-import { quoted, quotedFolder } from "../services/factory/setup-card";
 import { KEYS } from "../services/factory/setup-secrets";
 
 /**
- * Every change an agent makes to a project's vision waits for the person's own yes to exactly that
- * text (`docs/harden/UPSTREAM-DEVIATIONS.md`). Upstream asks only when a protected area is lost;
- * that question stays as it is and is asked on the same card. Nothing is saved, committed or sent
- * to GitHub before the yes. What the person writes themselves, in the vision editor or the
- * tutorial, doesn't come through here.
+ * What CodeHarden adds to an agent's change of a project's vision
+ * (`docs/harden/UPSTREAM-DEVIATIONS.md`). As upstream, it is saved without a question in a turn the
+ * person's own message started, and one that drops or narrows a protected area waits for their yes.
+ * Here that yes is to exactly that text, on a card with every changed line, and in a GitHub project
+ * a text that looks like it holds a secret is refused. What the person writes themselves, in the
+ * vision editor or the tutorial, doesn't come through here.
  */
-
-/** The answer that saves a vision which protects as much as before. */
-export const HARDEN_SAVE_VISION = "Save this vision";
 
 /** What the agents read about it, in the tool's description and the guide. */
 export const HARDEN_VISION_ASKS =
-  "Every save of a vision asks the user, in every project and mode: CodeDen shows them a card with the changed lines, and nothing is saved, or sent to GitHub, until they say yes to it. A `pending` or `declined` result means nothing was saved. In a GitHub project, a text with anything that looks like a key, a token or a password is refused.";
+  "A save that keeps every protected area asks nothing, so save only what the user agreed to in the chat. The card for one that doesn't shows every changed line, and nothing is saved, or sent to GitHub, until they say yes to it. In a GitHub project, a text with anything that looks like a key, a token or a password is refused.";
 
 /** A change too large to read on a card is the person's to make, never shown cut short. */
 const DIFF_MAX = 40_000;
@@ -62,6 +59,11 @@ export function hardenVisionPlan<T extends { contents: string }>(
     `The vision has what looks like a key, a token or a password${where}, and saving it in a GitHub project also pushes it there. Nothing was saved or pushed. Take it out, then try again.`,
     "vision_secret",
   );
+}
+
+/** Whether an agent's change asks the person first: it drops or narrows a protected area. */
+export function hardenVisionAsks({ lost }: Pick<VisionPlanShape, "lost">): boolean {
+  return lost.globs.length + lost.topics.length > 0;
 }
 
 /** The changed lines with a few around them, everything unseen in them by its number. */
@@ -120,18 +122,17 @@ const digest = (text: string) => createHash("sha256").update(text).digest("hex")
 const count = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
 
 /**
- * The card for an agent's change: the changed lines, and upstream's own question (`losing`) when
- * the text also protects less. A yes covers this exact text over the vision as it is now.
+ * The card for a change that protects less: upstream's own question (`losing`) with every changed
+ * line. A yes covers this exact text over the vision as it is now.
  */
 export function hardenVisionProposal<T extends VisionPlanShape>(
   plan: T,
   project: ProjectShape,
   losing: (plan: T, project: ProjectShape) => Proposal,
 ): Proposal {
-  const { projectId, before, contents, lost } = plan;
+  const { projectId, before, contents } = plan;
   const was = before.exists ? before.contents : "";
   const { diff, added, removed } = changedLines(was, contents);
-  const upstream = lost.globs.length + lost.topics.length > 0 ? losing(plan, project) : null;
   const key = JSON.stringify([projectId, before.exists, digest(was), digest(contents)]);
   const changes = [
     diff
@@ -146,37 +147,11 @@ export function hardenVisionProposal<T extends VisionPlanShape>(
           "Saving it also opens or updates a pull request on GitHub, which you merge. The pull request contains the whole file, so also anything in it that isn't on GitHub yet.",
         ]
       : [];
-  const card = { header: "Vision", multiSelect: false, allowFreeText: true };
-  const hardenDiff = diff || undefined;
-  if (upstream) {
-    const question = [upstream.question.question, `The whole change: ${changes}`, ...github];
-    return {
-      ...upstream,
-      key,
-      question: { ...upstream.question, question: question.join(" "), hardenDiff },
-    };
-  }
-  const name = quoted(project.name);
+  const { question, ...upstream } = losing(plan, project);
+  const text = [question.question, `The whole change: ${changes}`, ...github].join(" ");
   return {
-    projectId,
+    ...upstream,
     key,
-    yes: HARDEN_SAVE_VISION,
-    question: {
-      ...card,
-      question: [
-        before.exists
-          ? `Save this change to the vision of the project ${name}?`
-          : `Save this as the vision of the project ${name}?`,
-        changes,
-        "The factory and its agents work from the vision.",
-        ...github,
-        `The project's folder is ${quotedFolder(project.path)}.`,
-      ].join(" "),
-      options: [
-        { label: HARDEN_SAVE_VISION, description: "Saves exactly this change" },
-        { label: "Don't save it", description: "The vision stays as it is" },
-      ],
-      hardenDiff,
-    },
+    question: { ...question, question: text, hardenDiff: diff || undefined },
   };
 }
