@@ -1,5 +1,6 @@
 import { gluedSubstitution, hereFor } from "../harden/here-glued";
 import { hardenWithoutNameParts } from "../harden/name-parts";
+import { runTimeRisk } from "../harden/run-time-paths";
 import type { RiskAssessment } from "./assessment";
 import { binName, CD, unwrap } from "./command-words";
 import { namesCurrentFolder } from "./current-folder";
@@ -441,9 +442,10 @@ export function unresolvedTarget(cmd: SimpleCommand, target: string, ctx: PathCo
 export const UNRESOLVED = "a path only known when the command runs";
 
 /**
- * A change to a place only known when the command runs. It could be CodeDen's home or an agent
- * CLI's login, so every level asks, Unrestricted included (#695).
+ * A change to a place only known when the command runs. Upstream asks at every level, since it could
+ * be CodeDen's home or an agent CLI's login (#695). CodeHarden: every level asks when the command
+ * points at one of those, and only Auto otherwise (`../harden/run-time-paths`).
  */
-export function unresolvedRisk(reason: string): RiskAssessment {
-  return { risky: true, action: "outside_worktree", reason, always: true };
+export function unresolvedRisk(reason: string, ctx: PathContext): RiskAssessment {
+  return runTimeRisk(reason, ctx);
 }

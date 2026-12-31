@@ -64,6 +64,7 @@ import type { CodeDenClient, SendMode } from "./client";
 import { httpDevPreviewApi } from "./dev-preview-api";
 import { httpFactoryApi } from "./factory-api";
 import { httpDashboardApi } from "./harden-dashboard-api";
+import { httpOwnerGrantsApi } from "./harden-owner-grants-api";
 import { httpProdPreviewApi } from "./harden-prod-preview-api";
 import { httpHardenSandboxesApi } from "./harden-sandboxes-api";
 import { createFetcher } from "./http";
@@ -192,8 +193,9 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     exportSession: (id) =>
       get(`/sessions/${enc(id)}/export`, (v) => SessionTranscriptExport.parse(v)),
     queue: httpQueueApi(http),
-    searchTranscripts: ({ q, projectId, role, includeArchived, cursor, limit }) => {
+    searchTranscripts: ({ q, sessionId, projectId, role, includeArchived, cursor, limit }) => {
       const params = new URLSearchParams({ q });
+      if (sessionId) params.set("sessionId", sessionId);
       if (projectId) params.set("projectId", projectId);
       if (role) params.set("role", role);
       if (includeArchived === false) params.set("includeArchived", "false");
@@ -285,6 +287,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     devPreview: httpDevPreviewApi(http),
     hardenSandboxes: httpHardenSandboxesApi(http),
     dashboard: httpDashboardApi(http),
+    ownerGrants: httpOwnerGrantsApi(http),
     prodPreview: httpProdPreviewApi(http),
     async completeSetup() {
       await post("/setup/complete");

@@ -17,8 +17,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeSandboxCloud } from "../src/harden/sandboxes/drivers/fake";
 import { hardenHandoffBrief } from "../src/harden/sandboxes/handoff/brief";
 import { HardenHandoffs } from "../src/harden/sandboxes/handoff/handoff";
+import { startContinuation, takeContinuation } from "../src/harden/sandboxes/handoff/start-new";
 import type { AppServices } from "../src/services/container";
 import { createLifecycleEnv, type LifecycleEnv } from "./support/harden-lifecycle-env";
+import { SANDBOX_TOKEN } from "./support/harden-sandboxes-env";
 import { runThisMonth } from "./support/month-run";
 
 /**
@@ -267,6 +269,54 @@ describe("the brief and who may start one", () => {
     for (const secret of [known, `sk-ant-api03-${"A".repeat(40)}`, `ghp_${"b".repeat(36)}`]) {
       expect(brief).not.toContain(secret);
     }
+  });
+
+  it("the new session keeps who started the work, before it runs, and so its limits", async () => {
+    const id = await env.started();
+    const { sessionRepo, projects } = env.server.services;
+    const source = sessionRepo.get(id);
+    // The start itself is scripted: the session that already runs stands in for the new one.
+    const continued = async (from: Partial<Session>) => {
+      sessionRepo.update(id, (s) => ({ ...s, forkedFrom: null }));
+      const start = async (req: object) => {
+        takeContinuation(req)?.(id);
+        return { status: "started", sessionId: id };
+      };
+      const services = { sessionRepo, sessions: { start } } as unknown as AppServices;
+      const work = { ...source, id: "old", ...from };
+      await startContinuation(
+        services,
+        work,
+        projects.get(env.projectId),
+        "local",
+        "here",
+        "Go on",
+      );
+      return sessionRepo.get(id).forkedFrom;
+    };
+    const raise = () =>
+      fetch(`${env.server.url}/api/sessions/${id}`, {
+        method: "PATCH",
+        headers: {
+          authorization: `Bearer ${SANDBOX_TOKEN}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ autonomy: "unrestricted" }),
+      });
+
+    expect(await continued({ startedBy: { kind: "user" } })).toBeNull();
+    expect((await raise()).status).toBe(200);
+
+    const factory = { kind: "pm", id: "factory" } as const;
+    const kept = { sessionId: "old", kind: "handoff", startedBy: factory };
+    expect(await continued({ startedBy: factory })).toMatchObject(kept);
+    expect((await raise()).status).toBeGreaterThanOrEqual(400);
+    // Handed on once more: the work is still the factory's.
+    const again = {
+      startedBy: { kind: "user" as const },
+      forkedFrom: sessionRepo.get(id).forkedFrom,
+    };
+    expect(await continued(again)).toMatchObject(kept);
   });
 
   it("no agent tool hands a session over, and the route takes no session's token", async () => {

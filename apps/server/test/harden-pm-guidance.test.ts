@@ -58,6 +58,16 @@ describe("decision style in the PM's and orchestrator's prompt", () => {
     expect(prompt(l, "pm")).not.toContain("## Decision style");
   });
 
+  it("gives a conversation from before an update today's prompt when it is resumed", () => {
+    for (const role of ["pm", "orchestrator"] as const) {
+      const old = { ...sampleSession, role, provider: "claude" as const, resumeToken: "before" };
+      const options = launcher().sessionOptions(old);
+      expect(options.resumeToken).toBe("before");
+      expect(options.systemPrompt).toContain(rolePrompt(role));
+      expect(options.systemPrompt).toContain("`record_owner_grant`");
+    }
+  });
+
   it("never touches an agent session's prompt", () => {
     const agent = { ...sampleSession, provider: "claude" as const };
     for (const style of ["resolve", "report_all"] as const) {

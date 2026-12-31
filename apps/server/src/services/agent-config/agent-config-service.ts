@@ -43,6 +43,7 @@ import { applyChange, claudeProjectKey, diffChange, readServers, sourceFor } fro
 import { loadedOpenCodeCommands } from "./opencode-commands";
 import { claudeAutoMemoryDir, findGitRoot, mainRepoRoot, readJson } from "./paths";
 import { withReferences } from "./references";
+import { AgentConfigSkillCopy } from "./skill-copy";
 import { AgentConfigSkills } from "./skills-service";
 import { loadedClaudeCommands, mergeSlashCommands, skillCommand } from "./slash-commands";
 
@@ -88,6 +89,7 @@ export class AgentConfigService {
   readonly files: AgentConfigFiles;
   readonly hooks: AgentConfigHooks;
   readonly skills: AgentConfigSkills;
+  readonly skillCopy: AgentConfigSkillCopy;
 
   constructor(private readonly deps: AgentConfigServiceDeps) {
     this.files = new AgentConfigFiles(
@@ -106,6 +108,11 @@ export class AgentConfigService {
       project: (id) => this.project(id),
       backup: (file) => this.files.backup(file),
       resolve: (locator) => this.files.resolve(locator),
+    });
+    this.skillCopy = new AgentConfigSkillCopy({
+      home: deps.home,
+      rootDir: (l) => this.rootDir(l),
+      files: this.files,
     });
   }
 

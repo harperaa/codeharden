@@ -28,6 +28,11 @@ export const TranscriptSearchQuery = z.object({
    * ignoring case and accents. Control characters are ignored.
    */
   q: z.string().trim().min(1).max(200),
+  /**
+   * Only this session: its root thread and its subagents' threads (find in session, §13). Its
+   * items are read directly, so terms shorter than `TRANSCRIPT_SEARCH_MIN_TERM` work too.
+   */
+  sessionId: Id.optional(),
   /** Only sessions of this project. */
   projectId: Id.optional(),
   /** Only sessions with this role (§8.1). */

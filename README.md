@@ -76,7 +76,7 @@ Open a project and start a session. You chat with an agent and watch it work. It
 Run as many sessions as you like, side by side, with different agents on different projects. Put Claude Code on one task and Codex on another, or ask a second agent to review the first one's work.
 
 - **An orchestrator** you can talk to about all your projects at once ("what's going on?", "start a session to fix the login bug").
-- **A project manager for each project.** It sorts incoming issues, starts sessions and keeps an eye on them. It settles small things itself and brings you only what needs you: large decisions with a security or performance impact, and steps only you can take, each with one recommendation. Prefer to hear about everything? Switch **Settings › General › Decision style** to **Report everything**.
+- **A project manager for each project.** It sorts incoming issues, starts sessions and keeps an eye on them. It settles small things itself and brings you only what needs you: large decisions with a security or performance impact, and steps only you can take, each with one recommendation. Tell it to do something and that is the only yes it needs: it merges, releases and changes settings to finish it, and tells you what it changed ([Owner grants](docs/codeharden-owner-grants.md)). Prefer to hear about everything? Switch **Settings › General › Decision style** to **Report everything**.
 - **One inbox** for everything that needs you: questions, approvals, pull requests ready for review, failed runs and budget alerts.
 - **No duplicate work.** If you start something that's already running, CodeHarden asks whether to wait, skip, join or start anyway.
 - **Hand off between providers.** When one agent hits its usage limit, carry on in another with the same code and a summary of the work so far.
@@ -267,6 +267,7 @@ It's experimental. Start with the software factory on a test repository with aut
 | [Prod preview](docs/codeharden-prod-preview.md) | A session's branch of CodeHarden itself, built as the real package and run beside the app you use, with its own port and home; how it stays apart from your data |
 | [The Dashboard](docs/codeharden-dashboard.md) | Everything that needs you across projects: briefs, scores, actions and the trend |
 | [Sandboxes](docs/sandboxes.md) | Running a session in Docker or a cloud sandbox: setup, sign-ins, stops, cost and previews |
+| [Owner grants](docs/codeharden-owner-grants.md) | What the orchestrator and project managers finish on one yes from you, and what stays yours |
 | [Orchestration](docs/orchestration.md) | The orchestrator, project managers and agent sessions |
 | [Workbench](docs/workbench.md) | Changes, comments, undo, forks, hand-offs, files, terminal, browser and search |
 | [GitHub](docs/github.md) | Issues, pull requests, checks, reviews and evidence |

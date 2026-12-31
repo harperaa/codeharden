@@ -76,6 +76,7 @@ Antigravity CLI reports token usage over ACP. Add prices under provider `antigra
 ### In context
 
 - Each **session header** shows its cost and tokens; each **turn footer** shows what that turn took.
+- A session's **Details** tab lists its subagents with what each cost, and their sum. That sum is a part of the session's cost, not an addition to it, and leaves out subagents that have no cost (it says how many).
 - Each project's **Sessions** tab shows what it spends (today, 7 days, this month).
 - The **factory budget meter** reads from the same ledger, so the factory's limits and your reports always agree.
 - The factory panel's **Scorecard** shows the cost per merge of each builder and reviewer, by provider and model, from the same ledger and with the same labels (see [the scorecard](software-factory.md#the-scorecard)).
@@ -102,4 +103,4 @@ Budgets are alerts; they don't stop work. To limit what autonomous work spends, 
 
 ## API
 
-The local API (install token as a bearer token) exposes the same data: `GET /api/usage/report?from=YYYY-MM-DD&to=YYYY-MM-DD` (optional `projectId`, `provider`, `model`, `role`), `GET /api/usage/export.csv`, `GET /api/usage/limits`, `GET /api/usage/budgets`, and `GET` / `PUT /api/usage/settings`.
+The local API (install token as a bearer token) exposes the same data: `GET /api/usage/report?from=YYYY-MM-DD&to=YYYY-MM-DD` (optional `projectId`, `provider`, `model`, `role`), `GET /api/usage/export.csv`, `GET /api/usage/sessions/:id` (a session's totals, turns and subagent costs), `GET /api/usage/sessions/:id/subagents` (its subagent runs), `GET /api/usage/limits`, `GET /api/usage/budgets`, and `GET` / `PUT /api/usage/settings`.

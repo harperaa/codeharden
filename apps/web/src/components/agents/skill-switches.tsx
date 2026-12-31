@@ -116,5 +116,11 @@ export function useSkillSwitches(projectId: string | null) {
     />
   );
 
-  return { addon, dialog, refetch: () => list.refetch() };
+  /** After a skill was written, created, copied or deleted: this list and every session's. */
+  const refetch = () => {
+    void list.refetch();
+    for (const key of SESSION_SKILL_QUERIES) void queryClient.invalidateQueries({ queryKey: key });
+  };
+
+  return { addon, dialog, refetch };
 }

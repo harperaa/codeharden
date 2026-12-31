@@ -12,6 +12,7 @@ import { mockBrowserApi } from "./browser";
 import { configContents, configFiles, mcpServers } from "./fixtures/config";
 import { mockHooksApi } from "./hooks";
 import { mockLocalStt } from "./local-stt";
+import { mockSkillCopyApi } from "./skill-copy";
 import { mockSkillsApi } from "./skills";
 import type { MockWorld } from "./world";
 
@@ -170,6 +171,7 @@ function mockAgentConfig(world: MockWorld): AgentConfigApi {
     },
     ...hooksApi,
     ...skillsApi,
+    ...mockSkillCopyApi((from, to) => void world.files.set(key(to), content(from))),
     loaded: async (sessionId) => {
       const files = configFiles.filter((f) => f.exists);
       // The storefront project's hooks; the disabled ones (on the shelf) don't run.

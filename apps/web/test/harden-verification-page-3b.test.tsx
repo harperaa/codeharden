@@ -78,6 +78,7 @@ describe("Verification page, phase 3b", () => {
     const confirm = vi.fn(async (projectId: string) => ({
       projectId,
       mode: true,
+      chosen: true,
       active: true,
       blocked: null,
       record: null,
@@ -108,6 +109,7 @@ describe("Verification page, phase 3b", () => {
     const mode = vi.fn(async (projectId: string) => ({
       projectId,
       mode: true,
+      chosen: true,
       active: true,
       blocked: null,
       record: null,
@@ -150,6 +152,7 @@ describe("Verification page, phase 3b", () => {
     const mode = vi.fn(async (projectId: string) => ({
       projectId,
       mode: true,
+      chosen: true,
       active: true,
       blocked: null,
       record: null,

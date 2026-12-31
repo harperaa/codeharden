@@ -1,7 +1,12 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { VerificationActiveCount, VerificationPage, VerificationPrRuns } from "@codeden/contracts";
+import {
+  VerificationActiveCount,
+  VerificationPage,
+  VerificationPrChecks,
+  VerificationPrRuns,
+} from "@codeden/contracts";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src";
@@ -71,7 +76,11 @@ describe("verification page routes", () => {
     // The sidebar's badge: its own small read, 0 before any run.
     const count = await call("GET", "/active-count");
     expect(count.status).toBe(200);
-    expect(VerificationActiveCount.parse(count.body)).toEqual({ active: 0 });
+    expect(VerificationActiveCount.parse(count.body)).toEqual({
+      active: 0,
+      releases: 0,
+      syncs: 0,
+    });
     expect((await call("GET", "?days=12")).status).toBe(400);
   });
 
@@ -83,6 +92,10 @@ describe("verification page routes", () => {
     const runs = await call("GET", `/projects/${id}/prs/3`);
     expect(VerificationPrRuns.parse(runs.body)).toMatchObject({ prNumber: 3, runs: [] });
     expect((await call("GET", `/projects/${id}/prs/x`)).status).toBe(400);
+    // A folder without GitHub has no checks to list, and says so.
+    const checks = await call("GET", `/projects/${id}/prs/3/checks`);
+    expect(VerificationPrChecks.parse(checks.body)).toMatchObject({ prNumber: 3, checks: null });
+    expect((await call("GET", `/projects/${id}/prs/x/checks`)).status).toBe(400);
   });
 
   it("refuse accept from another device and record nothing", async () => {
@@ -92,6 +105,23 @@ describe("verification page routes", () => {
     expect(phone.body).toMatchObject({ error: { code: "this_computer_only" } });
     const db = verificationOf(server.services).db;
     expect(db.records({ kinds: ["override.recorded"] })).toEqual([]);
+  });
+
+  it("refuse to allow a size from another device, and without a reason", async () => {
+    const project = await server.services.projects.create({
+      source: { type: "local", path: mkdtempSync(join(base, "project-")) },
+    });
+    const path = `/projects/${project.project.id}/prs/7/allow-size`;
+    const phone = await call("POST", path, { reason: "fine" }, PHONE);
+    expect(phone.status).toBe(403);
+    expect(phone.body).toMatchObject({ error: { code: "this_computer_only" } });
+    expect((await call("POST", path, { reason: " " })).status).toBe(400);
+    // Here it gets as far as the project, which has no pull requests.
+    expect((await call("POST", path, { reason: "fine" })).body).toMatchObject({
+      error: { code: "not_github" },
+    });
+    const db = verificationOf(server.services).db;
+    expect(db.records({ kinds: ["size.allowed"] })).toEqual([]);
   });
 
   it("set the reviewer per change class on this computer only, never for a sensitive change", async () => {
@@ -116,7 +146,13 @@ describe("verification page routes", () => {
     ).toBe(400);
     const here = await call("PATCH", `/projects/${id}/settings`, { reviewByClass: byClass });
     expect(here.status).toBe(200);
-    expect(here.body).toMatchObject({ projectId: id, mode: false, reviewByClass: byClass });
+    // Setting something else is no choice of the mode: it keeps its default.
+    expect(here.body).toMatchObject({
+      projectId: id,
+      mode: true,
+      chosen: false,
+      reviewByClass: byClass,
+    });
     expect(settings.project(id).reviewByClass).toEqual(byClass);
     expect((await call("GET", `/projects/${id}/settings`)).body.reviewByClass).toEqual(byClass);
     // Replaced whole: an empty record clears every class.

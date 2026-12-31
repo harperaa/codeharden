@@ -27,7 +27,7 @@ const lastRun = () => runs().at(-1);
 const modeOn = () => env.service.setMode("p1", true);
 
 describe("verification mode", () => {
-  it("is off by default, a person's switch, and blocked outside a factory", () => {
+  it("keeps a stored off, is a person's switch, and is blocked outside a factory", () => {
     expect(env.service.modeView("p1")).toMatchObject({ mode: false, active: false, blocked: null });
     expect(modeOn()).toMatchObject({ mode: true, active: true });
     env.state.project = { ...env.state.project, autonomyMode: "assisted" };
@@ -221,7 +221,7 @@ describe("verification mode", () => {
     expect(overrides[0]?.payload).toMatchObject({ kind: "merged_unverified", headSha: SHA_B });
   });
 
-  it("nudges a stalled reviewer, starts a fresh one, and asks a person after two", async () => {
+  it("nudges a stalled reviewer, starts a fresh one, and gives up after two", async () => {
     modeOn();
     await env.service.consider("p1", 7);
     await env.settle();
@@ -244,7 +244,7 @@ describe("verification mode", () => {
     env.state.busy.delete(second);
     await stall();
     await stall();
-    expect(lastRun()?.state).toBe("needs_person");
+    expect(lastRun()?.state).toBe("not_verified");
     const review = env.service.db
       .checks({ runId: lastRun()?.id })
       .find((c) => c.check === "review");

@@ -52,6 +52,20 @@ The **Skills** tab lists your user skills and, when a project is picked, the pro
 
 ![The Agents page's Skills tab for a sample project: Claude Code and Codex skills marked user or project, each with its switch, and the selected skill's SKILL.md in the editor](images/harden/agent-skills.png)
 
+### Copy a skill to another agent or scope
+
+Open a skill and pick **Copy to…** to give it to the other agent (Claude Code or Codex), to every project (**Everywhere**) or to one project. The dialog shows the exact folder the copy goes to and every file it holds before you confirm.
+
+- **The whole folder is copied**, scripts and reference files included, and `SKILL.md` stays exactly as it is. The copy is independent afterwards: editing one doesn't change the other. Edits you haven't saved aren't copied.
+- **It goes to the agent's own folder:** `~/.claude/skills` or `.claude/skills` for Claude Code, `~/.codex/skills` or `.agents/skills` for Codex.
+- **A copy to a project adds files to its repository folder.** Commit them to share the skill.
+- **Nothing is overwritten.** If the destination exists, the copy is refused and names it. For Codex that includes a skill with the same folder name in `~/.agents/skills`, which Codex reads too.
+- **Some front matter means something to one agent only**, such as Claude Code's `allowed-tools`. The dialog lists those keys when the other agent may ignore them.
+- **Links aren't followed.** A skill that is, or holds, a symbolic link is refused, naming the link. A `.git` in the folder is left out, and a skill may hold at most 500 files and folders and 20 MB. Nothing in the skill is run.
+- **If the skill changes while the dialog is open**, the copy is refused and the dialog shows it as it is now.
+
+The on/off switch isn't copied, but Claude Code's setting goes by the skill's name, so an entry that already names the skill applies to the copy too.
+
 ### Switch skills on and off
 
 Each skill has an on/off switch at the end of its row. Switching a skill off keeps its folder: the agent no longer sees it, and the composer's `/` menu stops offering it. CodeDen writes the provider's **own** setting, so the CLI in your terminal follows the switch too:

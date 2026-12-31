@@ -34,6 +34,17 @@ export function useVerificationPrRuns(projectId: string, prNumber: number | null
   });
 }
 
+/** Every check on a pull request's head; asked again every minute while it is open. */
+export function useVerificationPrChecks(projectId: string, prNumber: number) {
+  const client = useClient();
+  return useQuery({
+    queryKey: [...verificationKey, "checks", projectId, prNumber],
+    queryFn: () => client.dashboard.verificationPrChecks(projectId, prNumber),
+    refetchInterval: 60_000,
+    retry: false,
+  });
+}
+
 /** Accept, record an escape, or verify now; each refreshes the page when it settles. */
 export function useVerificationActions() {
   const client = useClient();
@@ -43,6 +54,13 @@ export function useVerificationActions() {
     mutationFn: (req: VerificationAcceptRequest) => client.dashboard.verificationAccept(req),
     onSuccess: (o) => toast.success(`Accepted #${o.prNumber} at ${o.headSha.slice(0, 7)}.`),
     onError: (error) => toast.error("Not accepted", { description: reason(error) }),
+    onSettled: settled,
+  });
+  const allowSize = useMutation({
+    mutationFn: (req: { projectId: string; prNumber: number; reason: string }) =>
+      client.dashboard.verificationAllowSize(req.projectId, req.prNumber, req.reason),
+    onSuccess: (res) => toast.success(res.text),
+    onError: (error) => toast.error("Size not allowed", { description: reason(error) }),
     onSettled: settled,
   });
   const recordEscape = useMutation({
@@ -86,7 +104,7 @@ export function useVerificationActions() {
     onError: (error) => toast.error("Not confirmed", { description: reason(error) }),
     onSettled: settled,
   });
-  return { accept, recordEscape, verify, decideEscape, confirmTools, confirmFinding };
+  return { accept, allowSize, recordEscape, verify, decideEscape, confirmTools, confirmFinding };
 }
 
 /** The tools confirmed and seen for the Confirm tools list; read only while it is open. */

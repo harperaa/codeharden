@@ -10,7 +10,9 @@ import type { PrFacts } from "./facts";
  * in two tiers. The menu and the action route both read these, from the same item.
  *
  * 1. **Never offered, never merged from here** (`mergeBlockers`): a failed check, no real passing
- *    check or checks still running, conflicts, mergeability GitHub hasn't decided, changes
+ *    check or checks still running, a CI check the project needs that hasn't passed (`CiPassed`,
+ *    the Verification page's answer; verification's own commit status counts for nothing here),
+ *    conflicts, mergeability GitHub hasn't decided, changes
  *    requested, an upstream sync, a security hold on its session (or holds that can't be read for
  *    a session that may run in a sandbox), a draft, a linked issue on hold, changed files or
  *    labels not read yet, more files than were read, more paths in one list than the dialog
@@ -54,6 +56,8 @@ export function mergeBlockers(
   if (s.checks.failed > 0) out.push("a check failed");
   else if (s.checks.pending > 0) out.push("checks are still running");
   else if (s.checks.passed === 0) out.push("no check passed");
+  else if (f.ciPassed === null) out.push("it isn't known yet whether all of its CI passed");
+  else if (f.ciPassed === false) out.push("a CI check it needs hasn't passed yet");
   if (s.mergeable === "conflicting") out.push("it conflicts with its base");
   if (s.mergeable === "unknown") out.push("GitHub hasn't said yet whether it merges cleanly");
   if (s.reviewDecision === "changes_requested") out.push("changes were requested");

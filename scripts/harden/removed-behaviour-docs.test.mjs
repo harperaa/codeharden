@@ -17,6 +17,28 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Behaviour that was removed: the phrases that described it and what replaced it. */
 const REMOVED = [
   {
+    id: "managers-always-ask",
+    what: "the orchestrator and the PMs ask the user for every merge, release and approval card, also when the user already asked for the work",
+    replacedBy:
+      "one yes from the user covers finishing the work (docs/codeharden-owner-grants.md, `apps/server/src/harden/owner-grants/`)",
+    phrases: [
+      /\bthe PM (?:can't|cannot|never) merges? (?:on its own|pull requests)\b/i,
+      /\bIt never merges on its own\b/,
+      /\bask you to act always wait for you\b/i,
+      /\bmerges, releases, protected areas, untrusted authors and approvals follow the same rules as before\b/i,
+    ],
+  },
+  {
+    id: "verification-switch-person-only",
+    what: "only a person switches verification mode, and no agent tool does",
+    replacedBy:
+      "a person, or the orchestrator or a PM on the owner's own words that name it (docs/codeharden-owner-grants.md)",
+    phrases: [
+      /\bno (?:agent|MCP) tool changes it, (?:and from another device|so no agent can switch)\b/i,
+      /\bOnly a person changes it, on the computer running the app\b/i,
+    ],
+  },
+  {
     id: "sync-auto-merge",
     what: 'the "Upstream sync merge" workflow merges an approved sync by itself',
     replacedBy:
@@ -186,21 +208,50 @@ const REMOVED = [
     id: "os-temp-writable-without-asking",
     what: "writes and deletes in the OS temp directory (`/tmp`, `$TMPDIR`, `%TEMP%`) counting as inside the worktree under Auto and Full",
     replacedBy:
-      "each session's own temp folder, which `TMPDIR`, `TMP` and `TEMP` point at, counts as its own; an explicit write to the system temp folders asks at Auto and Full (#235; `packages/providers/src/harden/session-temp.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 24)",
+      "each session's own temp folder, which `TMPDIR`, `TMP` and `TEMP` point at, counts as its own; an explicit write to the system temp folders asks at Auto and runs at Full (#235; `packages/providers/src/harden/session-temp.ts`, `system-temp.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 24)",
     phrases: [
       /\bOS temp directory\b[^\n]{0,160}?\bcounts as (?:inside the worktree|part of the workspace)\b/i,
     ],
   },
   {
-    id: "vision-asks-only-when-protecting-less",
-    what: "an agent's change to the project vision asking only when it drops or narrows a protected area",
+    id: "vision-asks-for-every-change",
+    what: "every change an agent makes to the project vision asking first",
     replacedBy:
-      "every change an agent makes to the vision asks first, on a card with the changed lines (`apps/server/src/harden/vision-ask.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 34)",
+      "a change that keeps every protected area is saved in the person's own turn without a question; one that drops or narrows an area asks, on a card with the changed lines (`apps/server/src/harden/vision-ask.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 34)",
     phrases: [
-      /\bfirst vision, areas added and every other change ask nothing\b/i,
-      /\bfor the mode,? and for a vision that protects less\b/i,
-      /\bWhen its new text would take away or narrow one of your protected areas, CodeDen shows you a question\b/i,
-      /\band taking away or narrowing a protected area in your vision also need your yes\b/i,
+      /\bEvery change an agent makes (?:asks first|to the vision asks)\b/i,
+      /\bEvery change an agent makes, the first vision included, needs\b/i,
+      /\band every change to your vision also need your yes\b/i,
+      /\bwants to save a vision for you, the first one included, CodeDen shows you a card\b/i,
+      /\bget a card with the text, and it is saved\b/i,
+    ],
+  },
+  {
+    id: "temp-writes-ask-at-full",
+    what: "an explicit write to the system temp folders asking at Full",
+    replacedBy:
+      "it asks at Auto and runs at Full (`packages/providers/src/harden/system-temp.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 24)",
+    phrases: [/\bsystem temp folders?\b[^\n]{0,120}?\basks? (?:for approval )?at Auto and Full\b/i],
+  },
+  {
+    id: "gh-deletes-ask-at-every-level",
+    what: "deleting a release, or anything else inside a GitHub repository, asking at every level",
+    replacedBy:
+      "only what takes a whole repository away asks at every level; other deletes on GitHub ask at Auto (`packages/providers/src/harden/gh-destructive.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 21)",
+    phrases: [
+      /\bat every level\b[^.\n]{0,120}`gh release delete`/i,
+      /`gh` commands that delete or archive on GitHub\b/i,
+    ],
+  },
+  {
+    id: "logins-ask-at-every-level",
+    what: "an agent CLI's login file asking for approval at every level",
+    replacedBy:
+      "refused at every level, with a message to run the tool itself (`packages/providers/src/harden/home-refusal.ts`, `login-files.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 17)",
+    phrases: [
+      /\bThe agent CLIs' logins always ask\b/i,
+      /\brequests to read these files require approval at every level\b/i,
+      /\bWhat every level asks about still asks\b[^\n]{0,10}the agent CLIs' logins\b/i,
     ],
   },
   {
@@ -211,6 +262,50 @@ const REMOVED = [
     phrases: [
       /\bwaits? 30 minutes for (?:you|the user), then (?:gets? a denial|(?:are|is) denied)\b/i,
     ],
+  },
+  {
+    id: "verification-off-by-default",
+    what: "verification mode being off in a factory project until a person switches it on",
+    replacedBy:
+      'on in the factory modes where nobody chose, a person\'s choice kept (`apps/server/src/harden/verification/mode-choice.ts`; docs/codeharden-verification-mode.md, "On by default")',
+    phrases: [
+      /\bVerification mode\b[^.\n]{0,80}\boff by default\b/i,
+      /^- It is off by default\.$/,
+      /\bVerificationProjectSettings\.mode`[^.\n]{0,20}\bdefault off\b/i,
+      /\bSwitch on Verification mode in a factory project's PM strip\b/i,
+    ],
+  },
+  {
+    id: "verification-unavailable-asks-a-person",
+    what: "a verification run without CI or without a reviewer going to a person",
+    replacedBy:
+      'the run ends `not_verified`, and the PM hears first where a person switched the mode on (`wasUnavailable` in `apps/server/src/harden/verification/outcome.ts`; docs/codeharden-verification-mode.md, "Not verified: nothing could judge it")',
+    phrases: [
+      /\bgoes to a person \(`ci_not_started`\)/i,
+      /\bA person is also needed when no provider could take the review\b/i,
+      /\bno test result at all and goes to a person\b/i,
+    ],
+  },
+  {
+    id: "verification-status-blocks-dashboard-merge",
+    what: "verification's own commit status keeping the Dashboard from offering Merge",
+    replacedBy:
+      'the merge rule leaves that status out (`hardenWithoutVerification`) and asks whether CI passed (`apps/server/src/harden/ci-answers.ts`; docs/codeharden-dashboard.md, "Actions and their guards")',
+    phrases: [/\bthe status adds a blocker there\b/i],
+  },
+  {
+    id: "local-ci-from-the-folder",
+    what: "the checks of a project without GitHub read from its folder",
+    replacedBy:
+      "the checks on the project's base branch, at the commit a change would merge into (`apps/server/src/harden/local-work.ts`, docs/harden/UPSTREAM-DEVIATIONS.md row 46)",
+    phrases: [/`\.codeden\/project\.json`, read from the project's own folder\b/i],
+  },
+  {
+    id: "rosetta-launch-switch",
+    what: "the `ROSETTA_LAUNCH` switch of the Mac installer check, which started the Intel app on Apple silicon",
+    replacedBy:
+      "the check starts only the app built for the machine's own processor, with no switch (`apps/desktop/scripts/check-mac-signature.sh`, docs/harden/UPSTREAM-DEVIATIONS.md row 41)",
+    phrases: [/\bROSETTA_LAUNCH\b/],
   },
 ];
 
@@ -423,11 +518,24 @@ describe("docs and comments don't describe removed behaviour", () => {
         "`.github/workflows/release.yml` publishes the package.",
         "To release, dispatch the Release workflow from the Actions tab.",
       ],
-      "vision-asks-only-when-protecting-less": [
-        "The first vision, areas added and every other change ask nothing.",
-        "for a GitHub repository, for the mode, and for a vision that protects less. The tool only proposes.",
-        "When its new text would take away or narrow one of your protected areas, CodeDen shows you a question that names it.",
-        "raising the budget and taking away or narrowing a protected area in your vision also need your yes to a card.",
+      "vision-asks-for-every-change": [
+        "Every change an agent makes asks first, in every project and mode.",
+        "Every change an agent makes, the first vision included, needs the person's own yes.",
+        "raising the budget and every change to your vision also need your yes to a card.",
+        "When the orchestrator wants to save a vision for you, the first one included, CodeDen shows you a card with the changed lines.",
+        "Then you get a card with the text, and it is saved when you say yes to that.",
+      ],
+      "temp-writes-ask-at-full": [
+        "An explicit write to the system temp folders (`> /tmp/x`) asks at Auto and Full.",
+      ],
+      "gh-deletes-ask-at-every-level": [
+        "Asks at every level, Full included: `gh repo delete`, `gh repo archive`, `gh release delete`.",
+        "and `gh` commands that delete or archive on GitHub still ask.",
+      ],
+      "logins-ask-at-every-level": [
+        "**The agent CLIs' logins always ask.** The agent CLIs keep your logins as plain files.",
+        "Agents' requests to read these files require approval at every level.",
+        "What every level asks about still asks (the agent CLIs' logins, agents' own allow-lists).",
       ],
       "unwatched-approvals-denied-after-a-wait": [
         "A session that asks for an approval waits 30 minutes for you, then gets a denial telling it to find another way.",
@@ -462,6 +570,8 @@ describe("docs and comments don't describe removed behaviour", () => {
       "No workflow runs it, and no workflow merges a sync: a maintainer runs it.",
       'the "Upstream sync merge" workflow merges nothing and cuts no tag.',
       "There is one wait, the 48 hours before a sync.",
+      "`gh repo delete` asks at every level. `gh release delete` asks at Auto alone.",
+      "An explicit write in the system temp folders asks at Auto and runs at Full.",
     ];
     for (const line of fine) expect(scan("docs/example.md", line), line).toEqual([]);
   });

@@ -57,7 +57,9 @@ test("switch a GitHub project to the software factory with a vision and limits; 
     await factory.click();
     const dialog = page.getByRole("dialog");
     const reqs = dialog.getByTestId("mode-requirements");
-    await expect(reqs.locator("li[data-ok=true]")).toContainText("A GitHub project");
+    await expect(reqs.locator("li[data-ok=true]")).toContainText(
+      "Git (codeden-e2e/factory-demo on GitHub)",
+    );
     await expect(reqs.locator("li[data-ok=false]")).toHaveCount(2);
     await expect(dialog.getByRole("button", { name: "Switch to Software factory" })).toBeDisabled();
     await dialog.getByRole("link", { name: "Write the vision →" }).click();

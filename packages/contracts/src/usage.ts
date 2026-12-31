@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GitHubPrRef, Id, ProviderId, Role, Timestamp } from "./common";
+import { SubagentItem } from "./items";
 
 /**
  * Usage and cost reports (§12.6). The server keeps a ledger with one row per turn: the
@@ -268,6 +269,35 @@ export const SessionUsage = z.object({
   subagents: z.array(SubagentCost).default([]),
 });
 export type SessionUsage = z.infer<typeof SessionUsage>;
+
+/**
+ * One subagent run in a session's list (§7.3): its `subagent` item without the prompt and the
+ * summary, which can be long and which the list doesn't show, and where and when it started.
+ */
+export const SessionSubagent = z.object({
+  item: SubagentItem.omit({ prompt: true, summary: true }),
+  /** The thread and turn that started it: another subagent's for a nested one. */
+  threadId: Id,
+  turnId: Id,
+  startedAt: Timestamp,
+  /**
+   * The item still says `in_progress`, but the run's own last turn was interrupted: it was cut
+   * off (a runner restart) before its provider could report an end, so it isn't running.
+   */
+  interrupted: z.boolean().default(false),
+});
+export type SessionSubagent = z.infer<typeof SessionSubagent>;
+
+/**
+ * `GET /api/usage/sessions/:id/subagents`: every subagent run of the session, nested ones and
+ * those of turns a client hasn't loaded included, oldest first. What each cost is in
+ * `SessionUsage.subagents`.
+ */
+export const SessionSubagents = z.object({
+  sessionId: Id,
+  subagents: z.array(SessionSubagent),
+});
+export type SessionSubagents = z.infer<typeof SessionSubagents>;
 
 /** A provider rate-limit window as last reported. */
 export const RateLimitWindow = z.object({

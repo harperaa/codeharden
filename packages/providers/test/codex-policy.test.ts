@@ -9,9 +9,13 @@ import { codexPolicy } from "../src/codex/config";
 import { commandRisk, levelAllows } from "../src/codex/policy";
 import type { ServerRequest } from "../src/codex/protocol";
 import { CodexSession } from "../src/codex/session";
-import { askAboutCodedenHomeInThisFile } from "./support/harden-home-asks";
+import {
+  askAboutCodedenHomeInThisFile,
+  askAboutRunTimePathsInThisFile,
+} from "./support/harden-home-asks";
 
 askAboutCodedenHomeInThisFile();
+askAboutRunTimePathsInThisFile();
 
 const T = "thread-x";
 const TURN = "turn-1";

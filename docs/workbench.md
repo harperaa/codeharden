@@ -9,7 +9,7 @@ Everything an agent touches sits next to its chat. Open the right panel with **C
 | Browser | Alt+3 | The session's browser, shared with the agent |
 | Terminal | Alt+4 | Terminals in the worktree |
 | GitHub | Alt+5 | The linked issue and pull request (see [GitHub](github.md)) |
-| Details | Alt+6 | Status, purpose, work key, who started it, what it was forked or handed off from, provider, autonomy, branch, worktree, scope, what's loaded, read-aloud mute |
+| Details | Alt+6 | Status, purpose, work key, who started it, what it was forked or handed off from, provider, autonomy, branch, worktree, scope, the session's subagents, what's loaded, read-aloud mute |
 
 ## The transcript
 
@@ -17,6 +17,7 @@ Everything an agent touches sits next to its chat. Open the right panel with **C
 - Tool calls are grouped into collapsible **work blocks** ("Ran 2 commands and called 1 tool") with live command output.
 - **Plans and todos**, **subagents**, **approvals** and **questions** get their own cards. Approvals and questions are answered right in the card (or from the inbox).
 - **Subagents** run as child threads. Their card shows live status and, once the subagent finishes, what it cost and the tokens, tool calls and time it used (e.g. `≈ $0.42 · 48.2k tokens · 23 tool calls · 1m 12s`) when the provider reports them. Hover the figures for the cost per model, split into input, output, cache reads and cache writes. The cost is priced like the session's: `≈` marks an estimate from list prices, and with a subscription login it is the API-equivalent cost. It is part of the turn's cost, not added on top. Click the card to open the child thread in a side panel. Approvals raised inside a subagent surface in the parent and in the inbox.
+- **All of a session's subagents** are listed in the **Details** tab, also the ones from earlier turns the transcript hasn't loaded: running ones first with what each is doing, then the rest, newest first, with their cost, tokens and time. The heading sums them up, e.g. `2 running · 9 finished · 1 failed · ≈ $1.84`; the cost is part of the session's cost, and a line below says when some subagents have none. **Stopped** means cancelled or cut off. Click a row to open its thread.
 - Each turn's footer shows how long it worked and, where available, its cost and tokens. The session header shows the running total.
 - **Timestamps** (CodeHarden): your message shows when you sent it, under the bubble on the right, and each turn's footer starts, at its left end, with when the agent finished, e.g. `6:49 PM (3 min ago)`; a running turn shows `started 6:49 PM (2 min ago)` beside Working. Times are in your browser's time zone and locale (12- or 24-hour as it has it), with the date on another day and the year in another year; hover one for the full date and zone. They come from the recorded events, and the "ago" part updates every minute. Tool calls carry no timestamp, and exports are unchanged.
 
@@ -218,6 +219,7 @@ A thin strip at the foot of the side panel shows how busy your computer is: **CP
 |---|---|
 | Ctrl/Cmd+K | Command palette |
 | Shift+? | Keyboard shortcuts |
+| Ctrl/Cmd+F | Find in the open session |
 | Ctrl/Cmd+Shift+L | Toggle light / dark |
 | Ctrl/Cmd+, | Settings |
 | Alt+O / Alt+I | Go to the orchestrator / inbox |
@@ -238,6 +240,16 @@ Find what was asked, answered or run in any session, archived ones included.
 - **Search all transcripts**, at the end of that group, opens the **Search transcripts** page (`/search`; also **Search transcripts** in the palette) with every match, newest first, 50 at a time with **Load more**. Narrow it to one project or one role (Agents, PMs, Orchestrator), or turn off **Archived sessions** to leave those out. The query and filters are part of the address (`/search?q=…&project=…&role=…&archived=false`), so a search can be bookmarked.
 - **What's searched.** Prompts, replies and plans, commands, file paths read or edited, search and web queries, subagent tasks and results, questions, approvals, notices and errors; not reasoning, tool output or diffs. Every word you type must appear, in any order, ignoring case and accents, and inside longer words and paths too (`cart` finds `src/cart.ts`).
 - **Opening a match** opens its session at that item instead of the end: it scrolls there, opens its work block if it was folded, and highlights it briefly. A match inside a subagent's thread opens that thread in the right panel, at the item.
+
+### Find in session
+
+**Ctrl/Cmd+F** in a session, a PM's chat or the orchestrator's, or **Find in session** in its **⋯** menu, searches that whole conversation, including the earlier turns that aren't on screen yet and its subagents.
+
+- **Stepping.** It starts at the newest match. **Enter** or **↑** goes to an older one, **Shift+Enter** or **↓** to a newer one, and **Esc** closes the bar and leaves you where you are.
+- **The count** reads `3 of 17`, or `3 of 100+` while there are more matches than it has loaded; stepping on loads them.
+- **What's searched** is the same as above, and here a word of one or two letters works too. The whole message or step is highlighted, not each word in it.
+- **Inside a subagent**, a match shows at the subagent's card and opens its thread in the right panel. On phones and tablets, where that panel would cover the conversation, only the card is shown: tap it to open the thread.
+- In a terminal or a code editor, and on pages without a session, Ctrl/Cmd+F does what it always did there.
 
 ## The utility model
 

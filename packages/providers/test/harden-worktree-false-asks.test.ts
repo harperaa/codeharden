@@ -4,6 +4,9 @@ import { hardenIsCommentText } from "../src/harden/comment-literals";
 import { hardenWithoutNameParts } from "../src/harden/name-parts";
 import { inlineCodePaths } from "../src/policy/inline-code";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
+import { askAboutRunTimePathsInThisFile } from "./support/harden-home-asks";
+
+askAboutRunTimePathsInThisFile();
 
 /**
  * #223: at Full, commands that only touch their own worktree must not stop for an approval, while

@@ -6,13 +6,14 @@ import {
   isLocalWorkUrl,
   LOCAL_WORK_AUTHOR,
   type LocalChange,
+  type LocalCheckResult,
   localWorkUrl,
   type Project,
   type Session,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
+import { hardenChangeKey, hardenLastRun, hardenWithChecked } from "../../harden/local-work";
 import { badRequest, conflict, notFound } from "../errors";
-import { prDiffKey } from "../factory/diff-key";
 import { diffPr } from "../github/diff";
 import { withoutPatch } from "../github/pr-files";
 import type { CreatePullRequestInput, CreatePullRequestResult } from "../github/pull-requests";
@@ -21,7 +22,7 @@ import type { GithubStore } from "../github/store";
 import { type RunnerDeps, runnerForSession, toServiceError } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import { sessionWorkdir } from "../sessions/workdir";
-import type { LocalChecks } from "./checks";
+import { type Command, type LocalChecks, summaryOf } from "./checks";
 import type { ChangedFile, LocalGit } from "./git";
 import type { LocalWorkStore } from "./store";
 
@@ -41,6 +42,10 @@ export interface ChangeNow {
   head: string;
   /** What the default branch would hold after the merge; null while they conflict. */
   tree: string | null;
+  /** What its checks came to, for their output; empty while they haven't finished. */
+  results: LocalCheckResult[];
+  /** Why the default branch's list of checks can't be used; the factory waits then. */
+  problem: string | null;
 }
 
 export const defaultBranchOf = (project: Project): string => project.defaultBranch ?? "main";
@@ -99,13 +104,17 @@ export class LocalChanges {
       );
     }
     const commits = await git.log(project.path, from, head);
+    const tip = await git.branch(project.path, base);
+    const commands = await this.deps.checks.commandsAt(project, tip);
     const issue = input.issue ?? session.issue?.number ?? null;
     // Nothing is awaited between taking a number and recording the change under it.
     const number = existing?.number ?? this.deps.store.nextNumber(project.id);
-    const body = input.body ?? this.deps.store.change(project.id, number)?.body ?? "";
+    const before = this.deps.store.change(project.id, number);
+    const body = input.body ?? before?.body ?? "";
     const now = new Date().toISOString();
     const url = localWorkUrl(project.id, number);
-    const saved = { projectId: project.id, number, body, updatedAt: now };
+    const { hardenChecked } = before ?? {};
+    const saved = { projectId: project.id, number, body, hardenChecked, updatedAt: now };
     this.save({ ...saved, mergeSha: null, undoneSha: null });
     const submitted = this.record({
       id: githubPrId(project.id, number),
@@ -118,7 +127,7 @@ export class LocalChanges {
       headBranch: branch,
       baseBranch: base,
       headSha: head,
-      checks: this.deps.checks.expected(project),
+      checks: this.deps.checks.expected(commands),
       reviewDecision: "none",
       reviews: [],
       mergeable: "unknown",
@@ -174,20 +183,48 @@ export class LocalChanges {
     const { git, checks } = this.deps;
     const head = pr.headSha ?? "";
     const base = await git.branch(project.path, pr.baseBranch);
-    if (!isOpen(pr)) return { pr, base, head, tree: null };
+    if (!isOpen(pr)) return { pr, base, head, tree: null, results: [], problem: null };
     const merged = await git.mergeTree(project.path, base, head);
     const tree = "tree" in merged ? merged.tree : null;
+    const { commands, problem } = await checks.listAt(project, base);
     if (tree && opts.check) {
       const commit = () =>
         git.commitTree(project.path, tree, base, `Check of #${pr.number} on ${pr.baseBranch}`);
-      checks.request(project, { asker: askerOf(pr.number), tree, commit });
+      checks.request(project, { asker: askerOf(pr.number), tree, commands, commit });
     }
+    const checked = this.checked(project, pr.number, head, tree, commands);
     const next: GithubPr = {
       ...pr,
       mergeable: tree ? "mergeable" : "conflicting",
-      checks: tree ? checks.state(project, tree) : EMPTY_CHECKS,
+      checks: checked.checks,
     };
-    return { pr: this.record(next), base, head, tree };
+    return { pr: this.record(next), base, head, tree, results: checked.results, problem };
+  }
+
+  /**
+   * How the checks of a change at `head` stand. Where nothing would run (the default branch has no
+   * checks, or they conflict), the last run at that head still counts when it failed.
+   */
+  private checked(
+    project: Project,
+    number: number,
+    head: string,
+    tree: string | null,
+    commands: Command[],
+  ): { checks: GithubPr["checks"]; results: LocalCheckResult[] } {
+    const { rows, store, checks } = this.deps;
+    const change = store.change(project.id, number);
+    const runOf = (of: string) => store.checkRun(project.id, of);
+    if (tree && commands.length > 0) {
+      const next = hardenWithChecked(change, head, tree, runOf);
+      // Not for a head that new commits replaced meanwhile.
+      if (next && rows.pr(project.id, number)?.headSha === head) this.save(next);
+      const results = checks.finished(project.id, tree, commands)?.results ?? [];
+      return { checks: checks.state(project, tree, commands), results };
+    }
+    const last = hardenLastRun(change, head, runOf);
+    if (last?.state !== "failure") return { checks: EMPTY_CHECKS, results: [] };
+    return { checks: summaryOf(last), results: last.results };
   }
 
   /** Append what differs from the stored row, as the sync does for GitHub's. */
@@ -210,31 +247,32 @@ export class LocalChanges {
 
   /** Everything about a change, from one look at it. */
   async read(project: Project, number: number) {
-    const { pr, tree } = await this.look(project, this.get(project.id, number), { check: true });
+    const found = this.get(project.id, number);
+    const { pr, tree, results, problem } = await this.look(project, found, { check: true });
     const files = await this.files(project, pr);
     const change = this.deps.store.change(project.id, number);
-    const failed = tree ? this.deps.checks.results(project, tree)?.filter((r) => !r.passed) : [];
+    const failed = results.filter((r) => !r.passed);
     const details: GithubPrDetails = {
       ...pr,
       body: change?.body ?? "",
       local: {
         undoneSha: change?.undoneSha ?? null,
-        failures: (failed ?? []).map(({ command, output }) => ({ command, output })),
+        failures: failed.map(({ command, output }) => ({ command, output })),
       },
       additions: files.reduce((n, f) => n + f.additions, 0),
       deletions: files.reduce((n, f) => n + f.deletions, 0),
       changedFiles: files.length,
       mergeState:
         pr.state === "draft" ? "draft" : pr.mergeable === "conflicting" ? "dirty" : "clean",
-      files: files.map(({ sha: _sha, ...f }) => withoutPatch(f)),
+      files: files.map(({ entry: _entry, ...f }) => withoutPatch(f)),
     };
-    // What the change itself changes, whatever happened on the default branch since.
-    return { pr, tree, details, diffKey: prDiffKey(files, files.length) };
+    // What the change itself changes, by git's own ids of it.
+    return { pr, tree, details, problem, diffKey: hardenChangeKey(files) };
   }
 
   async diff(project: Project, number: number): Promise<GithubPrDiff> {
     const pr = this.get(project.id, number);
-    const files = (await this.files(project, pr)).map(({ sha: _sha, ...f }) => f);
+    const files = (await this.files(project, pr)).map(({ entry: _entry, ...f }) => f);
     return { headSha: pr.headSha, changedFiles: files.length, files };
   }
 

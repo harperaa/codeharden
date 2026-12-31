@@ -2,17 +2,27 @@ import { z } from "zod";
 import { Id, ProviderId, Timestamp } from "./common";
 import { FactoryItemStage, MergeCheckName, MergeCheckState, ReviewVerdict } from "./factory-api";
 import { LESSON_MAX } from "./factory-lessons";
+import { ActedForOwner } from "./harden-owner-grants";
 import { VerificationAudit } from "./harden-verification-audit";
 import { VerificationCause } from "./harden-verification-cause";
 import { VerificationProcessEvent } from "./harden-verification-process";
 import { VerificationProposal } from "./harden-verification-proposal";
 import { VerificationGlobalLesson, VerificationSharedDelivery } from "./harden-verification-shared";
+import { VerificationSizeAllowance } from "./harden-verification-size";
+import {
+  VerificationHeadChecks,
+  VerificationNightly,
+  VerificationRelease,
+  VerificationReleaseRemoved,
+} from "./harden-verification-track";
 
 export * from "./harden-verification-audit";
 export * from "./harden-verification-cause";
 export * from "./harden-verification-process";
 export * from "./harden-verification-proposal";
 export * from "./harden-verification-shared";
+export * from "./harden-verification-size";
+export * from "./harden-verification-track";
 
 /**
  * Verification records (`docs/codeharden-verification-design.md` §3.3, §4): append-only facts
@@ -51,14 +61,16 @@ export const VerificationActor = z.object({
 export type VerificationActor = z.infer<typeof VerificationActor>;
 
 /**
- * A run's state (§3.1): `running`, then `passed`, `failed`, `needs_person`, `superseded` (a new
- * head), `abandoned` (closed or merged first) or `error` (a port failed three times).
+ * A run's state (§3.1): `running`, then `passed`, `failed`, `needs_person`, `not_verified` (no CI
+ * reported or no provider could review, so nothing judged the change), `superseded` (a new head),
+ * `abandoned` (closed or merged first) or `error` (a port failed three times).
  */
 export const VerificationRunState = z.enum([
   "running",
   "passed",
   "failed",
   "needs_person",
+  "not_verified",
   "superseded",
   "abandoned",
   "error",
@@ -213,7 +225,8 @@ function runShape(
   }
   if (preflight !== (run.headSha === null)) issue("headSha", "Only a preflight run has no head");
   if (!preflight && run.changeKey !== null) issue("changeKey", "Only a preflight has a changeKey");
-  if (preflight && (run.state === "needs_person" || run.state === "superseded")) {
+  const onlyOfPr = ["needs_person", "not_verified", "superseded"].includes(run.state);
+  if (preflight && onlyOfPr) {
     issue("state", "A preflight ends passed, failed or error");
   }
 }
@@ -360,6 +373,11 @@ export const VerificationOverride = z.object({
   kind: z.enum(["accept", "acknowledge", "merged_unverified"]),
   checks: z.array(VerificationCheckName),
   reason: z.string().max(VERIFICATION_TEXT_MAX),
+  /**
+   * `merged_unverified` only: a manager merged it for the owner although verification couldn't
+   * finish (`merge_pull_request`), with the owner's words behind it. Absent: anyone else's merge.
+   */
+  through: ActedForOwner.optional(),
   at: Timestamp,
 });
 export type VerificationOverride = z.infer<typeof VerificationOverride>;
@@ -595,8 +613,15 @@ export const VerificationFlaky = z.object({
 });
 export type VerificationFlaky = z.infer<typeof VerificationFlaky>;
 
-/** `mode.changed`: a person switched verification mode for the project. */
-export const VerificationModeChange = z.object({ mode: z.boolean(), by: z.literal("person") });
+/**
+ * `mode.changed`: verification mode was switched for the project. It is always a person's choice;
+ * `through` names the manager that made the change on the owner's words.
+ */
+export const VerificationModeChange = z.object({
+  mode: z.boolean(),
+  by: z.literal("person"),
+  through: ActedForOwner.optional(),
+});
 export type VerificationModeChange = z.infer<typeof VerificationModeChange>;
 
 const record = <K extends string, P extends z.ZodType>(kind: K, payload: P) =>
@@ -648,11 +673,20 @@ export const VerificationRecord = z
     record("review.recorded", VerificationReview),
     // Phase 4b: an audit's result on a head, with its input key, for audit reuse.
     record("audit.recorded", VerificationAudit),
+    // Someone let one pull request go over the size limit: who, why and up to which size.
+    record("size.allowed", VerificationSizeAllowance),
     // Phase 6: a global lesson is filed under its source project; a delivery under the project
     // whose PM got it.
     record("global_lesson.recorded", VerificationGlobalLesson),
     record("global_lesson.changed", VerificationGlobalLesson),
     record("shared_check.delivered", VerificationSharedDelivery),
+    // What GitHub reported on a head, a release and a nightly run: each as it now is, whole, and
+    // appended only when it changed (the newest one of a head, a tag or a run's attempt stands).
+    record("head_checks.recorded", VerificationHeadChecks),
+    record("release.recorded", VerificationRelease),
+    // GitHub no longer lists the release's tag: it leaves the page.
+    record("release.removed", VerificationReleaseRemoved),
+    record("nightly.recorded", VerificationNightly),
   ])
   .superRefine((value, ctx) => {
     const payload = value.payload as { projectId?: unknown };

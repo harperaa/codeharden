@@ -28,6 +28,7 @@ export function usageRoutes(s: AppServices) {
       });
     })
     .get("/sessions/:id", async (c) => c.json(await s.usage.sessionUsage(c.req.param("id"))))
+    .get("/sessions/:id/subagents", (c) => c.json(s.usage.sessionSubagents(c.req.param("id"))))
     .get("/projects/:id", async (c) => c.json(await s.usage.projectSpend(c.req.param("id"))))
     .get("/limits", async (c) => c.json(await s.usage.limits()))
     .get("/budgets", async (c) => c.json(await s.usage.budgets()))

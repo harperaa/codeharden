@@ -1,6 +1,7 @@
 import type { EventOf, SetupStep } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
 import { checkpoints, queuedMessages, sessions } from "../db/schema";
+import { hardenEdited } from "../harden/owner-grants/edited";
 import type { StoredStartMeta } from "../services/sessions/repo";
 import type { Tx } from "./projection-db";
 
@@ -72,7 +73,7 @@ export function applyWorkbenchProjection(tx: Tx, e: WorkbenchEvent): void {
         .get();
       if (!row) return;
       tx.update(queuedMessages)
-        .set({ input: { ...row.input, text: e.payload.text } })
+        .set({ input: hardenEdited(row.input, e.payload.text) })
         .where(eq(queuedMessages.id, e.payload.messageId))
         .run();
       return;

@@ -3,12 +3,13 @@ import type { AcpToolState } from "../src/acp/items";
 import { AcpPolicy } from "../src/acp/policy";
 import { ClaudePolicy } from "../src/claude/permissions";
 import { levelAllows } from "../src/codex/policy";
-import { ghApiMethods, ghDestructiveReason } from "../src/harden/gh-destructive";
+import { ghApiMethods, ghDestructive } from "../src/harden/gh-destructive";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
 
 /**
- * CodeHarden: GitHub CLI commands that delete or archive something on GitHub ask at every level,
- * Full included (`src/harden/gh-destructive.ts`). Everything else gh does is judged as before.
+ * CodeHarden: GitHub CLI commands that take a whole repository away ask at every level, and other
+ * deletes on GitHub only at Auto (`src/harden/gh-destructive.ts`). Everything else gh does is
+ * judged as before.
  */
 
 const posix: RiskContext = {
@@ -37,12 +38,7 @@ const ASKS: string[] = [
   "gh repo archive owner/name -y",
   "gh repo archive",
   "gh -R owner/name repo delete --yes",
-  "gh --repo owner/name release delete v1.0.0 --yes",
-  "gh release delete v1.0.0 --cleanup-tag -y",
-  "gh release delete-asset v1.0.0 app.zip -y",
-  "gh release -R owner/name delete v1",
   "GH_REPO=owner/name gh repo delete --yes",
-  "GH_TOKEN=x GH_HOST=github.com gh release delete v1 -y",
   "command gh repo delete owner/name --yes",
   "env GH_REPO=o/r gh repo delete --yes",
   "sudo gh repo delete o/r --yes",
@@ -50,7 +46,6 @@ const ASKS: string[] = [
   "/usr/local/bin/gh repo delete o/r --yes",
   "GH REPO DELETE o/r --YES",
   "git status && gh repo delete o/r --yes",
-  "npm test; gh release delete v1 -y",
   "false || gh repo archive o/r -y",
   "(gh repo delete o/r --yes)",
   "echo $(gh repo delete o/r --yes)",
@@ -63,26 +58,51 @@ const ASKS: string[] = [
   "gh api -XDELETE repos/o/r",
   "gh api -X=DELETE repos/o/r",
   "gh api -x delete repos/o/r",
-  "gh api --method DELETE repos/o/r/git/refs/heads/main",
-  "gh api --method=DELETE repos/o/r/releases/123",
-  "gh api --method=delete repos/o/r/git/refs/tags/v1",
-  "gh api -iXDELETE repos/o/r/branches/main/protection",
   "gh api repos/o/r -X DELETE",
   "gh -X DELETE api repos/o/r",
-  "gh api -X Delete /repos/{owner}/{repo}/actions/runs/1",
-  "gh api -H 'Accept: application/vnd.github+json' --method DELETE user/keys/1",
   "gh api -X PATCH repos/o/r -f visibility=public",
   "gh api -X PATCH repos/o/r -F archived=true",
   "gh api --method PUT /repos/o/r",
   "gh api --method=patch repos/{owner}/{repo} -f private=false",
   "gh api -X PATCH repos/o/r/ -f name=other",
+  // The repository, its owner and name written out or not.
+  "gh api -X PATCH repos/$O/$R -F archived=true",
+  "gh api -X PATCH repos/o/$R -F archived=true",
+  "gh api -X PATCH repos/$REPO -F archived=true",
+  `gh api graphql -f query='mutation { deleteRepository(input: {repositoryId: "x"}) { clientMutationId } }'`,
+  `gh api graphql -F id=x -f query='mutation($id: ID!) { r: ArchiveRepository(input: {repositoryId: $id}) { clientMutationId } }'`,
+  "gh api -X DELETE orgs/acme",
+  "gh api -X DELETE repositories/42",
+  // A part only known when it runs decides what is deleted.
+  'gh api -X DELETE "$ENDPOINT"',
+  "gh api -X DELETE repos/$REPO",
+  'gh api -X DELETE "repos/o/r/$REST"',
+  "gh api -X DELETE repos/o/r/issues/..",
+];
+
+/** Deletes that leave the repository: only Auto (and Supervised) asks. */
+const ASKS_AT_AUTO: string[] = [
+  "gh --repo owner/name release delete v1.0.0 --yes",
+  "gh release delete v1.0.0 --cleanup-tag -y",
+  "gh release delete-asset v1.0.0 app.zip -y",
+  "gh release -R owner/name delete v1",
+  "GH_TOKEN=x GH_HOST=github.com gh release delete v1 -y",
+  "npm test; gh release delete v1 -y",
+  "gh api --method DELETE repos/o/r/git/refs/heads/main",
+  "gh api --method=DELETE repos/o/r/releases/123",
+  "gh api --method=delete repos/o/r/git/refs/tags/v1",
+  "gh api -iXDELETE repos/o/r/branches/main/protection",
+  "gh api -X Delete /repos/{owner}/{repo}/actions/runs/1",
+  "gh api -H 'Accept: application/vnd.github+json' --method DELETE user/keys/1",
+  "gh api -X DELETE repos/$REPO/git/refs/heads/x",
+  "gh api -X DELETE https://api.github.com/repos/o/r/labels/x",
 ];
 
 const ASKS_POWERSHELL: string[] = [
   "gh repo delete owner/name --yes",
   "gh.exe repo delete owner/name --yes",
   "& gh repo delete owner/name --yes",
-  "& 'C:\\Program Files\\GitHub CLI\\gh.exe' release delete v1 -y",
+  "& 'C:\\Program Files\\GitHub CLI\\gh.exe' repo delete o/r --yes",
   "git status; gh api -X DELETE repos/o/r",
   "gh api --method DELETE repos/o/r",
   "$env:GH_REPO='o/r'; gh repo archive -y",
@@ -110,6 +130,12 @@ const UNCHANGED: string[] = [
   "gh api --method POST repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc",
   "gh api -X PATCH repos/o/r/issues/1 -f state=closed",
   "gh api -X PUT repos/o/r/pulls/1/merge",
+  "gh api -X PATCH repos/$R/issues/$N -f state=closed",
+  "gh api -X PATCH repos/$O/$R/issues/$N -f state=closed",
+  "gh api -X PUT repos/o/$R/pulls/$N/merge",
+  `gh api graphql -f query='query { repository(owner: "o", name: "r") { id } }'`,
+  `gh api graphql -f query='mutation { unarchiveRepository(input: {repositoryId: "x"}) { clientMutationId } }'`,
+  "gh api repos/o/r/issues -f title=deleteRepository",
   "gh api -f query=delete graphql",
   "git push origin codeden/task",
   "git push -u origin codeden/task",
@@ -152,6 +178,19 @@ describe("destructive gh commands ask at every level", () => {
     }
   });
 
+  it("asks about a delete that leaves the repository at Auto, not at Full", () => {
+    for (const command of ASKS_AT_AUTO) {
+      const risk = classifyCommand(command, posix);
+      expect(risk, command).toMatchObject({ risky: true, action: "other" });
+      expect(risk, command).not.toHaveProperty("always");
+      expect(new ClaudePolicy("auto", posix).gate("Bash", { command }).ask, command).toBe(true);
+      for (const level of ["full", "unrestricted"] as const) {
+        const claude = new ClaudePolicy(level, posix);
+        expect(claude.gate("Bash", { command }).ask, `${level}: ${command}`).toBe(false);
+      }
+    }
+  });
+
   it("leaves other gh commands, gh api reads and writes, and a plain push as they were", () => {
     for (const command of UNCHANGED) {
       expect(classifyCommand(command, posix).risky, command).toBe(false);
@@ -174,7 +213,7 @@ describe("destructive gh commands ask at every level", () => {
   });
 
   it("reads the command group both as gh does and plainly", () => {
-    const reason = (line: string) => ghDestructiveReason(line.split(" "));
+    const reason = (line: string) => ghDestructive(line.split(" "));
     expect(reason("-r o/r repo delete")).toBeDefined();
     expect(reason("repo -- delete")).toBeDefined();
     expect(reason("repo view o/r")).toBeUndefined();

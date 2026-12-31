@@ -1,4 +1,6 @@
+import { localWords } from "../harden/remote-commands";
 import { mostSevere, type RiskAssessment } from "./assessment";
+import type { WithFunctions } from "./blocks";
 import { binName, CD, unwrap } from "./command-words";
 import { folderBudget } from "./harden-scan";
 import { moveTo } from "./locations";
@@ -133,7 +135,12 @@ export function runFolders(cmd: SimpleCommand, ctx: PathContext): string[] {
   const out: string[] = [];
   let moved = false;
   const budget = folderBudget();
+  // CodeHarden: the words of a command ssh runs on another computer are no programs here
+  // (`../harden/remote-commands`), unless `ssh` may be another command.
+  const redefined = ctx.gitEnv || (ctx as WithFunctions).functions?.has("ssh");
+  const local = redefined ? tokens.length : localWords(tokens);
   for (const [k, token] of tokens.entries()) {
+    if (k >= local) break;
     const bin = binName(token);
     if (bin === "find") out.push(...findFolders(tokens.slice(k + 1), base));
     const options = FOLDER_OPTIONS.get(bin);

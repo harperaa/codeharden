@@ -51,7 +51,13 @@ function State({
 export function VerificationPage() {
   const [days, setDays] = useState<VerificationPageDays>(30);
   const { data, isLoading, error, refetch } = useVerificationPage(days);
-  const runs = data?.projects.reduce((n, p) => n + p.runs + p.open.length, 0) ?? 0;
+  // What is only followed (releases, nightly runs, syncs) is something to show too.
+  const runs =
+    data?.projects.reduce(
+      (n, p) =>
+        n + p.runs + p.open.length + p.releases.length + p.nightlies.length + p.syncs.length,
+      0,
+    ) ?? 0;
   const collapseAll = useVerificationView((s) => s.collapseAll);
   const expandAll = useVerificationView((s) => s.expandAll);
 
@@ -87,8 +93,9 @@ export function VerificationPage() {
       <>
         <State icon={<ShieldCheck />} title="Nothing verified yet">
           <p>
-            Switch on Verification mode in a factory project's PM strip, or ask its PM to verify a
-            pull request. What each run finds shows up here.
+            Verification is on in software and dark factory projects unless you switched it off in
+            the project's PM strip: their next pull request is verified. In any other project, ask
+            its PM to verify a pull request. What each run finds shows up here.
           </p>
         </State>
         {data.projects.map((p) => (

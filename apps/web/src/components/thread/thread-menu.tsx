@@ -36,6 +36,7 @@ import { hasRightPanel } from "@/lib/session-workspace";
 import { useViewport } from "@/lib/viewport";
 import { getDraft, newSessionDraftKey, useComposerStore } from "@/stores/composer";
 import { useLayoutStore } from "@/stores/layout";
+import { useFindMenuItem } from "./find/find-menu-item";
 
 /** A thread's ⋯ menu: everything you can do with it that isn't needed every day. */
 export function ThreadMenu({ session, running }: { session: Session; running: boolean }) {
@@ -54,6 +55,7 @@ export function ThreadMenu({ session, running }: { session: Session; running: bo
   const actions = useSessionActions(session);
   // The orchestrator and the PMs start over instead of being archived (§8.1).
   const fresh = useStartFresh(session, running);
+  const find = useFindMenuItem(session.id);
   return (
     <>
       <DropdownMenu>
@@ -67,7 +69,8 @@ export function ThreadMenu({ session, running }: { session: Session; running: bo
             <MoreHorizontal />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuContent align="end" className="w-60" onCloseAutoFocus={find.onCloseAutoFocus}>
+          {find.item}
           {!phone && (
             <DropdownMenuItem onSelect={layout.toggleFocus}>
               <Maximize2 />

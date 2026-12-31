@@ -9,9 +9,9 @@ import {
 import { errorMessage } from "../../services/errors";
 import { notAuthorFixable } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
-import { settleClosedPr, verifyInboxId } from "./closed-pr";
+import { leavesPending, SWITCHED_OFF_TEXT, settleClosedPr, verifyInboxId } from "./closed-pr";
 import { tellOwnerOfConflict, tellPmOfConflict } from "./conflict-follow-up";
-import { causeOf, type RunCheck } from "./outcome";
+import { causeOf, type RunCheck, wasUnavailable } from "./outcome";
 import {
   awaitingReport,
   carriedByRounds,
@@ -46,6 +46,8 @@ export class RunEnd {
      */
     private readonly merged: (projectId: string, number: number) => Promise<void> = async () =>
       undefined,
+    /** A person switched the mode on (it isn't on only because nobody chose). */
+    private readonly chosen: (projectId: string) => boolean = () => true,
   ) {}
 
   async finish(
@@ -71,23 +73,17 @@ export class RunEnd {
           this.ports.log(`verification: stop the reviewer: ${errorMessage(error)}`),
         );
     }
-    // An alert run's head was verified, then a high alert failed it: when it ends needing a
-    // person, the head reads as failed (not pending), and the person is still asked.
-    const status =
-      state === "passed"
-        ? "success"
-        : state === "failed"
-          ? "failure"
-          : state === "needs_person"
-            ? a.run.trigger === "alert"
-              ? "failure"
-              : "pending"
-            : null;
-    if (status) await this.status.post(a.run, status, statusText(state, why ?? undefined));
-    if (state === "passed" || state === "failed" || state === "needs_person") {
-      this.closeEarlierFix(a, checks, "pushed");
-    }
     const { projectId, prNumber } = a.run;
+    const byMode = a.run.requestedBy.kind === "mode";
+    // Switched off while the mode's own run went on: it leaves nothing pending and asks nobody.
+    const off = byMode && !this.modeActive(projectId) && leavesPending({ ...a.run, state });
+    if (off) await this.status.post(a.run, "error", SWITCHED_OFF_TEXT);
+    else {
+      const status = statusFor(a, state);
+      if (status) await this.status.post(a.run, status, statusText(state, why ?? undefined));
+    }
+    const judged = state === "passed" || state === "failed" || state === "needs_person";
+    if (judged || state === "not_verified") this.closeEarlierFix(a, checks, "pushed");
     // An earlier head needed a person; this one passed, so nothing is asked any more.
     if (state === "passed") {
       this.ports.closeInbox(verifyInboxId(projectId, prNumber), "A later head was verified");
@@ -96,7 +92,14 @@ export class RunEnd {
     if (state === "failed" && a.run.trigger === "retry") {
       this.ports.closeInbox(verifyInboxId(projectId, prNumber), "Verification ran again");
     }
-    if (state === "needs_person") {
+    // What an earlier head asked about isn't this head's question.
+    if (state === "not_verified" || off) {
+      this.ports.closeInbox(
+        verifyInboxId(projectId, prNumber),
+        off ? "Verification was switched off" : "A later run couldn't verify it",
+      );
+    }
+    if (state === "needs_person" && !off) {
       this.ports.inbox({
         id: verifyInboxId(projectId, prNumber),
         projectId,
@@ -105,6 +108,9 @@ export class RunEnd {
         body: why ?? "A check needs a person.",
       });
     }
+    // Where a person switched the mode on, a missing reviewer or CI is the PM's to sort out first;
+    // where it is on by default, the page and the commit status say it and nobody is asked.
+    const pmFirst = state === "not_verified" && byMode && !off && this.chosen(projectId);
     // Each requester gets its one report (a request that joined a mode run included); without
     // one, the mode tells the PM only when a person is needed.
     // This run's findings listed for a person that no report reached yet, claimed before the
@@ -121,7 +127,7 @@ export class RunEnd {
         (f) => f.started.runId === a.run.id && f.finished?.outcome !== "not_sent",
       );
     const carried = carriedByRounds(this.db, projectId, prNumber);
-    if (state === "needs_person" || noRound) {
+    if (state === "needs_person" || state === "not_verified" || noRound) {
       for (const f of this.db.findings({ projectId, prNumber })) {
         if (!onHead(f) || f.state !== "open" || (noRound && carried.has(f.id))) continue;
         // A refused write never stops the report: the finding stays open, and the late pass
@@ -160,7 +166,7 @@ export class RunEnd {
         ? state === "superseded"
           ? []
           : a.requesters
-        : state === "needs_person" || listed.length > 0
+        : (state === "needs_person" && !off) || pmFirst || listed.length > 0
           ? [null]
           : [];
     let told = false;
@@ -177,6 +183,16 @@ export class RunEnd {
     }
     // No report went out: the late pass tells of them once it can.
     endReport(this.db, now, claim, told);
+    // No PM to sort it out: the person who switched verification on hears of it.
+    if (pmFirst && !told) {
+      this.ports.inbox({
+        id: verifyInboxId(projectId, prNumber),
+        projectId,
+        prNumber,
+        title: `#${prNumber} couldn't be verified`,
+        body: why ?? "Nothing could judge it.",
+      });
+    }
   }
 
   /**
@@ -254,6 +270,24 @@ export class RunEnd {
   }
 }
 
+/** The commit status a run ends with; null leaves the head's as it is. */
+function statusFor(a: ActiveRun, state: VerificationRunFinished["state"]) {
+  switch (state) {
+    case "passed":
+      return "success";
+    case "failed":
+      return "failure";
+    // An alert run's head was verified, then a high alert failed it: when it ends needing a
+    // person, the head reads as failed (not pending), and the person is still asked.
+    case "needs_person":
+      return a.run.trigger === "alert" ? "failure" : "pending";
+    case "not_verified":
+      return "error";
+    default:
+      return null;
+  }
+}
+
 /** The checks that hadn't passed (or been skipped) on this run, by each check's latest result. */
 export function notPassedOn(db: VerificationRecordDb, runId: string): MergeCheck["name"][] {
   const done = latestPerCheck(db.checks({ runId }))
@@ -280,7 +314,14 @@ export async function failedAndFixed(
   const { run } = a;
   // A run superseded (or let go by a new record) while its step waited dispatches nothing.
   if (a.ended) return;
-  const failures = checks.filter((c) => c.state === "fail");
+  const failed = checks.filter((c) => c.state === "fail");
+  // What was missing (no CI, no reviewer) is nobody's to fix; with nothing else, it decides.
+  const found = failed.filter((c) => !wasUnavailable(c, a, failedCi));
+  if (failed.length > 0 && found.length === 0) {
+    const why = failed.map((c) => `${c.name}: ${c.detail ?? ""}`).join("; ");
+    return end.finish(a, "not_verified", why, checks);
+  }
+  const failures = found;
   const summary = failures.map((c) => c.name).join(", ");
   // A request's run, one started again by itself included, never gets a fix round.
   if (run.requestedBy.kind === "pm" || !end.modeActive(run.projectId)) {

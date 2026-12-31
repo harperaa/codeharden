@@ -13,6 +13,7 @@ import { inArray } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { threads } from "../../db/schema";
 import { HIGHLIGHT_CLOSE, HIGHLIGHT_OPEN } from "./item-text";
+import { sessionCandidates } from "./session-candidates";
 import { snippetParts } from "./snippet";
 import { termTrigrams } from "./trigrams";
 
@@ -78,14 +79,13 @@ interface ItemRow {
 export function searchTranscripts(db: Db, query: TranscriptSearchQuery): TranscriptSearchResponse {
   const q = cleanSearchQuery(query.q);
   const parsed = parseQuery(q);
-  const match = matchExpression(db, parsed.terms);
-  if (!match) return { query: q, hits: [], nextCursor: null };
+  const candidates = candidatesFor(db, query, parsed);
+  if (!candidates) return { query: q, hits: [], nextCursor: null };
 
-  const { text, params } = candidateQuery(query, match);
   const found: CandidateRow[] = [];
   let scanned = 0;
   let lastId: number | undefined;
-  for (const row of db.$client.prepare(text).iterate(...params) as Iterable<CandidateRow>) {
+  for (const row of candidates) {
     scanned++;
     lastId = row.id;
     if (row.text !== null && containsAll(row.text, parsed.folded)) {
@@ -126,14 +126,36 @@ export function searchTranscripts(db: Db, query: TranscriptSearchQuery): Transcr
 }
 
 /**
- * Candidates newest first: the FTS5 index walks its rowids (ordered by creation time) down from
- * the cursor, so the query streams and stops as soon as the caller has enough. Session filters
- * blank `text` instead of dropping the row, so every row looked at counts against the budget.
+ * The rows to check for a query, newest first: one session's own (`sessionCandidates`), or every
+ * session's from the full-text index. Null when the query has nothing to search with.
  */
-function candidateQuery(
+function candidatesFor(
+  db: Db,
   query: TranscriptSearchQuery,
-  match: string,
-): { text: string; params: SQLInputValue[] } {
+  parsed: ParsedQuery,
+): Iterable<CandidateRow> | null {
+  if (query.sessionId) {
+    if (parsed.folded.length === 0) return null;
+    const { column, params } = filteredText(query);
+    const before = query.cursor ? Number(query.cursor) : undefined;
+    const from = { sessionId: query.sessionId, before, limit: CANDIDATE_BUDGET };
+    return sessionCandidates<CandidateRow>(db, from, column, params);
+  }
+  const match = matchExpression(db, parsed.terms);
+  if (!match) return null;
+  const { text, params } = candidateQuery(query, match);
+  return db.$client.prepare(text).iterate(...params) as Iterable<CandidateRow>;
+}
+
+/**
+ * The text column of a candidate. Session filters blank it instead of dropping the row, so every
+ * row looked at counts against the budget.
+ */
+function filteredText(query: TranscriptSearchQuery): {
+  column: string;
+  params: SQLInputValue[];
+  filtered: boolean;
+} {
   const params: SQLInputValue[] = [];
   const filters: string[] = [];
   if (query.projectId) {
@@ -145,15 +167,28 @@ function candidateQuery(
     params.push(query.role);
   }
   if (!query.includeArchived) filters.push("ss.archived_at IS NULL");
-  const text = filters.length > 0 ? `CASE WHEN ${filters.join(" AND ")} THEN s.text END` : "s.text";
+  const filtered = filters.length > 0;
+  const column = filtered ? `CASE WHEN ${filters.join(" AND ")} THEN s.text END` : "s.text";
+  return { column, params, filtered };
+}
+
+/**
+ * Candidates newest first: the FTS5 index walks its rowids (ordered by creation time) down from
+ * the cursor, so the query streams and stops as soon as the caller has enough.
+ */
+function candidateQuery(
+  query: TranscriptSearchQuery,
+  match: string,
+): { text: string; params: SQLInputValue[] } {
+  const { column, params, filtered } = filteredText(query);
   params.push(match);
   if (query.cursor) params.push(Number(query.cursor));
   return {
     text: `
-      SELECT s.id, s.session_id, s.item_id, ${text} AS text
+      SELECT s.id, s.session_id, s.item_id, ${column} AS text
       FROM item_search_fts f
       JOIN item_search s ON s.id = f.rowid
-      ${filters.length > 0 ? "LEFT JOIN sessions ss ON ss.id = s.session_id" : ""}
+      ${filtered ? "LEFT JOIN sessions ss ON ss.id = s.session_id" : ""}
       WHERE item_search_fts MATCH ? ${query.cursor ? "AND f.rowid < ?" : ""}
       ORDER BY f.rowid DESC
     `,

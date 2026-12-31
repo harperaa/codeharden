@@ -21,6 +21,7 @@ import { Project } from "./entities/project";
 import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
 import { GITHUB_EVENT_PAYLOADS } from "./github";
+import { OwnerGrant, OwnerGrantsEnded, OwnerRelease } from "./harden-owner-grants";
 import { LOCAL_WORK_EVENT_PAYLOADS } from "./local-work";
 import { ConflictRecord, Notice } from "./orchestration";
 import { PtyId } from "./runner/commands";
@@ -188,6 +189,10 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("factory.repository.updated", FACTORY_EVENT_PAYLOADS["factory.repository.updated"]),
   /** The factory tutorial moved on (§13): the whole of it, an upsert. */
   globalEvent("tutorial.updated", z.object({ tutorial: Tutorial })),
+  // CodeHarden: what the owner told a manager to see through, and its end (`harden-owner-grants.ts`).
+  globalEvent("owner.grant.created", z.object({ grant: OwnerGrant })),
+  globalEvent("owner.grant.ended", OwnerGrantsEnded),
+  globalEvent("owner.release.started", z.object({ release: OwnerRelease })),
 ]);
 export type EventEnvelope = z.infer<typeof EventEnvelope>;
 export type EventType = EventEnvelope["type"];

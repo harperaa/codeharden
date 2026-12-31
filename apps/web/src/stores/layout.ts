@@ -30,9 +30,15 @@ interface LayoutState {
   rightTab: RightTab;
   /**
    * Subagent thread shown in the right panel's Thread tab; `focusItemId` (a search hit) opens
-   * it at that item instead of the end.
+   * it at that item instead of the end, and `itemId` (the subagent's own item) lets the panel
+   * load the thread when the turn that started it isn't loaded.
    */
-  childThread: { sessionId: string; threadId: string; focusItemId?: string } | null;
+  childThread: {
+    sessionId: string;
+    threadId: string;
+    focusItemId?: string;
+    itemId?: string;
+  } | null;
   drawerOpen: boolean;
   drawerHeight: number;
   expandedProjects: Record<string, boolean>;
@@ -62,7 +68,12 @@ interface LayoutState {
   setRightWidth: (w: number) => void;
   toggleRight: (open?: boolean) => void;
   openRightTab: (tab: RightTab) => void;
-  openChildThread: (sessionId: string, threadId: string, focusItemId?: string) => void;
+  openChildThread: (
+    sessionId: string,
+    threadId: string,
+    focusItemId?: string,
+    itemId?: string,
+  ) => void;
   setDrawerHeight: (h: number) => void;
   toggleDrawer: (open?: boolean) => void;
   toggleProject: (id: string, open?: boolean) => void;
@@ -118,9 +129,14 @@ export const useLayoutStore = create<LayoutState>()(
           rightSheetOpen: true,
           rightSlideIn: !s.rightOpen,
         })),
-      openChildThread: (sessionId, threadId, focusItemId) =>
+      openChildThread: (sessionId, threadId, focusItemId, itemId) =>
         set((s) => ({
-          childThread: { sessionId, threadId, ...(focusItemId ? { focusItemId } : {}) },
+          childThread: {
+            sessionId,
+            threadId,
+            ...(focusItemId ? { focusItemId } : {}),
+            ...(itemId ? { itemId } : {}),
+          },
           focusMode: false,
           rightTab: "thread",
           rightOpen: true,

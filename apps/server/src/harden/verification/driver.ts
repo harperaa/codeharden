@@ -3,14 +3,14 @@ import { errorMessage } from "../../services/errors";
 import { evaluateChecks } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { AuditStep } from "./audit-reuse";
-import { computeCi } from "./ci";
+import { computeCi, VERIFICATION_STATUS_CONTEXT } from "./ci";
 import { ciNotApplicable } from "./ci-applicable";
 import { ciConflict } from "./ci-conflict";
 import { flakyNote } from "./ci-rerun";
 import { ciWithRerun } from "./ci-rerun-step";
 import { LocalTests } from "./local-tests";
 import { localFlakyNote } from "./local-tests-plan";
-import { causeOf, outcomeOf, type RunCheck, withSkippedAudit } from "./outcome";
+import { causeOf, outcomeOf, type RunCheck, wasUnavailable, withSkippedAudit } from "./outcome";
 import { confirmedTool, liveAlertUrls, type OutsideReview, toolsReported } from "./outside-review";
 import type { PrRead, VerificationPorts } from "./ports";
 import { REVIEW_NUDGE } from "./prompts";
@@ -21,6 +21,12 @@ import { decideReview } from "./review-plan";
 import { briefOutsideReviewer, startReviewer } from "./reviewer-start";
 import { reviewerFound } from "./reviewer-wait";
 import { failedAndFixed, type RunEnd } from "./run-end";
+import {
+  sizeAllowance,
+  takeAllowance,
+  tellManagerOfSize,
+  withSizeAllowance,
+} from "./size-allowance";
 
 /** How long a reviewer whose turn failed is left to its session's own retry. */
 const FAILED_REVIEWER_MINUTES = 5;
@@ -97,13 +103,19 @@ export class RunDriver {
     }
     const nowMs = this.ports.now().getTime();
     const tuning = this.ports.tuning(run.projectId);
+    const allowed = sizeAllowance(this.db, {
+      projectId: run.projectId,
+      prNumber: run.prNumber,
+      sessionId: a.owner?.id ?? null,
+    });
     const evaluate = (
       checks: ChecksState,
       failed: string[],
       evidence: { screenshots: boolean; testOutput: boolean } | null,
-    ) =>
-      evaluateChecks({
-        pr: { ...(a.pr as NonNullable<ActiveRun["pr"]>), checks, failedChecks: failed },
+    ) => {
+      const pr = { ...(a.pr as NonNullable<ActiveRun["pr"]>), checks, failedChecks: failed };
+      const result = evaluateChecks({
+        pr,
         issueTitle: null,
         review: a.verdict,
         approvedHead: a.verdict ? run.headSha : null,
@@ -117,15 +129,19 @@ export class RunDriver {
         ciTimedOut: nowMs - a.firstSeenMs >= this.ports.ciGraceMs,
         limits: a.project.factoryLimits,
         tuning,
+        // `withSizeAllowance` says who allowed it, and up to which size.
         largeChange: null,
         revert: false,
         areas: this.ports.areas(run.projectId),
         now: this.ports.now().toISOString(),
       });
+      return withSizeAllowance(result.checks, pr, tuning, allowed);
+    };
 
     // Stage 0: protected paths and size stop the run before any model call.
     if (!a.stage0Done) {
-      const first = evaluate("pending", [], null).checks;
+      takeAllowance({ ports: this.ports, db: this.db }, a, allowed);
+      const first = evaluate("pending", [], null);
       const stops = first.filter(
         (c) => (c.name === "protected_paths" || c.name === "size") && c.state === "fail",
       );
@@ -134,7 +150,9 @@ export class RunDriver {
           this.record(a, c, []);
         }
         const why = stops.map((c) => c.detail ?? c.name).join("; ");
-        return this.end.finish(a, "needs_person", why, first);
+        // One that is only too large goes to the project's manager, not to a person.
+        const told = await tellManagerOfSize(this.ports, a, stops);
+        return this.end.finish(a, told ? "failed" : "needs_person", why, first);
       }
       a.stage0Done = true;
     }
@@ -147,6 +165,9 @@ export class RunDriver {
     this.localTests.kick(a);
 
     const head = await gh.headChecks(run.projectId, run.headSha);
+    if (a.ended) return;
+    const others = head.statuses.filter((t) => t.context !== VERIFICATION_STATUS_CONTEXT);
+    if (head.runs.length + others.length > 0) await this.end.status.hasCi(run);
     // A listed check whose workflow's path or branch filter keeps it off this pull request.
     const notApplicable = await ciNotApplicable(this.ports, a, head);
     if (a.ended) return;
@@ -210,8 +231,7 @@ export class RunDriver {
     // Judged on GitHub's severity now: an alert raised to high or critical fails `security`.
     const severityNow = new Map(outside.alerts.map((x) => [x.url, x.severity]));
     const high = openOutside.filter((f) => this.outside.isHighNow(f));
-    const evaluated = evaluate(ci.state, ci.failed, evidence);
-    let merge = evaluated.checks;
+    let merge = evaluate(ci.state, ci.failed, evidence);
     if (a.auditSkipped) ({ checks: merge } = withSkippedAudit(merge, a.verdict, a.auditSkipped));
     const checks: RunCheck[] = merge.map((c): MergeCheck => {
       if (c.name === "security" && high.length > 0) {
@@ -224,9 +244,11 @@ export class RunDriver {
       }
       if (c.name === "ci" && conflict) return { ...c, ...conflict };
       if (c.name === "ci" && c.state === "pending" && ci.pendingWhy) {
-        return ci.person
-          ? { ...c, state: "fail", escalate: true, detail: ci.person.detail }
-          : { ...c, detail: ci.pendingWhy };
+        if (!ci.person) return { ...c, detail: ci.pendingWhy };
+        // A check that failed is the author's to fix, whatever else never reported.
+        return ci.failed.length > 0
+          ? { ...c, state: "fail", detail: `CI failed: ${ci.failed.join(", ")}. ${ci.pendingWhy}` }
+          : { ...c, state: "fail", escalate: true, detail: ci.person.detail };
       }
       if (c.name === "review" && a.reviewPerson && !a.verdict) {
         return { ...c, state: "fail", escalate: true, detail: a.reviewPerson.detail };
@@ -253,8 +275,15 @@ export class RunDriver {
     for (const c of checks) this.record(a, c, ci.failed, ci.person?.cause, flaky, localFlaky);
     const outcome = outcomeOf(checks);
     if (outcome === "escalate") {
-      const why = checks.filter((c) => c.escalate).map((c) => `${c.name}: ${c.detail ?? ""}`);
-      return this.end.finish(a, "needs_person", why.join("; "), checks);
+      const asks = checks.filter((c) => c.escalate);
+      const reasons = asks.map((c) => `${c.name}: ${c.detail ?? ""}`).join("; ");
+      if (!asks.every((c) => wasUnavailable(c, a, ci.failed))) {
+        return this.end.finish(a, "needs_person", reasons, checks);
+      }
+      // Only what would have judged it was missing. A failure found beside that is still fixed.
+      if (checks.every((c) => c.state !== "fail" || wasUnavailable(c, a, ci.failed))) {
+        return this.end.finish(a, "not_verified", reasons, checks);
+      }
     }
     if (outcome === "pass") {
       // An outside finding on an otherwise passing run starts no round: it is listed for a person.
@@ -405,7 +434,7 @@ export class RunDriver {
     if (a.stalls >= 2) {
       a.reviewPerson = {
         cause: "reviewer_stalled",
-        detail: `Two reviewers stopped without a verdict${failure ? ` (the last one failed: ${failure.slice(0, 200)})` : ""}: a person reviews it`,
+        detail: `Two reviewers stopped without a verdict${failure ? ` (the last one failed: ${failure.slice(0, 200)})` : ""}, so it wasn't reviewed`,
       };
     }
   }

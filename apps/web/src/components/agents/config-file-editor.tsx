@@ -1,6 +1,6 @@
 import type { AgentConfigDiff, AgentConfigFile, AgentConfigLocator } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, RotateCcw, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, Copy, RotateCcw, Save, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { OutdatedNote } from "@/components/common/unsaved";
@@ -46,6 +46,7 @@ export function ConfigFileEditor({
   onChanged,
   hidden,
   onBack,
+  onCopy,
 }: {
   file: AgentConfigFile;
   placeholder?: string;
@@ -55,6 +56,8 @@ export function ConfigFileEditor({
   hidden?: boolean;
   /** Adds a Back button that returns to the file list (phones). */
   onBack?: () => void;
+  /** Adds a "Copy to…" button (skills). */
+  onCopy?: () => void;
 }) {
   const client = useClient();
   const queryClient = useQueryClient();
@@ -161,12 +164,26 @@ export function ConfigFileEditor({
         )}
         {/* Phones: the actions start a second row. */}
         <span aria-hidden className="hidden max-md:block max-md:basis-full" />
+        {/* Its text gives way to the copy button on phones, so the actions stay on one row. */}
         <span className="ml-auto shrink-0 text-3xs text-muted-foreground">
-          {file.modifiedAt ? `edited ${ageShort(file.modifiedAt)} ago` : ""}
+          <span className={onCopy && "max-md:hidden"}>
+            {file.modifiedAt ? `edited ${ageShort(file.modifiedAt)} ago` : ""}
+          </span>
         </span>
         <Button size="xs" variant="ghost" disabled={!dirty} onClick={unsaved.drop}>
           <RotateCcw /> Revert
         </Button>
+        {exists && onCopy && (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="pointer-coarse:min-w-10"
+            onClick={onCopy}
+            aria-label={`Copy ${file.name} to…`}
+          >
+            <Copy /> <span className="max-md:hidden">Copy to…</span>
+          </Button>
+        )}
         {exists && (
           <Button
             size="xs"

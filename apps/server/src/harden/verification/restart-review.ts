@@ -5,10 +5,10 @@ import { isSync, ownershipOf } from "./facts";
 import type { VerificationPorts } from "./ports";
 import { latestPerCheck, type PrRun, type VerificationRecordDb } from "./record-db";
 import { qualifies } from "./rules";
+import { allowedSizeDue } from "./size-allowance";
 
 /**
- * A review that was handed to a person because no provider could take it (`reviewer-wait.ts`)
- * starts again by itself once a provider can, so nobody has to ask for it after a usage limit
+ * A review that didn't happen because no provider could take it (`reviewer-wait.ts`) starts again by itself once a provider can, so nobody has to ask for it after a usage limit
  * resets. Once per head: the record says whether it did, so a restart of the app doesn't start it
  * a second time. Only while that run is still the pull request's latest and its head is
  * unchanged; a run the mode started also needs the mode on and a pull request it still takes.
@@ -28,14 +28,15 @@ export interface RestartCtx {
 }
 
 /**
- * The run ended needing a person because no provider could take its review. Never an alert run:
+ * The run ended without a review because no provider could take it. Never an alert run:
  * its head reads as failed until a person has looked, and a new run would set that to pending.
  */
 function handedOver(db: VerificationRecordDb, run: PrRun): boolean {
   return (
     run.origin === "verification" &&
     run.trigger !== "alert" &&
-    run.state === "needs_person" &&
+    // `needs_person` before such runs ended `not_verified`.
+    (run.state === "not_verified" || run.state === "needs_person") &&
     latestPerCheck(db.checks({ runId: run.id })).some(
       (c) => c.check === "review" && c.state === "fail" && c.cause === "provider_unavailable",
     )
@@ -75,12 +76,20 @@ export class RestartReviews {
       for (const pr of c.ports.github.openPrs(project.id)) {
         if (!c.live() || c.db.status().state !== "ok") return;
         const last = restartDue(c.db, project.id, pr.number, pr.headSha);
-        if (last) await this.restart(c, project, last);
+        // A run its size stopped before any review, which was allowed since.
+        const allowed = last ? null : allowedSizeDue(c.db, project.id, pr.number, pr.headSha);
+        if (last) await this.restart(c, project, last, "review");
+        else if (allowed) await this.restart(c, project, allowed, "size");
       }
     }
   }
 
-  private async restart(c: RestartCtx, project: Project, last: PrRun): Promise<void> {
+  private async restart(
+    c: RestartCtx,
+    project: Project,
+    last: PrRun,
+    why: "review" | "size",
+  ): Promise<void> {
     const { ports } = c;
     const byMode = last.requestedBy.kind === "mode";
     if (byMode && !c.modeActive(project.id)) return;
@@ -90,7 +99,8 @@ export class RestartReviews {
       provider: author?.provider ?? null,
       model: author?.model ?? null,
     });
-    if ("wait" in pick) return;
+    // A run its size stopped never got as far as a reviewer: it starts, and waits for one itself.
+    if (why === "review" && "wait" in pick) return;
     const nowMs = ports.now().getTime();
     if (nowMs - (this.tried.get(last.id) ?? -Infinity) < RESTART_RECHECK_MS) return;
     this.tried.set(last.id, nowMs);
@@ -130,7 +140,7 @@ export class RestartReviews {
       if (result.kind !== "started") return;
       this.tried.delete(last.id);
       ports.log(
-        `verification: #${last.prNumber}: ${pick.provider} can review again, so the review starts again`,
+        `verification: #${last.prNumber}: ${why === "size" ? "its size is allowed now" : "a provider can review again"}, so it starts again`,
       );
     } catch (error) {
       ports.log(`verification: #${last.prNumber}: start again: ${errorMessage(error)}`);

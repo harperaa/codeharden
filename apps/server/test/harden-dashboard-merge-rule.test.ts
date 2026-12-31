@@ -1,6 +1,11 @@
-import { DASHBOARD_ACK_PATHS_MAX, type DashboardItemState } from "@codeden/contracts";
+import {
+  DASHBOARD_ACK_PATHS_MAX,
+  type DashboardItemState,
+  type GithubCheck,
+} from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
-import type { PrFacts } from "../src/harden/dashboard/facts";
+import { EMPTY_FACTORY_VIEW } from "../src/harden/dashboard/deps";
+import { type PrFacts, prFacts, prState } from "../src/harden/dashboard/facts";
 import {
   LARGE_CHANGE_FILES,
   LARGE_CHANGE_LINES,
@@ -8,6 +13,8 @@ import {
   mergeBlockers,
   mergeNote,
 } from "../src/harden/dashboard/merge-rule";
+import { VERIFICATION_STATUS_CONTEXT } from "../src/harden/verification/ci";
+import { pr, T0 } from "./support/dashboard-env";
 
 /**
  * The merge rule on its own (`merge-rule.ts`). The route suite
@@ -128,6 +135,48 @@ describe("mergeBlockers", () => {
     expect(mergeBlockers(checks(1, 1, 0), "ready", none)).toEqual(["a check failed"]);
     expect(mergeBlockers(checks(0, 1, 0), "ready", none)).toEqual(["checks are still running"]);
     expect(mergeBlockers(checks(0, 0, 0), "ready", none)).toEqual(["no check passed"]);
+  });
+
+  it("blocks while CI isn't known to have passed, whatever the counts say", () => {
+    expect(mergeBlockers(facts({ ciPassed: true }), "ready", none)).toEqual([]);
+    expect(mergeBlockers(facts({ ciPassed: null }), "ready", none)).toEqual([
+      "it isn't known yet whether all of its CI passed",
+    ]);
+    expect(mergeBlockers(facts({ ciPassed: false }), "ready", none)).toEqual([
+      "a CI check it needs hasn't passed yet",
+    ]);
+    const clean = facts();
+    expect(prState(clean, false)).toBe("ready");
+    expect(prState({ ...clean, ciPassed: true }, false)).toBe("ready");
+    expect(prState({ ...clean, ciPassed: null }, false)).toBe("waiting");
+    expect(prState({ ...clean, ciPassed: false }, false)).toBe("waiting");
+  });
+
+  it("leaves verification's own status out, pending or failed", () => {
+    const of = (own: GithubCheck | null) => {
+      const checks: GithubCheck[] = [
+        { name: "test", status: "completed", conclusion: "success", url: null },
+        ...(own ? [own] : []),
+      ];
+      const pending = own?.status === "in_progress" ? 1 : 0;
+      const failed = own && !pending ? 1 : 0;
+      const state = failed ? "failure" : pending ? "pending" : "success";
+      return prFacts({
+        pr: pr("p1", 42, {
+          checks: { state, total: checks.length, passed: 1, failed, pending, checks },
+        }),
+        files: null,
+        factory: EMPTY_FACTORY_VIEW,
+        trusted: new Set(["owner"]),
+        now: T0,
+      }).shown;
+    };
+    const own = { name: VERIFICATION_STATUS_CONTEXT, url: null };
+    const without = of(null);
+    expect(without.checks).toMatchObject({ total: 1, passed: 1, failed: 0, pending: 0 });
+    // The fingerprint included: its status moving on doesn't undo what a person looked at.
+    expect(of({ ...own, status: "in_progress", conclusion: null })).toEqual(without);
+    expect(of({ ...own, status: "completed", conclusion: "failure" })).toEqual(without);
   });
 
   it("asks for the files to be read before reporting labels", () => {

@@ -1,5 +1,6 @@
 import {
   VerificationAcceptRequest,
+  VerificationAllowSizeRequest,
   VerificationEscapeDecision,
   VerificationEscapeRequest,
   VerificationFindingConfirm,
@@ -12,6 +13,7 @@ import { jsonBody } from "../../routes/validate";
 import { isRemoteRequest } from "../../security";
 import type { AppServices } from "../../services/container";
 import { badRequest, errorMessage, forbidden } from "../../services/errors";
+import { actedForOwner } from "../owner-grants/acted";
 import { activeCountOf } from "./active-count";
 import { decideEscape } from "./fix-forward";
 import { learningRoutes, startHardenLearning, stopHardenLearning } from "./learning-routes";
@@ -51,17 +53,26 @@ export function startHardenVerification(s: AppServices): void {
         service().onEvent(e.type, { projectId: pr.projectId, number: pr.number });
     }
   });
+  // What the page follows on GitHub (`track/`), beside the runs: never in their way.
+  const follow = () =>
+    void service()
+      .tracker?.tick()
+      .catch((error: unknown) =>
+        console.warn(`[codeharden] verification: following GitHub: ${errorMessage(error)}`),
+      );
   const first = setTimeout(() => {
     void Promise.resolve()
       .then(() => service().resume())
       .catch((error: unknown) =>
         console.warn(`[codeharden] verification: resume: ${errorMessage(error)}`),
-      );
+      )
+      .then(follow);
   }, 5_000);
   const tick = setInterval(() => {
     void service()
       .tick()
       .catch((error: unknown) => console.warn(`[codeharden] verification: ${errorMessage(error)}`));
+    follow();
   }, TICK_MS);
   first.unref?.();
   tick.unref?.();
@@ -84,7 +95,8 @@ export function stopHardenVerification(s: AppServices): void {
 
 /**
  * `/api/harden/dashboard/verification` (design §4, "Routes"): the project's mode for the PM
- * strip's switch. Changing it is for this computer only, and no MCP tool reaches it.
+ * strip's switch. Changing it is for this computer only; a manager changes it only on the owner's
+ * words (`owner-grants/`), and no other session does.
  */
 export function verificationRoutes(s: AppServices) {
   const prOf = (raw: string) => {
@@ -106,9 +118,36 @@ export function verificationRoutes(s: AppServices) {
       s.projects.get(id);
       return c.json(prRunsOf(verificationOf(s).db, id, prOf(c.req.param("n"))));
     })
+    .get("/projects/:id/prs/:n/checks", async (c) => {
+      const id = c.req.param("id");
+      s.projects.get(id);
+      const prNumber = prOf(c.req.param("n"));
+      const { tracker } = verificationOf(s);
+      return c.json(
+        (await tracker?.prChecks(id, prNumber)) ?? {
+          projectId: id,
+          prNumber,
+          checks: null,
+          problem: null,
+        },
+      );
+    })
     .post("/projects/:id/prs/:n/verify", async (c) => {
       const res = await verificationOf(s).request(c.req.param("id"), prOf(c.req.param("n")), null);
       return c.json({ kind: res.kind, text: res.text });
+    })
+    .post("/projects/:id/prs/:n/allow-size", jsonBody(VerificationAllowSizeRequest), async (c) => {
+      if (isRemoteRequest(c)) {
+        throw forbidden(
+          "A pull request's size is allowed on the computer running the app.",
+          "this_computer_only",
+        );
+      }
+      const id = c.req.param("id");
+      s.projects.get(id);
+      const input = { number: prOf(c.req.param("n")), reason: c.req.valid("json").reason };
+      const by = { kind: "person", sessionId: null } as const;
+      return c.json({ text: await verificationOf(s).allowLarge(id, input, by) });
     })
     .post("/accept", jsonBody(VerificationAcceptRequest), (c) => {
       // As a Dashboard merge: a person on the computer running the app, never another device.
@@ -174,7 +213,7 @@ export function verificationRoutes(s: AppServices) {
       }
       const view =
         patch.mode !== undefined
-          ? verificationOf(s).setMode(id, patch.mode)
+          ? verificationOf(s).setMode(id, patch.mode, actedForOwner(c))
           : verificationOf(s).modeView(id);
       return c.json(view);
     })

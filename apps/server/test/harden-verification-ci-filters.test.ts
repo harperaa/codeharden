@@ -1,11 +1,21 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { computeCi, type HeadCheckRun } from "../src/harden/verification/ci";
 import {
+  expectedJobs,
   type FilterInput,
   notApplicableChecks,
-  patternRegExp,
-  type WorkflowFile,
 } from "../src/harden/verification/ci-filters";
+import {
+  fixedParts,
+  type Mode,
+  patternMatcher,
+  templateMatcher,
+  Unreadable,
+  WORKFLOW_LIMITS,
+  Work,
+} from "../src/harden/verification/ci-patterns";
 
 /**
  * Issue #227: a listed CI check whose workflow's path or branch filter keeps it off a pull request
@@ -14,6 +24,11 @@ import {
  */
 
 const COMPARE = "No looser classifier verdicts";
+
+interface WorkflowFile {
+  path: string;
+  text: string;
+}
 
 const classifier = (extra = ""): WorkflowFile => ({
   path: ".github/workflows/harden-classifier-compare.yml",
@@ -168,18 +183,126 @@ describe("notApplicableChecks", () => {
   });
 });
 
-describe("patternRegExp", () => {
-  it("translates GitHub's filter patterns", () => {
-    const re = (p: string) => patternRegExp(p, "narrow");
-    expect(re("*.md").test("README.md")).toBe(true);
-    expect(re("*.md").test("docs/a.md")).toBe(false);
-    expect(re("**.md").test("docs/a.md")).toBe(true);
-    expect(re("docs/**").test("docs/a/b.txt")).toBe(true);
-    expect(re("v[12].x").test("v2.x")).toBe(true);
-    expect(re("ab?c").test("ac")).toBe(true);
-    expect(re("ab+c").test("abbc")).toBe(true);
-    expect(re("a\\*b").test("a*b")).toBe(true);
-    expect(re("a.b").test("axb")).toBe(false);
+describe("patternMatcher", () => {
+  const match = (p: string, value: string, mode: Mode = "narrow") => patternMatcher(p, mode)(value);
+
+  it("reads GitHub's filter patterns", () => {
+    expect(match("*.md", "README.md")).toBe(true);
+    expect(match("*.md", "docs/a.md")).toBe(false);
+    expect(match("**.md", "docs/a.md")).toBe(true);
+    expect(match("docs/**", "docs/a/b.txt")).toBe(true);
+    expect(match("docs/**", "docs/")).toBe(true);
+    expect(match("docs/**", "docs")).toBe(false);
+    expect(match("v[12].x", "v2.x")).toBe(true);
+    expect(match("v[0-9]+", "v2026")).toBe(true);
+    expect(match("v[0-9]+", "v")).toBe(false);
+    expect(match("ab?c", "ac")).toBe(true);
+    expect(match("ab?c", "abbc")).toBe(false);
+    expect(match("ab+c", "abbc")).toBe(true);
+    expect(match("a\\*b", "a*b")).toBe(true);
+    expect(match("a.b", "axb")).toBe(false);
+    expect(match("*", "")).toBe(true);
+    expect(match("a", "ab")).toBe(false);
+  });
+
+  it("reads `**/` as one folder or more, or as none too", () => {
+    expect(match("**/a.ts", "a.ts")).toBe(false);
+    expect(match("**/a.ts", "a.ts", "broad")).toBe(true);
+    for (const mode of ["narrow", "broad"] as const) {
+      expect(match("**/a.ts", "x/y/a.ts", mode)).toBe(true);
+      expect(match("**/a.ts", "x/ba.ts", mode)).toBe(false);
+      expect(match("x/**/y/**", "x/1/2/y/z", mode)).toBe(true);
+    }
+  });
+
+  it("answers for many stars within its bound, and refuses past it", () => {
+    const path = "a".repeat(4_000);
+    const stars = `${"**a".repeat(80)}b`;
+    expect(patternMatcher(stars, "narrow", new Work(2_000_000))(path)).toBe(false);
+    expect(patternMatcher(stars, "narrow", new Work(2_000_000))(`${path}b`)).toBe(true);
+    expect(() => patternMatcher(stars, "narrow", new Work(1_000))(path)).toThrow(Unreadable);
+    expect(() => patternMatcher("a".repeat(257), "narrow")).toThrow(Unreadable);
+  });
+});
+
+describe("job names with a value in them", () => {
+  it("match what GitHub reports", () => {
+    const shards = templateMatcher(`Test (${"$"}{{ matrix.shard }}/3)`);
+    expect(shards("Test (1/3)")).toBe(true);
+    expect(shards("Test (1/4)")).toBe(false);
+    expect(templateMatcher("Test (1/3)")("Test (1/3) again")).toBe(false);
+    // The text after the value can't be the text before it.
+    expect(templateMatcher(`ab${"$"}{{ x }}b`)("ab")).toBe(false);
+    expect(fixedParts(`a ${"$"}{{ x }} b ${"$"}{{ open`)).toEqual(["a ", ` b ${"$"}{{ open`]);
+    expect(fixedParts("${{".repeat(40_000))).toHaveLength(1);
+  });
+});
+
+describe("the size of workflow files read", () => {
+  const change = { paths: ["a.ts"], complete: true, baseBranch: "harden", headBranch: "x" };
+  const filler = (length: number) => `# ${"x".repeat(length)}\n`;
+  const list = <T>(n: number, one: (i: number) => T): T[] =>
+    Array.from({ length: n }, (_, i) => one(i));
+  const over: Array<[string, Array<{ path: string; text: string | null }>]> = [
+    ["a file", [{ ...ci, text: ci.text + filler(WORKFLOW_LIMITS.fileChars) }]],
+    [
+      "all files together",
+      list(3, (i) => ({ path: `${i}.yml`, text: ci.text + filler(100 * 1024) })),
+    ],
+    [
+      "the jobs of a file",
+      [
+        {
+          path: "w.yml",
+          text: `on: pull_request\njobs:\n${list(201, (i) => `  j${i}: {}\n`).join("")}`,
+        },
+      ],
+    ],
+    ["a job's name", [workflow("  pull_request:", "x".repeat(301))]],
+    [
+      "a filter's patterns",
+      [workflow(`  pull_request:\n    paths: [${list(201, (i) => `p${i}`).join(", ")}]`)],
+    ],
+    ["a pattern", [workflow(`  pull_request:\n    paths: ['${"p".repeat(257)}']`)]],
+    ["a file that wasn't fetched", [{ path: "w.yml", text: null }]],
+    ["a key given twice", [workflow("  pull_request:\n  pull_request:\n    paths: ['src/**']")]],
+  ];
+
+  it.each(over)("%s over its bound couldn't be read, and requires every check", (_what, files) => {
+    const { jobs, unreadable } = expectedJobs(files, "pull_request", change);
+    expect(jobs).toEqual([]);
+    expect(unreadable).toEqual(files.map((f) => f.path));
+    const all = [...files, classifier()];
+    expect(notApplicableChecks(input({ refs: [all] }))).toEqual([]);
+  });
+
+  it("leaves this repository's own files room to grow", () => {
+    const dir = resolve(import.meta.dirname, "../../../.github/workflows");
+    const files = readdirSync(dir)
+      .filter((f) => /\.ya?ml$/.test(f))
+      .map((f) => ({ path: f, text: readFileSync(resolve(dir, f), "utf8") }));
+    expect(files.length).toBeGreaterThan(0);
+    // When this fails, raise the limits before the files reach them: over one, nothing is read.
+    for (const f of files) {
+      expect(f.text.length, f.path).toBeLessThan(WORKFLOW_LIMITS.fileChars * 0.75);
+    }
+    const total = files.reduce((n, f) => n + f.text.length, 0);
+    expect(total).toBeLessThan(WORKFLOW_LIMITS.totalChars * 0.75);
+    expect(expectedJobs(files, "pull_request", change).unreadable).toEqual([]);
+  });
+
+  it("reads the other files when one can't be", () => {
+    const answer = expectedJobs([{ path: "w.yml", text: null }, ci], "pull_request", change);
+    expect(answer.unreadable).toEqual(["w.yml"]);
+    expect(answer.jobs).toMatchObject([{ name: "CI result", runs: "yes" }]);
+  });
+
+  it("reads a file with very many keys to an answer", () => {
+    const text = ci.text + list(7_500, (i) => `k${i}:\n`).join("");
+    expect(text.length).toBeLessThan(WORKFLOW_LIMITS.fileChars);
+    const { jobs, unreadable } = expectedJobs([{ ...ci, text }], "pull_request", change);
+    expect(unreadable).toEqual([]);
+    expect(jobs).toMatchObject([{ name: "CI result", runs: "yes" }]);
   });
 });
 

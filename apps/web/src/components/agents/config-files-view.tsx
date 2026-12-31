@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
 import { ConfigFileEditor, unsavedFileKey } from "./config-file-editor";
 import type { NewConfigKind } from "./config-templates";
+import { CopySkillDialog } from "./copy-skill-dialog";
 import { NewConfigFileDialog } from "./new-config-file-dialog";
 
 const PROVIDERS = [
@@ -78,6 +79,8 @@ export function ConfigFilesView({
   };
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  /** The skill whose "Copy to…" dialog is open. */
+  const [copying, setCopying] = useState<AgentConfigFile | null>(null);
   const { phone } = useViewport();
   /** On phones: the open file is shown instead of the list. */
   const [fileOpen, setFileOpen] = useState(false);
@@ -165,6 +168,7 @@ export function ConfigFilesView({
           onChanged={changed}
           hidden={!showFile}
           onBack={phone ? () => setFileOpen(false) : undefined}
+          onCopy={current.kind === "skill" ? () => setCopying(current) : undefined}
         />
       ) : (
         <div hidden={!showFile} className="flex flex-1 items-center justify-center">
@@ -172,6 +176,18 @@ export function ConfigFilesView({
             {emptyText}
           </EmptyState>
         </div>
+      )}
+      {copying && (
+        <CopySkillDialog
+          file={copying}
+          projectId={projectId}
+          onClose={() => setCopying(null)}
+          onCopied={({ skill }) => {
+            // A copy in another project isn't in this list.
+            if (skill.root === "home" || skill.projectId === projectId) open(fileKey(skill));
+            changed();
+          }}
+        />
       )}
       {create && (
         <NewConfigFileDialog

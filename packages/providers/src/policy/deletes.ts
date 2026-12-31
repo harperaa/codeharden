@@ -1,10 +1,11 @@
-import { type RiskAssessment, risky, SAFE } from "./assessment";
-import { outsideGuards } from "./codeden-home";
+import { deletedLogin, filteredSearch, holdsUserLogin } from "../harden/login-files";
+import { outsideVerdict, runTimeDelete } from "../harden/outside-verdict";
+import { mostSevere, type RiskAssessment, SAFE } from "./assessment";
 import { binName, unwrap } from "./command-words";
 import { isWin, isWritable, type PathContext, providerPath, SHELL_DRIVES } from "./paths";
 import { findPaths, readFd, readFind, xargsCommand } from "./search-runs";
 import { type ShellDialect, type SimpleCommand, wordPaths } from "./shell";
-import { UNRESOLVED, unresolvedRisk, unresolvedTarget } from "./variables";
+import { UNRESOLVED, unresolvedTarget } from "./variables";
 
 /**
  * Deletes outside the worktree (§11.2). `rm`, `del`, `Remove-Item` and their kin ask when they
@@ -84,32 +85,35 @@ export function classifyDelete(
   if (bin === "find" || bin === "fd") return searchDelete(cmd, bin, args, ctx);
   const own = deletedPaths(cmd, bin, args, ctx);
   if (!own) return SAFE;
-  for (const target of own) {
-    const where = outside(target, ctx, cmd);
-    if (where !== undefined) return deletesIn(target, where, `Deletes ${target}${where}`, ctx);
-  }
-  if (!source) return SAFE;
+  // CodeHarden: every target is weighed, so one only known when it runs can't hide a later one.
+  const found = own.map((target) => deletesIn(target, `Deletes ${target}`, ctx, cmd));
+  if (!source) return mostSevere(found);
   for (const target of listedPaths(source, ctx)) {
-    const where = outside(target, ctx, source);
-    if (where !== undefined) {
-      return deletesIn(target, where, `Deletes what a pipe lists from ${target}${where}`, ctx);
-    }
+    found.push(deletesIn(target, `Deletes what a pipe lists from ${target}`, ctx, source));
   }
-  return SAFE;
+  return mostSevere(found);
 }
 
 /**
- * A delete outside the worktree (`where`, from `outside`); every level asks when it reaches what
- * they guard or is only known when the command runs (#695).
+ * The risk of deleting `target` (`outside`): every level asks when it reaches what they guard
+ * (#695). One only known when the command runs is also judged by the part that is written
+ * (`../harden/outside-verdict`).
  */
 function deletesIn(
   target: string,
-  where: string,
-  reason: string,
+  what: string,
   ctx: PathContext,
+  cmd?: SimpleCommand,
 ): RiskAssessment {
-  if (where === `, ${UNRESOLVED}`) return unresolvedRisk(reason);
-  return { ...risky("outside_worktree", reason), ...outsideGuards(target, ctx) };
+  const where = outside(target, ctx, cmd);
+  if (where === undefined) return SAFE;
+  const reason = `${what}${where}`;
+  if (where === `, ${UNRESOLVED}`) {
+    return runTimeDelete(target, reason, ctx, () => deletesIn(target, what, ctx));
+  }
+  // CodeHarden: deleting the folder that holds a sign-in deletes the sign-in.
+  if (holdsUserLogin(target, ctx)) return deletedLogin(reason);
+  return outsideVerdict(target, reason, ctx);
 }
 
 /**
@@ -173,17 +177,13 @@ function searchDelete(
     named.push(...operands(cmd, inner.slice(1), switchesOf(tool, ctx)).filter((p) => p !== "{}"));
   }
   if (!deletes) return SAFE;
-  for (const root of search.roots.length > 0 ? search.roots : ["."]) {
-    const where = outside(root, ctx, cmd);
-    if (where !== undefined) {
-      return deletesIn(root, where, `Deletes what ${bin} finds in ${root}${where}`, ctx);
-    }
-  }
-  for (const target of named) {
-    const where = outside(target, ctx, cmd);
-    if (where !== undefined) return deletesIn(target, where, `Deletes ${target}${where}`, ctx);
-  }
-  return SAFE;
+  const roots = search.roots.length > 0 ? search.roots : ["."];
+  // CodeHarden: a search by name or age may leave a sign-in in the folder alone.
+  const at = filteredSearch(bin, args, ctx);
+  return mostSevere([
+    ...roots.map((root) => deletesIn(root, `Deletes what ${bin} finds in ${root}`, at, cmd)),
+    ...named.map((target) => deletesIn(target, `Deletes ${target}`, ctx, cmd)),
+  ]);
 }
 
 /**

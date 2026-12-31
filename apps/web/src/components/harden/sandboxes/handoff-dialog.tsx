@@ -161,6 +161,11 @@ export function HandoffDialog({
             {HARDEN_HANDOFF_TEXT.fromSandbox}
           </p>
         )}
+        {session.autonomy === "unrestricted" && (
+          <p className="text-xs text-status-waiting" data-testid="handoff-full-after">
+            {HARDEN_HANDOFF_TEXT.fullAfter}
+          </p>
+        )}
         {options?.from?.stopped && !changes && (
           <p className="text-xs text-muted-foreground" data-testid="handoff-stopped">
             {HARDEN_HANDOFF_TEXT.sandboxStopped}

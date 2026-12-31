@@ -25,6 +25,13 @@ import {
   VerificationProcessRow,
   VerificationWaiting,
 } from "./harden-verification-page";
+import { VerificationSizeAllowance } from "./harden-verification-size";
+import {
+  VerificationNightly,
+  VerificationPrHead,
+  VerificationReleaseView,
+  VerificationSyncView,
+} from "./harden-verification-track";
 
 export * from "./harden-verification-page";
 
@@ -120,8 +127,16 @@ export type VerificationReviewByClass = z.infer<typeof VerificationReviewByClass
 
 /** One project's verification settings; every field has its default. */
 export const VerificationProjectSettings = z.object({
-  /** Verification mode: verify every qualifying pull request. Off by default. */
+  /**
+   * Verification mode: verify every qualifying pull request. What a person chose, and only that:
+   * while `modeChosenAt` is null nobody ever did, this value says nothing and the mode is on
+   * (`mode-choice.ts`). It stays `false` then, so an older build reads the file as before.
+   */
   mode: z.boolean().default(false),
+  /** When a person set `mode`; null: never, or before this was kept (`mode-choice.ts`). */
+  modeChosenAt: Timestamp.nullable().default(null),
+  /** When the project's one inbox message said the mode is on by default; null: not yet. */
+  modeNoticeAt: Timestamp.nullable().default(null),
   localTests: VerificationLocalTests.default({ test: null, testRelated: null, confirmedAt: null }),
   ciCauseNames: z
     .partialRecord(VerificationCause, z.array(z.string().min(1).max(100)).max(20))
@@ -197,13 +212,16 @@ export const VerificationFindingConfirm = z.strictObject({
 export type VerificationFindingConfirm = z.infer<typeof VerificationFindingConfirm>;
 
 /**
- * What the PM strip's switch shows (`GET …/verification/projects/:id/settings`): the stored mode,
- * whether it applies now (only in a software or dark factory), and why it doesn't.
+ * What the PM strip's switch shows (`GET …/verification/projects/:id/settings`): the mode (a
+ * person's choice, or on when nobody chose), whether it applies now (only in a software or dark
+ * factory), and why it doesn't.
  */
 export const VerificationModeView = z.object({
   projectId: Id,
   mode: z.boolean(),
-  /** The mode applies now: on, and the project is a software or dark factory. */
+  /** A person chose `mode`; false: it is the default (or a server before the default was on). */
+  chosen: z.boolean().default(false),
+  /** The mode applies now: on, and the project is a software or dark factory on GitHub. */
   active: z.boolean(),
   /** Why the switch can't apply now ("off while the project isn't a factory"); null otherwise. */
   blocked: z.string().nullable(),
@@ -383,12 +401,14 @@ export const VerificationTrendPoint = z.object({
 });
 export type VerificationTrendPoint = z.infer<typeof VerificationTrendPoint>;
 
-/** A pull request whose latest run hasn't finished, needs a person, or failed (`open`). */
+/** A pull request whose latest run hasn't finished, needs a person, failed or couldn't verify it. */
 export const VerificationOpenItem = z.object({
   prNumber: z.int().positive(),
   runId: Id,
   headSha: z.string().min(1),
-  state: z.enum(["running", "needs_person", "failed"]),
+  state: z.enum(["running", "needs_person", "failed", "not_verified"]),
+  /** Why it ended `not_verified`; null otherwise. */
+  why: z.string().max(1000).nullable().default(null),
   /** The checks that failed on the run, with their causes. */
   failures: z
     .array(z.object({ check: VerificationCheckName, cause: VerificationCause.nullable() }))
@@ -448,6 +468,16 @@ export const VerificationProjectView = z.object({
    * predicted clashes (phase 4b, §3.1 "Merge order"). Advice only: nothing merges by itself.
    */
   mergeOrder: z.array(VerificationMergeOrderEntry).max(VERIFICATION_MERGE_ORDER_MAX).default([]),
+  /** The project's latest releases, newest first (`harden-verification-track.ts`). */
+  releases: z.array(VerificationReleaseView).max(30).default([]),
+  /** When the releases were last read from GitHub and npm; null: not since the app started. */
+  releasesReadAt: Timestamp.nullable().default(null),
+  /** The latest nightly end-to-end runs, newest first, each run's newest attempt. */
+  nightlies: z.array(VerificationNightly).max(30).default([]),
+  /** Upstream sync pull requests: the open ones, and those that ended in the window. */
+  syncs: z.array(VerificationSyncView).max(50).default([]),
+  /** Every open pull request that isn't a sync, and those read that ended in the window. */
+  prs: z.array(VerificationPrHead).max(600).default([]),
 });
 export type VerificationProjectView = z.infer<typeof VerificationProjectView>;
 
@@ -496,6 +526,8 @@ export const VerificationPrRuns = z.object({
   preflights: z
     .array(z.object({ run: VerificationRun, checks: z.array(VerificationCheckResult) }))
     .default([]),
+  /** Who allowed it over the size limit, why and up to which size, oldest first. */
+  sizeAllowances: z.array(VerificationSizeAllowance).default([]),
 });
 export type VerificationPrRuns = z.infer<typeof VerificationPrRuns>;
 
@@ -527,7 +559,12 @@ export type VerificationVerifyResult = z.infer<typeof VerificationVerifyResult>;
 
 /**
  * `GET …/verification/active-count`: the sidebar's Verification badge. Pull requests across all
- * projects whose latest run is still running, each counted once; preflights don't count.
+ * projects whose latest run is still running, each counted once (preflights don't count), plus
+ * the releases and the upstream syncs that are running. `active` is all of them together.
  */
-export const VerificationActiveCount = z.object({ active: z.int().nonnegative() });
+export const VerificationActiveCount = z.object({
+  active: z.int().nonnegative(),
+  releases: z.int().nonnegative().default(0),
+  syncs: z.int().nonnegative().default(0),
+});
 export type VerificationActiveCount = z.infer<typeof VerificationActiveCount>;

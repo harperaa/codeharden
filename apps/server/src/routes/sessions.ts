@@ -20,6 +20,7 @@ import {
   UpdateSessionRequest,
 } from "@codeden/contracts";
 import { Hono } from "hono";
+import { hardenOwnerInput } from "../harden/owner-grants/owner-input";
 import type { AppServices } from "../services/container";
 import { badRequest, notFound } from "../services/errors";
 import { clientItemRecord } from "../services/sessions/client-items";
@@ -52,11 +53,13 @@ export function sessionRoutes(s: AppServices, installToken: string) {
       .patch("/:id", jsonBody(UpdateSessionRequest), async (c) =>
         c.json(await s.sessions.update(c.req.param("id"), c.req.valid("json"))),
       )
-      .post("/:id/messages", jsonBody(SendMessageRequest), async (c) =>
-        c.json(await s.sessions.send(c.req.param("id"), c.req.valid("json"))),
-      )
+      .post("/:id/messages", jsonBody(SendMessageRequest), async (c) => {
+        const req = c.req.valid("json");
+        const input = hardenOwnerInput(c, req.input);
+        return c.json(await s.sessions.send(c.req.param("id"), { ...req, input }));
+      })
       .post("/:id/steer", jsonBody(SteerRequest), async (c) => {
-        await s.sessions.steer(c.req.param("id"), c.req.valid("json").input);
+        await s.sessions.steer(c.req.param("id"), hardenOwnerInput(c, c.req.valid("json").input));
         return c.json({ ok: true as const });
       })
       .post("/:id/interrupt", async (c) => {

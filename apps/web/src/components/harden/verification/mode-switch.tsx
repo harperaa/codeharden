@@ -1,3 +1,4 @@
+import { isFactoryMode } from "@codeden/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
@@ -6,26 +7,29 @@ import { useClient } from "@/lib/api";
 import { useProject } from "@/lib/queries";
 
 const OFF_HINT =
-  "Verify every pull request opened outside the factory in this project: CI, tests, an independent review and fix rounds. Off by default.";
-/** The short note beside the switch outside a factory; the full reason is the tooltip. */
+  "Verify every pull request opened outside the factory in this project: CI, tests, an independent review and fix rounds. Releases and upstream syncs are followed too. On by default in a factory; your choice is kept.";
+/** The short note beside the switch where it can't apply; the full reason is the tooltip. */
 const NOT_A_FACTORY_NOTE = "Only in software or dark factory mode";
+const NOT_ON_GITHUB_NOTE = "Only in projects on GitHub";
 const STORED_ON_HINT =
   "It is still switched on in this project's settings: switch it to turn that off.";
 
 /**
- * The PM strip's "Verification mode" switch (`docs/codeharden-verification-mode.md`). Only a
- * person changes it, on the computer running the app; no agent tool reaches it. While the project
- * isn't a software or dark factory it shows its effective state (off) with a short note. It can't
- * be turned on then (the server refuses too), but a setting stored on stays clickable, to turn
- * it off: the UI never leaves a setting it can't change.
+ * The PM strip's "Verification mode" switch (`docs/codeharden-verification-mode.md`). A person
+ * changes it, on the computer running the app, or a manager on their words. While the project
+ * isn't a software or dark factory on GitHub it shows its effective state (off) with a short
+ * note. It can't be turned on then (the server refuses too), but a setting stored on stays
+ * clickable, to turn it off: the UI never leaves a setting it can't change.
  */
 export function VerificationModeSwitch({ projectId }: { projectId: string }) {
   const client = useClient();
   const queryClient = useQueryClient();
-  // The project's autonomy is part of the key: when it enters or leaves a factory mode (from the
-  // live snapshot), the switch asks the server again instead of showing a stale "blocked".
-  const autonomy = useProject(projectId)?.autonomyMode ?? null;
-  const key = ["harden-verification-mode", projectId, autonomy];
+  // The project's autonomy and kind are part of the key: when it enters or leaves a factory mode, or
+  // moves to GitHub (from the live snapshot), the switch asks the server again instead of showing a
+  // stale "blocked".
+  const project = useProject(projectId);
+  const autonomy = project?.autonomyMode ?? null;
+  const key = ["harden-verification-mode", projectId, autonomy, project?.kind ?? null];
   const view = useQuery({
     queryKey: key,
     queryFn: () => client.dashboard.verificationMode(projectId),
@@ -48,7 +52,9 @@ export function VerificationModeSwitch({ projectId }: { projectId: string }) {
   const blocked = data.blocked;
   // Outside a factory the stored "on" isn't in effect: show off, and let a click clear it.
   const storedOnBlocked = blocked !== null && data.mode;
-  const note = blocked ? NOT_A_FACTORY_NOTE : data.mode && data.record ? data.record : null;
+  const localFactory = project?.kind === "local" && isFactoryMode(project.autonomyMode);
+  const blockedNote = localFactory ? NOT_ON_GITHUB_NOTE : NOT_A_FACTORY_NOTE;
+  const note = blocked ? blockedNote : data.mode && data.record ? data.record : null;
   const tip = blocked ? (storedOnBlocked ? `${blocked} ${STORED_ON_HINT}` : blocked) : OFF_HINT;
   return (
     <Tooltip>

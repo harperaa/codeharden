@@ -93,6 +93,7 @@ describe("the classifier comparison workflow", () => {
       "packages/providers/src/util/private-mcp-config.ts",
       "packages/contracts/src/provider.ts",
       "packages/contracts/src/harden-prod-preview.ts",
+      "packages/contracts/src/harden-session-temp.ts",
       "packages/contracts/package.json",
       `${HARNESS}/**`,
       `.github/workflows/${NAME}`,
@@ -109,6 +110,7 @@ describe("the classifier comparison workflow", () => {
       "CODEDEN_CREDENTIAL_FILES",
       "CODEDEN_MCP_CONFIG_DIR",
       "HARDEN_PREVIEW_APP_HOME_ENV",
+      "HARDEN_SESSION_TEMP_PREFIX",
       "INVALID_COPY_SUFFIX",
     ]);
     const contracts = join(ROOT, "packages/contracts/src");

@@ -8,6 +8,7 @@
  * `git format-patch -o x`, `git archive -o x`, `git config --file x`, `git submodule add url x`,
  * `git checkout-index --prefix=x`). The risk classifier judges each as a write.
  */
+import { sedWrites } from "../harden/sed-files";
 import { DISCARD } from "./command-words";
 import { writesConfig } from "./git";
 
@@ -35,10 +36,6 @@ function operands(args: string[], valued: readonly string[] = []): string[] {
   }
   return out;
 }
-
-/** True when `sed`'s words hold `-i` (`-i.bak`, a cluster such as `-ni`, `--in-place`). */
-const editsInPlace = (args: string[]): boolean =>
-  args.some((a) => /^--in-place(=|$)/.test(a) || /^-[a-zA-Z]*i/.test(a));
 
 /** The files `bin` writes or changes through its operands; none for other programs. */
 export function toolWrites(bin: string, args: string[]): string[] {
@@ -71,12 +68,8 @@ export function toolWrites(bin: string, args: string[]): string[] {
   if (bin === "unzip")
     return args.flatMap((a, i) => (a === "-d" && args[i + 1] ? [args[i + 1] as string] : []));
   if (bin === "truncate") return operands(args, ["-s", "--size", "-r", "--reference"]);
-  if (bin === "sed" && editsInPlace(args)) {
-    // Letters after an `i` are its backup suffix (`-ie`), not `-e`.
-    const scripted = args.some((a) => /^(-[a-hj-zA-Z]*[ef]|--expression|--file)/.test(a));
-    const valued = ["-e", "-f", "--expression", "--file", "-l", "--line-length"];
-    return operands(args, valued).slice(scripted ? 0 : 1);
-  }
+  // CodeHarden: BSD's and GNU's forms, and what the script writes itself (`../harden/sed-files`).
+  if (bin === "sed") return sedWrites(args);
   if ((bin === "perl" || bin === "ruby") && args.some((a) => IN_PLACE.test(a))) {
     return editedInPlace(args);
   }
@@ -124,6 +117,8 @@ function moreToolWrites(bin: string, args: string[]): string[] {
     return [...shortValues(args, "OPoa"), ...longs.flatMap((long) => optionValues(args, long))];
   }
   if (bin === "sort") return optionValues(args, "--output", "-o");
+  // CodeHarden: every file `tee` writes, also after a stream (`tee /dev/stderr x`, `./copies` reads one).
+  if (bin === "tee") return operands(args);
   if (bin === "patch") {
     const longs = ["--output", "--directory", "--reject-file"];
     return [...shortValues(args, "odr"), ...longs.flatMap((long) => optionValues(args, long))];

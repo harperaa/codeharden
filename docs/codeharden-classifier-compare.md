@@ -15,8 +15,9 @@ A pull request that changes any of these:
 - `packages/providers/src/util/git-head.ts` and `packages/providers/src/util/private-mcp-config.ts`,
   the two files outside those folders that the classifier imports;
 - `packages/contracts/src/provider.ts` (`CODEDEN_CREDENTIAL_FILES`, `CODEDEN_MCP_CONFIG_DIR`,
-  `INVALID_COPY_SUFFIX`) and `packages/contracts/src/harden-prod-preview.ts`
-  (`HARDEN_PREVIEW_APP_HOME_ENV`), the contract values it reads, plus
+  `INVALID_COPY_SUFFIX`), `packages/contracts/src/harden-prod-preview.ts`
+  (`HARDEN_PREVIEW_APP_HOME_ENV`) and `packages/contracts/src/harden-session-temp.ts`
+  (`HARDEN_SESSION_TEMP_PREFIX`), the contract values it reads, plus
   `packages/contracts/package.json`, which says where they are exported from;
 - the harness, `packages/providers/test/harden-compare/**`, and the workflow file.
 

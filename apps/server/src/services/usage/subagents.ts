@@ -2,13 +2,15 @@ import type {
   CostSource,
   Item,
   ModelPrice,
+  SessionSubagent,
   SubagentCost,
   SubagentModelCost,
   SubagentModelUsage,
 } from "@codeden/contracts";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
-import { items } from "../../db/schema";
+import { items, turns } from "../../db/schema";
+import { turnsOldestFirst } from "../../db/turn-order";
 import { costOf, findPrice } from "./prices";
 
 /** The session a subagent ran in: its provider, and the model its runs use unless they say. */
@@ -94,6 +96,41 @@ export function subagentCosts(
     if (usage) out.push(priceSubagent(data.id, usage, session, overrides));
   }
   return out;
+}
+
+/**
+ * Every subagent run of a session, oldest first, for the list in Session details (§7.3): nested
+ * ones, and those of turns the client hasn't loaded, included. Their costs are `subagentCosts`.
+ */
+export function sessionSubagents(db: Db, sessionId: string): SessionSubagent[] {
+  const rows = db
+    .select()
+    .from(items)
+    .where(and(eq(items.sessionId, sessionId), eq(items.kind, "subagent")))
+    .orderBy(asc(items.createdAt), asc(items.position))
+    .all();
+  return rows.flatMap((row) => {
+    if (row.data.kind !== "subagent") return [];
+    const { prompt: _prompt, summary: _summary, ...item } = row.data;
+    return {
+      item,
+      threadId: row.threadId,
+      turnId: row.turnId,
+      startedAt: row.createdAt,
+      interrupted: item.status === "in_progress" && cutOff(db, sessionId, item.childThreadId),
+    };
+  });
+}
+
+/** Whether a thread's latest turn was interrupted. */
+function cutOff(db: Db, sessionId: string, threadId: string): boolean {
+  const own = db
+    .select({ status: turns.status })
+    .from(turns)
+    .where(and(eq(turns.sessionId, sessionId), eq(turns.threadId, threadId)))
+    .orderBy(...turnsOldestFirst)
+    .all();
+  return own.at(-1)?.status === "interrupted";
 }
 
 function finishedUsage(item: Item): SubagentModelUsage[] | undefined {

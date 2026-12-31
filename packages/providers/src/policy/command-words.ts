@@ -193,8 +193,11 @@ export const scriptBlockWords = (block: string): string[] =>
 const braces = (word: string): number =>
   (word.match(/\{/g)?.length ?? 0) - (word.match(/\}/g)?.length ?? 0);
 
-/** Redirect targets that write nothing anywhere (`2>/dev/null`, `> nul`, `> $null`). */
-export const DISCARD = /^(\/dev\/(null|stdout|stderr|tty)|nul|\$null)$/i;
+/**
+ * Redirect targets that write nothing anywhere (`2>/dev/null`, `> nul`, `> $null`). CodeHarden:
+ * `/dev/fd/1` and `/dev/fd/2` are the output and the error stream too (`../harden/streams`).
+ */
+export const DISCARD = /^(\/dev\/(null|stdout|stderr|tty|fd\/[12])|nul|\$null)$/i;
 
 /** The program a command word names, lower-cased, without its directory or extension. */
 export const binName = (token: string | undefined): string =>

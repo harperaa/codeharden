@@ -6,6 +6,9 @@ import { ClaudePolicy } from "../src/claude/permissions";
 import { levelAllows } from "../src/codex/policy";
 import { classifyCommand, type RiskContext } from "../src/policy/risk";
 import { workdirRisk } from "../src/policy/workdir";
+import { askAboutRunTimePathsInThisFile } from "./support/harden-home-asks";
+
+askAboutRunTimePathsInThisFile();
 
 /**
  * Commands that change something in the folder they run in, without naming a path (#614): after a

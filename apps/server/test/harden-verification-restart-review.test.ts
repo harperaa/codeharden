@@ -9,7 +9,7 @@ import {
   type VerificationEnv,
 } from "./support/verification-env";
 
-/** A review handed to a person because no provider could take it, started again once one can. */
+/** A review that didn't happen because no provider could take it, started again once one can. */
 
 let env: VerificationEnv;
 beforeEach(() => {
@@ -18,15 +18,14 @@ beforeEach(() => {
 afterEach(() => env.close());
 
 const runs = () => env.service.db.runs();
-const inboxOpen = () => env.ports.inboxOpen?.("inbox:harden-verify:p1:7");
 
-/** No provider can work for the whole wait, so the run ends with a person. */
+/** No provider can work for the whole wait, so the run ends without a review. */
 async function handOver() {
   env.state.reviewerProvider = null;
   await env.settle();
   env.minutes(30);
   await env.settle();
-  expect(runs().at(-1)?.state).toBe("needs_person");
+  expect(runs().at(-1)?.state).toBe("not_verified");
 }
 
 async function requestedAndHandedOver() {
@@ -38,7 +37,7 @@ async function requestedAndHandedOver() {
 describe("a review no provider could take", () => {
   it("starts again by itself once a provider can work, and tells the PM that asked", async () => {
     await requestedAndHandedOver();
-    expect(env.state.inbox[0]?.body).toContain("starts again by itself");
+    expect(env.state.pm[0]?.text).toContain("starts again by itself");
     env.minutes(120);
     await env.settle(3);
     expect(runs()).toHaveLength(1);
@@ -52,11 +51,10 @@ describe("a review no provider could take", () => {
       previousRunId: runs()[0]?.id,
       requestedBy: { kind: "pm", sessionId: "pm-1" },
     });
-    expect(inboxOpen()).toBe(true);
     await env.service.submitReview(env.reviewer(), APPROVE);
     await env.settle();
     expect(runs()[1]?.state).toBe("passed");
-    expect(inboxOpen()).toBe(false);
+    expect(env.state.inbox).toEqual([]);
     expect(env.state.pm.map((m) => m.sessionId)).toEqual(["pm-1", "pm-1"]);
   });
 
@@ -69,8 +67,8 @@ describe("a review no provider could take", () => {
       return { provider: "codex", model: null, crossProvider: true };
     };
     await handOver();
-    expect(runs().map((r) => r.state)).toEqual(["needs_person", "needs_person"]);
-    expect(env.state.inbox.at(-1)?.body).toContain("asks for verification again");
+    expect(runs().map((r) => r.state)).toEqual(["not_verified", "not_verified"]);
+    expect(env.state.pm.at(-1)?.text).toContain("ask for verification again once");
 
     env.state.reviewerProvider = "codex";
     env.restart();
@@ -93,9 +91,9 @@ describe("a review no provider could take", () => {
     await env.settle(2);
     await env.service.submitReview(env.reviewer(), CHANGES);
     await env.settle();
-    expect(runs().map((r) => r.state)).toEqual(["needs_person", "failed"]);
+    expect(runs().map((r) => r.state)).toEqual(["not_verified", "failed"]);
     expect(env.state.messages).toEqual([]);
-    expect(inboxOpen()).toBe(false);
+    expect(env.state.inbox).toEqual([]);
   });
 
   it("tells the PM that asked when the app restarted during the second run", async () => {
@@ -107,7 +105,7 @@ describe("a review no provider could take", () => {
     await env.settle();
     await env.service.submitReview(env.reviewer(), APPROVE);
     await env.settle();
-    expect(runs().map((r) => r.state)).toEqual(["needs_person", "passed"]);
+    expect(runs().map((r) => r.state)).toEqual(["not_verified", "passed"]);
     expect(env.state.pm.at(-1)?.sessionId).toBe("pm-1");
   });
 
@@ -141,7 +139,7 @@ describe("a review no provider could take", () => {
     expect(runs()).toHaveLength(2);
   });
 
-  it("leaves a closed pull request, and a run a person is needed for otherwise, alone", async () => {
+  it("leaves a closed pull request, and a run that had its reviewers, alone", async () => {
     await requestedAndHandedOver();
     env.state.pr = { ...env.state.pr, state: "closed" };
     env.state.reviewerProvider = "codex";
@@ -158,7 +156,7 @@ describe("a review no provider could take", () => {
       env.minutes(5);
       await env.settle(2);
     }
-    expect(runs().at(-1)?.state).toBe("needs_person");
+    expect(runs().at(-1)?.state).toBe("not_verified");
     env.minutes(60);
     await env.settle(3);
     expect(runs()).toHaveLength(2);

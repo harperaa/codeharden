@@ -49,6 +49,8 @@ export async function resumeRuns(ctx: {
       baseBranch: ports.github.repo(run.projectId).defaultBranch,
       nowMs: Date.parse(run.startedAt),
     });
+    // As when it started (`admission.ts`): without CI names its head shows whether there is CI.
+    if (!a.settings.ciChecks?.names.length) ctx.end.status.noCi(run);
     if (outside) {
       if (reviewer) await ports.sessions.stop(reviewer.id).catch(() => undefined);
       await ctx.end.finish(a, "error", OUTSIDE_NOT_RESUMED, []);

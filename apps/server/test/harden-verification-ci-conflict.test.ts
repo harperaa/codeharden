@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   APPROVE,
   createVerificationEnv,
+  failing,
   passing,
   SHA_A,
   SHA_B,
@@ -133,18 +134,18 @@ describe("a listed CI check missing on a conflicting pull request", () => {
     expect(ciCheck()).toMatchObject({ state: "fail", cause: "conflict" });
   });
 
-  it("still asks a person when the pull request merges cleanly", async () => {
+  it("ends not verified when the pull request merges cleanly", async () => {
     atStart = "mergeable";
     env.state.mergeable = "mergeable";
     await env.service.request("p1", 7, "pm-1");
     await reviewed();
     env.minutes(5);
     await env.settle();
-    expect(lastRun()?.state).toBe("needs_person");
+    expect(lastRun()?.state).toBe("not_verified");
     expect(ciCheck()).toMatchObject({ state: "fail", cause: "ci_not_started" });
   });
 
-  it("waits one more grace period while GitHub computes it, then asks a person", async () => {
+  it("waits one more grace period while GitHub computes it, then gives up", async () => {
     atStart = "mergeable";
     env.state.mergeable = "unknown";
     await env.service.request("p1", 7, "pm-1");
@@ -154,32 +155,44 @@ describe("a listed CI check missing on a conflicting pull request", () => {
     expect(lastRun()?.state).toBe("running");
     env.minutes(5);
     await env.settle();
-    expect(lastRun()?.state).toBe("needs_person");
+    expect(lastRun()?.state).toBe("not_verified");
   });
 });
 
 describe("a person's item about an older head", () => {
-  /** A check that never came on a pull request that merges cleanly: a person is asked. */
-  async function personAsked() {
+  /**
+   * On a pull request that merges cleanly: CI failed with no fix round left, or it never came and
+   * there is no PM to tell.
+   */
+  async function personAsked(state: "needs_person" | "not_verified" = "needs_person") {
     atStart = "mergeable";
     env.state.mergeable = "mergeable";
-    await env.service.request("p1", 7, "pm-1");
+    env.state.noPm = true;
+    if (state === "needs_person") {
+      env.state.tuning = { ...env.state.tuning, maxFixAttempts: 0 };
+      env.state.checks.set(SHA_A, failing());
+    }
+    env.service.setMode("p1", true);
     await reviewed();
     env.minutes(5);
     await env.settle();
-    expect(lastRun()?.state).toBe("needs_person");
+    expect(lastRun()?.state).toBe(state);
+    expect(env.state.inbox).toHaveLength(1);
     expect(env.state.closedInbox).toEqual([]);
   }
 
-  it("resolves when a new head arrives, which stays unverified", async () => {
-    await personAsked();
-    env.state.pr = { ...env.state.pr, headSha: SHA_B };
-    await env.settle(2);
-    expect(env.state.closedInbox).toEqual([
-      { id: "inbox:harden-verify:p1:7", note: "A new head was pushed" },
-    ]);
-    expect(env.state.posted.filter((p) => p.state === "success")).toEqual([]);
-  });
+  it.each(["needs_person", "not_verified"] as const)(
+    "resolves when a new head arrives, which stays unverified: %s",
+    async (state) => {
+      await personAsked(state);
+      env.state.pr = { ...env.state.pr, headSha: SHA_B };
+      await env.settle(2);
+      expect(env.state.closedInbox).toEqual([
+        { id: "inbox:harden-verify:p1:7", note: "A new head was pushed" },
+      ]);
+      expect(env.state.posted.filter((p) => p.state === "success")).toEqual([]);
+    },
+  );
 
   it("stays while GitHub still has the head it is about, or can't say", async () => {
     await personAsked();

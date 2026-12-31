@@ -11,6 +11,8 @@ import {
 } from "@codeden/contracts";
 import type { DependencyBlob } from "../../src/harden/verification/audit-head";
 import type { HeadChecks } from "../../src/harden/verification/ci";
+import { expectedJobs, notApplicableChecks } from "../../src/harden/verification/ci-filters";
+import type { WorkflowReader } from "../../src/harden/verification/ci-reader";
 import type { HeadWorkflowRun } from "../../src/harden/verification/ci-rerun";
 import type {
   LocalJobSpec,
@@ -21,6 +23,7 @@ import type {
   VerificationPorts,
 } from "../../src/harden/verification/ports";
 import { VerificationService } from "../../src/harden/verification/service";
+import type { TrackPort } from "../../src/harden/verification/track/ports";
 import type { Commenter } from "../../src/services/factory/github-port";
 import { project } from "./dashboard-env";
 
@@ -67,7 +70,15 @@ export const CHANGES: VerificationReviewSubmission = {
   findings: [{ cause: "defect", path: "src/a.ts", text: "The loop stops one short" }],
 } as VerificationReviewSubmission;
 
-export function createVerificationEnv() {
+/** The reader's answers without its thread (`harden-verification-ci-reader.test.ts` has that). */
+export const inlineReader = (): WorkflowReader => ({
+  expected: async (files, event, change) => expectedJobs(files, event, change),
+  notApplicable: async (input) => notApplicableChecks(input),
+});
+
+export function createVerificationEnv(
+  opts: { /** Nobody ever chose the mode. */ untouched?: boolean; track?: TrackPort } = {},
+) {
   const home = mkdtempSync(join(tmpdir(), "harden-verification-svc-"));
   const state = {
     nowMs: T0_MS,
@@ -102,12 +113,18 @@ export function createVerificationEnv() {
     messages: [] as Array<{ sessionId: string; text: string }>,
     stopped: [] as string[],
     inbox: [] as Array<{ id: string; title: string; body: string }>,
+    /** Inbox messages that ask nothing, in order. */
+    told: [] as Array<{ id: string; projectId: string; title: string; body: string }>,
     /** Inbox items resolved, in order, with the note. */
     closedInbox: [] as Array<{ id: string; note: string }>,
     /** Workflow files by ref (a head sha or a branch); a ref not listed: GitHub can't read it. */
     workflows: new Map<string, Array<{ path: string; text: string }>>(),
+    /** Whether a pull request is the project's own (`isOwn`). */
+    own: true,
     /** GitHub's count of the pull request's changed files; null: the list's length. */
     changedFiles: null as number | null,
+    /** Lines the pull request adds, beside the 2 it deletes. */
+    additions: 10,
     pm: [] as Array<{ text: string; sessionId?: string }>,
     busy: new Set<string>(),
     place: new Map<string, "sandbox" | "local" | "unknown">(),
@@ -266,6 +283,11 @@ export function createVerificationEnv() {
     closeInbox: (id, note) => {
       if (ports.inboxOpen?.(id)) state.closedInbox.push({ id, note });
     },
+    message: (item) => {
+      state.told.push(item);
+    },
+    track: opts.track,
+    workflows: inlineReader(),
     // Open: raised after it was last resolved.
     inboxOpen: (id) => {
       const raised = state.inbox.filter((i) => i.id === id).length;
@@ -282,7 +304,7 @@ export function createVerificationEnv() {
       return true;
     },
     github: {
-      isGithubProject: () => true,
+      isGithubProject: () => state.project.kind === "github",
       repo: () => ({ fullName: "acme/p1", defaultBranch: "main" }),
       viewerLogin: async () => {
         state.viewerCalls += 1;
@@ -319,7 +341,7 @@ export function createVerificationEnv() {
           checks: "pending",
           failedChecks: [],
           mergeable: "mergeable",
-          additions: 10,
+          additions: state.additions,
           deletions: 2,
           files: state.pr.files,
           changedFiles: state.changedFiles ?? state.pr.files.length,
@@ -328,6 +350,7 @@ export function createVerificationEnv() {
       },
       evidence: async () => ({ screenshots: false, testOutput: false }),
       headChecks: async (_p, sha) => state.checks.get(sha) ?? passing(),
+      isOwn: async () => state.own,
       workflowFiles: async (_p, ref) => {
         const files = state.workflows.get(ref);
         if (!files) throw new Error(`no workflows at ${ref}`);
@@ -468,6 +491,14 @@ export function createVerificationEnv() {
   };
 
   let service = new VerificationService(ports, home);
+  // As if a person had switched it off long ago, unless the test is about nobody having chosen.
+  if (!opts.untouched) {
+    service.settings.setProject("p1", {
+      ...service.settings.project("p1"),
+      mode: false,
+      modeChosenAt: "2026-11-01T00:00:00.000Z",
+    });
+  }
   const flush = async () => {
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
   };

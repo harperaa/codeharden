@@ -94,6 +94,12 @@ describe("Verification page", () => {
     expect(open.textContent).toContain("#131");
     expect(open.textContent).toContain("needs you");
     expect(open.textContent).toContain("protected path");
+    // Nothing could judge it: said with its reason, and nobody is asked.
+    const second = projects[1] as HTMLElement;
+    expect(within(second).getByTestId("verification-open").textContent).toContain(
+      "not verified: ci: No CI check reported",
+    );
+    expect(second.textContent).not.toContain("needs you");
     expect(verificationPage).toHaveBeenLastCalledWith(30);
     fireEvent.click(screen.getByRole("button", { name: "7d" }));
     await waitFor(() => expect(verificationPage).toHaveBeenLastCalledWith(7));
@@ -130,6 +136,35 @@ describe("Verification page", () => {
         reason: "Read it",
       }),
     );
+  });
+
+  it("allows the size of an oversized pull request only, with a reason, and shows who did", async () => {
+    const api = mockVerificationApi("rich");
+    const allowSize = vi.fn(api.verificationAllowSize);
+    const { client } = clientWith(() => api.verificationPage(30), {
+      verificationAllowSize: allowSize,
+      verificationPrRuns: api.verificationPrRuns,
+    });
+    renderWithClient(<VerificationPage />, client, { withRouter: true });
+    // One of the open items stopped on its size: only that one has the button.
+    fireEvent.click(await screen.findByRole("button", { name: "Allow size…" }));
+    const dialog = await screen.findByTestId("verification-allow-size");
+    const confirm = within(dialog).getByRole("button", { name: "Allow size" });
+    expect(confirm).toHaveProperty("disabled", true);
+    fireEvent.change(within(dialog).getByLabelText("Why it may be this large"), {
+      target: { value: " A generated client " },
+    });
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(allowSize).toHaveBeenCalledWith("p-storefront", 129, "A generated client"),
+    );
+    await waitFor(() => expect(screen.queryByTestId("verification-allow-size")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Allow size…" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "#129" }));
+    const allowed = await screen.findByTestId("verification-size-allowed");
+    expect(allowed.textContent).toContain("By you");
+    expect(allowed.textContent).toContain("up to 6,506 lines in 58 files");
+    expect(allowed.textContent).toContain("A generated client");
   });
 });
 
