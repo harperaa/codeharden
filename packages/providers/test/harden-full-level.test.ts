@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import { describe, expect, it } from "vitest";
 import { lookWith } from "../src/harden/disk-looks";
 import { scriptTextUse, scriptWork } from "../src/harden/script-text";
@@ -246,6 +247,113 @@ describe("a path outside the worktree in an inline script", () => {
       expect(once, `shape ${i}`).toBeGreaterThan(0);
       expect(work(800), `shape ${i}`).toBeLessThan(5 * once);
     }
+  });
+});
+
+describe("a command for another computer", () => {
+  it("isn't judged by the paths it names there", () => {
+    check(
+      [
+        "ssh host 'systemctl status app'",
+        "ssh host 'cat /var/log/app.log'",
+        'ssh host "cd /srv/app && git pull && docker compose up -d"',
+        "ssh host 'echo x > /etc/app.conf'",
+        "ssh host 'rm -rf /srv/app/tmp'",
+        "ssh host 'bash -s' <<'EOF'\ncd /srv/app\nrm -rf /srv/app/tmp\necho x > /etc/app.conf\nEOF",
+        "cat <<'EOF' | ssh host 'cat > /etc/app.conf'\nx\nEOF",
+        "scp ./dist.tgz host:/srv/app/",
+        "rsync -a ./dist/ host:/srv/app/",
+      ],
+      RUNS,
+    );
+  });
+
+  const SSH = `ssh -o BatchMode=yes -o UserKnownHostsFile=${posix.cwd}/tools/known_hosts -o ConnectTimeout=15`;
+  const HASH = "0123456789abcdef".repeat(4);
+
+  it("isn't judged by a folder option in it either", () => {
+    const start = `${SSH} me@host 'mkdir -p /srv/app'`;
+    const unpack = `${SSH} me@host tar -x -C /srv/app`;
+    const run = `${SSH} me@host 'echo "${HASH}  /srv/app/a.py" | sha256sum -c && { S=$(date); python3 -I /srv/app/a.py; L=$(cat /srv/app/log); if [[ \${L##*=} < $S ]]; then echo "old: $L"; fi; }'`;
+    const copy = `scp -q -r ${posix.cwd}/.tmp/a me@host:/srv/app/`;
+    check(
+      [
+        `${start} && git -C ${posix.cwd} archive HEAD a.py | ${unpack} && ${run}`,
+        `${start} && git -C ${posix.cwd}/.tmp/wt archive HEAD a.py | ${unpack} && ${copy} && ${run}`,
+        "ssh host git -C /srv/app pull",
+        "ssh -T -p 22 deploy@host.example.com make -C /srv/app",
+        "ssh host -p 22 tar -x -C /srv/app",
+        "ssh -p22 -- host tar -x -C /srv/app",
+        "ssh ssh://deploy@host:22 tar -x -C /srv/app",
+        "ssh 192.0.2.7 tar -x -C /srv/app",
+        "ssh 2001:db8::7 tar -x -C /srv/app",
+        "timeout 60 /usr/bin/ssh host npm --prefix /srv/app ci",
+      ],
+      RUNS,
+    );
+  });
+
+  it("is judged as before when it may run here", () => {
+    const hosts = [
+      ...["localhost", "me@localhost", "LOCALHOST.", "127.0.0.1", "127.1", "2130706433", "0"],
+      ...["0x7f000001", "::1", "[::1]", "ssh://me@[::1]:22", "::ffff:127.0.0.1", hostname()],
+    ];
+    check(
+      [
+        ...hosts.map((host) => `ssh ${host} tar -x -C /srv/app`),
+        "ssh -o HostName=localhost host tar -x -C /srv/app",
+        "ssh -ohostname=localhost host tar -x -C /srv/app",
+        "ssh -o 'HostName localhost' host tar -x -C /srv/app",
+        "ssh host -o ProxyCommand='nc localhost 22' tar -x -C /srv/app",
+        "ssh -F ./config host tar -x -C /srv/app",
+        "ssh -- host -F ./config tar -x -C /srv/app",
+        'ssh "$HOST" tar -x -C /srv/app',
+        "ssh $(cat host) tar -x -C /srv/app",
+        "./ssh host tar -x -C /srv/app",
+        "PATH=.:$PATH ssh host tar -x -C /srv/app",
+        'ssh() { shift; "$@"; }; ssh host tar -x -C /srv/app',
+        "make -C /srv/app ssh host",
+        "tar -c . | tar -x -C /srv/app",
+      ],
+      ASKS,
+    );
+  });
+
+  it("is judged by what it does here", () => {
+    check(
+      [
+        "ssh host tar -x -C /srv/app > /etc/y",
+        "ssh host tar -c -C /srv/app . | tar -x -C /etc",
+        "ssh host tar -x -C /srv/app && make -C /srv/app",
+        "ssh host tar -x -C $(rm -rf /srv/app)",
+        'ssh host tar -x -C "$(rm -rf /srv/app)"',
+      ],
+      ASKS,
+    );
+    check(
+      [
+        "ssh host git -C ~/.codeharden/wt/other/s2 pull",
+        "ssh host tar -x -C ~/.codeharden",
+        "ssh host tar -c -C /srv/app . > ~/.ssh/id_rsa",
+      ],
+      REFUSED,
+    );
+    check(
+      [
+        "ssh host 'cat /var/log/app.log' > /tmp/app.log",
+        `OUT=$(ssh host "cat /etc/app.conf"); echo "$OUT" > "$LOG"`,
+        "ssh -i ~/.ssh/key host uptime",
+      ],
+      AUTO,
+    );
+    check(
+      [
+        "ssh host 'cat /etc/x' > /etc/y",
+        "ssh host uptime && rm -rf /srv/app",
+        "rsync -a host:/srv/app/ /etc/x/",
+      ],
+      ASKS,
+    );
   });
 });
 
