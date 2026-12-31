@@ -14,7 +14,8 @@ import { verificationOf } from "./routes";
 /**
  * Verification's MCP tools (`docs/codeharden-verification-design.md` §4, "PM tools"), listed in
  * `allTools` through one call site (§5, call site 2). None of them changes the mode, a setting
- * or a lesson: only a person does that, on this computer.
+ * or a lesson: a person does that on this computer, or a manager on the owner's words (the mode
+ * and the reviewers only, `owner-grants/controls-project.ts`).
  */
 
 /** `verify_pull_request`: verify one pull request once, now (the mode on or off). */

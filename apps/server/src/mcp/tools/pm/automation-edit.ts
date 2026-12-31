@@ -5,6 +5,7 @@ import {
   AutomationTrigger,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { hardenEditUnderGrant } from "../../../harden/owner-grants/automation-edit";
 import { pmChangeInbox } from "../../../services/automations/pm-change-notice";
 import { defineTool, ToolError } from "../../define";
 
@@ -62,7 +63,7 @@ export const createAutomation = defineTool({
 export const updateAutomation = defineTool({
   name: "update_automation",
   description:
-    "Change an automation of this project that lives in CodeDen (not a .md file): any of name, description, trigger, action, guards or work key. Validated like automation files. Changing the trigger, action or guards of an automation that is on switches it OFF: tell the user, who reviews the change (it is in their inbox) and switches it on again in Automations. Renaming or a new description keeps it as it is. File-based automations are edited in their file; automations for all projects only by the user.",
+    "Change an automation of this project that lives in CodeDen (not a .md file): any of name, description, trigger, action, guards or work key. Validated like automation files. Changing the trigger, action or guards of an automation that is on switches it OFF unless a live owner grant of yours covers settings: tell the user, who reviews the change (it is in their inbox) and switches it on again in Automations. Renaming or a new description keeps it as it is. File-based automations are edited in their file; automations for all projects only by the user.",
   roles: ["pm"],
   scope: "project",
   input: z.object({
@@ -74,7 +75,8 @@ export const updateAutomation = defineTool({
     guards: fields.guards.optional(),
     workKey: fields.workKey.optional(),
   }),
-  handler: async ({ automationId, ...patch }, { services, projectId, sessionId }) => {
+  handler: async ({ automationId, ...patch }, ctx) => {
+    const { services, projectId, sessionId } = ctx;
     const current = services.automations.definitions.get(automationId);
     if (current.target.type === "all_projects") {
       throw new ToolError(
@@ -84,10 +86,12 @@ export const updateAutomation = defineTool({
     if (current.target.projectId !== projectId) {
       throw new ToolError(`Automation ${automationId} belongs to another project`);
     }
+    const granted = hardenEditUnderGrant(ctx, current, patch);
     const updated = services.automations.definitions.update(automationId, patch, {
-      switchOffOnChange: true,
+      switchOffOnChange: !granted,
     });
     services.automations.refresh();
+    granted?.inform(updated);
     if (!current.enabled || updated.enabled) return { updated: summary(updated) };
     services.inbox.put(
       pmChangeInbox(current, updated, { projectId, sessionId }, new Date().toISOString()),

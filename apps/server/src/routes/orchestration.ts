@@ -9,6 +9,7 @@ import {
   type StartFreshRoleResponse,
 } from "@codeden/contracts";
 import { Hono } from "hono";
+import { hardenOwnerInput } from "../harden/owner-grants/owner-input";
 import type { AppServices } from "../services/container";
 import { jsonBody, queryOf } from "./validate";
 
@@ -39,7 +40,8 @@ export function orchestrationRoutes(s: AppServices) {
       c.json<RoleSessionResponse>({ session: await o.roles.ensure("orchestrator", null) }),
     )
     .post("/orchestrator/messages", jsonBody(RoleMessageRequest), async (c) => {
-      const { input, whenBusy } = c.req.valid("json");
+      const { input: raw, whenBusy } = c.req.valid("json");
+      const input = hardenOwnerInput(c, raw);
       const body: RoleMessageResponse = await o.sendToRole("orchestrator", null, input, whenBusy);
       return c.json(body);
     })
@@ -55,7 +57,8 @@ export function orchestrationRoutes(s: AppServices) {
     .post("/projects/:projectId/pm/messages", jsonBody(RoleMessageRequest), async (c) => {
       const projectId = c.req.param("projectId");
       s.projects.get(projectId);
-      const { input, whenBusy } = c.req.valid("json");
+      const { input: raw, whenBusy } = c.req.valid("json");
+      const input = hardenOwnerInput(c, raw);
       const body: RoleMessageResponse = await o.sendToRole("pm", projectId, input, whenBusy);
       return c.json(body);
     })

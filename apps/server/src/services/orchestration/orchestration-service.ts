@@ -16,6 +16,8 @@ import {
 } from "@codeden/contracts";
 import type { Db } from "../../db/client";
 import type { EventStore } from "../../events/store";
+import { withOwnerGrants } from "../../harden/owner-grants/digest";
+import { OwnerGrants } from "../../harden/owner-grants/grants";
 import { hardenPreviewAssertOrchestration } from "../../harden/prod-preview/instance";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
@@ -120,6 +122,8 @@ export class OrchestrationService {
   readonly loops: LoopGuard;
   /** Which of the user's messages to the orchestrator an issue was filed for. */
   readonly requests: UserRequests;
+  /** CodeHarden: what the owner told a manager to see through (`harden/owner-grants/`). */
+  readonly ownerGrants: OwnerGrants;
   readonly reminders: Reminders;
   private readonly cards: NoticeCards;
   private readonly delivery: NoticeDelivery;
@@ -183,12 +187,13 @@ export class OrchestrationService {
       log: deps.log,
     });
     this.requests = new UserRequests({ ...deps, loops: this.loops });
+    this.ownerGrants = new OwnerGrants({ ...deps, loops: this.loops, requests: this.requests });
     this.delivery = new NoticeDelivery({
       db: deps.db,
       notices: this.notices,
       cards: this.cards,
       wakes: this.wakes,
-      digestFor: (session) => this.digestFor(session),
+      digestFor: (session) => withOwnerGrants(this.ownerGrants, session, this.digestFor(session)),
       projectName: (id) => this.projectName(id),
       session: (id) => deps.repo.find(id)?.session,
       projectIds: () => deps.projects.list().flatMap((p) => (p.archivedAt ? [] : [p.id])),
@@ -203,7 +208,8 @@ export class OrchestrationService {
     this.unsubscribe = this.deps.store.subscribe((events) => this.onEvents(events));
     this.deps.sessions.setInputDecorator((session, input, from) => {
       // Who the turn is from counts once the runner takes it (the loop guard, #137).
-      const turn = this.loops.beginTurn(session, from, input);
+      const taken = this.loops.beginTurn(session, from, input);
+      const turn = this.ownerGrants.turns.begin(session, from, input, taken);
       this.limits.sending(session, input, from);
       try {
         // The status digest and undelivered notices, fresh at send time (§8.4, `NoticeDelivery`).

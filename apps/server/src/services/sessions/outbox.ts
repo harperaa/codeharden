@@ -4,6 +4,7 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { events, queuedMessages } from "../../db/schema";
 import type { EventStore } from "../../events/store";
+import { hardenEdited } from "../../harden/owner-grants/edited";
 
 /** Why a message left the queue (`message.dequeued`). */
 export type DequeueReason = "sent" | "dropped" | "deleted";
@@ -124,7 +125,7 @@ export class Outbox {
         },
       },
     ]);
-    return { ...message, input: { ...message.input, text } };
+    return { ...message, input: hardenEdited(message.input, text) };
   }
 
   remove(message: QueuedMessage, reason: DequeueReason): void {

@@ -15,11 +15,11 @@ const STORED_ON_HINT =
   "It is still switched on in this project's settings: switch it to turn that off.";
 
 /**
- * The PM strip's "Verification mode" switch (`docs/codeharden-verification-mode.md`). Only a
- * person changes it, on the computer running the app; no agent tool reaches it. While the project
- * isn't a software or dark factory on GitHub it shows its effective state (off) with a short note. It can't
- * be turned on then (the server refuses too), but a setting stored on stays clickable, to turn
- * it off: the UI never leaves a setting it can't change.
+ * The PM strip's "Verification mode" switch (`docs/codeharden-verification-mode.md`). A person
+ * changes it, on the computer running the app, or a manager on their words. While the project
+ * isn't a software or dark factory on GitHub it shows its effective state (off) with a short
+ * note. It can't be turned on then (the server refuses too), but a setting stored on stays
+ * clickable, to turn it off: the UI never leaves a setting it can't change.
  */
 export function VerificationModeSwitch({ projectId }: { projectId: string }) {
   const client = useClient();

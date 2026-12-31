@@ -1,4 +1,5 @@
 import {
+  type ActedForOwner,
   type AllowLargePullRequestInput,
   type Project,
   ReviewVerdict,
@@ -6,6 +7,7 @@ import {
   type VerificationFinding,
   type VerificationLocalTestsInput,
   type VerificationModeView,
+  type VerificationOverride,
   type VerificationReviewByClass,
   type VerificationReviewSubmission,
   type VerificationSizeAllowedBy,
@@ -22,6 +24,7 @@ import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "
 import { fixForwardCandidates } from "./fix-forward";
 import { runIntake } from "./intake";
 import { startNewRecord } from "./lesson-import";
+import { type ManagerMerge, ManagerMerges } from "./merge-gate";
 import { MergeKeeper } from "./merge-keeper";
 import { ModeChoices, noticeDefaultOn, withChoice } from "./mode-choice";
 import { OutsideReview } from "./outside-review";
@@ -78,6 +81,8 @@ export class VerificationService {
   private readonly outside: OutsideReview;
   /** Verified pull requests kept mergeable after each merge (phase 4b). */
   readonly keeper: MergeKeeper;
+  /** Managers' merges for the owner that verification couldn't pass (`merge-gate.ts`). */
+  readonly managerMerges = new ManagerMerges(this);
   /** Reviews no provider could take, started again once one can. */
   private readonly restarts: RestartReviews;
   /** Verified heads' files, for the merge order (phase 4b). */
@@ -131,7 +136,7 @@ export class VerificationService {
         if (state === "error") this.considered.delete(`${a.run.projectId}:${a.run.prNumber}`);
       },
       (id) => this.modeActive(id),
-      (projectId, number) => mergedAfterEnd(ports, this.db, this.recorder, projectId, number),
+      (projectId, number) => this.mergedAfterEnd(projectId, number),
       (id) => this.choices.of(id).chosen,
     );
     this.outside = new OutsideReview(ports, this.db);
@@ -174,6 +179,26 @@ export class VerificationService {
     this.verifiedFiles = new VerifiedFiles(ports, () => this.db);
   }
 
+  private mergedAfterEnd(projectId: string, number: number): Promise<void> {
+    const managed = this.managerMerges.of.bind(this.managerMerges);
+    return mergedAfterEnd(this.ports, this.db, this.recorder, projectId, number, managed);
+  }
+
+  /** A manager's merge past a verification that couldn't finish (`merge-gate.ts`). */
+  recordOverride(
+    pr: { projectId: string; number: number; head: string },
+    checks: VerificationOverride["checks"],
+    by: ManagerMerge,
+  ): VerificationOverride {
+    const on = { projectId: pr.projectId, prNumber: pr.number, headSha: pr.head };
+    return this.recorder.override(on, "merged_unverified", checks, by.reason, by.through);
+  }
+
+  /** Whether a session runs in a sandbox, where an outside pull request is reviewed. */
+  inSandbox(sessionId: string): boolean {
+    return this.ports.sessions.place(sessionId) === "sandbox";
+  }
+
   private project(projectId: string): Project | null {
     return this.ports.projects().find((p) => p.id === projectId) ?? null;
   }
@@ -181,6 +206,15 @@ export class VerificationService {
   /** On (a person's choice, or nobody chose), and the project is a factory on GitHub. */
   modeActive(projectId: string): boolean {
     return this.blockedBy(projectId) === null && this.choices.of(projectId).mode;
+  }
+
+  /**
+   * The mode could apply, but whether someone switched it off can't be read (the settings or the
+   * record; `mode-choice.ts`). It verifies nothing then, and a manager doesn't take it for off.
+   */
+  modeUnknown(projectId: string): boolean {
+    const { mode, chosen } = this.choices.of(projectId);
+    return this.blockedBy(projectId) === null && !mode && !chosen;
   }
 
   /** The mode as chosen, or its default when nobody chose (`mode-choice.ts`). */
@@ -237,11 +271,12 @@ export class VerificationService {
   }
 
   /**
-   * A person's switch (the settings route, this computer only); no MCP tool reaches it. Turning
-   * it on needs a software or dark factory on GitHub; turning it off is always allowed, so a
-   * setting stored on before the project left factory mode can still be cleared.
+   * A person's switch (the settings route, this computer only), or a manager's on the owner's
+   * words (`through`; `owner-grants/`), which is the owner's choice too; no other session reaches
+   * it. Turning it on needs a software or dark factory on GitHub; turning it off is always
+   * allowed, so a setting stored on before the project left factory mode can still be cleared.
    */
-  setMode(projectId: string, mode: boolean): VerificationModeView {
+  setMode(projectId: string, mode: boolean, through?: ActedForOwner): VerificationModeView {
     const blocked = this.blockedBy(projectId);
     if (mode && blocked) throw conflict(blocked, "verification_not_factory");
     // Choosing what the default already gives is a choice too: it is kept when a default changes.
@@ -258,7 +293,7 @@ export class VerificationService {
           projectId,
           at: this.ports.now().toISOString(),
           kind: "mode.changed",
-          payload: { mode, by: "person" },
+          payload: { mode, by: "person", ...(through ? { through } : {}) },
         });
       } catch (error) {
         this.ports.log(`verification: record the mode change: ${errorMessage(error)}`);
@@ -493,7 +528,7 @@ export class VerificationService {
       // A run that had already ended (a person needed, a failure) isn't active: its merge is
       // recorded from the record instead.
       if (running.length === 0) {
-        void mergedAfterEnd(this.ports, this.db, this.recorder, pr.projectId, pr.number);
+        void this.mergedAfterEnd(pr.projectId, pr.number);
       }
     }
   }

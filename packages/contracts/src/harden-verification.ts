@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Id, ProviderId, Timestamp } from "./common";
 import { FactoryItemStage, MergeCheckName, MergeCheckState, ReviewVerdict } from "./factory-api";
 import { LESSON_MAX } from "./factory-lessons";
+import { ActedForOwner } from "./harden-owner-grants";
 import { VerificationAudit } from "./harden-verification-audit";
 import { VerificationCause } from "./harden-verification-cause";
 import { VerificationProcessEvent } from "./harden-verification-process";
@@ -372,6 +373,11 @@ export const VerificationOverride = z.object({
   kind: z.enum(["accept", "acknowledge", "merged_unverified"]),
   checks: z.array(VerificationCheckName),
   reason: z.string().max(VERIFICATION_TEXT_MAX),
+  /**
+   * `merged_unverified` only: a manager merged it for the owner although verification couldn't
+   * finish (`merge_pull_request`), with the owner's words behind it. Absent: anyone else's merge.
+   */
+  through: ActedForOwner.optional(),
   at: Timestamp,
 });
 export type VerificationOverride = z.infer<typeof VerificationOverride>;
@@ -607,8 +613,15 @@ export const VerificationFlaky = z.object({
 });
 export type VerificationFlaky = z.infer<typeof VerificationFlaky>;
 
-/** `mode.changed`: a person switched verification mode for the project. */
-export const VerificationModeChange = z.object({ mode: z.boolean(), by: z.literal("person") });
+/**
+ * `mode.changed`: verification mode was switched for the project. It is always a person's choice;
+ * `through` names the manager that made the change on the owner's words.
+ */
+export const VerificationModeChange = z.object({
+  mode: z.boolean(),
+  by: z.literal("person"),
+  through: ActedForOwner.optional(),
+});
 export type VerificationModeChange = z.infer<typeof VerificationModeChange>;
 
 const record = <K extends string, P extends z.ZodType>(kind: K, payload: P) =>

@@ -10,6 +10,7 @@ import { trustedLogins } from "../../services/factory/trust";
 import { isSyncPr } from "../dashboard/facts";
 import type { ActiveRun } from "./active-run";
 import type { HeadChecks } from "./ci";
+import { type ManagerMerges, mergeRecorded } from "./merge-gate";
 import type { PrRead, VerificationPorts } from "./ports";
 import type { VerificationRecordDb } from "./record-db";
 import { areaOf, type Recorder } from "./recorder";
@@ -148,6 +149,8 @@ export async function mergedAfterEnd(
   recorder: Recorder,
   projectId: string,
   number: number,
+  /** A manager's merge of this head under way (`merge-gate.ts`): its reason is the one kept. */
+  managed: ManagerMerges["of"] = () => undefined,
 ): Promise<void> {
   try {
     if (db.status().state !== "ok") return;
@@ -156,24 +159,18 @@ export async function mergedAfterEnd(
     const merged = await ports.github.mergedPr(projectId, number);
     if (!merged) return;
     if (runs.some((r) => r.headSha === merged.headSha && r.state === "passed")) return;
-    const already = db
-      .records({ projectId, kinds: ["override.recorded"] })
-      .some(
-        (r) =>
-          r.kind === "override.recorded" &&
-          r.payload.prNumber === number &&
-          r.payload.kind === "merged_unverified" &&
-          r.payload.headSha === merged.headSha,
-      );
-    if (already) return;
+    if (mergeRecorded(db, projectId, number, merged.headSha)) return;
     const onHead = runs.filter((r) => r.headSha === merged.headSha).at(-1);
+    const by = managed(projectId, number, merged.headSha);
     recorder.override(
       { projectId, prNumber: number, headSha: merged.headSha },
       "merged_unverified",
       onHead ? notPassedOn(db, onHead.id) : [...MergeCheckName.options],
-      onHead
-        ? "Merged after verification ended without passing"
-        : "Merged on a head never verified",
+      by?.reason ??
+        (onHead
+          ? "Merged after verification ended without passing"
+          : "Merged on a head never verified"),
+      by?.through,
     );
   } catch (error) {
     ports.log(`verification: merge of #${number}: ${errorMessage(error)}`);

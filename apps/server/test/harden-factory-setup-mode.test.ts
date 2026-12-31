@@ -1,5 +1,6 @@
 import { type AutonomyMode, type FactoryLimits, Project } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { verificationOf } from "../src/harden/verification/routes";
 import { SetupEnv } from "./support/setup-env";
 
 /**
@@ -31,6 +32,9 @@ function onGithub(autonomyMode: AutonomyMode, limits: Partial<FactoryLimits> = {
   env.services.store.append([
     { type: "project.updated", sessionId: null, payload: { project: next } },
   ]);
+  // On by default, it would need words of its own to leave a factory mode, which
+  // `harden-owner-factory-asks.test.ts` tests; this file is about the cards.
+  verificationOf(env.services).setMode(projectId, false);
 }
 
 const now = () => {

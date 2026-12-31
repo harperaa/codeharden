@@ -1,11 +1,13 @@
 import { FactoryTuning, type Session, type VerificationSizeAllowedBy } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mergeGate } from "../src/harden/verification/merge-gate";
 import { prRunsOf } from "../src/harden/verification/page-actions";
 import { latestPerCheck } from "../src/harden/verification/record-db";
 import { allowLargePullRequest } from "../src/harden/verification/tools";
 import {
   APPROVE,
   createVerificationEnv,
+  SHA_A,
   SHA_B,
   type VerificationEnv,
 } from "./support/verification-env";
@@ -112,6 +114,28 @@ describe("a pull request over the size limit", () => {
         carriedFrom: null,
       },
     ]);
+  });
+
+  it("no longer holds a manager's merge once a manager allowed it and the rest passed", async () => {
+    const gate = () =>
+      mergeGate(
+        env.service,
+        { projectId: "p1", number: 7, head: SHA_A, now: new Date(env.state.nowMs) },
+        null,
+      );
+    await env.settle();
+    expect(gate()).toMatchObject({
+      state: "wait",
+      why: expect.stringContaining("allow_large_pull_request"),
+    });
+    await allow({ number: 7 });
+    // The size alone is allowed: the review still has to come.
+    expect(gate().state).toBe("wait");
+    await env.settle();
+    expect(gate().state).toBe("wait");
+    await env.service.submitReview(env.reviewer(), APPROVE);
+    await env.settle();
+    expect(gate()).toEqual({ state: "open", note: null });
   });
 
   it.each([

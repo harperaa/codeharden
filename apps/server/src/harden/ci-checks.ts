@@ -79,7 +79,11 @@ export class CiPassed {
   private readonly lists = new Map<string, { at: number; list: VerificationCiChecks | null }>();
   private readonly quiet = new Map<string, { result: string; since: number }>();
 
-  constructor(private readonly reads: CiReads) {}
+  /** `notCi`: names that never count as CI here, reported or listed. */
+  constructor(
+    private readonly reads: CiReads,
+    private readonly notCi: readonly string[] = [VERIFICATION_STATUS_CONTEXT],
+  ) {}
 
   /** How many checks passed; null when CI hasn't passed (yet). */
   async count(pr: GithubPr): Promise<number | null> {
@@ -87,12 +91,12 @@ export class CiPassed {
     const list = await this.listFor(pr.projectId);
     const read = await this.reads.github.headChecks(pr.projectId, pr.headSha);
     const head: HeadChecks = {
-      runs: read.runs,
-      statuses: read.statuses.filter((s) => s.context !== VERIFICATION_STATUS_CONTEXT),
+      runs: read.runs.filter((r) => !this.notCi.includes(r.name)),
+      statuses: read.statuses.filter((s) => !this.notCi.includes(s.context)),
     };
     const total = head.runs.length + head.statuses.length;
-    // A person's list may name verification's status too; it isn't CI there either.
-    const names = (list?.names ?? []).filter((n) => n !== VERIFICATION_STATUS_CONTEXT);
+    // A person's list may name one of those too; it isn't CI there either.
+    const names = (list?.names ?? []).filter((n) => !this.notCi.includes(n));
     if (list && names.length > 0) {
       const notApplicable = await this.notApplicable(pr, pr.headSha, head, { ...list, names });
       const input = {
