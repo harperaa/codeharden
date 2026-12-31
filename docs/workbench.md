@@ -219,6 +219,7 @@ A thin strip at the foot of the side panel shows how busy your computer is: **CP
 |---|---|
 | Ctrl/Cmd+K | Command palette |
 | Shift+? | Keyboard shortcuts |
+| Ctrl/Cmd+F | Find in the open session |
 | Ctrl/Cmd+Shift+L | Toggle light / dark |
 | Ctrl/Cmd+, | Settings |
 | Alt+O / Alt+I | Go to the orchestrator / inbox |
@@ -239,6 +240,16 @@ Find what was asked, answered or run in any session, archived ones included.
 - **Search all transcripts**, at the end of that group, opens the **Search transcripts** page (`/search`; also **Search transcripts** in the palette) with every match, newest first, 50 at a time with **Load more**. Narrow it to one project or one role (Agents, PMs, Orchestrator), or turn off **Archived sessions** to leave those out. The query and filters are part of the address (`/search?q=…&project=…&role=…&archived=false`), so a search can be bookmarked.
 - **What's searched.** Prompts, replies and plans, commands, file paths read or edited, search and web queries, subagent tasks and results, questions, approvals, notices and errors; not reasoning, tool output or diffs. Every word you type must appear, in any order, ignoring case and accents, and inside longer words and paths too (`cart` finds `src/cart.ts`).
 - **Opening a match** opens its session at that item instead of the end: it scrolls there, opens its work block if it was folded, and highlights it briefly. A match inside a subagent's thread opens that thread in the right panel, at the item.
+
+### Find in session
+
+**Ctrl/Cmd+F** in a session, a PM's chat or the orchestrator's, or **Find in session** in its **⋯** menu, searches that whole conversation, including the earlier turns that aren't on screen yet and its subagents.
+
+- **Stepping.** It starts at the newest match. **Enter** or **↑** goes to an older one, **Shift+Enter** or **↓** to a newer one, and **Esc** closes the bar and leaves you where you are.
+- **The count** reads `3 of 17`, or `3 of 100+` while there are more matches than it has loaded; stepping on loads them.
+- **What's searched** is the same as above, and here a word of one or two letters works too. The whole message or step is highlighted, not each word in it.
+- **Inside a subagent**, a match shows at the subagent's card and opens its thread in the right panel. On phones and tablets, where that panel would cover the conversation, only the card is shown: tap it to open the thread.
+- In a terminal or a code editor, and on pages without a session, Ctrl/Cmd+F does what it always did there.
 
 ## The utility model
 

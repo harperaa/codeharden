@@ -193,8 +193,9 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     exportSession: (id) =>
       get(`/sessions/${enc(id)}/export`, (v) => SessionTranscriptExport.parse(v)),
     queue: httpQueueApi(http),
-    searchTranscripts: ({ q, projectId, role, includeArchived, cursor, limit }) => {
+    searchTranscripts: ({ q, sessionId, projectId, role, includeArchived, cursor, limit }) => {
       const params = new URLSearchParams({ q });
+      if (sessionId) params.set("sessionId", sessionId);
       if (projectId) params.set("projectId", projectId);
       if (role) params.set("role", role);
       if (includeArchived === false) params.set("includeArchived", "false");

@@ -27,11 +27,13 @@ export function mockSearch(
   const q = terms.join(" ");
   const folded = terms.map(foldSearchText);
   const limit = req.limit ?? TRANSCRIPT_SEARCH_DEFAULT_LIMIT;
-  if (!terms.some((t) => [...t].length >= TRANSCRIPT_SEARCH_MIN_TERM)) {
+  const minTerm = req.sessionId ? 1 : TRANSCRIPT_SEARCH_MIN_TERM;
+  if (!terms.some((t) => [...t].length >= minTerm)) {
     return { query: q, hits: [], nextCursor: null };
   }
   const sessions = world.snapshot.sessions.filter(
     (s) =>
+      (!req.sessionId || s.id === req.sessionId) &&
       (!req.projectId || s.projectId === req.projectId) &&
       (!req.role || s.role === req.role) &&
       (req.includeArchived !== false || !s.archivedAt),
