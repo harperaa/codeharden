@@ -130,7 +130,7 @@ The session follows the template's two command files as they are written: every 
 
 Its first message is the whole brief it was given: your answers, the list of what you agreed will be created, and the template's steps with your answers filled in. Its last message starts with the app's URL (and the deployed one), then the template's own summaries (the install's "Installation Complete!" with the Clerk claim link and its warning, and with the deploy "Dev Deployment Complete!"), what the template's Claude review workflows need on GitHub (with the deploy), how to stop and restart and anything left for later, and ends with **What was created**: each thing that now exists in your accounts, by name, with where to remove it.
 
-The project page shows a **Secure Foundation setup** line: checking this computer, installing, waiting on you, running at the URL, stopped or failed. While automatic work is off, it says so under that line.
+The project page shows a **Secure Foundation setup** line: checking this computer, installing, waiting on you, running at the URL, stopped or failed. While automatic work is off, it says so under that line. **Collapse** hides the rest of the card and leaves that line; **Dismiss** hides the card and leaves a **Secure Foundation setup** control to bring it back. Neither stops the setup session or changes a setting. Collapse and dismiss are remembered for that project in this browser. If the setup later fails, or a new setup session starts, the card shows again even if it was dismissed.
 
 ## How the setup follows the template
 
