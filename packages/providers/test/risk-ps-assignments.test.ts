@@ -44,6 +44,8 @@ const login = (reason: string): RiskAssessment => ({
   action: "secrets",
   reason,
   always: true,
+  // CodeHarden refuses it (`src/harden/login-files.ts`).
+  login: true,
 });
 const allowList = (reason: string): RiskAssessment => ({
   risky: true,

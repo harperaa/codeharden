@@ -1,6 +1,9 @@
+import { outsideVerdict } from "../harden/outside-verdict";
+import { withGuardedPlaces } from "../harden/run-time-paths";
+import { isSystemTempRoot } from "../harden/system-temp";
 import { type RiskAssessment, risky, SAFE } from "./assessment";
 import { CODEDEN_WHAT } from "./codeden-command";
-import { codedenAccess, credentialsRisk, forReading, outsideGuards } from "./codeden-home";
+import { codedenAccess, credentialsRisk, forReading } from "./codeden-home";
 import { binName, DISCARD } from "./command-words";
 import { bounded, MAX_COMMAND_CHARS } from "./harden-scan";
 import { inlineScripts, scriptFlag } from "./inline-scripts";
@@ -37,6 +40,7 @@ export function runsInRisk(
     if (reads) return undefined;
     return unresolvedRisk(
       "Runs in a folder only known when it runs, which may be outside the worktree",
+      ctx,
     );
   }
   const access = codedenAccess(dir, reads ? forReading(ctx) : ctx);
@@ -45,10 +49,9 @@ export function runsInRisk(
   }
   if (access) return credentialsRisk(`Runs in ${CODEDEN_WHAT.home}: ${dir}`);
   if (reads || isWritable(dir, ctx) || isTempRoot(dir, ctx)) return undefined;
-  return {
-    ...risky("outside_worktree", `Runs in ${dir}, outside the worktree`),
-    ...outsideGuards(dir, ctx),
-  };
+  if (isSystemTempRoot(dir, ctx)) return risky("other", `Runs in ${dir}, outside the worktree`);
+  // CodeHarden: what runs in a folder of the user's sign-ins is refused by the files it changes.
+  return outsideVerdict(dir, `Runs in ${dir}, outside the worktree`, { ...ctx, settingUp: true });
 }
 
 /** A context the folder checks can read: paths, plus the shell the command runs in. */
@@ -123,7 +126,10 @@ export function unknownWorkdirRisk(
   ctx: WorkdirContext,
 ): RiskAssessment {
   if (onlyReads(commands, ctx)) return SAFE;
-  return unresolvedRisk("Types into a running command, in a folder CodeDen can't tell");
+  return unresolvedRisk(
+    "Types into a running command, in a folder CodeDen can't tell",
+    withGuardedPlaces(commands, ctx),
+  );
 }
 
 /** True when every command line given only reads (`./read-only`), and at least one is given. */

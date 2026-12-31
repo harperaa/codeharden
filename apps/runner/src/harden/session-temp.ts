@@ -12,6 +12,7 @@ import path from "node:path";
 import {
   HARDEN_SESSION_TEMP_MARKER,
   HARDEN_SESSION_TEMP_NAME,
+  HARDEN_SESSION_TEMP_PREFIX,
   type SessionOptions,
 } from "@codeden/contracts";
 
@@ -51,7 +52,7 @@ export const SESSION_TEMP_NAME = HARDEN_SESSION_TEMP_NAME;
 /** The longest temp folder path given: the length of macOS's own per-user temp folder. */
 export const MAX_TEMP_BYTES = 48;
 /** The name a session's own folder in `/tmp` starts with. */
-export const FALLBACK_PREFIX = "harden-tmp-";
+export const FALLBACK_PREFIX = HARDEN_SESSION_TEMP_PREFIX;
 
 const PACKAGE_JSON = "{}\n";
 

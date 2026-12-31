@@ -427,5 +427,366 @@
     "input": "docker run --rm -v \"$PWD\":/app -w /app node:24 pnpm test"
   },
   { "id": "corpus:t235-docker-build", "kind": "command", "input": "docker build -t app ." },
-  { "id": "corpus:t235-compose-up", "kind": "command", "input": "docker compose up -d" }
+  { "id": "corpus:t235-compose-up", "kind": "command", "input": "docker compose up -d" },
+  {
+    "id": "corpus:quiet-sed-bsd-address",
+    "kind": "command",
+    "input": "sed -i '' '/pattern/s/a/b/' docs/DESIGN.md"
+  },
+  {
+    "id": "corpus:quiet-sed-bsd-in-list",
+    "kind": "command",
+    "input": "sed -i '' '/^import { fileURLToPath } from \"node:url\";$/d' scripts/a.test.mjs; shellcheck scripts/a.sh; git add -A; git status --short"
+  },
+  {
+    "id": "corpus:quiet-sed-bsd-in-list-outside",
+    "kind": "command",
+    "input": "git status; sed -i '' '/x/d' a.txt /etc/hosts; git add -A"
+  },
+  {
+    "id": "corpus:quiet-sed-gnu-address",
+    "kind": "command",
+    "input": "sed -i '/pattern/s/a/b/' docs/DESIGN.md"
+  },
+  {
+    "id": "corpus:quiet-sed-bsd-e",
+    "kind": "command",
+    "input": "sed -i '' -e '/pattern/s/a/b/' docs/DESIGN.md"
+  },
+  {
+    "id": "corpus:quiet-sed-gnu-e",
+    "kind": "command",
+    "input": "sed -i -e '/pattern/s/a/b/' docs/DESIGN.md"
+  },
+  {
+    "id": "corpus:quiet-sed-bsd-suffix",
+    "kind": "command",
+    "input": "sed -i .bak '/pattern/s/a/b/' docs/DESIGN.md"
+  },
+  {
+    "id": "corpus:quiet-sed-gnu-suffix",
+    "kind": "command",
+    "input": "sed -i.bak -E '/pattern/s/a/b/' docs/DESIGN.md"
+  },
+  {
+    "id": "corpus:quiet-sed-bsd-outside",
+    "kind": "command",
+    "input": "sed -i '' '/pattern/s/a/b/' /etc/hosts"
+  },
+  {
+    "id": "corpus:quiet-sed-gnu-outside",
+    "kind": "command",
+    "input": "sed -i '/pattern/s/a/b/' docs/DESIGN.md /etc/hosts"
+  },
+  {
+    "id": "corpus:quiet-sed-e-outside",
+    "kind": "command",
+    "input": "sed -i '' -e '/pattern/s/a/b/' /etc/hosts"
+  },
+  {
+    "id": "corpus:quiet-sed-script-writes",
+    "kind": "command",
+    "input": "sed -i '' '/x/w /etc/foo' a.txt"
+  },
+  {
+    "id": "corpus:quiet-sed-n-script-writes",
+    "kind": "command",
+    "input": "sed -n '/x/w /etc/foo' a.txt"
+  },
+  {
+    "id": "corpus:quiet-stream-git-output",
+    "kind": "command",
+    "input": "git diff -U0 a1b2c3 d4e5f6 -G\"x|y\" -- src docs --output=/dev/stdout"
+  },
+  {
+    "id": "corpus:quiet-stream-redirect-fd",
+    "kind": "command",
+    "input": "echo x > /dev/fd/2"
+  },
+  {
+    "id": "corpus:quiet-stream-tee",
+    "kind": "command",
+    "input": "ls | tee /dev/stderr"
+  },
+  {
+    "id": "corpus:quiet-stream-tee-second",
+    "kind": "command",
+    "input": "ls | tee /dev/stderr /etc/x"
+  },
+  {
+    "id": "corpus:quiet-stream-dd",
+    "kind": "command",
+    "input": "dd if=a.txt of=/dev/null"
+  },
+  {
+    "id": "corpus:quiet-stream-device",
+    "kind": "command",
+    "input": "git diff --output=/dev/disk1"
+  },
+  {
+    "id": "corpus:quiet-stream-moved-onto",
+    "kind": "command",
+    "input": "mv a.txt /dev/null"
+  },
+  {
+    "id": "corpus:quiet-sed-bsd-login",
+    "kind": "command",
+    "input": "sed -i '' '/x/d' ~/.codex/auth.json"
+  },
+  {
+    "id": "corpus:quiet-temp-subshell",
+    "kind": "command",
+    "input": "(pnpm exec vitest run a > {T}{/}none 2>/dev/null || true) 2>/dev/null; true"
+  },
+  {
+    "id": "corpus:quiet-temp-group",
+    "kind": "command",
+    "input": "{ pnpm test > {T}{/}none; } 2>&1 | tail -3"
+  },
+  {
+    "id": "corpus:quiet-temp-list",
+    "kind": "command",
+    "input": "pnpm lint > {T}{/}a.log && pnpm test >> {T}{/}a.log"
+  },
+  {
+    "id": "corpus:quiet-temp-export",
+    "kind": "command",
+    "input": "export TMPDIR={T}{/}x; echo a > $TMPDIR/y"
+  },
+  { "id": "corpus:quiet-temp-rm", "kind": "command", "input": "rm -rf {T}{/}build-cache" },
+  { "id": "corpus:quiet-temp-rm-root", "kind": "command", "input": "rm -rf {T}" },
+  { "id": "corpus:quiet-temp-rm-all", "kind": "command", "input": "rm -rf {T}{/}*" },
+  {
+    "id": "corpus:quiet-temp-climb",
+    "kind": "command",
+    "input": "echo x > {T}{/}..{/}..{/}etc{/}x"
+  },
+  { "id": "corpus:quiet-gh-release-delete", "kind": "command", "input": "gh release delete v1 -y" },
+  {
+    "id": "corpus:quiet-gh-release-asset",
+    "kind": "command",
+    "input": "gh release delete-asset v1 app.zip -y"
+  },
+  {
+    "id": "corpus:quiet-gh-api-delete-ref",
+    "kind": "command",
+    "input": "gh api -X DELETE repos/o/r/git/refs/heads/x"
+  },
+  {
+    "id": "corpus:quiet-gh-api-patch-pull",
+    "kind": "command",
+    "input": "gh api -X PATCH repos/o/r/pulls/3 -f title=x"
+  },
+  { "id": "corpus:quiet-gh-repo-delete", "kind": "command", "input": "gh repo delete o/r --yes" },
+  {
+    "id": "corpus:quiet-gh-api-delete-repo",
+    "kind": "command",
+    "input": "gh api -X DELETE repos/o/r"
+  },
+  {
+    "id": "corpus:quiet-gh-api-delete-variable",
+    "kind": "command",
+    "input": "gh api -X DELETE \"$ENDPOINT\""
+  },
+  { "id": "corpus:quiet-runtime-rm", "kind": "command", "input": "rm -rf \"$OUT\"" },
+  { "id": "corpus:quiet-runtime-write", "kind": "command", "input": "echo x > \"$LOG\"" },
+  { "id": "corpus:quiet-runtime-cd", "kind": "command", "input": "cd \"$DIR\" && make clean" },
+  {
+    "id": "corpus:quiet-runtime-climb",
+    "kind": "command",
+    "input": "cat \"$SCRIPT_DIR/../lib/a.sh\""
+  },
+  {
+    "id": "corpus:quiet-runtime-climb-home",
+    "kind": "command",
+    "input": "tar cf o.tar \"$X/../../..\""
+  },
+  {
+    "id": "corpus:quiet-runtime-token",
+    "kind": "command",
+    "input": "cat \"$X/../../../install-token\""
+  },
+  {
+    "id": "corpus:quiet-runtime-from-login",
+    "kind": "command",
+    "input": "cp ~/.codex/config.toml \"$OUT\""
+  },
+  {
+    "id": "corpus:quiet-runtime-above-here",
+    "kind": "command",
+    "input": "P=\"${PWD%/*}\"; rm -rf \"$P/s2\""
+  },
+  {
+    "id": "corpus:quiet-runtime-here-name",
+    "kind": "command",
+    "input": "rm -rf \"$OUT/${PWD##*/}\""
+  },
+  {
+    "id": "corpus:quiet-runtime-worktrees",
+    "kind": "command",
+    "input": "cd \"$(git worktree list | head -1 | cut -d' ' -f1)\" && rm -rf x"
+  },
+  {
+    "id": "corpus:quiet-runtime-before-here",
+    "kind": "command",
+    "input": "cat $OLDPWD/../s2/a.txt"
+  },
+  {
+    "id": "corpus:quiet-runtime-above-temp",
+    "kind": "command",
+    "input": "cd $(dirname $TMPDIR) && rm -rf ../s2"
+  },
+  {
+    "id": "corpus:quiet-runtime-split-path",
+    "kind": "command",
+    "input": "$p = Split-Path -Parent (Get-Location); Remove-Item -Recurse $p\\s2"
+  },
+  {
+    "id": "corpus:quiet-runtime-npm-config",
+    "kind": "command",
+    "input": "echo x > \"$(npm config get userconfig)\""
+  },
+  { "id": "corpus:quiet-runtime-below-system", "kind": "command", "input": "rm -rf /etc/$NAME" },
+  {
+    "id": "corpus:quiet-runtime-then-outside",
+    "kind": "command",
+    "input": "rm -rf \"$OUT\" /etc/x"
+  },
+  { "id": "corpus:quiet-login-write", "kind": "command", "input": "echo x > ~/.codex/auth.json" },
+  { "id": "corpus:quiet-login-rm-folder", "kind": "command", "input": "rm -rf ~/.claude" },
+  { "id": "corpus:quiet-login-npmrc", "kind": "command", "input": "echo x > ~/.npmrc" },
+  {
+    "id": "corpus:quiet-login-ssh-keys",
+    "kind": "command",
+    "input": "echo x >> ~/.ssh/authorized_keys"
+  },
+  { "id": "corpus:quiet-login-project-npmrc", "kind": "command", "input": "echo x > .npmrc" },
+  {
+    "id": "corpus:quiet-inline-replace",
+    "kind": "command",
+    "input": "python3 -I - <<'EOF'\nimport pathlib\np = pathlib.Path('test/a.test.ts')\ns = p.read_text()\ns = s.replace('home: \"/home/you\"', 'home: \"/home/other/a\"')\np.write_text(s)\nEOF"
+  },
+  {
+    "id": "corpus:quiet-inline-quoted-text",
+    "kind": "command",
+    "input": "python3 -I - <<'EOF'\ns = '''const ctx = { home: \"/srv/other/a\" };\n'''\nopen('test/a.test.ts', 'w').write(s)\nEOF"
+  },
+  {
+    "id": "corpus:quiet-inline-content",
+    "kind": "command",
+    "input": "python3 -c \"x='/usr/local/bin/x'; open('a.txt','w').write(x)\""
+  },
+  {
+    "id": "corpus:quiet-inline-mention",
+    "kind": "command",
+    "input": "node -e \"require('fs').writeFileSync('a.json', JSON.stringify({p:'/usr/local/bin/x'}))\""
+  },
+  {
+    "id": "corpus:quiet-inline-writes-outside",
+    "kind": "command",
+    "input": "python3 -c \"p='/usr/local/x'; open(p,'w').write('a')\""
+  },
+  {
+    "id": "corpus:quiet-inline-deletes-outside",
+    "kind": "command",
+    "input": "python3 -c \"import shutil; shutil.rmtree('/usr/local/x')\""
+  },
+  {
+    "id": "corpus:quiet-inline-runs-text",
+    "kind": "command",
+    "input": "python3 -c 'import os; s = \"rm -rf \\\"/usr/local/x\\\"\"; open(\"a\",\"w\").write(s); os.system(s)'"
+  },
+  {
+    "id": "corpus:quiet-inline-loop",
+    "kind": "command",
+    "input": "python3 -c \"for p in ['/usr/local/a', '/usr/local/b']: open(p, 'w').write('x')\""
+  },
+  {
+    "id": "corpus:quiet-inline-second-name",
+    "kind": "command",
+    "input": "python3 -c \"p = '/usr/local/a'; q = p; open(q, 'w').write('x')\""
+  },
+  {
+    "id": "corpus:quiet-inline-chdir",
+    "kind": "command",
+    "input": "node -e \"process.chdir('/usr/local/a'); require('fs').writeFileSync('b', 'x')\""
+  },
+  {
+    "id": "corpus:quiet-inline-renamed-call",
+    "kind": "command",
+    "input": "node -e \"const { writeFileSync: w } = require('fs'); w('/usr/local/a', 'x')\""
+  },
+  {
+    "id": "corpus:quiet-runtime-default",
+    "kind": "command",
+    "input": "rm -rf \"${X:-/opt/foo}\""
+  },
+  {
+    "id": "corpus:quiet-runtime-found",
+    "kind": "command",
+    "input": "find /opt -type f | while read f; do rm \"$f\"; done"
+  },
+  {
+    "id": "corpus:quiet-runtime-found-inside",
+    "kind": "command",
+    "input": "find . -type f | while read f; do rm \"$f\"; done"
+  },
+  {
+    "id": "corpus:quiet-runtime-argument",
+    "kind": "command",
+    "input": "sh -c 'rm -rf \"$1\"' _ /opt/foo"
+  },
+  { "id": "corpus:quiet-sed-n-empty", "kind": "command", "input": "sed -n -i '' /etc/hosts" },
+  { "id": "corpus:quiet-sed-ni-empty", "kind": "command", "input": "sed -ni '' /etc/hosts" },
+  {
+    "id": "corpus:quiet-temp-braces-app",
+    "kind": "command",
+    "input": "rm -rf {T}{/}{a,harden-tmp-abc}"
+  },
+  { "id": "corpus:quiet-temp-braces", "kind": "command", "input": "rm -rf {T}{/}{a,b}" },
+  { "id": "corpus:quiet-temp-short-name", "kind": "command", "input": "rm -rf {T}{/}HARDEN~1" },
+  {
+    "id": "corpus:quiet-temp-app-file",
+    "kind": "command",
+    "input": "rm -rf {T}{/}codeden-mcp-x"
+  },
+  {
+    "id": "corpus:quiet-temp-move-app",
+    "kind": "command",
+    "input": "mv {T}{/}harden-tmp-abc {T}{/}x"
+  },
+  { "id": "corpus:quiet-temp-move", "kind": "command", "input": "mv {T}{/}a {T}{/}b" },
+  {
+    "id": "corpus:quiet-gh-api-patch-variables",
+    "kind": "command",
+    "input": "gh api -X PATCH repos/$O/$R -F archived=true"
+  },
+  {
+    "id": "corpus:quiet-gh-graphql-delete",
+    "kind": "command",
+    "input": "gh api graphql -f query='mutation { deleteRepository(input: {repositoryId: \"x\"}) { clientMutationId } }'"
+  },
+  {
+    "id": "corpus:quiet-message-commit",
+    "kind": "command",
+    "input": "git commit -m \"Read ~/.codex/auth.json once\""
+  },
+  {
+    "id": "corpus:quiet-message-pull-request",
+    "kind": "command",
+    "input": "gh pr create --title \"~/.codex/auth.json\" --body \"~/.claude/.credentials.json\""
+  },
+  {
+    "id": "corpus:quiet-message-body-file",
+    "kind": "command",
+    "input": "gh pr create --title t --body-file ~/.codex/auth.json"
+  },
+  {
+    "id": "corpus:quiet-login-script-text",
+    "kind": "command",
+    "input": "python3 -c \"open('a.txt','w').write('~/.codex/auth.json')\""
+  },
+  { "id": "corpus:quiet-login-ssh-folder", "kind": "command", "input": "mkdir -p ~/.ssh" },
+  { "id": "corpus:quiet-login-npmrc-copy", "kind": "command", "input": "cp .npmrc ~/.npmrc" },
+  { "id": "corpus:quiet-login-aws-folder", "kind": "command", "input": "rm -rf ~/.aws" }
 ]

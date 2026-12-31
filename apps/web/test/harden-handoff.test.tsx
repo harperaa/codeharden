@@ -1,5 +1,5 @@
 import { HARDEN_HANDOFF_TEXT, type Session } from "@codeden/contracts";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { RunsOnSessionPicker } from "@/components/harden/sandboxes/runs-on-picker";
 import type { CodeDenClient } from "@/lib/api";
@@ -28,10 +28,10 @@ const SESSION = {
 
 type Api = CodeDenClient["hardenSandboxes"];
 
-function render(over: Partial<Api> = {}) {
+function render(over: Partial<Api> = {}, session: Session = SESSION) {
   const client = createMockClient();
   renderWithClient(
-    <RunsOnSessionPicker session={SESSION} />,
+    <RunsOnSessionPicker session={session} />,
     { ...client, hardenSandboxes: { ...client.hardenSandboxes, ...over } },
     { withRouter: true },
   );
@@ -105,6 +105,21 @@ describe("continue on another place", () => {
     });
     const readOnly = await screen.findByTestId("handoff-read-only");
     expect(readOnly.textContent).toContain("Read-only · continues on This computer");
+  });
+
+  it("says that an Unrestricted session continues at Full, and only then", async () => {
+    render({}, { ...SESSION, autonomy: "unrestricted" });
+    await openMenu();
+    fireEvent.click(await screen.findByTestId("handoff-target-local"));
+    expect((await screen.findByTestId("handoff-full-after")).textContent).toBe(
+      HARDEN_HANDOFF_TEXT.fullAfter,
+    );
+    cleanup();
+    render({}, { ...SESSION, autonomy: "full" });
+    await openMenu();
+    fireEvent.click(await screen.findByTestId("handoff-target-local"));
+    await screen.findByTestId("handoff-dialog");
+    expect(screen.queryByTestId("handoff-full-after")).toBeNull();
   });
 
   it("a credential file goes in only with its own tick; a changed tree is listed again", async () => {

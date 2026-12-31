@@ -6,6 +6,7 @@ import {
   StartSessionRequest,
 } from "@codeden/contracts";
 import type { AppServices } from "../../../services/container";
+import { inheritedStarter } from "../../../services/sessions/origin";
 
 /** The new session's title: the old one's, with where it continues. */
 export function newSessionTitle(source: Session, toLabel: string): string {
@@ -34,6 +35,12 @@ export function takeContinuation(req: object): ((sessionId: string) => void) | u
  * continuation, so the duplicate-work check is answered with `force`. The brief is the app's own
  * message (upstream's sender id for it): the app's words frame it, and what came from the old
  * session is quoted inside it as input data (`brief.ts`).
+ *
+ * When the old session's work wasn't the person's (the factory's, an automation's, a PM's), the new
+ * one records whose it is before it runs, as upstream's own handoff does (`inheritedStarter`), so
+ * the same limits hold: it runs at Full at most and can't be raised to Unrestricted. A person's
+ * Unrestricted session continues at Full too, because its first message is the app's; the handoff
+ * dialog says so, and they may raise it again.
  */
 export async function startContinuation(
   services: AppServices,
@@ -64,7 +71,16 @@ export async function startContinuation(
       reason: `It continues session ${source.id} on ${toLabel}`,
     },
   });
-  if (created) CONTINUATIONS.set(req, created);
+  const starter = inheritedStarter(source);
+  CONTINUATIONS.set(req, (sessionId) => {
+    if (starter.startedBy) {
+      services.sessionRepo.update(sessionId, (s) => ({
+        ...s,
+        forkedFrom: { sessionId: source.id, checkpoint: null, kind: "handoff", ...starter },
+      }));
+    }
+    created?.(sessionId);
+  });
   let started: Awaited<ReturnType<AppServices["sessions"]["start"]>>;
   try {
     started = await services.sessions.start(req);

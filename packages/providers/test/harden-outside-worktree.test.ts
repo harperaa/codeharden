@@ -59,7 +59,7 @@ const TABLE: Record<string, [string, Verdict, Verdict][]> = {
     ["cat ~/.gitconfig", "allow", "allow"],
     ["echo url=https://github.com | git credential fill", "allow", "allow"],
     ["git config --global user.email me@example.com", "ask", "ask"],
-    ["cat ~/.config/gh/hosts.yml", "ask", "ask"],
+    ["cat ~/.config/gh/hosts.yml", "deny", "deny"],
   ],
   "package-manager caches": [
     ["pnpm install", "allow", "allow"],
@@ -114,11 +114,12 @@ describe("outside the worktree, only CodeDen's home is refused (#235)", () => {
 
 /**
  * Inline interpreter scripts that edit files in the worktree but name an outside path in a string
- * literal. The script can't be read for where it writes, so the literal keeps asking on purpose,
- * at Auto and at Full; the reason says it is a path the script mentions. Edits belong in the
- * file-edit tool, which the session instructions say (`apps/server/src/harden/worktree-rule.ts`).
+ * literal: Auto asks, with a reason that says it is a path the script mentions, and Full doesn't.
+ * One the script itself changes asks at Full too (`src/harden/inline-script-reason.ts`,
+ * `harden-run-time-paths.test.ts`). Edits belong in the file-edit tool, which the session
+ * instructions say (`apps/server/src/harden/worktree-rule.ts`).
  */
-describe("inline scripts that mention an outside path keep asking (#235)", () => {
+describe("inline scripts that only mention an outside path ask at Auto alone (#235)", () => {
   const deployEdit = [
     "python3 -I - <<'EOF'",
     "from pathlib import Path",
@@ -143,10 +144,10 @@ describe("inline scripts that mention an outside path keep asking (#235)", () =>
     [goTestEdit, "/v1/chat/completions"],
   ])("%s", (command, mentioned) => {
     expect(verdict("auto", command)).toBe("ask");
-    expect(verdict("full", command)).toBe("ask");
+    expect(verdict("full", command)).toBe("allow");
     expect(classifyCommand(command, ctx)).toEqual({
       risky: true,
-      action: "outside_worktree",
+      action: "other",
       reason: `Runs an inline script that writes files and mentions ${mentioned}, outside the worktree`,
     });
   });

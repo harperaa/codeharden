@@ -1,5 +1,7 @@
 import os from "node:os";
 import path from "node:path";
+import { isProjectFile } from "../harden/login-files";
+import { withoutMessages } from "../harden/message-words";
 import type { RiskAssessment } from "./assessment";
 import { binName, unwrap } from "./command-words";
 import { isLoginFileName, isLoginInProviderFolder, LOGIN_FILE_NAMES } from "./login-names";
@@ -24,9 +26,13 @@ import { WILDCARD, wildcardPattern } from "./wildcard";
  * (`GitHub CLI`). A path may start with any of them (`$CODEX_HOME/auth.json`, `%APPDATA%\…`).
  */
 
-/** A verdict on an agent CLI's login, which every level asks about. */
-export function loginRisk(reason: string): RiskAssessment {
-  return { risky: true, action: "secrets", reason, always: true };
+/**
+ * A verdict on `target`, an agent CLI's login, which every level asks about. CodeHarden: it is
+ * refused, unless it is a file of the project with such a name (`../harden/login-files`).
+ */
+export function loginRisk(reason: string, target: string, ctx: PathContext): RiskAssessment {
+  const ask = { risky: true, action: "secrets", reason, always: true } as const;
+  return isProjectFile(target, ctx) ? ask : { ...ask, login: true };
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -220,16 +226,17 @@ export function providerLoginCommand(
 ): RiskAssessment | undefined {
   // A file PowerShell's variable syntax reads (`${C:\Users\me\.codex\auth.json}`).
   const item = cmd.reads?.find((r) => touchesProviderLogin(r, ctx));
-  if (item) return loginRisk(`Reads an agent CLI's login: ${item}`);
+  if (item) return loginRisk(`Reads an agent CLI's login: ${item}`, item, ctx);
   const { tokens } = unwrap(cmd.words);
   const bin = binName(tokens[0]);
   if (NO_READ.has(bin)) return undefined;
   const found = secretArgument(
     bin,
-    tokens.slice(1),
+    // CodeHarden: a message that names one opens nothing (`../harden/message-words`).
+    withoutMessages(bin, tokens.slice(1)),
     [],
     (path) => touchesProviderLogin(path, ctx),
     (word, from) => wordPaths(cmd, word, from),
   );
-  return found ? loginRisk(`Accesses an agent CLI's login: ${found}`) : undefined;
+  return found ? loginRisk(`Accesses an agent CLI's login: ${found}`, found, ctx) : undefined;
 }

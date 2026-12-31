@@ -1,6 +1,11 @@
 import { dockerSocketRisk } from "../harden/docker-socket";
-import { ghDestructiveCommand } from "../harden/gh-destructive";
-import { inlineScriptWrite } from "../harden/inline-script-reason";
+import { ghDeleteCommand, ghDestructiveCommand } from "../harden/gh-destructive";
+import { inlineScriptRead, inlineScriptWrite } from "../harden/inline-script-reason";
+import { setUpOrRefused } from "../harden/login-files";
+import { withoutMessages } from "../harden/message-words";
+import { movedAway, runTimeChange } from "../harden/outside-verdict";
+import { withGuardedPlaces } from "../harden/run-time-paths";
+import { outputsToStream } from "../harden/streams";
 import { unknownStartRisk } from "../harden/unknown-start";
 import { currentGitBranch } from "../util/git-head";
 import { agentPermissionsCommand } from "./agent-permissions";
@@ -8,7 +13,7 @@ import { asksAtEveryLevel, mostSevere, type RiskAssessment, risky, SAFE } from "
 import { listOnlyReads, locationsThrough, ranLists, withFunctions } from "./blocks";
 import { codedenCommand, pathsOf } from "./codeden-command";
 import { binName, DISCARD, unwrap } from "./command-words";
-import { copyWrites } from "./copies";
+import { copySources, copyWrites } from "./copies";
 import { redefinesFolderCommands } from "./current-folder";
 import { classifyDelete, listedPaths } from "./deletes";
 import { downloadWrites } from "./downloads";
@@ -103,7 +108,8 @@ function classifyWithin(command: string, given: RiskContext): RiskAssessment {
   // or another `PATH` a `cd` to the repository's top folder elsewhere (#614). A function or an
   // alias may make `pwd`, `Get-Location` or `git` print any folder (#663).
   const ctx = {
-    ...given,
+    // CodeHarden: whether it points at a guarded place (`../harden/run-time-paths`).
+    ...withGuardedPlaces([command], given),
     cdPath: given.cdPath || /\bCDPATH\b/.test(command),
     gitEnv:
       given.gitEnv ||
@@ -275,9 +281,8 @@ function classifyActions(
   for (const script of codeScripts(cmd, ctx, depth, at)) {
     for (const list of shellReadings(script.text, script.dialect, ctx)) {
       const guess = classifyList(list, ctx, depth + 1, "feeds");
-      if (guess.risky && (guess.action === "outside_worktree" || guess.action === "secrets")) {
-        ran.push(guess);
-      }
+      const { action, runTime } = guess.risky ? guess : {};
+      if (action === "outside_worktree" || action === "secrets" || runTime) ran.push(guess);
     }
   }
   const code = codeOf(cmd, at, ctx);
@@ -288,11 +293,15 @@ function classifyActions(
   // CodeHarden: a path that starts with a value only known when it runs (`../harden/unknown-start`).
   found.push(unknownStartRisk(cmd, ctx) ?? SAFE);
 
-  // A target a variable only names when the command runs counts as outside (`./variables`).
-  const write = (target: string, where: RiskContext): RiskAssessment =>
-    unresolvedTarget(cmd, target, where)
-      ? unresolvedRisk(`Writes ${target}, ${UNRESOLVED}`)
-      : classifyWrite(target, where);
+  // A target a variable only names when the command runs counts as outside (`./variables`), and
+  // is also judged by what is written before the variable (`../harden/outside-verdict`).
+  const write = (target: string, where: RiskContext): RiskAssessment => {
+    // CodeHarden: output to a standard stream writes no file (`../harden/streams`).
+    if (outputsToStream(bin, target)) return SAFE;
+    const judge = () => classifyWrite(target, where);
+    if (!unresolvedTarget(cmd, target, where)) return judge();
+    return runTimeChange(target, `Writes ${target}, ${UNRESOLVED}`, where, judge);
+  };
   for (const target of cmd.writes) {
     if (!DISCARD.test(target)) found.push(write(target, ctx));
   }
@@ -319,6 +328,8 @@ function classifyActions(
   );
   // CodeHarden: a container given the Docker socket asks at Auto (`../harden/docker-socket`).
   found.push(dockerSocketRisk(tokens[0] ?? "", args, here) ?? SAFE);
+  // CodeHarden: a delete on GitHub that leaves the repository itself (`../harden/gh-destructive`).
+  found.push(ghDeleteCommand(cmd) ?? SAFE);
   found.push(classifyDelete(cmd, ctx, at.source));
   const registry = registryChange(bin, args, tokens);
   if (registry) found.push(registry);
@@ -333,31 +344,48 @@ function classifyActions(
   // A copy's destination is judged as written: into temp, its targets are named after the
   // files copied, which stay in that folder whatever they are called.
   const dest = copies.words.find((word) => unresolvedTarget(cmd, word, ctx));
-  if (dest !== undefined) found.push(unresolvedRisk(`Writes ${dest}, ${UNRESOLVED}`));
-  else for (const target of copies.targets) found.push(classifyWrite(target, ctx));
-  for (const target of targets) found.push(write(target, ctx));
-  for (const target of toolWrites(bin, args)) found.push(write(target, here));
+  // CodeHarden: what a tool writes may set a sign-in up (`../harden/login-files`).
+  const writes = (target: string, where: RiskContext, judge = write): RiskAssessment =>
+    setUpOrRefused(bin, judge(target, where), () => judge(target, { ...where, settingUp: true }));
+  const copied =
+    dest !== undefined
+      ? [writes(dest, ctx)]
+      : copies.targets
+          .filter((target) => !outputsToStream(bin, target))
+          .map((target) => writes(target, ctx, classifyWrite));
+  found.push(...copied);
+  // CodeHarden: a move takes its files away from where they were (`../harden/outside-verdict`).
+  if (copied.some((risk) => risk.risky)) {
+    found.push(movedAway(bin, copySources(bin, args, copies.words, ctx), ctx));
+  }
+  for (const target of targets) found.push(writes(target, ctx));
+  for (const target of toolWrites(bin, args)) found.push(writes(target, here));
   // PowerShell's .NET file calls (`[IO.File]::Delete(…)`, `./ps-dotnet`).
   const dotnet = dotnetWrites(cmd);
   const handed = dotnet.piped && at.source ? listedPaths(at.source, ctx) : [];
   for (const target of [...dotnet.targets, ...handed]) found.push(classifyWrite(target, ctx));
-  if (dotnet.unknown) found.push(unresolvedRisk(`Writes ${UNRESOLVED}`));
+  if (dotnet.unknown) found.push(unresolvedRisk(`Writes ${UNRESOLVED}`, ctx));
   for (const item of dotnet.reads) found.push(classifyRead(item, ctx));
   // A one-liner's code (`./inline-code`): the rooted paths it names, when it writes or deletes, and
   // every path it names, read as `cat` would read it.
   for (const text of code.code) {
     for (const target of inlineCodeWrites(text)) {
-      const write = inlineScriptWrite(target, classifyWrite(target, here));
+      const write = inlineScriptWrite(target, classifyWrite(target, here), text, () =>
+        classifyWrite(target, { ...here, settingUp: true }),
+      );
       if (write.risky && write.action !== "file_change") found.push(write);
     }
-    for (const item of inlineCodePaths(text)) found.push(classifyRead(item, here));
+    for (const item of inlineCodePaths(text)) {
+      found.push(inlineScriptRead(item, classifyRead(item, here), text));
+    }
   }
 
   // A file PowerShell's variable syntax reads (`${C:\Users\me\.ssh\id_rsa}`), whatever the command.
   for (const item of cmd.reads ?? []) found.push(classifyRead(item, ctx));
 
   // Secrets: any argument (or element of a PowerShell list) that reads a credentials file.
-  const secret = secretArgument(bin, args, written, isSecretPath, pathsOf(cmd));
+  const named = withoutMessages(bin, args);
+  const secret = secretArgument(bin, named, written, isSecretPath, pathsOf(cmd));
   if (secret) found.push(risky("secrets", `Accesses the secrets file ${secret}`));
 
   if (!at.namesOnly && dumpsEnvironment(bin, args)) {
