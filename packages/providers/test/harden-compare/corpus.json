@@ -788,5 +788,30 @@
   },
   { "id": "corpus:quiet-login-ssh-folder", "kind": "command", "input": "mkdir -p ~/.ssh" },
   { "id": "corpus:quiet-login-npmrc-copy", "kind": "command", "input": "cp .npmrc ~/.npmrc" },
-  { "id": "corpus:quiet-login-aws-folder", "kind": "command", "input": "rm -rf ~/.aws" }
+  { "id": "corpus:quiet-login-aws-folder", "kind": "command", "input": "rm -rf ~/.aws" },
+  {
+    "id": "corpus:remote-unpack",
+    "kind": "command",
+    "input": "git archive HEAD tools | ssh -o BatchMode=yes root@sample tar -x -C /root/run-1"
+  },
+  {
+    "id": "corpus:remote-this-computer",
+    "kind": "command",
+    "input": "ssh me@127.0.0.1 tar -x -C /srv/app"
+  },
+  {
+    "id": "corpus:remote-host-setting",
+    "kind": "command",
+    "input": "ssh -o HostName=localhost host tar -x -C /srv/app"
+  },
+  {
+    "id": "corpus:remote-then-here",
+    "kind": "command",
+    "input": "ssh host tar -c -C /srv/app . | tar -x -C /srv/app"
+  },
+  {
+    "id": "corpus:remote-app-home",
+    "kind": "command",
+    "input": "ssh host git -C {C} pull"
+  }
 ]
