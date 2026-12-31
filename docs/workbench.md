@@ -9,7 +9,7 @@ Everything an agent touches sits next to its chat. Open the right panel with **C
 | Browser | Alt+3 | The session's browser, shared with the agent |
 | Terminal | Alt+4 | Terminals in the worktree |
 | GitHub | Alt+5 | The linked issue and pull request (see [GitHub](github.md)) |
-| Details | Alt+6 | Status, purpose, work key, who started it, what it was forked or handed off from, provider, autonomy, branch, worktree, scope, what's loaded, read-aloud mute |
+| Details | Alt+6 | Status, purpose, work key, who started it, what it was forked or handed off from, provider, autonomy, branch, worktree, scope, the session's subagents, what's loaded, read-aloud mute |
 
 ## The transcript
 
@@ -17,6 +17,7 @@ Everything an agent touches sits next to its chat. Open the right panel with **C
 - Tool calls are grouped into collapsible **work blocks** ("Ran 2 commands and called 1 tool") with live command output.
 - **Plans and todos**, **subagents**, **approvals** and **questions** get their own cards. Approvals and questions are answered right in the card (or from the inbox).
 - **Subagents** run as child threads. Their card shows live status and, once the subagent finishes, what it cost and the tokens, tool calls and time it used (e.g. `≈ $0.42 · 48.2k tokens · 23 tool calls · 1m 12s`) when the provider reports them. Hover the figures for the cost per model, split into input, output, cache reads and cache writes. The cost is priced like the session's: `≈` marks an estimate from list prices, and with a subscription login it is the API-equivalent cost. It is part of the turn's cost, not added on top. Click the card to open the child thread in a side panel. Approvals raised inside a subagent surface in the parent and in the inbox.
+- **All of a session's subagents** are listed in the **Details** tab, also the ones from earlier turns the transcript hasn't loaded: running ones first with what each is doing, then the rest, newest first, with their cost, tokens and time. The heading sums them up, e.g. `2 running · 9 finished · 1 failed · ≈ $1.84`; the cost is part of the session's cost, and a line below says when some subagents have none. **Stopped** means cancelled or cut off. Click a row to open its thread.
 - Each turn's footer shows how long it worked and, where available, its cost and tokens. The session header shows the running total.
 - **Timestamps** (CodeHarden): your message shows when you sent it, under the bubble on the right, and each turn's footer starts, at its left end, with when the agent finished, e.g. `6:49 PM (3 min ago)`; a running turn shows `started 6:49 PM (2 min ago)` beside Working. Times are in your browser's time zone and locale (12- or 24-hour as it has it), with the date on another day and the year in another year; hover one for the full date and zone. They come from the recorded events, and the "ago" part updates every minute. Tool calls carry no timestamp, and exports are unchanged.
 

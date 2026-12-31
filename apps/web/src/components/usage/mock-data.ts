@@ -166,6 +166,8 @@ export const mockUsageApi: UsageApi = {
       },
     ],
   }),
+  // The mock loads every transcript whole, so the live items are already the complete list.
+  subagents: async (sessionId) => ({ sessionId, subagents: [] }),
   project: async (projectId) => ({
     projectId,
     todayUsd: 4.2,
