@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { askToLeave } from "../src/harden/owner-grants/factory-asks";
 import { unnamedIn } from "../src/harden/owner-grants/named-changes";
 import { ownerWords } from "../src/harden/owner-grants/owner-words";
+import { mergeGate } from "../src/harden/verification/merge-gate";
 import { verificationOf } from "../src/harden/verification/routes";
 import { SetupEnv } from "./support/setup-env";
 
@@ -176,10 +177,9 @@ describe("the setup's tools", () => {
 
   it("don't leave a factory mode while verification is on, unless the words name it", async () => {
     onGithub("software_factory", { dailyBudget: { usd: 10 } });
+    // Nobody ever chose: it is on by default.
     const verification = verificationOf(env.services);
-    const settings = verification.settings.project(projectId);
-    verification.settings.setProject(projectId, { ...settings, mode: true });
-    expect(verification.modeActive(projectId)).toBe(true);
+    expect(verification.modeView(projectId)).toMatchObject({ chosen: false, active: true });
     const asked = { projectId, mode: "assisted" };
     begins("user", "Merge #12");
     const why = await env.refused(TOOL, asked);
@@ -191,6 +191,42 @@ describe("the setup's tools", () => {
     expect(await env.done(TOOL, asked)).toMatchObject({ status: "switched" });
     expect(now().mode).toBe("assisted");
     expect(told()[0]?.body).toContain("mode: software_factory → assisted");
+  });
+
+  it("leave a factory mode without words for it once the owner switched verification off", async () => {
+    onGithub("software_factory", { dailyBudget: { usd: 10 } });
+    verificationOf(env.services).setMode(projectId, false);
+    begins("user", "Merge #12");
+    await env.done(TOOL, { projectId, mode: "assisted" });
+    expect(now().mode).toBe("assisted");
+  });
+
+  it("don't take a verification mode that can't be read for off", async () => {
+    onGithub("software_factory", { dailyBudget: { usd: 10 } });
+    const verification = verificationOf(env.services);
+    vi.spyOn(verification.settings, "problem").mockReturnValue("it can't be read");
+    expect(verification.modeActive(projectId)).toBe(false);
+    begins("user", "Merge #12");
+    expect(await env.refused(TOOL, { projectId, mode: "assisted" })).toContain("nor verification");
+  });
+
+  it("hold a merge for verification where nobody chose, and while the choice can't be read", () => {
+    onGithub("software_factory");
+    const verification = verificationOf(env.services);
+    const at = { projectId, number: 12, head: "a1".repeat(20), now: new Date() };
+    const why = (text: RegExp) => ({ state: "wait", why: expect.stringMatching(text) });
+    expect(mergeGate(verification, at, null)).toMatchObject(why(/hasn't been verified yet/));
+    const problem = vi.spyOn(verification.settings, "problem").mockReturnValue("unreadable");
+    expect(mergeGate(verification, at, null)).toMatchObject(why(/can't be read/));
+    problem.mockRestore();
+    const status = verification.db.status();
+    const record = vi
+      .spyOn(verification.db, "status")
+      .mockReturnValue({ ...status, state: "unreadable", reason: "damaged" });
+    expect(mergeGate(verification, at, null)).toMatchObject(why(/record can't be used/));
+    record.mockRestore();
+    verification.setMode(projectId, false);
+    expect(mergeGate(verification, at, null).state).toBe("open");
   });
 
   it("work under a grant that names the change, in a later turn, until it ends", async () => {

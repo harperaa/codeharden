@@ -11,6 +11,7 @@ import { mergeGate } from "../src/harden/verification/merge-gate";
 import { verificationOf } from "../src/harden/verification/routes";
 import type { VerificationService } from "../src/harden/verification/service";
 import { createOwnerEnv, type OwnerEnv } from "./support/owner-env";
+import { inlineReader } from "./support/verification-env";
 import { vCheck, vFinished, vStarted } from "./support/verification-fixtures";
 
 /**
@@ -49,6 +50,7 @@ beforeAll(async () => {
       requiredChecks: async () => [],
       mergedHeads: async () => [],
     } as never,
+    workflows: inlineReader(),
     stored: () => ({ names: ["CI result"], source: "person", confirmedAt: null }),
     now: () => new Date(),
     log: () => undefined,
@@ -159,6 +161,29 @@ describe("a manager's merge while verification is on", () => {
     const number = open([PASSED, PENDING]);
     expect((await merge(number)).isError).toBe(false);
     expect(env.told()[0]?.body).toContain("Verification is off.");
+  });
+
+  const own = (conclusion: string) => ({ ...PENDING, status: "COMPLETED", conclusion });
+
+  it("doesn't take “not verified” for a failed check, and still asks for the review", async () => {
+    env.granted("pm", ["merge"]);
+    workerSays(`APPROVED ${HEAD}`);
+    const number = open([PASSED, own("ERROR")]);
+    run(number, "not_verified", { checks: [STALLED] });
+    expect((await merge(number)).text).toMatch(/verificationOverride/);
+    const res = await merge(number, past("worker"));
+    expect(res.isError, res.text).toBe(false);
+    expect(overrides(number)).toHaveLength(1);
+  });
+
+  it("stays away from a head whose verification failed, also once it is off", async () => {
+    active = false;
+    env.granted("pm", ["merge"]);
+    const failed = open([PASSED, own("FAILURE")]);
+    expect((await merge(failed)).text).toMatch(/verification failed on this head/);
+    expect(isMerged(failed)).toBe(false);
+    // Switched off before it had an answer.
+    expect((await merge(open([PASSED, own("ERROR")]))).isError).toBe(false);
   });
 
   it("never merges past what verification found, whatever is claimed", async () => {
@@ -307,7 +332,7 @@ describe("what the gate reads from the record", () => {
   let next = 1000;
   it.each(Object.entries(CAUSES))("knows what %s means for a merge", (cause, [check, past]) => {
     const failed = { check, state: "fail", cause: cause as VerificationCause } as const;
-    for (const state of ["needs_person", "failed"] as const) {
+    for (const state of ["needs_person", "failed", "not_verified"] as const) {
       next += 1;
       run(next, state, { checks: [failed] });
       const now = read(next);
@@ -410,17 +435,18 @@ describe("what the gate reads from the record", () => {
 describe("the verification switch", () => {
   const off = { action: "verification.settings", change: { mode: false } };
   it("goes off only on words that name it, and says on whose", async () => {
-    const settings = service.settings.project(env.projectId);
-    service.settings.setProject(env.projectId, { ...settings, mode: true });
+    // Nobody ever chose: it is on by default, and that needs the words too.
+    expect(service.modeView(env.projectId)).toMatchObject({ mode: true, chosen: false });
     env.granted("pm", ["merge", "settings"]);
     expect((await env.call("pm", "owner_change", off)).text).toMatch(/verification off/);
     expect((await env.call("worker", "owner_change", off)).isError).toBe(true);
-    expect(service.settings.project(env.projectId).mode).toBe(true);
+    expect(service.modeView(env.projectId)).toMatchObject({ mode: true, chosen: false });
     const words = "Turn verification off for this project";
     env.ownerSays("pm", words);
     const res = await env.call("pm", "owner_change", { ...off, instruction: words });
     expect(res.isError, res.text).toBe(false);
-    expect(service.settings.project(env.projectId).mode).toBe(false);
+    // Kept as the owner's choice, not as the default.
+    expect(service.modeView(env.projectId)).toMatchObject({ mode: false, chosen: true });
     const changed = service.db.records({ projectId: env.projectId, kinds: ["mode.changed"] });
     expect(changed.at(-1)?.payload).toMatchObject({
       mode: false,

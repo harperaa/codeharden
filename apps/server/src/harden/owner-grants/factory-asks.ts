@@ -1,5 +1,6 @@
 import { AutonomyMode, isFactoryMode } from "@codeden/contracts";
 import { type ServerToolContext, ToolError } from "../../mcp/define";
+import type { AppServices } from "../../services/container";
 import { verificationOf } from "../verification/routes";
 import { factoryRule } from "./control-rules";
 import { at, changeLines, type Doc, shownValue } from "./docs";
@@ -21,6 +22,12 @@ export interface NamedChange {
 export const NAMED_CHANGE_ASKS_NOTHING =
   "When the owner's own message in this turn, or a live owner grant, names this very change (a budget with its amount), no card is shown: it is done at once and they are told.";
 
+/** Whether verification is on for a project: by default too, and while that can't be read. */
+export function verificationApplies(services: AppServices, projectId: string): boolean {
+  const verification = verificationOf(services);
+  return verification.modeActive(projectId) || verification.modeUnknown(projectId);
+}
+
 /** The factory's settings as the rules read them. */
 function factoryNow(ctx: ServerToolContext, projectId: string): Doc {
   const project = ctx.services.projects.get(projectId);
@@ -29,7 +36,7 @@ function factoryNow(ctx: ServerToolContext, projectId: string): Doc {
     mode: project.autonomyMode,
     limits: structuredClone(project.factoryLimits),
     tuning: structuredClone(store.loopOrNew(projectId, now()).tuning),
-    verification: verificationOf(ctx.services).modeActive(projectId),
+    verification: verificationApplies(ctx.services, projectId),
   };
 }
 

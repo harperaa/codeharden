@@ -89,19 +89,19 @@ CodeHarden shows you a card, with exactly what will be on, before a manager lets
 
 "Finish it" names none of these. "If a factory setting needs changing, change it" names auto-merge and **Require CI**, but not a mode or an amount. The change is then made at once and you get a message. `owner_change` follows the same rule, and leaves the mode to `set_autonomy_mode`.
 
-**Switching verification off** works the same way, without a card: your words must name it ("turn verification off"), or leave the settings to the manager. "Release it" waits for verification; it doesn't take it away. Leaving a factory mode ends verification too, so while it is on that needs words that name the mode or verification ("switch it to assisted mode", "turn the factory off"). Otherwise it is refused, and the manager gets the one question to ask you. Switching it on needs only settings. The Verification record keeps on whose words it was switched.
+**Switching verification off** works the same way, without a card: your words must name it ("turn verification off"), or leave the settings to the manager. "Release it" waits for verification; it doesn't take it away. Leaving a factory mode ends verification too, so while it is on that needs words that name the mode or verification ("switch it to assisted mode", "turn the factory off"). Otherwise it is refused, and the manager gets the one question to ask you. Verification that is [on by default](codeharden-verification-mode.md#on-by-default) counts the same as one you switched on, and so does a choice that can't be read. Switching it on needs only settings. The Verification record keeps on whose words it was switched.
 
 `list_owner_controls` gives the managers the whole list with each action's fields, and what stays with you and why.
 
 ## Merging while verification is on
 
-While a project's [verification mode](codeharden-verification-mode.md) is on, a manager's merge waits for a passed verification of exactly that head. Your accept of the head on the Verification page counts too. A factory item goes by the factory's own checks and review.
+While a project's [verification mode](codeharden-verification-mode.md) is on, by your choice or by default, a manager's merge waits for a passed verification of exactly that head. Your accept of the head on the Verification page counts too. A factory item goes by the factory's own checks and review.
 
 When verification itself couldn't finish, the manager may merge on green CI and an independent review instead. The server reads this from the record; the manager can't declare it:
 
 - It ran past its time limit: the project's `ciPendingMinutes`, 120 minutes unless changed, from the start of the run that is running.
 - It ended in an error, also when it was tried again.
-- It needs a person only because a reviewer, a provider, GitHub or the CI didn't answer, or there was no sandbox to review an outside pull request in.
+- It ended "not verified", or needs a person, only because a reviewer, a provider, GitHub or the CI didn't answer, or there was no sandbox to review an outside pull request in. A manager's merge still needs CI that ran and passed.
 - It stopped because the change touches protected areas, and your words cover those. The same goes for a factory item that stopped there. Without your words, the refusal names what is missing and gives the manager one question to ask you.
 
 The review is the one verification or the factory asked for, if it approved that head before the rest broke. Otherwise it is a finished agent session that didn't make the change and whose last message ends with `APPROVED <head>`. For an outside pull request, that session has to run in a sandbox. The manager also gives a reason.
@@ -113,6 +113,8 @@ What a manager can't go past, whatever you said:
 - **Something that was found**: by the review, a test, CI, the dependency audit or a security check. It is fixed, or you accept the head. It counts for that head until a later run completes that same check and it passes. A later run that is still going, ends early or couldn't judge doesn't clear it.
 - **A change over the size limit that nobody allowed.** The manager has it split, or allows it with a reason (`allow_large_pull_request`). Verification then goes on by itself and judges the rest, so the size no longer holds the merge and you aren't asked.
 - **A record that can't be used.** The override couldn't be kept, and starting a new record sets the old one aside, so that is yours.
+- **A verification mode that can't be read.** A manager doesn't take it for off: it switches verification on, or you choose.
+- **A failed verification of that head**, also after verification was switched off.
 
 ## Who asked for a release
 

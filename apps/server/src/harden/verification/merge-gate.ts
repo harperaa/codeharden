@@ -74,7 +74,7 @@ const said = (c: { check: string; detail: string | null }) =>
 
 const PROTECTED: readonly OwnerGrantCover[] = ["protected_areas"];
 
-type Service = Pick<VerificationService, "db" | "settings" | "modeActive">;
+type Service = Pick<VerificationService, "db" | "settings" | "modeActive" | "modeUnknown">;
 
 /** A factory item goes by the factory's own checks and its reviewer's verdict on this head. */
 function factoryGate(
@@ -121,10 +121,18 @@ export function mergeGate(
 ): MergeGate {
   const { projectId, number, head } = at;
   const wait = (why: string): MergeGate => ({ state: "wait", why });
-  if (!service.modeActive(projectId)) return { state: "open", note: "Verification is off." };
+  const unknown = service.modeUnknown(projectId);
+  if (!unknown && !service.modeActive(projectId)) {
+    return { state: "open", note: "Verification is off." };
+  }
   if (factory) return factoryGate(service, factory, head);
   const record = service.db.status();
   if (record.state !== "ok") return unrecorded(record.reason);
+  if (unknown) {
+    return wait(
+      "whether verification is on for this project can't be read. Switch it on (owner_change, verification.settings), or the owner chooses with the switch above the PM thread",
+    );
+  }
   const onHead = service.db
     .runs({ projectId, prNumber: number })
     .filter((r) => r.origin === "verification" && r.headSha === head);
@@ -196,6 +204,8 @@ export function mergeGate(
         ? wait("verification ended in an error and is tried again by itself")
         : broken("verification ended in an error, also when it was tried again");
     case "needs_person":
+    // No CI reported or nobody could review: nothing judged it, so CI and a review stand in.
+    case "not_verified":
     case "failed": {
       const failed = latestPerCheck(service.db.checks({ runId: last.id })).filter(
         (c) => c.state === "fail",

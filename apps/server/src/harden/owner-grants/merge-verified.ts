@@ -116,19 +116,12 @@ export function verifiedForMerge(
 }
 
 /**
- * The pull request without verification's own status while that is only pending: one that couldn't
- * finish, or was switched off, leaves it so for good. The gate judges it from the record instead.
+ * Whether verification's own status says that this head failed, which also stops a manager's merge
+ * after verification was switched off. `pending` and `error` ("not verified", "switched off") only
+ * say that it has no answer: the gate reads the record for those. The merge rule reads none of it
+ * (`dashboard/facts.ts`).
  */
-export function withoutPendingVerification(pr: GithubPr): GithubPr {
-  const { checks } = pr.checks;
-  const kept = checks.filter(
-    (c) => c.name !== VERIFICATION_STATUS_CONTEXT || c.status === "completed",
+export const verificationFailed = (pr: GithubPr): boolean =>
+  pr.checks.checks.some(
+    (c) => c.name === VERIFICATION_STATUS_CONTEXT && c.conclusion === "failure",
   );
-  const left = checks.length - kept.length;
-  if (left === 0) return pr;
-  const { total, pending } = pr.checks;
-  return {
-    ...pr,
-    checks: { ...pr.checks, checks: kept, total: total - left, pending: pending - left },
-  };
-}

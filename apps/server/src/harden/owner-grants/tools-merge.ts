@@ -11,6 +11,7 @@ import { asTool } from "../../mcp/tools/factory/shared";
 import { projectFor } from "../../mcp/tools/shared/helpers";
 import type { AppServices } from "../../services/container";
 import { trustedLogins } from "../../services/factory/trust";
+import { hardenWithoutVerification } from "../ci-checks";
 import { type PrFacts, prFacts, prState } from "../dashboard/facts";
 import { changedPathsOf } from "../dashboard/files";
 import { mergeAcknowledgements, mergeBlockers } from "../dashboard/merge-rule";
@@ -20,12 +21,7 @@ import { verificationOf } from "../verification/routes";
 import { actedFor } from "./acted";
 import { informChange } from "./inform";
 import { ciPassedForMerge } from "./merge-ci";
-import {
-  gateOf,
-  type OverrideInput,
-  verifiedForMerge,
-  withoutPendingVerification,
-} from "./merge-verified";
+import { gateOf, type OverrideInput, verificationFailed, verifiedForMerge } from "./merge-verified";
 import { managedProject } from "./targets";
 import { claimFields } from "./tools-changes";
 
@@ -45,7 +41,8 @@ async function readFacts(
 ): Promise<{ facts: PrFacts; blockers: string[]; pr: GithubPr }> {
   const deps = servicesDeps(services);
   // Whether verification is waited for is the gate's to say (`merge-verified.ts`), not its status's.
-  const pr = withoutPendingVerification(await services.github.getPrStatus(projectId, number));
+  const seen = await services.github.getPrStatus(projectId, number);
+  const pr = hardenWithoutVerification(seen);
   if (pr.state === "merged") throw new ToolError(`#${number} is merged already.`);
   if (pr.state === "closed") throw new ToolError(`#${number} is closed.`);
   const moved = (now: string | null) =>
@@ -82,7 +79,9 @@ async function readFacts(
   }
   const state = prState(facts, factory.activePrs.has(number));
   const hold = holdReader(sandboxes, failed)(pr.sessionId ?? null);
-  return { facts, blockers: mergeBlockers(facts, state, { hold }), pr };
+  const blockers = mergeBlockers(facts, state, { hold });
+  if (verificationFailed(seen)) blockers.push("verification failed on this head");
+  return { facts, blockers, pr };
 }
 
 /** Whether the owner named the pull request or its author (`named-words.ts`). */
