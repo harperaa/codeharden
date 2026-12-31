@@ -21,6 +21,8 @@ import {
   McpServerTestResult,
   McpServerWriteResponse,
   SecretsStatus,
+  SkillCopyPreview,
+  SkillCopyResponse,
   SkillSwitchDiff,
   SkillSwitchResponse,
   STT_CONTEXT_MAX_CHARS,
@@ -120,6 +122,9 @@ export function httpAgentConfigApi(http: Fetcher): AgentConfigApi {
     diffSkillSwitch: (req) =>
       post("/agent-config/skills/diff", req, (v) => SkillSwitchDiff.parse(v)),
     switchSkill: (req) => post("/agent-config/skills", req, (v) => SkillSwitchResponse.parse(v)),
+    previewSkillCopy: (req) =>
+      post("/agent-config/skills/copy/preview", req, (v) => SkillCopyPreview.parse(v)),
+    copySkill: (req) => post("/agent-config/skills/copy", req, (v) => SkillCopyResponse.parse(v)),
     loaded: (id) =>
       get(`/sessions/${enc(id)}/agent-config/loaded`, (v) => LoadedAgentConfig.parse(v)),
   };

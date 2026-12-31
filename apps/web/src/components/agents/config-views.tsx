@@ -16,7 +16,7 @@ export function SkillsView({ projectId }: { projectId: string | null }) {
         placeholder="Describe when the skill applies and the steps to follow…"
         emptyText="No skills yet. Create one to teach agents a repeatable workflow."
         rowAddon={switches.addon}
-        onFilesChanged={() => void switches.refetch()}
+        onFilesChanged={switches.refetch}
       />
       {switches.dialog}
     </>

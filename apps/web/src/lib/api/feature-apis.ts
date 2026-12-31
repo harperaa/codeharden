@@ -57,6 +57,10 @@ import type {
   Session,
   SessionGithubResponse,
   SetIssueStateRequest,
+  SkillCopyPreview,
+  SkillCopyRequest,
+  SkillCopyResponse,
+  SkillCopyTarget,
   SkillSwitchDiff,
   SkillSwitchRequest,
   SkillSwitchResponse,
@@ -169,6 +173,10 @@ export interface AgentConfigApi {
   /** Preview switching a skill on or off as a diff of the native file it writes. */
   diffSkillSwitch(req: SkillSwitchRequest): Promise<SkillSwitchDiff>;
   switchSkill(req: SkillSwitchRequest): Promise<SkillSwitchResponse>;
+  /** Where a copy of a skill would go and what it holds; writes nothing. */
+  previewSkillCopy(req: SkillCopyTarget): Promise<SkillCopyPreview>;
+  /** Copy the skill as previewed; an existing skill is refused (409 `skill_exists`). */
+  copySkill(req: SkillCopyRequest): Promise<SkillCopyResponse>;
   /** What a session's provider loads from its working directory. */
   loaded(sessionId: string): Promise<LoadedAgentConfig>;
 }
