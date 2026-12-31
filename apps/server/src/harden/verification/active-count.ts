@@ -8,7 +8,8 @@ import type { PrRun } from "./record-db";
  * (`GET /api/harden/dashboard/verification/active-count`). A pull request counts once, when its
  * latest run is still `running` (started and not ended, which includes a run waiting on its
  * reviewer or a fix round). Preflights aren't pull requests: the record keeps them in tables of
- * their own, so `runs()` never returns them.
+ * their own, so `runs()` never returns them. Releases and upstream syncs that are running count
+ * too (`track/`); a sync is never one of the pull requests in verification, so none counts twice.
  */
 
 type RunRow = Pick<PrRun, "projectId" | "prNumber" | "state"> & Partial<Pick<PrRun, "origin">>;
@@ -33,12 +34,25 @@ export function activeCount(runs: readonly RunRow[], projectIds: ReadonlySet<str
 
 /** The route's answer: 0 while the record can't be used or read, as the page shows no runs then. */
 export function activeCountOf(ctx: PageCtx): VerificationActiveCount {
-  if (ctx.db.status().state !== "ok") return { active: 0 };
+  const none = { active: 0, releases: 0, syncs: 0 };
+  if (ctx.db.status().state !== "ok") return none;
   try {
-    const ids = new Set(ctx.ports.projects().map((p) => p.id));
-    return { active: activeCount(ctx.db.runs(), ids) };
+    const projects = ctx.ports.projects();
+    let releases = 0;
+    let syncs = 0;
+    for (const p of projects) {
+      // Switched off, nothing is followed: a release last seen running would count for ever.
+      if (!ctx.tracker || !ctx.modeActive(p.id) || !ctx.ports.github.isGithubProject(p.id)) {
+        continue;
+      }
+      const running = ctx.tracker.running(p.id);
+      releases += running.releases;
+      syncs += running.syncs;
+    }
+    const prs = activeCount(ctx.db.runs(), new Set(projects.map((p) => p.id)));
+    return { active: prs + releases + syncs, releases, syncs };
   } catch (error) {
     ctx.ports.log(`verification: active count: ${errorMessage(error)}`);
-    return { active: 0 };
+    return none;
   }
 }

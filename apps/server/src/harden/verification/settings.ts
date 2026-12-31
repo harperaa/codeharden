@@ -11,8 +11,8 @@ const empty = (): VerificationSettingsFile => ({ version: 1, projects: {} });
 
 /**
  * `<home>/harden-verification.json`: each project's verification settings, small and replaced
- * whole with `writeJsonAtomic`. Missing: every project at its defaults (mode off). Unreadable:
- * the defaults, with `problem()` saying why; the file is left as it is until the next change,
+ * whole with `writeJsonAtomic`. Missing: every project at its defaults. Unreadable:
+ * the defaults (the mode stays off, `mode-choice.ts`), with `problem()` saying why; the file is left as it is until the next change,
  * which first sets it aside as `.corrupt-<time>` so nothing a person wrote is lost.
  *
  * One store per server process, as with the Dashboard's settings file: it caches the file and
@@ -50,12 +50,20 @@ export class VerificationSettingsStore {
     return this.cache;
   }
 
-  /** One project's settings, at their defaults when it has none. */
-  project(projectId: string): VerificationProjectSettings {
+  /** One project's settings as stored (the same object until they change); null when it has none. */
+  stored(projectId: string): VerificationProjectSettings | null {
     const projects = this.read().projects;
     return Object.hasOwn(projects, projectId)
       ? (projects[projectId] as VerificationProjectSettings)
-      : VerificationProjectSettings.parse({});
+      : null;
+  }
+
+  /**
+   * One project's settings, at their defaults when it has none. Its `mode` is only what was
+   * stored: whether the mode is on is `ModeChoices` (`mode-choice.ts`).
+   */
+  project(projectId: string): VerificationProjectSettings {
+    return this.stored(projectId) ?? VerificationProjectSettings.parse({});
   }
 
   /** Replace one project's settings (validated) and write the file whole. */

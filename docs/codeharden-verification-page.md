@@ -6,7 +6,7 @@ It is part of [How CodeHarden verifies changes](codeharden-verification.md). [Ve
 
 ## Opening it
 
-In the sidebar, **Verification** is the row right after **Dashboard**, at the same level. Its badge, styled like Dashboard's, counts the pull requests in verification right now across all projects: each pull request whose latest run is still running (including one waiting on its reviewer or a fix round), counted once. Preflights aren't pull requests and don't count, and there's no badge at 0. It is asked every minute and a few seconds after a pull request or session event. The page loads with its own route (`/dashboard/verification`), never with the app's first load.
+In the sidebar, **Verification** is the row right after **Dashboard**, at the same level. Its badge, styled like Dashboard's, counts the pull requests in verification right now across all projects: each pull request whose latest run is still running (including one waiting on its reviewer or a fix round), counted once. The project's [releases and upstream syncs](#releases-nightly-runs-and-syncs) that are under way count too, while verification is in effect. Preflights aren't pull requests and don't count, and there's no badge at 0. It is asked every minute and a few seconds after a pull request or session event. The page loads with its own route (`/dashboard/verification`), never with the app's first load.
 
 At the very top, **The six rules** shows a card for each rule of [How CodeHarden verifies changes](codeharden-verification.md): its number, an icon and its title, worded as the doc's headings (a test holds the cards to them). Rule 01, Done means proven, goes to **All projects** below when that section is shown. Every other card, and rule 01 while there's nothing to show yet, opens the rule's section of the doc. The cards wrap on a narrow screen.
 
@@ -34,10 +34,11 @@ Below it, **7d · 30d · 90d** picks the window. Every figure says in its toolti
 
 A rate whose denominator is 0 shows "–", never 0%.
 
-Then one block per GitHub project, which folds. Blocks start folded; the page remembers, per browser, which ones you opened or folded, and **Collapse all** / **Expand all** in the header fold or open every one. A project's line always shows its summary. First comes how many pull requests are in verification right now: those whose latest run started and hasn't ended, waiting on its reviewer or in a fix round included, each counted once. Preflights and the factory's runs aren't counted. It is the sidebar badge's count, for that project alone. Then come the window's runs, first pass, what needs you, failed items, findings and fix-forward candidates to decide, and escapes. Zeros are left out after the first, and failures are in red. In verification, needs you, failed and fix-forward candidates are where things stand now. The other figures are over the window. Each figure's tooltip says which. Open, it shows:
+Then one block per GitHub project, which folds. Blocks start folded; the page remembers, per browser, which ones you opened or folded, and **Collapse all** / **Expand all** in the header fold or open every one. A project's line always shows its summary. First comes how many are in verification right now: the pull requests whose latest run started and hasn't ended, waiting on its reviewer or in a fix round included, each counted once, and the releases and upstream syncs under way. Preflights and the factory's runs aren't counted. It is the sidebar badge's count, for that project alone. What needs you includes releases that failed or are partly published and syncs waiting for the owner; failed includes syncs with a failed check. The pull request figures (runs, first pass, cost per verified and the rest) count pull requests only, as they always have. Then come the window's runs, first pass, what needs you, failed items, findings and fix-forward candidates to decide, and escapes. Zeros are left out after the first, and failures are in red. In verification, needs you, failed and fix-forward candidates are where things stand now. The other figures are over the window. Each figure's tooltip says which. Open, it shows:
 
 - **Mode**: whether verification mode is on and in effect.
-- **Open items**: each pull request whose latest run is still running, needs a person, or failed (the last two only while the pull request is open), with its causes and fix rounds. The number opens the pull request's runs: each head, each check with its time, cost, result, cause, and whether it was reused or who decided it. **Open PR** opens it on GitHub; **Accept…** and **Verify** are below.
+- **Open items**: each pull request whose latest run is still running, needs a person, failed, or ended [not verified](codeharden-verification-mode.md#not-verified-nothing-could-judge-it) (all but the first only while the pull request is open), with its causes and fix rounds, or why it couldn't be verified. A folded block counts the last kind on its own, never as needing you. The number opens the pull request's runs: each head, each check with its time, cost, result, cause, and whether it was reused or who decided it. **Open PR** opens it on GitHub; **Accept…** and **Verify** are below.
+- **PR checks**, **Releases**, **Nightly tests** and **Upstream syncs**: what is followed on GitHub ([below](#releases-nightly-runs-and-syncs)).
 - **Most failing**: the causes with the most failed checks (one per check per head).
 - **Slowest**: p50 and p90 per check, over executed results.
 - **Causes**: failures per day for the five most frequent causes.
@@ -54,15 +55,110 @@ Then one block per GitHub project, which folds. Blocks start folded; the page re
 - **Lessons**: the project's lessons with their effect, the factory's lessons flagged "no effect", proposals with **File issue** and **Dismiss…**, the **proposed checks from other projects** (each marked "from <project>", with the proposal to read as data, this project's decision once recorded, and **Adopt…** with this project's issue number or **Decline…** with a reason), and corrections by cause ([The learning loop](codeharden-verification-learning.md), which also lists its routes).
 - **Trend**: the project's own first pass, time to verified and cost per verified per day.
 
-A pull request's runs (opened from its number) also show the factory's runs with their stage (their check times are approximate, marked ≈: the factory records when a check was decided, not when it started), and **Before the pull request**: the preflights of the session that opened it, with what failed.
+A pull request's runs (opened from its number) start with [every check on its head](#every-check-on-a-head), and also show the factory's runs with their stage (their check times are approximate, marked ≈: the factory records when a check was decided, not when it started), and **Before the pull request**: the preflights of the session that opened it, with what failed.
 
 When some events of the factory's log couldn't be read, a line at the top says how many were skipped.
 
 Empty, loading and error states are as on the Dashboard. While the record can't be used (missing, unreadable, made by a newer build), the page says why and shows no figures.
 
+## Releases, nightly runs and syncs
+
+Beside its own runs, the page follows what GitHub reports. GitHub is the source of truth: these rows are what it said, never a judgement of verification's own. Following only reads. It never starts, re-runs, merges, approves or publishes anything.
+
+It works for each GitHub project where verification is in effect. Releases and nightly runs are followed only for the app's own repository, whose workflows and npm package the app knows; every project gets its pull requests' checks and its syncs. When verification isn't in effect, nothing is followed: the block says so and shows what was last read, and none of it counts as running.
+
+### Every check on a head
+
+For a pull request, a sync and a release alike, the list is what GitHub reports on the commit: every check run and commit status, whatever it is called. A check added later appears by itself. **PR checks** has a line per open pull request, and per one that ended in the window, with how many checks stand where; its number opens the list. An open one also says **CI passed** once every CI check the project lists or requires has passed, or that one it needs hasn't. That answer is the one the Dashboard's merge rule uses, so the two can't disagree. It is asked for once everything on the head has finished, within about half a minute. Each check has its state, its time, a link to its job and the attempt when it was re-run. Only **passed** is a pass.
+
+| State | Meaning |
+|---|---|
+| passed, failed, cancelled | As GitHub reports it; the newest report of a check stands |
+| queued, waiting, running | Under way; waiting means an approval on GitHub |
+| skipped | It didn't run, with why: the pull request is a draft, only documentation changed, a path or branch filter leaves it out, it runs only for pull requests into the default branch, it runs on pull requests and this was a push, or a job before it failed |
+| missing | It was expected and never reported, or GitHub couldn't start its workflow |
+| not recorded | It may have happened, but GitHub has no record of it (a check made in a terminal) |
+
+What is expected comes from the workflow files at that very commit, and from the project's confirmed CI check names. A filter that can't be read with certainty says nothing, so a check is never called missing on a guess, and a new head gets five minutes before anything is. GitHub reports a job only once the jobs it waits for have ended, so while its workflow runs, such a job is queued, not missing. When GitHub doesn't give the workflow files, a row says so and the list isn't final: it is read again. A single file that can't be read, or is over the size limits, is listed as missing with that reason, never passed over. Files that take too long to read are given up for that commit: a "Workflow files" row says so, and the list never counts as final. For a pull request from another repository, or whose author isn't trusted, the files of its base branch are read instead of its own; when it changes workflow files, the same row says that a check only its own files define shows once it reports. The "Sync quarantine" status counts only from its own workflow. The nightly suites never run on a pull request: they are listed as skipped, with how the last night went. The `CodeHarden verification` status isn't listed: it is this page's own answer.
+
+### Releases
+
+A release is a run of its own kind: its version, tag and commit, who started it and how, and each step with its state, time and job. It is made with `release.sh`, an [npm publish from a terminal](codeharden-npm-release.md) and the ["Desktop installers" workflow](codeharden-desktop-release.md), which waits for the owner's approval.
+
+| Steps | Read from |
+|---|---|
+| CI result, CodeQL, package build and packed install | The checks on the release's commit |
+| Nightly end-to-end | The newest nightly run on the release's commit or on the code it releases (the commit before it) |
+| npm publish, `latest` | The npm registry, which says what is published whoever did it |
+| Tarball checks, starts with npx | Not recorded: `publish.sh` makes them in the terminal |
+| Installers per system: build, signing, launch check | The jobs of "Desktop installers" and their steps |
+| GitHub release with its files | The published release and the files it must hold, and the job that publishes it |
+
+In a repository that has the workflow "Release CodeHarden" (`harden-release.yml`), a release can be made by that workflow alone. It then has more steps, read from [its jobs](#which-job-is-which-step).
+
+It is **running**, **passed**, **failed at** a named step, **partly published** (npm has it and the installers are missing, or the reverse) or **incomplete**: nothing failed, but a check never reported or was skipped, or a tag was never published. Incomplete isn't a pass and asks nothing of you. Every job of its runs that failed is listed and fails the release, a second one for the same step too. When npm has the version although the job that publishes it failed, both are shown. A running release with a job that waits for an approval says **waits for approval on GitHub**; it is only a label. One side being out counts as partly published when the other's job failed, or when nothing more happened for two hours.
+
+A failed or partly published release shows **needs you** with what to do, until a newer release is out: then its gaps are history, and it says which release replaced it. What to do names the workflow that the release's commit has: "Release CodeHarden" when its file is there, otherwise "Desktop installers", and `publish.sh` for npm.
+
+A dry run is shown as the release's **rehearsal**, with its state and a link: the newest one started for the tag on the default branch. It never changes how the release stands.
+
+A release that passed keeps the nightly run it passed with: a later one on the same commit changes nothing. A release whose tag GitHub no longer lists leaves the page. Below the list, the page says when the releases were last read.
+
+A publish from a terminal leaves its tarball and npx checks **not recorded**: the page doesn't claim them, and they don't keep the release from passing. The same goes for a Windows signature, which the workflow doesn't check, and Linux installers, which aren't signed.
+
+#### Which job is which step
+
+The names GitHub reports are kept as data in one file, `apps/server/src/harden/verification/track/release-jobs.ts`.
+
+For a release made with "Desktop installers" (`harden-desktop.yml`):
+
+| Job | Steps |
+|---|---|
+| build and sign (macos-latest) | macOS installers: build, signing, launch check |
+| build and sign (windows-latest) | Windows installers: build, launch check |
+| build (ubuntu-latest) | Linux installers: build, launch check |
+| Attach to the release and publish it | GitHub release with its files |
+
+For a release made by the workflow "Release CodeHarden", which publishes all of it in one run. Every one of its jobs is required: one that was skipped or never ran leaves the release incomplete, also when npm and GitHub have it.
+
+| Job | Steps |
+|---|---|
+| Check the release | Release check |
+| Wait for the tests of this code | Tests of the released code |
+| Unit tests (1/3) to (3/3) | Unit tests, a step for each |
+| Pack the npm package | Tarball checks |
+| Build (windows-latest), Build (ubuntu-latest) | Windows and Linux installers: build, launch check |
+| Build (macos-latest) | macOS installers: build |
+| Sign and notarize the macOS app | macOS installers: signing |
+| Pack the macOS installers | macOS installers: pack, signature and launch check |
+| Check the lists of installers | Lists of installers |
+| Publish on npm | npm publish |
+| Attach the installers and publish the release | GitHub release with its files |
+| Verify what was published | Starts with npx, check of what was published |
+
+Those jobs are asked for only of a release that workflow made: its run then counts alone. When its run stopped and "Desktop installers" made the release instead, only that one counts.
+
+A job the file doesn't name is still listed under its own name, and its failure fails the release. When a required job is renamed, its releases are incomplete until the new name is in the file.
+
+### Nightly runs
+
+**Nightly tests** shows the last run of the nightly end-to-end workflow with its jobs, and the ones before it. A re-run is an attempt of its own in the record; the page shows the newest.
+
+### Upstream syncs
+
+A sync's own rules decide its merge (`scripts/harden/sync-merge.sh`, [The owner's decision](codeharden-sync-cooldown.md)); the page shows where it stands and offers no merge. **Running** means its checks or its reviews are under way. **Needs you**: the review approved it and the quarantine is over, or the review asks the owner to look. An approved sync whose head lacks a check names it there, or says that its CI result isn't known yet. **On hold** is the owner's `sync-hold` label. **Failed** names the checks. The second review's verdict is read from the labels, which don't say who set them.
+
+### Kept in sync
+
+- Every minute the app looks again. A pull request's head is read in full when the app's own GitHub sync saw something about it change, and every five minutes while something is unfinished, so new heads, re-runs, cancelled jobs and merges made elsewhere all arrive.
+- Lists are asked with their ETag, and an unchanged one costs no rate limit. Jobs of an attempt that ended are read once. At most eight heads are read per pass, and GitHub and npm are asked at most 60 times a minute, all projects together; who couldn't be read then goes first in the next minute. One pull request or release that can't be read is tried again after a while and doesn't hold up the others. When GitHub says the limit is reached, nothing is asked until it is over. npm's registry is asked at most once a minute, for the app's own package.
+- After a restart, or time offline, everything unfinished is read again; until then the page shows the last reading. A head that had settled, and about which the app's sync says nothing new, isn't.
+- **The past is filled in.** The first start reads the last eight releases, the last fifteen nightly runs and the last ten syncs that ended, so a release cut before the app was updated is there too.
+- The record holds one row per head, per tag and per run and attempt. A reading is recorded once it settled (a release and a nightly run, whenever they changed), and one that says the same as before isn't recorded again.
+
 ## Actions
 
-- **Accept…** records that you accept the latest run's head although it didn't pass, with why. It is an override (`accept`) with the checks that hadn't passed, counted under Overrides; it changes nothing on GitHub and merges nothing. It works only on the computer running the app, like a Dashboard merge: from another device it is refused (403 `this_computer_only`). Only the head the latest run verified can be accepted, and only once that run ended needing a person or failed; a newer head, a running run or a passed one is refused. A second accept of the same head returns the first.
+- **Accept…** records that you accept the latest run's head although it didn't pass, with why. It is an override (`accept`) with the checks that hadn't passed, counted under Overrides; it changes nothing on GitHub and merges nothing. It works only on the computer running the app, like a Dashboard merge: from another device it is refused (403 `this_computer_only`). Only the head the latest run verified can be accepted, and only once that run ended needing a person, failed or not verified; a newer head, a running run or a passed one is refused. A second accept of the same head returns the first.
 - **Allow size…** (on a pull request whose latest run failed on its size) lets it stay over the size limit, up to 20% more than now, with why. Its verification then starts again by itself. Only the size is settled ([how it works](codeharden-verification-mode.md#a-pull-request-over-the-size-limit)). The project manager is asked first, so you only need this when you want to decide yourself or there is none. It works only on the computer running the app (403 `this_computer_only` from another device). Whoever allowed it, up to which size and why is shown under **Size allowed** in the pull request's runs.
 - **Verify** starts the same run a project manager's `verify_pull_request` does: one full run on the pull request's current head, or joins the run already on it. A sync is refused and a factory item is answered with the factory's own checks, as for the PM.
 - **Record escape…** records a problem found after a verified pull request merged: the pull request, the check that should have caught it (or "not sure") and what went wrong. It is refused for a pull request that was never verified or isn't merged.
@@ -100,8 +196,9 @@ All under `/api/harden/dashboard/verification`, behind the app's sign-in:
 | Route | What it does |
 |---|---|
 | `GET /?days=7\|30\|90` | The page (`VerificationPage`); 30 days when not given |
-| `GET /active-count` | The sidebar badge (`VerificationActiveCount`, `{ active }`); 0 while the record can't be used |
+| `GET /active-count` | The sidebar badge (`VerificationActiveCount`, `{ active, releases, syncs }`: all together, and how many of them are releases and syncs); 0 while the record can't be used |
 | `GET /projects/:id/prs/:n` | A pull request's runs, with their checks and fix rounds, its overrides and escapes |
+| `GET /projects/:id/prs/:n/checks` | Every check on the pull request's head (`VerificationPrChecks`), read from GitHub when the last reading is over a minute old |
 | `POST /projects/:id/prs/:n/verify` | Verify now, as `verify_pull_request` |
 | `POST /projects/:id/prs/:n/allow-size` | Allow the pull request's size, with `reason` (this computer only) |
 | `POST /accept` | Accept a head (this computer only) |
@@ -113,12 +210,15 @@ All under `/api/harden/dashboard/verification`, behind the app's sign-in:
 
 ## Trying it with the mock client
 
-`VITE_CODEDEN_MOCK=1 pnpm --filter @codeden/web dev` shows the page with made-up figures. Add `?verification=empty` to the address for a page with no runs yet, or `?verification=open` for one project with one pull request that needs you.
+`VITE_CODEDEN_MOCK=1 pnpm --filter @codeden/web dev` shows the page with made-up figures. Add `?verification=empty` to the address for a page with no runs yet, `?verification=open` for one project with one pull request that needs you, or `?verification=releases` for that project with releases, nightly runs and syncs.
 
 ## Known limits
 
 - The factory's figures are as good as its log: its check times are when a check was decided, a check's cost is in the item's, and a pull request whose head never reached the log has no run (counted on the project).
 - Process records are kept only for sessions owning a pull request the record already knows when the event is read: waits before the first run on a pull request aren't counted.
+- A release is started by whoever GitHub names as the author of its commit, or as the one who started the workflow: an agent using the owner's sign-in reads as the owner.
+- Whether a check is missing rests on the workflow files. A check from outside GitHub Actions that isn't among the project's confirmed CI names, and never reported, can't be known to be missing.
+- A job left out by its own condition reads as skipped with the likeliest reason the pull request gives (draft, documentation only, base branch); GitHub doesn't say which condition it was.
 - Who confirmed or dismissed a fix-forward candidate isn't recorded; only that it was done on the computer running the app, and why.
 - A push's docs-only reading needs GitHub's answer by the time the run starts; a slow answer leaves it unknown (not counted either way).
 - Merges are read from the synced pull requests, so a merge older than the sync's window doesn't count towards escapes or finished pull requests.

@@ -8,8 +8,7 @@ import { qualifies } from "./rules";
 import { allowedSizeDue } from "./size-allowance";
 
 /**
- * A review that was handed to a person because no provider could take it (`reviewer-wait.ts`)
- * starts again by itself once a provider can, so nobody has to ask for it after a usage limit
+ * A review that didn't happen because no provider could take it (`reviewer-wait.ts`) starts again by itself once a provider can, so nobody has to ask for it after a usage limit
  * resets. Once per head: the record says whether it did, so a restart of the app doesn't start it
  * a second time. Only while that run is still the pull request's latest and its head is
  * unchanged; a run the mode started also needs the mode on and a pull request it still takes.
@@ -29,14 +28,15 @@ export interface RestartCtx {
 }
 
 /**
- * The run ended needing a person because no provider could take its review. Never an alert run:
+ * The run ended without a review because no provider could take it. Never an alert run:
  * its head reads as failed until a person has looked, and a new run would set that to pending.
  */
 function handedOver(db: VerificationRecordDb, run: PrRun): boolean {
   return (
     run.origin === "verification" &&
     run.trigger !== "alert" &&
-    run.state === "needs_person" &&
+    // `needs_person` before such runs ended `not_verified`.
+    (run.state === "not_verified" || run.state === "needs_person") &&
     latestPerCheck(db.checks({ runId: run.id })).some(
       (c) => c.check === "review" && c.state === "fail" && c.cause === "provider_unavailable",
     )

@@ -315,6 +315,7 @@ describe("verification records", () => {
     expect(() => VerificationRun.parse({ ...preflight, prNumber: 12 })).toThrow();
     expect(() => VerificationRun.parse({ ...preflight, headSha: sha })).toThrow();
     expect(() => VerificationRun.parse({ ...preflight, state: "needs_person" })).toThrow();
+    expect(() => VerificationRun.parse({ ...preflight, state: "not_verified" })).toThrow();
     expect(() => VerificationRun.parse({ ...preflight, state: "superseded" })).toThrow();
     expect(() => VerificationRun.parse({ ...run, prNumber: null, headSha: null })).toThrow();
     expect(() => VerificationRun.parse({ ...run, changeKey: "k" })).toThrow();
@@ -418,6 +419,7 @@ describe("verification records", () => {
     const off = { test: null, testRelated: null, confirmedAt: null };
     expect(roundTrip(VerificationModeView, view)).toEqual({
       ...view,
+      chosen: false,
       reviewByClass: {},
       localTests: off,
     });
@@ -450,6 +452,7 @@ describe("verification records", () => {
     const view = {
       projectId: "p1",
       mode: false,
+      chosen: true,
       active: false,
       blocked: null,
       record: null,
@@ -464,6 +467,7 @@ describe("verification records", () => {
       ["run.started", run],
       ["check.finished", check],
       ["run.finished", { ...run, state: "needs_person", finishedAt: at }],
+      ["run.finished", { ...run, state: "not_verified", finishedAt: at }],
       ["fix.started", fix],
       [
         "fix.finished",
@@ -592,6 +596,8 @@ describe("verification settings and measures", () => {
     const settings = VerificationProjectSettings.parse({});
     expect(settings).toEqual({
       mode: false,
+      modeChosenAt: null,
+      modeNoticeAt: null,
       smallChangeLines: 50,
       localTests: { test: null, testRelated: null, confirmedAt: null },
       ciCauseNames: DEFAULT_VERIFICATION_CI_CAUSE_NAMES,

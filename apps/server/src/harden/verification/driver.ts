@@ -3,14 +3,14 @@ import { errorMessage } from "../../services/errors";
 import { evaluateChecks } from "../../services/factory/checks";
 import type { ActiveRun } from "./active-run";
 import { AuditStep } from "./audit-reuse";
-import { computeCi } from "./ci";
+import { computeCi, VERIFICATION_STATUS_CONTEXT } from "./ci";
 import { ciNotApplicable } from "./ci-applicable";
 import { ciConflict } from "./ci-conflict";
 import { flakyNote } from "./ci-rerun";
 import { ciWithRerun } from "./ci-rerun-step";
 import { LocalTests } from "./local-tests";
 import { localFlakyNote } from "./local-tests-plan";
-import { causeOf, outcomeOf, type RunCheck, withSkippedAudit } from "./outcome";
+import { causeOf, outcomeOf, type RunCheck, wasUnavailable, withSkippedAudit } from "./outcome";
 import { confirmedTool, liveAlertUrls, type OutsideReview, toolsReported } from "./outside-review";
 import type { PrRead, VerificationPorts } from "./ports";
 import { REVIEW_NUDGE } from "./prompts";
@@ -165,6 +165,9 @@ export class RunDriver {
     this.localTests.kick(a);
 
     const head = await gh.headChecks(run.projectId, run.headSha);
+    if (a.ended) return;
+    const others = head.statuses.filter((t) => t.context !== VERIFICATION_STATUS_CONTEXT);
+    if (head.runs.length + others.length > 0) await this.end.status.hasCi(run);
     // A listed check whose workflow's path or branch filter keeps it off this pull request.
     const notApplicable = await ciNotApplicable(this.ports, a, head);
     if (a.ended) return;
@@ -241,9 +244,11 @@ export class RunDriver {
       }
       if (c.name === "ci" && conflict) return { ...c, ...conflict };
       if (c.name === "ci" && c.state === "pending" && ci.pendingWhy) {
-        return ci.person
-          ? { ...c, state: "fail", escalate: true, detail: ci.person.detail }
-          : { ...c, detail: ci.pendingWhy };
+        if (!ci.person) return { ...c, detail: ci.pendingWhy };
+        // A check that failed is the author's to fix, whatever else never reported.
+        return ci.failed.length > 0
+          ? { ...c, state: "fail", detail: `CI failed: ${ci.failed.join(", ")}. ${ci.pendingWhy}` }
+          : { ...c, state: "fail", escalate: true, detail: ci.person.detail };
       }
       if (c.name === "review" && a.reviewPerson && !a.verdict) {
         return { ...c, state: "fail", escalate: true, detail: a.reviewPerson.detail };
@@ -270,8 +275,15 @@ export class RunDriver {
     for (const c of checks) this.record(a, c, ci.failed, ci.person?.cause, flaky, localFlaky);
     const outcome = outcomeOf(checks);
     if (outcome === "escalate") {
-      const why = checks.filter((c) => c.escalate).map((c) => `${c.name}: ${c.detail ?? ""}`);
-      return this.end.finish(a, "needs_person", why.join("; "), checks);
+      const asks = checks.filter((c) => c.escalate);
+      const reasons = asks.map((c) => `${c.name}: ${c.detail ?? ""}`).join("; ");
+      if (!asks.every((c) => wasUnavailable(c, a, ci.failed))) {
+        return this.end.finish(a, "needs_person", reasons, checks);
+      }
+      // Only what would have judged it was missing. A failure found beside that is still fixed.
+      if (checks.every((c) => c.state !== "fail" || wasUnavailable(c, a, ci.failed))) {
+        return this.end.finish(a, "not_verified", reasons, checks);
+      }
     }
     if (outcome === "pass") {
       // An outside finding on an otherwise passing run starts no round: it is listed for a person.
@@ -422,7 +434,7 @@ export class RunDriver {
     if (a.stalls >= 2) {
       a.reviewPerson = {
         cause: "reviewer_stalled",
-        detail: `Two reviewers stopped without a verdict${failure ? ` (the last one failed: ${failure.slice(0, 200)})` : ""}: a person reviews it`,
+        detail: `Two reviewers stopped without a verdict${failure ? ` (the last one failed: ${failure.slice(0, 200)})` : ""}, so it wasn't reviewed`,
       };
     }
   }

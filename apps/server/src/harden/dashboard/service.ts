@@ -277,6 +277,7 @@ export class DashboardService {
       }
       facts = prFacts({
         pr: draft.pr,
+        ciPassed: this.deps.ciPassed?.(draft.pr),
         files,
         factory: view,
         trusted: trustedLogins({ trustedAuthors: view.trustedAuthors }, viewer),

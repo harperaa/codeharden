@@ -94,6 +94,12 @@ describe("Verification page", () => {
     expect(open.textContent).toContain("#131");
     expect(open.textContent).toContain("needs you");
     expect(open.textContent).toContain("protected path");
+    // Nothing could judge it: said with its reason, and nobody is asked.
+    const second = projects[1] as HTMLElement;
+    expect(within(second).getByTestId("verification-open").textContent).toContain(
+      "not verified: ci: No CI check reported",
+    );
+    expect(second.textContent).not.toContain("needs you");
     expect(verificationPage).toHaveBeenLastCalledWith(30);
     fireEvent.click(screen.getByRole("button", { name: "7d" }));
     await waitFor(() => expect(verificationPage).toHaveBeenLastCalledWith(7));

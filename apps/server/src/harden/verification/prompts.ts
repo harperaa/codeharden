@@ -198,6 +198,7 @@ const STATE_TEXT: Record<VerificationRunFinished["state"], string> = {
   passed: "passed",
   failed: "failed",
   needs_person: "needs a person",
+  not_verified: "couldn't judge it, so it isn't verified",
   superseded: "was superseded by a newer head",
   abandoned: "was abandoned (the pull request closed or merged first)",
   error: "couldn't finish (GitHub or a session kept failing)",
@@ -220,6 +221,11 @@ export function pmReport(
       ? ["Outside review tools' findings listed for a person (no round started for them):"]
       : []),
     ...listed.map(outsideLine),
+    ...(run.state === "not_verified"
+      ? [
+          "Nothing was found wrong; what would have judged it was missing. Sort that out if you can, then ask for verification again with `verify_pull_request`. Ask the user only for what only they can do.",
+        ]
+      : []),
     "`get_verification` shows its checks and findings.",
   ].join("\n");
 }
@@ -251,7 +257,9 @@ export function statusText(
         ? `Needs you${why ? `: ${why}` : ""}`
         : state === "passed"
           ? `Verified${why ? `; ${why}` : ""}`
-          : `Verification ${STATE_TEXT[state]}${why ? `: ${why}` : ""}`;
+          : state === "not_verified"
+            ? `Not verified${why ? `: ${why}` : ""}`
+            : `Verification ${STATE_TEXT[state]}${why ? `: ${why}` : ""}`;
   // GitHub keeps 140 characters of a status's description.
   return text.slice(0, 140);
 }

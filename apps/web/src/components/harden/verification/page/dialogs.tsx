@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { PrChecks } from "./checks-list";
 import { SizeAllowedList } from "./size-allowed-list";
 import { dur, usd, useVerificationActions, useVerificationPrRuns, words } from "./use-verification";
 
@@ -238,13 +239,16 @@ export function RunsDialog({
       >
         <DialogHeader>
           <DialogTitle>Runs of #{prNumber}</DialogTitle>
-          <DialogDescription>Each head that was verified, oldest first.</DialogDescription>
+          <DialogDescription>
+            Every check GitHub reports on its head, then each head that was verified, oldest first.
+          </DialogDescription>
         </DialogHeader>
         {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
         {error && <p className="text-sm text-destructive">{error.message}</p>}
         {data?.runs.length === 0 && (
           <p className="text-sm text-muted-foreground">No run of this pull request is recorded.</p>
         )}
+        {prNumber !== null && <PrChecks projectId={projectId} prNumber={prNumber} />}
         {data && <SizeAllowedList list={data.sizeAllowances} />}
         {data?.runs.map(({ run, checks, fixes }) => (
           <section key={run.id} className="space-y-1 border-t border-border pt-2 text-xs">

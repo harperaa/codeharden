@@ -3,6 +3,7 @@ import { systemTestJobDeps, TestJob } from "@codeden/providers";
 import type { AppServices } from "../../services/container";
 import { raiseInbox, visionOf } from "../../services/factory/context";
 import { runAudit } from "../../services/factory/outcomes";
+import { isTrustedAuthor, trustedLogins } from "../../services/factory/trust";
 import { githubCloneUrl } from "../../services/git-broker";
 import type { RunnerPort } from "../../services/runner-port";
 import { sessionWorkdir } from "../../services/sessions/workdir";
@@ -13,12 +14,15 @@ import { HardenSandboxService } from "../sandboxes/wrapper";
 import { FIX_WORK_KEY_PREFIX, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { auditHead, dependencyBlobs } from "./audit-head";
 import { VERIFICATION_STATUS_CONTEXT } from "./ci";
+import { WORKFLOW_LIMITS } from "./ci-patterns";
+import { workflowReader } from "./ci-reader";
 import { runInSandbox } from "./local-tests-sandbox";
 import { readOutside } from "./outside-read";
 import { REGRESSION_LABEL } from "./page-actions";
 import type { VerificationPorts } from "./ports";
 import { readRequiredChecks } from "./required-checks";
 import { pickForVerification } from "./reviewer-pick";
+import { githubTrackPort } from "./track/github";
 
 /** Who starts verification's sessions: a mark of its own, outside the factory's. */
 const VERIFY_STARTER = { kind: "pm", id: "harden-verification" } as const;
@@ -170,6 +174,9 @@ export function servicesPorts(s: AppServices): VerificationPorts {
     },
     inboxOpen: (id) => ctx.inbox.find(id)?.status === "open",
     inboxRaised: (id) => !!ctx.inbox.find(id),
+    message: (item) => raiseInbox(ctx, { ...item, kind: "message", notify: "factory" }),
+    track: githubTrackPort(s),
+    workflows: workflowReader(),
     tellPm: async (projectId, text, sessionId) => {
       const pm = pmRecipient(
         sessionId ? s.sessionRepo.find(sessionId)?.session : undefined,
@@ -241,6 +248,20 @@ export function servicesPorts(s: AppServices): VerificationPorts {
       },
       evidence: (projectId, number) => ctx.github.evidence(projectId, number, null),
       headChecks,
+      isOwn: async (projectId, number) => {
+        const { owner, repo: name } = repo(projectId);
+        const [viewer, pr] = await Promise.all([
+          ctx.github.viewerLogin(),
+          run(
+            async (o) => (await o.rest.pulls.get({ owner, repo: name, pull_number: number })).data,
+          ),
+        ]);
+        const trusted = trustedLogins(s.projects.get(projectId).factoryLimits, viewer);
+        return (
+          pr.head.repo?.full_name.toLowerCase() === `${owner}/${name}`.toLowerCase() &&
+          isTrustedAuthor(pr.user?.login ?? null, trusted)
+        );
+      },
       workflowFiles: async (projectId, ref) => {
         const { owner, repo: name } = repo(projectId);
         return run(async (o) => {
@@ -256,8 +277,14 @@ export function servicesPorts(s: AppServices): VerificationPorts {
           if (files.some((f) => f.type !== "file") || files.length > MAX_WORKFLOW_FILES) {
             throw new Error(`${WORKFLOWS_DIR} can't be read whole`);
           }
+          // Too much together: none is judged, so none is fetched.
+          if (files.reduce((n, f) => n + f.size, 0) > WORKFLOW_LIMITS.totalChars) {
+            return files.map((f) => ({ path: f.path, text: null }));
+          }
           return Promise.all(
             files.map(async (f) => {
+              // Too large to judge its filters: every listed check stays required.
+              if (f.size > WORKFLOW_LIMITS.fileChars) return { path: f.path, text: null };
               const { data } = await o.rest.repos.getContent({
                 owner,
                 repo: name,

@@ -8,6 +8,12 @@ import { VerificationProcessEvent } from "./harden-verification-process";
 import { VerificationProposal } from "./harden-verification-proposal";
 import { VerificationGlobalLesson, VerificationSharedDelivery } from "./harden-verification-shared";
 import { VerificationSizeAllowance } from "./harden-verification-size";
+import {
+  VerificationHeadChecks,
+  VerificationNightly,
+  VerificationRelease,
+  VerificationReleaseRemoved,
+} from "./harden-verification-track";
 
 export * from "./harden-verification-audit";
 export * from "./harden-verification-cause";
@@ -15,6 +21,7 @@ export * from "./harden-verification-process";
 export * from "./harden-verification-proposal";
 export * from "./harden-verification-shared";
 export * from "./harden-verification-size";
+export * from "./harden-verification-track";
 
 /**
  * Verification records (`docs/codeharden-verification-design.md` §3.3, §4): append-only facts
@@ -53,14 +60,16 @@ export const VerificationActor = z.object({
 export type VerificationActor = z.infer<typeof VerificationActor>;
 
 /**
- * A run's state (§3.1): `running`, then `passed`, `failed`, `needs_person`, `superseded` (a new
- * head), `abandoned` (closed or merged first) or `error` (a port failed three times).
+ * A run's state (§3.1): `running`, then `passed`, `failed`, `needs_person`, `not_verified` (no CI
+ * reported or no provider could review, so nothing judged the change), `superseded` (a new head),
+ * `abandoned` (closed or merged first) or `error` (a port failed three times).
  */
 export const VerificationRunState = z.enum([
   "running",
   "passed",
   "failed",
   "needs_person",
+  "not_verified",
   "superseded",
   "abandoned",
   "error",
@@ -215,7 +224,8 @@ function runShape(
   }
   if (preflight !== (run.headSha === null)) issue("headSha", "Only a preflight run has no head");
   if (!preflight && run.changeKey !== null) issue("changeKey", "Only a preflight has a changeKey");
-  if (preflight && (run.state === "needs_person" || run.state === "superseded")) {
+  const onlyOfPr = ["needs_person", "not_verified", "superseded"].includes(run.state);
+  if (preflight && onlyOfPr) {
     issue("state", "A preflight ends passed, failed or error");
   }
 }
@@ -657,6 +667,13 @@ export const VerificationRecord = z
     record("global_lesson.recorded", VerificationGlobalLesson),
     record("global_lesson.changed", VerificationGlobalLesson),
     record("shared_check.delivered", VerificationSharedDelivery),
+    // What GitHub reported on a head, a release and a nightly run: each as it now is, whole, and
+    // appended only when it changed (the newest one of a head, a tag or a run's attempt stands).
+    record("head_checks.recorded", VerificationHeadChecks),
+    record("release.recorded", VerificationRelease),
+    // GitHub no longer lists the release's tag: it leaves the page.
+    record("release.removed", VerificationReleaseRemoved),
+    record("nightly.recorded", VerificationNightly),
   ])
   .superRefine((value, ctx) => {
     const payload = value.payload as { projectId?: unknown };

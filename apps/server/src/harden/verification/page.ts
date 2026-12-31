@@ -32,6 +32,7 @@ import {
 } from "./measures-process";
 import { mergeOrder, type VerifiedPr } from "./merge-order";
 import type { PrRun, VerificationRecordDb } from "./record-db";
+import { emptyTracked, type TrackedProject } from "./track/tracker";
 
 /**
  * The Verification page (`docs/codeharden-verification-design.md` §3.5, phase 3a), built from the
@@ -55,6 +56,8 @@ export interface PageProject {
   factoryWithoutHead?: number;
   /** Open pull requests verified on their current head, with their files (the merge order). */
   verified?: readonly VerifiedPr[];
+  /** Releases, nightly runs and syncs as followed on GitHub (`track/`); absent: none. */
+  tracked?: TrackedProject;
 }
 
 /** What the page reads beside the measure rows (phase 3b). */
@@ -103,6 +106,10 @@ function dayStart(day: string): string {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];
   return new Date(y, m - 1, d).toISOString();
 }
+
+/** When a window of `days` local days ending today starts. */
+export const windowStart = (now: Date, days: number): string =>
+  dayStart(windowDays(now, days)[0] as string);
 
 function nextDayStart(day: string): string {
   const [y, m, d] = day.split("-").map(Number) as [number, number, number];
@@ -156,8 +163,8 @@ function causeSeries(perDayMeasures: VerificationMeasures[]): VerificationCauseS
 }
 
 /**
- * Each pull request's latest run, when it is still running, or ended needing a person or failed
- * on a pull request that is still open. Needs-you first, then failed, then running; newest first.
+ * Each pull request's latest run, when it is still running, or ended needing a person, failed or
+ * not verified on a pull request that is still open. In that order, then running; newest first.
  */
 export function openItems(rows: MeasureRows, project: PageProject): VerificationOpenItem[] {
   const latest = new Map<number, PrRun>();
@@ -168,23 +175,30 @@ export function openItems(rows: MeasureRows, project: PageProject): Verification
     if (!seen || Date.parse(run.startedAt) >= Date.parse(seen.startedAt))
       latest.set(run.prNumber, run);
   }
-  const rank = { needs_person: 0, failed: 1, running: 2 } as const;
+  const rank = { needs_person: 0, failed: 1, not_verified: 2, running: 3 } as const;
   const out: VerificationOpenItem[] = [];
   for (const run of latest.values()) {
-    if (run.state !== "running" && run.state !== "needs_person" && run.state !== "failed") continue;
+    const { state } = run;
+    if (state === "passed" || state === "superseded" || state === "abandoned" || state === "error")
+      continue;
     if (run.state !== "running" && !project.openPrs.has(run.prNumber)) continue;
     // The current result of each check: the last row recorded for it in this run.
     const current = new Map<string, MeasureRows["checks"][number]>();
     for (const c of rows.checks) if (c.runId === run.id) current.set(c.check, c);
-    const failures = [...current.values()]
-      .filter((c) => c.state === "fail")
-      .slice(0, 20)
-      .map((c) => ({ check: c.check, cause: c.cause }));
+    const failed = [...current.values()].filter((c) => c.state === "fail");
+    const failures = failed.slice(0, 20).map((c) => ({ check: c.check, cause: c.cause }));
     out.push({
       prNumber: run.prNumber,
       runId: run.id,
       headSha: run.headSha,
-      state: run.state,
+      state,
+      why:
+        state === "not_verified"
+          ? failed
+              .map((c) => c.detail)
+              .join("; ")
+              .slice(0, 1000) || null
+          : null,
       failures,
       // A round whose dispatch was refused (`not_sent`) was released, as `roundsUsed` counts.
       fixRounds: rows.fixes.filter(
@@ -259,6 +273,8 @@ export function buildPage(input: PageInput): VerificationPage {
       outside: outsideOf(of(extra.findings, one), p.confirmedTools ?? [], p.seenTools ?? [], w),
       factoryWithoutHead: p.factoryWithoutHead ?? 0,
       mergeOrder: mergeOrder(p.verified ?? []),
+      // Beside the measures, never in them: pull request figures keep their definitions.
+      ...(p.tracked ?? emptyTracked()),
     };
   });
   const allProcess = of(extra.process, ids);

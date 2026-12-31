@@ -108,8 +108,9 @@ async function resolveOldHead(
   headSha: string | null,
   runs: readonly PrRun[],
 ): Promise<void> {
-  // The run each item is about: the newest that needed a person, and every conflict's own head.
-  const asked = runs.findLast((r) => r.state === "needs_person");
+  // The run each item is about: the newest that asked a person (one that couldn't verify its head
+  // asks when no PM could be told), and every conflict's own head.
+  const asked = runs.findLast((r) => r.state === "needs_person" || r.state === "not_verified");
   const items = [
     ...(asked ? [{ id: verifyInboxId(projectId, number), head: asked.headSha }] : []),
     ...[...new Set(runs.map((r) => r.headSha))].map((head) => ({

@@ -6,12 +6,15 @@ import {
   VerificationFinding,
   type VerificationFixRound,
   VerificationGlobalLesson,
+  VerificationHeadChecks,
   VerificationLesson,
+  VerificationNightly,
   VerificationProcessEvent,
   VerificationRecord,
   type VerificationRecordInput,
   type VerificationRecordKind,
   type VerificationRecordStatus,
+  VerificationRelease,
   VerificationRun,
 } from "@codeden/contracts";
 import { errorMessage } from "../../services/errors";
@@ -401,6 +404,42 @@ export class VerificationRecordDb {
     );
   }
 
+  /** The checks recorded for one head, or null (`track/`). */
+  headChecks(projectId: string, headSha: string): VerificationHeadChecks | null {
+    return this.use((db) => {
+      const row = db
+        .prepare("SELECT data FROM head_checks WHERE project_id = ? AND head_sha = ?")
+        .get(projectId, headSha);
+      return row ? (parseRows([row], (v) => VerificationHeadChecks.parse(v))[0] ?? null) : null;
+    });
+  }
+
+  /** A project's releases as they now stand, newest tag first. */
+  releases(projectId: string): VerificationRelease[] {
+    return this.use((db) =>
+      parseRows(
+        db
+          .prepare("SELECT data FROM releases WHERE project_id = ? ORDER BY tag DESC")
+          .all(projectId),
+        (v) => VerificationRelease.parse(v),
+      ),
+    );
+  }
+
+  /** A project's nightly runs, newest first, each run's newest attempt. */
+  nightlies(projectId: string): VerificationNightly[] {
+    return this.use((db) =>
+      parseRows(
+        db
+          .prepare(
+            "SELECT data FROM nightlies n WHERE project_id = ? AND attempt = (SELECT MAX(attempt) FROM nightlies m WHERE m.project_id = n.project_id AND m.run_id = n.run_id) ORDER BY run_id DESC",
+          )
+          .all(projectId),
+        (v) => VerificationNightly.parse(v),
+      ),
+    );
+  }
+
   /** Findings, oldest first; optionally of one project or one pull request. */
   findings(filter: { projectId?: string; prNumber?: number } = {}): VerificationFinding[] {
     const { sql, args } = whereOf([
@@ -471,6 +510,9 @@ export class VerificationRecordDb {
         preflight_checks: "id",
         process: "id",
         global_lessons: "id",
+        head_checks: "project_id, head_sha",
+        releases: "project_id, tag",
+        nightlies: "project_id, run_id, attempt",
       };
       const out = {} as Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>[]>;
       for (const table of PROJECTION_TABLES) {

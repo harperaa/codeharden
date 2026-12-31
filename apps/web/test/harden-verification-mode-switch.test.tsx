@@ -7,12 +7,13 @@ import { createMockClient } from "@/lib/api/mock";
 import { snapshotKey } from "@/lib/queries";
 import { renderWithClient } from "./utils";
 
-/** The PM strip's Verification mode switch: off by default, a person's switch, blocked off a factory. */
+/** The PM strip's Verification mode switch: the server's answer, a person's switch, blocked off a factory. */
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 
 const view = (over: Partial<VerificationModeView> = {}): VerificationModeView => ({
   projectId: "p1",
   mode: false,
+  chosen: true,
   active: false,
   blocked: null,
   record: null,
@@ -102,5 +103,26 @@ describe("Verification mode switch", () => {
       projects: [{ ...project, id: "p1", autonomyMode: "software_factory" }],
     });
     await waitFor(() => expect(ask.mock.calls.length).toBeGreaterThan(asked));
+  });
+
+  it("says that a factory whose work is kept on this computer isn't on GitHub", async () => {
+    const { client } = clientWith(view({ mode: true, chosen: false, blocked: "Not on GitHub." }));
+    const { queryClient } = renderWithClient(<VerificationModeSwitch projectId="p1" />, client);
+    const snapshot = await client.getSnapshot();
+    const local = {
+      ...snapshot.projects[0],
+      id: "p1",
+      kind: "local",
+      autonomyMode: "dark_factory",
+    };
+    queryClient.setQueryData(snapshotKey, { ...snapshot, projects: [local] });
+    await waitFor(() =>
+      expect(screen.getByTestId("verification-mode-note").textContent).toBe(
+        "Only in projects on GitHub",
+      ),
+    );
+    expect(screen.getByTestId("verification-mode-switch").getAttribute("aria-checked")).toBe(
+      "false",
+    );
   });
 });

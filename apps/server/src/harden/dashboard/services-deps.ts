@@ -18,6 +18,7 @@ import { specPending } from "../../services/factory/spec-approval";
 import { ACTIVE_STAGES, OWNED_STAGES, VIEW_ITEMS } from "../../services/factory/store";
 import { isHardenedForkCheckout } from "../../services/harden/checkout";
 import { retryRunFailed } from "../../services/inbox-retry";
+import { ciAnswersOf } from "../ci-answers";
 import { hasGithubRepository } from "../github-project";
 import { HardenSandboxService } from "../sandboxes/wrapper";
 import { recordAcknowledged } from "../verification/page-actions";
@@ -133,6 +134,7 @@ export function servicesDeps(s: AppServices): DashboardDeps {
     // GitHub's only: a project's own work, kept on this computer, is decided on its Work tab.
     openPrs: (projectId) =>
       hasGithubRepository(s.github, projectId) ? s.github.data.prs(projectId, "open") : [],
+    ciPassed: (pr) => ciAnswersOf(s).of(pr),
     factory,
     transcriptItem: (sessionId, itemId) => s.sessionRepo.item(sessionId, itemId)?.item ?? null,
     viewerLogin: () => ctx.github.viewerLogin().catch(() => null),
