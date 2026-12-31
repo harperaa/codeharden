@@ -1,5 +1,42 @@
 # CodeHarden releases
 
+## 2026.1230.1940 — 2026-12-30 19:40
+
+### upstream (leonvanzyl/codeden)
+- chore(release): 0.18.0
+- feat(den): a room for each project, and signs that work goes on (#814)
+- chore(release): 0.17.2
+- fix(den): give a new project a page of its own, and let replies be read (#811)
+- chore(release): 0.17.1
+- fix(den): open everything in the Den instead of the full app (#810)
+- chore(release): 0.17.0
+- feat(den): switch between factories, start new ones, and show documents as blocks (#806)
+- ci: build releases in parallel, publish last, and cut the tests to the core (#805)
+- test(server): hold a change's checks open instead of racing them (#802)
+- chore(release): 0.16.0
+- feat(factory): run factories without GitHub (#801)
+
+### codeharden
+- feat: one yes is enough: owner grants for the orchestrator and the PMs (#270)
+- test(web): expect the current requirement and sidebar labels in the end-to-end specs (#282)
+- feat(providers): read the words after an ssh destination as the other computer's (#283)
+- feat: verification on by default, and releases, nightly runs, syncs and every check on its page (#272)
+- feat: ask at Full only about high-confidence issues, and refuse sign-ins (#277)
+- fix(server): approvals, merges and checks of projects without GitHub (#279)
+- feat(server): allow a pull request over the size limit, asking the project manager first (#276)
+- fix(server): tell the session or the PM about a conflict, and resolve items about older heads (#274)
+- test(server): answer the image test's requests with a switch
+- fix(server): name a merge conflict as why CI didn't run on a pull request (#273)
+- feat: take upstream's Unrestricted level (#696) and the rest of #665 (#263)
+- fix(server): start a handed-over review again once a provider can work (#271)
+- feat(server): wake a session when its pull request's checks finish (#269)
+- fix(desktop): keep Mac apps to their own architecture and don't start the Intel one on Apple silicon (#268)
+- feat(web): list the project manager first under each project in the sidebar (#266)
+- fix(server): keep approval cards open and deliver late answers (#267)
+- fix(server): resolve inbox items that have nothing left to ask (#265)
+- fix(server): bound a verification run's wait for a reviewer and say why (#264)
+- fix(server): Require CI covers projects on GitHub only (#262)
+
 ## 2026.1230.1149 — 2026-12-30 11:49
 
 ### upstream (leonvanzyl/codeden)
