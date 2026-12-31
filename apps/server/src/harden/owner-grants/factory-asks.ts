@@ -1,10 +1,11 @@
 import { AutonomyMode, isFactoryMode } from "@codeden/contracts";
 import { type ServerToolContext, ToolError } from "../../mcp/define";
+import { verificationOf } from "../verification/routes";
 import { factoryRule } from "./control-rules";
 import { at, changeLines, type Doc, shownValue } from "./docs";
 import type { Authority, Claim } from "./grants";
 import { informChange } from "./inform";
-import { unnamedIn } from "./named-changes";
+import { endsVerification, unnamedIn } from "./named-changes";
 
 /**
  * `set_autonomy_mode` and `choose_missing_ci` ask the owner on a card. When the owner's own
@@ -28,6 +29,7 @@ function factoryNow(ctx: ServerToolContext, projectId: string): Doc {
     mode: project.autonomyMode,
     limits: structuredClone(project.factoryLimits),
     tuning: structuredClone(store.loopOrNew(projectId, now()).tuning),
+    verification: verificationOf(ctx.services).modeActive(projectId),
   };
 }
 
@@ -42,7 +44,7 @@ function named(ctx: ServerToolContext, projectId: string, change: Doc, now: Doc)
   for (const claim of claims) {
     try {
       const authority = ownerGrants.authorize(ctx, need, claim);
-      if (unnamedIn(change, now, authority.quote).length === 0) return authority;
+      if (unnamedIn(change, now, authority.named).length === 0) return authority;
     } catch (error) {
       if (!(error instanceof ToolError)) throw error;
     }
@@ -96,8 +98,19 @@ export function hardenModeNamed(
   // Outside a factory mode the tool saves the mode only.
   const limits = { autoMerge, ...(usd === undefined ? {} : { dailyBudget: { usd } }) };
   const change = isFactoryMode(req.mode) ? { mode: req.mode, limits } : { mode: req.mode };
-  return changeNamed(ctx, projectId, change, "Changed how the factory runs");
+  const named = changeNamed(ctx, projectId, change, "Changed how the factory runs");
+  // Less by itself shows no card, so this is where words for ending verification are asked for.
+  if (!named && endsVerification(change, factoryNow(ctx, projectId), {})) {
+    throw new ToolError(
+      `Verification of pull requests is on, and it ends when the project leaves its factory mode. The owner's words name neither ${req.mode} mode nor verification. Nothing was changed. Quote the sentence that does. If there is none and the work needs it, ask the owner once, as the last question of your message: “${askToLeave(req.mode)}” A plain yes to it settles it.`,
+    );
+  }
+  return named;
 }
+
+/** The question whose plain yes names the mode. */
+export const askToLeave = (mode: AutonomyMode) =>
+  `May I switch the project to ${mode} mode, which also ends verification?`;
 
 /** For `choose_missing_ci`: only turning "Require CI" off is a change. */
 export const hardenCiOffNamed = (ctx: ServerToolContext, projectId: string): NamedChange | null =>

@@ -1,4 +1,5 @@
-import { type OwnerGrantCover, redactSecrets } from "@codeden/contracts";
+import { type OwnerGrantCover, type OwnerNamed, redactSecrets } from "@codeden/contracts";
+import { allNamed } from "./named-words";
 import { ownText, squash } from "./owner-text";
 import { readOwner } from "./word-covers";
 
@@ -23,8 +24,10 @@ export interface OwnerText {
 }
 
 export interface OwnerWords {
+  /** For showing only, line breaks and all: what they give is in the other two. */
   words: string;
   covers: OwnerGrantCover[];
+  named: OwnerNamed;
 }
 
 const bare = (text: string) =>
@@ -65,24 +68,17 @@ export function ownerWords(said: OwnerText, quote: string): OwnerWords | null {
     without.length > 0 ? ` (not ${without.join(", ")})` : "",
     answers ? ` (to: “${redactSecrets(yesTo)}”)` : "",
   ].join("");
-  const text = kept.map((s) => s.text).join(" ");
+  // One character between two sentences either way, so the places found above still hold.
+  const text = kept
+    .map((s, i) => (i === 0 ? "" : s.line === kept[i - 1]?.line ? " " : "\n") + s.text)
+    .join("");
   const covers = new Set(kept.flatMap((s) => s.covers));
   if (leftOut.length > MAX_LEFT_OUT) covers.delete("merge");
+  const not = leftOut.filter(Number.isSafeInteger).slice(0, MAX_LEFT_OUT);
   return {
     words: `${around(text, from - start, to - start, MAX_KEPT - after.length)}${after}`,
     covers: [...covers],
-  };
-}
-
-/** Kept words in their parts: the owner's own, what they left out, and what a yes answers. */
-export function partsOf(words: string): { own: string; leftOut: number[]; asked: string | null } {
-  const yes = / \(to: \u201c([\s\S]*)\u201d\)$/.exec(words);
-  const rest = yes ? words.slice(0, yes.index) : words;
-  const not = / \(not (#\d+(?:, #\d+)*)\)$/.exec(rest);
-  return {
-    own: not ? rest.slice(0, not.index) : rest,
-    leftOut: (not?.[1] ?? "").split(", ").flatMap((n) => (n ? [Number(n.slice(1))] : [])),
-    asked: yes?.[1] ?? null,
+    named: allNamed([...kept.map((s) => s.named), ...(not.length > 0 ? [{ leftOut: not }] : [])]),
   };
 }
 

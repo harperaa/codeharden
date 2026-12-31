@@ -1,4 +1,10 @@
-import { type GithubPr, githubPrId, type OwnerGrantCover, redactSecrets } from "@codeden/contracts";
+import {
+  type GithubPr,
+  githubPrId,
+  type OwnerGrantCover,
+  type OwnerNamed,
+  redactSecrets,
+} from "@codeden/contracts";
 import { z } from "zod";
 import { defineTool, type ServerToolContext, ToolError } from "../../mcp/define";
 import { asTool } from "../../mcp/tools/factory/shared";
@@ -79,30 +85,10 @@ async function readFacts(
   return { facts, blockers: mergeBlockers(facts, state, { hold }), pr };
 }
 
-/** "not #12", "all except #12 and #13": what follows in the sentence isn't named. */
-const LEFT_OUT =
-  /(?:\b(?:not|never|except|without|skip|leave|but no|other than|apart from|instead of|excluding)\b|n't\b)/;
-
-/**
- * Whether the owner's words name the pull request or its author, and not to leave it out. A
- * number alone may be anything, and so may a word that is also someone's login: it needs its @.
- */
-export function names(quote: string, number: number, author: string | null): boolean {
-  const login = author?.toLowerCase();
-  return quote
-    .toLowerCase()
-    .replace(/\u2019/g, "'")
-    .split(/[.!?;\n](?:\s|$)/)
-    .some((sentence) => {
-      const numbered = sentence.matchAll(/(?:#|\/pull\/|\b(?:pr|merge|pull request) )(\d+)\b/g);
-      const at = sentence.matchAll(/(?<![\w@/.-])@([a-z0-9][a-z0-9-]*(?:\[bot\])?)/g);
-      const found = [
-        ...[...numbered].filter((m) => Number(m[1]) === number),
-        ...[...at].filter((m) => m[1] === login),
-      ];
-      return found.some((m) => !LEFT_OUT.test(sentence.slice(0, m.index)));
-    });
-}
+/** Whether the owner named the pull request or its author (`named-words.ts`). */
+const names = (named: OwnerNamed, number: number, author: string | null): boolean =>
+  !!named.pullRequests?.includes(number) ||
+  (!!author && !!named.authors?.includes(author.toLowerCase()));
 
 async function merge(
   input: {
@@ -168,7 +154,7 @@ async function merge(
     );
   }
   const { author } = facts.shown;
-  if (!facts.trustedAuthor && !names(authority.quote, number, author)) {
+  if (!facts.trustedAuthor && !names(authority.named, number, author)) {
     throw new ToolError(
       `#${number} is by ${author ?? "an unknown author"}, who isn't on the project's trusted list, and the owner's words name neither the pull request (#${number}) nor its author (with the @). Nothing was merged. Tell the owner.`,
     );

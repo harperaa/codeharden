@@ -346,6 +346,30 @@ describe("what the gate reads from the record", () => {
     expect(gate(903)).toBe("broken");
   });
 
+  it("keeps what an earlier run found until a later one completes that same check", () => {
+    const found = { check: "security", state: "fail", cause: "security_concern" } as const;
+    const passed = { check: "security", state: "pass", cause: null } as const;
+    run(920, "failed", { checks: [found], minutesAgo: 125 });
+    const end = run(920, null, { minutesAgo: 1 });
+    expect(read(920)).toMatchObject({ why: expect.stringMatching(/still running \(1 of/) });
+    end("needs_person");
+    expect(read(920)).toMatchObject({ why: expect.stringMatching(/found something/) });
+    run(920, "needs_person", { checks: [STALLED] });
+    expect(read(920)).toMatchObject({ why: expect.stringMatching(/found something/) });
+    run(920, "needs_person", { checks: [passed, STALLED], minutesAgo: 0 });
+    expect(gate(920)).toBe("broken");
+    // The same past the time limit of the run that is running.
+    run(922, "failed", { checks: [found], minutesAgo: 300 });
+    run(922, null, { minutesAgo: 121 });
+    expect(read(922)).toMatchObject({ why: expect.stringMatching(/found something/) });
+  });
+
+  it("times the run that is running, not the first one on the head", () => {
+    run(921, "needs_person", { checks: [STALLED], minutesAgo: 300 });
+    run(921, null, { minutesAgo: 10 });
+    expect(gate(921)).toBe("wait");
+  });
+
   it("waits for a person when no check says why", () => {
     run(904, "needs_person");
     expect(gate(904)).toBe("wait");

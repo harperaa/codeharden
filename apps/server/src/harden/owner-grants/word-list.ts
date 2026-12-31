@@ -47,7 +47,7 @@ export function askFor(covers: readonly OwnerGrantCover[]): string {
 const MANAGER = "(?:the |my |our )?(?:[\\w.-]+ )?(?:pm|project manager|orchestrator)";
 const TEAM = `(?:${MANAGER}|(?:the |an? |your |my )?(?:worker|agents?|session|team))`;
 const LEAD = re(
-  `^(?:[-*+•]|\\[[ x]\\]|\\d{1,3}[.)]|and|but|then|so|also|now|next|first|finally|please|pls|kindly|ok(?:ay)?|yes|yep|yeah|sure|great|perfect|thanks|thank you|hi|hey|hello|just|only|instead|simply|try to|feel free to|make sure (?:to|you)|be sure to|remember to|(?:do not|don't) (?:forget|hesitate) to|let's|let us|you (?:can|may|should|must|need to|have to|are (?:free|allowed) to|have (?:my )?permission to)|you're (?:free|allowed) to|i(?: really| also| just)? (?:want|need|expect|would like)(?: you| ${MANAGER})? to|i'd (?:like|love)(?: you)? to|we (?:need|want|have) to|${MANAGER} (?:can|may|should|must)|(?:tell|ask|have|get|let) ${TEAM}(?: to)?(?! (?:whether|if|how|what|why|when|about|for))|be able to)(?!['\\w])[\\s,]*`,
+  `^(?:[-*+•]|\\[[ x]\\]|\\d{1,3}[.)]|and|but|then|so|also|now|next|first|finally|please|pls|kindly|ok(?:ay)?|yes|yep|yeah|sure|great|perfect|thanks|thank you|hi|hey|hello|just|only|instead|simply|try to|feel free to|make sure (?:to|you)|be sure to|remember to|(?:do not|don't) (?:forget|hesitate) to|let's|let us|you (?:can|may|should|must|need to|have to|are (?:free|allowed) to|have (?:my )?permission to)|you're (?:free|allowed) to|i(?: really| also| just)? (?:want|need|expect|would like)(?: you| ${MANAGER})? to|i'd (?:like|love)(?: you)? to|we (?:need|want|have) to|we should(?! (?:have|be|probably|maybe)\\b)|${MANAGER} (?:can|may|should|must)|(?:tell|ask|have|get|let) ${TEAM}(?: to)?(?! (?:whether|if|how|what|why|when|about|for))|be able to)(?!['\\w])[\\s,]*`,
 );
 
 export const strip = (text: string): string => {
@@ -72,6 +72,14 @@ export const LOOKING =
 export const WRITES_DOWN = re(
   "^(?:write|make|create|draft|prepare|put together|open|file|add|start|compile|produce|give|do|raise|log)\\s+(?:me |us |up )?(?:(?:an?|the|some|another|new|short|quick|detailed|brief|follow-?up|github)\\s+){0,4}(?:plan|list|summary|outline|overview|report|notes?|issues?|tickets?|proposal|comparison|spec|estimate|explanation|write-?up|analysis|review|design doc|roadmap|recap)\\b(?! (?:pages?|views?|buttons?|sections?|components?|screens?|tabs?|cards?|filters?|features?|panels?|fields?|widgets?|editors?|bugs?|steps?)\\b)",
 );
+/**
+ * A sentence that starts so is about a plan or a document to the end, "and release it" too. Only
+ * a "then" of its own starts something new: "write a plan, then implement it".
+ */
+export const PLANS =
+  /^(?:outline|draft|plan|document|sketch)(?![\w'-])|^(?:write|make|create|prepare|put together|give|propose|suggest)(?: me| us| up)? (?:(?:an?|the|some|your) )?(?:[\w-]+ ){0,2}(?:plan|outline|draft)(?=$| (?:to|for|of|on|about|how|that|which|where)\b)/;
+/** The plan is about doing something: "a plan to merge it and then release it". */
+export const PLAN_OF_DOING = /\b(?:to|how|for|of|on|about|that|which)\b/;
 export const OPENS_A_QUESTION = /\b(?:how|why|what|which|who|where|whether|if|when)\b/;
 /** After a look, an instruction is one only when it names what to act on. */
 export const ON_SOMETHING =
@@ -98,6 +106,11 @@ export const HEADER = /^(?:from|by|to|cc|re|fwd?|date|author|sender|reporter|use
 /** A label of the owner's own: "Task: …". Any other capitalised one may be a person's name. */
 export const OWN_LABEL =
   /^(?:tasks?|goals?|to-?dos?|steps?(?: \d+)?|next(?: steps?)?|part \d+|important|urgent|reminder|priority|notes?|fyi|ps|p\.s|today|tomorrow|tonight|asks?|requests?|instructions?|work|scope|action|actions|result|context|idea|summary|update|then|also|finally|after that)$/;
+/** A label of the owner's own too, but what follows describes: it names no change by itself. */
+export const BUG_LABEL = /^bugs?(?: \d+)?$/;
+/** What may stand before a colon in the first line and still leave the rest plainly theirs. */
+export const OWN_COLON =
+  /^(?:tasks?|goals?|to-?dos?|steps?(?: \d+)?|next(?: steps?)?|part \d+|important|urgent|reminder|priority|today|tomorrow|tonight|actions?|then|also|finally|after that|(?:do|and do|take care of) (?:this|these|the following|both|all of this)|(?:one|two|three|four|a few|some|these) (?:more |other )?things?)$/;
 export const POINTS_BELOW = /\b(?:this|these|the following|below)\b/;
 
 /** What only says how something is, or how they feel. */
@@ -152,6 +165,8 @@ export const ASKS_ME =
 export const THEMSELVES = /\bmyself\b/;
 /** "I need it fixed and released today": the second half of a wish. */
 export const WISHED_TOO = /^(?:released|shipped|published|finished)(?:$| (?:today|now|too)\b)/;
+/** "Get #12 merged": what is joined to it is wished too. */
+export const GETS = re(`^(?:get|have) \\S.{0,200}? (?:${WORKED})$`);
 /** "I want …", "we need …", with what follows. */
 export const WANTS =
   /^(?:i|we)(?: really| also| just)? (?:want|need|would like)\s+(.*)$|^i'd (?:like|love)\s+(.*)$/;
@@ -164,13 +179,16 @@ export const WANTS_TO_KNOW =
 const THING =
   "(?!\\s+(?:notes?|docs?|documentation|pages?|process|workflows?|tags?|branch|dates?|version(?!\\s+v?\\d)|numbers?|candidates?|scripts?|jobs?|steps?|plans?|lists?|trains?|pipelines?|buttons?|conflicts?|queues?|commits?|policy|checks?|rules?|requests?|schedule|history|channels?|manager|status|blockers?|errors?|logs?|changes|settings?|keys?|code|is|are|was|were|has|had|failed|fails|broke|looks|seems|needs|takes|took|went)\\b)";
 const OBJECT =
-  "(?:it|this|that|them|these|those|x|everything|all|(?:pr |pull request )?#?\\d+|(?:the|this|that|these|those|my|our|all|both)(?:\\s+[^\\s]+){1,6}?)";
+  "(?:it|this|that|them|these|those|x|everything|all|(?:pr |pull request )?#?\\d+|(?:the|this|that|these|those|my|our|all|both)(?:\\s+(?!(?:is|are|was|were|has|have|had|been|being|got|gets|isn't|aren't|wasn't)\\s)[^\\s]+){1,6}?)";
 const THROUGH =
   "(?:all the way )?(?:through\\b|to completion\\b|to the end\\b|over the line\\b|to the finish\\b)";
 const AGAIN = "(?:re-?)?";
 /** With what follows it, which may be only a look ("continue reading"). */
 export const GOES_ON =
-  /^(?:go(?: ahead| for it| on|(?= with\b|$))|proceed|continue|carry on|keep (?:going|working|at it)|kick (?:(?:it|this|that|things) )?off|get (?:going|started|on with it))(?= (?:with|and|to|on|the|this|that|it|until|now|x)\b| \w+ing\b|$)(.*)$/;
+  /^(?:go(?: ahead| for it| on|(?= with\b|$))|proceed|continue|carry on|keep (?:going|working|at it)|kick (?:(?:it|this|that|things) )?off|get (?:going|started|on with it))(?= (?:with|and|to|on|the|this|that|it|until|now|x|where|from)\b| \w+ing\b|$)(.*)$/;
+/** "Resume", "pick up where you left off"; "resume the factory" is a setting. */
+export const RESUMES =
+  /^(?:resume(?=$| (?:it|this|work|working|the work|now)$)|(?:resume|pick (?:it |this )?up)(?= (?:from )?where\b))/;
 export const CARRIES: readonly RegExp[] = [
   re(`^${AGAIN}(?:release|ship|publish)\\b${THING}`),
   /^(?:finish|finali[sz]e|wrap up)\b(?!\s+(?:is|was|failed|line)\b)/,
@@ -183,12 +201,14 @@ export const CARRIES: readonly RegExp[] = [
   re(`^(?:get|bring|push|have|put)\\s+${OBJECT}\\s+(?:${ENDED})\\b`),
   re(`^be (?:${ENDED})\\b`),
   re(
-    `^${OBJECT}\\s+(?:to be )?(?:(?:${ENDED})\\b|(?:worked|seen|carried|taken|driven)\\s+${THROUGH})`,
-  ),
-  re(
     `^(?:do|make|cut|run|start|create|prepare)\\s+(?:(?:the|a|an|another|this|next|new|final|npm|patch|minor|major)\\s+){1,4}(?:release|publish)\\b${THING}`,
   ),
 ];
+/** After "I want": "it released", "this worked through". Alone, "all done" only says how it is. */
+export const WISHED_CARRIED = re(
+  `^${OBJECT}\\s+(?:to be )?(?:(?:${ENDED})\\b|(?:worked|seen|carried|taken|driven)\\s+${THROUGH})`,
+);
+export const WISHED_DEPLOYED = re(`^${OBJECT} (?:to be )?(?:deployed\\b|live$)`);
 
 // --- what must be named ---------------------------------------------------------------------------
 
@@ -217,7 +237,6 @@ export const DEPLOYS: readonly RegExp[] = [
   re(
     `^(?:push|ship|release|get|put|take|bring|promote)\\s+${OBJECT}\\s+(?:deployed\\b|(?:to (?:production|prod)|live)\\b)`,
   ),
-  re(`^${OBJECT} (?:to be )?(?:deployed\\b|live$)`),
   /^go live\b/,
 ];
 const ALLOWS_DEPLOYS = re(
@@ -238,6 +257,10 @@ const BUDGET: readonly RegExp[] = [
 /** Money beside a release or other work: "release it with a budget of $50". */
 export const WITH_BUDGET = re(
   `\\bwith (?:an? |up to |the )?(?:daily |monthly )?(?:budget of (?:up to )?${MONEY}|${MONEY}\\S* (?:budget$|a day|per day|daily))`,
+);
+/** "Finish it, budget $50": the amount as a part of its own, beside work. */
+export const BUDGET_BESIDE = re(
+  `^(?:(?:the|a|with a) )?(?:(?:max(?:imum)?|daily|monthly|total) )?budget(?: is| of)? (?:up to |at most )?${MONEY}[\\d,.]*(?:$| (?:a day|per day|daily|max|today|total)$)`,
 );
 const TRUSTS: readonly RegExp[] = [
   /^trust @[\w-]+(?:\[bot\])?$/,
@@ -304,6 +327,9 @@ const SETTING: readonly RegExp[] = [
     `${SETS}(?:it|this|(?:the|this) (?:project|factory)) (?:(?:into|as|to|in|on) )?(?:an? |the )?(?:dark|software) factory${END}`,
   ),
   re(`${SETS}(?:the )?(?:project|factory|it) to (?:manual|assisted|${MONEY}|\\d)`),
+  re(
+    `(?:${SETS}|^go )(?:(?:the |this )?(?:project|factory|it|this) )?(?:back |down |over )?(?:to|in|into|on) (?:manual|assisted)(?: mode)?${END}`,
+  ),
   /^(?:pin|unpin|unarchive|mute|unmute|dismiss|archive)\b/,
   re(`${SETS}.{0,60}?\\b(?:on this computer|agents at once)\\b`),
 ];

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ciPassedForMerge, setMergeCi } from "../src/harden/owner-grants/merge-ci";
-import { names } from "../src/harden/owner-grants/tools-merge";
+import { ownerWords } from "../src/harden/owner-grants/owner-words";
 import type { FakeCheck, FakePrFile } from "./support/fake-github";
 import { createOwnerEnv, type OwnerEnv } from "./support/owner-env";
 
@@ -214,6 +214,10 @@ describe("merging for the owner", () => {
   });
 
   it("takes a number for a pull request only when it is written as one", () => {
+    const names = (said: string, number: number, author: string) => {
+      const named = ownerWords({ text: said, asked: null }, said)?.named;
+      return !!named?.pullRequests?.includes(number) || !!named?.authors?.includes(author);
+    };
     for (const said of [
       "Merge #3",
       "merge 3",
@@ -235,6 +239,7 @@ describe("merging for the owner", () => {
       "Merge everything except #2 and #3",
       "Don't merge #3",
       "Merge everything except @ann's",
+      "Merge the open ones\nAnn Lee: merge #3",
     ])
       expect(names(said, 3, "ann"), said).toBe(false);
   });

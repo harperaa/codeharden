@@ -16,13 +16,18 @@ export interface Sentence {
   text: string;
   /** What is read: lower case, with a lone "x" for each quoted part and inline code. */
   read: string;
+  /** Lines after the message's first one that isn't empty; 0: it is in that first line. */
+  line: number;
 }
+
+/** Every kind of line break ends a line. */
+const linesOf = (text: string) => text.split(/\r\n?|[\n\v\f\u0085\u2028\u2029]/);
 
 /** The text without fenced code blocks (an open one runs to the end) and `>` lines. */
 export function ownText(text: string): string {
   const kept: string[] = [];
   let fence: string | null = null;
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of linesOf(text)) {
     const bare = line.trim();
     const mark = /^(?:(?:[-*+]|\d{1,9}[.)])\s+)?(`{3,}|~{3,})/.exec(bare)?.[1];
     if (fence !== null) {
@@ -88,14 +93,16 @@ function hideQuoted(text: string): string {
 export function sentencesOf(text: string): Sentence[] {
   const own = ownText(text);
   const hidden = hideQuoted(own);
+  // Counted in what they sent, so a quote or a code block on top is the first line too.
+  const first = linesOf(text).findIndex((line) => line.trim() !== "");
   const out: Sentence[] = [];
   let from = 0;
-  for (const line of hidden.split("\n")) {
+  for (const [index, line] of hidden.split("\n").entries()) {
     // Sentences end in the hidden text, so a quotation is never cut in two.
     for (const part of line.split(/(?<=[.!?\u2026]\s)/)) {
       const shown = squash(own.slice(from, from + part.length));
       const read = squash(part.replace(HIDDEN_RUN, " x ")).toLowerCase();
-      if (shown !== "") out.push({ text: shown, read });
+      if (shown !== "") out.push({ text: shown, read, line: index - first });
       from += part.length;
     }
     from += 1;
@@ -120,12 +127,17 @@ const JOINING =
 const JOINS = new RegExp(`^(${JOINING})\\b\\s*`);
 const JOIN_AT = new RegExp(`(?<![\\w'-])(?=(?:${JOINING})\\b)`);
 
+/** "@sam, @lee and @ann" is one list of people, not three parts. */
+const PEOPLE = /(@[\w-]+(?:\[bot\])?)(?:, and |, | and )(?=@[\w-])/g;
+
 /** A sentence, as it is read, in its parts. */
 export function clausesOf(read: string): Clause[] {
   const out: Clause[] = [];
   let apart = false;
   // Not the comma of "$1,000", nor the colon of "10:30".
-  for (const stretch of read.split(/,(?!\d{3}\b)|[;()\u2013\u2014]|:(?=\s|$)|\s-+\s/)) {
+  for (const stretch of read
+    .replace(PEOPLE, "$1 ")
+    .split(/,(?!\d{3}\b)|[;()\u2013\u2014]|:(?=\s|$)|\s-+\s/)) {
     for (const part of stretch.split(JOIN_AT)) {
       const joined = JOINS.exec(part.trim())?.[1] ?? "";
       const text = squash(part.trim().replace(JOINS, "")).replace(/[\s.!?\u2026]+$/, "");

@@ -7,6 +7,7 @@ import {
   type OwnerGrant,
   type OwnerGrantCover,
   type OwnerGrantHolder,
+  type OwnerNamed,
   ownerGrantLive,
   redactSecrets,
   type Session,
@@ -21,7 +22,7 @@ import { findRoleSession } from "../../services/orchestration/role-queries";
 import type { UserRequests } from "../../services/orchestration/user-requests";
 import type { SessionRepo } from "../../services/sessions/repo";
 import { OwnerTurns } from "./owner-turns";
-import { type OwnerWords, ownerWords, partsOf } from "./owner-words";
+import { type OwnerWords, ownerWords } from "./owner-words";
 import { askFor } from "./word-list";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -47,7 +48,10 @@ export interface Authority {
   manager: Manager;
   /** Null: the owner's own message, in this turn. */
   grant: OwnerGrant | null;
+  /** The words, for showing. */
   quote: string;
+  /** What those words name, as it was read with the message. */
+  named: OwnerNamed;
   /** Pull requests the owner said to leave out, in those words or in this turn. */
   leftOut: number[];
   /** Written on the computer running the app: the routes ask (`api-bridge.ts`). */
@@ -152,6 +156,7 @@ export class OwnerGrants {
       holder: manager.holder,
       projectIds: req.projectIds ? [...new Set(req.projectIds)] : null,
       quote: said.words,
+      named: said.named,
       askedFor: this.deps.requests.passedOn(caller),
       purpose: req.purpose,
       covers,
@@ -183,7 +188,7 @@ export class OwnerGrants {
     this.assertNotRefused(manager, covers);
     // The PM gets the grant's words, which don't have what the owner left out since.
     const { leftOut } = this.turns.said(manager.session.id);
-    const since = leftOut.filter((n) => !partsOf(parent.quote).leftOut.includes(n));
+    const since = leftOut.filter((n) => !parent.named?.leftOut?.includes(n));
     if (covers.includes("merge") && since.length > 0) {
       throw new ToolError(
         `The owner's message in this turn leaves out #${since.join(", #")}, and this grant doesn't say so. Pass it on without merge, or end it and record a new one from their words.`,
@@ -201,6 +206,7 @@ export class OwnerGrants {
       holder: { role: "pm", projectId: req.projectId },
       projectIds: [req.projectId],
       quote: parent.quote,
+      ...(parent.named ? { named: parent.named } : {}),
       askedFor: parent.askedFor,
       purpose: parent.purpose,
       covers,
@@ -292,8 +298,8 @@ export class OwnerGrants {
     if (claim.instruction) {
       const said = this.words(caller, manager, claim.instruction, need.covers);
       if (said?.missing.length === 0) {
-        const { words: quote, thisComputer } = said;
-        return { manager, grant: null, quote, leftOut, thisComputer };
+        const { words: quote, named, thisComputer } = said;
+        return { manager, grant: null, quote, named, leftOut, thisComputer };
       }
       const covered = this.liveOf(manager.holder).some((g) => shortfall(g, need) === null);
       if (!claim.grantId && !covered) {
@@ -305,12 +311,13 @@ export class OwnerGrants {
     this.assertUsableTurn(caller, manager);
     const grant = this.covering(manager, need, claim.grantId);
     this.assertNotRefused(manager, need.covers);
-    const { quote, thisComputer } = grant;
+    const { quote, named = {}, thisComputer } = grant;
     return {
       manager,
       grant,
       quote,
-      leftOut: [...leftOut, ...partsOf(quote).leftOut],
+      named,
+      leftOut: [...leftOut, ...(named.leftOut ?? [])],
       thisComputer,
     };
   }

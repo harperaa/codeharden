@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common";
+import { AUTONOMY_MODES } from "./factory";
 import { UserRequestRef } from "./input";
 
 /**
@@ -59,6 +60,34 @@ export const OwnerGrantHolder = z.discriminatedUnion("role", [
 ]);
 export type OwnerGrantHolder = z.infer<typeof OwnerGrantHolder>;
 
+/**
+ * What the owner's words name themselves, beside the covers they give. The server reads it from
+ * the owner's message once and keeps it: it is never read again from the kept quote. What is left
+ * out wasn't named.
+ */
+export const OwnerNamed = z.object({
+  /** "Change anything I can change." */
+  anything: z.boolean().optional(),
+  /** "Change whatever setting is needed." */
+  anySetting: z.boolean().optional(),
+  /** The factory modes to switch to. */
+  modes: z.array(z.enum(AUTONOMY_MODES)).max(AUTONOMY_MODES.length).optional(),
+  /** "Turn the factory off." */
+  factoryOff: z.boolean().optional(),
+  autoMerge: z.boolean().optional(),
+  /** The highest daily budget they named. */
+  dailyBudgetUsd: z.number().nonnegative().optional(),
+  /** “Require CI” off. */
+  ciOff: z.boolean().optional(),
+  verificationOff: z.boolean().optional(),
+  /** Pull requests by number, and authors (lower case, without the @). */
+  pullRequests: z.array(z.int().nonnegative()).max(100).optional(),
+  authors: z.array(z.string().min(1).max(100)).max(100).optional(),
+  /** Pull requests they said to leave out. */
+  leftOut: z.array(z.int().nonnegative()).max(100).optional(),
+});
+export type OwnerNamed = z.infer<typeof OwnerNamed>;
+
 export const OwnerGrant = z.object({
   id: Id,
   holder: OwnerGrantHolder,
@@ -71,6 +100,8 @@ export const OwnerGrant = z.object({
   /** What the work is, in the manager's words. */
   purpose: z.string().min(1).max(300),
   covers: z.array(OwnerGrantCover).min(1),
+  /** What those words name; absent: nothing by name. */
+  named: OwnerNamed.optional(),
   /** The grant this one was passed on from (orchestrator to PM); it ends with it. */
   parentId: Id.nullable(),
   /**

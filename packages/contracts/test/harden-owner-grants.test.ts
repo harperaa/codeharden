@@ -20,6 +20,7 @@ const grant: OwnerGrant = {
   askedFor: { sessionId: "s1", itemId: "m1", at: "2026-12-30T10:00:00.000Z" },
   purpose: "Fix the login and release",
   covers: ["merge", "release"],
+  named: { modes: ["software_factory"], dailyBudgetUsd: 20, pullRequests: [12], leftOut: [13] },
   parentId: null,
   thisComputer: true,
   createdAt: "2026-12-30T10:00:00.000Z",

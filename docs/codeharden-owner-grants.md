@@ -28,15 +28,18 @@ The server reads your message and works out which covers it gives. A manager can
 | Any piece of work, in any words: "implement #14", "take care of #12", "fix the export", "review PR 12, and if it is fine merge it" | Merging and approvals |
 | A release, or carrying on to the end: "release", "ship", "it needs to be released", "finish", "go ahead", "continue", "do whatever is needed", "work it through", "don't stop until" | Merging, releasing, settings and approvals |
 | "Change whatever setting is needed", or a setting by its name | Settings |
-| Words that name it as the thing to change: "raise the budget to $50", "deploy it", "change the protected files", "add @sam to the trusted authors", "give it Full access" | That, with the settings it takes |
+| Words **in the first line of your message** that name it as the thing to change: "raise the budget to $50", "finish it, budget $50", "deploy it", "change the protected files", "add @sam and @lee to the trusted authors", "give it Full access" | That, with the settings it takes |
 | "Change anything I can change" | Everything in the table below |
 | A plain "yes" | What the last question of the manager's message asked for. "Yes to all" answers all of its questions |
 | A question, or a request to read, explain, outline, discuss, plan or write something down | Nothing |
 
+- **First line only.** A budget, deploys, protected areas, trusted authors, Full access and the factory changes below count only in the first line of your message, up to the first line break. In that line they don't count after a colon either, unless what stands before it is plainly yours, such as "Task:" or "Two things:". So nothing you paste under your first line can give them. If you name one further down, the manager asks you once and your plain yes settles it. Merging, releasing, settings and approvals may come from any line that is yours.
+- **A plan stays a plan.** A sentence that starts with "outline", "draft", "plan", "document" or "prepare a plan" gives nothing, also after "and": "draft a plan to merge and release it" releases nothing. "Write a plan, then implement it" is work.
 - **A part of your product is work, not the thing itself.** "Add a test for the trusted authors list" and "set the price of the pro plan" give merging and approvals, and no trusted author or budget.
 - **"Don't" wins.** "Finish it, but don't release" gives no release, wherever in the message it stands. "Merge nothing" and "never release it" are read the same way. It also holds against a grant you gave before, for as long as that turn runs; the manager is told to end the grant. "Ask me before you merge", "release it once I approve" and "I'll merge it myself" are read as a "don't" too.
 - **"But don't merge #12" leaves out only #12.** The grant keeps that number.
-- **Someone else's text isn't yours.** Text in quotation marks, in code blocks and in lines that start with `>` doesn't count. After words that lead into someone's text ("The issue says:", "Title:", "Comment by Sam:"), or a question or a look at "this", nothing to the end of the message counts. What you wrote before it does. "Do this:" with a list is yours.
+- **Someone else's text isn't yours.** Text in quotation marks, in code blocks and in lines that start with `>` doesn't count. After words that lead into someone's text ("The issue says:", "Title:", "Comment by Sam:"), or a question or a look at "this", nothing to the end of the message counts. What you wrote before it does. "Do this:" with a list is yours. Text you paste without any of these signs can be read as yours, for work only: it never gives what counts only in the first line.
+- **Your message is read once.** What it gives and names is kept with the turn and the grant. The quote is kept for showing, with its line breaks, and nothing is worked out from it again.
 - **Your words end with the turn they started.** They don't count in a later turn, whatever started it. A recorded grant goes on.
 - **When words are missing, the tool refuses** and gives the manager one question that names all of it. If the work can't finish without them, it asks you that once, and your plain yes settles it.
 
@@ -75,7 +78,7 @@ Every change needs **settings**. A change that lets work merge, spend or act mor
 
 ### Factory changes that show a card
 
-CodeHarden shows you a card, with exactly what will be on, before a manager lets a factory do more by itself or goes on without CI. The card is left out only when your own words, in that turn or in a live grant, name the change:
+CodeHarden shows you a card, with exactly what will be on, before a manager lets a factory do more by itself or goes on without CI. The card is left out only when the first line of your message, in that turn or behind a live grant, names the change (or your plain yes to a question that does):
 
 | Change | Words that name it |
 |---|---|
@@ -86,7 +89,7 @@ CodeHarden shows you a card, with exactly what will be on, before a manager lets
 
 "Finish it" names none of these. "If a factory setting needs changing, change it" names auto-merge and **Require CI**, but not a mode or an amount. The change is then made at once and you get a message. `owner_change` follows the same rule, and leaves the mode to `set_autonomy_mode`.
 
-**Switching verification off** works the same way, without a card: your words must name it ("turn verification off"), or leave the settings to the manager. "Release it" waits for verification; it doesn't take it away. Switching it on needs only settings. The Verification record keeps on whose words it was switched.
+**Switching verification off** works the same way, without a card: your words must name it ("turn verification off"), or leave the settings to the manager. "Release it" waits for verification; it doesn't take it away. Leaving a factory mode ends verification too, so while it is on that needs words that name the mode or verification ("switch it to assisted mode", "turn the factory off"). Otherwise it is refused, and the manager gets the one question to ask you. Switching it on needs only settings. The Verification record keeps on whose words it was switched.
 
 `list_owner_controls` gives the managers the whole list with each action's fields, and what stays with you and why.
 
@@ -96,7 +99,7 @@ While a project's [verification mode](codeharden-verification-mode.md) is on, a 
 
 When verification itself couldn't finish, the manager may merge on green CI and an independent review instead. The server reads this from the record; the manager can't declare it:
 
-- It ran past its time limit: the project's `ciPendingMinutes`, 120 minutes unless changed, from the first run on that head.
+- It ran past its time limit: the project's `ciPendingMinutes`, 120 minutes unless changed, from the start of the run that is running.
 - It ended in an error, also when it was tried again.
 - It needs a person only because a reviewer, a provider, GitHub or the CI didn't answer, or there was no sandbox to review an outside pull request in.
 - It stopped because the change touches protected areas, and your words cover those. The same goes for a factory item that stopped there. Without your words, the refusal names what is missing and gives the manager one question to ask you.
@@ -107,7 +110,7 @@ The merge is recorded as an override ("merged unverified") with the reason, the 
 
 What a manager can't go past, whatever you said:
 
-- **Something that was found**: by the review, a test, CI, the dependency audit or a security check. It is fixed, or you accept the head. It counts for that head until the same check passes, also when a later run ends early.
+- **Something that was found**: by the review, a test, CI, the dependency audit or a security check. It is fixed, or you accept the head. It counts for that head until a later run completes that same check and it passes. A later run that is still going, ends early or couldn't judge doesn't clear it.
 - **A change over the size limit that nobody allowed.** The manager has it split, or allows it with a reason (`allow_large_pull_request`). Verification then goes on by itself and judges the rest, so the size no longer holds the merge and you aren't asked.
 - **A record that can't be used.** The override couldn't be kept, and starting a new record sets the old one aside, so that is yours.
 
@@ -153,6 +156,7 @@ These are refusals. They don't turn into a question to you:
 | Who may do what: every check | `grants.ts` (`OwnerGrants.authorize`) |
 | The words of a turn, and when they end | `owner-turns.ts` |
 | What words give | `word-covers.ts`, with the one word list in `word-list.ts`; the text it reads `owner-text.ts`, the quote that is kept `owner-words.ts` |
+| What words name (a mode, an amount, a pull request), read once and kept as `named` | `named-words.ts` |
 | Which messages are the owner's, and from which computer | `owner-input.ts`, called by the three routes a person's message comes through |
 | What can be changed, and what is left out and why | `controls-*.ts`, `controls-excluded.ts` |
 | What a change needs on top | `control-rules.ts`; for cards `card-rules.ts` |

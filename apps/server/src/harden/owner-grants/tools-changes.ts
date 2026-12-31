@@ -183,7 +183,7 @@ export const ownerChange = defineTool({
         need(control.rule?.(change, before ?? {}) ?? []),
         input,
       );
-      const unnamed = control.unnamed?.(change, before ?? {}, authority.quote) ?? [];
+      const unnamed = control.unnamed?.(change, before ?? {}, authority.named) ?? [];
       if (unnamed.length > 0) {
         throw new ToolError(
           `The owner's words don't name ${unnamed.join(" and ")}. Nothing was changed. Quote the sentence that does${control.name === "verification.settings" ? "" : ", or use set_autonomy_mode (for CI: choose_missing_ci), which shows them a card with exactly what will be on"}.`,

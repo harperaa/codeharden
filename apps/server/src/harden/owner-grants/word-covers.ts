@@ -1,4 +1,5 @@
-import type { OwnerGrantCover } from "@codeden/contracts";
+import type { OwnerGrantCover, OwnerNamed } from "@codeden/contracts";
+import { allNamed, factoryNamed, pullsNamed } from "./named-words";
 import { type Clause, clausesOf, type Sentence, sentencesOf, withoutQuoted } from "./owner-text";
 import * as W from "./word-list";
 
@@ -8,7 +9,9 @@ import * as W from "./word-list";
  * with words for a release or for carrying on to the end also the release and settings. What
  * costs money or opens something up must be named as the thing to change. A question, a request
  * to read, explain or plan, and what someone else says give nothing; "don't …" takes away what
- * it names. The words are in `word-list.ts`.
+ * it names. What must be named counts only in the first line of the message. The words are in
+ * `word-list.ts`. A message is read here once: what it gives and names is kept with the turn
+ * and the grant, and never worked out again from the quote that is kept for showing.
  */
 
 /** A longer sentence is no instruction anyone wrote by hand. */
@@ -19,8 +22,8 @@ const MAX_QUESTION = 1500;
 const KEPT = 20;
 
 export interface OwnerReading {
-  /** The owner's own sentences, each with what it gives. */
-  sentences: { text: string; read: string; covers: OwnerGrantCover[] }[];
+  /** The owner's own sentences, each with what it gives and names. */
+  sentences: (Sentence & { covers: OwnerGrantCover[]; named: OwnerNamed })[];
   /** What the message says not to do, wherever it says it. */
   refused: OwnerGrantCover[];
   /** Pull requests it says to leave out ("don't merge #12"). */
@@ -48,7 +51,7 @@ function leadsIn(head: string, shown: string, first: boolean): "yes" | "maybe" |
   const last = text.split(/[,;]\s/).at(-1) ?? text;
   if (W.OWN_REPORT.test(last)) return "no";
   if (W.REPORTS.test(last) || W.LEADS_IN.test(last)) return "yes";
-  if (!first || text === "" || W.OWN_LABEL.test(text)) return "no";
+  if (!first || text === "" || W.OWN_LABEL.test(text) || W.BUG_LABEL.test(text)) return "no";
   if (W.HEADER.test(text)) return "yes";
   const name = /^(?:[-*+•] )?\p{Lu}[\p{L}\p{N}_.'-]*(?: [\p{Lu}(][^:]*)?$/u.test(shown);
   return name && instructed(text, null, false).length === 0 ? "maybe" : "no";
@@ -93,10 +96,16 @@ function instructed(text: string, next: Clause | null, spokeOfSettings: boolean)
     if (andThen && instructed(W.strip(next.text), null, false).length === 0) return out;
     if (W.LOOKING.test(what)) return out;
     out.push(...W.CARRY);
-  } else if (W.CARRIES.some((p) => p.test(phrase))) {
+  } else if (
+    W.RESUMES.test(text) ||
+    W.CARRIES.some((p) => p.test(phrase)) ||
+    (wanted && W.WISHED_CARRIED.test(wanted))
+  ) {
     out.push(...W.CARRY);
   }
-  if (W.DEPLOYS.some((p) => p.test(phrase))) out.push("deploy", "settings", "approvals");
+  if (W.DEPLOYS.some((p) => p.test(phrase)) || (wanted && W.WISHED_DEPLOYED.test(wanted))) {
+    out.push("deploy", "settings", "approvals");
+  }
   if (out.length === 0) {
     if (W.APPROVES.test(text)) return ["approvals" as const, ...W.named(text)];
     if (W.LOOK.test(text)) return out;
@@ -160,6 +169,12 @@ function refuse(out: Read, about: string, next: Clause | undefined): void {
   else out.refused.push(...what);
 }
 
+/** "Outline …", "prepare a plan to …", "I want a plan to …". */
+function plans(text: string): boolean {
+  const wish = W.WANTS.exec(text);
+  return W.PLANS.test(wish ? `make ${wish[1] ?? wish[2] ?? ""}` : text);
+}
+
 function readSentence(sentence: Pick<Sentence, "text" | "read">): Read {
   const out: Read = { covers: [], refused: [], leftOut: [], others: false };
   const { own, rest } = ownPart(sentence);
@@ -178,6 +193,10 @@ function readSentence(sentence: Pick<Sentence, "text" | "read">): Read {
   let looking = false;
   let looked = false;
   let blocked = false;
+  /** The sentence is about a plan; "doing": one of doing something, so "then" is part of it. */
+  let plan: "plain" | "doing" | null = null;
+  /** After a look, "before we merge": what "and" adds is about when too. */
+  let when = false;
   let settings = false;
   let wished = false;
   let waits = false;
@@ -226,7 +245,22 @@ function readSentence(sentence: Pick<Sentence, "text" | "read">): Read {
       refuse(out, nothing === "do" ? "do nothing" : nothing, next);
       continue;
     }
-    if (LATER.has(clause.joined)) continue;
+    if (LATER.has(clause.joined)) {
+      when = looking;
+      continue;
+    }
+    if (when && !clause.apart && (clause.joined === "and" || clause.joined === "or")) continue;
+    when = false;
+    if (plan === null && out.covers.length === 0 && plans(text)) {
+      plan = W.PLAN_OF_DOING.test(text) ? "doing" : "plain";
+      looking = true;
+      looked = true;
+      continue;
+    }
+    if (plan !== null) {
+      if (clause.joined !== "then" || (plan === "doing" && !clause.apart)) continue;
+      plan = null;
+    }
     const more = /^(?:even|plus|incl)\s+/;
     if (clause.joined === "including" || more.test(text)) {
       if (out.covers.length > 0) {
@@ -236,7 +270,8 @@ function readSentence(sentence: Pick<Sentence, "text" | "read">): Read {
     }
     if (looking && clause.joined === "then") looking = false;
     if (wished && W.WISHED_TOO.test(text)) out.covers.push(...W.CARRY);
-    wished = W.WANTS.test(text) || wished;
+    if (out.covers.length > 0 && W.BUDGET_BESIDE.test(text)) out.covers.push("settings", "budget");
+    wished = W.WANTS.test(text) || W.GETS.test(text) || wished;
     const given =
       looking && !W.ON_SOMETHING.test(text) ? [] : instructed(text, next ?? null, spoke);
     if (given.length > 0) {
@@ -270,13 +305,45 @@ function readSentence(sentence: Pick<Sentence, "text" | "read">): Read {
   return out;
 }
 
+// --- the first line -----------------------------------------------------------------------------
+
+const WORK_COVERS: ReadonlySet<OwnerGrantCover> = new Set(W.CARRY);
+
+/**
+ * The part of a sentence that may name what costs money or opens something up. That counts only
+ * in the first line of the message, where nobody's pasted text can be mistaken for the owner's,
+ * and there only up to a colon, unless what stands before it is plainly their own.
+ */
+function namingPart(read: string): string {
+  if (read.length > MAX_SENTENCE) return "";
+  let from = 0;
+  for (const m of read.matchAll(/:(?=\s|$)/g)) {
+    if (!W.OWN_COLON.test(W.strip(read.slice(from, m.index).trim()))) return read.slice(0, m.index);
+    from = m.index + 1;
+  }
+  return read;
+}
+
+/** What a sentence gives and names where it stands. */
+function placed(sentence: Sentence, read: Read, naming: string | null) {
+  const works = read.covers.filter((c) => WORK_COVERS.has(c));
+  const pulls = pullsNamed(ownPart(sentence).own);
+  if (naming === null) return { covers: works, named: pulls };
+  const { covers } = naming === sentence.read ? read : readSentence({ text: naming, read: naming });
+  return {
+    covers: [...works, ...covers.filter((c) => !WORK_COVERS.has(c))],
+    named: allNamed([pulls, factoryNamed(naming, covers)]),
+  };
+}
+
 // --- a yes --------------------------------------------------------------------------------------
+
+const isYes = (c: Clause) => W.YES.test(c.text) || W.YES_TO_ALL.test(c.text);
 
 /** A plain yes, alone or as the first sentence ("Yes, please. But don't deploy."). */
 function plainYes(sentences: readonly Sentence[]): "last" | "all" | null {
   const clauses = clausesOf(sentences[0]?.read ?? "");
   const [head, ...rest] = clauses;
-  const isYes = (c: Clause) => W.YES.test(c.text) || W.YES_TO_ALL.test(c.text);
   if (!head || !isYes(head)) return null;
   const limits = (c: Clause) => (c.apart || c.joined === "but") && W.NOT.test(W.strip(c.text));
   if (!rest.every((c) => isYes(c) || limits(c))) return null;
@@ -310,20 +377,32 @@ function readAll(text: string, asked: string | null): OwnerReading {
   const refused = new Set<OwnerGrantCover>();
   const leftOut = new Set<number>();
   let others = false;
+  let naming = true;
   const sentences = all.map((sentence, index) => {
-    if (others) return { ...sentence, covers: [] };
+    if (others) return { ...sentence, covers: [], named: {} };
     const read = readSentence(sentence);
     for (const cover of read.refused) refused.add(cover);
     for (const number of read.leftOut) leftOut.add(number);
     others = read.others;
+    const part = naming && sentence.line === 0 ? namingPart(sentence.read) : null;
+    naming = part === sentence.read;
+    const own = placed(sentence, read, part);
     if (index > 0 || yes === null || asks.length === 0) {
-      return { ...sentence, covers: [...new Set(read.covers)] };
+      return { ...sentence, covers: [...new Set(own.covers)], named: own.named };
     }
-    // As an answer, "go ahead" is only as much as what was asked.
-    const answer = yesTo === null ? [] : questions.flatMap(agreed);
+    // As an answer, "go ahead" is only as much as what was asked. It is the manager's own
+    // question, so where a thing stands in it doesn't matter; "yes, but …" names no change.
+    const settled = yesTo === null ? [] : questions;
+    const answer = settled.flatMap(agreed);
+    const plain = clausesOf(sentence.read).every(isYes);
+    const named = settled.flatMap((q) => [
+      pullsNamed(q.read),
+      ...(plain ? [factoryNamed(q.read, "agreed")] : []),
+    ]);
     return {
       ...sentence,
-      covers: [...new Set(yes === "all" ? [...read.covers, ...answer] : answer)],
+      covers: [...new Set(yes === "all" ? [...own.covers, ...answer] : answer)],
+      named: allNamed([own.named, ...named]),
     };
   });
   return { sentences, refused: [...refused], leftOut: [...leftOut], yesTo };

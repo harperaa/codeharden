@@ -147,14 +147,15 @@ export function mergeGate(
   if (accepted && last.state !== "running") {
     return { state: "open", note: "The owner accepted this head on the Verification page." };
   }
-  const first = onHead[0] ?? last;
-  const minutes = Math.floor((at.now.getTime() - Date.parse(first.startedAt)) / 60_000);
+  // From its own start: an older run on this head says nothing about how long this one takes.
+  const minutes = Math.floor((at.now.getTime() - Date.parse(last.startedAt)) / 60_000);
   const limit = service.settings.project(projectId).ciPendingMinutes;
   if (last.state === "running" && minutes < limit) {
     return wait(`verification of this head is still running (${minutes} of ${limit} minutes)`);
   }
-  // A failure counts from every run on this head until that check passed: a later run that
-  // stopped early, or couldn't judge, says nothing about it.
+  // Each check's latest completed result over every run on this head: a failure stands until a
+  // later run completes that same check. One that stopped early, still runs or couldn't judge
+  // says nothing about it.
   const stands = latestPerCheck(
     onHead
       .flatMap((r) => service.db.checks({ runId: r.id }))

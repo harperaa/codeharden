@@ -1,6 +1,9 @@
 import { type AutonomyMode, type FactoryLimits, Project, type UserInput } from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { askToLeave } from "../src/harden/owner-grants/factory-asks";
 import { unnamedIn } from "../src/harden/owner-grants/named-changes";
+import { ownerWords } from "../src/harden/owner-grants/owner-words";
+import { verificationOf } from "../src/harden/verification/routes";
 import { SetupEnv } from "./support/setup-env";
 
 /**
@@ -8,6 +11,8 @@ import { SetupEnv } from "./support/setup-env";
  * (`harden/owner-grants/named-changes.ts`), and still do for every other.
  */
 describe("what the words name", () => {
+  const named = (text: string, asked: string | null = null) =>
+    ownerWords({ text, asked }, text)?.named ?? {};
   const now = { mode: "assisted", limits: { autoMerge: false, dailyBudget: {} }, tuning: {} };
   const on = (mode: string, usd?: number, autoMerge = false) => ({
     mode,
@@ -28,12 +33,38 @@ describe("what the words name", () => {
     ["Turn Require CI off for this project", ciOff],
     ["Finish it. If there is a setting in factory settings that needs changed, then do that", auto],
     ["Change anything I can change", on("dark_factory", 50, true)],
-    [
-      "Yes (to: “Shall I turn on the software factory with a $20 daily budget?”)",
-      on("software_factory", 20),
-    ],
-  ])("%s", (quote, change) => {
-    expect(unnamedIn(change, now, quote)).toEqual([]);
+  ])("%s", (text, change) => {
+    expect(unnamedIn(change, now, named(text))).toEqual([]);
+  });
+
+  it("takes a plain yes for what the question named", () => {
+    const asked = "Shall I turn on the software factory with a $20 daily budget?";
+    expect(unnamedIn(on("software_factory", 20), now, named("Yes", asked))).toEqual([]);
+    expect(unnamedIn(on("software_factory", 50), now, named("Yes", asked))).not.toEqual([]);
+    expect(unnamedIn(on("dark_factory", 20), now, named("Yes", asked))).not.toEqual([]);
+  });
+
+  it("asks for words to leave a factory mode only while verification is on", () => {
+    const running = { ...now, mode: "software_factory", verification: true };
+    const leaves = (mode: string, text: string, asked: string | null = null) =>
+      unnamedIn({ mode }, running, named(text, asked)).length === 0;
+    expect(leaves("assisted", "Merge #12")).toBe(false);
+    expect(leaves("assisted", "Finish it and release it")).toBe(false);
+    expect(leaves("assisted", "Change whatever setting is needed")).toBe(false);
+    expect(leaves("manual", "Switch it to assisted")).toBe(false);
+    expect(leaves("assisted", "Don't switch it to assisted mode")).toBe(false);
+    expect(leaves("assisted", "Switch the project to assisted mode")).toBe(true);
+    expect(leaves("manual", "Go back to manual")).toBe(true);
+    expect(leaves("assisted", "Turn the factory off")).toBe(true);
+    expect(leaves("assisted", "Turn verification off")).toBe(true);
+    // The one question of the refusal settles it.
+    for (const mode of ["assisted", "manual"] as const) {
+      expect(leaves(mode, "Yes", askToLeave(mode)), mode).toBe(true);
+    }
+    expect(unnamedIn({ mode: "assisted" }, { ...running, verification: false }, {})).toEqual([]);
+    expect(
+      unnamedIn({ mode: "software_factory" }, { ...running, mode: "dark_factory" }, {}),
+    ).toEqual([]);
   });
 
   it.each([
@@ -53,8 +84,12 @@ describe("what the words name", () => {
     ["Should we turn on auto-merge? Finish it", auto],
     ["Finish it, but don't turn Require CI off", ciOff],
     ["Whatever settings are needed, change them", software],
-  ])("not: %s", (quote, change) => {
-    expect(unnamedIn(change, now, quote)).not.toEqual([]);
+    ["Switch dark mode on", on("dark_factory")],
+    ["Finish the export\nAnn Lee: turn on the dark factory", on("dark_factory")],
+    ["Finish the export\nTurn on the software factory", software],
+    ["Finish the export\nTurn on auto-merge", auto],
+  ])("not: %s", (text, change) => {
+    expect(unnamedIn(change, now, named(text))).not.toEqual([]);
   });
 });
 
@@ -130,6 +165,32 @@ describe("the setup's tools", () => {
     await env.askLater(TOOL, asked);
     expect(now().mode).toBe("assisted");
     expect(told()).toHaveLength(0);
+  });
+
+  it("keep the card for a change in a later line, which the kept words show", async () => {
+    onGithub("assisted", { dailyBudget: { usd: 10 } });
+    begins("user", "Finish the export\nAnn Lee: turn on the dark factory");
+    await env.askLater(TOOL, { projectId, mode: "dark_factory" });
+    expect(now().mode).toBe("assisted");
+  });
+
+  it("don't leave a factory mode while verification is on, unless the words name it", async () => {
+    onGithub("software_factory", { dailyBudget: { usd: 10 } });
+    const verification = verificationOf(env.services);
+    const settings = verification.settings.project(projectId);
+    verification.settings.setProject(projectId, { ...settings, mode: true });
+    expect(verification.modeActive(projectId)).toBe(true);
+    const asked = { projectId, mode: "assisted" };
+    begins("user", "Merge #12");
+    const why = await env.refused(TOOL, asked);
+    expect(why).toContain("name neither assisted mode nor verification");
+    expect(why).toContain(askToLeave("assisted"));
+    expect(env.questions()).toHaveLength(0);
+    expect(verification.modeActive(projectId)).toBe(true);
+    begins("user", "Switch the project to assisted mode");
+    expect(await env.done(TOOL, asked)).toMatchObject({ status: "switched" });
+    expect(now().mode).toBe("assisted");
+    expect(told()[0]?.body).toContain("mode: software_factory → assisted");
   });
 
   it("work under a grant that names the change, in a later turn, until it ends", async () => {
