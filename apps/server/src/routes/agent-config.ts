@@ -9,6 +9,10 @@ import {
   McpServerTarget,
   McpServerTestRequest,
   McpServerUpsertRequest,
+  type SkillCopyPreview,
+  SkillCopyRequest,
+  type SkillCopyResponse,
+  SkillCopyTarget,
   type SkillSwitchDiff,
   SkillSwitchRequest,
   type SkillSwitchResponse,
@@ -70,6 +74,12 @@ export function agentConfigRoutes(s: AppServices) {
     )
     .post("/skills", jsonBody(SkillSwitchRequest), (c) =>
       c.json<SkillSwitchResponse>(ac.skills.apply(c.req.valid("json"))),
+    )
+    .post("/skills/copy/preview", jsonBody(SkillCopyTarget), (c) =>
+      c.json<SkillCopyPreview>(ac.skillCopy.preview(c.req.valid("json"))),
+    )
+    .post("/skills/copy", jsonBody(SkillCopyRequest), (c) =>
+      c.json<SkillCopyResponse>(ac.skillCopy.copy(c.req.valid("json"))),
     );
 }
 
