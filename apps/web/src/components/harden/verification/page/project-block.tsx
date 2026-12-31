@@ -9,6 +9,7 @@ import { TrendChart, type TrendSeries } from "@/components/harden/dashboard/tren
 import { Button } from "@/components/ui/button";
 import { useProject } from "@/lib/queries";
 import { AcceptDialog, EscapeDialog, RunsDialog } from "./dialogs";
+import { FollowedRows } from "./followed";
 import { LearningSection } from "./learning-section";
 import { ProjectRows3b } from "./project-3b";
 import { ProjectLine } from "./project-line";
@@ -123,7 +124,7 @@ export function Trend({ range, series }: { range: string[]; series: Verification
 
 export function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[8rem_1fr] gap-2 py-1 text-xs">
+    <div className="grid gap-x-2 py-1 text-xs sm:grid-cols-[8rem_1fr]">
       <span className="text-muted-foreground">{label}</span>
       <div className="min-w-0">{children}</div>
     </div>
@@ -132,6 +133,7 @@ export function Row({ label, children }: { label: string; children: React.ReactN
 
 function openText(o: VerificationOpenItem): string {
   if (o.state === "running") return "running";
+  if (o.state === "not_verified") return `not verified${o.why ? `: ${o.why}` : ""}`;
   const causes = o.failures.map((f) => words(f.cause ?? f.check)).join(", ");
   const rounds = o.fixRounds ? ` after ${o.fixRounds} round${o.fixRounds === 1 ? "" : "s"}` : "";
   return `${o.state === "needs_person" ? "needs you" : "failed"}${rounds}${causes ? `: ${causes}` : ""}`;
@@ -173,7 +175,7 @@ export function ProjectBlock({
         onToggle={() => toggleFold(view.projectId)}
       />
       {!folded && (
-        <div className="space-y-2 px-10 pb-3">
+        <div className="space-y-2 px-4 pb-3 sm:px-10">
           <Figures m={m} days={days} />
           <Row label="Open items">
             {view.open.length === 0 ? (
@@ -189,7 +191,7 @@ export function ProjectBlock({
                     >
                       #{o.prNumber}
                     </button>
-                    <span>{openText(o)}</span>
+                    <span className="min-w-0 break-words">{openText(o)}</span>
                     {o.accepted && <span className="text-muted-foreground">accepted</span>}
                     {repo && (
                       <a
@@ -235,6 +237,7 @@ export function ProjectBlock({
               </ul>
             )}
           </Row>
+          <FollowedRows view={view} onOpenPr={setRunsOf} />
           <Row label="Most failing">
             {failing.length === 0
               ? "–"

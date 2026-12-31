@@ -7,6 +7,7 @@ import {
 } from "./verification/ci";
 import { ciNotApplicable } from "./verification/ci-applicable";
 import { CI_LIST_REFILL_MS, deriveCiChecks } from "./verification/ci-list";
+import type { WorkflowReader } from "./verification/ci-reader";
 import type { VerificationGithub } from "./verification/ports";
 
 /**
@@ -59,8 +60,9 @@ export const CI_SETTLED_MS = 60_000;
 export interface CiReads {
   github: Pick<
     VerificationGithub,
-    "headChecks" | "details" | "workflowFiles" | "requiredChecks" | "mergedHeads"
+    "headChecks" | "details" | "workflowFiles" | "requiredChecks" | "mergedHeads" | "isOwn"
   >;
+  workflows: WorkflowReader;
   /** The project's CI check names as verification stored them; null: none yet. */
   stored(projectId: string): VerificationCiChecks | null;
   now(): Date;
@@ -153,6 +155,7 @@ export class CiPassed {
         baseBranch: pr.baseBranch,
         pr: details,
         ciWorkflows: null,
+        outside: !(await this.reads.github.isOwn(pr.projectId, pr.number)),
       },
       head,
     );

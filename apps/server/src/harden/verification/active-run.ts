@@ -97,7 +97,8 @@ export interface ActiveRun {
   ciRerun: CiRerunAsked | null;
   /**
    * The workflow files at the head and at the base branch, read for the CI checks' path and
-   * branch filters (`ci-applicable.ts`) against `base`; null until read.
+   * branch filters (`ci-applicable.ts`) against `base`; the base branch's only for an outside
+   * pull request; null until read.
    */
   ciWorkflows: { base: string; refs: WorkflowFile[][] } | null;
   /** When a failure was first seen while the review was still running. */

@@ -17,7 +17,7 @@ import { conflict, errorMessage, notFound } from "../../services/errors";
 import { type ActiveRun, REVIEW_WORK_KEY_PREFIX } from "./active-run";
 import { Admission } from "./admission";
 import { afterRunPass, owedListing, reportLate } from "./alert-run";
-import { settleClosedPr, sweepClosedPrs } from "./closed-pr";
+import { settleClosedPr, settleSwitchedOff, sweepClosedPrs } from "./closed-pr";
 import { followUpOpenPrs } from "./conflict-follow-up";
 import { RunDriver } from "./driver";
 import { isSync, keepLessons, mergedAfterEnd, ownershipOf, revertEscape } from "./facts";
@@ -26,6 +26,7 @@ import { runIntake } from "./intake";
 import { startNewRecord } from "./lesson-import";
 import { type ManagerMerge, ManagerMerges } from "./merge-gate";
 import { MergeKeeper } from "./merge-keeper";
+import { ModeChoices, noticeDefaultOn, withChoice } from "./mode-choice";
 import { OutsideReview } from "./outside-review";
 import { seenTools } from "./outside-tools";
 import { type PageCtx, regressionEscapes } from "./page-actions";
@@ -42,6 +43,7 @@ import { RunEnd } from "./run-end";
 import { VerificationSettingsStore } from "./settings";
 import { allowLarge } from "./size-allowance";
 import { StatusOutbox } from "./status-outbox";
+import { Tracker } from "./track/tracker";
 import { VerifiedFiles } from "./verified-files";
 
 const FACTORY_MODES = new Set(["software_factory", "dark_factory"]);
@@ -54,6 +56,8 @@ export const RECHECK_MS = 10 * 60_000;
 /** Why the mode is off and can't be turned on: the switch's tooltip and the 409's message. */
 const NOT_A_FACTORY =
   "Verification mode works only while the project is a software or dark factory.";
+/** The same for a factory whose work is kept on this computer: there is no CI or status to read. */
+const NOT_ON_GITHUB = "Verification mode works only in a project on GitHub.";
 
 export type { RequestResult } from "./request";
 
@@ -67,6 +71,9 @@ export class VerificationService {
   readonly db: VerificationRecordDb;
   readonly settings: VerificationSettingsStore;
   readonly status: StatusOutbox;
+  /** Follows GitHub's checks, releases, nightly runs and syncs (`track/`); null without a port. */
+  readonly tracker: Tracker | null;
+  private readonly choices: ModeChoices;
   private readonly recorder: Recorder;
   private readonly end: RunEnd;
   private readonly driver: RunDriver;
@@ -106,6 +113,16 @@ export class VerificationService {
   ) {
     this.db = new VerificationRecordDb({ home, log: ports.log });
     this.settings = new VerificationSettingsStore(home);
+    this.choices = new ModeChoices(this.settings, this.db);
+    this.tracker = ports.track
+      ? new Tracker({
+          ports,
+          track: ports.track,
+          db: this.db,
+          modeActive: (id) => this.modeActive(id),
+          listed: (id) => this.settings.project(id).ciChecks?.names ?? [],
+        })
+      : null;
     this.recorder = new Recorder(this.db, ports.now);
     this.status = new StatusOutbox(ports, this.db);
     this.end = new RunEnd(
@@ -120,6 +137,7 @@ export class VerificationService {
       },
       (id) => this.modeActive(id),
       (projectId, number) => this.mergedAfterEnd(projectId, number),
+      (id) => this.choices.of(id).chosen,
     );
     this.outside = new OutsideReview(ports, this.db);
     this.driver = new RunDriver(
@@ -185,26 +203,43 @@ export class VerificationService {
     return this.ports.projects().find((p) => p.id === projectId) ?? null;
   }
 
-  /** On, and the project is a software or dark factory. */
+  /** On (a person's choice, or nobody chose), and the project is a factory on GitHub. */
   modeActive(projectId: string): boolean {
-    return this.isFactory(projectId) && this.settings.project(projectId).mode;
+    return this.blockedBy(projectId) === null && this.choices.of(projectId).mode;
   }
 
-  private isFactory(projectId: string): boolean {
+  /**
+   * The mode could apply, but whether someone switched it off can't be read (the settings or the
+   * record; `mode-choice.ts`). It verifies nothing then, and a manager doesn't take it for off.
+   */
+  modeUnknown(projectId: string): boolean {
+    const { mode, chosen } = this.choices.of(projectId);
+    return this.blockedBy(projectId) === null && !mode && !chosen;
+  }
+
+  /** The mode as chosen, or its default when nobody chose (`mode-choice.ts`). */
+  mode(projectId: string): boolean {
+    return this.choices.of(projectId).mode;
+  }
+
+  /** Why the mode can't apply to the project; null when it can. */
+  private blockedBy(projectId: string): string | null {
     const project = this.project(projectId);
-    return !!project && FACTORY_MODES.has(project.autonomyMode);
+    if (!project || !FACTORY_MODES.has(project.autonomyMode)) return NOT_A_FACTORY;
+    return this.ports.github.isGithubProject(projectId) ? null : NOT_ON_GITHUB;
   }
 
   modeView(projectId: string): VerificationModeView {
     const settings = this.settings.project(projectId);
-    const mode = settings.mode;
-    const factory = this.isFactory(projectId);
+    const { mode, chosen } = this.choices.of(projectId);
+    const blocked = this.blockedBy(projectId);
     const status = this.db.status();
     return {
       projectId,
       mode,
-      active: mode && factory && status.state === "ok",
-      blocked: factory ? null : NOT_A_FACTORY,
+      chosen,
+      active: mode && blocked === null && status.state === "ok",
+      blocked,
       record: status.reason,
       reviewByClass: settings.reviewByClass,
       localTests: settings.localTests,
@@ -237,16 +272,22 @@ export class VerificationService {
 
   /**
    * A person's switch (the settings route, this computer only), or a manager's on the owner's
-   * words (`through`; `owner-grants/`); no other session reaches it. Turning it on needs a
-   * software or dark factory; turning it off is always allowed, so a setting stored on before the
-   * project left factory mode can still be cleared.
+   * words (`through`; `owner-grants/`), which is the owner's choice too; no other session reaches
+   * it. Turning it on needs a software or dark factory on GitHub; turning it off is always
+   * allowed, so a setting stored on before the project left factory mode can still be cleared.
    */
   setMode(projectId: string, mode: boolean, through?: ActedForOwner): VerificationModeView {
-    if (mode && !this.isFactory(projectId))
-      throw conflict(NOT_A_FACTORY, "verification_not_factory");
-    const current = this.settings.project(projectId);
-    if (current.mode !== mode) {
-      this.settings.setProject(projectId, { ...current, mode }, this.ports.now());
+    const blocked = this.blockedBy(projectId);
+    if (mode && blocked) throw conflict(blocked, "verification_not_factory");
+    // Choosing what the default already gives is a choice too: it is kept when a default changes.
+    const before = this.choices.of(projectId);
+    if (!before.chosen || before.mode !== mode) {
+      const now = this.ports.now();
+      this.settings.setProject(
+        projectId,
+        withChoice(this.settings.project(projectId), mode, now),
+        now,
+      );
       try {
         this.db.append({
           projectId,
@@ -257,6 +298,11 @@ export class VerificationService {
       } catch (error) {
         this.ports.log(`verification: record the mode change: ${errorMessage(error)}`);
       }
+    }
+    if (!mode && before.mode && this.db.status().state === "ok") {
+      void settleSwitchedOff(this.closedCtx(), projectId, false).catch((error: unknown) =>
+        this.ports.log(`verification: settle after switching off: ${errorMessage(error)}`),
+      );
     }
     return this.modeView(projectId);
   }
@@ -288,6 +334,7 @@ export class VerificationService {
       // The new record has no candidates: the merges are read again for it.
       this.fixForwardLooked.clear();
       this.keeper.clear();
+      this.tracker?.clear();
       this.verifiedFiles.clear();
       for (const a of runs) {
         a.ended = true;
@@ -332,6 +379,9 @@ export class VerificationService {
     }
     for (const project of this.ports.projects()) {
       if (!this.modeActive(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
+      if (!this.choices.of(project.id).chosen) {
+        noticeDefaultOn(this.ports, this.settings, project.id, project.name);
+      }
       const tools = this.settings.project(project.id).outsideReviewers.names;
       const open = this.ports.github.openPrs(project.id);
       for (const pr of open) {
@@ -361,7 +411,7 @@ export class VerificationService {
   }
 
   /**
-   * Once per project after a start: the items of pull requests that merged or closed while no
+   * Once per project after a start: what a switched-off mode left pending is finished, the items of pull requests that merged or closed while no
    * run was going (before this version, or while the app was stopped) are resolved, and their
    * statuses finished (`closed-pr.ts`). A project whose reads didn't all answer is tried again.
    */
@@ -369,7 +419,14 @@ export class VerificationService {
     if (this.db.status().state !== "ok") return;
     for (const project of this.ports.projects()) {
       if (this.swept.has(project.id) || !this.ports.github.isGithubProject(project.id)) continue;
-      if (await sweepClosedPrs(this.closedCtx(), project.id)) this.swept.add(project.id);
+      let whole = await sweepClosedPrs(this.closedCtx(), project.id);
+      // Switched off while the app couldn't tell GitHub, or before it told it at all. Only a
+      // person's choice: a mode that can't be told isn't one.
+      const { mode, chosen } = this.choices.of(project.id);
+      if (chosen && !mode) {
+        whole = (await settleSwitchedOff(this.closedCtx(), project.id, true)) && whole;
+      }
+      if (whole) this.swept.add(project.id);
     }
   }
 
@@ -442,9 +499,12 @@ export class VerificationService {
     return this.outside.confirm(f);
   }
 
-  /** Upstream's events: a pull request opened or moved, merged or closed. */
+  /**
+   * Upstream's events: a pull request opened or moved, merged or closed. One of a project whose
+   * work is kept on this computer sends them too; GitHub knows nothing about it.
+   */
   onEvent(type: string, pr: { projectId: string; number: number } | undefined): void {
-    if (!pr) return;
+    if (!pr || !this.ports.github.isGithubProject(pr.projectId)) return;
     if (type === "pr.opened" || type === "pr.updated") void this.consider(pr.projectId, pr.number);
     const running = [...this.active.values()].filter(
       (a) => a.run.projectId === pr.projectId && a.run.prNumber === pr.number,
@@ -546,8 +606,10 @@ export class VerificationService {
       recorder: this.recorder,
       settings: this.settings,
       modeActive: (id) => this.modeActive(id),
+      mode: (id) => this.mode(id),
       live: () => this.generation === generation && this.resetting === null,
       verified: (id) => this.verifiedFiles.verified(id),
+      tracker: this.tracker,
     };
   }
 

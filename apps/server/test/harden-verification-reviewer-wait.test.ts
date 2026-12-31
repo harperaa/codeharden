@@ -23,7 +23,7 @@ afterEach(() => env.close());
 const lastRun = () => env.service.db.runs().at(-1);
 
 describe("a run without a reviewer", () => {
-  it("says why it waits, and asks a person with that reason once the time is up", async () => {
+  it("says why it waits, and ends not verified with that reason once the time is up", async () => {
     env.state.reviewerProvider = null;
     await env.service.request("p1", 7, "pm-1");
     await env.settle();
@@ -36,13 +36,15 @@ describe("a run without a reviewer", () => {
     expect(lastRun()?.state).toBe("running");
     env.minutes(1);
     await env.settle();
-    expect(lastRun()?.state).toBe("needs_person");
+    expect(lastRun()?.state).toBe("not_verified");
     const review = env.service.db
       .checks({ runId: lastRun()?.id })
       .find((c) => c.check === "review");
     expect(review).toMatchObject({ state: "fail", cause: "provider_unavailable" });
-    expect(env.state.inbox[0]?.body).toContain("no review provider is available");
+    // The one that asked is told; the owner isn't asked anything.
     expect(env.state.pm).toHaveLength(1);
+    expect(env.state.pm[0]?.text).toContain("no review provider is available");
+    expect(env.state.inbox).toEqual([]);
     expect(env.state.started).toEqual([]);
   });
 
@@ -84,8 +86,8 @@ describe("a run without a reviewer", () => {
     expect(env.state.messages).toEqual([]);
     expect(env.reviewer()).not.toBe(first);
     await fail();
-    expect(lastRun()?.state).toBe("needs_person");
-    expect(env.state.inbox[0]?.body).toContain("The model isn't available");
+    expect(lastRun()?.state).toBe("not_verified");
+    expect(env.state.pm[0]?.text).toContain("The model isn't available");
   });
 });
 

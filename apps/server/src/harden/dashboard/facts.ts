@@ -11,6 +11,7 @@ import {
   redactSecrets,
 } from "@codeden/contracts";
 import { hasWriteAccess, isTrustedAuthor } from "../../services/factory/trust";
+import { hardenWithoutVerification } from "../ci-checks";
 import { hasUnusualCharacters } from "../unusual-paths";
 import { ackFilesOf } from "./ack-files";
 import type { DashboardFactoryView } from "./deps";
@@ -29,6 +30,11 @@ export interface PrFacts {
   shown: DashboardPrFacts;
   /** An upstream sync (`isSyncPr`): the owner decides, never a plain merge. */
   sync: boolean;
+  /**
+   * Whether every CI check the project lists or requires passed on the head, by verification's
+   * rule (`harden/ci-answers.ts`); null while that isn't known, absent where nothing answers it.
+   */
+  ciPassed?: boolean | null;
   /** A linked issue carries the hold label. */
   held: boolean;
   trustedAuthor: boolean;
@@ -213,8 +219,13 @@ export function prFacts(input: {
    * (as GitHub answers it, read with the files).
    */
   hardenedFork?: boolean;
+  /** `DashboardDeps.ciPassed`'s answer; undefined where nothing answers it. */
+  ciPassed?: boolean | null;
 }): PrFacts {
-  const { pr, files, factory, now } = input;
+  const { files, factory, now } = input;
+  // Verification's own commit status is no check of the change: it neither blocks nor allows a
+  // merge, and a person sees its verdict on the Verification page.
+  const pr = hardenWithoutVerification(input.pr);
   const verdicts = latestVerdicts(pr);
   const approvers = verdicts.filter(
     (r) => r.state === "approved" && hasWriteAccess(r.authorAssociation),
@@ -269,6 +280,7 @@ export function prFacts(input: {
   const facts: PrFacts = {
     shown: { ...shown, fingerprint: "" },
     sync: isSyncPr(pr, files?.labels ?? [], files?.quarantine ?? null),
+    ...(input.ciPassed === undefined ? {} : { ciPassed: input.ciPassed }),
     held: pr.linkedIssues.some((n) => factory.heldIssueNumbers.has(n)),
     trustedAuthor: isTrustedAuthor(pr.author, input.trusted),
     approvedByOthersOnly: anyApproval && approvals === 0,
@@ -345,6 +357,8 @@ export function prState(f: PrFacts, factoryWorking: boolean): DashboardItemState
   // Ready only with at least one check that really succeeded (skipped and neutral ones don't
   // count) and a clean merge GitHub has confirmed; otherwise it waits on a person to look.
   if (s.checks.passed === 0 || s.mergeable !== "mergeable") return "waiting";
+  // What ran has passed, but that isn't known (null) or found to be all of CI.
+  if (f.ciPassed === null || f.ciPassed === false) return "waiting";
   return "ready";
 }
 

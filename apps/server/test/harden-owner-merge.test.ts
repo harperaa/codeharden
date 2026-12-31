@@ -3,6 +3,7 @@ import { ciPassedForMerge, setMergeCi } from "../src/harden/owner-grants/merge-c
 import { ownerWords } from "../src/harden/owner-grants/owner-words";
 import type { FakeCheck, FakePrFile } from "./support/fake-github";
 import { createOwnerEnv, type OwnerEnv } from "./support/owner-env";
+import { inlineReader } from "./support/verification-env";
 
 /**
  * `merge_pull_request` and `answer_approval`: a merge only at the exact head with green checks,
@@ -42,6 +43,7 @@ beforeAll(async () => {
       requiredChecks: async () => [],
       mergedHeads: async () => [],
     } as never,
+    workflows: inlineReader(),
     stored: () => listed && { names: listed, source: "person", confirmedAt: null },
     now: () => new Date(nowMs),
     log: () => undefined,

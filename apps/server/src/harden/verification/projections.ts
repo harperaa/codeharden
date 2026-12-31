@@ -22,10 +22,10 @@ import { errorMessage } from "../../services/errors";
  * older file keeps every row; its projections are filled again by replaying them
  * (`openRecordFile`). 8 (phase 4b): `audit.recorded` rows, the audit results a later run may
  * reuse, read from `records` with no table of their own. 10: `size.allowed` rows, read from
- * `records` too (9 belongs to another change: two changes sharing a number would merge silently
- * and leave a file one of them can't read).
+ * `records` too (9 was never released). 11: the `head_checks`, `releases` and `nightlies`
+ * projections, what GitHub reported on heads, releases and nightly runs (`track/`).
  */
-export const VERIFICATION_SCHEMA_VERSION = 10;
+export const VERIFICATION_SCHEMA_VERSION = 11;
 
 /** Run every time the file is opened; a later version adds to it, never rewrites rows. */
 export const VERIFICATION_SCHEMA = [
@@ -135,6 +135,27 @@ export const VERIFICATION_SCHEMA = [
     state TEXT NOT NULL,
     data TEXT NOT NULL
   )`,
+  // What GitHub reported (`track/`): one row per head, per tag and per run attempt, so a reading
+  // recorded again replaces it and nothing counts twice.
+  `CREATE TABLE IF NOT EXISTS head_checks (
+    project_id TEXT NOT NULL,
+    head_sha TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (project_id, head_sha)
+  )`,
+  `CREATE TABLE IF NOT EXISTS releases (
+    project_id TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (project_id, tag)
+  )`,
+  `CREATE TABLE IF NOT EXISTS nightlies (
+    project_id TEXT NOT NULL,
+    run_id INTEGER NOT NULL,
+    attempt INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (project_id, run_id, attempt)
+  )`,
 ];
 
 /** The projection tables, in the order they are emptied and compared. */
@@ -148,6 +169,9 @@ export const PROJECTION_TABLES = [
   "preflight_checks",
   "process",
   "global_lessons",
+  "head_checks",
+  "releases",
+  "nightlies",
 ] as const;
 
 /** Thrown when a record contradicts the projections (an unknown run, a second active run). */
@@ -369,6 +393,35 @@ export function project(db: DatabaseSync, record: VerificationRecord): void {
       if (Number(changed.changes) === 0) throw new ProjectionConflict(`no global lesson ${g.id}`);
       return;
     }
+    case "head_checks.recorded": {
+      const h = record.payload;
+      db.prepare(
+        "INSERT OR REPLACE INTO head_checks (project_id, head_sha, data) VALUES (?, ?, ?)",
+      ).run(h.projectId, h.headSha, JSON.stringify(h));
+      return;
+    }
+    case "release.recorded": {
+      const r = record.payload;
+      db.prepare("INSERT OR REPLACE INTO releases (project_id, tag, data) VALUES (?, ?, ?)").run(
+        r.projectId,
+        r.tag,
+        JSON.stringify(r),
+      );
+      return;
+    }
+    case "release.removed":
+      db.prepare("DELETE FROM releases WHERE project_id = ? AND tag = ?").run(
+        record.payload.projectId,
+        record.payload.tag,
+      );
+      return;
+    case "nightly.recorded": {
+      const n = record.payload;
+      db.prepare(
+        "INSERT OR REPLACE INTO nightlies (project_id, run_id, attempt, data) VALUES (?, ?, ?, ?)",
+      ).run(n.projectId, n.runId, n.attempt, JSON.stringify(n));
+      return;
+    }
     default:
       return;
   }
@@ -480,10 +533,15 @@ export function recordKeys(record: VerificationRecord): {
       return { prNumber: record.payload.pr, runId: null };
     case "flaky.recorded":
       return { prNumber: null, runId: record.payload.runId };
+    case "head_checks.recorded":
+      return { prNumber: record.payload.prNumber, runId: null };
     case "mode.changed":
     case "global_lesson.recorded":
     case "global_lesson.changed":
     case "shared_check.delivered":
+    case "release.recorded":
+    case "release.removed":
+    case "nightly.recorded":
       return { prNumber: null, runId: null };
   }
 }

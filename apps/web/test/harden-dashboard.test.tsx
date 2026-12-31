@@ -1,4 +1,9 @@
-import { type DashboardHistory, type DashboardItem, dashboardBand } from "@codeden/contracts";
+import {
+  type DashboardHistory,
+  type DashboardItem,
+  dashboardBand,
+  type VerificationActiveCount,
+} from "@codeden/contracts";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BAND_HEX, CARD_HEX, contrastRatio, hueOf } from "@/components/harden/dashboard/colors";
@@ -512,7 +517,7 @@ describe("the sidebar entry", () => {
 
   it("puts Verification level with Dashboard, with the server's count in the same badge", async () => {
     const api = mockDashboardApi(dashboardScenario("clear"));
-    api.verificationActiveCount = async () => ({ active: 2 });
+    api.verificationActiveCount = async () => ({ active: 2, releases: 1, syncs: 0 });
     renderWithClient(<DashboardNavRow />, clientWith(api), { withRouter: true });
     const badge = await screen.findByTestId("verification-count");
     expect(badge.textContent).toBe("2 in verification");
@@ -525,7 +530,7 @@ describe("the sidebar entry", () => {
   });
 
   it("shows no Verification badge at 0", async () => {
-    let answer: (count: { active: number }) => void = () => {};
+    let answer: (count: VerificationActiveCount) => void = () => {};
     const api = mockDashboardApi(dashboardScenario("clear"));
     api.verificationActiveCount = () =>
       new Promise((resolve) => {
@@ -533,7 +538,7 @@ describe("the sidebar entry", () => {
       });
     renderWithClient(<DashboardNavRow />, clientWith(api), { withRouter: true });
     await screen.findByText("Verification");
-    await act(async () => answer({ active: 0 }));
+    await act(async () => answer({ active: 0, releases: 0, syncs: 0 }));
     expect(screen.queryByTestId("verification-count")).toBeNull();
   });
 });

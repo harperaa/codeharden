@@ -69,6 +69,18 @@ describe("the Verification page's contracts", () => {
               finishedAt: at,
               accepted: false,
             },
+            {
+              prNumber: 8,
+              runId: "r8",
+              headSha: sha,
+              state: "not_verified",
+              why: "ci: No CI check reported",
+              failures: [{ check: "ci", cause: "ci_not_started" }],
+              fixRounds: 0,
+              startedAt: at,
+              finishedAt: at,
+              accepted: false,
+            },
           ],
           escapes: [
             {
@@ -120,8 +132,14 @@ describe("the Verification page's contracts", () => {
   });
 
   it("round-trips the sidebar's active count, a whole number not below 0", () => {
-    expect(roundTrip(VerificationActiveCount, { active: 3 })).toEqual({ active: 3 });
-    expect(roundTrip(VerificationActiveCount, { active: 0 })).toEqual({ active: 0 });
+    const count = { active: 3, releases: 1, syncs: 1 };
+    expect(roundTrip(VerificationActiveCount, count)).toEqual(count);
+    // An answer from a server that counts pull requests only.
+    expect(roundTrip(VerificationActiveCount, { active: 0 })).toEqual({
+      active: 0,
+      releases: 0,
+      syncs: 0,
+    });
     expect(() => VerificationActiveCount.parse({ active: -1 })).toThrow();
     expect(() => VerificationActiveCount.parse({ active: 1.5 })).toThrow();
     expect(() => VerificationActiveCount.parse({})).toThrow();

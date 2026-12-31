@@ -27,12 +27,14 @@ export function mockDashboardApi(scenario: DashboardScenario = dashboardScenario
   const reviewers = new Map<string, VerificationReviewByClass>();
   const localTests = new Map<string, VerificationLocalTests>();
   const modeView = (projectId: string): VerificationModeView => {
-    const mode = verificationModes.get(projectId) ?? false;
+    // On where nobody chose, as the server answers.
+    const mode = verificationModes.get(projectId) ?? true;
     const reviewByClass = reviewers.get(projectId) ?? {};
     const local = localTests.get(projectId) ?? { test: null, testRelated: null, confirmedAt: null };
     return {
       projectId,
       mode,
+      chosen: verificationModes.has(projectId),
       active: mode,
       blocked: null,
       record: null,

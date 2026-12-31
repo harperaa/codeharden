@@ -36,6 +36,12 @@ export interface DashboardDeps {
   openInbox(): InboxItem[];
   /** A project's open pull requests (drafts included) from the `github_prs` projection. */
   openPrs(projectId: string): GithubPr[];
+  /**
+   * Whether CI passed on a pull request's head, as last answered (`harden/ci-answers.ts`, the
+   * Verification page's answer too); null while it isn't known, which blocks a merge. Optional,
+   * so scripted ports may leave it out: the counts alone then decide.
+   */
+  ciPassed?(pr: GithubPr): boolean | null;
   /** What the factory knows of a project (empty for a project it never ran in). */
   factory(projectId: string): DashboardFactoryView;
   /** A transcript item (a question's text and options). */

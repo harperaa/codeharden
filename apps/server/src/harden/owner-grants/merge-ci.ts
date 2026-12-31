@@ -29,9 +29,9 @@ export function setMergeCi(s: AppServices, reads: ConstructorParameters<typeof C
 function gateOf(s: AppServices): Ci {
   let gate = gates.get(s);
   if (!gate) {
-    const { github, now, log } = servicesPorts(s);
+    const { github, now, log, workflows } = servicesPorts(s);
     const stored = (id: string) => verificationOf(s).settings.project(id).ciChecks;
-    gate = new CiPassed({ github, now, log, stored }, NOT_CI);
+    gate = new CiPassed({ github, now, log, stored, workflows }, NOT_CI);
     gates.set(s, gate);
   }
   return gate;

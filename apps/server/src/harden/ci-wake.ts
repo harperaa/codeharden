@@ -18,6 +18,7 @@ import {
   receivesPrFeedback,
 } from "../services/sessions/pr-feedback";
 import type { SessionRepo, StoredStartMeta } from "../services/sessions/repo";
+import { type CiAnswers, ciAnswersOf } from "./ci-answers";
 import { CiPassed, checksOutcome, hardenWithoutVerification } from "./ci-checks";
 import { verificationOf } from "./verification/routes";
 import { servicesPorts } from "./verification/services-ports";
@@ -54,6 +55,8 @@ export interface CiWakeDeps {
   openPrs: () => GithubPr[];
   /** Whether CI passed on a pull request's head, read from GitHub now. */
   ci: Pick<CiPassed, "count">;
+  /** Kept in step on the same timer, for the Dashboard and the Verification page. */
+  answers?: CiAnswers;
   log?: (message: string) => void;
 }
 
@@ -104,6 +107,8 @@ export class HardenCiWake {
           await this.guarded(pr, () => this.passed(hardenWithoutVerification(pr)));
         }
       }
+      const { answers, openPrs, ci, log } = this.deps;
+      await answers?.refresh(openPrs(), ci, Date.now, log);
     });
     return this.chain;
   }
@@ -239,6 +244,7 @@ export function ciWakeOf(s: AppServices, ci: CiWakeDeps["ci"] = ciPassedOf(s)): 
   if (!wake) {
     wake = new HardenCiWake({
       ci,
+      answers: ciAnswersOf(s),
       openPrs: () =>
         s.projects
           .list()
@@ -261,9 +267,9 @@ function ciPassedOf(s: AppServices): CiWakeDeps["ci"] {
   return {
     count: (pr) => {
       if (!ci) {
-        const { github, now, log } = servicesPorts(s);
+        const { github, now, log, workflows } = servicesPorts(s);
         const stored = (id: string) => verificationOf(s).settings.project(id).ciChecks;
-        ci = new CiPassed({ github, now, log, stored });
+        ci = new CiPassed({ github, now, log, stored, workflows });
       }
       return ci.count(pr);
     },

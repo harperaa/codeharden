@@ -53,17 +53,26 @@ export function startHardenVerification(s: AppServices): void {
         service().onEvent(e.type, { projectId: pr.projectId, number: pr.number });
     }
   });
+  // What the page follows on GitHub (`track/`), beside the runs: never in their way.
+  const follow = () =>
+    void service()
+      .tracker?.tick()
+      .catch((error: unknown) =>
+        console.warn(`[codeharden] verification: following GitHub: ${errorMessage(error)}`),
+      );
   const first = setTimeout(() => {
     void Promise.resolve()
       .then(() => service().resume())
       .catch((error: unknown) =>
         console.warn(`[codeharden] verification: resume: ${errorMessage(error)}`),
-      );
+      )
+      .then(follow);
   }, 5_000);
   const tick = setInterval(() => {
     void service()
       .tick()
       .catch((error: unknown) => console.warn(`[codeharden] verification: ${errorMessage(error)}`));
+    follow();
   }, TICK_MS);
   first.unref?.();
   tick.unref?.();
@@ -108,6 +117,20 @@ export function verificationRoutes(s: AppServices) {
       const id = c.req.param("id");
       s.projects.get(id);
       return c.json(prRunsOf(verificationOf(s).db, id, prOf(c.req.param("n"))));
+    })
+    .get("/projects/:id/prs/:n/checks", async (c) => {
+      const id = c.req.param("id");
+      s.projects.get(id);
+      const prNumber = prOf(c.req.param("n"));
+      const { tracker } = verificationOf(s);
+      return c.json(
+        (await tracker?.prChecks(id, prNumber)) ?? {
+          projectId: id,
+          prNumber,
+          checks: null,
+          problem: null,
+        },
+      );
     })
     .post("/projects/:id/prs/:n/verify", async (c) => {
       const res = await verificationOf(s).request(c.req.param("id"), prOf(c.req.param("n")), null);
