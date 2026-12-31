@@ -9,7 +9,7 @@ description: Make a CodeHarden release and publish it (npm, the desktop installe
 
 ## The normal way
 
-Only when the owner's own words ask for this release ("release it", "release what is on harden"), in this conversation or quoted to you by the manager that briefed you. A general yes to finish the work ("go ahead", "finish it") is not enough, and neither is a grant for carrying work through whose words don't ask for the release: then ask once, for this release, and start nothing. Once the workflow is set up, npm asks nobody before it publishes, and a published version can never be replaced. The owner's words for the release cover all of its steps; don't come back for another yes.
+Only when the owner's own words ask for this release ("release it", "release what is on harden"), in this conversation or quoted to you by the manager that briefed you. When they only said to carry the work through ("go ahead", "finish it"), or the grant behind your brief says no more than that, ask once, for this release, and start nothing until they answer. The app doesn't stop you there: it counts those words as covering a release, so this step is yours to keep. Once the workflow is set up, npm asks nobody before it publishes, and a published version can never be replaced. The owner's words for the release cover all of its steps; don't come back for another yes.
 
 1. On a clean, up-to-date `harden`: `scripts/harden/release.sh --dry-run`. It prints the version, the changelog entry and the sync rule's verdict, and exits with an error when the real run would refuse: then stop there (the last rule below).
 2. `scripts/harden/release.sh --publish`. It commits, tags, pushes and starts the "Release CodeHarden" workflow, and prints the run's address.

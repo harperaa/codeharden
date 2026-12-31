@@ -22,6 +22,15 @@ type AllOf = readonly RegExp[];
 const some = (sets: readonly AllOf[], text: string) =>
   sets.some((all) => all.every((pattern) => pattern.test(text)));
 
+/** A workflow that releases, by the words in its file's or its own name. */
+const RELEASE_WORKFLOW = /release|publish|installers|desktop/i;
+/**
+ * The card names no workflow: not CI, CodeQL or a workflow file. A run's number doesn't say whose
+ * run it is, so the name comes from the card's own text (`npm ci` is no name).
+ */
+const NO_OTHER_WORKFLOW =
+  /^(?![\s\S]*(?:(?<!\bnpm\s)(?<![\w-])CI(?![\w-])|\bCodeQL\b|[\w-]\.ya?ml\b))/i;
+
 const RELEASE: readonly AllOf[] = [
   [/\bpublish\b/i],
   [/\b(?:npm|pnpm|yarn|bun|npx|make|just|cargo|changeset|release-it)\b/i, /\brelease\b/i],
@@ -34,15 +43,20 @@ const RELEASE: readonly AllOf[] = [
   [/\btwine\s+upload\b/i],
   [/\bgem\s+push\b/i],
   [/\bdocker\s+push\b/i],
-  [/\bworkflow\s+run\b/i, /release|publish|installers|desktop/i],
+  [/\bworkflow\s+run\b/i, RELEASE_WORKFLOW],
   // The same start through the API.
-  [/\/dispatches\b/i, /release|publish|installers|desktop/i],
-  // A workflow named by its number or a variable, and a run started again: what it does can't be
-  // read from the card, so it counts as a release.
-  [/\bworkflow\s+run\b/i, /(?:^|\s)(?:\d+|\$\S+)(?=\s|$)/],
+  [/\/dispatches\b/i, RELEASE_WORKFLOW],
+  // Started by its number or a variable, a workflow could be the one that releases.
+  [
+    /\bworkflow\s+run\s+(?=\S)(?!["']?(?:CI|CodeQL|[^\s-]\S*\.ya?ml)["']?(?=\s|$))/i,
+    /(?:^|\s)(?:\d+|\$\S+)(?=\s|$)/,
+  ],
   [/\/workflows\/(?![^\s/]*\.ya?ml\b)[^\s/]+\/dispatches\b/i],
-  [/\bgh\b/i, /\brerun\b/i],
-  [/\/(?:runs|jobs)\/[^\s/]+\/rerun/i],
+  // A run started again: the release's, or one the card doesn't name as another workflow's.
+  [/\bgh\b/i, /\brerun\b/i, RELEASE_WORKFLOW],
+  [/\bgh\b/i, /\brerun\b/i, NO_OTHER_WORKFLOW],
+  [/\/(?:runs|jobs)\/[^\s/]+\/rerun/i, RELEASE_WORKFLOW],
+  [/\/(?:runs|jobs)\/[^\s/]+\/rerun/i, NO_OTHER_WORKFLOW],
 ];
 const DEPLOY: readonly AllOf[] = [
   [/\bdeploy(?:ment)?s?\b/i],

@@ -32,7 +32,7 @@ How it earns the word "hardened"
 - A guard test fails when a merge brings upstream's own names back or drops one of the fork's changes, so a sync cannot quietly undo the hardening.
 - Security findings stay private. They go to the owner, never into a pull request, an issue, a comment or a commit message. Weaknesses found in upstream's code are reported to upstream privately before a fix is made public here.
 - Fixes to upstream's code go to upstream. Only fork-only functionality lives here alone.
-- Releases are deliberate. A release is cut by script, and only when the owner's own words ask for that release: a general yes to finish the work is not enough, because a published version can't be replaced. One workflow then publishes npm, the installers and the GitHub release, after automatic checks on exactly the released code and with no further approval. npm trusts only that workflow, run from the working branch, and no npm token is stored anywhere. The macOS app is signed with the owner's certificate, in a job that builds nothing and runs only the signing script.
+- Releases are deliberate. A release is cut by script, and the owner is asked to name each release they want, because a published version can't be replaced. One workflow then publishes npm, the installers and the GitHub release, after automatic checks on exactly the released code and with no further approval. npm trusts only that workflow, run from the working branch, and no npm token is stored anywhere. The macOS app is signed with the owner's certificate, in a job that builds nothing and runs only the signing script.
 - People are told the truth about what was and was not verified, and nothing with a user name, a home path, an IP address or a token is ever posted.
 
 ## Out of scope

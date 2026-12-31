@@ -4,7 +4,7 @@ Tell the orchestrator or a project manager (PM) to do something, and your yes co
 
 Approvals that the release itself asks a person for stay yours, such as npm's approval of a publish or the approval of a protected GitHub environment. The manager carries on up to that point and tells you what waits.
 
-**CodeHarden's own repository is stricter about releases.** Once its release workflow is [set up](codeharden-release.md#set-it-up-once), npm no longer asks you to approve each publish there, so that approval is no longer a stop. In that repository a release therefore starts only when your words ask for that release. "Finish it" or "go ahead" isn't enough, and neither is a grant whose words don't ask for the release, although the server would count both as releasing (below). This is an instruction to the agents ([Who may start a release](codeharden-release.md#every-time)); the server doesn't check it. A published version can't be replaced.
+**CodeHarden's own repository is stricter about releases.** Once its release workflow is [set up](codeharden-release.md#set-it-up-once), npm no longer asks you to approve each publish there, so that approval is no longer a stop. A published version can't be replaced, so the procedure there asks you to name the release when you want one ("release it"), and the agents to ask you once when you didn't ([Who may start a release](codeharden-release.md#every-time)). That is an instruction to the agents. The app doesn't refuse otherwise: "finish it" or "go ahead" covers a release there as in every project (below).
 
 This is CodeHarden's own feature. The code is in `apps/server/src/harden/owner-grants/`.
 
@@ -52,7 +52,7 @@ The server reads your message and works out which covers it gives. A manager can
 | Cover | What it allows |
 |---|---|
 | Merging pull requests | `merge_pull_request`, and settings that let more be merged |
-| Releasing and publishing | Approval cards of agents that release or publish, or that run a GitHub workflow again or start one by its number (the card doesn't show what that workflow does); not npm's own approval or a protected environment's |
+| Releasing and publishing | Approval cards of agents that release or publish, or that start a release workflow or run it again; also when the card doesn't say which workflow it is (only a number). A card that names CI, CodeQL or another workflow needs approvals only; not npm's own approval or a protected environment's |
 | Deploying | Approval cards of agents that deploy, and **Allow deploys** |
 | Changing settings | The settings of the projects it names; the app's own only when it is for every project |
 | Answering approvals and permission levels | Approval cards and questions of a project's agent sessions, and their permission level below Full |
@@ -147,7 +147,7 @@ These are refusals. They don't turn into a question to you:
 
 - The server reads words, not meaning. When it can't tell, it gives nothing. It can still take a sentence for more than you meant, which is why the message about a grant shows your words and the covers side by side.
 - Put your own instruction before anything you paste. After a label it doesn't know, such as a name and a colon, the server takes the rest for someone else's. A sentence of more than 2,000 characters gives nothing.
-- An approval card is judged by its own text. A script's name can hide what it does, so the message always quotes the command.
+- An approval card is judged by its own text. A script's name can hide what it does, so the message always quotes the command. A command that runs a workflow again gives only a number, so which workflow it is comes from what the agent wrote on the card.
 - A message you send into a running turn doesn't count for that turn. After a restart in the middle of a turn, only recorded grants count until the next turn starts.
 - An answer to a question card gives a grant only when it starts a turn of its own.
 - That a review was independent is judged by who made the change, not by how well it was read.

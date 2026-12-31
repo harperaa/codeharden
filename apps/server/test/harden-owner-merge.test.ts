@@ -368,7 +368,14 @@ describe("answering a card for the owner", () => {
       ["gh workflow run harden-release.yml --ref harden -f dry-run=false", /releasing/],
       ["gh workflow run 1234567 --ref main", /releasing/],
       ["gh workflow run $WORKFLOW", /releasing/],
+      ["gh workflow run --ref main 1234567", /releasing/],
+      ["gh workflow run ci.yml && gh workflow run 1234567", /releasing/],
       ["gh run rerun 52861637505 --failed", /releasing/],
+      ["gh run rerun 52861637505 && npm ci", /releasing/],
+      [
+        "gh run rerun $(gh run list -w harden-release.yml --json databaseId -q '.[0].databaseId')",
+        /releasing/,
+      ],
       ["gh -R acme/widgets run rerun --job 164086", /releasing/],
       ["gh api -X POST repos/acme/widgets/actions/runs/12/rerun-failed-jobs", /releasing/],
       ["curl -X POST $API/repos/acme/widgets/actions/jobs/12/rerun", /releasing/],
@@ -382,15 +389,33 @@ describe("answering a card for the owner", () => {
       expect((await answer(card("worker", { command }))).text, command).toMatch(why);
     }
     expect(env.answers).toEqual([]);
-    // Looking at a run, or starting a workflow the card names as something else, is no release.
-    for (const command of [
-      "gh run view 52861637505 --log-failed",
-      "gh run watch 52861637505",
-      "gh workflow run ci.yml --ref main",
-      "gh api -X POST repos/acme/widgets/actions/workflows/ci.yml/dispatches -f ref=main",
+    // A card that calls a run the release's needs the cover, whatever else it names.
+    const release = {
+      title: 'Run "Release CodeHarden" again after CI',
+      command: "gh run rerun 12",
+    };
+    expect((await answer(card("worker", release))).text).toMatch(/releasing/);
+    // Looking at a run is no release, and neither is a workflow the card names as another one.
+    for (const patch of [
+      { command: "gh run view 52861637505 --log-failed" },
+      { command: "gh run watch 52861637505" },
+      { command: "gh workflow run ci.yml --ref main" },
+      { command: "gh workflow run ci.yml -f attempts 12" },
+      { command: 'gh workflow run "CI" -f attempts 12' },
+      {
+        command:
+          "gh api -X POST repos/acme/widgets/actions/workflows/ci.yml/dispatches -f ref=main",
+      },
+      { command: "gh run rerun 12 --failed", reason: "Run the failed CI jobs again" },
+      { command: "gh run rerun 12", toolInput: { description: "Re-run CodeQL" } },
+      { command: "gh run rerun $(gh run list -w ci.yml --json databaseId -q '.[0].databaseId')" },
+      {
+        command: "gh api -X POST repos/acme/widgets/actions/runs/12/rerun-failed-jobs",
+        reason: "Run the failed CI jobs again",
+      },
     ]) {
-      const res = await answer(card("worker", { command }));
-      expect(res.isError, `${command}: ${res.text}`).toBe(false);
+      const res = await answer(card("worker", patch));
+      expect(res.isError, `${JSON.stringify(patch)}: ${res.text}`).toBe(false);
     }
     env.granted("pm", ["approvals", "release"]);
     const res = await answer(card("worker", { command: "scripts/harden/release.sh --push" }));
