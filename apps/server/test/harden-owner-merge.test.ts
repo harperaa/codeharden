@@ -365,10 +365,33 @@ describe("answering a card for the owner", () => {
       ["git push origin HEAD:main", /merging/],
       ["pnpm exec changeset release", /releasing/],
       ["fly launch --now", /deploying/],
+      ["gh workflow run harden-release.yml --ref harden -f dry-run=false", /releasing/],
+      ["gh workflow run 1234567 --ref main", /releasing/],
+      ["gh workflow run $WORKFLOW", /releasing/],
+      ["gh run rerun 52861637505 --failed", /releasing/],
+      ["gh -R acme/widgets run rerun --job 164086", /releasing/],
+      ["gh api -X POST repos/acme/widgets/actions/runs/12/rerun-failed-jobs", /releasing/],
+      ["curl -X POST $API/repos/acme/widgets/actions/jobs/12/rerun", /releasing/],
+      [
+        "gh api -X POST repos/acme/widgets/actions/workflows/harden-release.yml/dispatches -f ref=harden",
+        /releasing/,
+      ],
+      ["gh api repos/acme/widgets/actions/workflows/1234567/dispatches -f ref=main", /releasing/],
+      ['gh api "repos/acme/widgets/actions/workflows/$ID/dispatches" -f ref=main', /releasing/],
     ] as const) {
       expect((await answer(card("worker", { command }))).text, command).toMatch(why);
     }
     expect(env.answers).toEqual([]);
+    // Looking at a run, or starting a workflow the card names as something else, is no release.
+    for (const command of [
+      "gh run view 52861637505 --log-failed",
+      "gh run watch 52861637505",
+      "gh workflow run ci.yml --ref main",
+      "gh api -X POST repos/acme/widgets/actions/workflows/ci.yml/dispatches -f ref=main",
+    ]) {
+      const res = await answer(card("worker", { command }));
+      expect(res.isError, `${command}: ${res.text}`).toBe(false);
+    }
     env.granted("pm", ["approvals", "release"]);
     const res = await answer(card("worker", { command: "scripts/harden/release.sh --push" }));
     expect(res.isError, res.text).toBe(false);

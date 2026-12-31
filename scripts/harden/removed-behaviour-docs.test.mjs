@@ -98,6 +98,9 @@ const REMOVED = [
       /\bno Trusted Publishing\b/i,
       /\bnpm\b[^.\n]{0,40}\bis (?:published|done) by hand\b/i,
       /\binstallers\b[^.\n]{0,60}\bwaits? for the owner's (?:own )?approval\b/i,
+      /\bnpm is published by the owner's own approval\b/i,
+      /\binstallers are built by a manual workflow\b/i,
+      /\brelease workflow runs no unit tests\b/i,
     ],
   },
   {
@@ -378,6 +381,8 @@ const FULL_TEXT = [
   /^docs\/.+\.md$/,
   /^README\.md$/,
   /^AGENTS\.md$/,
+  // The project's own principles, which the managers and the factory work by.
+  /^\.codeden\/VISION\.md$/,
   /^apps\/server\/templates\/harden-sync\//,
 ];
 /** The fork's scripts (shell, JS/TS, and extensionless ones such as the hook) and contracts. */
@@ -454,6 +459,7 @@ describe("docs and comments don't describe removed behaviour", () => {
   it("no scanned line describes removed behaviour outside the allowed list", () => {
     const files = trackedFiles().filter((file) => scanMode(file));
     expect(files).toContain("AGENTS.md");
+    expect(files).toContain(".codeden/VISION.md");
     expect(files).toContain("docs/codeharden-sync-cooldown.md");
     expect(files).toContain("scripts/harden/sync-merge.sh");
     const used = new Set();
@@ -512,6 +518,12 @@ describe("docs and comments don't describe removed behaviour", () => {
         "After the workflow merges a sync it makes a release on `harden`.",
         "| It is released | right after the merge, in the same run |",
         "The sync workflow's release job runs the same script.",
+      ],
+      "release-by-hand-and-approval": [
+        "A release is cut by script, npm is published by the owner's own approval for each release.",
+        "So nothing publishes from CI, and no token is stored anywhere.",
+        "Desktop installers are built by a manual workflow.",
+        "- **Releases:** the release workflow runs no unit tests of its own.",
       ],
       "release-yml-path": [
         "Pushing the tag triggers the Release workflow, which publishes to npm.",
@@ -580,6 +592,7 @@ describe("docs and comments don't describe removed behaviour", () => {
     expect(scanMode("docs/codeharden-sync-cooldown.md")).toBe("text");
     expect(scanMode("README.md")).toBe("text");
     expect(scanMode("AGENTS.md")).toBe("text");
+    expect(scanMode(".codeden/VISION.md")).toBe("text");
     expect(scanMode("apps/server/templates/harden-sync/upstream-sync-review.md")).toBe("text");
     expect(scanMode("scripts/harden/sync-merge.sh")).toBe("comments");
     expect(scanMode("scripts/harden/hooks/pre-push")).toBe("comments");

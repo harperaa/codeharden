@@ -90,8 +90,8 @@ A release is a run of its own kind: its version, tag and commit, who started it 
 | CI result, CodeQL, package build and packed install | The checks on the release's commit |
 | Nightly end-to-end | The newest nightly run on the release's commit or on the code it releases (the commit before it) |
 | npm publish, `latest` | The npm registry, which says what is published whoever did it |
-| Tarball checks, starts with npx | Not recorded: `publish.sh` makes them in the terminal |
-| Installers per system: build, signing, launch check | The jobs of "Desktop installers" and their steps |
+| Tarball checks, starts with npx | The jobs "Pack the npm package" and "Verify what was published" ([the job table](#which-job-is-which-step)). The old way, a publish from a terminal: not recorded, because `publish.sh` makes them there |
+| Installers per system: build, signing, launch check | The build, signing and packing jobs of "Release CodeHarden" and their steps ([the job table](#which-job-is-which-step)). The old way: the jobs of "Desktop installers" |
 | GitHub release with its files | The published release and the files it must hold, and the job that publishes it |
 
 It is **running**, **passed**, **failed at** a named step, **partly published** (npm has it and the installers are missing, or the reverse) or **incomplete**: nothing failed, but a check never reported or was skipped, or a tag was never published. Incomplete isn't a pass and asks nothing of you. Every job of its runs that failed is listed and fails the release, a second one for the same step too. When npm has the version although the job that publishes it failed, both are shown. A running release with a job that waits for an approval says **waits for approval on GitHub**; it is only a label. One side being out counts as partly published when the other's job failed, or when nothing more happened for two hours.

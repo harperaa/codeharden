@@ -35,6 +35,14 @@ const RELEASE: readonly AllOf[] = [
   [/\bgem\s+push\b/i],
   [/\bdocker\s+push\b/i],
   [/\bworkflow\s+run\b/i, /release|publish|installers|desktop/i],
+  // The same start through the API.
+  [/\/dispatches\b/i, /release|publish|installers|desktop/i],
+  // A workflow named by its number or a variable, and a run started again: what it does can't be
+  // read from the card, so it counts as a release.
+  [/\bworkflow\s+run\b/i, /(?:^|\s)(?:\d+|\$\S+)(?=\s|$)/],
+  [/\/workflows\/(?![^\s/]*\.ya?ml\b)[^\s/]+\/dispatches\b/i],
+  [/\bgh\b/i, /\brerun\b/i],
+  [/\/(?:runs|jobs)\/[^\s/]+\/rerun/i],
 ];
 const DEPLOY: readonly AllOf[] = [
   [/\bdeploy(?:ment)?s?\b/i],

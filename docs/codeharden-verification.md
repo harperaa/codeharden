@@ -80,6 +80,7 @@ Work is finished only when there is evidence that it works, and the evidence is 
 - `scripts/harden/release.sh` refuses a release when the tree has changes, when the tag exists, or when what was merged since the last release did not meet the sync rule. **Code.**
 - `scripts/harden/npm-release.mjs` builds from a clean checkout of the release tag, packs, and checks the tarball's name, version, command, repository and files, that the bundle was built for this package and `VERSION`, and that its CLI starts and reports both versions. **Code.**
 - The release workflow (`.github/workflows/harden-release.yml`) checks that the update files carry the release's version and that the macOS apps are signed, and refuses to publish unless every expected file was built. It publishes the npm package only when it is, byte for byte, the one its packing job made. **Code.**
+- Before anything is signed or published, the release workflow runs `pnpm test` on the released commit, split over three machines (its job `unit`), and requires that CI, CodeQL and the end-to-end run passed on that code. **Code.**
 
 **Updates**
 
@@ -89,12 +90,11 @@ Work is finished only when there is evidence that it works, and the evidence is 
 
 - **Pull requests:** `pnpm test` does not run on a draft, on a pull request into another branch, or on a push to `harden` (what reaches `harden` was tested on its pull request; AGENTS.md, "Checks before a push and in CI"). A documentation-only pull request skips CI's build and tests.
 - **Pull requests:** the evidence checks (`test_results`, `ui_evidence`) are factory merge checks: a pull request opened outside the factory has no evidence requirement in code.
-- **Releases:** the release workflow runs no unit tests of its own. It requires that CI, CodeQL and the end-to-end run passed on the released code, and builds, checks and starts what it publishes; `pnpm test` ran on each pull request. A publish by hand (`publish.sh`) doesn't ask for those runs.
+- **Releases:** a publish by hand (`publish.sh`) runs no unit tests and doesn't ask whether CI, CodeQL and the end-to-end run passed on the released code. The release workflow does both.
 
 ### Planned
 
 - An evidence check for every code pull request (a test-results section or attached output), not only for factory work. *Proposed, not yet approved.*
-- Run the fast test suites once on the release commit before a publish. *Proposed, not yet approved.*
 
 ## 2. Use it the way a person would
 
@@ -174,7 +174,7 @@ A step that can't be taken back either waits for a person or is refused by code.
 | A factory merge into the default branch | Auto-merge is off by default; when on, only trusted work whose every check passed, pinned to its head, within the daily merge limit (`apps/server/src/services/factory/`) | Code |
 | A Dashboard merge | The blockers and the acknowledgements, the head and the fingerprint of what was shown, never a sync (`apps/server/src/harden/dashboard/merge-rule.ts`, `actions.ts`) | Person, then Code |
 | Tagging a release | `scripts/harden/release.sh`: a clean tree, a new tag, the last release read from `origin`'s tags, upstream's tip as GitHub reports it, the sync rule for everything merged since; one atomic push, never forced | Code, run by a person |
-| Publishing a release: npm, the signed installers, the GitHub release | The release workflow, started on the owner's ask. Before any job can sign or publish: the run is on `harden`, the environment `release` admits `harden` alone, the tag's commit is on `harden`, `VERSION` is the tag's, the version is new, CI, CodeQL and the end-to-end run passed on that code (`scripts/harden/release-gate.mjs`), and the unit tests pass on the tag's commit. Optional: a person's approval with the release code, in a repository that keeps reviewers on the environment | Code, GitHub setting |
+| Publishing a release: npm, the signed installers, the GitHub release | The release workflow, started when the owner's words ask for that release (an instruction; nothing checks who asked). Before any job can sign or publish: the run is on `harden`, the environment `release` admits `harden` alone, the tag's commit is on `harden`, `VERSION` is the tag's, the version is new, CI, CodeQL and the end-to-end run passed on that code (`scripts/harden/release-gate.mjs`), and the unit tests pass on the tag's commit. Optional: a person's approval with the release code, in a repository that keeps reviewers on the environment | Code, GitHub setting |
 | Publishing to npm by hand | `scripts/harden/publish.sh`: a clean checkout of the tag `v<VERSION>`, the tarball checks, the version typed by hand, the person's own npm sign-in and second factor | Person, checked by Code |
 | Waiving the quarantine | The "Waive sync quarantine" workflow, which waits for an approval in the environment `sync-waiver` by someone who may waive, and checks the environment is a real gate | GitHub setting, Person, Code |
 | Deleting a sandbox or a worktree | Archiving keeps a container or a cloud sandbox whose clone has uncommitted changes, unpushed commits or stashes unless forced (`apps/server/src/execution/clone-check.ts`); a local worktree with uncommitted changes is kept unless forced, and its branch stays (`apps/server/src/services/sessions/worktree-cleanup.ts`) | Code |
@@ -210,7 +210,7 @@ A step that can't be taken back either waits for a person or is refused by code.
 - The "Sync quarantine" status blocks a merge only when it is a required status check of `harden`, and not for someone who may bypass it; today only "CI result" is required ([Requiring the status](codeharden-sync-cooldown.md#requiring-the-status-on-the-working-branch)).
 - The release script runs on the owner's machine: a release commit and tag made by hand go around it, and the release workflow and `publish.sh` can't tell such a tag from one `release.sh` made ([Where it is enforced](codeharden-sync-cooldown.md#where-it-is-enforced)).
 - Someone with write access can create a GitHub release by hand and attach files to it; what they can't do from another branch is sign with the Developer ID or publish to npm ([The environment](codeharden-release.md#the-environment)).
-- What is on `harden` can be released without another person's look: the release workflow's checks are automatic, and whoever administers the repository can change them ([What it does not check](codeharden-release.md#what-it-does-not-check)).
+- What is on `harden` can be released and published on npm without any person having looked at it: `harden` requires "CI result" and no review, its rules don't bind administrators, the release workflow's checks are automatic, npm asks for no second factor when that workflow publishes, and whoever acts with the owner's GitHub sign-in can change the rest ([What it does not check](codeharden-release.md#what-it-does-not-check)).
 
 ### Planned
 

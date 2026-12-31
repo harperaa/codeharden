@@ -1,6 +1,6 @@
 # Releasing CodeHarden
 
-One command makes a release and publishes it to the end: the release commit and tag, the npm package, the desktop installers and the GitHub release. The owner decides that there is a release; after that nothing waits for a person. In place of an approval per release, the workflow checks by itself that the release is what it should be, before any job can sign or publish.
+One command makes a release and publishes it to the end: the release commit and tag, the npm package, the desktop installers and the GitHub release. The owner decides that there is a release; after that nothing waits for a person. In place of an approval per release, the workflow checks by itself that the release is what it should be, before any job can sign or publish. Those checks are not a person looking at the code: read [what it does not check](#what-it-does-not-check) before you set it up.
 
 - `scripts/harden/release.sh --publish` makes the release and starts the workflow.
 - The "Release CodeHarden" workflow (`.github/workflows/harden-release.yml`) does the rest.
@@ -27,7 +27,7 @@ It needs a [one-time setup](#set-it-up-once) on npmjs.com and GitHub.
 
 3. **Look at the result.** The run is called `Release v<VERSION> (sign and publish)`. It is done when its last job, "Verify what was published", is green: npm's `latest` is the new version, it installs and starts with `npx`, and GitHub's latest release is this one.
 
-An agent runs step 2 only when the owner asks for that release in the conversation. Asking for the release is the go-ahead for all of it.
+**Who may start a release.** An agent runs step 2 only when the owner's own words ask for that release, such as "release it" or "release what is on harden now". A general yes to finish the work ("go ahead", "finish it") isn't enough, and neither is a grant for carrying work through whose words don't ask for the release. Then the agent asks once, for that release. The owner's words for it cover all of its steps: npm, the installers and the GitHub release. The rule is this strict because a published version can't be replaced. It is an instruction: neither the script nor the workflow can tell who asked ([What it does not check](#what-it-does-not-check)).
 
 `release.sh --push` makes and pushes the release and publishes nothing. `release.sh --publish` afterwards publishes that release; it does not make a second one.
 
@@ -113,8 +113,8 @@ On npmjs.com: the package **codeharden › Settings › Trusted Publisher › Gi
 | Environment name | `release` |
 | Allowed actions | tick `npm publish` |
 
-- **Do it right before the first release.** npm removes a new trusted publisher that has not published successfully within two days.
-- `npm publish` must be ticked. The default allows only `npm stage publish`, which leaves each version waiting for your approval on npmjs.com.
+- **Do it right before the first release.** A new entry must publish successfully within two days. Otherwise it expires: it stays in the list, but can no longer be used or edited. Then delete the expired entry and add it again.
+- `npm publish` must be ticked, because the workflow publishes directly and its later jobs expect the version to be live. An entry without it allows only `npm stage publish`, which leaves each version waiting for your approval with your second factor. That is [a stricter way](#an-approval-on-npm-for-each-version) this workflow isn't built for yet.
 - An entry can't be edited: delete it and add it again. Renaming the workflow file or the environment stops publishing until you do.
 - After the first release from the workflow has worked, you can set **Settings › Publishing access** to "Require two-factor authentication and disallow tokens". It doesn't affect the workflow, and publishing by hand still works with your second factor.
 
@@ -162,6 +162,12 @@ To remove a tag that was pushed by mistake, the owner switches the ruleset off f
 
 A repository that wants a person to approve each release leaves `RELEASE_APPROVAL` unset and gives the environment required reviewers. A real run then waits twice, before it signs and before it publishes on npm, and each approval must be the repository owner's, with the current code of an authenticator app as its comment. [The release code](codeharden-desktop-release.md#the-release-code) has the setup. To go back to it, unset the variable and add the reviewer again; the secret `RELEASE_TOTP_SECRET` can stay in the environment meanwhile.
 
+This brings back GitHub's approval only, not npm's second factor: npm goes on accepting what the workflow publishes. To have npm ask you for each version as before, delete the trusted publisher on npmjs.com, or replace it with one that doesn't allow `npm publish`. The workflow can't publish on npm then, and [publishing by hand](codeharden-npm-release.md) is the way.
+
+### An approval on npm for each version
+
+npm has a way in between: a trusted publisher that allows only `npm stage publish`. The workflow would then hand each version to npm, and nobody could install it until you approve it on npmjs.com with your second factor. No sign-in on GitHub can stand in for that. The workflow isn't built for it: its npm job runs `npm publish`, and the jobs after it expect the version to be live. Choosing it needs a change to the workflow first.
+
 ### Repository variables
 
 | Variable | Unset | Other values |
@@ -175,5 +181,8 @@ A fork registers its own package, repository and owner with npm, needs `PACKAGE_
 
 - **The sync rule is asked by `release.sh`, not by the workflow.** A tag made and pushed by hand goes around it ([Where it is enforced](codeharden-sync-cooldown.md#where-it-is-enforced)).
 - **CodeQL counts as passed when its run succeeded.** Open alerts don't stop a release.
-- **Whoever administers the repository can change all of this:** the workflow on `harden`, the environment and the variables. The same is true of anything that acts with the owner's GitHub sign-in. What reaches `harden` is what gets released, so the review of a pull request is the place where a person looks.
+- **No person has to have looked at the code.** `harden` requires the check "CI result" and no review, and its rules don't bind administrators. The automatic checks say that the code was tested, not that anyone read it.
+- **The owner's GitHub sign-in is enough to publish.** Whoever or whatever acts with it, an agent session or someone who got hold of it, can put code on `harden` and publish it on npm as the newest `codeharden`, which installed copies then update to. Without the trusted publisher that sign-in isn't enough: npm asks the owner for a second factor for each publish, outside GitHub. With the trusted publisher that question is gone. [An approval on npm for each version](#an-approval-on-npm-for-each-version) would bring it back.
+- **Whoever administers the repository can change all of this:** the workflow on `harden`, the environment and the variables. The same is true of anything that acts with the owner's GitHub sign-in.
+- **A published version can't be replaced.** A bad one can only be marked and followed by a newer one.
 - **The Windows installer is not signed**; Windows warns once.
