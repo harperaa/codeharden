@@ -37,6 +37,7 @@ export function Transcript({
   threadId,
   sessionId,
   focusItemId,
+  focusTimes = 0,
   footer,
   earlier,
   className,
@@ -47,6 +48,8 @@ export function Transcript({
   threadId: string;
   sessionId: string;
   focusItemId?: string;
+  /** Another number goes to `focusItemId` again (find in session, back at the same match). */
+  focusTimes?: number;
   footer?: ReactNode;
   /** The root turns before the loaded ones, loaded on demand. */
   earlier?: EarlierTurns;
@@ -107,15 +110,16 @@ export function Transcript({
 
   // Open at the search hit once its row exists: stop following the end, then centre it.
   useLayoutEffect(() => {
-    if (!focusItemId || focusedItem.current === focusItemId) return;
+    const asked = `${focusItemId}:${focusTimes}`;
+    if (!focusItemId || focusedItem.current === asked) return;
     const index = rowIndexOfItem(rows, focusItemId);
     const row = rows[index];
     if (!row) return;
-    focusedItem.current = focusItemId;
+    focusedItem.current = asked;
     stick.current = false;
     setAtBottom(false);
     setFocus({ key: row.key });
-  }, [focusItemId, rows]);
+  }, [focusItemId, focusTimes, rows]);
 
   useEffect(() => {
     if (!focus) return;

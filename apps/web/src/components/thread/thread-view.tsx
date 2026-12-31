@@ -22,6 +22,8 @@ import { openFollowups } from "@/lib/transcript/timeline";
 import { cn } from "@/lib/utils";
 import { useFollowupsStore } from "@/stores/followups";
 import { useNewSessionStore } from "@/stores/new-session";
+import { FindInSession } from "./find/find-in-session";
+import { useFoundItem } from "./find/use-go-to-hit";
 import { FirstMessage } from "./first-message";
 import { FollowupChips } from "./followup-chips";
 import { McpNotice } from "./mcp-notice";
@@ -62,6 +64,8 @@ export function ThreadView({
   // The latest turns, reaching back to the item it opens at; earlier ones load on scroll.
   const { transcript, isLoading, error } = useTranscript(sessionId, { item: focusItemId });
   const earlier = useEarlierTurns(sessionId);
+  // Find in session goes to its matches in the transcript as loaded, not through the query above.
+  const found = useFoundItem(focusItemId);
   const threadId = transcript?.rootThreadId ?? session?.rootThreadId ?? null;
   const running = Boolean(transcript && threadId && activeTurn(transcript, threadId));
   const checking = Boolean(transcript && threadId && checksRunning(transcript, threadId));
@@ -139,6 +143,7 @@ export function ThreadView({
         </div>
       )}
       <McpNotice session={session} />
+      <FindInSession session={session} onFound={found.onFound} />
       {error ? (
         <EmptyState icon={<Sparkles />} title="Couldn't load this session" className="flex-1">
           {error.message}
@@ -149,7 +154,8 @@ export function ThreadView({
           transcript={transcript}
           threadId={threadId}
           sessionId={sessionId}
-          focusItemId={focusItemId}
+          focusItemId={found.focusItemId}
+          focusTimes={found.focusTimes}
           earlier={earlier}
         />
       ) : firstMessage ? (

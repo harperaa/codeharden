@@ -118,6 +118,8 @@ export type TranscriptWatchMessage =
 /** A transcript search (`GET /api/search/transcripts`): one page, newest matches first. */
 export interface TranscriptSearchRequest {
   q: string;
+  /** Only this session, where terms of any length work. */
+  sessionId?: string;
   projectId?: string;
   /** Only sessions with this role. */
   role?: Role;

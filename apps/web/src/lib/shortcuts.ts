@@ -2,6 +2,7 @@
 
 export type ShortcutId =
   | "palette"
+  | "find"
   | "focusMode"
   | "sidebar"
   | "rightPanel"
@@ -38,6 +39,8 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "help", combo: "shift+?", label: "Keyboard shortcuts", group: "General" },
   { id: "theme", combo: "mod+shift+l", label: "Toggle light / dark", group: "General" },
   { id: "settings", combo: "mod+,", label: "Settings", group: "General" },
+  // Bound by the thread on screen (`FindInSession`): elsewhere the key stays the browser's.
+  { id: "find", combo: "mod+f", label: "Find in session", group: "Navigation" },
   { id: "home", combo: "alt+h", label: "Go home", group: "Navigation" },
   { id: "orchestrator", combo: "alt+o", label: "Go to orchestrator", group: "Navigation" },
   { id: "den", combo: "alt+shift+d", label: "Go to the Den, and back", group: "Navigation" },

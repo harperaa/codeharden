@@ -899,6 +899,14 @@ const CALL_SITES = [
   ["apps/server/src/harden/sandboxes/handoff/start-new.ts", "the new session records the work's starter before it runs (`inheritedStarter`)", holds("const starter = inheritedStarter(source);"), holds('kind: "handoff", ...starter')],
   ["apps/web/src/components/thread/cards/question-card.tsx", "a question's card shows the changed lines it is about (components/harden/question-diff.tsx)", holds("<QuestionDiff diff={q.hardenDiff} />")],
   ["apps/web/src/components/den/live/needs.ts", "a question about changed lines is answered on its card, not in the Den", holds("!first.hardenDiff &&")],
+  // --- find in session (#284); apps/web/test/find-in-session.test.tsx and apps/server/test/find-in-session.test.ts run it
+  ["packages/contracts/src/search.ts", "a transcript search can be of one session", holds("sessionId: Id.optional(),")],
+  ["apps/server/src/services/search/search.ts", "one session's search reads that session's rows (`sessionCandidates`, services/search/session-candidates.ts)", holds("return sessionCandidates<CandidateRow>(db, from, column, params);")],
+  ["apps/web/src/lib/api/http-client.ts", "the session a search is of reaches the server", holds('if (sessionId) params.set("sessionId", sessionId);')],
+  ["apps/web/src/lib/shortcuts.ts", "Ctrl/Cmd+F is in the shortcut registry", holds('{ id: "find", combo: "mod+f", label: "Find in session", group: "Navigation" },')],
+  ["apps/web/src/components/thread/thread-view.tsx", "the find bar over a thread's transcript, and the transcript at the match it found", holds("<FindInSession session={session} onFound={found.onFound} />"), holds("focusItemId={found.focusItemId}"), holds("focusTimes={found.focusTimes}")],
+  ["apps/web/src/components/thread/transcript.tsx", "the transcript goes to the same match again when asked", holds("const asked = `${focusItemId}:${focusTimes}`;")],
+  ["apps/web/src/components/thread/thread-menu.tsx", "Find in session in the thread's menu", holds("{find.item}"), holds("onCloseAutoFocus={find.onCloseAutoFocus}")],
 ];
 
 /**
