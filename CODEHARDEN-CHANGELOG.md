@@ -1,5 +1,12 @@
 # CodeHarden releases
 
+## 2027.0102.1313 — 2027-01-02 13:13
+
+### codeharden
+- Session transcript jumps while a running turn shows Thinking and tool rows (#302)
+- PM cannot pass a chat attachment to an agent session (#301)
+- Factory page: make the Secure Foundation setup card collapsible and dismissable (#294)
+
 ## 2027.0102.0628 — 2027-01-02 06:28
 
 ### codeharden
