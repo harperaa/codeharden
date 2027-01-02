@@ -6,9 +6,11 @@ CodeDen runs three kinds of agent: one **orchestrator**, one **project manager (
 |---|---|---|---|---|
 | Orchestrator | 1 | `~/.codeden/orchestrator/` | No | Your front door: creates and configures projects, routes requests to PMs, summarises status across projects |
 | Project manager | 1 per project | The project root, read-only | No | Triages issues, plans work, starts and steers agent sessions, reviews results, escalates to you |
-| Agent | Many | Its own worktree and branch | Yes | Does the work: code, tests, PRs, evidence |
+| Agent | Many | Its own worktree and branch, or the project checkout when the PM asks for that explicitly | Yes | Does the work: code, tests, PRs, evidence; checkout work such as updating local `main` |
 
 The orchestrator and PMs run **read-only**: Claude gets no edit tools and a policy that denies writing commands, Codex gets a read-only sandbox, and CodeDen's policy refuses OpenCode's, Cursor's and Antigravity CLI's edits and writing commands (Cursor stays in its `agent` mode, since its read-only `ask` mode tells the model not to call CodeDen's tools). They act only through CodeDen's tools. Choose the provider, model and effort for each role in **Settings → Providers** (Claude Code is the default for the orchestrator and PMs when it's available).
+
+The PM never runs a write, a `git pull`, a `git fetch`, a merge, a restart, or any other action that changes the project checkout or the local preview. Each owner request that needs that work becomes an agent brief (`start_session`, or `message_session` when a session is already on it). `start_session` starts a new worktree unless `workspace` is `repo_root`, which is only for a request that names the local checkout or the local preview (for example bring local `main` up to date after a merge, then confirm the preview). A worktree that cannot be made is never replaced by the project folder. When a command is refused, the PM starts or messages an agent and does not retry the refused command.
 
 **Which provider they run on.** The orchestrator and PMs use the provider, model and effort set in **Settings → Providers → Defaults per role** (first-run setup asks for the same under **Who does what**); for a PM, its project's own **Default agent** (project settings, or `defaultProvider` in `.codeden/project.json`) wins over that setting when the project has one. On **Auto** they take the first provider that is installed and signed in, in the order Claude Code, Codex, OpenCode, Cursor, Antigravity CLI. A session can't change provider, so the model picker in their chat offers the models of their current provider only, with **Change provider** leading to that setting.
 
@@ -144,6 +146,7 @@ In a factory project, a change you ask for in chat becomes a GitHub issue that t
 - **`resolve_inbox_item`** (PM → inbox): the PM clears a stale item of its project with a one-line reason, for example a triage decision whose issue was fixed another way. Only triage decisions and messages that only inform; approvals, questions and messages that ask you to act wait for you. The item shows under **Recently resolved** as "PM: <reason>", with **Restore** to put it back. `list_inbox_items` gives the PM every open item of its project, not just the few its status digest names.
 - **`schedule_wakeup`** (orchestrator or PM → itself): wake me in N minutes, or at a time up to 7 days ahead, with a note. When it's due, CodeDen wakes them with the note and the usual status digest, so they can check on work or try again later without you prompting them. Wake-ups survive restarts; `list_wakeups` and `cancel_wakeup` manage them (at most 20 pending each).
 - **`start_session` with `reportTo: "orchestrator"`** (PM): for work the orchestrator passed on. When the session finishes (calls `finish`) or fails, the orchestrator is woken with the result too, so it can tell you.
+- **`start_session` with `workspace: "repo_root"`** (PM): for an owner request that names this project's checkout or the local preview. Leave `workspace` out for the usual new worktree.
 
 ## The inbox
 

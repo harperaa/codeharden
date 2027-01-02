@@ -207,9 +207,10 @@ export interface AcpPermissionRequest {
   options: AcpPermissionOption[];
 }
 
-/** `session/request_permission` result. */
+/** `session/request_permission` result. `_meta` is ACP's extension point for extra fields. */
 export interface AcpPermissionResult {
   outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" };
+  _meta?: Record<string, unknown>;
 }
 
 /** An agent -> client request or notification as it arrived. */

@@ -11,9 +11,10 @@
  * - `posix`: bash or zsh. Claude's Bash tool, a POSIX shell on every platform (Git Bash on
  *   Windows); the risk classifier reads it so too (`assessClaudeTool`, `../claude/tools.ts`).
  * - `powershell`: Claude's PowerShell tool (same place).
- * - `any`: not known. ACP agents and OpenCode run commands in a shell of their own choosing, which
- *   on Windows may be PowerShell or cmd; the classifier reads such a command as POSIX, PowerShell
- *   and cmd alike (`./shell-readings.ts`, "a shell that isn't known").
+ * - `any`: not known. OpenCode, and ACP agents on Windows, run commands in a shell of their own
+ *   choosing, which may be PowerShell or cmd; the classifier reads such a command as POSIX,
+ *   PowerShell and cmd alike (`./shell-readings.ts`, "a shell that isn't known"). Off Windows an
+ *   ACP agent's read-only split is POSIX (`../harden/acp-read-only-shell.ts`).
  * - unset: upstream's split, unchanged. The risk classifier's own use (`./workdir.ts`) stays so.
  *
  * How each shell reads quotes (`posixQuotes`, `powershellQuotes`, `cmdQuotes`):

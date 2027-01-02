@@ -1,5 +1,6 @@
 import type { ItemOf } from "@codeden/contracts";
 import type { ApprovalBroker } from "../approvals";
+import { hardenPolicyReject } from "../harden/acp-permission";
 import { hardenReadOnlyScope, hardenRemembers } from "../harden/read-only-ask";
 import { shorten, toJson } from "../util/text";
 import { type AcpToolState, commandOf, mcpOf, pathsOf, workdirOf } from "./items";
@@ -64,7 +65,7 @@ export async function answerPermission(
       decision: "deny",
       decidedBy: "policy",
     });
-    return select(req.options, "reject");
+    return hardenPolicyReject(req.options, select, decision.message);
   }
   const response = await deps.broker.request(ctx, item);
   if (response.kind === "approval" && response.decision !== "deny") {

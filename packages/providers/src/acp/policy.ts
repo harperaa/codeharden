@@ -1,4 +1,5 @@
 import type { ApprovalAction, AutonomyLevel, SessionOptions } from "@codeden/contracts";
+import { hardenAcpReadOnlyShell } from "../harden/acp-read-only-shell";
 import { homeRefusal } from "../harden/home-refusal";
 import { hardenReadOnlyShellAsk } from "../harden/read-only-ask";
 import { sessionTempContext } from "../harden/session-temp";
@@ -148,7 +149,10 @@ export class AcpPolicy {
     if (this.isReadOnly || this.planning) {
       if (touchesCodeden(risk) && this.isReadOnly) return this.credentialsDenial();
       // Agent sessions (read-only level, or planning) may run the project's checks; roles may not.
-      const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" });
+      const reason = readOnlyCommandDenial(command, {
+        allowChecks: !this.readOnly,
+        shell: hardenAcpReadOnlyShell(),
+      });
       if (reason) return { kind: "deny", message: `${this.readOnlyPrefix()}: ${reason}.` };
       if (this.isReadOnly) return hardenReadOnlyShellAsk(risk) ?? ALLOW;
     }

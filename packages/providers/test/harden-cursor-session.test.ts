@@ -52,10 +52,18 @@ describe("Cursor session over ACP", () => {
     await reader.turn("Coordinate");
 
     expect(logged("session/set_mode").map((m) => m.params.modeId)).toEqual(["agent"]);
-    expect(logged("answer:session/request_permission").map((m) => m.params.outcome)).toEqual([
+    const answers = logged("answer:session/request_permission");
+    expect(answers.map((m) => m.params.outcome)).toEqual([
       { outcome: "selected", optionId: "allow-once" },
       { outcome: "selected", optionId: "reject-once" },
       { outcome: "selected", optionId: "reject-once" },
     ]);
+    expect(answers[0]?.params._meta).toBeUndefined();
+    expect(answers[1]?.params._meta).toEqual({
+      reason: "This session is read-only: it cannot edit files. Act through CodeDen tools instead.",
+    });
+    expect(answers[2]?.params._meta).toEqual({
+      reason: expect.stringMatching(/^This session is read-only:/),
+    });
   });
 });
