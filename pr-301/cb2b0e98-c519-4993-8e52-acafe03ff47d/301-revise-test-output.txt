@@ -1,0 +1,42 @@
+pnpm typecheck
+Scope: 7 of 8 workspace projects
+apps/server typecheck: Done
+apps/web typecheck: Done
+packages/contracts typecheck: Done
+packages/providers typecheck: Done
+apps/cli typecheck: Done
+apps/desktop typecheck: Done
+apps/runner typecheck: Done
+
+pnpm lint
+biome check .
+Checked 3758 files in 1795ms. No fixes applied.
+Found 3 warnings.
+Found 7 infos.
+(exit 0; remaining warnings/infos are in files this change did not touch)
+
+pnpm exec vitest run --project '@codeden/server*' test/pass-artifacts.test.ts test/pass-artifacts-orchestration.test.ts test/harden-prompts.test.ts
+
+ RUN  v5.1.2
+ Test Files  3 passed (3)
+      Tests  43 passed (43)
+   Duration  1.70s
+
+pnpm exec vitest run --project '@codeden/server*' test/pass-artifacts.test.ts test/pass-artifacts-orchestration.test.ts
+
+ RUN  v5.1.2
+ Test Files  2 passed (2)
+      Tests  14 passed (14)
+   Duration  1.47s
+
+pnpm exec vitest run --project @codeden/contracts test/orchestration.test.ts
+
+ RUN  v5.1.2
+ Test Files  1 passed (1)
+      Tests  15 passed (15)
+
+pnpm exec vitest run --project '@codeden/server*' test/harden-owner-grants.test.ts
+
+ RUN  v5.1.2
+ Test Files  1 passed (1)
+      Tests  29 passed (29)
