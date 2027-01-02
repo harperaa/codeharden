@@ -1,0 +1,38 @@
+Issue #295 targeted tests (maxWorkers=2)
+
+pnpm typecheck
+  passed (all packages)
+
+pnpm lint
+  passed (pre-existing infos/warnings only)
+
+pnpm exec vitest run --project @codeden/providers --maxWorkers=2 test/harden-acp-permission.test.ts
+  1 file, 3 tests passed
+
+pnpm exec vitest run --project @codeden/providers --maxWorkers=2 test/harden-acp-read-only.test.ts
+  1 file, 1 test passed
+
+pnpm exec vitest run --project @codeden/providers --maxWorkers=2 test/harden-cursor-session.test.ts
+  1 file, 1 test passed
+
+pnpm exec vitest run --project @codeden/providers --maxWorkers=2 test/cursor-session.test.ts
+  1 file, 6 tests passed
+
+pnpm exec vitest run --project @codeden/providers --maxWorkers=2 test/antigravity-session.test.ts
+  1 file, 4 tests passed
+
+pnpm exec vitest run --project '@codeden/server*' --maxWorkers=2 test/harden-prompts.test.ts
+  1 file, 29 tests passed
+
+pnpm exec vitest run --project '@codeden/server*' --maxWorkers=2 test/harden-pm-start-session-workspace.test.ts
+  1 file, 2 tests passed
+
+pnpm exec vitest run --project scripts --maxWorkers=2 harden/upstream-drift.test.mjs
+  1 file, 68 tests passed
+
+pnpm exec vitest run --project scripts --maxWorkers=2 release/changes.test.mjs
+  1 file, 4 tests passed
+
+Not run: full pnpm test (CI runs the suite); live agent turns.
+
+Known limit: Cursor CLI 2026.11.17 maps every ACP reject to "User rejected" and ignores _meta, so the Cursor model still may not see the policy text. CodeDen puts the reason on the permission answer (_meta.reason). The manager prompt treats a reported user reject as a policy denial and delegates.
