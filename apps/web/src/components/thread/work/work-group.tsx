@@ -84,9 +84,11 @@ function Steps({
 
 /**
  * Consecutive tool calls and reasoning of a turn, with the hook runs between them, collapsed
- * into one sentence ("Edited 2 files, ran 3 commands and 4 more"). While live, the running step
- * shows beneath. Opens by itself when `focusItemId` (a search hit) is one of its steps. A group
- * of hook runs alone shows them straight away, busy ones folded ("3 hooks ran").
+ * into one sentence ("Edited 2 files, ran 3 commands and 4 more"). While live and collapsed, a
+ * live-step slot stays beneath for the whole running turn: the in-progress step when there is
+ * one, otherwise the last step, so the group does not shrink between steps. Opens by itself
+ * when `focusItemId` (a search hit) is one of its steps. A group of hook runs alone shows them
+ * straight away, busy ones folded ("3 hooks ran").
  */
 export function WorkGroup({
   sessionId,
@@ -115,7 +117,11 @@ export function WorkGroup({
   }
   if (work.length === 0) return <Steps sessionId={sessionId} entries={entries} />;
   const hooks = entries.length - work.length;
-  const current = live ? [...entries].reverse().find((e) => e.status === "in_progress") : undefined;
+  const inProgress = live
+    ? [...entries].reverse().find((e) => e.status === "in_progress")
+    : undefined;
+  // Collapsed and live: keep the slot filled between steps with the last step of the group.
+  const current = live ? (inProgress ?? entries.at(-1)) : undefined;
   const paused = !live && work.some((e) => e.status === "in_progress");
   const failed = work.filter((e) => e.status === "failed").length;
   const total = work.reduce((ms, e) => ms + (e.kind === "tool_call" ? (e.durationMs ?? 0) : 0), 0);
