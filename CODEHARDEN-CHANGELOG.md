@@ -1,5 +1,16 @@
 # CodeHarden releases
 
+## 2027.0102.0628 — 2027-01-02 06:28
+
+### codeharden
+- Manager must hand owner requests to an agent, and policy denials must show the real reason (#298)
+- Factory waits for "CodeHarden verification" as if it were CI, so items end as "CI has not finished" (#296)
+- Cursor sessions on a listed model (such as "auto") fail to start with "Invalid params"; only the default model works (#297)
+- chore(deps): update ws to 8.23.4 and js-yaml to 4.3.3 (#290)
+- Find in session: Ctrl/Cmd+F searches the whole open conversation, not just what is on screen (#289)
+- feat: list all of a session's subagents in Session details (#288)
+- feat: copy a skill to another agent or scope (#287)
+
 ## 2026.1230.1940 — 2026-12-30 19:40
 
 ### upstream (leonvanzyl/codeden)
