@@ -17,7 +17,7 @@ import type { LocateOptions } from "../util/locate";
 import { cursorAllowListNotice } from "./allow-list";
 import { cursorAuthGuard, detectCursor, findCursor } from "./detect";
 import { cursorExtensions } from "./extensions";
-import { cursorModelInfos, fallbackCursorModels } from "./models";
+import { cursorModelInfos, fallbackCursorModels, offeredModel } from "./models";
 import { type CursorProbe, probeCursor } from "./probe";
 
 export const CURSOR_PROVIDER_ID = "cursor";
@@ -30,6 +30,7 @@ export const CURSOR_AGENT: AcpAgentSpec = {
   // `cursor_login` opens the browser when the CLI's stored login can't be used: check first.
   authGuard: (exe) => cursorAuthGuard(exe),
   modes: { agent: "agent", plan: "plan", readOnly: "ask" },
+  offeredModel,
   extensions: cursorExtensions,
   allowListNotice: cursorAllowListNotice,
 };

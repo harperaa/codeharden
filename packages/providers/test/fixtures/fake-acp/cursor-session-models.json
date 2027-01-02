@@ -1,0 +1,9 @@
+{
+  "currentValue": "default[]",
+  "options": [
+    { "value": "default[]", "name": "Auto" },
+    { "value": "composer-2.5[fast=true]", "name": "composer-2.5" },
+    { "value": "gpt-5.3-codex[reasoning=medium,fast=false]", "name": "gpt-5.3-codex" },
+    { "value": "gemini-3.1-pro[]", "name": "gemini-3.1-pro" }
+  ]
+}
