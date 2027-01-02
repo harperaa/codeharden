@@ -1,0 +1,22 @@
+PR 298 revise: classifier comparison
+
+CI failure: No looser classifier verdicts
+  Looser: 0
+  Stale allowances: 12 (corpus:remote-unpack in 12 contexts)
+
+After removing the stale allowances:
+
+node packages/providers/test/harden-compare/place-base.mjs origin/harden
+  placed origin/harden
+
+CLASSIFIER_BASE_DIR=.classifier-base/src CLASSIFIER_BASE_HARNESS=.classifier-base/harness pnpm exec vitest run --project @codeden/providers test/harden-compare/run.test.ts
+  1 file, 1 test passed (121.51s)
+
+pnpm exec vitest run --project @codeden/providers --maxWorkers=2 test/harden-compare-self.test.ts
+  1 file, 13 tests passed
+
+pnpm exec vitest run --project @codeden/providers --maxWorkers=2 test/harden-compare-base.test.ts
+  1 file, 6 tests passed
+
+pnpm lint
+  passed
