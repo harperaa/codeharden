@@ -8,6 +8,10 @@
 //   agent.mjs acp              serves ACP on stdio; FAKE_ACP_NO_ACP=1 fails like an old CLI
 // FAKE_ACP_LOG: every message the client sends, and every answer to the agent's requests
 // (`{ method: "answer:<method>", params }`), one JSON line each.
+// FAKE_ACP_SESSION_MODELS: a JSON file of the model option `session/new` reports, for a
+// recorded Cursor setup whose ids differ from `--list-models`. Unknown model values are
+// refused as the real CLI does (`Invalid params`).
+// FAKE_ACP_NO_MODELS=1: `session/new` reports no model option, like an agent that lists none.
 // FAKE_ACP_SCRIPT: a JSON file of steps each `session/prompt` runs in order
 // (a prompt whose text is a CodeDen policy follow-up only replies "Understood."):
 //   { "update": {...}, "session"? }       a session/update notification (`session`: a child's id)
@@ -64,13 +68,16 @@ let nextId = 1000;
 let session = "sess-1";
 let cancel = () => {};
 
-const modelOption = (current = "auto") => ({
+const recordedModels = process.env.FAKE_ACP_SESSION_MODELS
+  ? JSON.parse(readFileSync(process.env.FAKE_ACP_SESSION_MODELS, "utf8"))
+  : undefined;
+const modelOption = (current = recordedModels?.currentValue ?? "auto") => ({
   id: "model",
   name: "Model",
   category: "model",
   type: "select",
   currentValue: current,
-  options: [
+  options: recordedModels?.options ?? [
     { value: "auto", name: "Auto" },
     { value: "gpt-5", name: "GPT-5" },
     { value: "sonnet-4.5", name: "Claude 4.5 Sonnet" },
@@ -80,6 +87,10 @@ const modes = {
   currentModeId: process.env.FAKE_ACP_MODE ?? "agent",
   availableModes: [{ id: "agent" }, { id: "plan" }, { id: "ask" }],
 };
+const sessionSetup = () =>
+  process.env.FAKE_ACP_NO_MODELS === "1"
+    ? { sessionId: session, modes }
+    : { sessionId: session, modes, configOptions: [modelOption()] };
 
 /** Send an agent request and wait for the answer. */
 function ask(method, params) {
@@ -180,7 +191,7 @@ function handle(msg) {
       });
     }
     case "session/new":
-      return send({ id: msg.id, result: { sessionId: session, modes, configOptions: [modelOption()] } });
+      return send({ id: msg.id, result: sessionSetup() });
     case "session/load":
       if (process.env.FAKE_ACP_LOAD === "fail") {
         return send({ id: msg.id, error: { code: -32002, message: "Session not found" } });
@@ -197,12 +208,29 @@ function handle(msg) {
       update({ sessionUpdate: "subagent_state_update", subagentSessionId: "sub-old", state: "completed" });
       // The replay includes the mode the old session ended in.
       update({ sessionUpdate: "current_mode_update", currentModeId: modes.currentModeId });
-      return send({ id: msg.id, result: { modes, configOptions: [modelOption()] } });
+      return send({
+        id: msg.id,
+        result:
+          process.env.FAKE_ACP_NO_MODELS === "1" ? { modes } : { modes, configOptions: [modelOption()] },
+      });
     case "session/set_mode":
       send({ id: msg.id, result: {} });
       return update({ sessionUpdate: "current_mode_update", currentModeId: msg.params.modeId });
-    case "session/set_config_option":
-      return send({ id: msg.id, result: { configOptions: [modelOption(msg.params.value)] } });
+    case "session/set_config_option": {
+      const value = msg.params.value;
+      const offered = modelOption().options.map((o) => o.value);
+      if (recordedModels && !offered.includes(value)) {
+        return send({
+          id: msg.id,
+          error: {
+            code: -32602,
+            message: "Invalid params",
+            data: { message: `Invalid model value: ${value}` },
+          },
+        });
+      }
+      return send({ id: msg.id, result: { configOptions: [modelOption(value)] } });
+    }
     case "session/prompt":
       return void prompt(msg);
     case "session/cancel":
