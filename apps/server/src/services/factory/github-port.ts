@@ -9,6 +9,7 @@ import {
   type Mergeable,
   type PrMergeState,
 } from "@codeden/contracts";
+import { hardenFactoryCommitChecks, hardenFactoryPrChecks } from "../../harden/factory-ci-checks";
 import { errorMessage } from "../errors";
 import { GithubRateLimitError } from "../github/client";
 import { EVIDENCE_HEADING } from "../github/evidence";
@@ -350,6 +351,7 @@ export class GithubFactoryPort implements FactoryGithub {
     const diffKey = pr.headSha
       ? await prOps.diffKeyAt(this.github, projectId, pr.baseBranch, pr.headSha, this.diffKeys)
       : null;
+    const ci = hardenFactoryPrChecks(pr.checks);
     return {
       diffKey,
       ref: { number: pr.number, url: pr.url, state: pr.state, title: pr.title },
@@ -358,11 +360,9 @@ export class GithubFactoryPort implements FactoryGithub {
       headSha: pr.headSha,
       headBranch: pr.headBranch,
       baseBranch: pr.baseBranch,
-      reportedChecks: pr.checks.total,
-      checks: pr.checks.state,
-      failedChecks: pr.checks.checks
-        .filter((c) => c.conclusion && !["success", "neutral", "skipped"].includes(c.conclusion))
-        .map((c) => c.name),
+      reportedChecks: ci.reportedChecks,
+      checks: ci.checks,
+      failedChecks: ci.failedChecks,
       mergeable: pr.mergeable,
       mergeState: pr.mergeState ?? "unknown",
       additions: pr.additions,
@@ -576,11 +576,7 @@ export class GithubFactoryPort implements FactoryGithub {
                   : ("failure" as const),
           })),
         ];
-        const failed = states.filter((s) => s.state === "failure").map((s) => s.name);
-        if (states.length === 0) return { state: "none" as const, failed };
-        if (failed.length > 0) return { state: "failure" as const, failed };
-        if (states.some((s) => s.state === "pending")) return { state: "pending" as const, failed };
-        return { state: "success" as const, failed };
+        return hardenFactoryCommitChecks(states);
       });
     } catch (error) {
       if (error instanceof GithubRateLimitError) throw error;
