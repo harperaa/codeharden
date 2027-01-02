@@ -307,6 +307,7 @@ function noticeDetail(n: Notice): string {
       return ` · ${quote(n.data.text, 2000)}`;
     case "orchestrator.message":
       // A held-back message is the task itself: deliver all of it, as a direct message would.
+      // Files ride as attachments on the same turn, copied onto the PM that is woken.
       return ` · ${quote(n.data.text, Number.POSITIVE_INFINITY)}`;
     case "reminder":
       return ` · ${quote(n.data.note, 2000)} (scheduled for ${n.notBefore ?? n.createdAt})`;

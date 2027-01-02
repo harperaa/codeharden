@@ -198,6 +198,11 @@ export const Notice = z.discriminatedUnion("type", [
       fromSessionId: Id.nullable(),
       /** The message as the orchestrator wrote it (an `ask_pm` question carries its marker). */
       text: z.string(),
+      /**
+       * Artifact ids of the sender's own files, copied onto whichever PM session receives
+       * this held message. Absent on messages held before artifacts could be passed on.
+       */
+      artifactIds: z.array(Id).max(10).optional(),
     }),
   }),
   z.object({

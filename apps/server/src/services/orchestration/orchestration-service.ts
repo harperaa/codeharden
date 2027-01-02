@@ -26,6 +26,7 @@ import { isSettingUp } from "../den/setting-up";
 import { errorMessage } from "../errors";
 import type { TrustedAuthors } from "../github/review-trust";
 import type { InboxService } from "../inbox-service";
+import { attachmentsFromCaller, copyHeldTo } from "../pass-artifacts";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
 import { holdsPmWakes } from "../secure-foundation/quiet";
@@ -87,7 +88,12 @@ export interface OrchestrationDeps {
   /** The home runner, whose providers the orchestrator and the PMs can run on. */
   runner: Pick<RunnerPort, "isConnected" | "providers">;
   /** Saves the pasted images of a conflicting start before it is recorded. */
-  artifacts: Pick<ArtifactService, "externalizeAttachments">;
+  artifacts: Pick<
+    ArtifactService,
+    "externalizeAttachments" | "get" | "save" | "realFilePath" | "filePath" | "artifactForFile"
+  >;
+  /** CodeDen's data directory, for refusing secrets files passed between sessions. */
+  home?: string;
   github?: GithubPort;
   /** The project's trusted authors, whose PR reviews count without write access. Default: none. */
   trustedAuthors?: TrustedAuthors;
@@ -199,6 +205,8 @@ export class OrchestrationService {
       projectIds: () => deps.projects.list().flatMap((p) => (p.archivedAt ? [] : [p.id])),
       retryDelaysMs: deps.options?.failedTurnRetryMs,
       log: deps.log,
+      heldAttachments: (session, ids, fromSessionId) =>
+        copyHeldTo(deps.artifacts, ids, fromSessionId, session, deps.home),
     });
     const minDelayMs = deps.options?.wakeupMinDelayMs;
     this.reminders = new Reminders({ notices: this.notices, wakes: this.wakes, minDelayMs });
@@ -326,18 +334,28 @@ export class OrchestrationService {
     projectId: string,
     text: string,
     origin: MessageOrigin,
+    artifactIds?: readonly string[],
   ): Promise<RoleMessageResponse | HeldMessage> {
     hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(origin));
     await this.roles.ensure("pm", projectId);
+    const attachments = attachmentsFromCaller(
+      this.deps.artifacts,
+      origin.sessionId,
+      artifactIds,
+      this.deps.home,
+    );
     const forUser = this.loops.humanLed(origin);
     const askedFor = this.requests.passedOn(origin);
     if (!this.loops.mayDeliver(projectId, origin)) {
-      return { status: "held", until: this.loops.hold(projectId, origin.sessionId, text) };
+      return {
+        status: "held",
+        until: this.loops.hold(projectId, origin.sessionId, text, artifactIds ?? []),
+      };
     }
     return this.sendToRole(
       "pm",
       projectId,
-      relayed(messageFrom("orchestrator", text), forUser, askedFor),
+      relayed(messageFrom("orchestrator", text, attachments), forUser, askedFor),
       "queue",
       "orchestrator",
     );
@@ -350,10 +368,21 @@ export class OrchestrationService {
   async askPm(
     projectId: string,
     question: string,
-    opts: { origin: MessageOrigin; timeoutMs?: number; signal?: AbortSignal },
+    opts: {
+      origin: MessageOrigin;
+      timeoutMs?: number;
+      signal?: AbortSignal;
+      artifactIds?: readonly string[];
+    },
   ): Promise<(AskOutcome & { pmSessionId: string }) | HeldMessage> {
     hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(opts.origin));
     const pm = await this.roles.ensure("pm", projectId);
+    const attachments = attachmentsFromCaller(
+      this.deps.artifacts,
+      opts.origin.sessionId,
+      opts.artifactIds,
+      this.deps.home,
+    );
     const forUser = this.loops.humanLed(opts.origin);
     const askedFor = this.requests.passedOn(opts.origin);
     const askId = randomUUID().slice(0, 8);
@@ -366,7 +395,10 @@ export class OrchestrationService {
     ].join("\n");
     if (!this.loops.mayDeliver(projectId, opts.origin)) {
       this.asks.register(askId, target, { detached: true });
-      return { status: "held", until: this.loops.hold(projectId, opts.origin.sessionId, text) };
+      return {
+        status: "held",
+        until: this.loops.hold(projectId, opts.origin.sessionId, text, opts.artifactIds ?? []),
+      };
     }
     this.asks.register(askId, target);
     const answer = this.asks.wait(
@@ -377,7 +409,7 @@ export class OrchestrationService {
     await this.deps.sessions.send(
       pm.id,
       {
-        input: relayed({ text, attachments: [], from: "orchestrator" }, forUser, askedFor),
+        input: relayed({ text, attachments, from: "orchestrator" }, forUser, askedFor),
         whenBusy: "queue",
       },
       "orchestrator",

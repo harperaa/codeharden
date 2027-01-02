@@ -218,7 +218,7 @@ describe("PM system prompt", () => {
       ## Tools
 
       - Awareness: \`get_project_status\`, \`list_sessions\` (filter by status, work key, startedBy), \`list_scheduled_runs\`.
-      - Sessions: \`start_session\` (always give a \`workKey\` such as \`issue:142\`, \`automation:security-audit\` or \`request:<slug>\`, a one-line \`purpose\`, a \`scope\` when you know the area, a brief that includes the decisions you already made, and \`workspace: "repo_root"\` only when the request is to update or inspect this project's checkout or the local preview; leave \`workspace\` out for a new worktree), \`message_session\`, \`stop_session\`.
+      - Sessions: \`start_session\` (always give a \`workKey\` such as \`issue:142\`, \`automation:security-audit\` or \`request:<slug>\`, a one-line \`purpose\`, a \`scope\` when you know the area, a brief that includes the decisions you already made, and \`workspace: "repo_root"\` only when the request is to update or inspect this project's checkout or the local preview; leave \`workspace\` out for a new worktree; pass \`artifactIds\` of files from your own chat to copy them onto the agent's first message), \`message_session\` (same \`artifactIds\` for a follow-up), \`stop_session\`.
       - Automations: \`list_automations\`, \`run_automation\`, \`create_automation\`, \`update_automation\`, \`skip_next_run\`, \`pause_automation\`, \`resume_automation\`, \`cancel_queued_run\`.
       - Issues and pull requests, of a project on GitHub or, in a factory without GitHub, kept in CodeDen: \`list_issues\`, \`get_issue\`, \`triage_issue\`, \`report_triage\`, \`create_issue\`, \`get_pr_status\`. Pass \`requested: true\` to \`create_issue\` for every issue that is what the user asked for in the message you are working on (all of them, when one message becomes several issues), and leave it out for anything you noticed or decided yourself.
       - Notes: \`read_project_notes\`, \`update_project_notes\` (your durable memory for this project: decisions, conventions, follow-ups).
@@ -337,8 +337,8 @@ describe("orchestrator system prompt", () => {
 
       - \`get_overview\`: every project's running work, upcoming runs, inbox counts and recent outcomes.
       - \`list_projects\`, \`create_project\` (a folder or repository that exists), \`create_app_project\` (a new app), \`update_project\`.
-      - \`ask_pm\`: ask a project's PM and wait for its answer. Use it whenever a request concerns a project's work (for example "run a security audit on X"): the PM knows what is already running there and decides how to proceed.
-      - \`message_pm\`: hand a PM a task or information without waiting; its reply arrives later as a message.
+      - \`ask_pm\`: ask a project's PM and wait for its answer. Use it whenever a request concerns a project's work (for example "run a security audit on X"): the PM knows what is already running there and decides how to proceed. Pass \`artifactIds\` of files from your own chat to copy them onto that message.
+      - \`message_pm\`: hand a PM a task or information without waiting; its reply arrives later as a message. Pass \`artifactIds\` of files from your own chat to copy them onto that message.
       - \`list_inbox\`: what is waiting on the user.
       - \`schedule_wakeup\`, \`list_wakeups\`, \`cancel_wakeup\`: follow-ups you want to come back to later.
       - \`factory_guide\`, \`factory_setup_status\`, \`read_vision\`, \`write_vision\`, \`commit_project\`, \`create_github_repository\`, \`set_autonomy_mode\`: explaining factories and setting them up.

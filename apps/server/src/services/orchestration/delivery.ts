@@ -1,5 +1,6 @@
 import type {
   AgentEventOf,
+  Attachment,
   Notice,
   RawEventEnvelope,
   Session,
@@ -34,6 +35,11 @@ export interface NoticeDeliveryDeps {
    */
   retryDelaysMs?: number[];
   log?: (message: string) => void;
+  /**
+   * Copies of a held orchestrator message's artifacts, stored on the session being woken.
+   * `fromSessionId` is the orchestrator that sent the held message.
+   */
+  heldAttachments?: (session: Session, ids: string[], fromSessionId: string | null) => Attachment[];
 }
 
 /** Whether a stored notice should wake its target (older notices didn't record it). */
@@ -75,6 +81,12 @@ export class NoticeDelivery {
         .filter((n) => !this.claimed.has(n.id));
       parts.push(...(pending.length > 0 ? [renderNotices(pending, this.deps.projectName)] : []));
       parts.push(input.text);
+      const held = pending.flatMap((n) => {
+        if (n.type !== "orchestrator.message") return [];
+        const ids = n.data.artifactIds ?? [];
+        if (ids.length === 0 || !this.deps.heldAttachments) return [];
+        return this.deps.heldAttachments(session, ids, n.data.fromSessionId);
+      });
       const ids = pending.map((n) => n.id);
       for (const id of ids) this.claimed.add(id);
       if (pending.length > 0) this.deps.cards.add(session.id, pending);
@@ -82,7 +94,11 @@ export class NoticeDelivery {
         for (const id of ids) this.claimed.delete(id);
       };
       return {
-        input: { ...input, text: parts.join("\n\n") },
+        input: {
+          ...input,
+          text: parts.join("\n\n"),
+          attachments: held.length > 0 ? [...input.attachments, ...held] : input.attachments,
+        },
         delivered: () => {
           release();
           this.deps.notices.markDelivered(ids);

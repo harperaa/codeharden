@@ -172,6 +172,11 @@ describe("orchestration contracts (§8)", () => {
     expect(Notice.parse(JSON.parse(JSON.stringify(held)))).toEqual(held);
     const anonymous = { ...held, data: { fromSessionId: null, text: "Status?" } };
     expect(Notice.parse(anonymous)).toEqual(anonymous);
+    const withFiles = {
+      ...held,
+      data: { fromSessionId: "orch1", text: "See this log", artifactIds: ["art1"] },
+    };
+    expect(Notice.parse(withFiles)).toEqual(withFiles);
     expect(NoticeBatchData.parse({ notices: [held] })).toEqual({ notices: [held] });
     expect(() => Notice.parse({ ...held, data: { text: "missing sender" } })).toThrow();
   });

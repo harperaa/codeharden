@@ -38,6 +38,12 @@ import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
+import {
+  copyPassedArtifacts,
+  passerSessionId,
+  startPasserId,
+  withAttachmentIdNote,
+} from "../pass-artifacts";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
@@ -82,6 +88,8 @@ export interface SessionServiceDeps extends RunnerDeps {
   /** CodeHarden: where a late answer is recorded (`harden/approval-wait.ts`). */
   store: EventStore;
   artifacts: ArtifactService;
+  /** CodeDen's data directory, for refusing secrets files passed between sessions. */
+  home?: string;
   settings: SettingsStore;
   launcher: SessionLauncher;
   outbox: Outbox;
@@ -287,15 +295,14 @@ export class SessionService {
 
     const queued = queuedBehind.length > 0 || placed.queued;
     const session = this.buildSession(req, placed.project, { purpose, workKey, scope, queued });
+    const input = req.input ? this.copyStartArtifacts(session, req, req.input) : undefined;
     const meta: StoredStartMeta = {
       workspaceMode: workspace.mode,
       workspaceFallback: null,
       forced,
       queuedBehind,
       // A pending start keeps its pasted images and files as artifacts, like a queued message.
-      pending: queued
-        ? { input: req.input && this.externalize(session, req.input), workspace }
-        : null,
+      pending: queued ? { input: input && this.externalize(session, input), workspace } : null,
       // What a role session is compared with when its role's provider setting changes.
       ...(req.role !== "agent" && {
         roleProvider: this.deps.settings.get().providers[req.role].provider,
@@ -306,7 +313,7 @@ export class SessionService {
     if (queued) {
       return { status: "queued", sessionId: session.id, behind: queuedBehind };
     }
-    this.launchInBackground(session.id, req.input, workspace);
+    this.launchInBackground(session.id, input, workspace);
     return { status: "started", sessionId: session.id };
   }
 
@@ -401,8 +408,9 @@ export class SessionService {
     assertProjectActive(this.deps.projects, session);
     // A newer session holds the role: this one stays archived (§8.1).
     if (isArchivedRoleSession(session)) throw archivedRoleRefusal(session);
+    const input = this.copySendArtifacts(session, req.input, from);
     if (NOT_STARTED.has(session.status) || session.workspace?.waiting?.login)
-      return this.enqueue(id, req.input, from);
+      return this.enqueue(id, input, from);
     const waking = hardenWake(this.deps.sandboxes, id, "turn");
     if (waking) await waking;
     // A turn on its way to the runner counts as running, though there is nothing to steer yet.
@@ -412,14 +420,14 @@ export class SessionService {
       if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
       if (req.whenBusy === "steer" && !delivering) {
         try {
-          await this.steer(id, req.input);
+          await this.steer(id, input);
           return { status: "steered" };
         } catch (error) {
           const code = runnerErrorCode(error);
           // The provider has no turn to steer after all (it just ended, or the provider ended it
           // because it lost the conversation): the message goes as the next turn.
           if (code === "no_turn") {
-            const queued = this.enqueue(id, req.input, from);
+            const queued = this.enqueue(id, input, from);
             this.flushIfSettled(id);
             return queued;
           }
@@ -427,22 +435,22 @@ export class SessionService {
           if (code !== "compacting") throw error;
         }
       }
-      return this.enqueue(id, req.input, from);
+      return this.enqueue(id, input, from);
     }
     // Its place in the queue, should it end up there: ahead of messages that arrive meanwhile.
     const place = this.deps.outbox.reserve();
     try {
-      await this.sendNow(session, req.input, from, isStopped);
+      await this.sendNow(session, input, from, isStopped);
     } catch (error) {
       if (error instanceof RunnerLoginRequired && from === "user") {
-        const queued = this.enqueue(id, req.input, from, place);
+        const queued = this.enqueue(id, input, from, place);
         this.waitForLogin(id, error);
         return queued;
       }
       // The provider is still running a turn the server had not seen: the message waits for it.
       if (isTurnRunningError(error)) {
         if (req.whenBusy === "reject") throw conflict("A turn is running", "turn_running");
-        const queued = this.enqueue(id, req.input, from, place);
+        const queued = this.enqueue(id, input, from, place);
         this.flushIfSettled(id);
         return queued;
       }
@@ -452,7 +460,7 @@ export class SessionService {
         throw error;
       }
       this.holds.hold(id, true);
-      return this.enqueue(id, req.input, from, place);
+      return this.enqueue(id, input, from, place);
     }
     this.holds.release(id);
     return { status: "sent" };
@@ -893,13 +901,48 @@ export class SessionService {
 
   /**
    * Input handed to the runner: artifacts resolved to the file paths providers read, only the
-   * session's own (and its project's shared ones, from a conflicting start).
+   * session's own (and its project's shared ones, from a conflicting start). A PM or the
+   * orchestrator also sees each attachment's artifact id, so it can pass the file on.
    */
   private forRunner(session: Session, input: UserInput): UserInput {
-    return this.deps.artifacts.resolveAttachments(this.externalize(session, input), {
+    const stored = this.externalize(session, input);
+    const noted = session.role === "agent" ? stored : withAttachmentIdNote(stored);
+    return this.deps.artifacts.resolveAttachments(noted, {
       sessionId: session.id,
       projectId: session.projectId,
     });
+  }
+
+  /** Copy a PM or orchestrator start's artifact attachments into the new session. */
+  private copyStartArtifacts(
+    session: Session,
+    req: StartSessionRequest,
+    input: UserInput,
+  ): UserInput {
+    return copyPassedArtifacts(
+      this.deps.artifacts,
+      input,
+      startPasserId(req),
+      session,
+      this.deps.home,
+    );
+  }
+
+  /** Copy a PM or orchestrator message's artifact attachments into the receiving session. */
+  private copySendArtifacts(session: Session, input: UserInput, from: QueueSender): UserInput {
+    return copyPassedArtifacts(
+      this.deps.artifacts,
+      input,
+      passerSessionId(from, session, (role, projectId) => this.roleSessionId(role, projectId)),
+      session,
+      this.deps.home,
+    );
+  }
+
+  private roleSessionId(role: "pm" | "orchestrator", projectId: string | null): string | undefined {
+    return this.deps.repo
+      .list({ role, ...(projectId ? { projectId } : {}) })
+      .find((s) => !s.archivedAt && (role === "orchestrator" ? s.projectId === null : true))?.id;
   }
 
   private launchInBackground(
