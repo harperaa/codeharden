@@ -10,6 +10,7 @@ import {
 import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
 import { ApprovalBroker } from "../approvals";
 import { AsyncQueue } from "../async-queue";
+import { policyDenialFollowUp } from "../harden/acp-permission";
 import { CLOSE_KILL_MS } from "../util/agent-process";
 import { explicitModel } from "../util/model";
 import { answerPermission } from "./approvals";
@@ -86,6 +87,8 @@ export class AcpSession implements ProviderSession {
   private planning: boolean;
   /** Warnings for the next turn's transcript (a notice needs a turn to sit in). */
   private notices: Array<{ message: string; code: string }> = [];
+  /** Policy denials of the running turn, for a follow-up prompt that carries the reason. */
+  private policyDenials: string[] = [];
 
   constructor(
     private readonly opts: SessionOptions,
@@ -262,12 +265,23 @@ export class AcpSession implements ProviderSession {
 
   private async runPrompt(rpc: AcpRpc, turnId: string, prompt: unknown): Promise<void> {
     try {
-      const result = await rpc.request<AcpPromptResult>("session/prompt", {
+      let result = await rpc.request<AcpPromptResult>("session/prompt", {
         sessionId: this.acpSession,
         prompt,
       });
       this.mapper.promptUsage(result?.usage, turnId);
       if (this.mapper.currentTurnId !== turnId) return;
+      const followUp = this.takePolicyFollowUp();
+      if (followUp) {
+        const input = { text: followUp, attachments: [], from: "codeden" as const };
+        this.mapper.userMessage(input);
+        result = await rpc.request<AcpPromptResult>("session/prompt", {
+          sessionId: this.acpSession,
+          prompt: promptBlocks(input, agentCan(this.info, "images")),
+        });
+        this.mapper.promptUsage(result?.usage, turnId);
+        if (this.mapper.currentTurnId !== turnId) return;
+      }
       const outcome = stopOutcome(result?.stopReason, this.config.spec.label);
       const limit = stopNotice(result?.stopReason, this.config.spec.label);
       if (limit) this.mapper.notice("warning", limit, String(result?.stopReason));
@@ -275,11 +289,30 @@ export class AcpSession implements ProviderSession {
         this.interrupted && outcome.type === "completed" ? { type: "interrupted" } : outcome,
       );
     } catch (error) {
+      this.policyDenials = [];
       if (this.mapper.currentTurnId !== turnId) return;
       this.mapper.endTurn(
         this.interrupted ? { type: "interrupted" } : failedPrompt(error, this.config.spec.label),
       );
     }
+  }
+
+  /**
+   * Cursor CLI 2026.11.17 reports a policy reject as `User rejected`. Before the turn ends, send
+   * the policy reason as the next prompt so the model sees it. The follow-up is not followed again.
+   */
+  private takePolicyFollowUp(): string | undefined {
+    const reasons = this.policyDenials;
+    this.policyDenials = [];
+    if (
+      !reasons.length ||
+      this.closed ||
+      this.interrupted ||
+      !this.config.spec.followUpPolicyDenial
+    ) {
+      return undefined;
+    }
+    return policyDenialFollowUp(reasons);
   }
 
   private ensureAgent(): Promise<AcpRpc> {
@@ -554,6 +587,9 @@ export class AcpSession implements ProviderSession {
         ...(ext?.permission
           ? { own: (call) => ext.permission?.(req, call, this.host(sessionIdOf(req))) }
           : {}),
+        onPolicyDeny: (reason) => {
+          this.policyDenials.push(reason);
+        },
       });
     }
     const handled = this.config.spec.extensions?.request?.(

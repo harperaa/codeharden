@@ -5,6 +5,17 @@ import { fakeAcp, permission } from "./support/fake-acp";
 const acp = fakeAcp();
 const { logged, open } = acp;
 
+function promptText(params: Record<string, unknown> | undefined): string {
+  const prompt = params?.prompt;
+  if (!Array.isArray(prompt)) return "";
+  return prompt
+    .map((block) => {
+      const b = block as { text?: string; content?: { text?: string } };
+      return b.text ?? b.content?.text ?? "";
+    })
+    .join("");
+}
+
 describe("Cursor session over ACP", () => {
   it("keeps read-only roles in agent mode, also when resumed from ask: CodeDen's tools run, edits and checks are refused", async () => {
     const dir = acp.dir;
@@ -65,5 +76,31 @@ describe("Cursor session over ACP", () => {
     expect(answers[2]?.params._meta).toEqual({
       reason: expect.stringMatching(/^This session is read-only:/),
     });
+
+    // Cursor CLI 2026.11.17 maps that reject to "User rejected". The follow-up prompt is
+    // what the model sees with the policy reason, in the same turn.
+    expect(logged("session/prompt")).toHaveLength(2);
+    const followUp = promptText(logged("session/prompt")[1]?.params);
+    expect(followUp).toContain("This session is read-only: it cannot edit files");
+    expect(followUp).toContain("policy denial, not a user reject");
+    expect(followUp).not.toMatch(/^User rejected$/);
+  });
+
+  it("does not follow up a user reject with a policy reason", async () => {
+    const { reader } = await open(
+      [
+        permission({
+          toolCallId: "p1",
+          kind: "execute",
+          title: "git push --force origin main",
+          rawInput: { command: "git push --force origin main" },
+        }),
+      ],
+      { autonomy: "supervised" },
+    );
+    reader.answer = () => ({ kind: "approval", decision: "deny" });
+    await reader.turn("Push");
+    expect(logged("answer:session/request_permission")[0]?.params._meta).toBeUndefined();
+    expect(logged("session/prompt")).toHaveLength(1);
   });
 });

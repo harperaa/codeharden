@@ -27,5 +27,7 @@ describe("ACP read-only commands", () => {
       expect(readOnly.decide(run(JQ)).kind).toBe("allow");
     }
     expect(manager.decide(run("gh pr view 1 --json title")).kind).toBe("allow");
+    expect(manager.decide(run("gh pr view 1 --json title | tee /tmp/pr")).kind).toBe("deny");
+    expect(readOnly.decide(run("gh pr view 1 --json title | tee /tmp/pr")).kind).toBe("deny");
   });
 });

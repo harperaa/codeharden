@@ -127,6 +127,11 @@ export interface AcpAgentSpec {
   ) => string | undefined;
   extensions?: AcpExtensions;
   /**
+   * After a policy denial, send the reason as a follow-up prompt in the same turn. Set when the
+   * agent maps a reject to `User rejected` and ignores `_meta` (Cursor CLI 2026.11.17).
+   */
+  followUpPolicyDenial?: boolean;
+  /**
    * The warning for the agent's own allow-list in the worktree, if it has one with rules: what
    * they list runs without the agent asking, so CodeDen never sees it (§11.2). Read when the
    * session starts and shown in its first turn.

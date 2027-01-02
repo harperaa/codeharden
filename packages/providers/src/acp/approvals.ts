@@ -19,6 +19,8 @@ export interface AcpApprovalDeps {
   trustedServers: readonly string[];
   /** The agent's own answer to this request (`AcpExtensions.permission`), if it has one. */
   own?: (call: AcpToolState) => Promise<AcpPermissionResult> | undefined;
+  /** A policy denial, with the policy message. A user reject does not call this. */
+  onPolicyDeny?: (reason: string) => void;
 }
 
 const CANCELLED: AcpPermissionResult = { outcome: { outcome: "cancelled" } };
@@ -65,6 +67,7 @@ export async function answerPermission(
       decision: "deny",
       decidedBy: "policy",
     });
+    deps.onPolicyDeny?.(decision.message);
     return hardenPolicyReject(req.options, select, decision.message);
   }
   const response = await deps.broker.request(ctx, item);

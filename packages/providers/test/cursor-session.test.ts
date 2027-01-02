@@ -190,6 +190,11 @@ describe("Cursor session over ACP", () => {
       reason:
         "This session has read-only permissions: it cannot edit files, commit or push. Report what you found instead.",
     });
+    const follow = logged("session/prompt").at(-1)?.params;
+    expect(JSON.stringify(follow)).toContain("policy denial, not a user reject");
+    expect(JSON.stringify(follow)).toContain(
+      "This session has read-only permissions: it cannot edit files, commit or push",
+    );
   });
 
   it("interrupts with session/cancel and cancels a waiting approval", async () => {

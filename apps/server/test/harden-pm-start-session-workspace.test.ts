@@ -1,4 +1,6 @@
-import type { Role } from "@codeden/contracts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { CreateProjectResponse, type Role } from "@codeden/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sameRealPath } from "../src/services/projects/detect";
 import { type Harness, startHarness, waitUntil } from "./support/harness";
@@ -77,5 +79,39 @@ describe("PM start_session workspace", () => {
     expect(session.startMeta?.workspaceMode).toBe("worktree");
     expect(session.session.worktreePath).not.toBeNull();
     expect(sameRealPath(session.session.cwd, h.repo)).toBe(false);
+  });
+
+  it("refuses a worktree when one cannot be made, and does not run in the project folder", async () => {
+    const folder = join(h.home, "not-a-repo");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "notes.txt"), "lyrics\n");
+    const created = CreateProjectResponse.parse(
+      (await h.api("POST", "/projects", { source: { type: "local", path: folder } })).body,
+    );
+    expect(created.detected.isGitRepo).toBe(false);
+    const res = await h.server.services.tools.call(
+      "start_session",
+      {
+        prompt: "Fix the typo",
+        purpose: "Fix typo",
+        workKey: "issue:297",
+        provider: "fake",
+        workspace: "worktree",
+      },
+      {
+        role: "pm" as Role,
+        sessionId: PM,
+        projectId: created.project.id,
+        caller: "mcp",
+        signal: new AbortController().signal,
+      },
+    );
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/not a git repository/i);
+    const sessions = h.server.services.sessionRepo.list({
+      projectId: created.project.id,
+      role: "agent",
+    });
+    expect(sessions).toEqual([]);
   });
 });
