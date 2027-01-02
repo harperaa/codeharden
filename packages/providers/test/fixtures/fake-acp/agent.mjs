@@ -12,7 +12,8 @@
 // recorded Cursor setup whose ids differ from `--list-models`. Unknown model values are
 // refused as the real CLI does (`Invalid params`).
 // FAKE_ACP_NO_MODELS=1: `session/new` reports no model option, like an agent that lists none.
-// FAKE_ACP_SCRIPT: a JSON file of steps each `session/prompt` runs in order:
+// FAKE_ACP_SCRIPT: a JSON file of steps each `session/prompt` runs in order
+// (a prompt whose text is a CodeDen policy follow-up only replies "Understood."):
 //   { "update": {...}, "session"? }       a session/update notification (`session`: a child's id)
 //   { "request": "<method>", "params" }   an agent request, waiting for the client's answer
 //                                         (`params.sessionId` sends it from a child session)
@@ -106,6 +107,12 @@ function ask(method, params) {
 const update = (u, sessionId = session) =>
   send({ method: "session/update", params: { sessionId, update: u } });
 
+function promptText(msg) {
+  const blocks = msg.params?.prompt;
+  if (!Array.isArray(blocks)) return "";
+  return blocks.map((block) => block?.text ?? block?.content?.text ?? "").join("");
+}
+
 async function prompt(msg) {
   let cancelled = false;
   const hang = new Promise((resolve) => {
@@ -116,7 +123,18 @@ async function prompt(msg) {
   });
   let end = { stopReason: "end_turn" };
   let cancelUsage;
-  for (const step of script) {
+  // A policy follow-up is a new prompt the model reads; it does not replay the first turn's tools.
+  const steps = promptText(msg).includes("policy denial, not a user reject")
+    ? [
+        {
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Understood." },
+          },
+        },
+      ]
+    : script;
+  for (const step of steps) {
     if (cancelled) break;
     if (step.update) update(step.update, step.session);
     else if (step.notify) send({ method: step.notify, params: { sessionId: session, ...step.params } });

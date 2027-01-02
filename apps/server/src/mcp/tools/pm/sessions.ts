@@ -54,7 +54,7 @@ export const listSessions = defineTool({
 export const startSession = defineTool({
   name: "start_session",
   description:
-    "Start an agent session in its own worktree to do one piece of work. Always pass a workKey (issue:<n>, pr:<n>, automation:<name> or request:<slug>) and a one-line purpose; add scope (paths or area) when known. For an issue whose author isn't trusted (not a trusted author, not CodeDen's GitHub account, no write access), it starts only in a turn the user's own message started; otherwise it is refused and you put the issue in the user's inbox with report_triage (decision 'ready'). If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'} (queue behind it), {resolution: 'skip'} (it is the same work), {resolution: 'join', sessionId} (send the prompt to the existing session) or {resolution: 'force', reason}.",
+    "Start an agent session to do one piece of work. By default it gets its own worktree. Pass workspace 'repo_root' only when the owner's request is to update or inspect this project's checkout or the local preview (for example bring local main up to date after a merge). A worktree that cannot be made is never replaced by the project folder. Always pass a workKey (issue:<n>, pr:<n>, automation:<name> or request:<slug>) and a one-line purpose; add scope (paths or area) when known. For an issue whose author isn't trusted (not a trusted author, not CodeDen's GitHub account, no write access), it starts only in a turn the user's own message started; otherwise it is refused and you put the issue in the user's inbox with report_triage (decision 'ready'). If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'} (queue behind it), {resolution: 'skip'} (it is the same work), {resolution: 'join', sessionId} (send the prompt to the existing session) or {resolution: 'force', reason}.",
   roles: ["pm"],
   scope: "project",
   alwaysLoad: true,
@@ -82,6 +82,12 @@ export const startSession = defineTool({
     provider: ProviderId.optional(),
     model: z.string().min(1).optional(),
     effort: ReasoningEffort.optional(),
+    workspace: z
+      .enum(["worktree", "repo_root"])
+      .optional()
+      .describe(
+        "Leave out (or 'worktree') for a new worktree. 'repo_root' runs in the project checkout, only when the owner's request is to update or inspect that checkout or the local preview.",
+      ),
     conflict: ConflictDecision.optional(),
     reportTo: z
       .enum(["orchestrator"])
@@ -121,6 +127,7 @@ export const startSession = defineTool({
       // it as the PM's.
       input: { text: input.prompt, from: "pm" },
       conflict: input.conflict,
+      ...(input.workspace ? { workspace: { mode: input.workspace } } : {}),
     });
     const result = await services.sessions.start(req);
     switch (result.status) {

@@ -33,6 +33,8 @@ export const CURSOR_AGENT: AcpAgentSpec = {
   offeredModel,
   extensions: cursorExtensions,
   allowListNotice: cursorAllowListNotice,
+  // Cursor CLI 2026.11.17 maps a reject to "User rejected" and ignores `_meta`.
+  followUpPolicyDenial: true,
 };
 
 /**

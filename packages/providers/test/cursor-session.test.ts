@@ -155,6 +155,7 @@ describe("Cursor session over ACP", () => {
       command: "git status",
     });
     expect(decided[1]).toMatchObject({ decidedBy: "user", decision: "deny", status: "declined" });
+    expect(logged("answer:session/request_permission")[1]?.params._meta).toBeUndefined();
   });
 
   it("asks for every edit under supervised, and refuses edits in read-only (ask mode)", async () => {
@@ -180,10 +181,20 @@ describe("Cursor session over ACP", () => {
     };
     await readOnly.reader.turn("Edit it");
     expect(logged("session/set_mode").map((m) => m.params.modeId)).toContain("ask");
-    expect(logged("answer:session/request_permission").at(-1)?.params.outcome).toEqual({
+    const denied = logged("answer:session/request_permission").at(-1)?.params;
+    expect(denied?.outcome).toEqual({
       outcome: "selected",
       optionId: "reject-once",
     });
+    expect(denied?._meta).toEqual({
+      reason:
+        "This session has read-only permissions: it cannot edit files, commit or push. Report what you found instead.",
+    });
+    const follow = logged("session/prompt").at(-1)?.params;
+    expect(JSON.stringify(follow)).toContain("policy denial, not a user reject");
+    expect(JSON.stringify(follow)).toContain(
+      "This session has read-only permissions: it cannot edit files, commit or push",
+    );
   });
 
   it("interrupts with session/cancel and cancels a waiting approval", async () => {

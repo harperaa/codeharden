@@ -1,5 +1,6 @@
 import type { ItemOf } from "@codeden/contracts";
 import type { ApprovalBroker } from "../approvals";
+import { hardenPolicyReject } from "../harden/acp-permission";
 import { hardenReadOnlyScope, hardenRemembers } from "../harden/read-only-ask";
 import { shorten, toJson } from "../util/text";
 import { type AcpToolState, commandOf, mcpOf, pathsOf, workdirOf } from "./items";
@@ -18,6 +19,8 @@ export interface AcpApprovalDeps {
   trustedServers: readonly string[];
   /** The agent's own answer to this request (`AcpExtensions.permission`), if it has one. */
   own?: (call: AcpToolState) => Promise<AcpPermissionResult> | undefined;
+  /** A policy denial, with the policy message. A user reject does not call this. */
+  onPolicyDeny?: (reason: string) => void;
 }
 
 const CANCELLED: AcpPermissionResult = { outcome: { outcome: "cancelled" } };
@@ -64,7 +67,8 @@ export async function answerPermission(
       decision: "deny",
       decidedBy: "policy",
     });
-    return select(req.options, "reject");
+    deps.onPolicyDeny?.(decision.message);
+    return hardenPolicyReject(req.options, select, decision.message);
   }
   const response = await deps.broker.request(ctx, item);
   if (response.kind === "approval" && response.decision !== "deny") {
