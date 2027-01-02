@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts the Linux desktop builds the way a person does, and requires each to come up and to
-# quit (Linux only; .github/workflows/harden-desktop.yml runs it after packaging, before the
+# quit (Linux only; .github/workflows/harden-release.yml runs it after packaging, before the
 # installers are uploaded). It starts, one after the other:
 #
 #   - the unpacked app (release/linux-unpacked/<executable>), from a copy whose sandbox helper

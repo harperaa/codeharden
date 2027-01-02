@@ -74,6 +74,30 @@ if [ "${1:-}" = "label" ] && [ "${2:-}" = "create" ]; then
   printf '%s\n' "$3" >> "$state/labels-created"
   exit 0
 fi
+# The release workflow's runs (release.sh --publish): `gh run list` answers from
+# $GH_STATE/release-runs.json with the call's own filter; `gh run rerun` and `gh workflow run`
+# start nothing and are written to $GH_STATE/started. A line "RERUN", "START" or "RUNS" in
+# $GH_STATE/fail makes that call fail.
+case "${1:-} ${2:-}" in
+  "run list" | "run rerun" | "workflow run")
+    case "$2" in list) name=RUNS ;; rerun) name=RERUN ;; *) name=START ;; esac
+    if [ -f "$state/fail" ] && grep -qx "$name" "$state/fail"; then
+      echo "gh: HTTP 502" >&2
+      exit 1
+    fi
+    if [ "$name" != "RUNS" ]; then
+      printf '%s\n' "$*" >> "$state/started"
+      exit 0
+    fi
+    runs='[]'
+    if [ -f "$state/release-runs.json" ]; then runs=$(cat "$state/release-runs.json"); fi
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "--jq" ]; then printf '%s' "$runs" | jq -r "$2"; exit 0; fi
+      shift
+    done
+    exit 2
+    ;;
+esac
 [ "${1:-}" = "api" ] || { echo "stub gh: unexpected call: $*" >&2; exit 2; }
 shift
 method="GET" path="" filter="" fields="" paginate=0

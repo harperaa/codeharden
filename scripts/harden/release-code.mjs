@@ -1,5 +1,5 @@
-// The release code: the second factor of a real run of the "Desktop installers" workflow
-// (.github/workflows/harden-desktop.yml; docs/codeharden-desktop-release.md, "The release
+// The release code: the second factor of a real run of the "Release CodeHarden" workflow
+// (.github/workflows/harden-release.yml; docs/codeharden-desktop-release.md, "The release
 // code"). The owner approves the run's `release` environment on GitHub and types the current
 // six-digit code of their authenticator app into the approval's comment. Each signing job runs
 // this first, before anything is checked out, and stops unless:
@@ -115,12 +115,12 @@ export function checkReleaseCode({ approvals, owner, secret, approval = "", seco
   }
   if (!Array.isArray(approvals)) {
     return fail(
-      "This run's approvals could not be read, so the release code can't be checked. Nothing was built.",
+      "This run's approvals could not be read, so the release code can't be checked. Nothing was signed or published.",
     );
   }
   if (typeof owner !== "string" || owner === "") {
     return fail(
-      "The repository's owner is not known, so the approval can't be checked. Nothing was built.",
+      "The repository's owner is not known, so the approval can't be checked. Nothing was signed or published.",
     );
   }
   const reviews = approvals.filter(namesRelease);
@@ -152,20 +152,20 @@ export function checkReleaseCode({ approvals, owner, secret, approval = "", seco
   const approved = reviews.filter((review) => review.state === "approved");
   if (approved.length === 0) {
     return fail(
-      `This run has no approval of the environment "${ENVIRONMENT}". Nothing was built: run the workflow again and approve it with the current code.`,
+      `This run has no approval of the environment "${ENVIRONMENT}". Nothing was signed or published: run the workflow again and approve it with the current code.`,
     );
   }
   const byOwner = approved.filter((review) => sameLogin(review.user?.login, owner));
   if (byOwner.length === 0) {
     const who = [...new Set(approved.map((review) => String(review.user?.login ?? "unknown")))];
     return fail(
-      `This run was approved by ${who.join(", ")}, not by the repository's owner ${owner}: only the owner's approval with the release code lets a real run sign and publish. Nothing was built.`,
+      `This run was approved by ${who.join(", ")}, not by the repository's owner ${owner}: only the owner's approval with the release code lets a real run sign and publish. Nothing was signed or published.`,
     );
   }
   const good = byOwner.find((review) => codeMatches(key, review.comment ?? "", seconds));
   if (!good) {
     return fail(
-      `The approval comment is not a valid code: run the workflow again and type the current code when approving (${DOCS}). Nothing was built.`,
+      `The approval comment is not a valid code: run the workflow again and type the current code when approving (${DOCS}). Nothing was signed or published.`,
     );
   }
   return {

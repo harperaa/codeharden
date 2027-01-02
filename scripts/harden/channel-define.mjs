@@ -38,7 +38,7 @@
 //   HARDEN_RELEASE_PACK `1` makes every read of the channel in that process strict; unset, empty
 //                       or `0` leaves it an ordinary build
 // apps/desktop/scripts/package.mjs sets it whenever it builds installers (every run without
-// `--dir`: `pnpm desktop:dist` and the "Desktop installers" workflow, its dry run included),
+// `--dir`: `pnpm desktop:dist` and the "Release CodeHarden" workflow, its dry run included),
 // before it reads the channel and loads electron-builder.config.mjs, so the two can't differ.
 // `pnpm desktop:build`, `pnpm desktop:dev` and the tests never set it. Set it yourself to make
 // another step strict too (`HARDEN_RELEASE_PACK=1 pnpm build`).

@@ -158,7 +158,7 @@ Why the floor is a post-quantum control:
 | N1 | Update check (`dist-tags`) | `apps/server/src/services/updates/registry.ts` | `registry.npmjs.org`: `X25519MLKEM768` (Node and Electron clients) | ✅ Hybrid | None |
 | N2 | Self-update (`npm install … --prefix <staging>`) | `services/updates/installer.ts` | npm on the user's Node → hybrid; integrity per npm's lockfile checks | ✅ Hybrid | Keep the floor (PR a) |
 | N3 | Registry install without npm (Claude SDK on desktop) | `packages/providers/src/util/registry-install.ts` | Hybrid; `dist.integrity` SHA-512 checked | ✅ Hybrid | None |
-| N4 | Publish (`scripts/harden/publish.sh`, `npm-release.mjs`) | owner's machine | npm web sign-in and publish on Node 24 → hybrid | ✅ Hybrid | None |
+| N4 | Publish (`.github/workflows/harden-release.yml`; by hand `scripts/harden/publish.sh`, `npm-release.mjs`) | GitHub runner; owner's machine | npm Trusted Publishing, or web sign-in and publish by hand, on Node 24 → hybrid | ✅ Hybrid | None |
 | N5 | Release commit and tag (`scripts/harden/release.sh`) | owner's machine | `git push` and `gh` to GitHub: classical (G2, G3) | ❌ Vendor | Track; SSH push is hybrid with PR d |
 
 ### Desktop app
@@ -167,7 +167,7 @@ Why the floor is a post-quantum control:
 |---|---|---|---|---|
 | D1 | Server and runner inside the app (Electron-as-Node, BoringSSL) | `apps/desktop/src/main/server-process.ts` | Client offers `X25519MLKEM768` first; real handshakes to OpenAI, ElevenLabs, npm and Vercel hybrid; GitHub classical | Guard the Electron line in the floor test (PR a) |
 | D2 | Update feed (electron-updater 6.8.11, GitHub provider) | `apps/desktop/src/main/updates/`, `electron-builder.config.mjs` | Feed metadata from `github.com` (classical); files from `release-assets.githubusercontent.com` / `objects.githubusercontent.com` (hybrid). SHA-512 from the feed; macOS self-update requires a Developer ID signature | Track GitHub |
-| D3 | Code signing and notarisation (Apple Developer ID, Windows Authenticode) | `electron-builder.config.mjs`, `.github/workflows/harden-desktop.yml` | RSA/ECDSA signatures: not harvest-now | Track Apple and Microsoft ML-DSA plans |
+| D3 | Code signing and notarisation (Apple Developer ID, Windows Authenticode) | `electron-builder.config.mjs`, `scripts/harden/mac-sign.mjs` | RSA/ECDSA signatures: not harvest-now | Track Apple and Microsoft ML-DSA plans |
 | D4 | Cookie encryption fuse | `electron-builder.config.mjs` | OS-keyed symmetric encryption, local | None |
 
 ### Cloud sandboxes

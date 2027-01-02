@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// The manual npm release of CodeHarden. A person runs it; nothing here runs in CI.
+// Packs CodeHarden for npm, and publishes it by hand. The Release CodeHarden workflow runs `pack`
+// and a rehearsal of `publish`, and does the real publish itself, without this script.
 //
 //   node scripts/harden/npm-release.mjs pack      build, stage, pack and check the tarball
 //   node scripts/harden/npm-release.mjs login     sign in to npm in the browser (prints the URL to open)

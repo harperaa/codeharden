@@ -63,6 +63,12 @@ export function permissions(job) {
 export const triggers = (text) =>
   text.slice(text.indexOf("\non:\n"), text.indexOf("\npermissions:"));
 
+/** The workflow's own `env:`, which every job has: plain values, by name. */
+export function workflowEnv(text) {
+  const block = /^env:\n((?: {2}.*\n)+)/m.exec(text)[1];
+  return Object.fromEntries([...block.matchAll(/^ {2}(\w+): (.+)$/gm)].map((m) => [m[1], m[2]]));
+}
+
 /** The block between two marker comments, without its indentation's variation. */
 export function marked(text, name) {
   return [...text.matchAll(new RegExp(`# ${name}:begin\\n([\\s\\S]*?)# ${name}:end`, "g"))].map(
@@ -76,3 +82,18 @@ export const D = "$";
 export const SCRIPT = `${D}{script}`;
 /** A workflow line `NAME: ${{ value }}`. */
 export const expression = (name, value) => `${name}: ${D}{{ ${value} }}`;
+
+/** The `run: |` block of the first step called `name`, with its indentation removed. */
+export function stepScript(text, name) {
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => l.trim() === `- name: ${name}`);
+  if (start < 0) throw new Error(`the workflow has no step "${name}"`);
+  const run = lines.findIndex((l, i) => i > start && /^\s+run: \|$/.test(l));
+  const indent = lines[run].search(/\S/);
+  const body = [];
+  for (const line of lines.slice(run + 1)) {
+    if (line.trim() !== "" && line.search(/\S/) <= indent) break;
+    body.push(line.slice(indent + 2));
+  }
+  return body.join("\n");
+}

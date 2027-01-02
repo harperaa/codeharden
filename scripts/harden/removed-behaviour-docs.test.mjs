@@ -87,10 +87,27 @@ const REMOVED = [
     ],
   },
   {
+    id: "release-by-hand-and-approval",
+    what: 'npm published only by hand, the installers by a separate "Desktop installers" workflow, and every release waiting for the owner\'s approval',
+    replacedBy:
+      '`scripts/harden/release.sh --publish` and the "Release CodeHarden" workflow (`harden-release.yml`), which publishes npm, the installers and the GitHub release on automatic checks; an approval is optional and a publish by hand is the fallback (docs/codeharden-release.md)',
+    phrases: [
+      /\bharden-desktop\.yml\b/,
+      /"?\bDesktop installers\b"? workflow\b/i,
+      /\bnothing (?:here )?(?:publishes|is published|runs)(?: to npm)? (?:from|in) CI\b/i,
+      /\bno Trusted Publishing\b/i,
+      /\bnpm\b[^.\n]{0,40}\bis (?:published|done) by hand\b/i,
+      /\binstallers\b[^.\n]{0,60}\bwaits? for the owner's (?:own )?approval\b/i,
+      /\bnpm is published by the owner's own approval\b/i,
+      /\binstallers are built by a manual workflow\b/i,
+      /\brelease workflow runs no unit tests\b/i,
+    ],
+  },
+  {
     id: "release-yml-path",
     what: "upstream's Release workflow (`.github/workflows/release.yml`) as CodeHarden's release path",
     replacedBy:
-      '`scripts/harden/release.sh` for the release, `scripts/harden/publish.sh` for npm and the "Desktop installers" workflow (`harden-desktop.yml`) for the installers; release.yml stays disabled (AGENTS.md "Releasing")',
+      '`scripts/harden/release.sh --publish` for the release, which starts the "Release CodeHarden" workflow (`harden-release.yml`) for npm and the installers; release.yml stays disabled (AGENTS.md "Releasing")',
     phrases: [
       /\brelease\.yml\b[^.\n]{0,40}\b(?:publishes|releases|tags|cuts)\b/i,
       /\bRelease workflow (?:publishes|releases|cuts|makes|tags) (?:CodeHarden|the release|a release|this fork)/i,
@@ -337,6 +354,13 @@ const ALLOWED = [
       "upstream's security doc describes upstream's ask; CodeHarden refuses instead, listed in docs/harden/UPSTREAM-DEVIATIONS.md row 17",
   },
   {
+    id: "release-yml-path",
+    file: "docs/harden/UPSTREAM-DEVIATIONS.md",
+    pattern:
+      /^\| 44 \| Releasing \| A pushed version tag, or a person, starts the Release workflow/,
+    reason: "the row's Upstream column describes upstream's release, which the fork doesn't use",
+  },
+  {
     id: "os-temp-writable-without-asking",
     file: "docs/DESIGN.md",
     pattern: /^- \*\*The OS temp directory\*\* \(`os\.tmpdir\(\)`/,
@@ -357,6 +381,8 @@ const FULL_TEXT = [
   /^docs\/.+\.md$/,
   /^README\.md$/,
   /^AGENTS\.md$/,
+  // The project's own principles, which the managers and the factory work by.
+  /^\.codeden\/VISION\.md$/,
   /^apps\/server\/templates\/harden-sync\//,
 ];
 /** The fork's scripts (shell, JS/TS, and extensionless ones such as the hook) and contracts. */
@@ -433,6 +459,7 @@ describe("docs and comments don't describe removed behaviour", () => {
   it("no scanned line describes removed behaviour outside the allowed list", () => {
     const files = trackedFiles().filter((file) => scanMode(file));
     expect(files).toContain("AGENTS.md");
+    expect(files).toContain(".codeden/VISION.md");
     expect(files).toContain("docs/codeharden-sync-cooldown.md");
     expect(files).toContain("scripts/harden/sync-merge.sh");
     const used = new Set();
@@ -491,6 +518,12 @@ describe("docs and comments don't describe removed behaviour", () => {
         "After the workflow merges a sync it makes a release on `harden`.",
         "| It is released | right after the merge, in the same run |",
         "The sync workflow's release job runs the same script.",
+      ],
+      "release-by-hand-and-approval": [
+        "A release is cut by script, npm is published by the owner's own approval for each release.",
+        "So nothing publishes from CI, and no token is stored anywhere.",
+        "Desktop installers are built by a manual workflow.",
+        "- **Releases:** the release workflow runs no unit tests of its own.",
       ],
       "release-yml-path": [
         "Pushing the tag triggers the Release workflow, which publishes to npm.",
@@ -559,6 +592,7 @@ describe("docs and comments don't describe removed behaviour", () => {
     expect(scanMode("docs/codeharden-sync-cooldown.md")).toBe("text");
     expect(scanMode("README.md")).toBe("text");
     expect(scanMode("AGENTS.md")).toBe("text");
+    expect(scanMode(".codeden/VISION.md")).toBe("text");
     expect(scanMode("apps/server/templates/harden-sync/upstream-sync-review.md")).toBe("text");
     expect(scanMode("scripts/harden/sync-merge.sh")).toBe("comments");
     expect(scanMode("scripts/harden/hooks/pre-push")).toBe("comments");

@@ -27,14 +27,14 @@
 #   - the labels sync-approved, sync-needs-review and sync-hold;
 #   - Actions enabled, the "Upstream sync merge" workflow enabled, the Release workflow
 #     disabled;
-#   - a look, by name only, for the secret RELEASE_TOTP_SECRET (the release code's key) in
-#     the `release` environment, when that environment exists;
+#   - unless RELEASE_APPROVAL is none, a look, by name only, for the secret RELEASE_TOTP_SECRET
+#     (the release code's key) in the `release` environment, when that environment exists;
 #   - a report, read only, of the working branch's protection: whether "CI result" and "Sync
 #     quarantine" are required status checks there, whether deleting and force-pushing it are
 #     blocked, and any ruleset that targets no branch (setup-fork-protection.sh).
 # It creates no environment, branch protection or ruleset, and touches no secret: the
-# `release` environment that the Desktop installers workflow signs and publishes behind, and
-# its secrets, are made by the owner, by hand (they are named under "Left for you").
+# `release` environment that the Release CodeHarden workflow signs and publishes in, and its
+# secrets, are made by the owner, by hand (they are named under "Left for you").
 # It never forces a push, never deletes or rewrites anything and stores no token: the one
 # upstream commit is fetched over HTTPS without credentials, by its id, and everything else
 # uses your own sign-in. A step
@@ -348,23 +348,24 @@ workflow "$SYNC_WORKFLOW" enable "Upstream sync merge"
 workflow "$RELEASE_WORKFLOW" disable "Release"
 echo
 
-# --- The desktop installers' release code --------------------------------------------------
+# --- The release code ----------------------------------------------------------------------
 
-# A real run of the Desktop installers workflow signs only after the owner approved it with
-# the current code of the environment secret RELEASE_TOTP_SECRET. Only whether a secret of
-# that name exists is asked (GitHub lists names, never values); nothing is created or stored.
-echo "Desktop installers"
+# Unless RELEASE_APPROVAL is none, a real run of the Release CodeHarden workflow signs and
+# publishes only after the owner approved it with the current code of the environment secret
+# RELEASE_TOTP_SECRET. Only whether a secret of that name exists is asked (GitHub lists names,
+# never values); nothing is created or stored.
+echo "Releases"
 release_code_doc='docs/codeharden-desktop-release.md, "The release code"'
 if [ "$(variable RELEASE_APPROVAL)" = "none" ]; then
-  ok "RELEASE_APPROVAL is none: a run that nobody approves needs no release code"
+  ok "RELEASE_APPROVAL is none: a release goes through on its automatic checks"
 elif names=$(gh api --paginate "repos/${repo}/environments/release/secrets" --jq '.secrets[].name' 2> "$err_file"); then
   if printf '%s\n' "$names" | grep -qx 'RELEASE_TOTP_SECRET'; then
     ok "the environment release has the secret RELEASE_TOTP_SECRET (the release code's key)"
   else
-    manual "add the secret RELEASE_TOTP_SECRET to the environment release: without it a real run of the Desktop installers workflow stops after the approval. Make your own key (${release_code_doc})."
+    manual "add the secret RELEASE_TOTP_SECRET to the environment release: without it a release stops after the approval. Make your own key (${release_code_doc}), or set the variable RELEASE_APPROVAL to none to release on the automatic checks alone."
   fi
 elif grep -q -e 'Not Found' -e 'HTTP 404' "$err_file"; then
-  echo "  later         no environment release yet; when you make it, add the secret RELEASE_TOTP_SECRET too (${release_code_doc})"
+  echo "  later         no environment release yet (docs/codeharden-release.md, \"Set it up, once\")"
 else
   manual "check that the environment release has the secret RELEASE_TOTP_SECRET (gh couldn't list its secret names; it needs admin rights: $(why))"
 fi
@@ -408,17 +409,21 @@ cat << EOF
     docs/codeharden-sync-cooldown.md has the steps.
   - Optional, once per clone: git config core.hooksPath scripts/harden/hooks runs typecheck
     and lint before each push. The tests run in CI, on pull requests into ${branch}.
-  - Releases: scripts/harden/release.sh --dry-run, then --push. npm: scripts/harden/publish.sh,
-    signed in to npm as the owner of ${package}.
-  - Desktop installers: the "Desktop installers" workflow, run by hand. A dry run works at
-    once. A run that publishes waits for an approval and reads its signing secrets from a
-    GitHub environment named release, which only you can make: Settings > Environments, with
-    required reviewers, only the branch ${branch}, and the secrets as environment secrets.
-    One of them is RELEASE_TOTP_SECRET, the key of the release code you type when you
-    approve a run: make your own, nothing is shared with the repository you forked.
-    This script creates no environment and touches no secret. Without certificates or
-    reviewers, set the variables SIGNED_INSTALLERS=none and RELEASE_APPROVAL=none instead.
-    docs/codeharden-desktop-release.md has the steps.
-  - The Release workflow (${RELEASE_WORKFLOW}) stays disabled; nothing publishes from CI.
+  - Releases: scripts/harden/release.sh --dry-run, then --publish. It makes the release and
+    starts the "Release CodeHarden" workflow, which publishes npm, the desktop installers and
+    the GitHub release. Set it up once (docs/codeharden-release.md, "Set it up, once"):
+      - on npmjs.com, make this repository, the workflow harden-release.yml and the
+        environment release the trusted publisher of ${package};
+      - under Settings > Environments, make the environment release: only the branch ${branch},
+        and the signing secrets as environment secrets. This script creates no environment
+        and touches no secret;
+      - set the variable RELEASE_APPROVAL to none to release on the automatic checks alone.
+        Without it every release waits for your approval, with the release code whose key is
+        RELEASE_TOTP_SECRET: make your own, nothing is shared with the repository you forked;
+      - without an Apple certificate, set the variable SIGNED_INSTALLERS to none;
+      - switch on CodeQL's default setup (Settings > Advanced Security): a release waits for
+        its run.
+    A dry run of the workflow works at once.
+  - The Release workflow (${RELEASE_WORKFLOW}) stays disabled: it is upstream's.
 EOF
 if [ "$manual_count" -gt 0 ]; then exit 1; fi

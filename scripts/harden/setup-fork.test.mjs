@@ -225,7 +225,10 @@ describe("setup-fork.sh", () => {
     const later = world().run(["--package", "example-harden"]);
     expect(later.code).toBe(0);
     expect(later.out).toContain("later         no environment release yet");
-    expect(later.out).toContain("RELEASE_TOTP_SECRET, the key of the release code");
+    expect(later.out).toContain("environment release the trusted publisher of example-harden");
+    expect(later.out).toContain(
+      "RELEASE_APPROVAL to none to release on the automatic checks alone",
+    );
 
     const missing = world({ "release-secrets": "CSC_LINK\nCSC_KEY_PASSWORD" });
     const without = missing.run(["--package", "example-harden"]);

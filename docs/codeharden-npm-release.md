@@ -1,6 +1,8 @@
-# Publishing CodeHarden to npm
+# Publishing CodeHarden to npm by hand
 
-CodeHarden is published to npm by hand, for the releases you choose. Not every CodeHarden release has to go to npm: installs update to the newest version npm has, and skip the ones in between.
+A release normally publishes to npm by itself: `scripts/harden/release.sh --publish` starts the workflow that does it ([Releasing CodeHarden](codeharden-release.md)). This page is the other way, for when that workflow can't be used: the same package, built and checked on your machine and approved by you in the browser. A version published this way has no provenance on npm.
+
+If you publish by hand and then run the workflow for the same tag, it leaves npm as it is and adds the rest.
 
 The package is `codeharden`. The repository's `apps/cli/package.json` keeps upstream's name and version; `scripts/harden/publish.sh` (through `scripts/harden/npm-release.mjs`, which does the work) writes the release manifest into a staging folder at pack time (name, command, version, repository links) and changes nothing in the repository.
 
@@ -24,7 +26,7 @@ The package is `codeharden`. The repository's `apps/cli/package.json` keeps upst
    scripts/harden/release.sh --push      # commits, tags and pushes both in one atomic push
    ```
 
-   It writes `VERSION` (the time now in America/New_York), a new entry on top of `CODEHARDEN-CHANGELOG.md` and `state/upstream-base`, in one commit `release: <version> (upstream <sha>)` tagged `v<version>`. Without `--push` it stays local and prints the push command. It refuses if the tag exists or tracked files have changes. No workflow runs it: after a sync is merged on your yes, the release is this step too.
+   It writes `VERSION` (the time now in America/New_York), a new entry on top of `CODEHARDEN-CHANGELOG.md` and `state/upstream-base`, in one commit `release: <version> (upstream <sha>)` tagged `v<version>`. Without `--push` it stays local and prints the push command. It refuses if the tag exists or tracked files have changes. No workflow makes this commit: after a sync is merged on your yes, the release is this step too.
 
    **The quarantine.** Before every release the script asks GitHub (it needs `gh`, signed in) about what was merged since the last one: whether the pull request that brought upstream commits in was approved and its upstream commit had been on upstream's branch for 48 hours when it was merged, and whether a pull request that was squashed or rebased carried any. If one had not, or if GitHub can't be asked, it refuses, changes nothing, and says which sync it is, why, and what to enter in the waiver. `--dry-run` gives the same verdict. A sync that was merged early does not become releasable by waiting: you waive it, with the "Waive sync quarantine" workflow, or it stays out. [The 48-hour quarantine](codeharden-sync-cooldown.md) has the steps.
 
@@ -89,6 +91,6 @@ The package is `codeharden`. The repository's `apps/cli/package.json` keeps upst
 
 - **A version can't be published twice**, and npm restricts unpublishing after 72 hours. If a release is wrong, publish a newer one and mark the bad one: `npm deprecate codeharden@<version> "<reason>"`.
 - **The registry is always named** (`https://registry.npmjs.org`), so an npm config pointing elsewhere can't redirect a publish. `--registry` exists for tests.
-- **Desktop installers** are a separate, manual step on GitHub: [Publishing CodeHarden's desktop installers](codeharden-desktop-release.md).
-- **Nothing is published to npm from CI.** The Release workflow stays disabled, no npm token is stored anywhere, and there is no Trusted Publishing or provenance: every publish is you, signed in, at your machine.
+- **The desktop installers and the GitHub release** come from the workflow: [Releasing CodeHarden](codeharden-release.md).
+- **No npm token is stored anywhere**, here or on GitHub. Upstream's Release workflow (`release.yml`) stays disabled.
 - **A fork's own package:** in a fork of CodeHarden the package is the fork's `PACKAGE_NAME` repository variable, the links point at the fork's own repository (the `origin` remote) and its working branch; `publish.sh` reads them with `gh`, or from the environment (`PACKAGE_NAME`, `RELEASE_REPOSITORY`, `HARDEN_BRANCH`). Outside `harperaa/codeharden` there is no default package name: packing refuses until `PACKAGE_NAME` is set. Setting a fork up: [Make your own hardened fork](../README.md#make-your-own-hardened-fork).
