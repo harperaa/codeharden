@@ -305,14 +305,10 @@ function noticeDetail(n: Notice): string {
       return ` · ${n.data.workKey} requested by ${n.data.requestedBy.kind}, matches ${n.data.existing.map((w) => w.workKey).join(", ")} (conflict ${short(n.data.conflictId)} waits in the user's inbox)`;
     case "pm.message":
       return ` · ${quote(n.data.text, 2000)}`;
-    case "orchestrator.message": {
+    case "orchestrator.message":
       // A held-back message is the task itself: deliver all of it, as a direct message would.
-      const files =
-        n.data.artifactIds && n.data.artifactIds.length > 0
-          ? ` · artifacts: ${n.data.artifactIds.join(", ")}`
-          : "";
-      return ` · ${quote(n.data.text, Number.POSITIVE_INFINITY)}${files}`;
-    }
+      // Files ride as attachments on the same turn, copied onto the PM that is woken.
+      return ` · ${quote(n.data.text, Number.POSITIVE_INFINITY)}`;
     case "reminder":
       return ` · ${quote(n.data.note, 2000)} (scheduled for ${n.notBefore ?? n.createdAt})`;
     case "factory.update":

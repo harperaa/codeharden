@@ -100,27 +100,26 @@ export function withAttachmentIdNote(input: UserInput): UserInput {
   return { ...input, text: `${input.text}\n\n${note}` };
 }
 
-/** Artifact ids named on stored attachments. */
-export function artifactIdsOf(input: UserInput): string[] {
-  return input.attachments.flatMap((attachment) => {
-    const id = artifactIdOf(attachment);
-    return id ? [id] : [];
-  });
-}
-
-/** Attachments for artifacts the receiver already owns (held copies on a later wake). */
-export function attachmentsOfOwned(
+/**
+ * Copy a held message's artifacts onto the session that receives the next wake. The ids are
+ * the sender's own, checked again here, so a replaced PM still gets files it can open.
+ */
+export function copyHeldTo(
   artifacts: ArtifactStore,
   ids: readonly string[],
-  ownerSessionId: string,
+  fromSessionId: string | null,
+  receiver: Pick<Session, "id" | "projectId">,
+  home: string | undefined,
 ): Attachment[] {
-  return ids.map((id) => {
-    const artifact = findOwned(artifacts, id);
-    if (artifact.sessionId !== ownerSessionId) {
-      throw badRequest(`Artifact ${id} belongs to another session`, "foreign_artifact");
-    }
-    return attachmentOf(artifact);
-  });
+  if (ids.length === 0) return [];
+  const attachments = attachmentsFromCaller(artifacts, fromSessionId, ids, home);
+  return copyPassedArtifacts(
+    artifacts,
+    { text: "", attachments },
+    fromSessionId ?? undefined,
+    receiver,
+    home,
+  ).attachments;
 }
 
 function ownedArtifact(

@@ -35,8 +35,11 @@ export interface NoticeDeliveryDeps {
    */
   retryDelaysMs?: number[];
   log?: (message: string) => void;
-  /** Copies of artifacts a held orchestrator message carries, already stored on the PM. */
-  heldAttachments?: (session: Session, ids: string[]) => Attachment[];
+  /**
+   * Copies of a held orchestrator message's artifacts, stored on the session being woken.
+   * `fromSessionId` is the orchestrator that sent the held message.
+   */
+  heldAttachments?: (session: Session, ids: string[], fromSessionId: string | null) => Attachment[];
 }
 
 /** Whether a stored notice should wake its target (older notices didn't record it). */
@@ -78,13 +81,12 @@ export class NoticeDelivery {
         .filter((n) => !this.claimed.has(n.id));
       parts.push(...(pending.length > 0 ? [renderNotices(pending, this.deps.projectName)] : []));
       parts.push(input.text);
-      const heldIds = pending.flatMap((n) =>
-        n.type === "orchestrator.message" ? (n.data.artifactIds ?? []) : [],
-      );
-      const held =
-        heldIds.length > 0 && this.deps.heldAttachments
-          ? this.deps.heldAttachments(session, heldIds)
-          : [];
+      const held = pending.flatMap((n) => {
+        if (n.type !== "orchestrator.message") return [];
+        const ids = n.data.artifactIds ?? [];
+        if (ids.length === 0 || !this.deps.heldAttachments) return [];
+        return this.deps.heldAttachments(session, ids, n.data.fromSessionId);
+      });
       const ids = pending.map((n) => n.id);
       for (const id of ids) this.claimed.add(id);
       if (pending.length > 0) this.deps.cards.add(session.id, pending);

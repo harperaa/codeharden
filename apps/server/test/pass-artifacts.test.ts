@@ -370,4 +370,116 @@ describe("a PM start or message with artifact ids", () => {
       ),
     ).rejects.toThrow(/No artifact/);
   });
+
+  it("copies an orchestrator message onto the PM, and copies on steer, wait, and not on skip", async () => {
+    role("orc", "orchestrator", null);
+    role("pm1", "pm");
+    const mine = save("orc", "from-orch.txt", "orch-bytes");
+    const delivered: Array<{ name: string; input?: UserInput }> = [];
+    sessions = new SessionService({
+      repo,
+      projects: {
+        get: () => ({
+          id: PROJECT,
+          path: dir,
+          defaultProvider: null,
+          archivedAt: null,
+          isGitRepo: false,
+        }),
+      },
+      runner: {
+        providers: () => [fake],
+        isConnected: () => true,
+        request: vi.fn(async (command: { name: string; input?: UserInput }) => {
+          delivered.push(command);
+          return {};
+        }),
+      },
+      settings: { get: () => Settings.parse({}) },
+      launcher: { launch },
+      inbox: new InboxService(database.db, store, () => async () => undefined),
+      outbox,
+      artifacts,
+      home: dir,
+      store,
+      tokens: { revokeSession: () => {} },
+    } as unknown as SessionServiceDeps);
+
+    await sessions.send(
+      "pm1",
+      {
+        input: {
+          text: "see this",
+          from: "orchestrator",
+          attachments: attachmentsFromCaller(artifacts, "orc", [mine.id], dir),
+        },
+        whenBusy: "queue",
+      },
+      "orchestrator",
+    );
+    const pmFile = delivered[0]?.input ? fileOf(delivered[0].input) : undefined;
+    if (!pmFile) throw new Error("PM did not receive the orchestrator file");
+    expect(pmFile.path).toContain("pm1");
+    expect(readFileSync(pmFile.path, "utf8")).toBe("orch-bytes");
+    expect(delivered[0]?.input?.text).toContain(
+      artifacts.list({ sessionId: "pm1" }).find((a) => a.name === "from-orch.txt")?.id ?? "",
+    );
+
+    const first = await sessions.start(startAsPm({ input: { text: "go", from: "pm" } }));
+    if (first.status !== "started") throw new Error(first.status);
+    await sessions.launching.get(first.sessionId);
+    repo.update(first.sessionId, (s) => ({ ...s, status: "running" }));
+    const follow = save("pm1", "steer.txt", "steer-bytes");
+    await sessions.send(
+      first.sessionId,
+      {
+        input: {
+          text: "steer this",
+          from: "pm",
+          attachments: attachmentsFromCaller(artifacts, "pm1", [follow.id], dir),
+        },
+        whenBusy: "steer",
+      },
+      "pm",
+    );
+    const steered = delivered.find((c) => c.name === "session.steer")?.input;
+    if (!steered) throw new Error("expected a steer");
+    expect(readFileSync(fileOf(steered).path, "utf8")).toBe("steer-bytes");
+
+    const beforeSkip = artifacts.list().length;
+    const skipped = await sessions.start(
+      startAsPm({
+        conflict: { resolution: "skip" },
+        input: {
+          text: "same work",
+          from: "pm",
+          attachments: attachmentsFromCaller(artifacts, "pm1", [follow.id], dir),
+        },
+      }),
+    );
+    expect(skipped).toEqual({ status: "skipped" });
+    expect(artifacts.list().length).toBe(beforeSkip);
+
+    const waited = await sessions.start(
+      startAsPm({
+        workKey: "request:look-at-log",
+        conflict: { resolution: "wait" },
+        input: {
+          text: "wait then read",
+          from: "pm",
+          attachments: attachmentsFromCaller(artifacts, "pm1", [follow.id], dir),
+        },
+      }),
+    );
+    if (waited.status !== "queued") throw new Error(waited.status);
+    const pending = repo.find(waited.sessionId)?.startMeta?.pending?.input;
+    const stored = pending?.attachments[0];
+    if (stored?.type !== "file" || stored.source?.type !== "artifact") {
+      throw new Error("queued start did not keep a copied file");
+    }
+    expect(artifacts.get(stored.source.artifactId).sessionId).toBe(waited.sessionId);
+    expect(readFileSync(artifacts.filePath(artifacts.get(stored.source.artifactId)), "utf8")).toBe(
+      "steer-bytes",
+    );
+  });
 });

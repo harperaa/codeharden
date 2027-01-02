@@ -26,12 +26,7 @@ import { isSettingUp } from "../den/setting-up";
 import { errorMessage } from "../errors";
 import type { TrustedAuthors } from "../github/review-trust";
 import type { InboxService } from "../inbox-service";
-import {
-  artifactIdsOf,
-  attachmentsFromCaller,
-  attachmentsOfOwned,
-  copyPassedArtifacts,
-} from "../pass-artifacts";
+import { attachmentsFromCaller, copyHeldTo } from "../pass-artifacts";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
 import { holdsPmWakes } from "../secure-foundation/quiet";
@@ -210,7 +205,8 @@ export class OrchestrationService {
       projectIds: () => deps.projects.list().flatMap((p) => (p.archivedAt ? [] : [p.id])),
       retryDelaysMs: deps.options?.failedTurnRetryMs,
       log: deps.log,
-      heldAttachments: (session, ids) => attachmentsOfOwned(deps.artifacts, ids, session.id),
+      heldAttachments: (session, ids, fromSessionId) =>
+        copyHeldTo(deps.artifacts, ids, fromSessionId, session, deps.home),
     });
     const minDelayMs = deps.options?.wakeupMinDelayMs;
     this.reminders = new Reminders({ notices: this.notices, wakes: this.wakes, minDelayMs });
@@ -341,7 +337,7 @@ export class OrchestrationService {
     artifactIds?: readonly string[],
   ): Promise<RoleMessageResponse | HeldMessage> {
     hardenPreviewAssertOrchestration(projectId, this.loops.humanLed(origin));
-    const pm = await this.roles.ensure("pm", projectId);
+    await this.roles.ensure("pm", projectId);
     const attachments = attachmentsFromCaller(
       this.deps.artifacts,
       origin.sessionId,
@@ -351,16 +347,9 @@ export class OrchestrationService {
     const forUser = this.loops.humanLed(origin);
     const askedFor = this.requests.passedOn(origin);
     if (!this.loops.mayDeliver(projectId, origin)) {
-      const copies = copyPassedArtifacts(
-        this.deps.artifacts,
-        { text, attachments },
-        origin.sessionId ?? undefined,
-        pm,
-        this.deps.home,
-      );
       return {
         status: "held",
-        until: this.loops.hold(projectId, origin.sessionId, text, artifactIdsOf(copies)),
+        until: this.loops.hold(projectId, origin.sessionId, text, artifactIds ?? []),
       };
     }
     return this.sendToRole(
@@ -406,16 +395,9 @@ export class OrchestrationService {
     ].join("\n");
     if (!this.loops.mayDeliver(projectId, opts.origin)) {
       this.asks.register(askId, target, { detached: true });
-      const copies = copyPassedArtifacts(
-        this.deps.artifacts,
-        { text, attachments },
-        opts.origin.sessionId ?? undefined,
-        pm,
-        this.deps.home,
-      );
       return {
         status: "held",
-        until: this.loops.hold(projectId, opts.origin.sessionId, text, artifactIdsOf(copies)),
+        until: this.loops.hold(projectId, opts.origin.sessionId, text, opts.artifactIds ?? []),
       };
     }
     this.asks.register(askId, target);
