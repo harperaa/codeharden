@@ -15,7 +15,17 @@ export type WorkStep = WorkEntry | HookRun;
 export type TimelineRow =
   | { key: string; type: "user"; item: ItemOf<"user_message">; createdAt?: string }
   | { key: string; type: "assistant"; item: ItemOf<"assistant_message">; streaming: boolean }
-  | { key: string; type: "work"; turnId: string; entries: WorkStep[]; live: boolean }
+  | {
+      key: string;
+      type: "work";
+      turnId: string;
+      entries: WorkStep[];
+      /**
+       * The running turn's current work: a step is in progress, or the turn is still running
+       * and nothing has followed this group yet (the gap between steps).
+       */
+      live: boolean;
+    }
   /** A hook run that failed or blocked, on a row of its own so it stands out. */
   | { key: string; type: "hook"; item: HookRun }
   | { key: string; type: "card"; item: Item }
@@ -65,9 +75,13 @@ export function buildTimeline(state: TranscriptState, threadId: string): Timelin
   let group: { turnId: string; entries: WorkStep[]; firstId: string } | null = null;
   const filesByTurn = new Map<string, Set<string>>();
 
-  const flush = () => {
+  const flush = (endOfItems = false) => {
     if (!group) return;
-    const live = group.entries.some((e) => e.status === "in_progress");
+    const running = group.entries.some((e) => e.status === "in_progress");
+    // Between steps nothing is in progress, but the turn is still going: keep the group live
+    // so a collapsed group can hold its live-step slot and the transcript does not jump.
+    const turnLive = state.turns[group.turnId]?.status === "running";
+    const live = running || (endOfItems && turnLive);
     rows.push({
       key: `work:${group.firstId}`,
       type: "work",
@@ -141,7 +155,7 @@ export function buildTimeline(state: TranscriptState, threadId: string): Timelin
       });
     else if (CARD_KINDS.has(item.kind)) rows.push({ key: item.id, type: "card", item });
   }
-  flush();
+  flush(true);
   lastTurnRows(currentTurn);
   return rows;
 }
