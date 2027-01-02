@@ -3,6 +3,10 @@
 CodeHarden is a hardened fork of CodeDen: the same tool for agentic coding, kept current with upstream, with security-first defaults, its own identity, and nothing reaching users that has not been reviewed.
 
 - CodeHarden is the ultimate tool for Agentic Coding.
+- It has support for all major providers and agentic coding features.
+- It offers full traceability - like what subagents are doing, costs and much more.
+- The UI is sleek and easy to navigate for "vibe coders" and experienced developers alike.
+- It "scales with the user" - users can create single sessions themselves, use PMs, Orchestrators, scale up to software factories and autonomous "dark factories"
 - Automations are easy to create and share, allowing users to easily switch on tasks that automatically run in the background
 - CodeHarden supports agent skills, memory files, MCP servers and modern agentic coding tech
 - CodeHarden does not waste space. Worktrees are automatically cleaned and removed once sessions are archived.
@@ -27,7 +31,7 @@ CodeHarden is a hardened fork of CodeDen: the same tool for agentic coding, kept
 - Small, well-tested changes
 - Keep the public API stable
 
-How it earns the word "hardened"
+### How it earns the word "hardened"
 - Every upstream change is reviewed before it reaches users: dependencies and the lockfile, the risk classifier, permissions, tokens, network and auth, and CI and release workflows. No upstream change is fetched, installed, built or tested until it has been public for 48 hours; then two independent agent sessions review each sync, the second checks the first, and nothing merges without the owner's yes in CodeHarden.
 - A guard test fails when a merge brings upstream's own names back or drops one of the fork's changes, so a sync cannot quietly undo the hardening.
 - Security findings stay private. They go to the owner, never into a pull request, an issue, a comment or a commit message. Weaknesses found in upstream's code are reported to upstream privately before a fix is made public here.
@@ -58,3 +62,5 @@ changes that touch them; they go to your inbox.
 - Stay informed about the security of agentic coding tools: supply-chain attacks on dependencies and workflows, prompt injection through repository and web content, what agents may do without asking, and how secrets are handled. Raise what you learn as concrete changes or as private findings.
 - Stay informed about the tools and features of modern agentic development environments, software factories and dark factories, as upstream's vision asks, and judge each through the question this fork exists for: is it safe to give this to a user by default?
 - When a choice is unclear, prefer the safer default, say what you chose, and make it easy to change.
+- Your job is to stay informed and up to date with the tools and features available in modern ADEs.
+- Your job is to research the latest developments in software factories, dark factories and agentic coding tools to ensure CodeHarden is on the cutting edge.
