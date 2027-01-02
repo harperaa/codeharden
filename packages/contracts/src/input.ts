@@ -179,8 +179,12 @@ export const SENDER_LINES: Readonly<Record<RoleSender, string>> = {
  * Input for a message from a PM or the orchestrator: the sender is recorded in `from` and
  * named for the agent in the text's first line (`SENDER_LINES`).
  */
-export function messageFrom(from: RoleSender, text: string): UserInput {
-  return { text: `${SENDER_LINES[from]}\n${text}`, attachments: [], from };
+export function messageFrom(
+  from: RoleSender,
+  text: string,
+  attachments: Attachment[] = [],
+): UserInput {
+  return { text: `${SENDER_LINES[from]}\n${text}`, attachments, from };
 }
 
 /**

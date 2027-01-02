@@ -13,10 +13,22 @@ import {
   WorkKey,
 } from "@codeden/contracts";
 import { z } from "zod";
+import { attachmentsFromCaller, MAX_PASSED_ARTIFACTS } from "../../../services/pass-artifacts";
 import { defineTool, ToolError } from "../../define";
 import { agentSessionOf, compactSession, compactWork, projectFor } from "../shared/helpers";
 import { describeProviderParam, fallbackProvider } from "../shared/provider-choices";
 import { assertMayStartOnIssues, issuesNamed } from "./issue-trust";
+
+const artifactIds = z
+  .array(z.string().min(1))
+  .max(MAX_PASSED_ARTIFACTS)
+  .optional()
+  .describe(
+    "Artifact ids of files from your own chat (the ids CodeDen listed on the owner's message). CodeDen copies each into the agent's artifacts and attaches the copies. Ids from another session are refused.",
+  )
+  .refine((ids) => !ids || new Set(ids).size === ids.length, {
+    message: "artifactIds must be unique",
+  });
 
 const ENDED = new Set(["completed", "failed", "stopped"]);
 
@@ -54,7 +66,7 @@ export const listSessions = defineTool({
 export const startSession = defineTool({
   name: "start_session",
   description:
-    "Start an agent session to do one piece of work. By default it gets its own worktree. Pass workspace 'repo_root' only when the owner's request is to update or inspect this project's checkout or the local preview (for example bring local main up to date after a merge). A worktree that cannot be made is never replaced by the project folder. Always pass a workKey (issue:<n>, pr:<n>, automation:<name> or request:<slug>) and a one-line purpose; add scope (paths or area) when known. For an issue whose author isn't trusted (not a trusted author, not CodeDen's GitHub account, no write access), it starts only in a turn the user's own message started; otherwise it is refused and you put the issue in the user's inbox with report_triage (decision 'ready'). If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'} (queue behind it), {resolution: 'skip'} (it is the same work), {resolution: 'join', sessionId} (send the prompt to the existing session) or {resolution: 'force', reason}.",
+    "Start an agent session to do one piece of work. By default it gets its own worktree. Pass workspace 'repo_root' only when the owner's request is to update or inspect this project's checkout or the local preview (for example bring local main up to date after a merge). A worktree that cannot be made is never replaced by the project folder. Always pass a workKey (issue:<n>, pr:<n>, automation:<name> or request:<slug>) and a one-line purpose; add scope (paths or area) when known. Pass artifactIds of files from your own chat to copy them onto the agent's first message. For an issue whose author isn't trusted (not a trusted author, not CodeDen's GitHub account, no write access), it starts only in a turn the user's own message started; otherwise it is refused and you put the issue in the user's inbox with report_triage (decision 'ready'). If matching work is already running or queued, nothing starts and the result is 'conflict' with the existing work: choose the resolution yourself and call again with conflict = {resolution: 'wait'} (queue behind it), {resolution: 'skip'} (it is the same work), {resolution: 'join', sessionId} (send the prompt to the existing session) or {resolution: 'force', reason}.",
   roles: ["pm"],
   scope: "project",
   alwaysLoad: true,
@@ -89,6 +101,7 @@ export const startSession = defineTool({
         "Leave out (or 'worktree') for a new worktree. 'repo_root' runs in the project checkout, only when the owner's request is to update or inspect that checkout or the local preview.",
       ),
     conflict: ConflictDecision.optional(),
+    artifactIds,
     reportTo: z
       .enum(["orchestrator"])
       .optional()
@@ -124,8 +137,17 @@ export const startSession = defineTool({
       startedBy: { kind: "pm", id: sessionId ?? undefined, reportTo: input.reportTo },
       parentSessionId: sessionId ?? undefined,
       // The brief is the session's first message: no sender line, but the transcript shows
-      // it as the PM's.
-      input: { text: input.prompt, from: "pm" },
+      // it as the PM's. Artifact ids are the PM's own; start copies them into the agent.
+      input: {
+        text: input.prompt,
+        from: "pm",
+        attachments: attachmentsFromCaller(
+          services.artifacts,
+          sessionId,
+          input.artifactIds,
+          services.paths.home,
+        ),
+      },
       conflict: input.conflict,
       ...(input.workspace ? { workspace: { mode: input.workspace } } : {}),
     });
@@ -158,7 +180,7 @@ export const startSession = defineTool({
 export const messageSession = defineTool({
   name: "message_session",
   description:
-    "Send a message to one of this project's agent sessions (follow-up, correction, answer). Queued while it is busy unless whenBusy is 'steer' (inject into the running turn).",
+    "Send a message to one of this project's agent sessions (follow-up, correction, answer). Queued while it is busy unless whenBusy is 'steer' (inject into the running turn). Pass artifactIds of files from your own chat to copy them onto that message.",
   roles: ["pm"],
   scope: "project",
   alwaysLoad: true,
@@ -166,13 +188,21 @@ export const messageSession = defineTool({
     sessionId: z.string().min(1),
     text: z.string().min(1).max(50_000),
     whenBusy: z.enum(["queue", "steer"]).optional(),
+    artifactIds,
   }),
-  handler: async ({ sessionId, text, whenBusy }, { services, projectId }) => {
+  handler: async (
+    { sessionId, text, whenBusy, artifactIds: ids },
+    { services, projectId, sessionId: callerId },
+  ) => {
     const session = agentSessionOf(services, sessionId, projectId);
     const res = await services.sessions.send(
       session.id,
       {
-        input: messageFrom("pm", text),
+        input: messageFrom(
+          "pm",
+          text,
+          attachmentsFromCaller(services.artifacts, callerId, ids, services.paths.home),
+        ),
         whenBusy: whenBusy ?? "queue",
       },
       "pm",

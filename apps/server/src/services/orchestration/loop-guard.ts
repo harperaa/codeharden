@@ -215,7 +215,12 @@ export class LoopGuard {
    * wake. Returns when the guard lets it go (any earlier wake of the PM takes it along, and a
    * PM in the middle of a turn gets it once the turn ends).
    */
-  hold(projectId: string, fromSessionId: string | null, text: string): number {
+  hold(
+    projectId: string,
+    fromSessionId: string | null,
+    text: string,
+    artifactIds: readonly string[] = [],
+  ): number {
     this.deps.notices.create({
       id: `orchestrator.message:${randomUUID()}`,
       type: "orchestrator.message",
@@ -223,7 +228,11 @@ export class LoopGuard {
       target: "pm",
       sessionId: fromSessionId,
       title: "Message from the orchestrator",
-      data: { fromSessionId, text },
+      data: {
+        fromSessionId,
+        text,
+        ...(artifactIds.length > 0 ? { artifactIds: [...artifactIds] } : {}),
+      },
     });
     const key = pmKey(projectId);
     this.relays.request(key);

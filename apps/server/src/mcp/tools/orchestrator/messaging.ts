@@ -1,8 +1,20 @@
 import { InboxItemKind } from "@codeden/contracts";
 import { z } from "zod";
 import { renderOverviewDigest } from "../../../services/orchestration/digest";
+import { MAX_PASSED_ARTIFACTS } from "../../../services/pass-artifacts";
 import { defineTool } from "../../define";
 import { projectFor } from "../shared/helpers";
+
+const artifactIds = z
+  .array(z.string().min(1))
+  .max(MAX_PASSED_ARTIFACTS)
+  .optional()
+  .describe(
+    "Artifact ids of files from your own chat (the ids CodeDen listed on the owner's message). CodeDen copies each into the PM's artifacts and attaches the copies. Ids from another session are refused.",
+  )
+  .refine((ids) => !ids || new Set(ids).size === ids.length, {
+    message: "artifactIds must be unique",
+  });
 
 /** `get_overview` (§8.4, always loaded): every project rolled up. */
 export const getOverview = defineTool({
@@ -57,17 +69,18 @@ export const listInbox = defineTool({
 export const messagePm = defineTool({
   name: "message_pm",
   description:
-    "Send a message to a project's PM without waiting for the answer (it reports back later with a message). Use ask_pm when you need the answer now.",
+    "Send a message to a project's PM without waiting for the answer (it reports back later with a message). Use ask_pm when you need the answer now. Pass artifactIds of files from your own chat to copy them onto that message.",
   roles: ["orchestrator"],
   scope: "global",
   alwaysLoad: true,
   input: z.object({
     projectId: z.string().min(1),
     text: z.string().min(1).max(20_000),
+    artifactIds,
   }),
-  handler: async ({ projectId, text }, { services, caller, sessionId }) => {
+  handler: async ({ projectId, text, artifactIds: ids }, { services, caller, sessionId }) => {
     const project = projectFor(services, projectId);
-    const res = await services.orchestration.messagePm(projectId, text, { caller, sessionId });
+    const res = await services.orchestration.messagePm(projectId, text, { caller, sessionId }, ids);
     if (res.status === "held") {
       return `${heldNote(project.name, res.until)} Its reply arrives as a later message.`;
     }
@@ -98,7 +111,7 @@ const clock = (at: number) => {
 export const askPm = defineTool({
   name: "ask_pm",
   description:
-    "Ask a project's PM a question or pass it a request and wait for its answer (default up to 3 minutes). The PM knows everything running and scheduled in its project, so ask it before any work is started there. If the answer does not arrive in time the call returns 'pending' and the answer arrives later as a message.",
+    "Ask a project's PM a question or pass it a request and wait for its answer (default up to 3 minutes). The PM knows everything running and scheduled in its project, so ask it before any work is started there. If the answer does not arrive in time the call returns 'pending' and the answer arrives later as a message. Pass artifactIds of files from your own chat to copy them onto that message.",
   roles: ["orchestrator"],
   scope: "global",
   alwaysLoad: true,
@@ -106,13 +119,18 @@ export const askPm = defineTool({
     projectId: z.string().min(1),
     question: z.string().min(1).max(20_000),
     timeoutSec: z.int().min(10).max(540).optional(),
+    artifactIds,
   }),
-  handler: async ({ projectId, question, timeoutSec }, { services, caller, sessionId, signal }) => {
+  handler: async (
+    { projectId, question, timeoutSec, artifactIds: ids },
+    { services, caller, sessionId, signal },
+  ) => {
     const project = projectFor(services, projectId);
     const outcome = await services.orchestration.askPm(projectId, question, {
       origin: { caller, sessionId },
       timeoutMs: timeoutSec ? timeoutSec * 1000 : undefined,
       signal,
+      artifactIds: ids,
     });
     if (outcome.status === "held") {
       return `pending: ${heldNote(project.name, outcome.until)} Do not ask again; the PM's answer arrives as a message.`;
