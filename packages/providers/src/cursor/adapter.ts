@@ -187,11 +187,17 @@ export class CursorAdapter implements ProviderAdapter {
     return session;
   }
 
-  /** A session reported its models: they are the account's current list. */
+  /**
+   * A session reported its models. The CLI's `--list-models` ids stay the catalog when that
+   * list is already known, so a saved choice (`claude-4.6-sonnet-high`) still shows; otherwise
+   * the session's families are listed under the ids `--list-models` uses.
+   */
   private onSetup(setup: AcpSessionSetup, info: AcpInitializeResult, exe: ResolvedCommand): void {
     this.info = info;
     const reported = modelsOf(setup);
-    if (reported?.models.length) this.setModels(cursorModelInfos(reported.models), exe);
+    if (reported?.models.length && !this.listed) {
+      this.setModels(cursorModelInfos(reported.models), exe);
+    }
   }
 
   /** One probe at a time; its models replace the catalog. */

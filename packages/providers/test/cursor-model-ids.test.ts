@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import type { ItemOf } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
+import { CursorAdapter } from "../src/cursor/adapter";
 import { cursorModelInfos, offeredModel } from "../src/cursor/models";
-import { chunk, completedOf, fakeAcp } from "./support/fake-acp";
+import { chunk, completedOf, fakeAcp, fakeAgent } from "./support/fake-acp";
 
 const recorded = join(import.meta.dirname, "fixtures", "fake-acp", "cursor-session-models.json");
 const recordedModels = [
@@ -10,10 +11,16 @@ const recordedModels = [
   { id: "composer-2.5[fast=true]", name: "composer-2.5" },
   { id: "gpt-5.3-codex[reasoning=medium,fast=false]", name: "gpt-5.3-codex" },
   { id: "gemini-3.1-pro[]", name: "gemini-3.1-pro" },
+  { id: "claude-sonnet-4-6[thinking=true,context=200k,effort=medium]", name: "claude-sonnet-4-6" },
+  { id: "claude-opus-4-6[thinking=true,context=200k,effort=high]", name: "claude-opus-4-6" },
+  { id: "claude-opus-4-5[thinking=true]", name: "claude-opus-4-5" },
+  { id: "claude-sonnet-4[thinking=false,context=200k]", name: "claude-sonnet-4" },
+  { id: "grok-4.6[effort=high,fast=true]", name: "grok-4.6" },
+  { id: "grok-4.5[effort=high,fast=true]", name: "grok-4.5" },
 ];
 
 const acp = fakeAcp();
-const { logged, open } = acp;
+const { logged, open, options } = acp;
 const recordedEnv = { FAKE_ACP_SESSION_MODELS: recorded };
 
 describe("Cursor model ids", () => {
@@ -24,6 +31,24 @@ describe("Cursor model ids", () => {
     expect(offeredModel(recordedModels, "auto")).toBe("default[]");
     expect(offeredModel(recordedModels, "gpt-5.3-codex-high")).toBe(
       "gpt-5.3-codex[reasoning=medium,fast=false]",
+    );
+    expect(offeredModel(recordedModels, "claude-4.6-sonnet-high")).toBe(
+      "claude-sonnet-4-6[thinking=true,context=200k,effort=medium]",
+    );
+    expect(offeredModel(recordedModels, "claude-4.6-opus-high")).toBe(
+      "claude-opus-4-6[thinking=true,context=200k,effort=high]",
+    );
+    expect(offeredModel(recordedModels, "claude-4.5-opus-high")).toBe(
+      "claude-opus-4-5[thinking=true]",
+    );
+    expect(offeredModel(recordedModels, "claude-4-sonnet")).toBe(
+      "claude-sonnet-4[thinking=false,context=200k]",
+    );
+    expect(offeredModel(recordedModels, "cursor-grok-4.6-high")).toBe(
+      "grok-4.6[effort=high,fast=true]",
+    );
+    expect(offeredModel(recordedModels, "cursor-grok-4.5-high")).toBe(
+      "grok-4.5[effort=high,fast=true]",
     );
     expect(offeredModel(recordedModels, "not-a-model")).toBeUndefined();
     expect(offeredModel([], "auto")).toBe("auto");
@@ -36,6 +61,12 @@ describe("Cursor model ids", () => {
       "composer-2.5",
       "gpt-5.3-codex",
       "gemini-3.1-pro",
+      "claude-4.6-sonnet",
+      "claude-4.6-opus",
+      "claude-4.5-opus",
+      "claude-4-sonnet",
+      "grok-4.6",
+      "grok-4.5",
     ]);
   });
 
@@ -59,6 +90,35 @@ describe("Cursor model ids", () => {
     expect(logged("session/set_config_option").at(-1)?.params.value).toBe(
       "composer-2.5[fast=true]",
     );
+  });
+
+  it("starts on a listed id whose session family uses another name", async () => {
+    await open([], { model: "claude-4.6-sonnet-high", env: recordedEnv });
+    expect(logged("session/set_config_option")[0]?.params.value).toBe(
+      "claude-sonnet-4-6[thinking=true,context=200k,effort=medium]",
+    );
+
+    await open([], { model: "cursor-grok-4.6-high", env: recordedEnv });
+    expect(logged("session/set_config_option").at(-1)?.params.value).toBe(
+      "grok-4.6[effort=high,fast=true]",
+    );
+  });
+
+  it("keeps the --list-models catalog after a session reports its own ids", async () => {
+    const adapter = new CursorAdapter({ executable: fakeAgent });
+    await adapter.refreshModels();
+    expect(adapter.models().map((m) => m.id)).toEqual(["default", "auto", "gpt-5", "sonnet-4.5"]);
+    const session = await adapter.openSession(
+      options([], { model: "claude-4.6-sonnet-high", env: recordedEnv }),
+    );
+    try {
+      expect(adapter.models().map((m) => m.id)).toEqual(["default", "auto", "gpt-5", "sonnet-4.5"]);
+      expect(logged("session/set_config_option")[0]?.params.value).toBe(
+        "claude-sonnet-4-6[thinking=true,context=200k,effort=medium]",
+      );
+    } finally {
+      await session.close();
+    }
   });
 
   it("starts on Cursor's default when the chosen id is unknown, and says so", async () => {
