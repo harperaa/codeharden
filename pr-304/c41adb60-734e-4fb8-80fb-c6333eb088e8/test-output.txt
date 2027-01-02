@@ -1,0 +1,24 @@
+Commands and results
+
+pnpm typecheck
+  passed (every workspace package)
+
+pnpm lint
+  exit 0; biome check . — 3 warnings and 7 infos already on harden, none in .codeden/VISION.md
+
+pnpm exec vitest run --project scripts harden/
+  Test Files  29 passed (29)
+  Tests  545 passed (545)
+  Duration  118.73s
+
+pnpm exec vitest run --project @codeden/contracts test/vision.test.ts test/harden-vision-lines.test.ts
+  Test Files  2 passed (2)
+  Tests  5 passed (5)
+
+pnpm exec vitest run --project '@codeden/server*' test/factory-policy.test.ts
+  Test Files  3 passed (3)
+  Tests  48 passed (48)
+
+pnpm exec tsx .tmp/parse-vision.mts
+  parseVision read the merged file; protected-area bullets are exactly:
+    **/auth/**, **/migrations/**, .github/workflows/**, LICENSE, payments, licensing

@@ -1,0 +1,57 @@
+Parser run of the merged .codeden/VISION.md with parseVision from packages/contracts/src/vision.ts
+
+{
+  "parsed": {
+    "goals": [
+      "What should this project achieve in the next months?"
+    ],
+    "users": [
+      "Who uses it, and what do they need?"
+    ],
+    "principles": [
+      "Small, well-tested changes",
+      "Keep the public API stable"
+    ],
+    "outOfScope": [
+      "sending credentials to any sites except for clerk, doppler, convex, and vercel, unless explicitly approved by owner.",
+      "deleting or changing any files outside the project folder."
+    ],
+    "qualityBar": [
+      "Every behaviour change comes with tests",
+      "CI is green before merge"
+    ],
+    "protectedAreas": {
+      "globs": [
+        "**/auth/**",
+        "**/migrations/**",
+        ".github/workflows/**",
+        "LICENSE",
+        "**/payment*/**",
+        "**/billing/**",
+        "**/*payment*.*",
+        "**/*billing*.*",
+        "LICENSE.*",
+        "COPYING"
+      ],
+      "topics": [
+        "payments",
+        "licensing"
+      ]
+    }
+  },
+  "headings": [
+    { "line": 1, "text": "# Vision" },
+    { "line": 15, "text": "### What CodeHarden is" },
+    { "line": 20, "text": "### What it adds" },
+    { "line": 24, "text": "## Goals" },
+    { "line": 27, "text": "## Target users" },
+    { "line": 30, "text": "## Principles" },
+    { "line": 34, "text": "### How it earns the word \"hardened\"" },
+    { "line": 42, "text": "## Out of scope" },
+    { "line": 46, "text": "## Quality bar" },
+    { "line": 50, "text": "## Protected areas" },
+    { "line": 60, "text": "## Your job" }
+  ]
+}
+
+The four glob bullets and two topics are exactly the six listed protected areas. Extra globs are the parser's usual expansion of the topics payments and licensing (same as the template).
